@@ -663,7 +663,7 @@ impl<'src> SectionBlock<'src> {
     /// Returns the section title's inline tree — the tree the document-order
     /// title pass folds to render this heading, and which that pass then
     /// mirrors its resolved destinations into.
-    pub(crate) fn section_title_inlines(&self) -> &[InlineNode<'src>] {
+    pub fn section_title_inlines(&self) -> &[InlineNode<'src>] {
         self.section_title.inlines()
     }
 
