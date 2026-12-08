@@ -1520,7 +1520,10 @@ impl std::fmt::Debug for Header<'_> {
 mod tests {
     #![allow(clippy::unwrap_used)]
 
-    use crate::tests::prelude::*;
+    use crate::{
+        inlines::{InlineNode, StyleVariant},
+        tests::prelude::*,
+    };
 
     #[test]
     fn attributes_iterator_supports_exact_size_double_ended_and_nth() {
@@ -1645,11 +1648,19 @@ mod tests {
             doc.header().title(),
             Some("<strong>Document</strong> Title")
         );
+
+        let tree = doc.header().title_inlines().unwrap();
+        assert_eq!(tree.len(), 2);
+
+        let InlineNode::Styled(styled) = &tree[0] else {
+            panic!("expected a styled node, got {:?}", tree[0]);
+        };
+
+        assert_eq!(styled.variant, StyleVariant::Strong);
         assert!(
-            doc.header()
-                .title_inlines()
-                .is_some_and(|inlines| !inlines.is_empty())
+            matches!(&styled.children[..], [InlineNode::Text { value, .. }] if value.as_ref() == "Document")
         );
+        assert!(matches!(&tree[1], InlineNode::Text { value, .. } if value.as_ref() == " Title"));
     }
 
     #[test]
@@ -1666,11 +1677,18 @@ mod tests {
         let doc = Parser::default().parse("= {product} Guide\n:product: Example\n\nBody.");
 
         assert_eq!(doc.header().title(), Some("Example Guide"));
-        assert!(
-            doc.header()
-                .title_inlines()
-                .is_some_and(|inlines| !inlines.is_empty())
-        );
+
+        let text: String = doc
+            .header()
+            .title_inlines()
+            .unwrap()
+            .iter()
+            .map(|node| match node {
+                InlineNode::Text { value, .. } => value.as_ref(),
+                other => panic!("expected only text, got {other:?}"),
+            })
+            .collect();
+        assert_eq!(text, "Example Guide");
     }
 
     #[test]
