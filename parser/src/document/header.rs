@@ -3,7 +3,8 @@ use crate::{
     attributes::{Attrlist, AttrlistContext},
     blocks::metadata::block_title_text,
     content::{
-        SubstitutionGroup, inline_builder, sanitize_title, substitute_attributes_in_reftext,
+        Content, SubstitutionGroup, inline_builder, sanitize_title,
+        substitute_attributes_in_reftext,
     },
     document::{
         Attribute, Author, AuthorLine, InterpretedValue, RefType, RevisionLine,
@@ -29,13 +30,24 @@ opaque_slice_iter! {
     pub struct Comments<'a> yielding Span<'a>;
 }
 
+/// The document-header title, held as one value so its text and inline tree
+/// cannot disagree, the way a block holds its title as [`Content`].
+///
+/// `Parsed` is built from a `= Title` line. `ResolvedText` comes from a
+/// `:doctitle:` entry: no substitution ran for it, so it has no tree.
+#[derive(Clone, Debug, Eq, PartialEq)]
+enum TitleValue<'src> {
+    Parsed(Content<'src>),
+    ResolvedText(String),
+}
+
 /// An AsciiDoc document may begin with a document header. The document header
 /// encapsulates the document title, author and revision information,
 /// document-wide attributes, and other document metadata.
 #[derive(Clone, Eq, PartialEq)]
 pub struct Header<'src> {
     title_source: Option<Span<'src>>,
-    title: Option<String>,
+    title: Option<TitleValue<'src>>,
     doctitle: Option<String>,
     main_title: Option<String>,
     subtitle: Option<String>,
@@ -57,6 +69,7 @@ impl<'src> Header<'src> {
         let original_source = source.discard_empty_lines();
 
         let mut title_source: Option<Span<'src>> = None;
+        let mut title_content: Option<Content<'src>> = None;
         let mut title: Option<String> = None;
 
         // State that mirrors Asciidoctor's `parse_document_header` doctitle
@@ -354,7 +367,7 @@ impl<'src> Header<'src> {
                     title = Some(existing);
                 } else {
                     let built = build_title(title_span.data(), parser);
-                    let title_str = built.text.clone();
+                    let title_str = built.content.rendered_owned();
 
                     // Under `attribute-missing: warn`, a reference to an
                     // attribute defined later in the header is still
@@ -377,7 +390,7 @@ impl<'src> Header<'src> {
                     // build's diagnostics and registrations are committed
                     // immediately instead.
                     if !title_str.contains('{') {
-                        commit_title_side_effects(built, parser);
+                        title_content = Some(commit_title_side_effects(built, parser));
                     }
 
                     parser.set_attribute_by_value_from_header("doctitle", &title_str);
@@ -472,8 +485,8 @@ impl<'src> Header<'src> {
                     .is_some_and(|s| s.contains('{'))
             {
                 let built = build_title(raw.data(), parser);
-                let text = built.text.clone();
-                commit_title_side_effects(built, parser);
+                let text = built.content.rendered_owned();
+                title_content = Some(commit_title_side_effects(built, parser));
                 Some(text)
             } else {
                 title
@@ -486,6 +499,8 @@ impl<'src> Header<'src> {
                 && let Some(ref dt) = final_doctitle_attr
                 && Some(dt) != implicit_doctitle_str.as_ref()
             {
+                // The built content describes the replaced text.
+                title_content = None;
                 Some(dt.clone())
             } else {
                 base
@@ -559,6 +574,11 @@ impl<'src> Header<'src> {
             parser.set_attribute_by_value_from_header("authorcount", authors.len().to_string());
         }
 
+        let title = match title_content {
+            Some(content) => Some(TitleValue::Parsed(content)),
+            None => title.map(TitleValue::ResolvedText),
+        };
+
         MatchAndWarnings {
             item: MatchedItem {
                 item: Self {
@@ -587,6 +607,18 @@ impl<'src> Header<'src> {
         self.title_source
     }
 
+    /// Returns the inline tree of the title parsed from the `= Title` line,
+    /// of which [`title`](Self::title) is the rendered form.
+    ///
+    /// `None` when there is no title line or a `:doctitle:` entry supplies the
+    /// title instead.
+    pub fn title_inlines(&self) -> Option<&[InlineNode<'src>]> {
+        match self.title.as_ref() {
+            Some(TitleValue::Parsed(content)) => Some(content.inlines()),
+            Some(TitleValue::ResolvedText(_)) | None => None,
+        }
+    }
+
     /// Return the document's title, if there was one, having applied header
     /// substitutions.
     ///
@@ -597,7 +629,11 @@ impl<'src> Header<'src> {
     /// [`subtitle`]: Self::subtitle
     /// [`main_title`]: Self::main_title
     pub fn title(&self) -> Option<&str> {
-        self.title.as_deref()
+        match self.title.as_ref() {
+            Some(TitleValue::Parsed(content)) => Some(content.rendered_str()),
+            Some(TitleValue::ResolvedText(text)) => Some(text),
+            None => None,
+        }
     }
 
     /// Return the effective document title, applying the override precedence of
@@ -1347,14 +1383,12 @@ fn split_author_entries(value: &str) -> Vec<&str> {
     entries
 }
 
-/// The result of building the document title's inline tree via
-/// [`build_title`]: the tree itself, its folded HTML, and the recognition
-/// diagnostics the build recorded — none of it yet committed to `parser` (see
+/// The result of building the document title's [`Content`] via
+/// [`build_title`], and the recognition diagnostics the build recorded — none
+/// of it yet committed to `parser` (see
 /// [`commit_title_side_effects`]).
 struct BuiltTitle<'src> {
-    tree: Vec<InlineNode<'src>>,
-    text: String,
-    location: Span<'src>,
+    content: Content<'src>,
     diagnostics: Vec<DeferredWarning>,
 }
 
@@ -1429,10 +1463,12 @@ fn build_title<'src>(source: &'src str, parser: &Parser) -> BuiltTitle<'src> {
     let render_context = parser.render_context();
     let text = inline_builder::fold_html(&tree, &*parser.renderer, &render_context);
 
+    let mut content = Content::from(location);
+    content.set_rendered(text);
+    content.set_inlines(tree);
+
     BuiltTitle {
-        tree,
-        text,
-        location,
+        content,
         diagnostics,
     }
 }
@@ -1448,19 +1484,23 @@ fn build_title<'src>(source: &'src str, parser: &Parser) -> BuiltTitle<'src> {
 /// [`SubstitutionGroup::apply`] — this has no callouts side effect to
 /// replay.
 ///
+/// Returns the committed build's [`Content`] for the header to keep.
+///
 /// [`SubstitutionGroup::apply`]: crate::content::SubstitutionGroup::apply
 /// [`apply_macro_side_effects`]: crate::content::inline_builder::apply_macro_side_effects
-fn commit_title_side_effects(built: BuiltTitle<'_>, parser: &Parser) {
+fn commit_title_side_effects<'src>(built: BuiltTitle<'src>, parser: &Parser) -> Content<'src> {
     parser.push_substitution_warnings(built.diagnostics);
 
-    inline_builder::apply_macro_side_effects(&built.tree, parser, built.location, false);
+    let content = built.content;
+    inline_builder::apply_macro_side_effects(content.inlines(), parser, content.original(), false);
+    content
 }
 
 impl std::fmt::Debug for Header<'_> {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("Header")
             .field("title_source", &self.title_source)
-            .field("title", &self.title)
+            .field("title", &self.title())
             .field("doctitle", &self.doctitle)
             .field("main_title", &self.main_title)
             .field("subtitle", &self.subtitle)
@@ -1480,7 +1520,10 @@ impl std::fmt::Debug for Header<'_> {
 mod tests {
     #![allow(clippy::unwrap_used)]
 
-    use crate::tests::prelude::*;
+    use crate::{
+        inlines::{InlineNode, StyleVariant},
+        tests::prelude::*,
+    };
 
     #[test]
     fn attributes_iterator_supports_exact_size_double_ended_and_nth() {
@@ -1595,6 +1638,103 @@ mod tests {
         let doc = Parser::default().parse("= Just the Title");
 
         assert_eq!(doc.doctitle_sanitized(), Some("Just the Title".to_string()));
+    }
+
+    #[test]
+    fn a_parsed_title_reports_its_tree_alongside_its_text() {
+        let doc = Parser::default().parse("= *Document* Title");
+
+        assert_eq!(
+            doc.header().title(),
+            Some("<strong>Document</strong> Title")
+        );
+
+        let tree = doc.header().title_inlines().unwrap();
+        assert_eq!(tree.len(), 2);
+
+        let InlineNode::Styled(styled) = &tree[0] else {
+            panic!("expected a styled node, got {:?}", tree[0]);
+        };
+
+        assert_eq!(styled.variant, StyleVariant::Strong);
+        assert!(
+            matches!(&styled.children[..], [InlineNode::Text { value, .. }] if value.as_ref() == "Document")
+        );
+        assert!(matches!(&tree[1], InlineNode::Text { value, .. } if value.as_ref() == " Title"));
+    }
+
+    #[test]
+    fn a_parsed_title_without_markup_still_reports_its_tree() {
+        let doc = Parser::default().parse("= Just the Title");
+
+        assert_eq!(doc.header().title(), Some("Just the Title"));
+        assert!(doc.header().title_inlines().is_some());
+    }
+
+    #[test]
+    fn a_title_resolved_by_a_later_attribute_reports_its_tree() {
+        // The first build is deferred; the rebuild's content is kept.
+        let doc = Parser::default().parse("= {product} Guide\n:product: Example\n\nBody.");
+
+        assert_eq!(doc.header().title(), Some("Example Guide"));
+
+        let text: String = doc
+            .header()
+            .title_inlines()
+            .unwrap()
+            .iter()
+            .map(|node| match node {
+                InlineNode::Text { value, .. } => value.as_ref(),
+                other => panic!("expected only text, got {other:?}"),
+            })
+            .collect();
+        assert_eq!(text, "Example Guide");
+    }
+
+    #[test]
+    fn a_doctitle_entry_below_the_title_reports_no_tree() {
+        let doc = Parser::default().parse("= Document Title\n:doctitle: Override");
+
+        assert_eq!(doc.header().title(), Some("Override"));
+        assert!(doc.header().title_inlines().is_none());
+        assert!(doc.header().title_source().is_some());
+    }
+
+    #[test]
+    fn a_doctitle_entry_above_the_title_reports_no_tree() {
+        let doc = Parser::default().parse(":doctitle: Override\n= Document Title");
+
+        assert_eq!(doc.header().title(), Some("Override"));
+        assert!(doc.header().title_inlines().is_none());
+        assert!(doc.header().title_source().is_some());
+    }
+
+    #[test]
+    fn a_doctitle_entry_with_no_title_line_has_no_tree_and_no_title_source() {
+        let doc = Parser::default().parse(":doctitle: Override\n\nBody.");
+
+        assert_eq!(doc.header().title(), Some("Override"));
+        assert!(doc.header().title_inlines().is_none());
+        assert!(doc.header().title_source().is_none());
+    }
+
+    #[test]
+    fn a_title_attribute_entry_does_not_clear_a_parsed_title_tree() {
+        // `:title:` overrides the doctitle, not the title line.
+        let doc = Parser::default().parse("= Document Title\n:title: Override");
+
+        assert_eq!(doc.header().title(), Some("Document Title"));
+        assert_eq!(doc.doctitle(), Some("Override"));
+        assert!(doc.header().title_inlines().is_some());
+    }
+
+    #[test]
+    fn a_document_with_no_title_reports_neither_text_nor_tree() {
+        let doc = Parser::default().parse("Body only.");
+
+        assert_eq!(doc.header().title(), None);
+        assert!(doc.header().title_inlines().is_none());
+        assert!(doc.header().title_source().is_none());
     }
 
     #[test]
