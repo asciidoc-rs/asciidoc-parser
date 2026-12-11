@@ -173,13 +173,10 @@ impl<'src> ListBlock<'src> {
             // If this item's marker doesn't match the existing list marker, we
             // are changing levels in the list hierarchy.
             if let Some(ref first_marker) = first_marker {
-                if !first_marker.is_match_for(&this_item_marker)
-                    && parent_list_markers
-                        .iter()
-                        .any(|parent| parent.is_match_for(&this_item_marker))
-                {
-                    // We matched a parent marker type. This list is complete;
-                    // roll up the hierarchy.
+                if !first_marker.is_match_for(&this_item_marker) {
+                    // The marker belongs to a parent list, or it starts a new
+                    // list. In either case, this list is complete; roll up the
+                    // hierarchy.
                     break;
                 }
 
@@ -1706,6 +1703,78 @@ mod tests {
             assert!(matches!(children.next(), Some(Block::Simple(_))));
             assert!(matches!(children.next(), Some(Block::RawDelimited(_))));
             assert!(children.next().is_none());
+        }
+    }
+
+    /// After a nested list and a blank line, a marker that isn't used in the
+    /// hierarchy yet starts a list that is nested in the last item. (Issue
+    /// #1420)
+    mod new_list_after_nested_list {
+        use crate::tests::prelude::*;
+
+        #[test]
+        fn description_list() {
+            let doc = Parser::default().parse("* a\n** b\n\nTerm:: Definition");
+
+            assert_css(&doc, "ul", 2);
+            assert_css(&doc, "li", 2);
+            assert_xpath(&doc, "//ul/li//ul/li//dl/dt[text()=\"Term\"]", 1);
+            assert_xpath(&doc, "//ul/li//ul/li//dl/dd/p[text()=\"Definition\"]", 1);
+        }
+
+        #[test]
+        fn ordered_list() {
+            let doc = Parser::default().parse("* a\n** b\n\n. c\n. d");
+
+            assert_css(&doc, "ul > li", 2);
+            assert_xpath(&doc, "//ul/li//ul/li//ol/li", 2);
+        }
+
+        #[test]
+        fn unordered_list_in_ordered_list() {
+            let doc = Parser::default().parse(". a\n.. b\n\n* c");
+
+            assert_css(&doc, "ol > li", 2);
+            assert_xpath(&doc, "//ol/li//ol/li//ul/li", 1);
+        }
+
+        #[test]
+        fn several_blank_lines() {
+            let doc = Parser::default().parse("* a\n** b\n\n\n\n. c");
+
+            assert_css(&doc, "ul > li", 2);
+            assert_xpath(&doc, "//ul/li//ul/li//ol/li", 1);
+        }
+
+        #[test]
+        fn outer_lists_resume() {
+            // The markers that are already in use still belong to their lists.
+            let doc = Parser::default().parse("* a\n** b\n\n. c\n\n** d\n* e");
+
+            assert_xpath(&doc, "//ul/li//ul/li//ol/li", 1);
+            assert_xpath(&doc, "//ul/li//ul/li", 2);
+            assert_css(&doc, "ul > li", 4);
+        }
+
+        #[test]
+        fn block_title_starts_separate_list() {
+            // A title after the blank line decorates a new list, which is not
+            // nested in the item.
+            let doc = Parser::default().parse("* a\n** b\n\n.Title\n. c");
+
+            assert_css(&doc, "ul > li", 2);
+            assert_css(&doc, "ul ol", 0);
+            assert_css(&doc, ".olist > .title", 1);
+            assert_css(&doc, "ol > li", 1);
+        }
+
+        #[test]
+        fn block_attributes_start_separate_list() {
+            let doc = Parser::default().parse("* a\n** b\n\n[start=3]\n. c");
+
+            assert_css(&doc, "ul > li", 2);
+            assert_css(&doc, "ul ol", 0);
+            assert_css(&doc, "ol > li", 1);
         }
     }
 }
