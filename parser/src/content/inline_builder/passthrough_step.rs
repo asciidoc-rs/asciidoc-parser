@@ -1843,8 +1843,8 @@ mod tests {
             // escaping step runs before the quotes step (see
             // [`quote_attributes`](super::quotes)) — this extraction pass runs
             // *ahead* of every step, so it parses the
-            // author's raw bytes here directly, and `attributes_of` matches it by
-            // parsing the source slice.
+            // author's raw bytes here directly, and `attributes_of` matches it
+            // by parsing the source slice.
             "[.a<b]++text++",
             "[#a&b]++text++",
             "['a<b&c']++text++",
