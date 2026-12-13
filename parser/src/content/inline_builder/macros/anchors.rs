@@ -1659,8 +1659,9 @@ mod tests {
             // Asciidoctor) and an escaped `]` (unescaped by the macro form).
             "[[install, Installation ]]",
             "anchor:foo[a\\]b]",
-            // A shorthand whose reference text is whitespace only trims to empty:
-            // the node carries no reference text, exactly as the bare form.
+            // A shorthand whose reference text is whitespace only trims to
+            // empty: the node carries no reference text, exactly as the bare
+            // form.
             "[[install, ]]",
             // Embedded in surrounding flow, and next to other constructs.
             "See [[here]] for details.",
@@ -1676,15 +1677,16 @@ mod tests {
             // Recognized inside a rendered span.
             "*see [[x]]*",
             "_anchor:y[] in em_",
-            // A reference text that is a rendered span or a special: the anchor is
-            // still recognized (its id alone renders), and the reference text —
-            // which never reaches the flow — is consumed with the match.
+            // A reference text that is a rendered span or a special: the anchor
+            // is still recognized (its id alone renders), and the reference
+            // text — which never reaches the flow — is consumed with the match.
             "[[id,*bold*]]",
             "anchor:id[*bold*]",
             "[[id,A & B]]",
-            // A triple-bracket `[[[id]]]` outside a bibliography list item is not
-            // a bibliography anchor (that pass fires only inside such an item); the
-            // inner `[[id]]` is a plain anchor with literal outer brackets.
+            // A triple-bracket `[[[id]]]` outside a bibliography list item is
+            // not a bibliography anchor (that pass fires only inside such an
+            // item); the inner `[[id]]` is a plain anchor with literal outer
+            // brackets.
             "[[[id]]]",
         ];
 
