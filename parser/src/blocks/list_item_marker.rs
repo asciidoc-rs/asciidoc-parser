@@ -364,7 +364,8 @@ impl<'src> ListItemMarker<'src> {
                 parse_roman_numeral(span.data().trim_end_matches(')'))
             }
 
-            // Implicit markers (dots, asterisks, etc.) don't have ordinal values.
+            // Implicit markers (dots, asterisks, etc.) don't have ordinal
+            // values.
             _ => None,
         }
     }

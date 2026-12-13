@@ -2749,8 +2749,8 @@ fn style_variant(type_: QuoteType, has_attrlist: bool) -> StyleVariant {
         QuoteType::DoubleQuote => StyleVariant::DoubleQuote,
         QuoteType::SingleQuote => StyleVariant::SingleQuote,
 
-        // AsciiMath/LatexMath/Unquoted are not produced by `quote_subs`; map any
-        // residue to the unquoted span.
+        // AsciiMath/LatexMath/Unquoted are not produced by `quote_subs`; map
+        // any residue to the unquoted span.
         _ => StyleVariant::Unquoted,
     }
 }
@@ -4142,7 +4142,8 @@ mod tests {
             "*a `b` c*",
             "_*strong* in em_",
             "`*b* and _i_`",
-            // Specials adjacent to quotes exercise the escaped-boundary classes.
+            // Specials adjacent to quotes exercise the escaped-boundary
+            // classes.
             "*a<b>c*",
             "before < *bold* > after",
             // Escapes: constrained, unconstrained, and escaped-with-attributes.
