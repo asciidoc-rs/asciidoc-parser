@@ -679,7 +679,8 @@ fn a_folded_heading_keeps_the_cross_title_coordination() {
     // *uncoordinated* fallback and prove nothing.
     let cases = [
         // A forward reference: `<<second>>` names a heading parsed later, whose
-        // reference text is its own title. The uncoordinated answer is `[second]`.
+        // reference text is its own title. The uncoordinated answer is
+        // `[second]`.
         (
             "== See <<second>>\n\nBody.\n\n[[second]]\n== The Second\n\nMore.",
             vec![r##"See <a href="#second">The Second</a>"##, "The Second"],

@@ -134,10 +134,10 @@ impl<'src> CompoundDelimitedBlock<'src> {
             "--" => "open",
             "****" => "sidebar",
 
-            // Quote-delimited blocks (`____`) are handled by `QuoteBlock`, which
-            // intercepts them before this parser is reached. `is_valid_delimiter`
-            // still recognizes them so that paragraph and list parsing stop at a
-            // `____` line.
+            // Quote-delimited blocks (`____`) are handled by `QuoteBlock`,
+            // which intercepts them before this parser is reached.
+            // `is_valid_delimiter` still recognizes them so that paragraph and
+            // list parsing stop at a `____` line.
             _ => return None,
         };
 

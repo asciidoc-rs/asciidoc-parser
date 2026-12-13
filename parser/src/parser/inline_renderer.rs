@@ -1133,12 +1133,12 @@ impl InlineRenderer for HtmlInlineRenderer {
 
         let link = format!(
             r##"<a href="{target}"{id}{class}{title}{link_constraint_attrs}>{link_text}</a>"##,
-            // The target arrives here already special-character-escaped (`< > &`)
-            // by the substitution pipeline, but that step leaves `"` intact. A
-            // stray `"` in the target would otherwise close the `href` attribute
-            // and let an author inject further attributes (e.g. an event
-            // handler), so escape the quote delimiter here — mirroring the
-            // image `alt`/`title` handling.
+            // The substitution pipeline has already escaped the special
+            // characters (`< > &`) in the target, but that step leaves `"`
+            // intact. A stray `"` in the target would otherwise close the
+            // `href` attribute and let an author inject further attributes
+            // (e.g. an event handler), so escape the quote delimiter here —
+            // mirroring the image `alt`/`title` handling.
             target = encode_attribute_value(link.target.to_string()),
             // The `id` and each role are author-supplied for the same reason
             // the `target` is, and reach this attribute by the same route, so
@@ -1161,9 +1161,9 @@ impl InlineRenderer for HtmlInlineRenderer {
                         .join(" ")
                 )
             },
-            // Mirrors Asciidoctor's HTML5 converter: `title="#{node.attr 'title'}"`
-            // is emitted (after the class) when the link carries a `title`
-            // attribute.
+            // Mirrors Asciidoctor's HTML5 converter, which emits
+            // `title="#{node.attr 'title'}"` (after the class) when the link
+            // carries a `title` attribute.
             title = if let Some(title) = attrlist.named_attribute("title") {
                 format!(
                     r#" title="{title}""#,
@@ -1521,8 +1521,8 @@ fn render_icon_or_image(
         if !rejected {
             img = format!(
                 r#"<a class="image" href="{href}"{link_constraint_attrs}>{img}</a>"#,
-                // Both sources of `href` — the image's own `src` (a resolved web
-                // path that can carry a stray `"`) and an author-supplied
+                // Both sources of `href` — the image's own `src` (a resolved
+                // web path that can carry a stray `"`) and an author-supplied
                 // `link=` value — are escaped for the `"` delimiter so neither
                 // can break out of the attribute.
                 href = encode_attribute_value(href.to_owned()),
