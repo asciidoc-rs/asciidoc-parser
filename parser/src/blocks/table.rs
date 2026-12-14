@@ -2599,8 +2599,8 @@ impl<'src> AsciiDocCell<'src> {
             }
 
             // The owned store is shared behind an `Arc`, but references are
-            // resolved immediately after parsing while the cell is still its sole
-            // owner, so `get_mut` succeeds.
+            // resolved immediately after parsing while the cell is still its
+            // sole owner, so `get_mut` succeeds.
             Self::Owned(cell) => {
                 if let Some(cell) = Arc::get_mut(cell) {
                     cell.with_dependent_mut(|owned_source, dependent| {
@@ -3148,11 +3148,11 @@ fn parse_cell_spec(token: &str) -> Option<CellSpec> {
         }
 
         // Duplication: the factor is interpreted as a duplication count, so the
-        // cell's content and properties are cloned into `<n>` consecutive cells.
-        // Only the column part of the factor is the count; any row part (`<n>.`)
-        // is ignored, matching Asciidoctor. A missing column count defaults to 1.
-        // Unlike a span, a duplication leaves `colspan` and `rowspan` at 1: each
-        // clone is an ordinary single-slot cell.
+        // cell's content and properties are cloned into `<n>` consecutive
+        // cells. Only the column part of the factor is the count; any row part
+        // (`<n>.`) is ignored, matching Asciidoctor. A missing column count
+        // defaults to 1. Unlike a span, a duplication leaves `colspan` and
+        // `rowspan` at 1: each clone is an ordinary single-slot cell.
         Some(b'*') => {
             let col_digits = token.get(col_start..col_end).unwrap_or_default();
             if !col_digits.is_empty() {

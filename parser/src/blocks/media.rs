@@ -191,8 +191,8 @@ impl<'src> MediaBlock<'src> {
                     // The caption (and its number) is assigned later, in
                     // `assign_caption`, which the caller invokes only once the
                     // block survives `resolve_target`. Assigning it here would
-                    // consume the `figure-number` counter even for an image that
-                    // is then dropped under `attribute-missing=drop-line`,
+                    // consume the `figure-number` counter even for an image
+                    // that is then dropped under `attribute-missing=drop-line`,
                     // leaving a gap in the figure numbering.
                     caption: None,
                     number: None,
