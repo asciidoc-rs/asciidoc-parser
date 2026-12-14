@@ -284,6 +284,10 @@ jobs:
           channel: stable
           cache-target: release
           bins: cargo-codspeed
+        env:
+          # Without a token, `cargo-binstall` makes anonymous GitHub API calls,
+          # which can stall this step for many minutes when rate-limited.
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
 
       - name: Build the benchmark target(s)
         run: cargo codspeed build
