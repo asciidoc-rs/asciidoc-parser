@@ -549,8 +549,7 @@ fn a_counter_in_a_tokened_bracket_keeps_its_expressions_own_bytes() {
     // story: those bytes never passed through this call's tokener at all,
     // so they need exactly the escape a resolved attribute reference's value
     // does. A plain numeric value makes escaping a no-op, which is why this
-    // case alone (Greptile's review of this PR) would not have caught a
-    // missing escape.
+    // case alone would not have caught a missing escape.
     let doc = Parser::default().parse(concat!(
         ":e: 5\n",
         "\n",
@@ -584,9 +583,9 @@ fn a_counter_in_a_tokened_bracket_keeps_its_expressions_own_bytes() {
 #[test]
 fn an_attrlist_level_reference_expansion_moves_a_placeholder_in_the_tokened_text() {
     // Evidence that the byte offsets `tokened_bracket` could record for the
-    // occurrences it writes are not stable across the parse that consumes
-    // them — the blocker that ruled out a byte-offset table as a replacement
-    // for the escape mechanism above.
+    // occurrences it writes are not stable across the parse that consumes them,
+    // which rules out a byte-offset table as a replacement for the escape
+    // mechanism above.
     //
     // `Attrlist::parse` runs an attribute-reference substitution of its own
     // over the text it is handed, whenever that text holds both a `{` and a
@@ -848,13 +847,9 @@ fn a_typed_escape_introducer_round_trips() {
 }
 
 /// A source whose ids carry a typed escape introducer beside both
-/// cross-reference spellings. This began as the carve-out's one suite shape —
-/// a form the tree deferred and the string pipeline's template rendered — and
-/// each mechanism it exercised has since been retired under it (the deferral
-/// divergence took the form, the oracle deletion took the carve-out), with the
-/// expected bytes simply carrying the current reading. `\u{e004}b` in the id
-/// is the sequence a decode-once pass corrupts: `\u{e004}` introduces an
-/// escaped sentinel and `b` is one of its tags.
+/// cross-reference spellings. `\u{e004}b` in the id is the sequence a
+/// decode-once pass corrupts: `\u{e004}` introduces an escaped sentinel and `b`
+/// is one of its tags.
 const SENTINEL_ID_SOURCE: &str = concat!(
     "[#a\u{e004}b]\n",
     "The target.\n",

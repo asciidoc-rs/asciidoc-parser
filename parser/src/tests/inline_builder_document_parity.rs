@@ -4,10 +4,7 @@
 //! ([`inline_builder`](crate::content::inline_builder)'s test module) drive
 //! [`SubstitutionGroup::apply`](crate::content::SubstitutionGroup)
 //! on a bare [`Content`](crate::content::Content), which has no document
-//! catalog and so **cannot resolve cross-references**. (A whole-document
-//! sweep used to sit beside this one, driving a since-retired recorder that
-//! reconstructed trees from the string pipeline's rendered output; it
-//! retired along with that recorder.)
+//! catalog and so **cannot resolve cross-references**.
 //!
 //! That leaves one thing unverified, and it is the guarantee the whole
 //! single-pass design rests on: **the tree the single-pass builder produces,
@@ -35,8 +32,8 @@ use crate::{
     parser::{HtmlInlineRenderer, InlineRenderer, ModificationContext, QuoteScope, QuoteType},
 };
 
-/// One content location: what the string pipeline rendered, and the tree the
-/// builder produced for the same content.
+/// One content location: its rendered string, and the tree the builder produced
+/// for the same content.
 struct Location<'a, 'src> {
     what: String,
     rendered: String,
@@ -573,26 +570,15 @@ fn each_content_retains_the_attributes_of_its_own_point_in_the_document() {
     );
 }
 
-// The retirement of the deferred-cross-reference sentinel system: a deferred
-// content's rendering is a fold of its tree, taken at the end of resolution.
-//
-// The fold-against-template comparison that used to sit here
-// (`the_fold_reproduces_the_template_for_every_deferred_content`) retired with
-// the oracle pipeline: `rendered_from_template` rendered the placeholder
-// template the string pipeline captured on a production parse, and no
-// production content carries one any more. The golden-HTML assertions across
-// the suite are what hold that line now — they pinned the same bytes before
-// and after the pipeline stopped running, which is the byte-for-byte gate the
-// deletion increment itself was validated against.
+// A deferred content's rendering is a fold of its tree, taken at the end of
+// resolution. The golden-HTML assertions across the suite pin its bytes.
 
 #[test]
 fn at_least_one_fold_was_authoritative() {
     use crate::blocks::Block;
     // The tree, not just the rendered string, carries resolution's answer: a
     // resolved cross-reference is installed back into its own node, which is
-    // what `Content::refold` folds the rendering from. Pinned directly, since
-    // the fold-against-template comparison that used to make this observable
-    // retired with the oracle pipeline.
+    // what `Content::refold` folds the rendering from. Pinned directly.
     use crate::inlines::{InlineNode, RefVariant};
 
     let mut parser = parser();

@@ -750,12 +750,10 @@ fn fold_anchor(
 /// reason. The two are never both populated, so the branch is a straight
 /// either/or rather than a precedence rule.
 ///
-/// The node's `terms` mirrors what the
-/// (test-only) `inline_tree` recorder stores — the single
-/// shown term for a visible node, empty for a concealed one; the richer
-/// primary/secondary/tertiary structure the field can hold is left to a re-flow
-/// consumer to pin (the field is provisional, per its own doc comment),
-/// exactly as an anchor's `reftext` is.
+/// The node's `terms` holds the single shown term for a visible node, empty for
+/// a concealed one; the richer primary/secondary/tertiary structure the field
+/// can hold is left to a re-flow consumer to pin (the field is provisional, per
+/// its own doc comment), exactly as an anchor's `reftext` is.
 fn fold_index_term(
     index_term: &IndexTerm<'_>,
     renderer: &dyn InlineRenderer,

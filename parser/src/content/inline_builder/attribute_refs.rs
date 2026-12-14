@@ -86,23 +86,20 @@ use crate::{
 /// synthesized run's own `value` to the match string too — flagged
 /// [`synthesized`](super::quotes::Piece::synthesized) rather than opaque —
 /// so `apply_character_replacements`'s pattern sweep, still ahead in the
-/// effective order, can match inside it exactly as it would over any other
-/// run (a follow-up to this step, closing the gap this doc comment used to
-/// describe). Most **macro** families are recognized inside an expanded value
-/// too, for the same reason and by the same mechanism: a family that computes
-/// every value it holds from the match string gates recognition on
+/// effective order, can match inside it exactly as it would over any other run.
+/// Most **macro** families are recognized inside an expanded value too, for the
+/// same reason and by the same mechanism: a family that computes every value it
+/// holds from the match string gates recognition on
 /// [`range_is_verbatim_or_synthesized`](super::macros::image::range_is_verbatim_or_synthesized)
 /// rather than
 /// [`range_is_verbatim`](super::macros::image::range_is_verbatim), rejecting
-/// only an [`atomic`](super::quotes::Piece::atomic) piece. What still needs an
-/// honest `'src` slice, and so still defers, is an
-/// [`Attrlist`](crate::attributes::Attrlist)`<'src>`, which reads its own
-/// source span's bytes *as content* rather than merely as a location tag: an
-/// image macro's non-empty attribute list (`image:sunset.jpg[{caption}]`) and
-/// a link's attribute-list-bearing display text (`link:x[{text},role=hl]`).
-/// A *wholly* expanded `link:`/`mailto:` macro defers for a second reason of
-/// its own — see `link_macro_level`'s own scope note in
-/// [`macros::links`](super::macros).
+/// only an [`atomic`](super::quotes::Piece::atomic) piece. An
+/// [`Attrlist`](crate::attributes::Attrlist) needs no honest `'src` slice
+/// either, since it is parsed from the match string where its text is not
+/// verbatim. So an image macro's non-empty attribute list
+/// (`image:sunset.jpg[{caption}]`), a link's attribute-list-bearing display
+/// text (`link:x[{text},role=hl]`), and a *wholly* expanded `link:`/`mailto:`
+/// macro are all recognized too.
 ///
 /// [`AttributeMissing::Drop`]: crate::content::AttributeMissing::Drop
 /// [`AttributeMissing::DropLine`]: crate::content::AttributeMissing::DropLine
@@ -320,8 +317,7 @@ fn apply_attribute_references_recursive<'src>(
 /// # The shapes this defers
 ///
 /// Both are pinned by their own divergence tests, and both fall back to
-/// [`Literal`](Self::Literal) — the reference stays in place, exactly as it
-/// did before this increment.
+/// [`Literal`](Self::Literal) — the reference stays in place as literal text.
 ///
 /// - A **`Styled` span straddling a line break** at the content's top level. A
 ///   span is one opaque [`SPAN_PLACEHOLDER`](super::quotes::SPAN_PLACEHOLDER)
@@ -1578,12 +1574,11 @@ mod tests {
     #[test]
     fn a_replacement_inside_an_expanded_value_is_recognized() {
         // `replacements` still runs over an expanded
-        // value, so a `(C)` inside it becomes a `CharRef` — closing the gap
-        // `build_match_string` documented as a follow-up: a synthesized
-        // `Text` piece now contributes its own `value` to the match string
-        // (flagged [`synthesized`](super::super::quotes::Piece::synthesized)
-        // rather than opaque), so `apply_character_replacements`'s pattern
-        // sweep can match inside it exactly as it would over any other run.
+        // value, so a `(C)` inside it becomes a `CharRef`: a synthesized `Text`
+        // piece contributes its own `value` to the match string (flagged
+        // [`synthesized`](super::super::quotes::Piece::synthesized) rather than
+        // opaque), so `apply_character_replacements`'s pattern sweep can match
+        // inside it exactly as it would over any other run.
         let parser = parser_with_attribute("note", "(C) 2024");
         let nodes = build(Span::new("{note}"), &parser, None);
 
@@ -2135,9 +2130,8 @@ mod tests {
         // off the document's own header, and `SubstitutionGroup::apply` clones
         // the parser to build each content's tree — so a real paragraph whose
         // middle line drop-line removes folds to exactly its golden
-        // recording's rendered string. This is the shape that made this a
-        // *blocker* for the authoritative fold rather than an unclaimed form:
-        // golden tests already exercise it.
+        // recording's rendered string. Golden tests elsewhere exercise the same
+        // shape.
         use crate::blocks::{FindBlocks, IsBlock};
 
         let doc = Parser::default()
@@ -2168,10 +2162,8 @@ mod tests {
         // `subs=attributes+` trick: a listing block whose substitution list
         // puts `attributes` *first* renders `pass:quotes[…]`'s stored markup
         // escaped, and the tree `SubstitutionGroup::apply` builds alongside it
-        // must fold to exactly those bytes. This is the shape that makes the
-        // reversed order a *blocker* for the authoritative fold rather than an
-        // unclaimed form: a golden test already exercises it (see
-        // `attribute_entry_substitutions`).
+        // must fold to exactly those bytes. A golden test exercises the same
+        // shape (see `attribute_entry_substitutions`).
         use crate::blocks::{FindBlocks, IsBlock};
 
         let doc = Parser::default().parse(
@@ -2204,7 +2196,7 @@ mod tests {
         // would still show — and with them the line
         // correspondence a drop rests on. `MissingHandling::for_content`
         // therefore disables dropping for the whole content, leaving every
-        // reference literal (this step's pre-increment behavior).
+        // reference literal.
         let parser = parser_with_missing_mode("drop-line");
         let source = "_a\nb_ {undefined-thing}";
 

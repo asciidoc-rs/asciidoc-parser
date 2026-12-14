@@ -433,9 +433,7 @@ fn find_menu_matches<'src>(
 
 /// Builds one [`Ui`](InlineNode::Ui) menu node from a match
 /// [`find_menu_matches`]' gate accepts. It is **total**: with an opaque piece
-/// already excluded, every shape the pattern can match yields a node (the
-/// family's own "this increment defers" machinery retired with the gate that
-/// needed the match's capture groups to decide).
+/// already excluded, every shape the pattern can match yields a node.
 ///
 /// The menu name borrows from `'src` when it is verbatim, is recovered as an
 /// owned value from a [`synthesized`](Piece::synthesized) run (via
@@ -584,9 +582,9 @@ mod tests {
             "menu:Tools[Project, Build]",
             "menu:View[Tool Windows, Project, Structure]",
             // Menu: the `&gt;` submenu form, whose delimiters are escaped
-            // `CharRef`s by the time macros run (the relaxed gate this
-            // increment adds), with and without surrounding spaces, at one and
-            // several levels, and taking precedence over a comma.
+            // `CharRef`s by the time macros run, with and without surrounding
+            // spaces, at one and several levels, and taking precedence over a
+            // comma.
             "menu:View[Zoom > Reset]",
             "menu:View[Zoom>Reset]",
             "menu:File[Save As > PDF]",
@@ -1219,12 +1217,11 @@ mod tests {
 
     #[test]
     fn a_real_documents_ui_macro_crossing_an_entity_reaches_its_tree() {
-        // End-to-end, through the real parse path, for the piece class this
-        // increment admits: a keyboard macro whose key crosses an escaped
-        // special and a menu whose name crosses a restored entity. The
-        // rendered string and the fold of the block's own tree agree, and the
-        // tree carries recognized nodes rather than the literal text it used
-        // to.
+        // End-to-end, through the real parse path, for macros crossing an
+        // atomic piece: a keyboard macro whose key crosses an escaped special
+        // and a menu whose name crosses a restored entity. The rendered string
+        // and the fold of the block's own tree agree, and the tree carries
+        // recognized nodes rather than the literal text it used to.
         use crate::blocks::{FindBlocks, IsBlock};
 
         let doc = Parser::default().parse(

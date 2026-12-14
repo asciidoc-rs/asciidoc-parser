@@ -1,38 +1,30 @@
 //! A corpus-wide differential harness for the builder's recognition **side
 //! effects**.
 //!
-//! Recognizing a construct is not only about the bytes it renders. Five
-//! passes of the string pipeline also *write down* what they saw: an
-//! `image:` macro records its target in the asset catalog, a `link:`/`mailto:`
-//! macro and every auto-linked URL or address record theirs, an inline anchor
-//! (and a bibliography entry) registers its id in the reference catalog, an
-//! image whose `link=` names a dangerous scheme records a warning, and a
-//! `footnote:`/`footnoteref:` macro registers its numbered entry — text and
-//! deferred cross-references included — in the footnote catalog.
+//! Recognizing a construct is not only about the bytes it renders. Substitution
+//! also *writes down* what it saw: an `image:` macro records its target in the
+//! asset catalog, a `link:`/`mailto:` macro and every auto-linked URL or
+//! address record theirs, an inline anchor (and a bibliography entry) registers
+//! its id in the reference catalog, an image whose `link=` names a dangerous
+//! scheme records a warning, and a `footnote:`/`footnoteref:` macro registers
+//! its numbered entry — text and deferred cross-references included — in the
+//! footnote catalog.
 //! [`apply_macro_side_effects`](crate::content::inline_builder::apply_macro_side_effects)
-//! replays the first four from the tree, exactly once per parse and in the
-//! string pipeline's own pass order.
+//! replays the first four from the tree, exactly once per parse and in a fixed
+//! family-pass order.
 //!
 //! The **footnote** catalog is the one that cannot be staged, and the builder
-//! has always written it during the build: a footnote's number *is* its
-//! rendered marker, and a second `footnote:id[]` in the same content has to
-//! find the first one's id already registered. What the entry carried was
-//! another matter — until this increment it was the raw match string, in which
-//! an already-recognized construct is one opaque placeholder codepoint. It is
-//! compared here for the same reason the other four are (it is what the
-//! pipeline wrote down), but against the build itself rather than a replay.
+//! writes it during the build: a footnote's number *is* its rendered marker,
+//! and a second `footnote:id[]` in the same content has to find the first one's
+//! id already registered. It is compared here for the same reason the other
+//! four are, but against the build itself rather than a replay.
 //!
-//! Until now it was pinned only by hand-written fixtures inside its own
-//! module — one per ordering rule it has to honor. The blast-radius question
-//! (what breaks if `rendered_html()` becomes the fold today?) is exactly
-//! this: doing so would neither call the staged side effects nor sequence
-//! the fold against resolution. The sibling harness
+//! The sibling harness
 //! [`inline_builder_document_parity`](super::inline_builder_document_parity)
-//! closed the second half of that sentence. This one closes the first.
+//! covers how the fold is sequenced against resolution.
 //!
-//! The discipline is the same one this branch's other fold-parity corpora
-//! use: two independently-configured parsers see
-//! the same fixture, one through the real
+//! The discipline is the same one the other fold-parity corpora use: two
+//! independently-configured parsers see the same fixture, one through the real
 //! [`SubstitutionGroup::Normal`](crate::content::SubstitutionGroup) pipeline
 //! and one through [`build`](crate::content::inline_builder::build) plus the
 //! staged replay, and everything either side wrote down must match — the
@@ -43,10 +35,8 @@
 //! was `SubstitutionGroup::apply_string_pipeline`, retired along with the
 //! rest of the crate's string-substitution implementation; without the
 //! freeze every assertion below would now be comparing the builder against
-//! itself. The survey that scoped that retirement named this corpus as the
-//! second of the two *record-shaped* ones — a flat list of plainly serializable
-//! facts, needing a codec for its own record rather than the `InlineNode`
-//! serialization the tree-shaped corpora still owe. See [`frozen`] for why this
+//! itself. This corpus is *record-shaped* — a flat list of plainly serializable
+//! facts — so it needs a codec for its own record. See [`frozen`] for why this
 //! one round-trips the recording rather than comparing bytes, and [`key`] for
 //! why it is the first corpus whose recording key is not the fixture source
 //! alone.
@@ -485,8 +475,7 @@ fn corpus_parser() -> Parser {
 /// `configure` is called once per side rather than sharing one `Parser`: both
 /// sides register into the parser they are given, so a shared one would see
 /// every entry twice and every duplicate-id warning fire spuriously. The same
-/// two-independent-parsers discipline this branch's other fold-parity
-/// corpora use.
+/// two-independent-parsers discipline the other fold-parity corpora use.
 fn side_effects_with(
     source: &str,
     config: &str,
@@ -733,7 +722,7 @@ const CORPUS: &[&str] = &[
 /// `\u{e0f0}` (an opaque piece) on the tree's. That is a divergence in the
 /// *warning's payload*, and one the tree cannot close from its side: it has no
 /// string haystack to quote. Turning the warning off is what lets the
-/// registration underneath it be compared, which is this increment's subject.
+/// registration underneath it be compared.
 fn compat_mode_side_effects(source: &str) -> (SideEffects, SideEffects) {
     side_effects_with(source, "compat-mode", || {
         corpus_parser().with_intrinsic_attribute("compat-mode", "", ModificationContext::Anywhere)
@@ -768,9 +757,7 @@ fn a_compat_mode_footnoteref_registers_what_the_string_pipeline_does() {
 
 #[test]
 fn two_shapes_where_a_tree_built_footnote_entry_still_diverges() {
-    // Pinned rather than left to be rediscovered. Neither is a gap this
-    // increment opened — the entry used to be the raw match string, which
-    // diverged for *every* fixture above — and neither is one it can close.
+    // Pinned rather than left to be rediscovered.
 
     // 1. A passthrough (or a STEM expression) inside a footnote. The string
     //    pipeline restores a passthrough *after* the macros step, over the
@@ -1204,17 +1191,16 @@ fn the_replay_is_not_a_no_op_for_any_family() {
     );
 }
 
-// The replay wired for real: `SubstitutionGroup::apply` performs these four
-// from the tree, and the string pipeline's own copies are suppressed for the
-// same content. What follows pins that switch through a whole parse, where the
-// harness above pins the two sides against each other in isolation.
+// What follows pins the replay `SubstitutionGroup::apply` performs through a
+// whole parse, where the harness above pins the two sides against each other in
+// isolation.
 
 #[test]
 fn a_real_parse_records_each_side_effect_exactly_once() {
-    // The switch's own failure mode is not "nothing recorded" — the suite would
-    // be loud about that — but "recorded twice", which a `Vec`-backed catalog
-    // shows and a set-backed one would hide. Every fixture below carries a
-    // construct from a different family, and each must appear once.
+    // The replay's likely failure mode is not "nothing recorded" — the suite
+    // would be loud about that — but "recorded twice", which a `Vec`-backed
+    // catalog shows and a set-backed one would hide. Every fixture below
+    // carries a construct from a different family, and each must appear once.
     let mut parser = Parser::default()
         .with_catalog_assets(true)
         .with_intrinsic_attribute_bool("experimental", true, ModificationContext::Anywhere);
@@ -1241,10 +1227,9 @@ fn a_real_parse_records_each_side_effect_exactly_once() {
 
     // Pass order, not source order: the auto-link / formal-URL pass runs ahead
     // of the `link:`/`mailto:` macro pass, so `z` precedes `y` even though it
-    // is written after it. `apply_macro_side_effects` reproduces that
-    // ordering because it composes the families in the string pipeline's
-    // own order — the property `links::apply_link_side_effects` documents
-    // for itself.
+    // is written after it. `apply_macro_side_effects` reproduces that ordering
+    // because it composes the families in pass order — the property
+    // `links::apply_link_side_effects` documents for itself.
     assert_eq!(
         catalog.links().to_vec(),
         [
@@ -1265,10 +1250,8 @@ fn a_real_parse_records_each_side_effect_exactly_once() {
 #[test]
 fn a_duplicate_id_warns_once_through_a_real_parse() {
     // The duplicate-id warning is the one side effect driven by a *failed*
-    // registration, so it is the one the suppression could most easily double
-    // or lose: the string replacer raises it when `register_ref` returns `Err`,
-    // and a suppressed `register_ref` returns `Ok`. The replay's own call to
-    // the real catalog is what must raise it instead — exactly once.
+    // registration: the replay's own call to the real catalog is what must
+    // raise it, exactly once.
     let mut parser = Parser::default();
     let doc = parser.parse("[[dup]]One. [[dup]]Two.");
 
@@ -1285,14 +1268,10 @@ fn a_duplicate_id_warns_once_through_a_real_parse() {
 }
 
 #[test]
-fn a_description_list_term_still_registers_from_the_string_pipeline() {
-    // The carve-out, pinned. A term runs the substitution steps directly rather
-    // than through `SubstitutionGroup::apply` (see
-    // `blocks::list_item_marker::DefinedTerm::substitute`), so it builds no
-    // tree and has nothing to replay from — and it stays correct only
-    // because it never enters the suppression window, which lives inside
-    // `apply`. Hoisting the flag to cover a whole parse rather than one
-    // pass would drop this registration silently.
+fn a_description_list_term_registers_its_leading_anchor() {
+    // A term's leading anchor is registered from the term's own tree, by
+    // `SubstitutionGroup::apply_to_description_list_term`, rather than by the
+    // general replay. Skipping that rule would drop this registration silently.
     let mut parser = Parser::default();
     let doc = parser.parse("[[term-id]]A term:: its description.");
 
@@ -1305,19 +1284,13 @@ fn a_description_list_term_still_registers_from_the_string_pipeline() {
 
 #[test]
 fn a_passthrough_body_with_its_own_macros_registers_once() {
-    // The nesting case the save-and-*restore* exists for. A `pass:` macro with
-    // an explicit substitution list re-enters `SubstitutionGroup::apply` for
-    // its body while the outer content's suppression window is open, and
-    // closes a window of its own on the way out. Restoring the previous
-    // value is what leaves the outer content suppressed for everything
-    // *after* the passthrough; clearing it instead would let the string
-    // pipeline record `outer.png` alongside the replay's copy.
+    // The body of a `pass:` macro with an explicit substitution list is built
+    // and folded as a tree of its own. That nested build must not disturb the
+    // registration of anything *after* the passthrough.
     //
-    // The body's own image is not catalogued at all, on this branch or before
-    // it — a pre-existing gap in how a `pass:`-with-subs body reaches the
-    // catalog, unrelated to this switch and unchanged by it. What this fixture
-    // pins is the count for `outer.png`, which is what the flag's lifetime
-    // decides.
+    // The body ends at the first `]`, so `image:inner.png[I` is not a complete
+    // image macro and is not catalogued. What this fixture pins is the count
+    // for `outer.png`.
     let mut parser = Parser::default().with_catalog_assets(true);
 
     let doc = parser.parse("pass:m[image:inner.png[I]] then image:outer.png[O]");
@@ -1342,11 +1315,10 @@ fn a_passthrough_body_with_its_own_macros_registers_once() {
 #[test]
 fn a_callout_list_validates_against_tree_registered_callouts() {
     // `Parser::callout_defined` is what a callout list consults when it is
-    // parsed, one block after the listing that defines them. With the string
-    // pipeline's `register_callout` suppressed, the numbers it finds are the
-    // ones `apply_callout_side_effects` put there from the tree — so a list
-    // whose items match the callouts must produce no warning, and one that
-    // overshoots must still be caught.
+    // parsed, one block after the listing that defines them. The numbers it
+    // finds are the ones `apply_callout_side_effects` put there from the tree —
+    // so a list whose items match the callouts must produce no warning, and one
+    // that overshoots must still be caught.
     let mut parser = Parser::default();
 
     let doc = parser.parse(concat!(

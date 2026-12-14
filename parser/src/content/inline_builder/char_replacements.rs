@@ -738,8 +738,8 @@ mod tests {
     /// **post-replacement** step for `source`: the four steps [`build`] runs,
     /// in order (special characters, quotes, character replacements, post
     /// replacement), frozen into `snapshots/char_replacements.txt`. Attribute
-    /// references and macros were skipped — exactly as the additive builder
-    /// skips them — so the fixtures deliberately contain neither.
+    /// references and macros were skipped, so the fixtures deliberately contain
+    /// neither.
     fn golden_replacements(source: &str) -> String {
         crate::content::inline_builder::snapshot::recorded("char_replacements", source)
     }

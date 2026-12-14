@@ -140,11 +140,9 @@ fn xref_target_and_derived(
 
 /// Both the `xref:` macro form and the `<<id>>` shorthand (seen here as
 /// `&lt;&lt;id&gt;&gt;`, since specials run before macros) are recognized.
-/// Triggers on either the macro prefix or the shorthand's `&lt;&lt;` opener,
-/// mirroring the string step's `text.contains("&lt;&lt;") ||
-/// (found_macroish && text.contains("xref:"))` guard. Shared between
-/// [`xref_macros_level`]'s pre-build sniff and its post-build one, so the two
-/// answers cannot drift apart.
+/// Triggers on either the macro prefix or the shorthand's `&lt;&lt;` opener.
+/// Shared between [`xref_macros_level`]'s pre-build sniff and its post-build
+/// one, so the two answers cannot drift apart.
 fn xref_prefilter(s: &str) -> bool {
     s.contains("xref:") || s.contains("&lt;&lt;")
 }
@@ -166,9 +164,7 @@ pub(super) fn xref_macros_level<'src>(
     // Cheap pre-filter: both the `xref:` macro form and the `<<id>>` shorthand
     // (seen here as `&lt;&lt;id&gt;&gt;`, since specials run before macros) are
     // recognized. The prefilter triggers on either the macro prefix or the
-    // shorthand's `&lt;&lt;` opener, mirroring the string step's
-    // `text.contains("&lt;&lt;") || (found_macroish && text.contains("xref:"))`
-    // guard.
+    // shorthand's `&lt;&lt;` opener.
     if digrams & XREF_DIGRAMS == 0 || !xref_prefilter(s) {
         return nodes;
     }
@@ -457,11 +453,7 @@ fn find_xref_matches<'src>(
         // dropping the backslash keeps the rest of the match as its
         // **own original nodes** (a rendered span or an escaped special
         // among them), which fold back to exactly the bytes the
-        // replacer's `caps[0][1..]` emits. (This is the same
-        // check-order fix the `footnoteref:` and menu increments made
-        // for their own families; before it, an escaped `\xref:sec[*
-        // bold*]` whose match the gate rejected was left unrecognized,
-        // backslash and all.)
+        // replacer's `caps[0][1..]` emits.
         if whole.as_str().starts_with('\\') {
             matches.push(MacroMatch {
                 kind: MacroMatchKind::Unescape {
@@ -632,10 +624,9 @@ fn shorthand_id_range(s: &str, inner: &std::ops::Range<usize>) -> std::ops::Rang
 /// fallback). See [`xref_macro_text`] for how a text carrying an attribute
 /// list (an `=`) is interpreted.
 ///
-/// As in the additive builder generally, this performs *no* recognition side
-/// effect — notably it does **not** register the reference for resolution
-/// itself; that happens once per parse, at fold time, via
-/// `xref_segment_from_node`.
+/// As in the builder generally, this performs *no* recognition side effect —
+/// notably it does **not** register the reference for resolution itself; that
+/// happens once per parse, at fold time, via `xref_segment_from_node`.
 #[allow(clippy::too_many_arguments)]
 fn build_xref_node<'src>(
     target: std::ops::Range<usize>,
@@ -894,10 +885,9 @@ fn plain_xref_text<'src>(
 /// carrying a merely *escaped* `<`, which the gate does admit, is an entity
 /// by macro time, so this builder never sees a bare `<` there.
 ///
-/// As in the additive builder generally, this performs *no* recognition side
-/// effect — notably it does **not** register the reference for resolution
-/// itself; that happens once per parse, at fold time, via
-/// `xref_segment_from_node`.
+/// As in the builder generally, this performs *no* recognition side effect —
+/// notably it does **not** register the reference for resolution itself; that
+/// happens once per parse, at fold time, via `xref_segment_from_node`.
 fn build_xref_shorthand_node<'src>(
     inner: std::ops::Range<usize>,
     full: &std::ops::Range<usize>,
@@ -1087,8 +1077,8 @@ mod tests {
     /// unresolved fallback. Unlike [`golden_macros`], the macros step
     /// defers a cross-reference to a placeholder rather than rendering it,
     /// so the placeholder must be finalized — no catalog resolution runs,
-    /// so the result is the unresolved-fallback rendering the additive
-    /// builder's fold (always unresolved) must reproduce.
+    /// so the result is the unresolved-fallback rendering the builder's fold
+    /// (always unresolved) must reproduce.
     fn golden_xref_with(source: &str, _parser: &Parser) -> String {
         crate::content::inline_builder::snapshot::recorded("xref_macros", source)
     }
@@ -1552,9 +1542,8 @@ mod tests {
     #[test]
     fn a_real_documents_empty_shorthand_text_reaches_its_tree() {
         // End-to-end, through the real parse path, and with the reference
-        // *resolved*: this is the shape that makes the form a blocker for the
-        // fold rather than an unclaimed one — a golden test
-        // already exercises it (`xref_should_use_title_of_target_as_link_text_
+        // *resolved*. A golden test exercises the same shape
+        // (`xref_should_use_title_of_target_as_link_text_
         // when_explicit_link_text_is_empty` in `tests/asciidoctor_rb/
         // links_test.rs`, part of the ported `asciidoctor` test suite).
         // Resolution reaches the node too: the positional mirror skips a list
@@ -2233,11 +2222,10 @@ mod tests {
         // **author** can write them: `build_match_string` stands an opaque
         // piece in as a private-use codepoint, so every one reaching the gate
         // is the author's own. They make the tokening ambiguous exactly where
-        // this increment reads a value as a *string* — the search for a token
+        // this family reads a value as a *string* — the search for a token
         // cannot tell the author's bytes from the pass's own, and would splice
         // a node's source into the author's text while leaving the real token
-        // standing. Such a text defers, which is what the per-slot check this
-        // increment replaced did for the same bytes.
+        // standing. Such a text defers.
         for source in [
             "xref:sec[*b*,role=\u{96}0\u{97}hl]",
             "xref:sec[*b*,role=hl\u{96}0\u{97}]",
@@ -2268,12 +2256,11 @@ mod tests {
 
     #[test]
     fn a_computed_attribute_read_as_a_string_takes_the_untranslated_source() {
-        // The boundary this increment moved, drawn per **slot**: a `window=`,
-        // a `role=`, or an `xrefstyle=` is read as a **string**, and an
-        // enclosed span has no bytes to be read as — its markup exists only at
-        // fold time. That used to leave the whole reference unrecognized.
-        // Now the slot takes the *source* the author wrote for the piece,
-        // which is a value a string can hold, and the reference is recognized.
+        // A boundary drawn per **slot**: a `window=`, a `role=`, or an
+        // `xrefstyle=` is read as a **string**, and an enclosed span has no
+        // bytes to be read as — its markup exists only at fold time. So the
+        // slot takes the *source* the author wrote for the piece, which is a
+        // value a string can hold, and the reference is recognized.
         let nodes = build_src(Span::new("xref:sec[*a*,role=*b*]"));
         let reference = assert_xref(&nodes[0]);
         assert_eq!(reference.roles.len(), 1);
@@ -3046,13 +3033,13 @@ mod tests {
 
     #[test]
     fn a_real_documents_attribute_listed_xref_text_over_a_span_reaches_its_tree() {
-        // End-to-end, through the real parse path, on the shape that named this
-        // increment: an attribute-list reference text enclosing a rendered
-        // span. The block's tree folds to the rendered string byte-for-byte —
-        // the span's markup written once, by the fold — and carries the
-        // reference as a node rather than the literal macro it used to. Driven
-        // in block content and in a heading's own title, whose `Title` group
-        // runs the same macros step.
+        // End-to-end, through the real parse path, on this shape: an
+        // attribute-list reference text enclosing a rendered span. The block's
+        // tree folds to the rendered string byte-for-byte — the span's markup
+        // written once, by the fold — and carries the reference as a node
+        // rather than the literal macro it used to. Driven in block content and
+        // in a heading's own title, whose `Title` group runs the same macros
+        // step.
         use crate::blocks::{Block, FindBlocks, IsBlock};
 
         let doc = Parser::default().parse(concat!(

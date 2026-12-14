@@ -179,9 +179,9 @@ static INLINE_ANCHOR: LazyLock<Regex> = LazyLock::new(|| {
 /// or a filtered block's joined seed) *is* recognized — the run contributes its
 /// expanded value to the match string directly.
 ///
-/// As in the additive builder generally, this performs *no* recognition side
-/// effect itself; [`apply_biblio_side_effects`] performs the `register_ref`
-/// call once per parse, after the tree is built and folded.
+/// As in the builder generally, this performs *no* recognition side effect
+/// itself; [`apply_biblio_side_effects`] performs the `register_ref` call once
+/// per parse, after the tree is built and folded.
 pub(super) fn biblio_anchor_level<'src>(
     nodes: Vec<InlineNode<'src>>,
     root: Span<'src>,
@@ -202,9 +202,8 @@ pub(super) fn biblio_anchor_level<'src>(
 
     let (s, pieces) = build_match_string(&nodes, masked);
 
-    // Cheap pre-filter, mirroring the string step's own `text.contains("[[[")`
-    // guard: the pattern is `^`-anchored, so only content *starting* with the
-    // triple bracket can match at all.
+    // Cheap pre-filter: the pattern is `^`-anchored, so only content *starting*
+    // with the triple bracket can match at all.
     if !s.starts_with("[[[") {
         return nodes;
     }
@@ -402,8 +401,8 @@ pub(super) fn find_anchor_matches<'src>(
 /// Builds one [`Anchor`](InlineNode::Anchor) node from an inline-anchor match,
 /// recovering the id's exact text via [`text_slice`] so the fold reproduces
 /// `<a id="…"></a>` exactly. Returns `None` only when
-/// the id crosses an [`atomic`](Piece::atomic) piece (see below) — a form this
-/// increment still defers.
+/// the id crosses an [`atomic`](Piece::atomic) piece (see below) — a form that
+/// stays deferred.
 ///
 /// Two spellings share this builder: the `[[id,reftext]]` shorthand (groups
 /// 2/3) and the `anchor:id[reftext]` macro (groups 4/5). Exactly one id group
@@ -432,14 +431,13 @@ pub(super) fn find_anchor_matches<'src>(
 /// escaped special is left non-verbatim; because it never reaches the flow
 /// (the anchor renders from its id alone), the anchor is still recognized but
 /// its `reftext` is left `None` rather than sliced wrongly — a narrower
-/// boundary than the id's own, and a shape a re-flow consumer can refine later
-/// (the field is provisional, per the node's Phase-0 note).
+/// boundary than the id's own, and a shape a re-flow consumer can refine later.
 ///
-/// As in the additive builder generally, this performs *no* recognition side
-/// effect itself — notably it does **not** `register_ref` the id in the catalog
-/// (so a cross-reference can resolve against it), nor emit the duplicate-id
-/// warning; [`apply_ref_side_effects`] performs both once per parse, after the
-/// tree is built and folded.
+/// As in the builder generally, this performs *no* recognition side effect
+/// itself — notably it does **not** `register_ref` the id in the catalog (so a
+/// cross-reference can resolve against it), nor emit the duplicate-id warning;
+/// [`apply_ref_side_effects`] performs both once per parse, after the tree is
+/// built and folded.
 fn build_anchor_node<'src>(
     caps: &regex::Captures<'_>,
     full: &std::ops::Range<usize>,
@@ -657,7 +655,7 @@ fn structural_anchor_reftext<'src>(
 /// [`Footnote`](InlineNode::Footnote), and
 /// [`IndexTerm`](InlineNode::IndexTerm) children, and an
 /// [`Anchor`](InlineNode::Anchor)'s own `reftext` — mirroring exactly where the
-/// image and link increments' own side-effect functions recurse.
+/// image and link families' own side-effect functions recurse.
 ///
 /// The five are every nested node list an [`InlineNode`] holds: the four
 /// `children` fields, and an [`Anchor`](InlineNode::Anchor)'s `reftext`, which
@@ -1995,11 +1993,9 @@ mod tests {
         // The same boundary as the test above, reached at the tree's root
         // instead of a nested splice: `build_from_value`'s synthesized-seed
         // path (the shape `Content::from_filtered_lines`
-        // produces for a genuinely multi-line, filtered block) now also
-        // recognizes an anchor, mirroring `mod.rs`'s own
-        // `a_macro_construct_is_deferred_when_the_whole_seed_is_synthesized`
-        // — which still pins this boundary for the *other* macro families
-        // (link/image/xref) this increment does not touch.
+        // produces for a genuinely multi-line, filtered block) also recognizes
+        // an anchor, mirroring `mod.rs`'s own
+        // `a_macro_construct_is_recognized_when_the_whole_seed_is_synthesized`.
         use crate::content::inline_builder::build_from_value;
 
         let filtered = "see [[target]] here";
@@ -2379,7 +2375,7 @@ mod tests {
             // without cataloging its id).
             "[[[1984]]] Orwell, George.",
             // Not at the start of the entry: the `^`-anchored pass declines it,
-            // exactly as the string step does.
+            // exactly as Asciidoctor does.
             "See [[[mid]]] inline.",
             // A backslash is not an escape here — `\\[[[x]]]` does not begin
             // with `[[[`, so it is not a bibliography anchor at all.

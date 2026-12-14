@@ -1918,8 +1918,7 @@ impl Parser {
     ///
     /// Takes `&self` so it can be called during substitution. `template` is
     /// the single-pass builder's structured fold of the footnote's subtree
-    /// (see [`fold_deferring_xrefs`]), which never enters the escaped
-    /// sentinel form the string pipeline's entries were held in.
+    /// (see [`fold_deferring_xrefs`]).
     ///
     /// [`fold_deferring_xrefs`]: crate::content::inline_builder::fold_deferring_xrefs
     pub(crate) fn define_footnote(
@@ -2051,14 +2050,12 @@ impl Parser {
     /// buffer. The builder runs against a counter-safe clone whose warning
     /// buffer is discarded, so its diagnostics have to be carried across to the
     /// real parser — but that clone's buffer also collects warnings the builder
-    /// records **incidentally**, through machinery it shares with the string
-    /// pipeline: an [`Attrlist`](crate::attributes::Attrlist) parse expands
-    /// attribute references over the list's own text, and where that text is a
-    /// match string rather than document source, the resulting
+    /// records **incidentally**: an [`Attrlist`](crate::attributes::Attrlist)
+    /// parse expands attribute references over the list's own text, and where
+    /// that text is a match string rather than document source, the resulting
     /// `attribute-missing` warning carries an offset that cannot be mapped
-    /// back. The string pipeline discards exactly those at its own site (see
-    /// `PassthroughRestoreReplacer`); carrying the clone's whole buffer across
-    /// would surface them mislocated against the document root
+    /// back. Carrying the clone's whole buffer across would surface them
+    /// mislocated against the document root
     /// (`passthrough_attrlist_drop_line_does_not_leak_a_mislocated_warning`
     /// catches it).
     ///

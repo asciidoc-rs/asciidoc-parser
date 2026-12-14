@@ -467,7 +467,7 @@ impl SubstitutionGroup {
     /// step, so a term whose remainder held a macro registered the macro's
     /// **source** as its reference text (`[[x]]image:a.png[]Term` registered
     /// `image:a.png[]Term`); the fold of the same nodes gives the rendering
-    /// instead, which is what every other reference text on this branch is.
+    /// instead, which is what every other reference text is.
     ///
     /// Being the tree's **first** node is the whole of "at the start of the
     /// term": that is what the regex's `^` anchor said, and the two agree

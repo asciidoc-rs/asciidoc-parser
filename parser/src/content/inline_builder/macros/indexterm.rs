@@ -43,7 +43,7 @@ static INLINE_INDEXTERM: LazyLock<Regex> = LazyLock::new(|| {
     .unwrap()
 });
 
-/// Mirrors the string step's guard: a shorthand needs a `((` … `))` pair (its
+/// Mirrors Asciidoctor's own guard: a shorthand needs a `((` … `))` pair (its
 /// parens are not special, so they reach the macros step intact), and a
 /// macro form needs a `:[` and `dexterm` (matching both `indexterm:` and
 /// `indexterm2:`). Shared between [`indexterm_macros_level`]'s pre-build
@@ -67,10 +67,10 @@ pub(super) fn indexterm_macros_level<'src>(
 ) -> Vec<InlineNode<'src>> {
     let (s, pieces, digrams) = level.shifted(&nodes, ctx, masked);
 
-    // Cheap pre-filter mirroring the string step's guard: a shorthand needs a
-    // `((` … `))` pair (its parens are not special, so they reach the macros
-    // step intact), and a macro form needs a `:[` and `dexterm` (matching both
-    // `indexterm:` and `indexterm2:`).
+    // Cheap pre-filter: a shorthand needs a `((` … `))` pair (its parens are
+    // not special, so they reach the macros step intact), and a macro form
+    // needs a `:[` and `dexterm` (matching both `indexterm:` and
+    // `indexterm2:`).
     if digrams & INDEXTERM_DIGRAMS == 0 || !indexterm_prefilter(s) {
         return nodes;
     }
@@ -117,13 +117,14 @@ struct RecognizedIndexterm<'src> {
 /// earlier-recognized
 /// [`Styled`](crate::inlines::Styled)/[`Ref`](crate::inlines::Ref), carried
 /// here as a single [`SPAN_PLACEHOLDER`] rather than its rendered markup). A
-/// visible term crossing such a span is **deferred** — the match is left as
-/// literal source for a later increment, pinned by a divergence test. An
-/// `indexterm2:[…]` term carrying an attribute list (an `=`, whose first
-/// positional attribute becomes the shown term) is *not*: the list decides
-/// only which of the argument's own bytes are shown, so
+/// visible term *enclosing* such a span carries it as a node instead (see
+/// below). An `indexterm2:[…]` term carrying an attribute list (an `=`, whose
+/// first positional attribute becomes the shown term) is recognized too: the
+/// list decides only which of the argument's own bytes are shown, so
 /// [`shown_macro_term`] consumes it here and the node carries the same
-/// already-substituted text every other visible spelling gives it.
+/// already-substituted text every other visible spelling gives it. Only an
+/// argument that is *both* an attribute list and crossing such a span is
+/// **deferred** — left as literal source, pinned by a divergence test.
 ///
 /// A term crossing a [`synthesized`](Piece::synthesized) run (an attribute
 /// expansion, or — reached at a tree's root — a filtered multi-line block's
@@ -144,18 +145,17 @@ struct RecognizedIndexterm<'src> {
 /// that run *before* it need nothing: their construct is already a node when
 /// the term encloses it.
 ///
-/// The **macro** spellings (`indexterm:[…]`, `indexterm2:[…]`) keep their shown
-/// text as a string alone. An attribute list's shown term is the value
-/// [`Attrlist::parse`](Attrlist) returns for its first positional attribute,
-/// which is not a range of this level's match string, so nodes built from that
-/// range would not agree with it — and this family cannot tell that case from
-/// the plain one before the list is parsed. What such a term's text encloses
+/// The `indexterm2:[…]` macro does the same unless its argument is an attribute
+/// list. A list's shown term is the value [`Attrlist::parse`](Attrlist) returns
+/// for its first positional attribute, which is not a range of this level's
+/// match string, so nodes built from that range would not agree with it, and
+/// such a term keeps its shown text as a string alone. What that text encloses
 /// therefore stays unreached by the later families; pinned by a divergence
 /// test.
 ///
-/// As in the additive builder generally, this performs *no* recognition side
-/// effect; the HTML backend generates no index, so there is nothing to record
-/// here regardless.
+/// As in the builder generally, this performs *no* recognition side effect; the
+/// HTML backend generates no index, so there is nothing to record here
+/// regardless.
 fn find_indexterm_matches<'src>(
     s: &str,
     nodes: &[InlineNode<'src>],
@@ -471,7 +471,7 @@ fn emit_shown_term_range<'src>(
 }
 
 /// Builds the [`MacroMatch`] for an index-term **macro** (`indexterm:[…]` /
-/// `indexterm2:[…]`), or `None` when this increment defers it.
+/// `indexterm2:[…]`), or `None` when it is deferred.
 ///
 /// A concealed `indexterm:[…]` is always recognized (it renders nothing, so its
 /// argument is never reconstructed). A visible `indexterm2:[…]`'s term is
@@ -1251,11 +1251,10 @@ mod tests {
 
     #[test]
     fn an_indexterm2_attribute_list_becomes_a_node_carrying_only_its_shown_term() {
-        // The shape the increment asserts: the attribute list is *consumed*
-        // rather than carried. An index term's whole render surface is its
-        // shown term, so the node holds the same already-substituted text
-        // every other visible spelling gives it — and no `Attrlist`, which is
-        // what the deferral this closes had been waiting on.
+        // The attribute list is *consumed* rather than carried. An index term's
+        // whole render surface is its shown term, so the node holds the same
+        // already-substituted text every other visible spelling gives it — and
+        // no `Attrlist`.
         let source = "indexterm2:[Coffee, region=Kona]";
         let nodes = build_src(Span::new(source));
 
@@ -1281,12 +1280,11 @@ mod tests {
 
     #[test]
     fn a_real_documents_indexterm2_attribute_lists_fold_to_their_rendered_strings() {
-        // End-to-end, through the real parse path, on the shape that named
-        // this increment: an `indexterm2:[…]` whose argument is an attribute
-        // list must show the same term the rendered string carries — in a
-        // heading's own title as well as in block content — so a tree that
-        // left the macro literal would regress the moment `rendered_html()`
-        // becomes a fold of this tree.
+        // End-to-end, through the real parse path, on this shape: an
+        // `indexterm2:[…]` whose argument is an attribute list must show the
+        // same term the rendered string carries — in a heading's own title as
+        // well as in block content — so a tree that left the macro literal
+        // would regress `rendered_html()`.
         use crate::blocks::{FindBlocks, IsBlock};
 
         let doc = crate::Parser::default().parse(concat!(
@@ -1507,9 +1505,9 @@ mod tests {
         // different text and cannot be carried; the term stays a string and the
         // later families have nothing to descend into.
         //
-        // Closing this needs the narrowing itself expressed as a range of the
-        // match string, the way [`shown_term_range`] already expresses `trim`
-        // and the `see` strip — its own increment.
+        // Closing this would need the narrowing itself expressed as a range of
+        // the match string, the way [`shown_term_range`] already expresses
+        // `trim` and the `see` strip.
         for source in [
             r"indexterm2:[a term with a link:t.html[T\] inside,region=Kona] end",
             "indexterm2:[a term with https://t.example inside,region=Kona] end",
@@ -1745,12 +1743,11 @@ mod tests {
 
     #[test]
     fn a_real_documents_escaped_paren_wrapped_shorthands_fold_to_their_rendered_strings() {
-        // End-to-end, through the real parse path, on the shape that named this
-        // increment: an escaped paren-wrapped shorthand renders as its nested
-        // term between two literal parens, so a tree that left the whole match
-        // literal would regress the moment `rendered_html()` becomes a fold of
-        // this tree. Driven in block content and in a heading's own title,
-        // whose `Title` group runs the same macros step.
+        // End-to-end, through the real parse path, on this shape: an escaped
+        // paren-wrapped shorthand renders as its nested term between two
+        // literal parens, so a tree that left the whole match literal would
+        // regress `rendered_html()`. Driven in block content and in a heading's
+        // own title, whose `Title` group runs the same macros step.
         use crate::blocks::{FindBlocks, IsBlock};
 
         let doc = crate::Parser::default().parse(concat!(
@@ -1812,12 +1809,11 @@ mod tests {
 
     #[test]
     fn a_real_documents_span_enclosing_terms_fold_to_their_rendered_strings() {
-        // End-to-end, through the real parse path, on the shape that named this
-        // increment: a visible term enclosing a rendered span shows that span's
-        // markup, so a tree that left the whole match literal would regress the
-        // moment `rendered_html()` becomes a fold of this tree. Driven in block
-        // content and in a heading's own title, whose `Title` group runs the
-        // same macros step.
+        // End-to-end, through the real parse path, on this shape: a visible
+        // term enclosing a rendered span shows that span's markup, so a tree
+        // that left the whole match literal would regress `rendered_html()`.
+        // Driven in block content and in a heading's own title, whose `Title`
+        // group runs the same macros step.
         use crate::blocks::{FindBlocks, IsBlock};
 
         let doc = crate::Parser::default().parse(concat!(
