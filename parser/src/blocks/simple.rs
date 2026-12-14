@@ -2,12 +2,15 @@ use crate::{
     HasSpan, Parser, Span,
     attributes::Attrlist,
     blocks::{
-        ChildBlocks, CompoundDelimitedBlock, ContentModel, IsBlock, ListItemMarker,
-        RawDelimitedBlock, TableBlock,
+        AdmonitionVariant, BreakType, ChildBlocks, CompoundDelimitedBlock, ContentModel, IsBlock,
+        ListItemMarker, RawDelimitedBlock, TableBlock,
         caption::assign_block_caption,
         metadata::{BlockMetadata, block_title_text},
+        quote::starts_unstyled_quote,
+        starts_with_admonition_label,
     },
     content::{Content, SubstitutionGroup},
+    document::Attribute,
     inlines::InlineNode,
     span::MatchedItem,
     strings::CowStr,
@@ -279,6 +282,15 @@ impl<'src> SimpleBlock<'src> {
     pub fn style(&self) -> SimpleBlockStyle {
         self.style
     }
+
+    /// Reports whether this block consists of nothing but comment lines.
+    ///
+    /// This parser retains such a comment as a paragraph with no content.
+    pub(crate) fn is_comment_only(&self) -> bool {
+        self.style == SimpleBlockStyle::Paragraph
+            && self.content.is_empty()
+            && self.content.original().starts_with("//")
+    }
 }
 
 /// Parse the content-bearing lines for this block.
@@ -417,30 +429,22 @@ fn parse_lines<'src>(
         }
 
         // A leading line comment sitting directly above a line that begins a
-        // new block — block metadata (a `.Title`, or a `[...]`
-        // attribute list or `[[...]]` anchor) or a block delimiter (a
-        // delimited block or a table) — must not absorb that line as
-        // paragraph content. Terminate the comment-only block here so
-        // the following line gets a fresh dispatch and can attach as
-        // metadata to (or open) the block it decorates. Without this,
-        // the first such line after the comment is swallowed as
-        // paragraph text. This is scoped to the case where only comment lines
-        // have been consumed so far (`filtered_lines` still empty); once real
+        // new block must not absorb that line as paragraph content. Terminate
+        // the comment-only block here so the following line gets a fresh
+        // dispatch. This is scoped to the case where only comment lines have
+        // been consumed so far (`filtered_lines` still empty); once real
         // content has accumulated, the general stop conditions below take over.
-        // Like the section-heading case above, it applies at the top level and
-        // in paragraph style only. The `[...]` test mirrors the general
-        // attribute-line stop below (it treats any bracketed line as a block
-        // boundary, valid metadata or not), so a comment directly above such a
-        // line is split the same way `text` directly above it already is.
-        if !stop_for_list_items
+        //
+        // Inside a list, this applies only to a block attached by a `+`
+        // continuation (`preserve_literal_indent`). An item's principal text
+        // begins after the marker on the marker's own line, so a leading `//`
+        // there is not a comment line.
+        if (!stop_for_list_items || preserve_literal_indent)
             && skipped_comment_line
             && filtered_lines.is_empty()
             && style == SimpleBlockStyle::Paragraph
-            && (block_title_text(line).is_some()
-                || (line.starts_with('[') && line.ends_with(']'))
-                || RawDelimitedBlock::is_valid_delimiter(&line)
-                || CompoundDelimitedBlock::is_valid_delimiter(&line)
-                || TableBlock::is_table_delimiter(&line))
+            && (starts_new_block(next, attrlist.as_ref(), parser)
+                || (stop_for_list_items && line.data() == "+"))
         {
             break;
         }
@@ -640,6 +644,65 @@ impl<'src> HasSpan<'src> for SimpleBlock<'src> {
     fn span(&self) -> Span<'src> {
         self.source
     }
+}
+
+/// Reports whether the first line of `source` begins something other than an
+/// ordinary paragraph, so that a comment line directly above it must not draw
+/// it into the comment's own block.
+///
+/// This mirrors the dispatch in [`Block::parse`](crate::blocks::Block), other
+/// than section headings, which are subject to their own rule (see
+/// [`is_section_header`]). It needs to be accurate only in one direction: a
+/// line that is reported here but that the dispatch then declines is parsed as
+/// a paragraph of its own, which renders the same as the merged form.
+///
+/// `attrlist` is the attribute list of the block that the comment is part of.
+/// A block style declared there can claim the text as its own content.
+fn starts_new_block(source: Span<'_>, attrlist: Option<&Attrlist<'_>>, parser: &Parser) -> bool {
+    let line = source.take_normalized_line().item;
+
+    // Block metadata and delimiters are block boundaries whatever the style.
+    // Any bracketed line is taken as such, whether or not it is valid metadata.
+    // This matches the treatment of such a line directly below paragraph text.
+    if block_title_text(line).is_some()
+        || (line.starts_with('[') && line.ends_with(']'))
+        || RawDelimitedBlock::is_valid_delimiter(&line)
+        || CompoundDelimitedBlock::is_valid_delimiter(&line)
+        || TableBlock::is_table_delimiter(&line)
+    {
+        return true;
+    }
+
+    let block_style = attrlist.and_then(|attrlist| attrlist.block_style());
+
+    // These styles turn any paragraph into a block of their own kind, whatever
+    // its text looks like.
+    if let Some(block_style) = block_style
+        && (matches!(block_style, "quote" | "verse")
+            || AdmonitionVariant::from_style(block_style).is_some())
+    {
+        return false;
+    }
+
+    let is_block_macro = line.ends_with(']')
+        && ["image::", "video::", "audio::", "toc::"]
+            .iter()
+            .any(|name| line.starts_with(name));
+
+    if is_block_macro
+        || BreakType::from_line(line.data()).is_some()
+        || ListItemMarker::parse(line, parser).is_some()
+    {
+        return true;
+    }
+
+    // The remaining forms are read as plain text in a paragraph that declares a
+    // style (e.g. `[normal]` or `[example]`).
+    block_style.is_none()
+        && (line.starts_with([' ', '\t'])
+            || starts_with_admonition_label(line)
+            || starts_unstyled_quote(source)
+            || (line.starts_with(':') && Attribute::parse(source, parser).is_some()))
 }
 
 /// Reports whether `line` is a section heading (so a paragraph that has already

@@ -355,20 +355,7 @@ impl<'src> QuoteBlock<'src> {
 
         // The paragraph extends to the first blank line.
         let para = read_paragraph(metadata.block_start);
-        let data = para.data();
-
-        // Locate the attribution line: the first line that begins with `--`
-        // followed by whitespace and at least one more character. Splits the
-        // paragraph into the quoted text and the attribution text.
-        let (quoted, attribution_text) = split_at_attribution_line(data)?;
-
-        // The quoted text, with surrounding whitespace removed, must be wrapped
-        // in double quotes.
-        let inner = quoted
-            .trim_end()
-            .strip_prefix('"')
-            .and_then(|s| s.strip_suffix('"'))
-            .filter(|inner| !inner.is_empty())?;
+        let (inner, attribution_text) = split_quoted_paragraph(para.data())?;
 
         // The quoted text, with the surrounding quotes removed, becomes the
         // blockquote content. Build a span that points just past the opening
@@ -765,6 +752,33 @@ fn split_at_attribution_line(data: &str) -> Option<(&str, &str)> {
     // `line_start` is always a line boundary, so `split_at` never lands inside
     // a character.
     attribution.map(|(start, text)| (data.split_at(start).0, text))
+}
+
+/// Splits a quoted paragraph into the text inside its double quotes and the
+/// text of its attribution line. Returns `None` if `data`, a full paragraph,
+/// does not have this shape.
+fn split_quoted_paragraph(data: &str) -> Option<(&str, &str)> {
+    // Locate the attribution line, which separates the quoted text from the
+    // attribution text.
+    let (quoted, attribution_text) = split_at_attribution_line(data)?;
+
+    // The quoted text, with surrounding whitespace removed, must be wrapped in
+    // double quotes.
+    let inner = quoted
+        .trim_end()
+        .strip_prefix('"')
+        .and_then(|s| s.strip_suffix('"'))
+        .filter(|inner| !inner.is_empty())?;
+
+    Some((inner, attribution_text))
+}
+
+/// Returns `true` if `source` begins a blockquote that is recognized by its
+/// text alone: a Markdown-style blockquote or a quoted paragraph.
+pub(crate) fn starts_unstyled_quote(source: Span<'_>) -> bool {
+    is_markdown_marker_line(source.take_normalized_line().item.data())
+        || (source.starts_with('"')
+            && split_quoted_paragraph(read_paragraph(source).data()).is_some())
 }
 
 /// Returns the span of the paragraph that begins at `source`: all lines up to

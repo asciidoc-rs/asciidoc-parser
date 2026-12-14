@@ -1526,3 +1526,172 @@ mod comment_directly_above_metadata {
         assert_eq!(blocks[0].rendered_html_content(), Some("Hello world"));
     }
 }
+
+/// A line comment (`//`) sitting directly above a block of any kind must not
+/// draw that block's first line into a paragraph (#1422).
+mod comment_directly_above_block {
+    use crate::{blocks::SimpleBlockStyle, tests::prelude::*};
+
+    /// Describes each block as its context plus its rendered content, if any,
+    /// with nested blocks in parentheses. A block with no content is a retained
+    /// comment.
+    fn outline<'a>(blocks: impl Iterator<Item = &'a crate::blocks::Block<'a>>) -> String {
+        blocks
+            .map(|block| {
+                let context = match block {
+                    crate::blocks::Block::Simple(simple) => match simple.style() {
+                        SimpleBlockStyle::Literal => "literal".to_owned(),
+                        _ if simple.content().is_empty() => "comment".to_owned(),
+                        _ => "paragraph".to_owned(),
+                    },
+                    _ => block.raw_context().to_string(),
+                };
+
+                let children = outline(block.child_blocks());
+
+                if !children.is_empty() {
+                    format!("{context}({children})")
+                } else if let Some(content) = block.rendered_html_content()
+                    && !content.is_empty()
+                {
+                    format!("{context}:{content}")
+                } else {
+                    context
+                }
+            })
+            .collect::<Vec<_>>()
+            .join(" ")
+    }
+
+    #[track_caller]
+    fn check(input: &str, expected: &str) {
+        let doc = Parser::default().parse(input);
+        assert_eq!(outline(doc.child_blocks()), expected, "input: {input:?}");
+    }
+
+    #[test]
+    fn at_top_level() {
+        for (below, expected) in [
+            (
+                "* a\n* b",
+                "list(list_item(paragraph:a) list_item(paragraph:b))",
+            ),
+            (". a", "list(list_item(paragraph:a))"),
+            ("  * a", "list(list_item(paragraph:a))"),
+            ("Term:: Definition", "list(list_item(paragraph:Definition))"),
+            ("<1> a", "list(list_item(paragraph:a))"),
+            ("NOTE: Text", "admonition:Text"),
+            ("image::x.png[]", "image"),
+            ("video::x.mp4[]", "video"),
+            ("audio::x.mp3[]", "audio"),
+            ("toc::[]", "toc"),
+            ("'''", "thematic_break"),
+            ("<<<", "page_break"),
+            (" a", "literal:a"),
+            ("\ta", "literal:a"),
+            ("> a", "quote(paragraph:a)"),
+            ("\"a\"\n-- me", "quote:a"),
+            (":foo: bar\n\n{foo}", "attribute paragraph:bar"),
+        ] {
+            check(
+                &format!("Text\n\n// comment\n{below}"),
+                &format!("paragraph:Text comment {expected}"),
+            );
+        }
+    }
+
+    #[test]
+    fn after_several_comment_lines() {
+        check(
+            "Text\n\n// one\n// two\n* a",
+            "paragraph:Text comment list(list_item(paragraph:a))",
+        );
+    }
+
+    #[test]
+    fn lookalikes_stay_in_the_paragraph() {
+        for below in ["image::x.png", "\"a\" b", ":foo bar", "*a*b", "NOTE:a"] {
+            let doc = Parser::default().parse(&format!("Text\n\n// comment\n{below}"));
+            assert_eq!(doc.child_blocks().count(), 2, "below: {below:?}");
+        }
+    }
+
+    #[test]
+    fn paragraph_text_is_not_interrupted() {
+        check(
+            "Text\n// comment\n* a\n// comment\nNOTE: b",
+            "paragraph:Text\n* a\nNOTE: b",
+        );
+    }
+
+    #[test]
+    fn declared_style_claims_the_text() {
+        // These styles apply to a paragraph whatever its text looks like.
+        check("[verse]\n// comment\n* a", "verse:* a");
+        check("[quote]\n// comment\nNOTE: a", "quote:NOTE: a");
+        check("[NOTE]\n// comment\n> a", "admonition:&gt; a");
+
+        // Other styles rule out only the forms that depend on there being no
+        // style.
+        check("[normal]\n// comment\nNOTE: a", "paragraph:NOTE: a");
+        check(
+            "[example]\n// comment\n* a",
+            "comment list(list_item(paragraph:a))",
+        );
+    }
+
+    #[test]
+    fn in_list_continuation() {
+        for (below, expected) in [
+            ("NOTE: Text", "admonition:Text"),
+            ("image::x.png[]", "image"),
+            ("'''", "thematic_break"),
+            (". a", "list(list_item(paragraph:a))"),
+            (" a", "literal:a"),
+            ("+\na", "paragraph:a"),
+        ] {
+            check(
+                &format!("* z\n+\n// comment\n{below}"),
+                &format!("list(list_item(paragraph:z comment {expected}))"),
+            );
+        }
+    }
+
+    #[test]
+    fn in_list_continuation_above_sibling_item() {
+        check(
+            "* z\n+\n// comment\n* y",
+            "list(list_item(paragraph:z comment) list_item(paragraph:y))",
+        );
+    }
+
+    #[test]
+    fn in_list_continuation_above_delimited_block() {
+        // The comment uses up the continuation, so a delimited block below it
+        // ends the list (matching Asciidoctor).
+        check(
+            "* z\n+\n// comment\n----\na\n----",
+            "list(list_item(paragraph:z comment)) listing:a",
+        );
+    }
+
+    #[test]
+    fn in_list_continuation_above_blank_line() {
+        check(
+            "* z\n+\n// comment\n\nNOTE: Text",
+            "list(list_item(paragraph:z comment)) admonition:Text",
+        );
+    }
+
+    #[test]
+    fn below_empty_description_list_term() {
+        check(
+            "T::\n// comment\n* a",
+            "list(list_item(list(list_item(paragraph:a))))",
+        );
+        check(
+            "T::\n// comment\nU:: a",
+            "list(list_item list_item(paragraph:a))",
+        );
+    }
+}

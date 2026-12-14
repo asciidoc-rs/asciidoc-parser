@@ -28,6 +28,37 @@ pub enum BreakType {
     Page,
 }
 
+impl BreakType {
+    /// Returns the type of break that `data`, a full line with any trailing
+    /// whitespace removed, describes, or `None` if it isn't a break.
+    pub(crate) fn from_line(data: &str) -> Option<Self> {
+        match data {
+            // The `-`/`*` markdown-style thematic breaks are spec-recognized.
+            // Asciidoctor additionally accepts the `_` forms (`___`, `_ _ _`)
+            // to ease Markdown migration, and this crate matches that. Only
+            // exactly three repeating characters count: a run of four or more
+            // underscores (`____`) is a quote block delimiter, so extended `_`
+            // runs are deliberately not matched here (unlike the apostrophe run
+            // handled below).
+            //
+            // Asciidoctor also tolerates 0–3 leading spaces before any of these
+            // markers. This crate intentionally does not: the marker must start
+            // at column 1, consistent with how AsciiDoc treats leading-space
+            // lines generally (they become literal paragraphs). This divergence
+            // is deliberate and settled, not a pending gap.
+            "---" | "- - -" | "***" | "* * *" | "___" | "_ _ _" => Some(Self::Thematic),
+            "<<<" => Some(Self::Page),
+
+            // A run of three or more apostrophes is a thematic break. The
+            // AsciiDoc language reference documents the canonical `'''` form,
+            // but Asciidoctor recognizes any longer run (`''''`, `'''''`, ...),
+            // and this crate matches that.
+            _ if data.len() >= 3 && data.bytes().all(|b| b == b'\'') => Some(Self::Thematic),
+            _ => None,
+        }
+    }
+}
+
 impl std::fmt::Debug for BreakType {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
@@ -64,34 +95,7 @@ impl<'src> Break<'src> {
         _parser: &mut Parser,
     ) -> Option<MatchedItem<'src, Self>> {
         let line = metadata.block_start.take_normalized_line();
-        let data = line.item.data();
-
-        let type_ = match data {
-            // The `-`/`*` markdown-style thematic breaks are spec-recognized.
-            // Asciidoctor additionally accepts the `_` forms (`___`, `_ _ _`)
-            // to ease Markdown migration, and this crate matches that. Only
-            // exactly three repeating characters count: a run of four or more
-            // underscores (`____`) is a quote block delimiter, so extended `_`
-            // runs are deliberately not matched here (unlike the apostrophe run
-            // handled below).
-            //
-            // Asciidoctor also tolerates 0–3 leading spaces before any of these
-            // markers. This crate intentionally does not: the marker must start
-            // at column 1, consistent with how AsciiDoc treats leading-space
-            // lines generally (they become literal paragraphs). This divergence
-            // is deliberate and settled, not a pending gap.
-            "---" | "- - -" | "***" | "* * *" | "___" | "_ _ _" => BreakType::Thematic,
-            "<<<" => BreakType::Page,
-
-            // A run of three or more apostrophes is a thematic break. The
-            // AsciiDoc language reference documents the canonical `'''` form,
-            // but Asciidoctor recognizes any longer run (`''''`, `'''''`, ...),
-            // and this crate matches that.
-            _ if data.len() >= 3 && data.bytes().all(|b| b == b'\'') => BreakType::Thematic,
-            _ => {
-                return None;
-            }
-        };
+        let type_ = BreakType::from_line(line.item.data())?;
 
         let source: Span = metadata.source.trim_remainder(line.after);
         let source = source.slice(0..source.trim().len());
