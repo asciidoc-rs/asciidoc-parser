@@ -7,24 +7,21 @@ on:
       - opened
       - reopened
       - synchronize
-      - labeled
   push:
     branches:
       - main
 
-# Every job below is gated on the same condition: run automatically for
-# pushes, for pull requests whose head branch lives in this repository
-# (pushing a branch here already requires write access, so those are
-# trusted — this covers maintainers, dependabot, and Claude Code and
-# other agent-authored PRs alike). Pull requests from forks await a human
-# adding the "safe to test" label.
+# Trust for pull requests from forks is enforced by GitHub, not by this
+# workflow: the repository's "Approval for running fork pull request workflows
+# from contributors" Actions setting holds those runs until a maintainer
+# approves them. That setting must stay at "Require approval for all external
+# contributors". Pull requests whose head branch lives in this repository run
+# automatically, because pushing a branch here already requires write access.
+# GitHub never exposes secrets to runs from forks, even approved ones, so steps
+# that need a secret must also check that the head branch is in this repository.
 jobs:
   tests:
     name: Unit tests
-    if: |
-      github.event_name != 'pull_request' ||
-      github.event.pull_request.head.repo.full_name == github.repository ||
-      contains(github.event.pull_request.labels.*.name, 'safe to test')
 
     runs-on: ${{ matrix.os }}
 
@@ -71,10 +68,6 @@ jobs:
 
   test-direct-minimal-versions:
     name: Unit tests with minimum versions of direct dependencies
-    if: |
-      github.event_name != 'pull_request' ||
-      github.event.pull_request.head.repo.full_name == github.repository ||
-      contains(github.event.pull_request.labels.*.name, 'safe to test')
 
     runs-on: ${{ matrix.os }}
 
@@ -100,10 +93,6 @@ jobs:
 
   publish-preflight:
     name: Preflight crate publish
-    if: |
-      github.event_name != 'pull_request' ||
-      github.event.pull_request.head.repo.full_name == github.repository ||
-      contains(github.event.pull_request.labels.*.name, 'safe to test')
 
     runs-on: ${{ matrix.os }}
 
@@ -131,10 +120,6 @@ jobs:
 
   clippy_check:
     name: Clippy
-    if: |
-      github.event_name != 'pull_request' ||
-      github.event.pull_request.head.repo.full_name == github.repository ||
-      contains(github.event.pull_request.labels.*.name, 'safe to test')
 
     runs-on: ubuntu-latest
 
@@ -156,10 +141,6 @@ jobs:
 
   cargo_fmt:
     name: Enforce Rust code format
-    if: |
-      github.event_name != 'pull_request' ||
-      github.event.pull_request.head.repo.full_name == github.repository ||
-      contains(github.event.pull_request.labels.*.name, 'safe to test')
 
     runs-on: ubuntu-latest
 
@@ -178,10 +159,6 @@ jobs:
 
   taplo_fmt:
     name: Enforce TOML format
-    if: |
-      github.event_name != 'pull_request' ||
-      github.event.pull_request.head.repo.full_name == github.repository ||
-      contains(github.event.pull_request.labels.*.name, 'safe to test')
 
     runs-on: ubuntu-latest
 
@@ -199,10 +176,6 @@ jobs:
 
   docs_rs:
     name: Preflight docs.rs build
-    if: |
-      github.event_name != 'pull_request' ||
-      github.event.pull_request.head.repo.full_name == github.repository ||
-      contains(github.event.pull_request.labels.*.name, 'safe to test')
 
     runs-on: ubuntu-latest
 
@@ -230,10 +203,6 @@ jobs:
 
   internal_docs:
     name: Verify internal crate documentation
-    if: |
-      github.event_name != 'pull_request' ||
-      github.event.pull_request.head.repo.full_name == github.repository ||
-      contains(github.event.pull_request.labels.*.name, 'safe to test')
 
     runs-on: ubuntu-latest
 
@@ -253,10 +222,6 @@ jobs:
 
   cargo-deny:
     name: License / vulnerability audit
-    if: |
-      github.event_name != 'pull_request' ||
-      github.event.pull_request.head.repo.full_name == github.repository ||
-      contains(github.event.pull_request.labels.*.name, 'safe to test')
 
     runs-on: ubuntu-latest
 
@@ -281,10 +246,6 @@ jobs:
 
   unused_deps:
     name: Check for unused dependencies
-    if: |
-      github.event_name != 'pull_request' ||
-      github.event.pull_request.head.repo.full_name == github.repository ||
-      contains(github.event.pull_request.labels.*.name, 'safe to test')
 
     runs-on: ubuntu-latest
 
@@ -307,10 +268,6 @@ jobs:
 
   benchmarks:
     name: Test performance on benchmarks
-    if: |
-      github.event_name != 'pull_request' ||
-      github.event.pull_request.head.repo.full_name == github.repository ||
-      contains(github.event.pull_request.labels.*.name, 'safe to test')
 
     permissions:
       contents: read
@@ -332,17 +289,13 @@ jobs:
         run: cargo codspeed build
 
       - name: Run the benchmarks
-        uses: CodSpeedHQ/action@373d6868929f444bc08d901fd0eb0ad52a8875ea # v5.2.1
+        uses: CodSpeedHQ/action@78102a468f96d8e0ccb92d0ec49425753fc42062 # v5.6.0
         with:
           mode: instrumentation
           run: cargo codspeed run
 
   spec-coverage:
     name: Generate spec coverage
-    if: |
-      github.event_name != 'pull_request' ||
-      github.event.pull_request.head.repo.full_name == github.repository ||
-      contains(github.event.pull_request.labels.*.name, 'safe to test')
 
     runs-on: ubuntu-latest
 

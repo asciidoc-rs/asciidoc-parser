@@ -233,7 +233,8 @@ impl InterpretedValue {
             let inner = captures.get(2).map_or("", |m| m.as_str());
 
             let rendered = match captures.get(1).map(|m| m.as_str()) {
-                // `pass:[…]` with no substitution list keeps its content verbatim.
+                // `pass:[…]` with no substitution list keeps its content
+                // verbatim.
                 None => inner.to_string(),
 
                 Some(subs) => {
