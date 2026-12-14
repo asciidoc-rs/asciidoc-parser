@@ -1,4 +1,4 @@
-//! An admonition paragraph or a styled quote or verse paragraph that is
+//! An admonition paragraph or any kind of quote or verse paragraph that is
 //! attached to a list item ends where that list item ends.
 //!
 //! The expected results match the output of Asciidoctor 2.0.26.
@@ -157,4 +157,109 @@ fn below_attached_comment() {
 fn includes_list_marker_outside_list() {
     check_all("{p}\n* a", "{x}\n* a)");
     check_all("{p}\n. a\n* b", "{x}\n. a\n* b)");
+}
+
+/// Markdown-style blockquotes and quoted paragraphs, which are recognized by
+/// their text alone.
+mod unstyled_quote {
+    use super::outline;
+    use crate::tests::prelude::*;
+
+    /// Like `outline`, but includes the contents of Markdown-style blockquotes,
+    /// which aren't available from `child_blocks`.
+    fn outline_quotes(blocks: &[crate::blocks::Block<'_>]) -> String {
+        blocks
+            .iter()
+            .map(|block| match block {
+                crate::blocks::Block::Quote(quote) if quote.content().is_none() => {
+                    format!("quote({})", outline(quote.blocks().iter()))
+                }
+
+                crate::blocks::Block::List(_) | crate::blocks::Block::ListItem(_) => {
+                    let children: Vec<_> = block.child_blocks().cloned().collect();
+                    format!("{}({})", block.raw_context(), outline_quotes(&children))
+                }
+
+                _ => outline(std::iter::once(block)),
+            })
+            .collect::<Vec<_>>()
+            .join(" ")
+    }
+
+    #[track_caller]
+    fn check(input: &str, expected: &str) {
+        let doc = Parser::default().parse(input);
+        let blocks: Vec<_> = doc.child_blocks().cloned().collect();
+        assert_eq!(outline_quotes(&blocks), expected, "input: {input:?}");
+    }
+
+    #[test]
+    fn markdown_ends_at_item_of_enclosing_list() {
+        check(
+            "* a\n+\n> x\n* b",
+            "list(list_item(paragraph(a) quote(paragraph(x))) list_item(paragraph(b)))",
+        );
+
+        check(
+            "* a\n+\n> x\n> y\nz\n* b",
+            "list(list_item(paragraph(a) quote(paragraph(x\ny\nz))) list_item(paragraph(b)))",
+        );
+
+        check(
+            "* a\n** b\n+\n> x\n* c",
+            "list(list_item(paragraph(a) list(list_item(paragraph(b) quote(paragraph(x))))) list_item(paragraph(c)))",
+        );
+    }
+
+    #[test]
+    fn markdown_includes_other_list_markers() {
+        check(
+            "* a\n+\n> x\n. b",
+            "list(list_item(paragraph(a) quote(paragraph(x\n. b))))",
+        );
+
+        // A marker that is part of the quoted text creates a list there.
+        check(
+            "* a\n+\n> * x\n* b",
+            "list(list_item(paragraph(a) quote(list(list_item(paragraph(x))))) list_item(paragraph(b)))",
+        );
+
+        check("> x\n* a", "quote(paragraph(x\n* a))");
+    }
+
+    #[test]
+    fn markdown_ends_at_continuation() {
+        check(
+            "* a\n+\n> x\n+\ny\n* b",
+            "list(list_item(paragraph(a) quote(paragraph(x)) paragraph(y)) list_item(paragraph(b)))",
+        );
+
+        check("> x\n* a\n+\ny", "quote(paragraph(x\n* a)) paragraph(+\ny)");
+    }
+
+    #[test]
+    fn markdown_ends_at_start_of_another_block() {
+        check(
+            "* a\n+\n> x\n[[q]]\n* b",
+            "list(list_item(paragraph(a) quote(paragraph(x))) list_item(paragraph(b)))",
+        );
+
+        check(
+            "> x\n[[q]]\n* b",
+            "quote(paragraph(x)) list(list_item(paragraph(b)))",
+        );
+    }
+
+    #[test]
+    fn blank_line_then_continuation_attaches_to_ancestor() {
+        check(
+            "* a\n** b\n+\n> x\n\n+\ny",
+            "list(list_item(paragraph(a) list(list_item(paragraph(b) quote(paragraph(x)))) paragraph(y)))",
+        );
+
+        check(
+            "* a\n** b\n+\n\"x\"\n-- z\n\n+\ny",
+            "list(list_item(paragraph(a) list(list_item(paragraph(b) quote(x))) paragraph(y)))",
+        );
+    }
 }

@@ -203,7 +203,7 @@ impl<'src> QuoteBlock<'src> {
 
         // A Markdown-style blockquote, introduced by a `>` marker.
         if first_line.data().starts_with('>') {
-            return Self::parse_markdown(metadata, parser);
+            return Self::parse_markdown(metadata, parser, parent_list_markers);
         }
 
         // A quoted paragraph: text wrapped in double quotes followed by a `-- `
@@ -356,13 +356,13 @@ impl<'src> QuoteBlock<'src> {
     ) -> Option<MatchAndWarnings<'src, Option<MatchedItem<'src, Self>>>> {
         // A quoted paragraph must begin with a double quote. Test that on the
         // block's first byte *before* scanning the whole paragraph.
-        // `read_quoted_paragraph_after` (below) walks every line up to the next
+        // `read_paragraph_after` (below) walks every line up to the next
         // blank line, so testing the first byte here avoids that scan
         // for the common non-quoted paragraph: without it, a long run
         // of non-blank lines that never forms a quoted paragraph is
         // rescanned in full for every block, making the parse O(n²) on
         // pathological input (e.g. thousands of consecutive delimiter
-        // lines with no blank line between them). `read_quoted_paragraph_after`
+        // lines with no blank line between them). `read_paragraph_after`
         // starts at `block_start`, so a paragraph beginning with `"`
         // shares this first byte — testing it here loses nothing.
         if !metadata.block_start.data().starts_with('"') {
@@ -371,7 +371,7 @@ impl<'src> QuoteBlock<'src> {
 
         // The paragraph extends to the first blank line or the start of another
         // block.
-        let after = read_quoted_paragraph_after(metadata.block_start, parser, parent_list_markers);
+        let after = read_paragraph_after(metadata.block_start, parser, parent_list_markers);
         let para = metadata.block_start.trim_remainder(after);
         let (inner, attribution_text) = split_quoted_paragraph(para.data())?;
 
@@ -408,7 +408,7 @@ impl<'src> QuoteBlock<'src> {
                     anchor_reftext: metadata.anchor_reftext,
                     attrlist: metadata.attrlist.clone(),
                 },
-                after: after.discard_empty_lines(),
+                after: discard_empty_lines_outside_list(after, parent_list_markers),
             }),
             warnings: vec![],
         })
@@ -424,6 +424,7 @@ impl<'src> QuoteBlock<'src> {
     fn parse_markdown(
         metadata: &BlockMetadata<'src>,
         parser: &mut Parser,
+        parent_list_markers: Option<&[ListItemMarker<'src>]>,
     ) -> Option<MatchAndWarnings<'src, Option<MatchedItem<'src, Self>>>> {
         let first_line = metadata.block_start.take_normalized_line().item;
 
@@ -445,12 +446,12 @@ impl<'src> QuoteBlock<'src> {
             return None;
         }
 
-        // The blockquote spans the paragraph: every line up to the first blank
-        // line. Within it, each line's `>` marker is stripped (a bare `>`
-        // becomes a blank line); a line with no marker is a lazy continuation
-        // and is kept as-is.
-        let chunk = read_paragraph(metadata.block_start);
-        let after = read_paragraph_after(metadata.block_start);
+        // The blockquote spans the paragraph, which extends to the first blank
+        // line or the start of another block. Within it, each line's `>` marker
+        // is stripped (a bare `>` becomes a blank line); a line with no marker
+        // is a lazy continuation and is kept as-is.
+        let after = read_paragraph_after(metadata.block_start, parser, parent_list_markers);
+        let chunk = metadata.block_start.trim_remainder(after);
 
         let mut lines: Vec<String> = chunk
             .data()
@@ -533,7 +534,7 @@ impl<'src> QuoteBlock<'src> {
                     anchor_reftext: metadata.anchor_reftext,
                     attrlist: metadata.attrlist.clone(),
                 },
-                after: after.discard_empty_lines(),
+                after: discard_empty_lines_outside_list(after, parent_list_markers),
             }),
             warnings,
         })
@@ -802,39 +803,35 @@ pub(crate) fn starts_unstyled_quote(
         || (source.starts_with('"')
             && split_quoted_paragraph(
                 source
-                    .trim_remainder(read_quoted_paragraph_after(
-                        source,
-                        parser,
-                        parent_list_markers,
-                    ))
+                    .trim_remainder(read_paragraph_after(source, parser, parent_list_markers))
                     .data(),
             )
             .is_some())
 }
 
-/// Returns the span that follows the quoted paragraph beginning at `source`.
-/// Like any other paragraph, it ends at a blank line or at a line that begins
-/// another block. Inside a list item (if `parent_list_markers` is given), it
-/// also ends at a list continuation or at an item of any enclosing list.
+/// Returns the span that follows the quoted paragraph or Markdown-style
+/// blockquote beginning at `source`. Like any other paragraph, it ends at a
+/// blank line, at a list continuation, or at a line that begins another block.
+/// Inside a list item (if `parent_list_markers` is given), it also ends at an
+/// item of any enclosing list.
 ///
 /// Stopping at those lines also keeps the parse linear: the text scanned here
 /// is the same text that is consumed as an ordinary paragraph if it turns out
 /// not to be a quoted one, so it isn't scanned again for each block that
 /// follows.
-fn read_quoted_paragraph_after<'src>(
+fn read_paragraph_after<'src>(
     source: Span<'src>,
     parser: &Parser,
     parent_list_markers: Option<&[ListItemMarker<'_>]>,
 ) -> Span<'src> {
     let mut next = source.take_normalized_line().after;
     while let Some(line) = next.take_non_empty_line() {
-        let leaves_list_item = parent_list_markers.is_some_and(|markers| {
-            line.item.data() == "+"
-                || ListItemMarker::parse(line.item, parser)
-                    .is_some_and(|mi| markers.iter().any(|marker| marker.is_match_for(&mi.item)))
+        let is_enclosing_list_item = parent_list_markers.is_some_and(|markers| {
+            ListItemMarker::parse(line.item, parser)
+                .is_some_and(|mi| markers.iter().any(|marker| marker.is_match_for(&mi.item)))
         });
 
-        if leaves_list_item || interrupts_paragraph(&line.item) {
+        if line.item.data() == "+" || is_enclosing_list_item || interrupts_paragraph(&line.item) {
             break;
         }
 
@@ -843,20 +840,18 @@ fn read_quoted_paragraph_after<'src>(
     next
 }
 
-/// Returns the span of the paragraph that begins at `source`: all lines up to
-/// (but not including) the first blank line.
-fn read_paragraph(source: Span<'_>) -> Span<'_> {
-    source.trim_remainder(read_paragraph_after(source))
-}
-
-/// Returns the span that follows the paragraph beginning at `source` (starting
-/// at the first blank line or end of input).
-fn read_paragraph_after(source: Span<'_>) -> Span<'_> {
-    let mut next = source;
-    while let Some(line) = next.take_non_empty_line() {
-        next = line.after;
+/// Discards the blank lines that follow a block, unless the block is inside a
+/// list item (if `parent_list_markers` is given). There, the list item needs to
+/// see them, because they determine what the lines below them belong to.
+fn discard_empty_lines_outside_list<'src>(
+    after: Span<'src>,
+    parent_list_markers: Option<&[ListItemMarker<'src>]>,
+) -> Span<'src> {
+    if parent_list_markers.is_some() {
+        after
+    } else {
+        after.discard_empty_lines()
     }
-    next
 }
 
 impl<'src> IsBlock<'src> for QuoteBlock<'src> {
