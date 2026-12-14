@@ -611,14 +611,13 @@ fn cross_document_resolution() {
     // `xrefstyle` formatting keeps working (see
     // `xrefstyle_carries_across_documents`).
     let mut index = HashMap::new();
-    for id in ["b-topic"] {
-        if let Some(entry) = doc_b.catalog().get_ref(id) {
-            index.insert(
-                entry.id.clone(),
-                ResolvedReference::from_entry(format!("doc-b.html#{id}"), entry),
-            );
-        }
+    if let Some(entry) = doc_b.catalog().get_ref("b-topic") {
+        index.insert(
+            entry.id.clone(),
+            ResolvedReference::from_entry("doc-b.html#b-topic".to_string(), entry),
+        );
     }
+
     let resolver = CrossDocResolver { index };
 
     // Document A still has the pending reference until we resolve it.

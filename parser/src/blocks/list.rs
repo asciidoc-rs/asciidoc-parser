@@ -1325,6 +1325,51 @@ mod tests {
     }
 
     #[test]
+    fn lines_starting_with_c_or_d_paren_are_a_paragraph_not_a_roman_list() {
+        // Only `i`, `v`, and `x` (either case) spell a Roman-numeral marker,
+        // so a prose enumeration reaching `c)` stays a paragraph.
+        let doc = crate::Parser::default().parse("c) third option\nd) fourth option");
+
+        let blocks: Vec<_> = doc.child_blocks().collect();
+        assert_eq!(blocks.len(), 1);
+        assert_eq!(blocks[0].raw_context().as_ref(), "paragraph");
+
+        assert!(doc.warnings().next().is_none());
+    }
+
+    #[test]
+    fn explicit_roman_list_ends_at_thirty_nine() {
+        // Because `l` is not a marker letter, `xxxix)` (39) is the highest
+        // numeral in standard form that an explicit marker can spell. This is
+        // a deliberate match for Asciidoctor, which treats `xl)` as text.
+
+        // With no blank line, the `xl)` line continues the text of item 39.
+        let doc = crate::Parser::default().parse("xxxviii) a\nxxxix) b\nxl) c");
+
+        let blocks: Vec<_> = doc.child_blocks().collect();
+        assert_eq!(blocks.len(), 1);
+        assert_eq!(blocks[0].raw_context().as_ref(), "list");
+
+        let items: Vec<_> = blocks[0].child_blocks().collect();
+        assert_eq!(items.len(), 2);
+        assert_eq!(items[1].span().data(), "xxxix) b\nxl) c");
+
+        assert!(doc.warnings().next().is_none());
+
+        // After a blank line, the `xl)` line starts a paragraph instead.
+        let doc = crate::Parser::default().parse("xxxviii) a\n\nxxxix) b\n\nxl) c");
+
+        let blocks: Vec<_> = doc.child_blocks().collect();
+        assert_eq!(blocks.len(), 2);
+        assert_eq!(blocks[0].raw_context().as_ref(), "list");
+        assert_eq!(blocks[0].child_blocks().count(), 2);
+        assert_eq!(blocks[1].raw_context().as_ref(), "paragraph");
+        assert_eq!(blocks[1].span().data(), "xl) c");
+
+        assert!(doc.warnings().next().is_none());
+    }
+
+    #[test]
     fn marker_style_single_dot() {
         let list = list_parse(". Item one\n. Item two\n").unwrap();
         assert_eq!(list.item.marker_style(), Some("arabic"));

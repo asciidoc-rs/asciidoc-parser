@@ -959,8 +959,8 @@ mod tests {
             "no break here\nsecond line",
             "line one +\nline two\nline three +\nline four",
             "trailing space but no plus \nnext",
-            // A `+` and a newline are both present, but no line ends in ` +`, so
-            // no break is recognized.
+            // A `+` and a newline are both present, but no line ends in ` +`,
+            // so no break is recognized.
             "a + b\nc",
             // The content ends exactly in a break, so nothing trails the last
             // one.
