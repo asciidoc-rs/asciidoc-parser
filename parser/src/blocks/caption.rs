@@ -18,7 +18,10 @@
 //! [`IsBlock::number`]: crate::blocks::IsBlock::number
 
 use crate::{
-    Parser, attributes::Attrlist, blocks::is_built_in_context, document::InterpretedValue,
+    Parser,
+    attributes::Attrlist,
+    blocks::{AdmonitionVariant, is_built_in_context},
+    document::InterpretedValue,
 };
 
 /// Maps a block context to the document attribute that supplies its caption
@@ -80,8 +83,15 @@ pub(crate) fn assign_block_caption(
     attrlist: Option<&Attrlist<'_>>,
     has_title: bool,
 ) -> Option<Caption> {
-    let resolved_context = attrlist
-        .and_then(|attrlist| attrlist.block_style())
+    let style = attrlist.and_then(|attrlist| attrlist.block_style());
+
+    // An admonition style masquerades over an example block. The result isn't
+    // an example, so it must not consume that context's counter.
+    if raw_context == "example" && style.and_then(AdmonitionVariant::from_style).is_some() {
+        return None;
+    }
+
+    let resolved_context = style
         .filter(|style| is_built_in_context(style))
         .unwrap_or(raw_context);
 
@@ -538,5 +548,26 @@ mod tests {
             .map(|b| b.caption().map(str::to_string))
             .collect();
         assert_eq!(captions, vec![Some("Figure 1. ".to_string())]);
+    }
+
+    #[test]
+    fn admonition_over_example_does_not_consume_example_number() {
+        // The admonition masquerades over an example block, but it isn't
+        // numbered, so the first real example is still "Example 1.". (Issue
+        // #1421)
+        let doc = Parser::default()
+            .parse(".One\n[NOTE]\n====\na\n====\n\n.Two\n====\nb\n====\n\n.Three\n====\nc\n====");
+        let captions: Vec<_> = doc
+            .child_blocks()
+            .map(|b| (b.caption().map(str::to_string), b.number()))
+            .collect();
+        assert_eq!(
+            captions,
+            vec![
+                (None, None),
+                (Some("Example 1. ".to_string()), Some(1)),
+                (Some("Example 2. ".to_string()), Some(2)),
+            ]
+        );
     }
 }
