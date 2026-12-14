@@ -139,11 +139,14 @@ impl<'src> QuoteBlock<'src> {
     /// Returns `None` (without consuming the block) when the content is not a
     /// blockquote, so that the caller can fall through to other block parsers.
     ///
-    /// `parent_list_markers` is given if the block is inside a list item.
+    /// `parent_list_markers` is given if the block is inside a list item, in
+    /// which case `is_continuation` tells whether it was attached by a `+`
+    /// continuation.
     pub(crate) fn parse(
         metadata: &BlockMetadata<'src>,
         parser: &mut Parser,
         parent_list_markers: Option<&[ListItemMarker<'src>]>,
+        is_continuation: bool,
     ) -> Option<MatchAndWarnings<'src, Option<MatchedItem<'src, Self>>>> {
         let style = metadata.attrlist.as_ref().and_then(|a| a.block_style());
         let styled_type = match style {
@@ -182,7 +185,13 @@ impl<'src> QuoteBlock<'src> {
                 return None;
             }
 
-            return Self::parse_styled_paragraph(metadata, parser, type_);
+            return Self::parse_styled_paragraph(
+                metadata,
+                parser,
+                type_,
+                parent_list_markers,
+                is_continuation,
+            );
         }
 
         // A bare quote-delimited block (no `[quote]`/`[verse]` style) is a
@@ -296,12 +305,15 @@ impl<'src> QuoteBlock<'src> {
         metadata: &BlockMetadata<'src>,
         parser: &mut Parser,
         type_: QuoteType,
+        parent_list_markers: Option<&[ListItemMarker<'src>]>,
+        is_continuation: bool,
     ) -> Option<MatchAndWarnings<'src, Option<MatchedItem<'src, Self>>>> {
         // The paragraph text is read as a simple block. The `quote`/`verse`
         // block style is not one of the verbatim styles, so the content is
         // parsed as a normal paragraph (normal substitutions, line breaks
         // preserved in the rendered text).
-        let inner = SimpleBlock::parse(metadata, parser)?;
+        let inner =
+            SimpleBlock::parse_in_context(metadata, parser, parent_list_markers, is_continuation)?;
 
         let (attribution, citetitle) = extract_attribution(metadata.attrlist.as_ref());
 
