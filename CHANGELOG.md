@@ -7,6 +7,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 As of January 2026 and until the 1.0.0 version is released, I will only make minor version changes (incrementing the x in 0.x.0) if breaking changes are made (including changing the minimum supported Rust version). Features will now result in a patch version change (incrementing the y in 0.x.y). This brings us into closer compliance with typical SemVer practice (and follows the default behavior of release-plz).
 
+## [0.31.3](https://github.com/asciidoc-rs/asciidoc-parser/compare/v0.31.2...v0.31.3)
+_14 December 2026_
+
+### Added
+
+* Expose the section title's inline tree ([#1418](https://github.com/asciidoc-rs/asciidoc-parser/pull/1418))
+
+### Fixed
+
+* Restrict Roman-numeral list markers to i, v, and x ([#1399](https://github.com/asciidoc-rs/asciidoc-parser/pull/1399))
+
 ## [0.31.2](https://github.com/asciidoc-rs/asciidoc-parser/compare/v0.31.1...v0.31.2)
 _13 September 2026_
 
