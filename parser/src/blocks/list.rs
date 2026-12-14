@@ -154,6 +154,7 @@ impl<'src> ListBlock<'src> {
                         attrlist: None,
                         source: next_item_source,
                         block_start: next_item_source,
+                        follows_marker: false,
                     },
                     vec![],
                 )

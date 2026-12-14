@@ -109,6 +109,7 @@ impl<'src> ListItem<'src> {
             attrlist: None,
             source: principal_start,
             block_start: principal_start,
+            follows_marker: true,
         };
 
         // In a bibliography list, the principal text may begin with a
@@ -214,6 +215,7 @@ impl<'src> ListItem<'src> {
                     attrlist: None,
                     source: next_source,
                     block_start: next_source,
+                    follows_marker: false,
                 };
 
                 // For definition lists, indented content is treated as a
@@ -488,6 +490,7 @@ impl<'src> ListItem<'src> {
                         attrlist: ext_attrlist,
                         source: metadata.item.source,
                         block_start: ext_block_start,
+                        follows_marker: false,
                     };
 
                     // Bound native recursion before descending into a nested
