@@ -1518,6 +1518,8 @@ impl std::fmt::Debug for Header<'_> {
 
 #[cfg(test)]
 mod tests {
+    #![allow(clippy::indexing_slicing)]
+    #![allow(clippy::panic)]
     #![allow(clippy::unwrap_used)]
 
     use crate::{
