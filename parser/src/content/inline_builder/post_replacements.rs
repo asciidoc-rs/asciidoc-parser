@@ -409,10 +409,10 @@ mod tests {
             "*_deep +_*",
             "text *bold +* tail",
             "*bold +*\ntail",
-            // A span that ends in ` +` *and* contains a real break: the interior
-            // one fires, the one ending the span does not. This case diverged
-            // even before the end-of-level match was allowed, because the
-            // level's own `\n` was enough to get past the cheap pre-check.
+            // A span that ends in ` +` *and* contains a real break: the
+            // interior one fires, the one ending the span does not. This case
+            // diverged even before the end-of-level match was allowed, because
+            // the level's own `\n` was enough to get past the cheap pre-check.
             "*bold +\nmore +*",
             // The root level still breaks at its end, inside or outside a span.
             "*a +\nb* +",

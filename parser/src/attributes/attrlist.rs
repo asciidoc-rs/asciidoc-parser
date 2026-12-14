@@ -590,9 +590,9 @@ impl<'src> Attrlist<'src> {
                 }
 
                 // The first positional additionally carries the block style and
-                // shorthand items (`#id`, `.role`, `%option`), which are merged.
-                // While folding roles, its role shorthand is dropped so roles
-                // flow solely through the formal `role` attribute.
+                // shorthand items (`#id`, `.role`, `%option`), which are
+                // merged. While folding roles, its role shorthand is dropped so
+                // roles flow solely through the formal `role` attribute.
                 Some(1) => {
                     let attr = if fold_roles {
                         attr.without_shorthand_roles()

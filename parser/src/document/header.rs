@@ -1215,19 +1215,19 @@ fn resolve_authors(
 
             while let Some(current) = attribute_string(parser, &format!("author_{index}")) {
                 match implicit_authors.get(index - 1) {
-                    // The position is unchanged from the implicit line: reuse the
-                    // already-parsed author so its name partition is preserved. A
-                    // multi-word `lastname` such as `het Draeke` would otherwise
-                    // be re-split into a middle and last name by the names-only
-                    // partitioning below.
+                    // The position is unchanged from the implicit line: reuse
+                    // the already-parsed author so its name partition is
+                    // preserved. A multi-word `lastname` such as `het Draeke`
+                    // would otherwise be re-split into a middle and last name
+                    // by the names-only partitioning below.
                     Some(implicit) if current == implicit.name() => {
                         reconciled.push(implicit.clone());
                     }
 
                     // The position was overridden (or added beyond the implicit
-                    // list): partition the entry value with the names-only rules,
-                    // exactly as Asciidoctor does for an attribute-supplied
-                    // author.
+                    // list): partition the entry value with the names-only
+                    // rules, exactly as Asciidoctor does for an
+                    // attribute-supplied author.
                     _ => {
                         any_override = true;
 

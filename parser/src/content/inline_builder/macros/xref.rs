@@ -1152,7 +1152,8 @@ mod tests {
             // name precedes it, so the attrlist parse yields one positional
             // value spanning the whole text — the incidental case.
             "xref:install[=text]",
-            // A macro embedded in surrounding flow, and next to other constructs.
+            // A macro embedded in surrounding flow, and next to other
+            // constructs.
             "See xref:install[the guide] for details.",
             "*bold* then xref:x[X] and _em_",
             "a copyright (C) then xref:x[X]",
