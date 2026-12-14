@@ -1858,4 +1858,36 @@ mod tests {
             assert_xpath(&doc, "//p[text()=\".\"]", 1);
         }
     }
+
+    /// Inside another list, a description-list term with no text keeps the
+    /// content that follows it.
+    mod nested_term_without_text {
+        use crate::tests::prelude::*;
+
+        #[test]
+        fn sibling_term() {
+            // Both terms belong to the same list and share one description.
+            let doc = Parser::default().parse("* a\nx::\ny:: d");
+
+            assert_css(&doc, "dl", 1);
+            assert_xpath(&doc, "//ul/li//dl/dt", 2);
+            assert_xpath(&doc, "//ul/li//dl/dd/p[text()=\"d\"]", 1);
+        }
+
+        #[test]
+        fn list_with_block_attributes() {
+            let doc = Parser::default().parse("* a\nx::\n\n[square]\n** b");
+
+            assert_css(&doc, "ul", 2);
+            assert_xpath(&doc, "//ul/li//dl/dd//ul/li/p[text()=\"b\"]", 1);
+        }
+
+        #[test]
+        fn list_with_anchor() {
+            let doc = Parser::default().parse("* a\nx::\n[[anc]]\n** b");
+
+            assert_css(&doc, "ul", 2);
+            assert_xpath(&doc, "//ul/li//dl/dd//ul/li/p[text()=\"b\"]", 1);
+        }
+    }
 }
