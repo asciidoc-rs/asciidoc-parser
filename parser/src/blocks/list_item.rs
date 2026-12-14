@@ -278,6 +278,19 @@ impl<'src> ListItem<'src> {
                     next = after_blanks;
                     next_block_must_be_indented = true;
                     continue;
+                } else if let after_blanks = next.discard_empty_lines()
+                    && let Some(new_item_marker) = ListItemMarker::parse(after_blanks, parser)
+                    && !marker.is_match_for(&new_item_marker.item)
+                    && !parent_list_markers
+                        .iter()
+                        .any(|parent| parent.is_match_for(&new_item_marker.item))
+                {
+                    // The blank lines are followed by a marker that isn't used
+                    // by any list in the hierarchy yet, so it starts a list
+                    // that is nested in this item (matching Asciidoctor).
+                    next = after_blanks;
+                    next_block_must_be_indented = true;
+                    continue;
                 } else if blocks.is_empty() && matches!(marker, ListItemMarker::DefinedTerm { .. })
                 {
                     // An empty description-list term carries its content on the
@@ -347,7 +360,9 @@ impl<'src> ListItem<'src> {
                     && !is_indented
                     && !continuation_active
                     && !blocks.is_empty()
-                    && (metadata.item.attrlist.is_some() || metadata.item.anchor.is_some())
+                    && (metadata.item.title.is_some()
+                        || metadata.item.attrlist.is_some()
+                        || metadata.item.anchor.is_some())
                 {
                     break;
                 }
@@ -365,10 +380,6 @@ impl<'src> ListItem<'src> {
                 let mut nested_list_markers = parent_list_markers.to_owned();
                 nested_list_markers.push(marker.clone());
 
-                // NOTE: The call to `ListBlock::parse` *should* succeed (as in
-                // I can't think of a test case where it would
-                // fail). We use the `?` to provide a safe escape in
-                // case it doesn't.
                 parser.block_nesting_depth += 1;
                 let nested_list_result = ListBlock::parse_inside_list(
                     &metadata.item,
@@ -377,7 +388,13 @@ impl<'src> ListItem<'src> {
                     warnings,
                 );
                 parser.block_nesting_depth -= 1;
-                let nested_list_mi = nested_list_result?;
+
+                // A marker with no text after it (e.g. `. `) doesn't start a
+                // list. End this item before the marker, keeping the content
+                // that has already been parsed.
+                let Some(nested_list_mi) = nested_list_result else {
+                    break;
+                };
 
                 blocks.push(Block::List(nested_list_mi.item));
 
@@ -475,7 +492,11 @@ impl<'src> ListItem<'src> {
                         warnings,
                     );
                     parser.block_nesting_depth -= 1;
-                    let nested_list_mi = nested_list_result?;
+
+                    // As above, a marker with no text doesn't start a list.
+                    let Some(nested_list_mi) = nested_list_result else {
+                        break;
+                    };
 
                     blocks.push(Block::List(nested_list_mi.item));
 
