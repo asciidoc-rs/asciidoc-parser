@@ -470,7 +470,7 @@ impl<'src> Block<'src> {
                 };
             }
 
-            if let Some(mut quote_maw) = QuoteBlock::parse(&metadata, parser)
+            if let Some(mut quote_maw) = QuoteBlock::parse(&metadata, parser, parent_list_markers)
                 && let Some(quote) = quote_maw.item
             {
                 if !quote_maw.warnings.is_empty() {

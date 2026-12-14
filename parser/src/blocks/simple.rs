@@ -443,8 +443,12 @@ fn parse_lines<'src>(
             && skipped_comment_line
             && filtered_lines.is_empty()
             && style == SimpleBlockStyle::Paragraph
-            && (starts_new_block(next, attrlist.as_ref(), parser)
-                || (stop_for_list_items && line.data() == "+"))
+            && (starts_new_block(
+                next,
+                attrlist.as_ref(),
+                parser,
+                stop_for_list_items.then_some(parent_list_markers),
+            ) || (stop_for_list_items && line.data() == "+"))
         {
             break;
         }
@@ -482,21 +486,7 @@ fn parse_lines<'src>(
                 break;
             }
 
-            if line.starts_with('[') && line.ends_with(']') {
-                break;
-            }
-
-            if (line.starts_with('/')
-                || line.starts_with('-')
-                || line.starts_with('.')
-                || line.starts_with('+')
-                || line.starts_with('=')
-                || line.starts_with('*')
-                || line.starts_with('_')
-                || line.starts_with('`'))
-                && (RawDelimitedBlock::is_valid_delimiter(&line)
-                    || CompoundDelimitedBlock::is_valid_delimiter(&line))
-            {
+            if interrupts_paragraph(&line) {
                 break;
             }
         }
@@ -646,6 +636,15 @@ impl<'src> HasSpan<'src> for SimpleBlock<'src> {
     }
 }
 
+/// Reports whether `line` ends the paragraph directly above it: a bracketed
+/// line (a block attribute line or anchor) or a block delimiter.
+pub(crate) fn interrupts_paragraph(line: &Span<'_>) -> bool {
+    (line.starts_with('[') && line.ends_with(']'))
+        || (line.starts_with(['/', '-', '.', '+', '=', '*', '_', '`'])
+            && (RawDelimitedBlock::is_valid_delimiter(line)
+                || CompoundDelimitedBlock::is_valid_delimiter(line)))
+}
+
 /// Reports whether the first line of `source` begins something other than an
 /// ordinary paragraph, so that a comment line directly above it must not draw
 /// it into the comment's own block.
@@ -658,7 +657,13 @@ impl<'src> HasSpan<'src> for SimpleBlock<'src> {
 ///
 /// `attrlist` is the attribute list of the block that the comment is part of.
 /// A block style declared there can claim the text as its own content.
-fn starts_new_block(source: Span<'_>, attrlist: Option<&Attrlist<'_>>, parser: &Parser) -> bool {
+/// `parent_list_markers` is given if that block is inside a list item.
+fn starts_new_block(
+    source: Span<'_>,
+    attrlist: Option<&Attrlist<'_>>,
+    parser: &Parser,
+    parent_list_markers: Option<&[ListItemMarker<'_>]>,
+) -> bool {
     let line = source.take_normalized_line().item;
 
     // Block metadata and delimiters are block boundaries whatever the style.
@@ -701,7 +706,7 @@ fn starts_new_block(source: Span<'_>, attrlist: Option<&Attrlist<'_>>, parser: &
     block_style.is_none()
         && (line.starts_with([' ', '\t'])
             || starts_with_admonition_label(line)
-            || starts_unstyled_quote(source)
+            || starts_unstyled_quote(source, parser, parent_list_markers)
             || (line.starts_with(':') && Attribute::parse(source, parser).is_some()))
 }
 

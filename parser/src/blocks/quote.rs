@@ -8,7 +8,7 @@ use crate::{
     blocks::{
         Block, ChildBlocks, CompoundDelimitedBlock, ContentModel, IsBlock, ListItemMarker,
         RawDelimitedBlock, SimpleBlock, TableBlock, metadata::BlockMetadata,
-        parse_utils::parse_blocks_until,
+        parse_utils::parse_blocks_until, simple::interrupts_paragraph,
     },
     content::{Content, SubstitutionGroup},
     inlines::InlineNode,
@@ -138,9 +138,12 @@ impl<'src> QuoteBlock<'src> {
     ///
     /// Returns `None` (without consuming the block) when the content is not a
     /// blockquote, so that the caller can fall through to other block parsers.
+    ///
+    /// `parent_list_markers` is given if the block is inside a list item.
     pub(crate) fn parse(
         metadata: &BlockMetadata<'src>,
         parser: &mut Parser,
+        parent_list_markers: Option<&[ListItemMarker<'src>]>,
     ) -> Option<MatchAndWarnings<'src, Option<MatchedItem<'src, Self>>>> {
         let style = metadata.attrlist.as_ref().and_then(|a| a.block_style());
         let styled_type = match style {
@@ -196,7 +199,7 @@ impl<'src> QuoteBlock<'src> {
 
         // A quoted paragraph: text wrapped in double quotes followed by a `-- `
         // attribution line.
-        Self::parse_quoted_paragraph(metadata, parser)
+        Self::parse_quoted_paragraph(metadata, parser, parent_list_markers)
     }
 
     /// Parse a quote- or verse-delimited block (bounded by `____` lines).
@@ -337,24 +340,27 @@ impl<'src> QuoteBlock<'src> {
     fn parse_quoted_paragraph(
         metadata: &BlockMetadata<'src>,
         parser: &mut Parser,
+        parent_list_markers: Option<&[ListItemMarker<'src>]>,
     ) -> Option<MatchAndWarnings<'src, Option<MatchedItem<'src, Self>>>> {
         // A quoted paragraph must begin with a double quote. Test that on the
         // block's first byte *before* scanning the whole paragraph.
-        // `read_paragraph` (below) walks every line up to the next
+        // `read_quoted_paragraph_after` (below) walks every line up to the next
         // blank line, so testing the first byte here avoids that scan
         // for the common non-quoted paragraph: without it, a long run
         // of non-blank lines that never forms a quoted paragraph is
         // rescanned in full for every block, making the parse O(n²) on
         // pathological input (e.g. thousands of consecutive delimiter
-        // lines with no blank line between them). `read_paragraph`
+        // lines with no blank line between them). `read_quoted_paragraph_after`
         // starts at `block_start`, so a paragraph beginning with `"`
         // shares this first byte — testing it here loses nothing.
         if !metadata.block_start.data().starts_with('"') {
             return None;
         }
 
-        // The paragraph extends to the first blank line.
-        let para = read_paragraph(metadata.block_start);
+        // The paragraph extends to the first blank line or the start of another
+        // block.
+        let after = read_quoted_paragraph_after(metadata.block_start, parser, parent_list_markers);
+        let para = metadata.block_start.trim_remainder(after);
         let (inner, attribution_text) = split_quoted_paragraph(para.data())?;
 
         // The quoted text, with the surrounding quotes removed, becomes the
@@ -370,7 +376,7 @@ impl<'src> QuoteBlock<'src> {
 
         let source = metadata
             .source
-            .trim_remainder(read_paragraph_after(metadata.block_start))
+            .trim_remainder(after)
             .trim_trailing_whitespace();
 
         Some(MatchAndWarnings {
@@ -390,7 +396,7 @@ impl<'src> QuoteBlock<'src> {
                     anchor_reftext: metadata.anchor_reftext,
                     attrlist: metadata.attrlist.clone(),
                 },
-                after: read_paragraph_after(metadata.block_start).discard_empty_lines(),
+                after: after.discard_empty_lines(),
             }),
             warnings: vec![],
         })
@@ -775,10 +781,54 @@ fn split_quoted_paragraph(data: &str) -> Option<(&str, &str)> {
 
 /// Returns `true` if `source` begins a blockquote that is recognized by its
 /// text alone: a Markdown-style blockquote or a quoted paragraph.
-pub(crate) fn starts_unstyled_quote(source: Span<'_>) -> bool {
+pub(crate) fn starts_unstyled_quote(
+    source: Span<'_>,
+    parser: &Parser,
+    parent_list_markers: Option<&[ListItemMarker<'_>]>,
+) -> bool {
     is_markdown_marker_line(source.take_normalized_line().item.data())
         || (source.starts_with('"')
-            && split_quoted_paragraph(read_paragraph(source).data()).is_some())
+            && split_quoted_paragraph(
+                source
+                    .trim_remainder(read_quoted_paragraph_after(
+                        source,
+                        parser,
+                        parent_list_markers,
+                    ))
+                    .data(),
+            )
+            .is_some())
+}
+
+/// Returns the span that follows the quoted paragraph beginning at `source`.
+/// Like any other paragraph, it ends at a blank line or at a line that begins
+/// another block. Inside a list item (if `parent_list_markers` is given), it
+/// also ends at a list continuation or at an item of any enclosing list.
+///
+/// Stopping at those lines also keeps the parse linear: the text scanned here
+/// is the same text that is consumed as an ordinary paragraph if it turns out
+/// not to be a quoted one, so it isn't scanned again for each block that
+/// follows.
+fn read_quoted_paragraph_after<'src>(
+    source: Span<'src>,
+    parser: &Parser,
+    parent_list_markers: Option<&[ListItemMarker<'_>]>,
+) -> Span<'src> {
+    let mut next = source.take_normalized_line().after;
+    while let Some(line) = next.take_non_empty_line() {
+        let leaves_list_item = parent_list_markers.is_some_and(|markers| {
+            line.item.data() == "+"
+                || ListItemMarker::parse(line.item, parser)
+                    .is_some_and(|mi| markers.iter().any(|marker| marker.is_match_for(&mi.item)))
+        });
+
+        if leaves_list_item || interrupts_paragraph(&line.item) {
+            break;
+        }
+
+        next = line.after;
+    }
+    next
 }
 
 /// Returns the span of the paragraph that begins at `source`: all lines up to
@@ -1095,6 +1145,11 @@ mod tests {
         // line, so this is an ordinary paragraph.
         let block = parse_one("\"A quote.\"\n--  ");
         assert_eq!(block.raw_context().deref(), "paragraph");
+
+        // Unlike trailing spaces, a trailing tab does not make the line an open
+        // block delimiter, so it remains part of the paragraph.
+        let block = parse_one("\"A quote.\"\n--\t");
+        assert_eq!(block.raw_context().deref(), "paragraph");
     }
 
     #[test]
@@ -1344,6 +1399,79 @@ mod tests {
                 source.lines().count(),
             );
         }
+    }
+
+    /// Checking whether a paragraph that starts with `"` is a quoted paragraph
+    /// must not scan past the block that interrupts it. Otherwise, each such
+    /// paragraph rescans the rest of the input when there are no blank lines.
+    /// See the test above regarding the budget.
+    #[test]
+    fn many_interrupted_quote_openers_parse_in_roughly_linear_time() {
+        use std::time::{Duration, Instant};
+
+        let budget = Duration::from_secs(10);
+
+        for unit in [
+            "* z\n+\n// c\n\"a\n",
+            "* z\n+\n\"a\n",
+            "+\n// c\n\"a\n",
+            "// c\n\"a\n----\nx\n----\n",
+            "\"a\n----\nx\n----\n",
+            "// c\n\"a\n[.r]\n",
+        ] {
+            let source = format!("Text\n\n* z\n{}", unit.repeat(20_000));
+
+            let start = Instant::now();
+            let _ = Parser::default().parse(&source);
+            let elapsed = start.elapsed();
+
+            assert!(
+                elapsed < budget,
+                "parsing repeated {unit:?} took {elapsed:?}, exceeding the {budget:?} budget",
+            );
+        }
+    }
+
+    #[test]
+    fn quoted_paragraph_ends_at_start_of_another_block() {
+        // The block below the attribution line is not part of the quote.
+        let doc = Parser::default().parse("\"a\nb\"\n-- me\n----\nx\n----");
+        let mut blocks = doc.child_blocks();
+
+        let quote = blocks.next().unwrap();
+        assert_eq!(as_quote(quote).attribution(), Some("me"));
+        assert_eq!(quote.rendered_html_content(), Some("a\nb"));
+
+        let listing = blocks.next().unwrap();
+        assert_eq!(listing.raw_context().as_ref(), "listing");
+        assert!(blocks.next().is_none());
+
+        // Nor can the quoted text continue past another block.
+        let doc = Parser::default().parse("\"a\n[.r]\nb\"\n-- me");
+        let contexts: Vec<_> = doc.child_blocks().map(|b| b.raw_context()).collect();
+
+        assert_eq!(contexts, ["paragraph".into(), "paragraph".into()]);
+    }
+
+    #[test]
+    fn quoted_paragraph_in_list_item_ends_with_the_item() {
+        // The quoted text can't extend into the next item ...
+        let doc = Parser::default().parse("* z\n+\n\"a\n* b\"\n-- me");
+        let list = doc.child_blocks().next().unwrap();
+        assert_eq!(list.child_blocks().count(), 2);
+
+        // ... and a continuation below the attribution line attaches another
+        // block to the same item.
+        let doc = Parser::default().parse("* z\n+\n\"a\"\n-- me\n+\nb");
+        let list = doc.child_blocks().next().unwrap();
+        let item = list.child_blocks().next().unwrap();
+
+        let contexts: Vec<_> = item.child_blocks().map(|b| b.raw_context()).collect();
+
+        assert_eq!(
+            contexts,
+            ["paragraph".into(), "quote".into(), "paragraph".into()]
+        );
     }
 
     mod section_heading_suppressed {
