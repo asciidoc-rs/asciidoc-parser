@@ -109,9 +109,9 @@ fn first_simple_rendered<'a>(doc: &'a Document<'a>) -> &'a str {
 }
 
 /// Every construct whose tree the builder can produce without consulting a
-/// renderer — which, after the two passthrough-form increments, is everything
-/// except the two shapes that run an arbitrary substitution list and the
-/// footnote, whose catalog entry the build has to *render* to register (see
+/// renderer — which is everything except the two shapes that run an arbitrary
+/// substitution list and the footnote, whose catalog entry the build has to
+/// *render* to register (see
 /// [`a_footnotes_catalog_entry_is_rendered_while_building`]).
 const RENDERER_FREE_CONSTRUCTS: &[&str] = &[
     "a < b",
@@ -167,21 +167,15 @@ fn renderer_calls_while_building(source: &str) -> usize {
 
 #[test]
 fn building_the_tree_does_not_consult_the_documents_renderer() {
-    // The property this increment has to hold, and the one the review of its
-    // first attempt found broken: the tree is a *derived* artifact, so building
-    // it must not be observable. A renderer with state is how "observable" gets
-    // measured — a call the build makes lands between the string pipeline's,
-    // and a *later block's* authoritative output shifts under a renderer that
-    // has done nothing wrong.
+    // The tree is a *derived* artifact, so building it must not be observable.
+    // A renderer with state is how "observable" gets measured — any call the
+    // build makes shifts a *later block's* rendered output under a renderer
+    // that has done nothing wrong.
     //
-    // Measured at `build` rather than at `parse`, deliberately. The string
-    // pipeline legitimately calls the renderer, and for some constructs more
-    // than once: an unresolved cross-reference renders its fallback template
-    // repeatedly, so `<<tgt,a < b>>` reaches five calls in a full parse — with
-    // *and without* a tree, checked both ways. Counting a whole parse would
-    // therefore pin the string pipeline's own behavior and call it this
-    // increment's. Counting the build alone asks the one question that matters:
-    // does building add any?
+    // Measured at `build` rather than at `parse`, deliberately. A whole parse
+    // legitimately calls the renderer, to fold the tree, and for some
+    // constructs more than once. Counting the build alone asks the one question
+    // that matters: does building add any?
     for source in RENDERER_FREE_CONSTRUCTS {
         assert_eq!(
             renderer_calls_while_building(source),
@@ -246,36 +240,15 @@ fn a_passthrough_body_is_substituted_once_per_apply() {
     // A passthrough body reaches the renderer exactly once per `apply`,
     // pinned.
     //
-    // This began as the guard on `Parser::in_inline_build`: a passthrough
-    // carrying its own substitution list re-entered `SubstitutionGroup::apply`
-    // for its body, and without the guard that nested call took a tree seed of
-    // its own, substituting the body twice — once by its string pipeline and
-    // once by its builder.
+    // `passthrough_text` builds and folds the body's own tree rather than
+    // re-entering `SubstitutionGroup::apply` for it, so there is no nested
+    // `apply` to substitute the body a second time.
     //
-    // The authoritative-pass closure removed the re-entry rather than the
-    // double pass: `passthrough_text` builds and folds the body's own tree, so
-    // there is no nested `apply` left to seed. The property this measures is
-    // unchanged and still worth pinning — it is what says the closure did not
-    // quietly add a pass — but it now holds *structurally* rather than by a
-    // guard. That is what let the guard be retired: `in_inline_build` is gone,
-    // and these counts did not move. **This test is the check on that**, which
-    // is why it is worth reading before touching the seed condition again.
+    // Nothing stateless could see an extra pass, which would produce the same
+    // bytes. A *stateful* renderer can, which is what `OrdinalRenderer` is for.
     //
-    // Nothing stateless could see the difference either way: the extra pass
-    // produced the same bytes. A *stateful* renderer can, which is what
-    // `OrdinalRenderer` is for — under the old arrangement, dropping the guard
-    // took each count from three to four and shifted the ordinal reaching the
-    // output.
-    //
-    // The counts here dropped from three to one at the oracle deletion: the
-    // string pipeline's own substitutions of the body ran on the shared
-    // renderer even though their output was discarded with the clone, and
-    // those renders ended when the pipeline stopped running at the seam —
-    // exactly the transitional double render that was always going to end
-    // for all of them together, once the string pipeline came off the
-    // production path. What remains is the body's one authoritative render
-    // at build time (`passthrough_text`), whose `Raw` leaf the fold then
-    // emits verbatim.
+    // What is counted is the body's one render at build time
+    // (`passthrough_text`), whose `Raw` leaf the fold then emits verbatim.
     //
     // The exact number is not the claim; that the three agree is.
     for source in ["pass:c[a < b]", "pass:c,q[*a < b*]", "stem:[x < y]"] {
@@ -298,15 +271,13 @@ fn a_footnotes_catalog_entry_is_rendered_while_building() {
     // The fourth build-time renderer consumer, and the only one that is not a
     // frozen-value debt: a footnote's *catalog entry*.
     //
-    // Every other recognition side effect on this branch is staged and
-    // replayed after the build, which is what lets the build stay
-    // unobservable. A footnote's cannot be. Its entry is registered at
-    // recognition — that is where the `footnote-number` counter advances, and
-    // where a later `footnote:id[]` in the same content has to find the id
-    // already registered — and the entry's payload is a *rendered* string, so
-    // registering it and rendering it are one act. The string pipeline's
-    // replacer does the same thing at the same moment, cutting already-
-    // rendered bytes out of the string it is substituting.
+    // Every other recognition side effect is staged and replayed after the
+    // build, which is what lets the build stay unobservable. A footnote's
+    // cannot be. Its entry is registered at recognition — that is where the
+    // `footnote-number` counter advances, and where a later `footnote:id[]` in
+    // the same content has to find the id already registered — and the entry's
+    // payload is a *rendered* string, so registering it and rendering it are
+    // one act.
     //
     // Pinned rather than merely allowed: a build that stopped rendering here
     // would go back to registering the raw match string, in which an
@@ -333,8 +304,7 @@ fn a_footnotes_catalog_entry_is_rendered_while_building() {
 
 #[test]
 fn inline_tree_is_built_by_default() {
-    // The `with_inline_tree` opt-in is retired: a plain `Parser::default()`
-    // builds the tree, where it used to leave `inlines()` empty.
+    // A plain `Parser::default()` builds the tree, with no opt-in needed.
     let mut parser = Parser::default();
     let doc = parser.parse("One *word* is strong.");
 
@@ -365,11 +335,10 @@ fn inline_tree_is_built_for_a_default_parser() {
 
 // ─── Public API: `IsBlock::inlines()` ───────────────────────────────────────
 //
-// The public inline accessor (design Phase 3) is the structured counterpart of
+// The public inline accessor is the structured counterpart of
 // `IsBlock::rendered_html_content()`: the same content-bearing blocks carry
-// each. A content-bearing block returns `Some(tree)` (an empty tree when the
-// flag is off); a block with no directly-contained inline content returns
-// `None`.
+// each. A content-bearing block returns `Some(tree)`; a block with no
+// directly-contained inline content returns `None`.
 
 #[test]
 fn is_block_inlines_exposes_the_content_tree() {
@@ -717,8 +686,7 @@ fn a_title_resolves_the_form_that_used_to_defer_on_its_own_path() {
     // this one did) would never say so.
     //
     // Same form as `the_xref_mirror_correlates_the_form_that_used_to_defer`,
-    // written as a block title. It used to keep the replacer's cut-short anchor
-    // through the carve-out; the tree's reading stands on this path too.
+    // written as a block title. The tree's reading stands on this path too.
     let mut parser = Parser::default();
     let doc = parser.parse("[[sec]]The target.\n\n.See xref:sec[a *b, c* d,role=hl]\nA paragraph.");
 
@@ -746,21 +714,10 @@ fn a_title_resolves_the_form_that_used_to_defer_on_its_own_path() {
 }
 #[test]
 fn an_index_term_macro_hiding_a_reference_folds_through_the_tree() {
-    // What used to be the carve-out's **other** shape, and is now the
-    // increment that emptied it.
-    //
-    // `indexterm2:[…]`'s shown term came back from an attribute-list parse
-    // rather than from a range of the match string, so the builder kept it as a
-    // string and built no subtree — there was no node for the `<<b>>` inside
-    // it. The tree held *none* where the string pipeline deferred one, which
-    // took the empty-derived-list branch of `Content::set_tree_xrefs` and left
-    // the pipeline's whole answer standing.
-    //
-    // An argument holding no `=` is not a list, so its term is the whole shown
-    // range and the range's nodes are carried now. The counts agree, the
-    // reference resolves through the fold, and this content is on the ordinary
-    // folded path — which is what the old test said would happen "the day the
-    // builder learns the macro spelling".
+    // An `indexterm2:[…]` argument holding no `=` is not an attribute list, so
+    // its term is the whole shown range and the range's nodes are carried. The
+    // `<<b>>` inside it is therefore a node of its own, and the reference
+    // resolves through the fold.
     let mut parser = Parser::default();
     let doc = parser.parse("[[b]]B target.\n\nSee indexterm2:[<<b>>] here.");
 
@@ -808,11 +765,10 @@ fn an_index_term_macro_hiding_a_reference_folds_through_the_tree() {
 }
 #[test]
 fn a_span_in_a_string_valued_xref_attribute_now_mirrors() {
-    // The counterpart the increment *moved*: a rendered span reaching one of
-    // the three values this family reads as a **string** used to defer for
-    // want of anywhere to put a node. It no longer does — the slot takes the
-    // author's own source for the piece — so the construct is recognized, the
-    // counts agree, and the mirror installs the destination.
+    // A rendered span can reach one of the three values this family reads as a
+    // **string**, where there is nowhere to put a node. The slot takes the
+    // author's own source for the piece instead, so the construct is
+    // recognized, the counts agree, and the mirror installs the destination.
     let mut parser = Parser::default();
     let doc = parser.parse("[[sec]]The target.\n\nSee xref:sec[*bold*,role=*hl*].");
 
@@ -943,10 +899,8 @@ fn collect_footnote_refs<'a>(doc: &'a Document<'a>) -> Vec<Ref<'a>> {
 
 #[test]
 fn inline_tree_numbers_footnotes_in_document_order() {
-    // The recording pass clones the parser *before* the authoritative pass
-    // advances the footnote counter, so a footnote in the second paragraph is
-    // numbered "2" in its tree — matching `rendered_html()` — rather than
-    // restarting at "1" (which a fresh-parser recording pass would produce).
+    // A footnote in the second paragraph is numbered "2" in its tree — matching
+    // `rendered_html()` — rather than restarting at "1".
     let mut parser = Parser::default();
     let doc =
         parser.parse("Body text.footnote:[the first note]\n\nMore text.footnote:[the second note]");
@@ -1213,15 +1167,10 @@ fn inline_tree_xref_resolution_matches_the_rendered_string() {
 #[test]
 fn inline_tree_build_tolerates_a_stateful_renderer() {
     /// A renderer whose output depends on mutable internal state: it emits
-    /// different bytes on each invocation. Under the retired
-    /// `RecordingRenderer` (see the module doc), tree building re-ran the
-    /// whole pipeline through the shared renderer instance, so such a
-    /// renderer poisoned the recorded tree (and a debug assertion rejected
-    /// it). The single-pass builder derives the tree from source instead —
-    /// a `CharRef` node carries the *logical* character, not renderer
-    /// output — so a stateful renderer is now safe: the authoritative
-    /// rendered string sees the renderer's stateful bytes, and
-    /// the tree stays logical.
+    /// different bytes on each invocation. The single-pass builder derives the
+    /// tree from source — a `CharRef` node carries the *logical* character, not
+    /// renderer output — so a stateful renderer is safe: the rendered string
+    /// sees the renderer's stateful bytes, and the tree stays logical.
     #[derive(Debug, Default)]
     struct FlipRenderer {
         flipped: std::cell::Cell<bool>,
@@ -1247,15 +1196,10 @@ fn inline_tree_build_tolerates_a_stateful_renderer() {
         _ => panic!("expected a simple block"),
     };
 
-    // The authoritative rendered string reflects the stateful renderer's
-    // *first* invocation: `rendered_html()` is the fold of the tree, and the
-    // fold is the only thing that consults the renderer for this content. The
-    // previous pin here was `[second]` — the string pipeline ran ahead of the
-    // fold and spent the first invocation on output nobody read — and its own
-    // comment predicted this exact change ("it becomes `[first]` again once
-    // the string pipeline stops being run for output"). The oracle deletion
-    // is that change; still pinned exactly, so a reintroduced extra render
-    // shows up here as a signal.
+    // The rendered string reflects the stateful renderer's *first* invocation:
+    // `rendered_html()` is the fold of the tree, and the fold is the only thing
+    // that consults the renderer for this content. Pinned exactly, so an extra
+    // render shows up here as a signal.
     assert_eq!(content.rendered_html(), "a [first] b");
 
     // … while the tree carries the logical special character, unpolluted by
@@ -1281,10 +1225,9 @@ fn inline_tree_build_tolerates_a_stateful_renderer() {
 // A cross-reference embedded in a section heading or a block `.Title` is owned
 // by the separate document-order title pass (`title_refs`), which coordinates
 // cross-title references — including forward and circular ones — that the
-// per-content pass cannot. That pass now mirrors each resolved destination into
-// the title's own inline tree, so a consumer that walks a title's `inlines()`
-// sees the same destinations the rendered title reflects — closing the
-// section-/block-title follow-up of Phase 2 step 2.
+// per-content pass cannot. That pass mirrors each resolved destination into the
+// title's own inline tree, so a consumer that walks a title's `inlines()` sees
+// the same destinations the rendered title reflects.
 
 /// Collects every cross-reference/link node from the inline tree of every
 /// section heading in `doc`, recursing into nested sections and into formatting
@@ -1495,16 +1438,12 @@ fn re_resolving_a_title_clears_a_now_unresolved_tree_destination() {
 //
 // A footnote's text is extracted out of the flow of the block during the macros
 // substitution step — only its marker is left behind — so it never reaches the
-// block's rendered string and the tree could not recover it from that string
-// alone. The recording pass now also picks up the footnote texts it registered
-// (which carry the recorder's markers, against the same event log) and parses
-// each into the footnote node's own child subtree.
+// block's rendered string. The tree carries it as the footnote node's own child
+// subtree.
 //
-// That closes the second of the two follow-ups tracked from Phase 2 step 2: a
-// cross-reference *inside* a footnote is re-homed out of the block template
-// when the footnote text is extracted, so it lives in that subtree, and the
-// shared mirror now installs its resolved destination there — the same
-// destination the rendered footnote text reflects.
+// A cross-reference *inside* a footnote lives in that subtree too, and the
+// shared mirror installs its resolved destination there — the same destination
+// the rendered footnote text reflects.
 
 /// The first [`Footnote`](InlineNode::Footnote) node found anywhere in the
 /// simple blocks of `doc`, in document order.
@@ -1656,9 +1595,8 @@ fn footnote_reference_keeps_an_empty_subtree() {
 
 #[test]
 fn footnote_subtrees_track_document_order_across_blocks() {
-    // Each block's recording pass picks up only the footnotes *that* block
-    // defined (the registry length is snapshotted first), so the second
-    // paragraph's footnote gets its own text rather than the first one's.
+    // The second paragraph's footnote gets its own text rather than the first
+    // one's.
     let mut parser = Parser::default();
     let doc = parser.parse("One.footnote:[first note]\n\nTwo.footnote:[second note]");
 
@@ -1853,17 +1791,14 @@ fn re_resolving_clears_a_now_unresolved_footnote_tree_destination() {
 
 #[test]
 fn a_footnotes_rendering_is_refolded_from_its_subtree_at_resolution() {
-    // The property this increment adds, and the only one that can distinguish
-    // it: a footnote's catalog text is a **fold of its own subtree**, taken
-    // when resolution runs, rather than a splice into the placeholder template
-    // the string pipeline captured at parse time.
+    // A footnote's catalog text is a **fold of its own subtree**, taken when
+    // resolution runs, rather than a splice into the placeholder template
+    // captured at parse time.
     //
-    // No output comparison can see the difference — the two produce the same
-    // bytes, which is the whole point of the step and exactly why the
-    // differential corpora stayed green when the fold was wired in. What can
-    // see it is a renderer with *state*: `OrdinalRenderer` stamps an
-    // increasing ordinal into every special character it renders, so a `<`
-    // inside the footnote carries one ordinal if it was rendered once, at
+    // No output comparison can see the difference, since the two produce the
+    // same bytes. What can see it is a renderer with *state*: `OrdinalRenderer`
+    // stamps an increasing ordinal into every special character it renders, so
+    // a `<` inside the footnote carries one ordinal if it was rendered once, at
     // parse time, and spliced verbatim thereafter, and a **higher** one if the
     // subtree was folded again at resolution.
     //
@@ -2080,11 +2015,10 @@ fn footnote_xref_mirror_leaves_a_block_level_reference_alone() {
 
 #[test]
 fn a_description_list_term_carries_an_inline_tree() {
-    // A description-list term used to run the substitution steps directly,
-    // which left it the one content with no tree at all — and, with the
-    // recognition side effects now replayed from the tree, the last content
-    // still registering from the string pipeline. It runs through
-    // `SubstitutionGroup::apply_to_description_list_term` now, so it has both.
+    // A description-list term runs through
+    // `SubstitutionGroup::apply_to_description_list_term`, so like every other
+    // content it has a tree, and its recognition side effects are replayed from
+    // that tree.
     let mut parser = Parser::default();
     let doc = parser.parse("[[cpu]]*CPU*:: The brain of the computer.");
 
@@ -2128,7 +2062,7 @@ fn a_terms_default_reftext_is_the_rendering_of_the_rest() {
     // regex it replaces ran *before* the macros step, so a term whose
     // remainder held a macro registered the macro's **source** as the
     // reference text; the fold of the same nodes gives the rendering, which is
-    // what every other reference text on this branch is.
+    // what every other reference text is.
     let mut parser = Parser::default();
     let doc = parser.parse("[[x]]image:a.png[]Term:: d");
 
@@ -2140,10 +2074,9 @@ fn a_terms_default_reftext_is_the_rendering_of_the_rest() {
 
 #[test]
 fn a_term_performs_each_recognition_side_effect_exactly_once() {
-    // What the replay has to get right for a term specifically: the string
-    // pipeline's own registrations are suppressed for the term's pass now, so
-    // a construct that registers must be recorded once by the replay — not
-    // twice, and not zero times.
+    // What the replay has to get right for a term specifically: a construct
+    // that registers must be recorded once by the replay — not twice, and not
+    // zero times.
     let mut parser = Parser::default().with_catalog_assets(true);
     let doc = parser.parse("image:a.png[]Term:: https://example.org[Link]");
 
@@ -2175,11 +2108,8 @@ fn a_terms_default_reftext_folds_before_nested_references_resolve() {
     // catalogued reference text, and keeps it: the entry is never revisited.
     //
     // This is a limitation of registering at parse time, not of reading the
-    // reftext from the tree, and the tree is the better of the two readings.
-    // The regex this increment replaced ran before the macros step, so it
-    // caught the reference as escaped *source* (`See &lt;&lt;b&gt;&gt;`) —
-    // never a link at all. Both are unchanged by whether the target is
-    // defined before or after the term.
+    // reftext from the tree, and it holds whether the target is defined before
+    // or after the term.
     for source in [
         "[[a]]See <<b>>:: d\n\n[[b]]Target:: e\n\nRef: <<a>>.",
         "[[b]]Target:: e\n\n[[a]]See <<b>>:: d\n\nRef: <<a>>.",
@@ -2238,14 +2168,10 @@ fn resolved_href_in(nodes: &[InlineNode<'_>]) -> Option<String> {
 
 #[test]
 fn a_passthrough_body_renders_under_every_order_its_own_list_can_name() {
-    // The capability the authoritative-pass closure rests on, pinned directly.
-    //
-    // `passthrough_text` used to hand the body to the string pipeline, which
-    // runs a resolved step list in the author's own order. It builds the body's
-    // own tree now, so the claim that has to hold is that
-    // `build_for_group` honors that order too — including the orders no
-    // built-in group has, where the escaping step comes *after* a step that
-    // already produced markup.
+    // `passthrough_text` builds the body's own tree, so `build_for_group` has
+    // to honor the resolved step list in the author's own order — including the
+    // orders no built-in group has, where the escaping step comes *after* a
+    // step that already produced markup.
     //
     // That is not hypothetical: sweeping the suite, a passthrough body reaches
     // its rendering under fifteen distinct `Custom` spellings, and

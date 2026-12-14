@@ -83,10 +83,10 @@ fn normalize_text_lf_escaped_bracket(text: &str) -> String {
     text.replace("\n", " ").replace("\\]", "]")
 }
 
-/// Mirrors the string step's `found_macroish`: an image or icon macro needs
-/// its name prefix and an opening bracket. Shared between
-/// [`image_macros_level`]'s pre-build sniff and its post-build one, so the
-/// two answers cannot drift apart.
+/// Mirrors Asciidoctor's own guard: an image or icon macro needs its name
+/// prefix and an opening bracket. Shared between [`image_macros_level`]'s
+/// pre-build sniff and its post-build one, so the two answers cannot drift
+/// apart.
 fn image_macro_prefilter(s: &str) -> bool {
     (s.contains("image:") || s.contains("icon:")) && s.contains('[')
 }
@@ -104,9 +104,8 @@ pub(super) fn image_macros_level<'src>(
 ) -> Vec<InlineNode<'src>> {
     let (shared_s, shared_pieces, digrams) = level.shifted(&nodes, ctx, masked);
 
-    // Cheap pre-filter mirroring the string step's `found_macroish`: an image
-    // or icon macro needs its name prefix and an opening bracket. The digram
-    // gate fronts the exact needle sweep.
+    // Cheap pre-filter: an image or icon macro needs its name prefix and an
+    // opening bracket. The digram gate fronts the exact needle sweep.
     if digrams & IMAGE_DIGRAMS == 0 || !image_macro_prefilter(shared_s) {
         return nodes;
     }
@@ -161,11 +160,7 @@ fn find_image_matches<'src>(
         // here either: dropping the backslash keeps the rest of the match as
         // its **own original nodes** (a rendered span or an escaped special
         // among them), which fold back to exactly the bytes the replacer's
-        // `caps[0][1..]` emits. (This is the same check-order fix the
-        // `footnoteref:`, menu, cross-reference, and link increments made for
-        // their own families; before it, an escaped `\image:x.png[*bold*]`
-        // whose match the gate rejected was left unrecognized, backslash and
-        // all.)
+        // `caps[0][1..]` emits.
         if whole.as_str().starts_with('\\') {
             matches.push(MacroMatch {
                 kind: MacroMatchKind::Unescape {
@@ -757,8 +752,8 @@ fn build_image_node<'src>(
 /// cannot match — where the three-byte token matches it exactly. Widening
 /// the placeholder to that shape makes recognition agree byte-for-byte with
 /// [`INLINE_IMAGE_MACRO`]'s own pattern without touching the shared regex.
-/// (The `link:`/`mailto:` family's one-or-more target class never faced
-/// this, so its increment left the placeholder bare.)
+/// (The `link:`/`mailto:` family's one-or-more target class never faces this,
+/// so it leaves the placeholder bare.)
 ///
 /// The token's bytes never reach an output node: an unmatched token sits in
 /// a gap [`rebuild_macro_level`] re-emits from the piece's own *node*, a
@@ -1185,7 +1180,7 @@ fn parse_tokened_attrlist<'a>(source: Span<'a>, parser: &Parser) -> Attrlist<'a>
 /// [`Footnote`](InlineNode::Footnote), and
 /// [`IndexTerm`](InlineNode::IndexTerm) children, and an
 /// [`Anchor`](InlineNode::Anchor)'s `reftext` — mirroring exactly where
-/// [`apply_macros`](super::apply_macros) and the footnote increment's own
+/// [`apply_macros`](super::apply_macros) and the footnote pass's own
 /// `emit_range` can place one. Both of the last two hold an image the image
 /// pass had already recognized when the enclosing node was built
 /// (`((a term with an image:t.png[T] inside))`,
@@ -1367,7 +1362,7 @@ mod tests {
     fn fold_matches_the_string_pipeline_through_macros() {
         // For each fixture, folding the single-pass tree (all five steps)
         // reproduces the frozen golden output byte-for-byte. This is the
-        // differential corpus that pins the image/icon increment.
+        // differential corpus that pins the image/icon family.
         let fixtures = [
             // No macro despite macro-ish characters.
             "plain text",
@@ -2106,15 +2101,14 @@ mod tests {
 
     #[test]
     fn a_dangerous_target_inside_a_passthrough_is_a_documented_divergence() {
-        // The one place this increment chooses the safe reading over byte
-        // parity, mirroring the link family's own passthrough increment: the
-        // renderer's `link=self` dangerous-target check runs over the node's
-        // *restored* target, where the golden output's renderer instead
-        // checked the raw placeholder it matched — through which a smuggled
-        // `javascript:` target passed, completing a live link around the
-        // image. The tree's fold rejects it instead (the image
-        // renders without the wrapping anchor), pinned here rather than by
-        // the corpus above.
+        // The one place this family chooses the safe reading over byte parity,
+        // mirroring the link family: the renderer's `link=self`
+        // dangerous-target check runs over the node's *restored* target, where
+        // the golden output's renderer instead checked the raw placeholder it
+        // matched — through which a smuggled `javascript:` target passed,
+        // completing a live link around the image. The tree's fold rejects it
+        // instead (the image renders without the wrapping anchor), pinned here
+        // rather than by the corpus above.
         use super::super::super::test_support::golden_passthroughs;
 
         let source = "image:++javascript:alert(1)++[link=self]";
@@ -2468,8 +2462,7 @@ mod tests {
         // string, never the catalog), which no consumer can read anything
         // from; the tree deliberately registers its honest answer instead,
         // so this pins that policy with no
-        // golden-catalog comparison — exactly as the link family's own
-        // increment did.
+        // golden-catalog comparison — exactly as the link family does.
         let source = "image:++sunset photo.jpg++[] and image:pass:[My Documents/chart.png][] and image:stem:[s].png[]";
         let parser = Parser::default().with_catalog_assets(true);
         let nodes = build_with(Span::new(source), &parser);
@@ -2491,12 +2484,12 @@ mod tests {
 
     #[test]
     fn a_real_documents_passthrough_image_targets_fold_to_their_rendered_strings() {
-        // End-to-end, through the real parse path, on the shapes that named
-        // this increment: an `image:`/`icon:` target wrapped in (or crossing)
-        // a passthrough must finish into the restored bytes the rendered
-        // string carries — the `src` and the masked-derived default alt alike
-        // — so a tree that kept it literal, or restored it differently, would
-        // regress the moment `rendered_html()` becomes a fold of this tree.
+        // End-to-end, through the real parse path, on these shapes: an
+        // `image:`/`icon:` target wrapped in (or crossing) a passthrough must
+        // finish into the restored bytes the rendered string carries — the
+        // `src` and the masked-derived default alt alike — so a tree that kept
+        // it literal, or restored it differently, would regress
+        // `rendered_html()`.
         use crate::blocks::{FindBlocks, IsBlock};
 
         let doc = Parser::default().parse(concat!(
@@ -2854,7 +2847,7 @@ mod tests {
     fn registers_an_image_nested_inside_a_styled_span_and_a_footnote() {
         // An `Image` node can be nested inside a `Styled` span (recognized
         // inside the span body by `apply_macros`) or captured whole
-        // into a `Footnote`'s own children (the footnote increment's own
+        // into a `Footnote`'s own children (the footnote pass's own
         // `emit_range`); both containers must be walked.
         let source = "*see image:a.png[]* and footnote:[see image:b.png[]]";
         let parser = Parser::default().with_catalog_assets(true);

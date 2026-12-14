@@ -172,17 +172,13 @@ pub(super) enum ComputedSpecials {
 /// bytes too; it needs no per-family work, so it is admitted for the
 /// index-term, anchor and STEM families as well, and a footnote's text — which
 /// is structured children rather than a sliced value — carries either leaf as
-/// its own child with no gate at all. What keeps
-/// the stricter gate is never a *family* now, only the one **capture** that
-/// must ride on the node as a real
-/// [`Attrlist`](crate::attributes::Attrlist)`<'src>`, parsed from the source's
-/// own bytes: a link's attribute-list-bearing display text and an image's
-/// non-empty bracket (a cross-reference's own attribute list is parsed from a
-/// normalized *copy*, so it takes both lifts). The auto-link family
-/// additionally keeps a narrow deferral of its own for a bare URL whose
-/// trailing-punctuation strip would cut inside an escaped special, and the
-/// e-mail family one for an address *abutting* an opaque piece. The
-/// differential corpus pins the cases each increment claims.
+/// its own child with no gate at all. An
+/// [`Attrlist`](crate::attributes::Attrlist) is no exception: a link's
+/// attribute-list-bearing display text and an image's non-empty bracket are
+/// parsed from the match string where they are not verbatim source. The e-mail
+/// family keeps a narrow deferral of its own, for an address *abutting* an
+/// opaque piece. Each family's differential corpus pins the cases it
+/// recognizes.
 ///
 /// An **opaque** piece — a rendered span, an earlier-recognized macro node, a
 /// masked passthrough — is admitted where a family carries it *structurally*
@@ -216,10 +212,9 @@ pub(super) fn apply_macros<'src>(
         return nodes;
     }
 
-    // The bibliography anchor (`[[[label]]]`) runs before every other family,
-    // exactly as the string step runs its own `INLINE_BIBLIO_ANCHOR` pass
-    // first. It runs *only here*, at the content's own top level — its pattern
-    // is `^`-anchored, so it can only ever match the very start of the whole
+    // The bibliography anchor (`[[[label]]]`) runs before every other family.
+    // It runs *only here*, at the content's own top level — its pattern is
+    // `^`-anchored, so it can only ever match the very start of the whole
     // content, never the start of a span's children (see
     // [`biblio_anchor_level`]) — which is why it sits outside
     // [`apply_macro_families`]'s own recursion, and why it needs no
@@ -367,7 +362,7 @@ fn apply_macro_families<'src>(
     let mut level = LevelSniff::default();
 
     // The UI macros run before image/icon and only under `experimental`,
-    // mirroring the string step's order and gate.
+    // mirroring Asciidoctor's order and gate.
     let nodes = if parser.is_attribute_set("experimental") {
         let nodes = kbd_btn_macros_level(nodes, root, ctx, masked, &mut level);
         menu_macros_level(nodes, root, ctx, masked, &mut level)
@@ -673,8 +668,8 @@ pub(crate) fn apply_macro_side_effects(
 }
 
 /// One recognized macro match at a level, in absolute match-string byte
-/// offsets. Shared across the macro families (image/icon, UI, and later
-/// increments), which differ only in how they *build* a match's node.
+/// offsets. Shared across the macro families, which differ only in how they
+/// *build* a match's node.
 pub(super) struct MacroMatch<'src> {
     /// The whole match, `[start, end)`.
     pub(super) full: std::ops::Range<usize>,
@@ -1422,8 +1417,8 @@ mod tests {
             ] {
                 let source = shape.replace("TEXT", text);
 
-                // The truth table this increment closes, in the order the two
-                // groups are declared above:
+                // The truth table, in the order the two groups are declared
+                // above:
                 //
                 //   `<`     escaping → `&lt;`     (the escaping step ran, so
                 //                                  the value holds `&lt;`,

@@ -434,14 +434,6 @@ mod tests {
         // mislocated `Attrlist` warning). A body's own diagnostics are not
         // incidental, and they survive because they never go into that buffer
         // in the first place.
-        //
-        // Before the authoritative-pass closure the route was different — the
-        // body re-entered `SubstitutionGroup::apply`, which raised the
-        // warning into the discarded range, and a
-        // `nested_authoritative_warnings` buffer on the `Parser` carried it
-        // back out. That buffer is retired along with the re-entry it existed
-        // for. Both routes surfaced the same warning at the same location,
-        // which is what this test has always asserted and still does.
         for (source, mode) in [
             ("pass:a[{missing}]", "warn"),
             ("pass:a[{missing}]", "drop-line"),
@@ -484,18 +476,12 @@ mod tests {
         // `passthrough_text` seeded the body's `Content` from an unanchored
         // `Span::new`, so a reference inside the body had no position in the
         // document to be located against and every such warning collapsed onto
-        // the document start. `origin/inline-ast` before this branch's
-        // authoritative-pass inversion was mislocated too, differently: the
-        // body's warning came from the *builder* rather than from this
-        // authoritative string pass,
-        // and reported the reference's offset within the body (2 for
-        // `['{alpha}'`) read as though it were a document offset.
+        // the document start.
         //
-        // Neither number pointed at the reference, so restoring the older one
-        // was not on the table; the body is now substituted against its own
-        // source span and the warning lands on the reference, exactly as the
-        // plain non-passthrough control below always has. That control is what
-        // says the two paths agree rather than merely both moving.
+        // The body is now substituted against its own source span and the
+        // warning lands on the reference, exactly as the plain non-passthrough
+        // control below always has. That control is what says the two paths
+        // agree.
         let mut parser = Parser::default().with_intrinsic_attribute(
             "attribute-missing",
             "warn",
@@ -537,14 +523,11 @@ mod tests {
 
     #[test]
     fn a_nested_attributed_passthrough_locates_each_reference_separately() {
-        // The shape nothing covered, and the gap the authoritative-pass
-        // inversion's own offset shift went unnoticed through: a `pass:`
-        // macro whose list
-        // includes `a`, whose body is itself an attribute-listed inline
-        // passthrough. The macro's body stops at the first `]`, so the body
-        // substituted here is `['{alpha}'` — the inner passthrough's attribute
-        // list, reached through the body path rather than through
-        // `PassthroughRestoreReplacer`'s own stored-attrlist path.
+        // A `pass:` macro whose list includes `a`, whose body is itself an
+        // attribute-listed inline passthrough. The macro's body stops at the
+        // first `]`, so the body substituted here is `['{alpha}'` — the inner
+        // passthrough's attribute list, reached through the body path rather
+        // than through `PassthroughRestoreReplacer`'s own stored-attrlist path.
         //
         // Two references, one inside that body and one after it, so the
         // assertion says each is located on its own rather than that some

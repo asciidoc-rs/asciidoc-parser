@@ -268,8 +268,8 @@ static URI_SNIFF: LazyLock<Regex> = LazyLock::new(|| {
 ///
 /// # Scope
 ///
-/// This increment covers [`INLINE_LINK`]'s **non-angle branch** — a bare
-/// auto-linked URL (`https://example.org`) and a formal URL link
+/// This pass covers [`INLINE_LINK`]'s **non-angle branch** — a bare auto-linked
+/// URL (`https://example.org`) and a formal URL link
 /// (`https://example.org[text]`, `https://example.org[]`) — and its **ANGLE
 /// branch** — an angle-bracketed URL (`<https://example.org>`) and the
 /// bracketed form that keeps its `&lt;` (`<https://example.org[text]`) — in
@@ -277,14 +277,12 @@ static URI_SNIFF: LazyLock<Regex> = LazyLock::new(|| {
 /// forms, matching Asciidoctor's own boundary-prefix
 /// preservation, bare-URL trailing-punctuation stripping, `^` new-window
 /// suffix, `hide-uri-scheme` display text, and `\` scheme escape. It
-/// deliberately leaves several forms **unrecognized** for a later increment,
-/// each left as literal source here (so the differential corpus only pins the
-/// forms this increment claims):
+/// deliberately leaves two forms **unrecognized**, each left as literal source
+/// here (so the differential corpus only pins the forms this pass recognizes):
 ///
 /// - The **`link:` URL macro** form (`link:https://example.org[text]`, the
 ///   pattern's LINK-MACRO branch) is left to [`link_macro_level`], which folds
-///   the identical node; running that pass second mirrors the string step's
-///   order.
+///   the identical node; running that pass second mirrors Asciidoctor's order.
 /// - A **target** — or, for a bare link, the whole match, whose shown text is a
 ///   slice of that same target — crossing an **opaque** piece: a rendered
 ///   [`Styled`](crate::inlines::Styled) span, or any other construct
@@ -434,9 +432,8 @@ pub(super) fn inline_link_level<'src>(
 ) -> Vec<InlineNode<'src>> {
     let (s, pieces, digrams) = level.shifted(&nodes, ctx, masked);
 
-    // Cheap pre-filter mirroring the string step's guard: an auto-link needs a
-    // `://` scheme separator somewhere in the level. The digram gate fronts
-    // the exact needle sweep.
+    // Cheap pre-filter: an auto-link needs a `://` scheme separator somewhere
+    // in the level. The digram gate fronts the exact needle sweep.
     if digrams & INLINE_LINK_DIGRAMS == 0 || !s.contains("://") {
         return nodes;
     }
@@ -673,7 +670,7 @@ fn find_inline_link_matches<'src>(
 /// [`Ref`](InlineNode::Ref) link node (with the boundary prefix kept before it
 /// and any stripped trailing punctuation kept after it), or an
 /// [`Unescape`](MacroMatchKind::Unescape) for an escaped scheme. Returns `None`
-/// for a form this increment defers or that the string step leaves literal (see
+/// for a deferred form or one that is not a link at all (see
 /// [`inline_link_level`]).
 ///
 /// The value computation mirrors `InlineLinkReplacer` exactly — target, bare
@@ -704,12 +701,9 @@ fn find_inline_link_matches<'src>(
 ///
 /// A [`synthesized`](Piece::synthesized) run and an *escaped special* (a
 /// [`CharRef`](InlineNode::CharRef)`::Special`) are both admitted (see
-/// [`inline_link_level`]); only the attribute-list branch below, which parses a
-/// real [`Attrlist`]`<'src>` out of the bracketed text's own source slice,
-/// still requires that one sub-range to be verbatim. The bare-URL
-/// trailing-punctuation strip keeps a narrower boundary of its own, at the one
-/// place where the strip's own arithmetic would cut *inside* an escaped
-/// special.
+/// [`inline_link_level`]), in the attribute-list branch below as much as
+/// anywhere else. The bare-URL trailing-punctuation strip may cut *inside* an
+/// escaped special, which splits that leaf in two.
 ///
 /// Like every macro family here, it deliberately performs
 /// *no* recognition side effect: it does **not** `register_link` the target in
@@ -743,12 +737,10 @@ fn build_inline_link_node<'src>(
     //
     // This runs **ahead of the gate**, mirroring `InlineLinkReplacer`'s own
     // check order (it inspects the scheme's leading backslash before reading
-    // any capture) and closing the same latent gap the `footnoteref:`, menu,
-    // cross-reference, and `link:`-macro increments closed for their families:
-    // an escaped `\https://example.org/*bold*` whose match the gate rejects
-    // must still drop its backslash. It needs no gate of its own — dropping the
-    // backslash keeps the rest of the match as its **own original nodes**,
-    // which fold back to exactly the bytes the replacer's own
+    // any capture): an escaped `\https://example.org/*bold*` whose match the
+    // gate rejects must still drop its backslash. It needs no gate of its own —
+    // dropping the backslash keeps the rest of the match as its **own original
+    // nodes**, which fold back to exactly the bytes the replacer's own
     // `caps[0][prefix.len() + 1..]` emits.
     if scheme.starts_with('\\') {
         return Some(MacroMatch {
@@ -806,7 +798,7 @@ fn build_inline_link_node<'src>(
 
     // The node consumes the URL (and, for a formal macro, its `[…]` attrlist)
     // but not the boundary prefix; a bare URL additionally stops short of any
-    // trailing punctuation the string step strips out.
+    // trailing punctuation stripped below.
     let mut consumed_end = full.end;
 
     // Where the URL itself ends in the match string — which is where a *bare*
@@ -831,8 +823,8 @@ fn build_inline_link_node<'src>(
     } else {
         // A bare auto-link.
 
-        // A URL wrapped in quotes with no brackets is invalid macro syntax; the
-        // string step leaves the whole match literal.
+        // A URL wrapped in quotes with no brackets is invalid macro syntax; as
+        // in Asciidoctor, the whole match stays literal.
         if prefix == "\"" || prefix == "'" {
             return None;
         }
@@ -853,7 +845,7 @@ fn build_inline_link_node<'src>(
         }
 
         // A bare scheme with nothing left after trimming is not a link; leave
-        // it literal, exactly as the string step does.
+        // it literal, exactly as Asciidoctor does.
         if target.ends_with("://") {
             return None;
         }
@@ -1269,19 +1261,18 @@ fn hide_uri_scheme_text(target: &str, parser: &Parser) -> String {
 ///
 /// # Scope
 ///
-/// This increment covers the **explicit `link:`/`mailto:` macro**:
+/// This pass covers the **explicit `link:`/`mailto:` macro**:
 /// `link:target[text]`, `link:target[]`
 /// (a bare link), `mailto:addr[text]`, and `mailto:addr[]`, plus the `^`
 /// new-window suffix, the `\` escape, and a display text carrying its own
 /// attribute list — a `,` in a `mailto:` text (its `subject`/`body`) or an `=`
 /// in a `link:` text (roles / id / title / window), parsed by
-/// [`text_attrlist`]. It deliberately leaves several forms
-/// **unrecognized** for a later increment, each left as literal source here (so
-/// the differential corpus only pins the forms this increment claims):
+/// [`text_attrlist`].
 ///
-/// - **Auto-links and formal-URL links** (`https://example.org`, `https://example.org[text]`)
-///   are matched by a *different* pattern (`INLINE_LINK`, with its bare-URL
-///   trailing-punctuation handling) and are a separate later increment.
+/// **Auto-links and formal-URL links** (`https://example.org`,
+/// `https://example.org[text]`) are matched by a *different* pattern
+/// ([`INLINE_LINK`], with its bare-URL trailing-punctuation handling) in
+/// their own pass, [`inline_link_level`].
 ///
 /// A [`synthesized`](Piece::synthesized) run is admitted throughout, the
 /// macro's own `link:`/`mailto:` **marker** included: the target and display
@@ -1356,10 +1347,10 @@ fn hide_uri_scheme_text(target: &str, parser: &Parser) -> String {
 ///   way.
 ///
 /// A `link:` (not `mailto:`) target whose scheme could execute script
-/// (`javascript:`, `data:`, `vbscript:`) is likewise left literal — matching
-/// the string step, which neutralizes it, so it renders identically; the
-/// additive builder simply skips the `record_substitution_warning` side effect
-/// the string step performs there.
+/// (`javascript:`, `data:`, `vbscript:`) is likewise left literal, so it never
+/// renders as a live link. The rejection is recorded as a warning where it is
+/// recognized (see [`build_link_node`]).
+///
 /// A `link:`/`mailto:` macro needs its prefix and an opening bracket. Shared
 /// between [`link_macro_level`]'s pre-build sniff and its post-build one, so
 /// the two answers cannot drift apart.
@@ -1378,8 +1369,8 @@ pub(super) fn link_macro_level<'src>(
 ) -> Vec<InlineNode<'src>> {
     let (s, pieces, digrams) = level.shifted(&nodes, ctx, masked);
 
-    // Cheap pre-filter mirroring the string step's guard: a link/mailto macro
-    // needs its prefix and an opening bracket.
+    // Cheap pre-filter: a link/mailto macro needs its prefix and an opening
+    // bracket.
     if digrams & LINK_MACRO_DIGRAMS == 0 || !link_macro_prefilter(s) {
         return nodes;
     }
@@ -1429,10 +1420,7 @@ fn find_link_macro_matches<'src>(
         // dropping the backslash keeps the rest of the match as its **own
         // original nodes** (a rendered span or an escaped special among them),
         // which fold back to exactly the bytes the replacer's `caps[0][1..]`
-        // emits. (This is the same check-order fix the `footnoteref:`, menu,
-        // and cross-reference increments made for their own families;
-        // before it, an escaped `\link:x[*bold*]` whose match the gate
-        // rejected was left unrecognized, backslash and all.)
+        // emits.
         if whole.as_str().starts_with('\\') {
             matches.push(MacroMatch {
                 kind: MacroMatchKind::Unescape {
@@ -1485,10 +1473,8 @@ fn find_link_macro_matches<'src>(
                 full,
             }),
 
-            // A deferred form (an attribute-list-in-text macro, or a rejected
-            // dangerous `link:` scheme) is left as literal source: parity with
-            // the string step for the dangerous case, a documented divergence
-            // for the attribute-list case.
+            // A deferred form (see [`build_link_node`]) is left as literal
+            // source.
             None => continue,
         }
     }
@@ -1580,11 +1566,10 @@ pub(super) fn restore_masked_passthroughs(
 /// Builds one [`Ref`](InlineNode::Ref) link node from a recognized
 /// `link:`/`mailto:` match, computing the target, display text, window, and
 /// roles so the fold reproduces the bytes Asciidoctor's own rendering does.
-/// Returns `None` for a form this increment defers (see
-/// [`link_macro_level`]): a rejected dangerous `link:` scheme, a link text
-/// that carries an attribute list *and* crosses an opaque piece, or a
-/// `mailto:` whose subject or body carries a masked construct (see
-/// [`text_attrlist`]).
+/// Returns `None` for a deferred form (see [`link_macro_level`]): a rejected
+/// dangerous `link:` scheme, a link text that carries an attribute list *and*
+/// crosses an opaque piece, or a `mailto:` whose subject or body carries a
+/// masked construct (see [`text_attrlist`]).
 ///
 /// The display text becomes the node's children, so the fold recovers
 /// `link_text` by folding them and needs no build-time state
@@ -1663,18 +1648,18 @@ pub(super) fn build_link_node<'src>(
         restored_target_str.to_string()
     };
 
-    // A `link:` target whose scheme could execute script is neutralized by the
-    // string step (left literal); mirror that by deferring — the node would
-    // otherwise render a live, dangerous link. `mailto:` carries its own safe
-    // scheme and is exempt.
+    // A `link:` target whose scheme could execute script is neutralized by
+    // deferring, which leaves the macro literal — the node would otherwise
+    // render a live, dangerous link. `mailto:` carries its own safe scheme and
+    // is exempt.
     //
     // The check reads the *restored* target, which for a scheme smuggled
     // inside a passthrough (`link:++javascript:...++[]`) is deliberately
     // **stricter** than checking the masked bytes directly would be: the
     // placeholder there hides the scheme, so a check against it would treat
     // the link as safe and emit a live dangerous link, which the restore
-    // would then complete. That is the one place this
-    // increment chooses the safe reading over byte parity — see
+    // would then complete. That is the one place this pass chooses the safe
+    // reading over byte parity — see
     // `a_dangerous_scheme_inside_a_passthrough_is_a_documented_divergence`.
     if !is_mailto && has_dangerous_scheme(&target) {
         // Reported at the recognition site itself: a rejected macro stays
@@ -2192,14 +2177,13 @@ fn text_attrlist<'src>(
 /// at all (it is the tail of a URL, or a `mailto:` macro's own target) and the
 /// whole match is left untouched.
 ///
-/// It runs **after** both URL-link passes and before the anchor pass, exactly
-/// where the string step runs `InlineEmailReplacer` — which matters, because by
-/// then a `mailto:`/`link:` macro and an auto-linked URL are already opaque
-/// nodes here (they are already-rendered `<a …>` markup there), so an address
-/// *inside* one is never re-recognized.
+/// It runs **after** both URL-link passes and before the anchor pass, as in
+/// Asciidoctor — which matters, because by then a `mailto:`/`link:` macro and
+/// an auto-linked URL are already opaque nodes, so an address *inside* one is
+/// never re-recognized.
 ///
-/// One form is left **unrecognized** for a later increment, documented and
-/// pinned by its own divergence test:
+/// One form is left **unrecognized**, documented and pinned by its own
+/// divergence test:
 ///
 /// - An address **abutting an already-recognized construct**
 ///   (`**bold**doc@example.org`, `link:x[y]doc@example.org`,
@@ -2278,8 +2262,7 @@ pub(super) fn email_level<'src>(
 
     let (s, pieces, _digrams) = level.shifted(&nodes, ctx, masked);
 
-    // Cheap pre-filter mirroring the string step's own `text.contains('@')`
-    // guard.
+    // Cheap pre-filter: an address needs an `@`.
     if !s.contains('@') {
         return nodes;
     }
@@ -2488,7 +2471,7 @@ fn build_email_node<'src>(
 /// [`Footnote`](InlineNode::Footnote), and
 /// [`IndexTerm`](InlineNode::IndexTerm) children, and an
 /// [`Anchor`](InlineNode::Anchor)'s `reftext` — mirroring exactly where
-/// [`apply_macros`](super::apply_macros) and the footnote increment's own
+/// [`apply_macros`](super::apply_macros) and the footnote pass's own
 /// `emit_range` can place one. A cross-reference node itself is not
 /// registered — only a [`Link`](RefVariant::Link) has an asset-catalog entry —
 /// but its children are still walked, since a formatted cross-reference text
@@ -3510,8 +3493,8 @@ mod tests {
     };
 
     /// A parser with the `experimental` attribute set, so a UI macro inside a
-    /// link's display text is recognized (the string step gates the UI family
-    /// on it, and the builder mirrors that gate).
+    /// link's display text is recognized (the builder gates the UI family on
+    /// it).
     fn experimental_parser() -> Parser {
         use crate::parser::ModificationContext;
 
@@ -3526,11 +3509,7 @@ mod tests {
     fn fold_matches_the_string_pipeline_through_link_macros() {
         // For each fixture, folding the single-pass tree (all five steps)
         // reproduces the frozen golden recording byte-for-byte. This is the
-        // differential corpus that pins the `link:`/`mailto:`
-        // macro increment. What is still deferred — a URL target (the
-        // `INLINE_LINK` pass's own territory), a display text crossing a
-        // rendered span, and a *wholly* expanded macro — lives in a divergence
-        // test below.
+        // differential corpus that pins the `link:`/`mailto:` macro.
         let fixtures = [
             // No link macro despite macro-ish characters.
             "plain text with a colon: but no bracket",
@@ -3575,8 +3554,7 @@ mod tests {
             "\\link:index.html[Docs]",
             "\\mailto:hello@example.org[Email]",
             // A `link:` target whose scheme could execute script is left
-            // literal by the string step *and* the builder, so it renders
-            // identically.
+            // literal.
             "link:javascript:alert(1)[Click]",
             // A macro inside a rendered span (recognized inside the span body).
             "*see link:x.html[X]*",
@@ -3637,12 +3615,11 @@ mod tests {
     #[test]
     fn fold_matches_the_string_pipeline_with_hide_uri_scheme() {
         // Under `hide-uri-scheme`, a bare link's display text drops the URI
-        // scheme; the builder reproduces the string step's `URI_SNIFF`
-        // stripping, including the fall-back to the whole target when
-        // the strip leaves nothing. Every fixture is a non-`://`
-        // `link:` target, so it is routed through the
+        // scheme; the builder strips it with `URI_SNIFF`, including the
+        // fall-back to the whole target when the strip leaves nothing. Every
+        // fixture is a non-`://` `link:` target, so it is routed through the
         // same `INLINE_LINK_MACRO` the builder uses (a `://` target is
-        // `INLINE_LINK`'s territory, a later increment).
+        // `INLINE_LINK`'s territory).
         use crate::parser::ModificationContext;
 
         let parser = Parser::default().with_intrinsic_attribute_bool(
@@ -3809,16 +3786,14 @@ mod tests {
 
     #[test]
     fn a_dangerous_scheme_inside_a_passthrough_is_a_documented_divergence() {
-        // The one place this increment chooses the safe reading over byte
-        // parity. Checking the masked haystack directly would hide the
-        // scheme behind its placeholder — so
-        // `link:++javascript:...++[]` would pass that check and the restore
-        // would then complete a live `javascript:` link, which is what the
-        // frozen golden recording shows. The
-        // builder checks the *restored* target instead and defers, leaving
-        // the text literal (the passthrough's own restore still applies to
-        // it), exactly as the unmasked
-        // `link:javascript:...[x]` spelling is treated.
+        // The one place this family chooses the safe reading over byte parity.
+        // Checking the masked haystack directly would hide the scheme behind
+        // its placeholder — so `link:++javascript:...++[]` would pass that
+        // check and the restore would then complete a live `javascript:` link,
+        // which is what the frozen golden recording shows. The builder checks
+        // the *restored* target instead and defers, leaving the text literal
+        // (the passthrough's own restore still applies to it), exactly as the
+        // unmasked `link:javascript:...[x]` spelling is treated.
         use super::super::super::test_support::golden_passthroughs;
 
         for source in [
@@ -3889,8 +3864,8 @@ mod tests {
             "link:javascriptstem:[:alert(1)][Click]",
             // Beside a passthrough, inside a rendered span, and two in one
             // flow. (An *escaped* `\\link:…[…]` is left out deliberately: it
-            // diverges already, with or without a masked target — the string
-            // step emits `\\` followed by a rendered link — which is this
+            // diverges already, with or without a masked target — the golden
+            // recording has `\\` followed by a rendered link — which is this
             // family's own pre-existing escape behavior, not something a
             // restored target reaches. The auto-link and image corpora, whose
             // families do honor the escape, keep their escaped fixtures.)
@@ -4124,9 +4099,7 @@ mod tests {
     #[test]
     fn a_dangerous_link_scheme_is_left_literal() {
         // A `link:` target whose scheme could execute script is neutralized by
-        // the string step (left literal); the builder mirrors that by leaving
-        // the macro unrecognized, so the two render identically. (The builder
-        // additionally skips the warning side effect the string step records.)
+        // leaving the macro unrecognized, so its source stays literal.
         let source = "link:javascript:alert(1)[Click]";
         let nodes = build_src(Span::new(source));
 
@@ -4431,15 +4404,9 @@ mod tests {
     fn fold_matches_the_string_pipeline_through_inline_links() {
         // For each fixture, folding the single-pass tree (all five steps)
         // reproduces the frozen golden recording byte-for-byte. This is the
-        // differential corpus that pins the auto-link /
-        // formal-URL link increment. A fixture may cross an escaped
-        // special anywhere but its own attribute-list text; the forms
-        // still deferred (an attribute-list text crossing a special, a
-        // multi-line attribute-list text, a display text crossing a
-        // rendered span, and a bare URL whose trailing-punctuation
-        // strip would split a special) each live in a divergence test
-        // below. The pattern's ANGLE branch has its own corpus,
-        // alongside its own structural tests.
+        // differential corpus that pins auto-links and formal-URL links. The
+        // pattern's ANGLE branch has its own corpus, alongside its own
+        // structural tests.
         let fixtures = [
             // No auto-link despite a colon or a `//`.
             "plain text with a colon: but no scheme",
@@ -4554,8 +4521,7 @@ mod tests {
     #[test]
     fn fold_matches_the_string_pipeline_for_auto_links_with_hide_uri_scheme() {
         // Under `hide-uri-scheme`, a bare auto-link's display text drops the
-        // URI scheme; the builder reproduces the string step's
-        // `URI_SNIFF` stripping.
+        // URI scheme; the builder strips it with `URI_SNIFF`.
         use crate::parser::ModificationContext;
 
         let parser = Parser::default().with_intrinsic_attribute_bool(
@@ -4809,13 +4775,11 @@ mod tests {
         // at fold time, still keeps its own boundary
         // (`a_formal_url_target_over_a_rendered_span_is_a_documented_divergence`).
         //
-        // Recognition needs no widening here for the same reason the
-        // passthrough increment found: [`INLINE_LINK`]'s three URL classes
-        // admit the placeholder the same way they would admit the restored
-        // bytes, and
-        // both pre-restore decisions — rejecting a quoted URL, stripping a
-        // bare one's trailing punctuation — read the placeholder exactly as
-        // they would read the restored bytes.
+        // Recognition needs no widening here: [`INLINE_LINK`]'s three URL
+        // classes admit the placeholder the same way they would admit the
+        // restored bytes, and both pre-restore decisions — rejecting a quoted
+        // URL, stripping a bare one's trailing punctuation — read the
+        // placeholder exactly as they would read the restored bytes.
         use super::super::super::test_support::golden_passthroughs;
 
         let fixtures = [
@@ -4946,10 +4910,8 @@ mod tests {
         // formal-URL family (an `=`) — all three of which come back from the
         // one [`text_attrlist`] parse.
         //
-        // Reproducing Asciidoctor's own output means reproducing its
-        // *order*, as
-        // the image family's own bracket increment found: its
-        // [`Attrlist::parse`] reads the `\u{96}`n`\u{97}` token as one
+        // Reproducing Asciidoctor's own output means reproducing its *order*:
+        // its [`Attrlist::parse`] reads the `\u{96}`n`\u{97}` token as one
         // opaque run carrying none of the `,`/`=`/`"` bytes the split reads,
         // so the text is put into that same shape before the parse
         // ([`tokened_bracket`]) and restored after it — into the parsed
@@ -5179,12 +5141,11 @@ mod tests {
 
     #[test]
     fn a_real_documents_display_text_attribute_lists_fold_to_their_rendered_strings() {
-        // End-to-end, through the real parse path, on the shapes that named
-        // this increment: a display text that carries both an attribute list
-        // and a masked construct must finish into the same bytes the rendered
-        // string carries, so a tree that kept it literal — or restored it
-        // into text the fold escapes again — would regress the moment
-        // `rendered_html()` becomes a fold of this tree.
+        // End-to-end, through the real parse path, on these shapes: a display
+        // text that carries both an attribute list and a masked construct must
+        // finish into the same bytes the rendered string carries, so a tree
+        // that kept it literal — or restored it into text the fold escapes
+        // again — would regress `rendered_html()`.
         use crate::blocks::{FindBlocks, IsBlock};
 
         let doc = Parser::default().parse(concat!(
@@ -5223,12 +5184,11 @@ mod tests {
 
     #[test]
     fn a_real_documents_passthrough_auto_link_targets_fold_to_their_rendered_strings() {
-        // End-to-end, through the real parse path, on the shapes that named
-        // this increment: an auto-link or formal-URL target crossing a
-        // passthrough must finish into the restored bytes the rendered string
-        // carries — the `href` and the bare link's shown text alike — so a
-        // tree that kept it literal, or restored it differently, would
-        // regress the moment `rendered_html()` becomes a fold of this tree.
+        // End-to-end, through the real parse path, on these shapes: an
+        // auto-link or formal-URL target crossing a passthrough must finish
+        // into the restored bytes the rendered string carries — the `href` and
+        // the bare link's shown text alike — so a tree that kept it literal, or
+        // restored it differently, would regress `rendered_html()`.
         use crate::blocks::{FindBlocks, IsBlock};
 
         let doc = Parser::default().parse(concat!(
@@ -5707,9 +5667,9 @@ mod tests {
 
     #[test]
     fn fold_matches_the_string_pipeline_for_a_formal_url_display_text_crossing_a_rendered_span() {
-        // The differential corpus for this increment: a formal URL link whose
-        // bracketed display text crosses an **opaque** piece — a rendered span,
-        // an already-recognized macro node of another family, a masked
+        // The differential corpus for a formal URL link whose bracketed display
+        // text crosses an **opaque** piece — a rendered span, an
+        // already-recognized macro node of another family, a masked
         // passthrough. The text is carried structurally (each opaque piece's
         // own node becomes a child), so the fold reproduces that markup
         // exactly.
@@ -6393,7 +6353,7 @@ mod tests {
         // the attrlist parse yields one positional value spanning the *whole*
         // text rather than a named attribute — the `=` was incidental,
         // mirroring `InlineLinkReplacer`'s own `extract_attributes_from_text`
-        // fallback (the same case `xref`'s own part 3c increment pins).
+        // fallback (the same case the `xref` family pins).
         let source = "https://example.org[=text]";
         let nodes = build_src(Span::new(source));
 
@@ -6409,12 +6369,12 @@ mod tests {
 
     #[test]
     fn fold_matches_the_string_pipeline_for_a_display_text_crossing_a_rendered_span() {
-        // The differential corpus for this increment: a `link:`/`mailto:`
-        // macro whose bracketed display text crosses an **opaque** piece — a
-        // rendered span, an already-recognized macro node of another family, a
-        // masked passthrough. The text is carried structurally (each opaque
-        // piece's own node becomes a child), so the fold reproduces that
-        // markup exactly.
+        // The differential corpus for a `link:`/`mailto:` macro whose bracketed
+        // display text crosses an **opaque** piece — a rendered span, an
+        // already-recognized macro node of another family, a masked
+        // passthrough. The text is carried structurally (each opaque piece's
+        // own node becomes a child), so the fold reproduces that markup
+        // exactly.
         let fixtures = [
             // (A masked passthrough is opaque here too — since it restores
             // only after every substitution step has run — but
@@ -6750,9 +6710,8 @@ mod tests {
     fn fold_matches_the_string_pipeline_through_bare_emails() {
         // For each fixture, folding the single-pass tree (all five steps)
         // reproduces the frozen golden recording byte-for-byte. This is the
-        // differential corpus that pins the bare e-mail
-        // increment: the address forms the pattern claims, the prefixes it
-        // treats as mismatches, and the escape.
+        // differential corpus that pins bare e-mail addresses: the forms the
+        // pattern claims, the prefixes it treats as mismatches, and the escape.
         let fixtures = [
             // No address despite an `@`.
             "an @ sign on its own",
@@ -7163,8 +7122,8 @@ mod tests {
         // renders `<span class="quotes">…</span>` — but it is masked behind
         // its own placeholder for every step this
         // module runs, so the boundary-prefix group sees no `>` and the URL
-        // stays literal. Classifying it by its *rendering* would have made this
-        // the increment's own new divergence.
+        // stays literal. Classifying it by its *rendering* would introduce a
+        // divergence.
         use super::super::super::test_support::golden_passthroughs;
 
         let source = "[quotes]++x++https://example.org";
@@ -7348,13 +7307,12 @@ mod tests {
 
     #[test]
     fn an_address_after_a_transparent_spans_sibling_builds_a_link() {
-        // The parity above, read structurally, for the shape that named this
-        // increment: an unquoted span whose attribute list resolves to neither
-        // a role nor an id renders to its body and nothing else, so its
-        // children read what stands beside the *span* rather than the
-        // enclosing `<strong>`'s own `>` — a space here, which is no mismatch
-        // character, so the address links, matching Asciidoctor's own
-        // behavior.
+        // The parity above, read structurally: an unquoted span whose attribute
+        // list resolves to neither a role nor an id renders to its body and
+        // nothing else, so its children read what stands beside the *span*
+        // rather than the enclosing `<strong>`'s own `>` — a space here, which
+        // is no mismatch character, so the address links, matching
+        // Asciidoctor's own behavior.
         let nodes = build_src(Span::new("*x [width=10]#doc@example.org#*"));
         let children = assert_styled(&nodes[0], StyleVariant::Strong, SpanForm::Constrained);
 
@@ -7406,10 +7364,10 @@ mod tests {
 
     #[test]
     fn a_url_after_a_transparent_span_builds_a_link() {
-        // The parity above, read structurally, for the shape that named this
-        // increment: a span rendering to its body and nothing else presents
-        // that **body** to a sibling — the space `x ` ends with, which is one
-        // of the boundary-prefix group's own accepted characters — where
+        // The parity above, read structurally: a span rendering to its body and
+        // nothing else presents that **body** to a sibling — the space `x `
+        // ends with, which is one of the boundary-prefix group's own accepted
+        // characters — where
         // [`build_match_string`](super::super::quotes::build_match_string)
         // used to stand the whole span in as one placeholder belonging to no
         // class at all.
@@ -7436,7 +7394,7 @@ mod tests {
         // runs, so the space inside it is
         // not what the boundary-prefix group reads there and the URL stays
         // literal. Classifying a transparent span by its *body* alone would
-        // have made this the increment's own new divergence.
+        // introduce a divergence.
         use super::super::super::test_support::golden_passthroughs;
 
         let source = "[width=10]++x ++https://example.org";
@@ -7484,12 +7442,11 @@ mod tests {
 
     #[test]
     fn a_real_documents_split_special_auto_links_fold_to_their_rendered_strings() {
-        // End-to-end, through the real parse path, on the shape that named
-        // this increment: a bare URL whose trailing-punctuation strip lands on
-        // an escaped special's own `;` must build the same split link the
-        // rendered string carries, so a tree that left it literal — or
-        // emitted the whole entity on either side of the cut — would regress
-        // the moment `rendered_html()` becomes a fold of this tree.
+        // End-to-end, through the real parse path, on this shape: a bare URL
+        // whose trailing-punctuation strip lands on an escaped special's own
+        // `;` must build the same split link the rendered string carries, so a
+        // tree that left it literal — or emitted the whole entity on either
+        // side of the cut — would regress `rendered_html()`.
         use crate::blocks::{FindBlocks, IsBlock};
 
         let doc = Parser::default().parse(concat!(
@@ -7526,12 +7483,11 @@ mod tests {
 
     #[test]
     fn a_real_documents_passthrough_link_targets_fold_to_their_rendered_strings() {
-        // End-to-end, through the real parse path, on the shapes that named
-        // this increment: a `link:`/`mailto:` target wrapped in (or crossing)
-        // a passthrough must finish into the restored bytes the rendered
-        // string carries, so a tree that kept it literal — or restored it
-        // differently — would regress the moment `rendered_html()` becomes a
-        // fold of this tree.
+        // End-to-end, through the real parse path, on these shapes: a
+        // `link:`/`mailto:` target wrapped in (or crossing) a passthrough must
+        // finish into the restored bytes the rendered string carries, so a tree
+        // that kept it literal — or restored it differently — would regress
+        // `rendered_html()`.
         use crate::blocks::{FindBlocks, IsBlock};
 
         let doc = Parser::default().parse(concat!(
@@ -7570,12 +7526,11 @@ mod tests {
 
     #[test]
     fn a_real_documents_transparent_span_siblings_fold_to_their_rendered_strings() {
-        // End-to-end, through the real parse path, on the shapes that named
-        // this increment: a URL or an address written beside a transparent
-        // span must read that span's own body — linking where it ends in a
-        // space and staying literal where it ends in a word character — so a
-        // tree that decided either the other way would regress the moment
-        // `rendered_html()` becomes a fold of this tree.
+        // End-to-end, through the real parse path, on these shapes: a URL or an
+        // address written beside a transparent span must read that span's own
+        // body — linking where it ends in a space and staying literal where it
+        // ends in a word character — so a tree that decided either the other
+        // way would regress `rendered_html()`.
         use crate::blocks::{FindBlocks, IsBlock};
 
         let doc = Parser::default().parse(concat!(
@@ -7612,12 +7567,10 @@ mod tests {
 
     #[test]
     fn a_real_documents_span_edge_addresses_fold_to_their_rendered_strings() {
-        // End-to-end, through the real parse path, on the shapes that named
-        // this increment: an address written against a span's own edge must
-        // stay literal and one written
+        // End-to-end, through the real parse path, on these shapes: an address
+        // written against a span's own edge must stay literal and one written
         // against a smart quote's must link, so a tree that decided either the
-        // other way would regress the moment `rendered_html()` becomes a fold
-        // of this tree.
+        // other way would regress `rendered_html()`.
         use crate::blocks::{FindBlocks, IsBlock};
 
         let doc = Parser::default().parse(concat!(
@@ -7867,10 +7820,9 @@ mod tests {
 
     #[test]
     fn registers_the_recorded_links_for_a_broad_fixture_set() {
-        // Each fixture uses its own pair of *independent* parsers, the
-        // discipline already established by
-        // the image increment's own differential corpus: one that the
-        // tree builder builds against and this function then walks, one
+        // Each fixture uses its own pair of *independent* parsers, the same
+        // discipline as the image family's own differential corpus: one that
+        // the tree builder builds against and this function then walks, one
         // that produces the frozen golden recording (`golden_macros_with`).
         // Because neither path is wired into the other, comparing
         // their two catalogs after the fact is the whole test.

@@ -123,12 +123,12 @@ pub(super) fn apply_footnotes<'src>(
         .take()
         .unwrap_or_else(|| build_match_string(&nodes, Masked::UNKNOWN));
 
-    // Cheap pre-filter mirroring the string step's `found_macroish &&
-    // text.contains("tnote")`: both `footnote:` and the deprecated
-    // `footnoteref:` contain "tnote". Even when this level's *own* text has
-    // no match, a `Styled`/`Ref` child might still carry one in its own
-    // subtree (that is what the pre-check above just confirmed), so the
-    // rebuild below runs regardless — it is what performs the recursion.
+    // Cheap pre-filter, mirroring Asciidoctor's own `tnote` guard: both
+    // `footnote:` and the deprecated `footnoteref:` contain "tnote". Even when
+    // this level's *own* text has no match, a `Styled`/`Ref` child might still
+    // carry one in its own subtree (that is what the pre-check above just
+    // confirmed), so the rebuild below runs regardless — it is what performs
+    // the recursion.
     let matches = if s.contains("tnote") {
         find_footnote_matches(&s)
     } else {
@@ -1483,7 +1483,7 @@ mod tests {
     #[test]
     fn a_footnote_subtree_carries_a_nested_link() {
         // The `link:` macro runs before the footnote pass in `apply_macros`
-        // (mirroring the string step's order), so by the time the footnote's
+        // (mirroring Asciidoctor's order), so by the time the footnote's
         // content is captured, the link is already a `Ref` node — captured
         // whole into the footnote's children, not re-recognized from its
         // source text.
@@ -1879,8 +1879,8 @@ mod tests {
             // The deprecated form's own id half, likewise.
             "footnoteref:[{id},a note]",
             "footnoteref:[{id},a note] then footnoteref:[{id}]",
-            // Content from an expanded value (already parity before this
-            // increment — its children never needed an `'src` slice).
+            // Content from an expanded value (whose children need no `'src`
+            // slice).
             "footnote:[a {product} note]",
             "footnote:{id}[a {product} note]",
         ];
@@ -1934,9 +1934,9 @@ mod tests {
         // splice: `build_from_value`'s synthesized-seed path (the shape
         // `Content::from_filtered_lines` produces for a genuinely multi-line,
         // filtered block), mirroring the sibling families' own
-        // `…_are_recognized_when_the_whole_seed_is_synthesized` tests. Before
-        // this increment an id-carrying footnote reached this way took the
-        // *whole seed* as its id.
+        // `…_are_recognized_when_the_whole_seed_is_synthesized` tests. An
+        // id-carrying footnote reached this way must take its own id, not the
+        // *whole seed*.
         use crate::{Parser, content::inline_builder::build_from_value, strings::CowStr};
 
         for (filtered, source) in [

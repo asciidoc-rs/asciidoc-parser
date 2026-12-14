@@ -106,9 +106,9 @@ pub struct Content<'src> {
     /// them would make [`Content`], and with it [`Document`](crate::Document),
     /// no longer [`Send`]/[`Sync`]. A `Document` is both today
     /// (`document_stays_send_and_sync` pins it), which is worth more than
-    /// saving the caller from supplying the parser it already holds. The
-    /// increment that folds at resolution time assembles a `RenderContext`
-    /// from this plus that configuration.
+    /// saving the caller from supplying the parser it already holds. The fold
+    /// at resolution time assembles a `RenderContext` from this plus that
+    /// configuration.
     ///
     /// Boxed for the same reason [`deferred`](Self::deferred) is, and shared
     /// from the parser by [`Arc`](std::sync::Arc) internally, so retaining one

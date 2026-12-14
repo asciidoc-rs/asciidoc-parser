@@ -95,13 +95,13 @@ use crate::{
 /// boundary character it does consume (present unless the match sits at the
 /// very start of the level) is not part of the construct — it is kept as
 /// literal text before the node, reusing the same kept-prefix [`MacroMatch`]
-/// sub-range the auto-link increment introduced. Because it runs in the
-/// *second* pass, its body may enclose a construct the first pass already
-/// replaced (`+a $$b$$ c+`, `` +you feel pass:q[`mono`].+ ``): the verbatim
-/// substitution runs over the node's own opaque placeholder text, and the
-/// inner body is spliced in **after** — see
-/// [`build_bare_unconstrained_match`]. The attribute-list-prefixed forms keep
-/// their verbatim gate, so `[method x-]+pass:[<b>]+` stays deferred.
+/// sub-range the auto-link pass uses. Because it runs in the *second* pass, its
+/// body may enclose a construct the first pass already replaced (`+a $$b$$ c+`,
+/// `` +you feel pass:q[`mono`].+ ``): the verbatim substitution runs over the
+/// node's own opaque placeholder text, and the inner body is spliced in
+/// **after** — see [`build_bare_unconstrained_match`]. The
+/// attribute-list-prefixed forms keep their verbatim gate, so `[method
+/// x-]+pass:[<b>]+` stays deferred.
 ///
 /// A **prohibited prefix** ahead of either attribute-list-prefixed bare form
 /// (`index:[attrs]+text+`, `` \[x-]`text` ``) is answered the way
@@ -127,18 +127,16 @@ use crate::{
 /// an already-final HTML string that becomes the leaf's `value` verbatim.
 /// See [`build_passthrough_node`]'s own explicit-list arm for why a `Raw`
 /// leaf — not a richer node subtree built from this module's own
-/// transducers — is the shape this increment needs: the resolved list can
-/// name any of the six steps in any order, and only an opaque leaf is immune
-/// to [`build`](super::build)'s own later steps reprocessing (or, for a step
-/// the list omits, wrongly applying to) that same content a second time.
-/// Inline STEM (`stem:[…]`, `asciimath:[…]`,
-/// `latexmath:[…]`) is an implicit
+/// transducers — is the right shape: the resolved list can name any of the six
+/// steps in any order, and only an opaque leaf is immune to
+/// [`build`](super::build)'s own later steps reprocessing (or, for a step the
+/// list omits, wrongly applying to) that same content a second time. Inline
+/// STEM (`stem:[…]`, `asciimath:[…]`, `latexmath:[…]`) is an implicit
 /// passthrough too, but folds through its own [`Stem`](InlineNode::Stem) node
 /// rather than `Raw`, so it is recognized by its own step,
 /// [`apply_stem`](super::stem_step::apply_stem), run immediately after this
 /// one (mirroring `Passthroughs::extract_from`, which extracts STEM macros
-/// last, after both passthrough passes). This step is **additive**: nothing
-/// is wired into the parse path.
+/// last, after both passthrough passes).
 ///
 /// An **escaped bracket** (`\[attrs]++text++`) unescapes to a literal
 /// `[attrs]` prefix *and* still recognizes the delimited text after it — as an
@@ -609,8 +607,8 @@ fn collect_bare_pass_matches<'src>(
 /// ahead of the leading `+` (Group 6 — absent only when the match sits at the
 /// very start of the level, via the pattern's `^` alternative) is not part of
 /// the construct itself; it is kept as literal text before the node via the
-/// same kept-prefix [`MacroMatchKind::Node`] sub-range the auto-link increment
-/// introduced for a bare URL's own boundary prefix.
+/// same kept-prefix [`MacroMatchKind::Node`] sub-range the auto-link pass uses
+/// for a bare URL's own boundary prefix.
 ///
 /// An escaped mark (`\+text+`, Group 7) drops the single backslash and keeps
 /// the rest of the match — the boundary character included — as literal text,
@@ -873,11 +871,10 @@ fn build_passthrough_node<'src>(
     // list** (`pass:c,q[…]`, group 14), the body is rendered through the
     // real substitution pipeline under the resolved `SubstitutionGroup::
     // Custom` list — see the explicit-list arm below for why this (and
-    // not a richer node subtree) is the safe shape for this increment.
-    // Without one (the bare `pass:[…]` form), `SubstitutionGroup::None`
-    // applies nothing. Either way, an escaped closing bracket (`\]`)
-    // unescapes first — the same treatment every other macro
-    // family's bracket content gets.
+    // not a richer node subtree) is the safe shape. Without one (the bare
+    // `pass:[…]` form), `SubstitutionGroup::None` applies nothing. Either way,
+    // an escaped closing bracket (`\]`) unescapes first — the same treatment
+    // every other macro family's bracket content gets.
     #[allow(clippy::unwrap_used)]
     let m = caps.get(15).unwrap();
     let content = source_slice(pieces, m.start()..m.end(), root);
@@ -978,11 +975,10 @@ fn build_passthrough_node<'src>(
 /// Builds one [`Styled`] node from a verbatim, unescaped, attribute-listed
 /// `INLINE_PASS_MACRO` match (`[attrs]+++text+++`, `[attrs]++text++`,
 /// `[attrs]$$text$$`) — the delimited half of the attribute-list-prefixed
-/// forms this increment recognizes (see
-/// [`build_bare_attrlisted_passthrough_node`] for the bare half). Folds through
-/// the same `render_styled` `PassthroughRestoreReplacer` calls
-/// when its stored passthrough carries a `type_`/`attrlist`, so the output is
-/// byte-for-byte identical.
+/// forms recognized here (see [`build_bare_attrlisted_passthrough_node`] for
+/// the bare half). Folds through the same `render_styled`
+/// `PassthroughRestoreReplacer` calls when its stored passthrough carries a
+/// `type_`/`attrlist`, so the output is byte-for-byte identical.
 ///
 /// Only the `++` boundary can trigger the legacy `x-` compatibility marker
 /// (`handle_quoted_text`'s `old_behavior`, see
@@ -1536,10 +1532,9 @@ mod tests {
 
     #[test]
     fn a_bare_plus_body_honors_the_renderer_the_fold_is_given() {
-        // The observable consequence, and the reason this is worth its own
-        // increment rather than a documented deferral: `+…+` is a common
-        // construct, and its body used to be escaped against whichever renderer
-        // the *parse* carried.
+        // `+…+` is a common construct, and its body must be escaped by the
+        // renderer the *fold* is given, not by whichever one the *parse*
+        // carried.
         #[derive(Debug)]
         struct BracketRenderer;
 
@@ -1572,9 +1567,8 @@ mod tests {
         use super::super::test_support::assert_raw_form;
         use crate::inlines::RawForm;
 
-        // The shape this increment exists for. `SubstitutionGroup` decides
-        // which form a passthrough body takes, and the two are not the same
-        // thing wearing different labels:
+        // `SubstitutionGroup` decides which form a passthrough body takes, and
+        // the two are not the same thing wearing different labels:
         //
         //   - `+++…+++` and bare `pass:[…]` apply *nothing*, so the author's
         //     bytes are the output bytes — raw output by design.
@@ -2256,12 +2250,11 @@ mod tests {
 
     #[test]
     fn a_real_documents_escaped_attrlist_brackets_fold_to_their_rendered_strings() {
-        // End-to-end, through the real parse path, on the shape that named
-        // this increment: an escaped attribute-list bracket must keep its
-        // literal prefix *and* build the delimited remainder, so a tree that
-        // left the whole construct literal — or that wrapped the remainder in
-        // the `Styled` span its unescaped twin gets — would regress the moment
-        // `rendered_html()` becomes a fold of this tree.
+        // End-to-end, through the real parse path, on this shape: an escaped
+        // attribute-list bracket must keep its literal prefix *and* build the
+        // delimited remainder, so a tree that left the whole construct literal
+        // — or that wrapped the remainder in the `Styled` span its unescaped
+        // twin gets — would regress `rendered_html()`.
         use crate::blocks::{FindBlocks, IsBlock};
 
         let doc = Parser::default().parse(concat!(
@@ -2406,10 +2399,9 @@ mod tests {
 
     #[test]
     fn a_real_documents_prohibited_prefix_passthroughs_fold_to_their_rendered_strings() {
-        // End-to-end, through the real parse path, on the shape that named
-        // this increment: a tree that skipped the retry would leave
-        // `index:[attrs]+text+` entirely literal and regress the moment
-        // `rendered_html()` becomes a fold of this tree.
+        // End-to-end, through the real parse path, on this shape: a tree that
+        // skipped the retry would leave `index:[attrs]+text+` entirely literal
+        // and regress `rendered_html()`.
         use crate::blocks::{FindBlocks, IsBlock};
 
         let doc = Parser::default().parse(concat!(

@@ -126,8 +126,7 @@ fn subs_are_local(subs: &SubstitutionGroup) -> bool {
 /// `pass:c,q[…]` form takes the same approach (see
 /// `passthrough_step::apply_passthroughs`'s doc comment), except a `Stem`
 /// node already has a single `value` field to hold the substituted result,
-/// so no richer subtree is needed here. This step is **additive**: nothing
-/// is wired into the parse path.
+/// so no richer subtree is needed here.
 ///
 /// [`InlineStemMacroReplacer`]: crate::content::passthroughs
 /// Mirrors `Passthroughs::extract_from`'s own guard: whether `s` could
@@ -202,11 +201,10 @@ fn find_stem_matches<'src>(
         let node = match build_stem_node(&caps, &full, nodes, pieces, root, parser) {
             Some(node) => node,
 
-            // A macro this increment defers — an explicit substitution list
-            // whose steps need more context than one `Text` run at a time,
-            // embedding an already-extracted passthrough (see
-            // `subs_are_local`) — is left as literal source for a later
-            // increment.
+            // A deferred macro — an explicit substitution list whose steps need
+            // more context than one `Text` run at a time, embedding an
+            // already-extracted passthrough (see `subs_are_local`) — is left as
+            // literal source.
             None => continue,
         };
 
@@ -225,7 +223,7 @@ fn find_stem_matches<'src>(
 /// Builds one [`Stem`](InlineNode::Stem) node from a STEM macro match — see
 /// [`apply_stem`] for how the expression is unescaped, has its legacy `$…$`
 /// wrapper dropped, and is substituted into `value`. Returns `None` for a
-/// form this increment defers (see [`subs_are_local`]).
+/// deferred form (see [`subs_are_local`]).
 ///
 /// The expression body (capture group 4) is recovered via
 /// [`emit_range`] rather than sliced as one literal string, because it may
@@ -801,8 +799,7 @@ mod tests {
             }))
         );
 
-        // The rendering is unchanged by keeping them — this increment moves no
-        // byte, which is what lets the whole suite stay green.
+        // Keeping them leaves the rendering unchanged.
         assert_eq!(stem.value.as_ref(), "x <b> y");
     }
 
@@ -814,10 +811,10 @@ mod tests {
         // span can ever be nested inside a `Stem`'s body. That is why adding
         // `children` here obliges no other walk to descend into it.
         //
-        // Asserted rather than assumed, because this branch has twice shipped a
-        // walk that missed a container it should have descended into. If a
-        // later step ever moves ahead of this one, this fails and names the
-        // walks that then need revisiting.
+        // Asserted rather than assumed, because a walk that misses a container
+        // it should descend into fails silently. If a later step ever moves
+        // ahead of this one, this fails and names the walks that then need
+        // revisiting.
         use crate::inlines::InlineNode;
 
         for source in [

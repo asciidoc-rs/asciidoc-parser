@@ -82,9 +82,8 @@
 //!   `(C)`, `--`, `...`, arrows, apostrophes, and restored entities — replacing
 //!   each with a [`CharRef::Replacement`](crate::inlines::CharRef::Replacement)
 //!   or [`CharRef::Entity`](crate::inlines::CharRef::Entity) leaf. It matches
-//!   over the *escaped* text, as the retired string step did, so an arrow
-//!   (`-&gt;`) or entity (`&amp;copy;`) can straddle a `Text`/`CharRef`
-//!   boundary.
+//!   over the *escaped* text, as Asciidoctor does, so an arrow (`-&gt;`) or
+//!   entity (`&amp;copy;`) can straddle a `Text`/`CharRef` boundary.
 //! - [`apply_macros`] recognizes **image and icon macros** (`image:target[…]`,
 //!   `icon:target[…]`), the **UI macros** (`kbd:[…]`, `btn:[…]`, `menu:…[…]`),
 //!   the **`link:`/`mailto:` macro** (`link:target[…]`, `mailto:addr[…]`),
@@ -105,21 +104,20 @@
 //!   (`link:x[text,role=hl]`) likewise carries the parsed
 //!   [`Attrlist`] on [`Ref::attrs`](crate::inlines::Ref::attrs)
 //!   — needed because `render_link` reads more out of it than `roles`/`window`
-//!   alone (an `id`, a `title`, the `nofollow`/`noopener` options) — recognized
-//!   whenever that text has no embedded newline, so it can be sliced honestly
-//!   from `'src` rather than a synthesized copy; a `mailto:` text's own
-//!   comma-delimited subject/body is encoded straight into the target, the same
-//!   way. A bare address needs no attribute list at all — it folds through the
-//!   same `render_link` with a `mailto:` target and the address as its display
-//!   text — so, like an anchor's id, it is recognized even inside a
-//!   [`synthesized`](quotes::Piece::synthesized) run; an address carrying an
-//!   escaped `&`, or one abutting an already-recognized construct (whose
-//!   *rendered* last character the pattern's mismatch-prefix group reads and a
-//!   placeholder hides — the same boundary the auto-link family's own required
-//!   prefix already enforces), is deferred. A link node also records **which
-//!   of the three spellings** wrote it
-//!   ([`Ref::link_form`](crate::inlines::Ref::link_form)) — a fact a consumer
-//!   writing AsciiDoc back out needs, and the one
+//!   alone (an `id`, a `title`, the `nofollow`/`noopener` options) — sliced
+//!   from `'src` where that text is verbatim, and parsed from the match string
+//!   otherwise; a `mailto:` text's own comma-delimited subject/body is encoded
+//!   straight into the target, the same way. A bare address needs no attribute
+//!   list at all — it folds through the same `render_link` with a `mailto:`
+//!   target and the address as its display text — so, like an anchor's id, it
+//!   is recognized even inside a [`synthesized`](quotes::Piece::synthesized)
+//!   run; an address carrying an escaped `&`, or one abutting an
+//!   already-recognized construct (whose *rendered* last character the
+//!   pattern's mismatch-prefix group reads and a placeholder hides — the same
+//!   boundary the auto-link family's own required prefix already enforces), is
+//!   deferred. A link node also records **which of the three spellings** wrote
+//!   it ([`Ref::link_form`](crate::inlines::Ref::link_form)) — a fact a
+//!   consumer writing AsciiDoc back out needs, and the one
 //!   [`apply_link_side_effects`](macros::links::apply_link_side_effects) reads
 //!   to fill the asset catalog in the order AsciiDoc's own substitution does
 //!   (three passes over the whole content, not document order). Recording it
@@ -128,30 +126,27 @@
 //!   verbatim source — a *wholly* expanded macro (`:m: link:index.html[Docs]`,
 //!   then `{m}`), one in a wholly-synthesized seed, and one written inside
 //!   markup an earlier step of the same order flattened. Each family matches
-//!   with the same pattern the retired string step matched that construct
-//!   with (`INLINE_IMAGE_MACRO`, `INLINE_KBD_BTN_MACRO`,
-//!   `INLINE_MENU_MACRO`, `INLINE_LINK_MACRO`, `INLINE_LINK`,
-//!   `INLINE_EMAIL`, `INLINE_XREF`, `INLINE_ANCHOR`, `INLINE_INDEXTERM`) —
-//!   now private to that family's own module rather than shared — and builds
-//!   `'src`-borrowing nodes for verbatim macros only (see [`apply_macros`] for
-//!   the boundary the escaped-content case defers), and — for the UI macros — is
-//!   recognized only under the `experimental` document attribute, exactly as the
-//!   string step gates them. The cross-reference pass claims the same-document,
-//!   inter-document, and document-as-a-whole target forms in both spellings
-//!   (`xref:id[text]` and `<<id>>` / `<<id,text>>`), and the `xref:` macro's own
-//!   attribute-list text, so what a cross-reference defers is decided entirely
-//!   by the gate that precedes both builders — and that gate now admits a
+//!   with a pattern private to its own module (`INLINE_IMAGE_MACRO`,
+//!   `INLINE_KBD_BTN_MACRO`, `INLINE_MENU_MACRO`, `INLINE_LINK_MACRO`,
+//!   `INLINE_LINK`, `INLINE_EMAIL`, `INLINE_XREF`, `INLINE_ANCHOR`,
+//!   `INLINE_INDEXTERM`), and borrows from `'src` only where the macro is
+//!   verbatim source. The UI macros are recognized only under the
+//!   `experimental` document attribute, exactly as Asciidoctor gates them. The
+//!   cross-reference pass claims the same-document, inter-document, and
+//!   document-as-a-whole target forms in both spellings (`xref:id[text]` and
+//!   `<<id>>` / `<<id,text>>`), and the `xref:` macro's own attribute-list
+//!   text, so what a cross-reference defers is decided entirely by the gate
+//!   that precedes both builders — and that gate now admits a
 //!   [`synthesized`](quotes::Piece::synthesized) run, since nothing on a
 //!   `Ref{Xref}` node is `Span`-typed (its own attribute list is parsed from a
 //!   normalized copy, never a source slice), so a cross-reference inside an
 //!   expanded attribute value is recognized with its exact target and text.
-//!   That same gate also admits an **escaped special** for the
-//!   cross-reference family (`xref:sec[a<b]`, `<<sec,Tom & Jerry>>`), for
-//!   the **`link:`/`mailto:` macro** (`link:a&b.html[]`,
-//!   `link:index.html[a < b]`), and for the **auto-link / formal-URL** family
-//!   in both of `INLINE_LINK`'s branches (`https://example.org/?a=1&b=2`,
-//!   `https://example.org[a < b]`, `<https://example.org/a&b>`): the
-//!   level's match string carries a
+//!   That same gate also admits an **escaped special** for the cross-reference
+//!   family (`xref:sec[a<b]`, `<<sec,Tom & Jerry>>`), for the
+//!   **`link:`/`mailto:` macro** (`link:a&b.html[]`, `link:index.html[a < b]`),
+//!   and for the **auto-link / formal-URL** family in both of `INLINE_LINK`'s
+//!   branches (`https://example.org/?a=1&b=2`, `https://example.org[a < b]`,
+//!   `<https://example.org/a&b>`): the level's match string carries a
 //!   [`CharRef`](InlineNode::CharRef)`::Special`'s canonical entity — the same
 //!   escaped bytes every value these families read off that string reads.
 //!   The display text then becomes **structured children** rather than one
@@ -164,17 +159,13 @@
 //!   family at once, since recoverability is a property of the piece rather
 //!   than of the family reading across it: the match string carries the
 //!   entity's own bytes, and a replacement's built-in rendering
-//!   ([`replacement_entity`](quotes::replacement_entity)). The
-//!   one capture still holding that boundary in the two **link** families is a
-//!   display text carrying an attribute list, parsed as a real
-//!   [`Attrlist`]`<'src>` from the source's own
-//!   bytes rather than the escaped copy the replacer parses; the auto-link
-//!   family keeps one narrower deferral of its own, a **bare URL whose
-//!   trailing-punctuation strip** would cut inside an escaped special
-//!   (`https://example.org/a&`, whose match-string tail `&amp;` ends in the
-//!   very `;` the strip keys off) — a boundary no node list can be split at.
-//!   A display/reference text crossing a rendered *span*
-//!   (`xref:id[*bold*]`, `<<id,*bold*>>`, `link:x[*bold*]`,
+//!   ([`replacement_entity`](quotes::replacement_entity)). All of these pieces
+//!   are also admitted in a display text carrying an attribute list, and in a
+//!   **bare URL whose trailing-punctuation strip** cuts inside an escaped
+//!   special (`https://example.org/a&`, whose match-string tail `&amp;` ends in
+//!   the very `;` the strip keys off), where the leaf is split into two
+//!   [`Raw`](InlineNode::Raw) halves. A display/reference text crossing a
+//!   rendered *span* (`xref:id[*bold*]`, `<<id,*bold*>>`, `link:x[*bold*]`,
 //!   `https://example.org[*bold*]`) is admitted for every
 //!   **reference-bearing** family — the cross-reference one, the
 //!   `link:`/`mailto:` macro, and the auto-link / formal-URL family — each of
@@ -220,19 +211,18 @@
 //!   [`Tokened::MaskedOrRendered`](macros::image::Tokened) admits a rendered
 //!   piece and pairs it with the build-time fold — faithful for a value
 //!   nothing emits, which is exactly the display text, and refused for every
-//!   other slot `render_link` writes out. An
-//!   image's attribute list — the one capture with no display text to carry —
-//!   still defers it outright. An anchor
-//!   renders from its id alone, so it is recognized whenever that id does not
-//!   cross a rendered span — its character class rules out an escaped special
-//!   entirely. Unlike every other reference-bearing family, an anchor is now
-//!   recognized even when its id sits inside a
-//!   [`synthesized`](quotes::Piece::synthesized) run (an attribute expansion,
-//!   or — reached at a tree's root — a filtered multi-line block's own joined
-//!   seed): [`text_slice`](quotes::text_slice) recovers the id's exact text
-//!   there, with only the node's `location` falling back to the coarse
-//!   enclosing span. A non-verbatim reference text — which does
-//!   not reach the flow — still just leaves the node's `reftext` unpopulated
+//!   other slot `render_link` writes out. An image's attribute list is
+//!   recognized over a rendered span too, with that span's build-time fold as
+//!   its bytes. An anchor renders from its id alone, so it is recognized
+//!   whenever that id does not cross a rendered span — its character class
+//!   rules out an escaped special entirely. Unlike every other
+//!   reference-bearing family, an anchor is now recognized even when its id
+//!   sits inside a [`synthesized`](quotes::Piece::synthesized) run (an
+//!   attribute expansion, or — reached at a tree's root — a filtered multi-line
+//!   block's own joined seed): [`text_slice`](quotes::text_slice) recovers the
+//!   id's exact text there, with only the node's `location` falling back to the
+//!   coarse enclosing span. A non-verbatim reference text — which does not
+//!   reach the flow — still just leaves the node's `reftext` unpopulated
 //!   without deferring the whole anchor.
 //!   Likewise a *concealed* index term (`indexterm:[…]`, `(((…)))`) renders
 //!   nothing, so it too is always recognized; a *visible* term (`indexterm2:[…]`,
@@ -285,7 +275,6 @@
 //!   the macro target (an id, unlike the text half, keeps its own literal
 //!   `\]`); only its own deprecation warning (a diagnostic, deferred to that
 //!   post-fold side-effect pass like every other family's) remains deferred.
-//!   The bibliography-anchor form is a later increment.
 //! - [`apply_stem`] recognizes **inline STEM macros** (`stem:[…]`,
 //!   `asciimath:[…]`, `latexmath:[…]`), replacing each with a
 //!   [`Stem`](InlineNode::Stem) leaf. Like [`apply_passthroughs`], it is an
@@ -345,7 +334,7 @@
 //! itself a fold of that tree, through [`fold_html`]. A form documented as
 //! deferred elsewhere in this module is left as literal text in the tree
 //! (never a wrong node), so the fold-parity guarantee is scoped to the
-//! claimed vocabulary.
+//! constructs the builder recognizes.
 //!
 //! # What "defer" means
 //!
@@ -558,8 +547,8 @@ pub(crate) fn build<'src>(
 ///   the same fallback an attribute-reference expansion or a `counter`
 ///   directive's resolved value already receives. This is what lets the
 ///   single-pass builder process a real, multi-line, filtered block's content —
-///   not just a single contiguous source span — while every already-landed
-///   step's shared [`build_match_string`](quotes::build_match_string) /
+///   not just a single contiguous source span — while every step's shared
+///   [`build_match_string`](quotes::build_match_string) /
 ///   [`source_slice`](quotes::source_slice) machinery handles the fallback with
 ///   no further change: it already treats *any* non-verbatim `Text` node this
 ///   way, regardless of where in the tree — or how early — that node was
@@ -833,14 +822,13 @@ pub(crate) fn build_for_group<'src>(
 /// public [`SubstitutionGroup::apply`] entry point, over fixtures that
 /// **combine** several construct families in one piece of content.
 ///
-/// Every other differential corpus in this module (each landed alongside its
-/// own step, e.g. [`test_support::golden_macros`]) hand-chains only the
-/// [`SubstitutionStep`]s that step's own increment covers, skipping
-/// `AttributeReferences` unless the fixture needs it, and never runs
-/// passthrough extraction/restore or deferred cross-reference finalization
-/// alongside the other steps. That is enough to pin each step in isolation,
-/// but it never exercises the *fully assembled* pipeline
-/// [`SubstitutionGroup::Normal.
+/// Every other differential corpus in this module (each scoped to its own step,
+/// e.g. [`test_support::golden_macros`]) hand-chains only the
+/// [`SubstitutionStep`]s it needs, skipping `AttributeReferences` unless the
+/// fixture needs it, and never runs passthrough extraction/restore or deferred
+/// cross-reference finalization alongside the other steps. That is enough to
+/// pin each step in isolation, but it never exercises the *fully assembled*
+/// pipeline [`SubstitutionGroup::Normal.
 /// apply`](crate::content::SubstitutionGroup::apply) runs in production —
 /// passthrough/STEM extraction, every step in true order, passthrough restore,
 /// and deferred-reference finalization, all against one `Content` — which is
@@ -1139,10 +1127,10 @@ mod tests {
     /// curated to stay inside `build`'s claimed vocabulary, so it is exactly
     /// the kind of audit that finds real gaps (it once caught a `hardbreaks`
     /// handling bug this way): a fixture here
-    /// that turns out to diverge is either a real, previously-unknown blocker
-    /// (fix it) or a form some other increment already documents as deferred
-    /// (drop it from this sweep and make sure it has its own divergence test
-    /// instead — e.g. a link/xref display text crossing a rendered span).
+    /// that turns out to diverge is either a real, previously-unknown bug (fix
+    /// it) or a form already documented as deferred (drop it from this sweep
+    /// and make sure it has its own divergence test instead — e.g. a link
+    /// target crossing a rendered span).
     #[test]
     fn fold_matches_the_real_pipeline_across_a_broad_general_purpose_sweep() {
         let fixtures = [
@@ -1590,8 +1578,8 @@ mod tests {
         });
 
         // A `counter` directive beside a quoted span carrying an attribute
-        // reference and a STEM expression — the ordering fix documented in
-        // this module's `attribute_refs.rs` follow-up note.
+        // reference and a STEM expression — the ordering that
+        // `attribute_refs.rs`'s `resolve_counters` pass exists to keep.
         assert_parity_with(
             "{counter:step}. Step one uses *{product}* and stem:[x+1].",
             with_product,
@@ -1973,15 +1961,14 @@ mod tests {
     /// ordinary contiguous source — exactly the text a real `Content` would
     /// hold pre-substitution — since that is the logical content being
     /// substituted regardless of which span it is anchored at. This is the
-    /// same kind of blocker-audit
+    /// same kind of audit
     /// `fold_matches_the_real_pipeline_across_a_broad_general_purpose_sweep`
     /// already caught once for `hardbreaks`: it exercises every step through
     /// [`build_from_value`]'s synthesized-seed path, at the tree's *root*
-    /// rather than a nested spliced value. A macro construct that needs its
-    /// own verbatim `'src` slice (a link/xref/image target or id) is *not*
-    /// exercised here — see
-    /// `a_macro_construct_is_deferred_when_the_whole_seed_is_synthesized`
-    /// below for that documented boundary.
+    /// rather than a nested spliced value. A `link:` macro is exercised
+    /// separately, by
+    /// `a_macro_construct_is_recognized_when_the_whole_seed_is_synthesized`
+    /// below.
     #[test]
     fn fold_matches_the_real_pipeline_when_seeded_from_a_synthesized_value() {
         let fixtures = [
@@ -2008,9 +1995,7 @@ mod tests {
             ("  first line +\n  second line", "first line +\nsecond line"),
             // A bare e-mail address in a wholly-synthesized seed: like an
             // anchor's id, and unlike a URL link's own target, an address is
-            // recovered exactly by `text_slice` rather than deferred (see
-            // `a_macro_construct_is_deferred_when_the_whole_seed_is_synthesized`
-            // below for the families that still defer here).
+            // recovered exactly by `text_slice` rather than deferred.
             (
                 "  write to doc@example.com\n  today",
                 "write to doc@example.com\ntoday",
@@ -2120,10 +2105,9 @@ mod tests {
         /// The parser both sides of every parity assertion in this module
         /// are configured with: `product` for the fixtures carrying an
         /// attribute reference, `experimental` for the one carrying a UI macro
-        /// (the gate the string step and the builder share), and three values
-        /// carrying a literal `<`, `>`, or `&` for the corpus that pins how a
-        /// spliced value's specials are classified under an order that escapes
-        /// *after* expanding (see
+        /// (which gates that family), and three values carrying a literal `<`,
+        /// `>`, or `&` for the corpus that pins how a spliced value's specials
+        /// are classified under an order that escapes *after* expanding (see
         /// [`a_group_that_escapes_after_expanding_folds_its_spliced_specials_escaped`]).
         fn parser_with_product() -> Parser {
             Parser::default()
@@ -3034,47 +3018,25 @@ mod tests {
         }
     }
 
-    /// A documented divergence, not a bug: two shapes stay unrecognized when
-    /// the *whole* seed is synthesized.
+    /// A `link:`/`mailto:` macro is recognized when the *whole* seed is
+    /// synthesized, even though its own marker is then not verbatim source: the
+    /// node records its own spelling
+    /// ([`Ref::link_form`](crate::inlines::Ref::link_form)), so nothing has to
+    /// read that marker back from its `location`.
     ///
-    /// The first is a construct needing a real
-    /// [`Attrlist`](crate::attributes::Attrlist)`<'src>` — an image macro's
-    /// non-empty attribute list, or a link's attribute-list-bearing display
-    /// text — because
-    /// [`Attrlist::parse`](crate::attributes::Attrlist::parse) reads its
-    /// `source: Span<'src>`'s bytes as content, not merely as a location tag,
-    /// so a real `'src` slice is not optional there. This is the same
-    /// [`range_is_verbatim`](macros::image::range_is_verbatim) boundary that
-    /// defers those shapes *nested inside* an attribute expansion's spliced
-    /// value (see [`apply_attribute_references`]'s own doc comment), now
-    /// reached at the tree's root instead of a nested splice.
-    ///
-    /// The second — exercised by this test's own fixture — *was* a
-    /// `link:`/`mailto:` macro whose own marker is not verbatim, which a
-    /// wholly-synthesized seed guarantees. That marker used to be what told
-    /// this pass's nodes from the other link passes' when
-    /// [`apply_link_side_effects`](macros::links::apply_link_side_effects)
-    /// replays each family's own registration order; the node now records
-    /// its own spelling ([`Ref::link_form`](crate::inlines::Ref::link_form))
-    /// instead, so the macro is recognized here too.
-    ///
-    /// Everything else is recognized here, including an image macro with an
-    /// *empty* bracket and every URL-link spelling — both exercised by the
-    /// parity sweep above, alongside the steps and families that never needed
-    /// a verbatim slice in the first place (quotes, specialcharacters,
-    /// attribute references, character replacements, post-replacement, and the
-    /// anchor / bare-e-mail / UI / index-term / cross-reference families, each
-    /// of which computes every value it holds from the match string or
+    /// Every other family is recognized here too. An image macro with an empty
+    /// bracket and every URL-link spelling are exercised by the parity sweep
+    /// above, alongside the steps and families that never needed a verbatim
+    /// slice in the first place (quotes, specialcharacters, attribute
+    /// references, character replacements, post-replacement, and the anchor /
+    /// bare-e-mail / UI / index-term / cross-reference families, each of which
+    /// computes every value it holds from the match string or
     /// [`text_slice`](quotes::text_slice)).
     #[test]
     fn a_macro_construct_is_recognized_when_the_whole_seed_is_synthesized() {
-        // A wholly-synthesized seed — a filtered, multi-line block whose joined
-        // text has no contiguous `'src` slice — used to defer every macro
-        // family needing its own verbatim marker. The `link:`/`mailto:` family
-        // was the last one holding that rule, and it no longer needs it: the
-        // node records which spelling built it (`Ref::link_form`) rather than
-        // having it re-derived from `location`. So the macro is recognized
-        // here too, with only its `location` taking the coarse span fallback.
+        // A wholly-synthesized seed is a filtered, multi-line block whose
+        // joined text has no contiguous `'src` slice. The macro is recognized
+        // with only its `location` taking the coarse span fallback.
         let filtered = "see link:https://example.org[Example] here";
         let source = "  see link:https://example.org[Example] here";
 

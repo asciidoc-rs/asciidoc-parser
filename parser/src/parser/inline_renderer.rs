@@ -257,9 +257,8 @@ pub trait InlineRenderer: Debug {
     /// primary/secondary/tertiary levels out of a concealed
     /// `indexterm:[p, s, t]` or `(((p, s, t)))`, which are exactly the terms
     /// that exist only to build an index. Populating them is a change to what
-    /// the builder records, not to this seam, and the field is marked
-    /// provisional for that reason (see
-    /// [`IndexTerm`]'s own Phase-0 note).
+    /// the builder records, not to this seam, as [`IndexTerm::terms`]
+    /// describes.
     ///
     /// [index term]: https://docs.asciidoctor.org/asciidoc/latest/sections/user-index/
     fn render_index_term(

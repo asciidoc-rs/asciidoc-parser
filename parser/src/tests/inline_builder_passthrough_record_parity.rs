@@ -1,13 +1,11 @@
-//! A differential harness for [`Content::passthroughs`], which is now a **view
-//! over the inline tree** rather than the extraction pass's own list.
+//! A differential harness for [`Content::passthroughs`], which is a **view over
+//! the inline tree**.
 //!
-//! Deleting the API outright was as live an option as building a tree-backed
-//! view; the view is the path that was chosen, and this is the corpus that
-//! gated it: for every fixture, what the string pipeline extracted and what
-//! the tree holds must be the same facts.
+//! For every fixture, what the string pipeline extracted and what the tree
+//! holds must be the same facts.
 //!
-//! Three increments were needed before the tree could answer at all, and each
-//! one is visible in what this corpus asserts:
+//! Three things let the tree answer at all, and each one is visible in what
+//! this corpus asserts:
 //!
 //!   * [`RawOrigin::Passthrough`](crate::inlines::RawOrigin) carries the
 //!     resolved group and the author's pre-substitution body, because
@@ -18,7 +16,7 @@
 //!   * [`Stem`](crate::inlines::Stem) carries the same pair, plus its body's
 //!     own nodes, so a passthrough *embedded* in an expression is still
 //!     reachable.
-//!   * `Passthrough` itself was narrowed to the two facts it exposes, so the
+//!   * `Passthrough` itself is narrowed to the two facts it exposes, so the
 //!     view is lossless rather than quietly supplying `None` for two fields
 //!     only the restore pass reads.
 //!

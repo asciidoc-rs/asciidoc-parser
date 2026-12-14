@@ -1193,8 +1193,8 @@ mod tests {
             // is exercised where it is actually produced: the
             // single-pass builder recognizes each reference against `'src` and
             // records its own node span. The `render`-based tests above call
-            // the string step directly, which has no source mapping to recover
-            // and so names the whole-content span.
+            // `apply_attributes` directly, which has no source mapping to
+            // recover and so names the whole-content span.
 
             #[test]
             fn warn_points_at_the_precise_reference() {

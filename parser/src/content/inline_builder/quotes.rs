@@ -3591,8 +3591,7 @@ mod tests {
         // [`styled_sibling_boundaries`]), so both pipelines read the same
         // character there.
         for source in [
-            // The shapes that named this increment: a construct directly
-            // after a smart-quote span, which both pipelines now leave
+            // A construct directly after a smart-quote span, which stays
             // literal.
             r#""`a`"`code`"#,
             r#"'`a`'`code`"#,
@@ -3921,12 +3920,11 @@ mod tests {
 
     #[test]
     fn a_real_documents_nested_span_tree_folds_to_its_rendered_string() {
-        // End-to-end, through the real parse path, on the shape that named
-        // this increment: `"``end points``"` is a golden fixture of its own
+        // End-to-end, through the real parse path, on this shape: `"``end
+        // points``"` is a golden fixture of its own
         // (`tests::asciidoc_lang::text::troubleshoot_unconstrained_formatting`
         // asserts the inner backticks stay literal), so a tree that recognized
-        // a `<code>` span there would regress it the moment `rendered_html()`
-        // becomes a fold of this tree.
+        // a `<code>` span there would regress it.
         use crate::{
             Parser,
             blocks::{FindBlocks, IsBlock},
