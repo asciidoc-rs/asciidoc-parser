@@ -195,6 +195,7 @@ impl<'src> AdmonitionBlock<'src> {
             attrlist: None,
             source: content_start,
             block_start: content_start,
+            follows_marker: true,
         };
 
         if let Some(inner) = SimpleBlock::parse(&inner_metadata, parser) {
