@@ -380,10 +380,6 @@ impl<'src> ListItem<'src> {
                 let mut nested_list_markers = parent_list_markers.to_owned();
                 nested_list_markers.push(marker.clone());
 
-                // NOTE: The call to `ListBlock::parse` *should* succeed (as in
-                // I can't think of a test case where it would
-                // fail). We use the `?` to provide a safe escape in
-                // case it doesn't.
                 parser.block_nesting_depth += 1;
                 let nested_list_result = ListBlock::parse_inside_list(
                     &metadata.item,
@@ -392,7 +388,13 @@ impl<'src> ListItem<'src> {
                     warnings,
                 );
                 parser.block_nesting_depth -= 1;
-                let nested_list_mi = nested_list_result?;
+
+                // A marker with no text after it (e.g. `. `) doesn't start a
+                // list. End this item before the marker, keeping the content
+                // that has already been parsed.
+                let Some(nested_list_mi) = nested_list_result else {
+                    break;
+                };
 
                 blocks.push(Block::List(nested_list_mi.item));
 
@@ -490,7 +492,11 @@ impl<'src> ListItem<'src> {
                         warnings,
                     );
                     parser.block_nesting_depth -= 1;
-                    let nested_list_mi = nested_list_result?;
+
+                    // As above, a marker with no text doesn't start a list.
+                    let Some(nested_list_mi) = nested_list_result else {
+                        break;
+                    };
 
                     blocks.push(Block::List(nested_list_mi.item));
 

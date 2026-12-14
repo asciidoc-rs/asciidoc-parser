@@ -1821,5 +1821,41 @@ mod tests {
             assert_css(&doc, "ul ol", 0);
             assert_css(&doc, "ol > li", 1);
         }
+
+        #[test]
+        fn marker_without_text_keeps_earlier_lists() {
+            // A marker with no text after it doesn't start a list, so it
+            // becomes a paragraph that follows the lists.
+            let doc = Parser::default().parse("* a\n** b\n\n. ");
+
+            assert_xpath(&doc, "//ul/li/p[text()=\"a\"]", 1);
+            assert_xpath(&doc, "//ul/li//ul/li/p[text()=\"b\"]", 1);
+            assert_css(&doc, "ol", 0);
+            assert_css(&doc, "li .paragraph", 0);
+            assert_xpath(&doc, "//*[@class=\"paragraph\"]/p[text()=\".\"]", 1);
+        }
+
+        #[test]
+        fn marker_without_text_then_more_items() {
+            let doc = Parser::default().parse("* a\n** b\n\n. \n\n** c");
+
+            assert_css(&doc, "ul", 3);
+            assert_css(&doc, "ul > li", 3);
+            assert_css(&doc, "ol", 0);
+            assert_css(&doc, "li .paragraph", 0);
+            assert_xpath(&doc, "//*[@class=\"paragraph\"]/p[text()=\".\"]", 1);
+        }
+
+        #[test]
+        fn marker_without_text_after_separated_metadata() {
+            // The same applies if block metadata and a blank line come before
+            // the marker.
+            let doc = Parser::default().parse("* a\n[square]\n\n. ");
+
+            assert_xpath(&doc, "//ul/li/p[text()=\"a\"]", 1);
+            assert_css(&doc, "ol", 0);
+            assert_xpath(&doc, "//li//p[text()=\".\"]", 0);
+            assert_xpath(&doc, "//p[text()=\".\"]", 1);
+        }
     }
 }
