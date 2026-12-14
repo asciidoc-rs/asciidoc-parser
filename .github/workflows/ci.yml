@@ -19,6 +19,8 @@ on:
 # automatically, because pushing a branch here already requires write access.
 # GitHub never exposes secrets to runs from forks, even approved ones, so steps
 # that need a secret must also check that the head branch is in this repository.
+# The Codecov uploads don't need that check, because they work without a token
+# for forks.
 jobs:
   tests:
     name: Unit tests
@@ -53,12 +55,11 @@ jobs:
       - name: Remove test code from coverage reports
         uses: scouten/uncover-tests@33042d179886791f4de35ca390b95abb82f0e347 # v1.1.2
 
-      # Tokens aren't available for PRs originating from forks,
-      # so we don't attempt to upload code coverage in that case.
+      # `CODECOV_TOKEN` is empty for PRs originating from forks. The action then
+      # falls back to a tokenless upload, which Codecov accepts for forks of
+      # public repos. Don't skip the upload for forks: the `codecov/patch` status
+      # is required to merge, and Codecov only reports it after an upload.
       - name: Upload code coverage results
-        if: |
-          github.event_name != 'pull_request' ||
-          github.event.pull_request.head.repo.full_name == github.repository
         uses: codecov/codecov-action@303a32d7a59b442fa8d48b6a1cc6825c09c847a5 # v7.1.1
         with:
           token: ${{ secrets.CODECOV_TOKEN }}
@@ -321,12 +322,8 @@ jobs:
       - name: Generate spec coverage
         run: cd sdd && cargo run > spec-coverage.json
 
-      # Tokens aren't available for PRs originating from forks,
-      # so we don't attempt to upload spec coverage in that case.
+      # As with code coverage, PRs originating from forks upload without a token.
       - name: Upload code coverage results
-        if: |
-          github.event_name != 'pull_request' ||
-          github.event.pull_request.head.repo.full_name == github.repository
         uses: codecov/codecov-action@303a32d7a59b442fa8d48b6a1cc6825c09c847a5 # v7.1.1
         with:
           token: ${{ secrets.CODECOV_TOKEN }}
