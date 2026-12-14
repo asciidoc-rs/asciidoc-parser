@@ -1024,8 +1024,8 @@ impl Parser {
                 }
             }
 
-            // A time-dependent attribute is not materialized in either table; it
-            // is resolved on demand from the captured reference instant.
+            // A time-dependent attribute is not materialized in either table;
+            // it is resolved on demand from the captured reference instant.
             None => self
                 .resolve_datetime_attribute(name)
                 .unwrap_or(InterpretedValue::Unset),
@@ -1208,8 +1208,8 @@ impl Parser {
                 }
             }
 
-            // An explicit empty `Set` coerces to 0; an explicit unset falls back
-            // to the built-in default.
+            // An explicit empty `Set` coerces to 0; an explicit unset falls
+            // back to the built-in default.
             InterpretedValue::Set => 0,
             InterpretedValue::Unset => Self::DEFAULT_MAX_BLOCK_NESTING,
         }

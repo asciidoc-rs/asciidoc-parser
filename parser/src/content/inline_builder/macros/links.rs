@@ -658,8 +658,8 @@ fn find_inline_link_matches<'src>(
         match build_inline_link_node(&n, &full, nodes, pieces, root, parser, specials) {
             Some(m) => matches.push(m),
 
-            // A deferred or invalid form (an escaped scheme is handled inside as
-            // an `Unescape`; a match crossing an opaque piece, a quoted bare
+            // A deferred or invalid form (an escaped scheme is handled inside
+            // as an `Unescape`; a match crossing an opaque piece, a quoted bare
             // URL, a bare scheme, or an unterminated angle-bracketed URL is
             // left as literal source).
             None => continue,
@@ -3562,26 +3562,29 @@ mod tests {
             // second `,`, a body) into the target.
             "mailto:team@example.org[Team,Hello there]",
             "mailto:team@example.org[Team,Hello,Body text]",
-            // Degenerate empty targets: a bare link/mailto with no display text.
+            // Degenerate empty targets: a bare link/mailto with no display
+            // text.
             "link:[]",
             "mailto:[]",
-            // A macro embedded in surrounding flow, and next to other constructs.
+            // A macro embedded in surrounding flow, and next to other
+            // constructs.
             "See link:about.html[about] for details.",
             "*bold* then link:x.html[X] and _em_",
             "a copyright (C) then link:x.html[X]",
             // Escapes: the macro stays literal, minus the backslash.
             "\\link:index.html[Docs]",
             "\\mailto:hello@example.org[Email]",
-            // A `link:` target whose scheme could execute script is left literal
-            // by the string step *and* the builder, so it renders identically.
+            // A `link:` target whose scheme could execute script is left
+            // literal by the string step *and* the builder, so it renders
+            // identically.
             "link:javascript:alert(1)[Click]",
             // A macro inside a rendered span (recognized inside the span body).
             "*see link:x.html[X]*",
             "_link:y.html[Y] in em_",
             // An escaped special (a `CharRef` by macro time) in the target, in
             // the display text, and in both — the match string carries its
-            // canonical entity, the same escaped bytes `apply_special_characters`
-            // always produces.
+            // canonical entity, the same escaped bytes
+            // `apply_special_characters` always produces.
             "link:a&b.html[x]",
             "link:a&b.html[]",
             "mailto:a&b@example.org[]",
@@ -4455,7 +4458,8 @@ mod tests {
             "See https://example.org. Next sentence.",
             "https://example.org; and more",
             "read https://example.org: really",
-            // A bracketed / parenthesized URL keeps the surrounding punctuation.
+            // A bracketed / parenthesized URL keeps the surrounding
+            // punctuation.
             "(see https://example.org)",
             "[https://example.org]",
             // A ')' adjacent to a stripped ';'/':' is stripped out with it,

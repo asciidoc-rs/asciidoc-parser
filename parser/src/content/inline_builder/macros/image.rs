@@ -1404,7 +1404,8 @@ mod tests {
             // brackets unescaped).
             "icon:home[alt=Home Page]",
             "icon:home[alt=a\\]b]",
-            // A macro embedded in surrounding flow, and next to other constructs.
+            // A macro embedded in surrounding flow, and next to other
+            // constructs.
             "See image:sunset.jpg[Sunset] here.",
             "*bold* then image:x.png[X] and _em_",
             "before image:a.png[A] middle image:b.png[B] after",

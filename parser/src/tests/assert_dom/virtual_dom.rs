@@ -208,7 +208,8 @@ fn icons_mode_from_document(doc: &Document) -> IconsMode {
                 InterpretedValue::Value(v) if v == "font" => IconsMode::Font,
                 InterpretedValue::Unset => IconsMode::None,
 
-                // `:icons:` (set, empty) or any other value enables image icons.
+                // `:icons:` (set, empty) or any other value enables image
+                // icons.
                 _ => IconsMode::Image,
             };
         }
@@ -1833,8 +1834,8 @@ fn collapsible_to_node<'a>(block: &'a Block<'a>) -> VirtualNode {
             }
         }
 
-        // A collapsible paragraph holds inline content, rendered directly inside
-        // the content wrapper without a wrapping paragraph (matching
+        // A collapsible paragraph holds inline content, rendered directly
+        // inside the content wrapper without a wrapping paragraph (matching
         // Asciidoctor's output for the example paragraph style).
         _ => {
             if let Some(rendered) = block.rendered_html_content() {
@@ -1902,9 +1903,9 @@ fn sidebar_to_node<'a>(block: &'a Block<'a>) -> VirtualNode {
             }
         }
 
-        // A sidebar paragraph holds inline content, rendered directly inside the
-        // content wrapper without a wrapping paragraph (matching Asciidoctor's
-        // output for the sidebar paragraph style).
+        // A sidebar paragraph holds inline content, rendered directly inside
+        // the content wrapper without a wrapping paragraph (matching
+        // Asciidoctor's output for the sidebar paragraph style).
         _ => {
             if let Some(rendered) = block.rendered_html_content() {
                 content = content.with_html_content(rendered);
@@ -1987,8 +1988,8 @@ fn example_to_node<'a>(block: &'a Block<'a>) -> VirtualNode {
             }
         }
 
-        // An example paragraph holds inline content, rendered directly inside the
-        // content wrapper without a wrapping paragraph.
+        // An example paragraph holds inline content, rendered directly inside
+        // the content wrapper without a wrapping paragraph.
         _ => {
             if let Some(rendered) = block.rendered_html_content() {
                 content = content.with_html_content(rendered);
@@ -2371,9 +2372,9 @@ fn table_row_to_node(row: &TableRow<'_>, header_row: bool, wrap_in_paragraph: bo
                         }
 
                         // A plain cell renders each blank-line-separated
-                        // paragraph as its own `<p class="tableblock">`, matching
-                        // Asciidoctor (the parser stores them as one cell with
-                        // embedded blank lines).
+                        // paragraph as its own `<p class="tableblock">`,
+                        // matching Asciidoctor (the parser stores them as one
+                        // cell with embedded blank lines).
                         None => {
                             for para in split_cell_paragraphs(
                                 content.original().data(),
@@ -2390,9 +2391,9 @@ fn table_row_to_node(row: &TableRow<'_>, header_row: bool, wrap_in_paragraph: bo
                 }
             }
 
-            // An AsciiDoc-styled cell holds a nested document, which renders into
-            // a `<div class="content">` wrapper inside the cell. The blocks
-            // render as they would at the top level of a document (e.g.
+            // An AsciiDoc-styled cell holds a nested document, which renders
+            // into a `<div class="content">` wrapper inside the cell. The
+            // blocks render as they would at the top level of a document (e.g.
             // paragraphs wrapped in `<div class="paragraph">`), so the cell
             // reuses `add_block_with_title`.
             TableCellContent::AsciiDoc(cell) => {
