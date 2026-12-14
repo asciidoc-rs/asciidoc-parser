@@ -154,6 +154,7 @@ impl<'src> ListItem<'src> {
             // the marker. The content may be on subsequent lines,
             // so we try to parse from the next non-empty line.
             let mut next_source = marker_mi.after.discard_empty_lines();
+            let mut skipped_comment_line = false;
 
             // Skip comment lines (// but not ///) between term and
             // continuation/content.
@@ -161,6 +162,7 @@ impl<'src> ListItem<'src> {
                 let peek = next_source.take_normalized_line();
                 if peek.item.data().starts_with("//") && !peek.item.data().starts_with("///") {
                     next_source = peek.after.discard_empty_lines();
+                    skipped_comment_line = true;
                 } else {
                     break;
                 }
@@ -179,8 +181,14 @@ impl<'src> ListItem<'src> {
             } else if ListItemMarker::parse(next_source, parser).is_some() {
                 // Next line is another list item marker (possibly a sibling
                 // term). Don't parse it as content; let the
-                // list parser handle it.
-                marker_mi.after
+                // list parser handle it. Any comment lines above it
+                // have been dealt with, so don't make the list parser
+                // look at them again.
+                if skipped_comment_line {
+                    next_source
+                } else {
+                    marker_mi.after
+                }
             } else if RawDelimitedBlock::is_valid_delimiter(&next_line_mi.item)
                 || CompoundDelimitedBlock::is_valid_delimiter(&next_line_mi.item)
             {
@@ -586,6 +594,11 @@ impl<'src> ListItem<'src> {
             let is_document_attribute =
                 matches!(indented_block_mi.item, Block::DocumentAttribute(_));
 
+            let is_comment_only = matches!(
+                &indented_block_mi.item,
+                Block::Simple(simple_block) if simple_block.is_comment_only()
+            );
+
             // Document attributes should not be added to the list item blocks.
             // They're processed for their side effects but don't appear in the
             // output. Similarly, orphaned metadata blocks shouldn't
@@ -600,6 +613,12 @@ impl<'src> ListItem<'src> {
                 // Document attributes and orphaned metadata are transparent to
                 // continuation logic. Keep continuation_active
                 // and next_block_must_be_indented unchanged.
+            } else if is_comment_only && continuation_active {
+                // A comment uses up the continuation, but a block directly
+                // below the comment still attaches to this item. (If a blank
+                // line follows instead, it sets `next_block_must_be_indented`.)
+                continuation_active = false;
+                next_block_must_be_indented = false;
             } else if continuation_active {
                 // This block consumed the continuation.
                 // The next block after this one will need to be indented (or
