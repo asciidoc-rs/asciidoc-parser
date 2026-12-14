@@ -341,14 +341,15 @@ fn fold_into_html(
                 value: CharRef::Replacement(value),
                 ..
             } => match replacement_type_of(value) {
-                // A replacement the builder produced routes through the renderer,
-                // so a custom backend can override the entity it emits.
+                // A replacement the builder produced routes through the
+                // renderer, so a custom backend can override the entity it
+                // emits.
                 Some(type_) => renderer.render_character_replacement(type_, out),
 
-                // A value the builder never produces (only a hand-built node can
-                // reach here) still folds losslessly: the general rule every
-                // known replacement follows is one decimal numeric entity per
-                // logical character.
+                // A value the builder never produces (only a hand-built node
+                // can reach here) still folds losslessly: the general rule
+                // every known replacement follows is one decimal numeric entity
+                // per logical character.
                 None => {
                     for ch in value.chars() {
                         out.push_str(&format!("&#{};", ch as u32));

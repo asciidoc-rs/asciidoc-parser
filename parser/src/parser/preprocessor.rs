@@ -2255,7 +2255,8 @@ fn select_by_line_ranges(text: &str, spec: &str) -> String {
                 let to = match to.parse::<i64>() {
                     Ok(to) if to >= 0 => Some(to as usize),
 
-                    // Empty, `-1`, or any negative value extends to the last line.
+                    // Empty, `-1`, or any negative value extends to the last
+                    // line.
                     _ => None,
                 };
                 (from, to)

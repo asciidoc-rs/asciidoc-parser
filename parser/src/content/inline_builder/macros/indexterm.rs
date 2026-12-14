@@ -874,15 +874,16 @@ mod tests {
             "See ((coffee)) for more.",
             "(((coffee)))",
             "(((coffee, robusta, arabica)))",
-            // Trailing-paren absorption: the closing pair is the *last* in a run,
-            // so an extra `)` is kept as literal flow text after the term.
+            // Trailing-paren absorption: the closing pair is the *last* in a
+            // run, so an extra `)` is kept as literal flow text after the term.
             "((coffee)))",
-            // A leading extra paren is kept as literal flow text before the term.
+            // A leading extra paren is kept as literal flow text before the
+            // term.
             "(((coffee))",
             // A visible term with a `see` / `see-also` clause shows only its
-            // primary; the `>>` / `&>` separators are `&gt;`/`&amp;` entities by
-            // macro time, but the term is still reconstructed from the escaped
-            // match string, so this is parity (not a divergence).
+            // primary; the `>>` / `&>` separators are `&gt;`/`&amp;` entities
+            // by macro time, but the term is still reconstructed from the
+            // escaped match string, so this is parity (not a divergence).
             "((Coffee >> Beans))",
             "((Coffee &> Tea))",
             // The `;&` guard hit with neither separator present: both clauses
@@ -890,9 +891,9 @@ mod tests {
             // trailing one is part of the shown term.
             "((Coffee >>Beans))",
             "((Coffee &>Tea))",
-            // A concealed term whose inner crosses a rendered span still renders
-            // nothing on both paths (the span markup is inside the discarded
-            // term), so it is parity.
+            // A concealed term whose inner crosses a rendered span still
+            // renders nothing on both paths (the span markup is inside the
+            // discarded term), so it is parity.
             "(((*bold* term)))",
             // Escapes: the term stays literal, minus the backslash.
             "\\indexterm:[x]",
