@@ -8,7 +8,9 @@ track_file!("ref/asciidoc-lang/docs/modules/ROOT/pages/comments.adoc");
 // inspect them. Comment blocks (in all three forms — `////`, a `[comment]` open
 // block, and a `[comment]` paragraph) are retained as blocks with the `comment`
 // context; comment lines are retained either in `Header::comments` (header) or
-// as empty-rendered paragraph blocks (body). The two spec sentences that assert
+// as empty-rendered paragraph blocks (body). The exception is a comment between
+// block metadata and the block it decorates, which is covered by that block's
+// source span but has no block of its own. The two spec sentences that assert
 // comments are "not included" / "dropped" are therefore mirrored here as
 // `non_normative!` rather than `verifies!`.
 

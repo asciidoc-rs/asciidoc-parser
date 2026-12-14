@@ -3,7 +3,7 @@ use crate::{
     attributes::Attrlist,
     blocks::{
         Block, ChildBlocks, ContentModel, IsBlock, ListItem, ListItemMarker,
-        metadata::BlockMetadata,
+        metadata::{BlockMetadata, MetadataContext},
     },
     content::Content,
     internal::debug::DebugSliceReference,
@@ -158,7 +158,12 @@ impl<'src> ListBlock<'src> {
                     vec![],
                 )
             } else {
-                let maw = BlockMetadata::parse(next_item_source, parser);
+                let metadata_context = MetadataContext::list_item(
+                    parent_list_markers.iter().chain(&first_marker),
+                    false,
+                );
+
+                let maw = BlockMetadata::parse(next_item_source, metadata_context, parser);
                 (maw.item, maw.warnings)
             };
 
@@ -553,7 +558,10 @@ mod tests {
     #![allow(clippy::unwrap_used)]
 
     use crate::{
-        blocks::{ContentModel, ListType, metadata::BlockMetadata},
+        blocks::{
+            ContentModel, ListType,
+            metadata::{BlockMetadata, MetadataContext},
+        },
         span::MatchedItem,
         tests::prelude::*,
         warnings::Warning,
@@ -563,7 +571,12 @@ mod tests {
         let mut parser = crate::Parser::default();
         let mut warnings: Vec<Warning<'a>> = vec![];
 
-        let metadata = BlockMetadata::parse(crate::Span::new(source), &mut parser).item;
+        let metadata = BlockMetadata::parse(
+            crate::Span::new(source),
+            MetadataContext::Block,
+            &mut parser,
+        )
+        .item;
 
         let result = crate::blocks::list::ListBlock::parse(&metadata, &mut parser, &mut warnings);
 
@@ -584,7 +597,12 @@ mod tests {
         let mut parser = crate::Parser::default();
         let mut warnings: Vec<Warning<'a>> = vec![];
 
-        let metadata = BlockMetadata::parse(crate::Span::new(source), &mut parser).item;
+        let metadata = BlockMetadata::parse(
+            crate::Span::new(source),
+            MetadataContext::Block,
+            &mut parser,
+        )
+        .item;
 
         let result = crate::blocks::list::ListBlock::parse(&metadata, &mut parser, &mut warnings);
 
