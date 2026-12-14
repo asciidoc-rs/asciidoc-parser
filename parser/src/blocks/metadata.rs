@@ -42,6 +42,15 @@ pub(crate) struct BlockMetadata<'src> {
     /// The source span after reading the optional title and attribute list.
     /// This is the beginning of content for the specific block type.
     pub(crate) block_start: Span<'src>,
+
+    /// `true` if `block_start` directly follows a list marker or admonition
+    /// label on the same source line.
+    ///
+    /// Text in that position is never a comment line, even if it begins with
+    /// `//`. The column of `block_start` can't be used to detect this because
+    /// the content of an AsciiDoc table cell can also start partway through a
+    /// source line, and `//` does introduce a comment line there.
+    pub(crate) follows_marker: bool,
 }
 
 impl<'src> BlockMetadata<'src> {
@@ -260,6 +269,7 @@ impl<'src> BlockMetadata<'src> {
                 attrlist,
                 source,
                 block_start,
+                follows_marker: false,
             },
             warnings,
         }
