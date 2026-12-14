@@ -56,8 +56,8 @@ fn build_callout_regexes(line_comment: Option<&str>) -> (Cow<'static, Regex>, &'
         // Default: recognize the common line-comment prefixes and XML callouts.
         None => (Cow::Borrowed(&DEFAULT_CALLOUT_RX), &DEFAULT_CALLOUT_TAIL_RX),
 
-        // A custom or empty `line-comment`: only the bare (non-XML) callout form
-        // is recognized, optionally behind the custom prefix.
+        // A custom or empty `line-comment`: only the bare (non-XML) callout
+        // form is recognized, optionally behind the custom prefix.
         Some(prefix) => {
             let prefix_pattern = if prefix.is_empty() {
                 String::new()

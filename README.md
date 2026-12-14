@@ -1,5 +1,5 @@
 <p align="center">
-  <a href="https://asciidoc.rs"><img src="https://raw.githubusercontent.com/asciidoc-rs/asciidoc-parser/main/docs/images/asciidoc-rs-wordmark.png" alt="asciidoc.rs" width="440"></a>
+  <a href="https://asciidoc-rs.org"><img src="https://raw.githubusercontent.com/asciidoc-rs/asciidoc-parser/main/docs/images/asciidoc-rs-wordmark.png" alt="asciidoc-rs.org" width="557"></a>
 </p>
 
 # AsciiDoc parser for Rust
