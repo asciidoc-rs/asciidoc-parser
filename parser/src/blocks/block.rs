@@ -4,8 +4,10 @@ use crate::{
     blocks::{
         AdmonitionBlock, Break, CompoundDelimitedBlock, ContentModel, IsBlock, ListBlock, ListItem,
         ListItemMarker, MediaBlock, Preamble, QuoteBlock, RawDelimitedBlock, SectionBlock,
-        SimpleBlock, TableBlock, TocBlock, is_built_in_context, media::TargetResolution,
-        metadata::BlockMetadata, starts_with_admonition_label,
+        SimpleBlock, TableBlock, TocBlock, is_built_in_context,
+        media::TargetResolution,
+        metadata::{BlockMetadata, MetadataContext},
+        starts_with_admonition_label,
     },
     content::{Content, SubstitutionGroup, substitute_attributes_in_reftext},
     document::{Attribute, InterpretedValue, RefType},
@@ -357,10 +359,15 @@ impl<'src> Block<'src> {
 
         // Optimization not possible; start by looking for block metadata
         // (title, attrlist, etc.).
+        let metadata_context = match parent_list_markers {
+            Some(markers) => MetadataContext::list_item(markers, is_continuation),
+            None => MetadataContext::Block,
+        };
+
         let MatchAndWarnings {
             item: mut metadata,
             mut warnings,
-        } = BlockMetadata::parse(source, parser);
+        } = BlockMetadata::parse(source, metadata_context, parser);
 
         // A block title stashed by an enclosing section heading (see
         // `SectionBlock::parse`) is claimed by the next block parsed — this

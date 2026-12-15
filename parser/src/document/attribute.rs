@@ -40,8 +40,22 @@ pub struct Attribute<'src> {
     source: Span<'src>,
 }
 
-impl<'src> Attribute<'src> {
-    pub(crate) fn parse(source: Span<'src>, parser: &Parser) -> Option<MatchedItem<'src, Self>> {
+/// The syntax of an attribute entry, before its value is interpreted.
+struct AttributeEntrySyntax<'src> {
+    name: Span<'src>,
+
+    /// Whether the entry unsets the attribute (`:!name:` or `:name!:`).
+    unset: bool,
+
+    /// The raw value, if the entry sets the attribute to one. `None` for a
+    /// set-only entry (`:name:`) or an unset entry.
+    value_source: Option<Span<'src>>,
+
+    after: Span<'src>,
+}
+
+impl<'src> AttributeEntrySyntax<'src> {
+    fn parse(source: Span<'src>) -> Option<Self> {
         let colon = source.take_prefix(":")?;
 
         let mut unset = false;
@@ -72,7 +86,7 @@ impl<'src> Attribute<'src> {
         // end of the source. The value (and any continuation lines) live here.
         let line = after_name.take_prefix(":")?;
 
-        let (value, value_source, after) = if unset {
+        let (value_source, after) = if unset {
             // The value (if any) is ignored, but any continuation lines are
             // still consumed so they don't leak into the block stream.
             let extent = line
@@ -80,7 +94,7 @@ impl<'src> Attribute<'src> {
                 .take_whitespace()
                 .after
                 .take_value_with_continuation();
-            (InterpretedValue::Unset, None, extent.after)
+            (None, extent.after)
         } else {
             // The first line's content after the closing colon, with trailing
             // spaces trimmed, decides whether this is a set-only entry.
@@ -89,7 +103,7 @@ impl<'src> Attribute<'src> {
             if first_line.item.is_empty() {
                 // `:name:` with nothing (but optional trailing whitespace)
                 // after the closing colon is a set-only entry.
-                (InterpretedValue::Set, None, first_line.after)
+                (None, first_line.after)
             } else {
                 // Asciidoctor requires at least one space or tab between the
                 // closing colon and the value. A non-blank character
@@ -103,24 +117,52 @@ impl<'src> Attribute<'src> {
                     .take_required_whitespace()?
                     .after
                     .take_value_with_continuation();
-                (
-                    InterpretedValue::from_raw_value(&extent.item, parser),
-                    Some(extent.item),
-                    extent.after,
-                )
+                (Some(extent.item), extent.after)
             }
+        };
+
+        Some(Self {
+            name: name_item,
+            unset,
+            value_source,
+            after,
+        })
+    }
+}
+
+impl<'src> Attribute<'src> {
+    pub(crate) fn parse(source: Span<'src>, parser: &Parser) -> Option<MatchedItem<'src, Self>> {
+        let AttributeEntrySyntax {
+            name,
+            unset,
+            value_source,
+            after,
+        } = AttributeEntrySyntax::parse(source)?;
+
+        let value = match value_source {
+            _ if unset => InterpretedValue::Unset,
+            None => InterpretedValue::Set,
+            Some(raw_value) => InterpretedValue::from_raw_value(&raw_value, parser),
         };
 
         let source = source.trim_remainder(after);
         Some(MatchedItem {
             item: Self {
-                name: name_item,
+                name,
                 value_source,
                 value,
                 source: source.trim_trailing_whitespace(),
             },
             after,
         })
+    }
+
+    /// Reports whether `source` begins with an attribute entry, without
+    /// interpreting its value. Interpreting the value can have side effects,
+    /// such as advancing a counter, so a look-ahead must use this rather than
+    /// [`parse`](Self::parse).
+    pub(crate) fn is_entry(source: Span<'_>) -> bool {
+        AttributeEntrySyntax::parse(source).is_some()
     }
 
     /// Return a [`Span`] describing the attribute name.

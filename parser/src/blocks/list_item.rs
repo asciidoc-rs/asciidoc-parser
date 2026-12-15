@@ -3,8 +3,9 @@ use crate::{
     attributes::Attrlist,
     blocks::{
         Block, ChildBlocks, CompoundDelimitedBlock, ContentModel, IsBlock, ListBlock,
-        ListItemMarker, RawDelimitedBlock, SimpleBlock, block::BlockParseOutcome,
-        metadata::BlockMetadata,
+        ListItemMarker, RawDelimitedBlock, SimpleBlock,
+        block::BlockParseOutcome,
+        metadata::{BlockMetadata, MetadataContext},
     },
     content::Content,
     internal::debug::DebugSliceReference,
@@ -254,6 +255,9 @@ impl<'src> ListItem<'src> {
             let is_attached = continuation_active || directly_below_attached_comment;
             directly_below_attached_comment = false;
 
+            let metadata_context =
+                MetadataContext::list_item(&list_markers_including_peer, continuation_active);
+
             // Don't consume `+` as continuation if:
             // - A continuation is already active (consecutive `+` - second one
             //   becomes content)
@@ -288,7 +292,9 @@ impl<'src> ListItem<'src> {
                     // metadata as part of this item.
                     if !continuation_active
                         && !blocks.is_empty()
-                        && !BlockMetadata::parse(after_blanks, parser).item.is_empty()
+                        && !BlockMetadata::parse(after_blanks, metadata_context, parser)
+                            .item
+                            .is_empty()
                     {
                         break;
                     }
@@ -340,7 +346,7 @@ impl<'src> ListItem<'src> {
             }
 
             let is_indented = next.starts_with(' ') || next.starts_with('\t');
-            let metadata = BlockMetadata::parse(next, parser);
+            let metadata = BlockMetadata::parse(next, metadata_context, parser);
 
             if let Some(list_item_marker_mi) =
                 ListItemMarker::parse(metadata.item.block_start, parser)
@@ -440,7 +446,7 @@ impl<'src> ListItem<'src> {
                         break;
                     }
 
-                    let more_maw = BlockMetadata::parse(gap, parser);
+                    let more_maw = BlockMetadata::parse(gap, metadata_context, parser);
                     if more_maw.item.is_empty() {
                         ext_block_start = gap;
                         break;
@@ -763,7 +769,10 @@ mod tests {
     #![allow(clippy::unwrap_used)]
 
     use crate::{
-        blocks::{ContentModel, metadata::BlockMetadata},
+        blocks::{
+            ContentModel,
+            metadata::{BlockMetadata, MetadataContext},
+        },
         span::MatchedItem,
         tests::prelude::*,
         warnings::Warning,
@@ -773,7 +782,12 @@ mod tests {
         let mut parser = crate::Parser::default();
         let mut warnings: Vec<Warning<'a>> = vec![];
 
-        let metadata = BlockMetadata::parse(crate::Span::new(source), &mut parser).item;
+        let metadata = BlockMetadata::parse(
+            crate::Span::new(source),
+            MetadataContext::Block,
+            &mut parser,
+        )
+        .item;
 
         let result = crate::blocks::list_item::ListItem::parse(
             &metadata,
