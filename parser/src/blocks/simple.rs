@@ -2,8 +2,8 @@ use crate::{
     HasSpan, Parser, Span,
     attributes::Attrlist,
     blocks::{
-        AdmonitionVariant, BreakType, ChildBlocks, CompoundDelimitedBlock, ContentModel, IsBlock,
-        ListItemMarker, RawDelimitedBlock, TableBlock,
+        BreakType, ChildBlocks, CompoundDelimitedBlock, ContentModel, IsBlock, ListItemMarker,
+        RawDelimitedBlock, TableBlock,
         caption::assign_block_caption,
         metadata::{BlockMetadata, block_title_text},
         quote::starts_unstyled_quote,
@@ -473,7 +473,6 @@ fn parse_lines<'src>(
             && style == SimpleBlockStyle::Paragraph
             && (starts_new_block(
                 next,
-                attrlist.as_ref(),
                 parser,
                 stop_for_list_items.then_some(parent_list_markers),
             ) || (stop_for_list_items && line.data() == "+"))
@@ -686,12 +685,14 @@ pub(crate) fn interrupts_paragraph(line: &Span<'_>) -> bool {
 /// line that is reported here but that the dispatch then declines is parsed as
 /// a paragraph of its own, which renders the same as the merged form.
 ///
-/// `attrlist` is the attribute list of the block that the comment is part of.
-/// A block style declared there can claim the text as its own content.
+/// A style declared for the block that the comment is part of doesn't matter
+/// here. Metadata carries across a comment (see [`BlockMetadata::parse`]), so
+/// if the line is text that the style could claim, the comment has already been
+/// skipped.
+///
 /// `parent_list_markers` is given if that block is inside a list item.
 fn starts_new_block(
     source: Span<'_>,
-    attrlist: Option<&Attrlist<'_>>,
     parser: &Parser,
     parent_list_markers: Option<&[ListItemMarker<'_>]>,
 ) -> bool {
@@ -709,36 +710,18 @@ fn starts_new_block(
         return true;
     }
 
-    let block_style = attrlist.and_then(|attrlist| attrlist.block_style());
-
-    // These styles turn any paragraph into a block of their own kind, whatever
-    // its text looks like.
-    if let Some(block_style) = block_style
-        && (matches!(block_style, "quote" | "verse")
-            || AdmonitionVariant::from_style(block_style).is_some())
-    {
-        return false;
-    }
-
     let is_block_macro = line.ends_with(']')
         && ["image::", "video::", "audio::", "toc::"]
             .iter()
             .any(|name| line.starts_with(name));
 
-    if is_block_macro
+    is_block_macro
         || BreakType::from_line(line.data()).is_some()
         || ListItemMarker::parse(line, parser).is_some()
-    {
-        return true;
-    }
-
-    // The remaining forms are read as plain text in a paragraph that declares a
-    // style (e.g. `[normal]` or `[example]`).
-    block_style.is_none()
-        && (line.starts_with([' ', '\t'])
-            || starts_with_admonition_label(line)
-            || starts_unstyled_quote(source, parser, parent_list_markers)
-            || (line.starts_with(':') && Attribute::parse(source, parser).is_some()))
+        || line.starts_with([' ', '\t'])
+        || starts_with_admonition_label(line)
+        || starts_unstyled_quote(source, parser, parent_list_markers)
+        || Attribute::is_entry(source)
 }
 
 /// Reports whether `line` is a section heading (so a paragraph that has already
