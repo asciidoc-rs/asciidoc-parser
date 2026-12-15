@@ -2650,6 +2650,28 @@ pub(super) fn source_slice<'src>(
     root.slice(start.saturating_sub(base)..end.saturating_sub(base))
 }
 
+/// Maps each of `ranges` back to its source [`Span`] as [`source_slice`]
+/// does, slicing them from `root` in one batch so that many ranges cost one
+/// scan of `root` rather than one each.
+pub(super) fn source_slices<'src>(
+    pieces: &[Piece],
+    ranges: impl IntoIterator<Item = std::ops::Range<usize>>,
+    root: Span<'src>,
+) -> Vec<Span<'src>> {
+    let base = root.byte_offset();
+
+    let src_ranges: Vec<_> = ranges
+        .into_iter()
+        .map(|range| {
+            let start = s_to_src(pieces, range.start, Bias::Start);
+            let end = s_to_src(pieces, range.end, Bias::End);
+            start.saturating_sub(base)..end.saturating_sub(base)
+        })
+        .collect();
+
+    root.slice_many(&src_ranges)
+}
+
 /// Which edge of a piece [`s_to_src`] falls back to when a boundary lands
 /// inside a [`synthesized`](Piece::synthesized) piece, matching whether the
 /// boundary is a range's start or end.

@@ -4,7 +4,9 @@ use std::collections::HashMap;
 
 use super::{
     passthrough_step::is_special,
-    quotes::{Piece, build_match_string, emit_range, single_text_value, source_slice},
+    quotes::{
+        Piece, build_match_string, emit_range, single_text_value, source_slice, source_slices,
+    },
     special_chars::Masked,
 };
 use crate::{
@@ -614,11 +616,10 @@ fn attribute_references_level<'src>(
         // ever scanned by its own level's call — which is what keeps this from
         // double-counting. `styled_drop_indices`' separate pre-scan reads
         // `find_attribute_matches` too and deliberately reports nothing.
-        diagnostics.extend(
-            scan.missing
-                .into_iter()
-                .map(|m| (source_slice(&pieces, m.full, root), m.name)),
-        );
+        let (ranges, names): (Vec<_>, Vec<_>) =
+            scan.missing.into_iter().map(|m| (m.full, m.name)).unzip();
+
+        diagnostics.extend(source_slices(&pieces, ranges, root).into_iter().zip(names));
 
         scan.matches
     } else {

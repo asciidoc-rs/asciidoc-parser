@@ -1076,3 +1076,41 @@ mod duplicate_section_ids {
         assert_eq!(ids[sections - 1], format!("_t_{sections}"));
     }
 }
+
+mod many_warnings {
+    use std::time::{Duration, Instant};
+
+    use crate::tests::prelude::*;
+
+    /// A document that records a great many substitution warnings must still
+    /// parse in roughly linear time. Each warning was turned back into a span
+    /// by scanning the source from its start to the warning, which made this
+    /// quadratic (issue #1442).
+    ///
+    /// The bound is deliberately loose so the test is not flaky on a slow or
+    /// loaded machine, while still failing decisively if the quadratic scan
+    /// returns.
+    #[test]
+    fn many_missing_attribute_warnings_parse_in_roughly_linear_time_issue_1442() {
+        let references = 50_000;
+        let mut source = String::from(":attribute-missing: warn\n\n");
+        source.push_str(&"{nope}\n".repeat(references));
+
+        let budget = Duration::from_secs(10);
+
+        let start = Instant::now();
+        let doc = Parser::default().parse(&source);
+        let elapsed = start.elapsed();
+
+        assert!(
+            elapsed < budget,
+            "parsing {references} missing attribute references took {elapsed:?}, exceeding the \
+             {budget:?} budget"
+        );
+
+        let lines: Vec<_> = doc.warnings().map(|w| w.source.line()).collect();
+        assert_eq!(lines.len(), references);
+        assert_eq!(lines.first(), Some(&3));
+        assert_eq!(lines.last(), Some(&(references + 2)));
+    }
+}

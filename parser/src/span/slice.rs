@@ -71,6 +71,35 @@ impl<'src> Span<'src> {
     /// Used as a clearly-degenerate fallback when an internal slice request is
     /// out of bounds in a release build; debug builds panic before reaching
     /// here so the underlying parser bug surfaces in tests.
+    /// Slices this span at each of `ranges`, returning the spans in the same
+    /// order. Each result equals what [`slice`](Self::slice) would give for
+    /// its range.
+    ///
+    /// `slice` finds a slice's line and column by scanning everything before
+    /// it, so slicing many places in a large span one at a time costs time in
+    /// proportion to their count times the span's length. This visits the
+    /// ranges in offset order with a cursor that only ever moves forward, so
+    /// the whole batch scans the span once.
+    pub(crate) fn slice_many(&self, ranges: &[Range<usize>]) -> Vec<Self> {
+        let mut by_start: Vec<(usize, &Range<usize>)> = ranges.iter().enumerate().collect();
+        by_start.sort_by_key(|(_, range)| range.start);
+
+        let mut cursor = *self;
+        let mut cursor_start = 0;
+
+        let mut spans: Vec<(usize, Self)> = by_start
+            .into_iter()
+            .map(|(index, range)| {
+                cursor = cursor.slice_from(range.start - cursor_start..);
+                cursor_start = range.start;
+                (index, cursor.slice_to(..range.len()))
+            })
+            .collect();
+
+        spans.sort_by_key(|(index, _)| *index);
+        spans.into_iter().map(|(_, span)| span).collect()
+    }
+
     fn empty(&self) -> Self {
         Self {
             data: "",
@@ -176,6 +205,50 @@ mod tests {
         fn out_of_bounds_panics() {
             let s = crate::Span::new("abcdef");
             let _ = s.slice(4..8);
+        }
+    }
+
+    mod slice_many {
+        /// Each span matches slicing its range on its own, whatever order
+        /// the ranges come in, including repeated, overlapping, and empty
+        /// ranges and multi-byte characters (issue #1442).
+        #[test]
+        fn matches_slicing_each_range_issue_1442() {
+            let s = crate::Span::new("ab\ncdé\n\nfgh\nij");
+
+            let ranges = [
+                9..12,
+                0..2,
+                4..7,
+                4..7,
+                3..5,
+                0..0,
+                8..8,
+                14..15,
+                12..14,
+                0..15,
+            ];
+
+            let expected: Vec<_> = ranges.iter().map(|r| s.slice(r.clone())).collect();
+            assert_eq!(s.slice_many(&ranges), expected);
+        }
+
+        /// Slicing starts from the span's own position, not from the start of
+        /// its source (issue #1442).
+        #[test]
+        fn starts_from_the_span_position_issue_1442() {
+            let root = crate::Span::new("one\ntwo three\nfour");
+            let s = root.slice_from(8..);
+
+            let ranges = [6..10, 0..5, 2..3];
+            let expected: Vec<_> = ranges.iter().map(|r| s.slice(r.clone())).collect();
+            assert_eq!(s.slice_many(&ranges), expected);
+        }
+
+        #[test]
+        fn empty() {
+            let s = crate::Span::new("abc");
+            assert!(s.slice_many(&[]).is_empty());
         }
     }
 
