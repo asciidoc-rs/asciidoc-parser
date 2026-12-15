@@ -7,6 +7,31 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 As of January 2026 and until the 1.0.0 version is released, I will only make minor version changes (incrementing the x in 0.x.0) if breaking changes are made (including changing the minimum supported Rust version). Features will now result in a patch version change (incrementing the y in 0.x.y). This brings us into closer compliance with typical SemVer practice (and follows the default behavior of release-plz).
 
+## [0.31.3](https://github.com/asciidoc-rs/asciidoc-parser/compare/v0.31.2...v0.31.3)
+_15 December 2026_
+
+### Added
+
+* Expose the document title's inline tree ([#1419](https://github.com/asciidoc-rs/asciidoc-parser/pull/1419))
+* Expose the section title's inline tree ([#1418](https://github.com/asciidoc-rs/asciidoc-parser/pull/1418))
+
+### Fixed
+
+* Parse long runs of dangling block attribute lines in linear time ([#1439](https://github.com/asciidoc-rs/asciidoc-parser/pull/1439))
+* Carry block metadata past an attribute entry to its block ([#1438](https://github.com/asciidoc-rs/asciidoc-parser/pull/1438))
+* End a nested list at blank-separated block metadata ([#1437](https://github.com/asciidoc-rs/asciidoc-parser/pull/1437))
+* Carry block metadata across a comment to the block below it ([#1436](https://github.com/asciidoc-rs/asciidoc-parser/pull/1436))
+* End an attached admonition or quote at the next list item ([#1435](https://github.com/asciidoc-rs/asciidoc-parser/pull/1435))
+* Keep text that starts with // after a list marker or admonition label ([#1434](https://github.com/asciidoc-rs/asciidoc-parser/pull/1434))
+* Don't let a comment line absorb the block below it ([#1433](https://github.com/asciidoc-rs/asciidoc-parser/pull/1433))
+* Nest a new list that follows a nested list and a blank line ([#1423](https://github.com/asciidoc-rs/asciidoc-parser/pull/1423))
+* Don't count an admonition over an example block as an example ([#1424](https://github.com/asciidoc-rs/asciidoc-parser/pull/1424))
+* Restrict Roman-numeral list markers to i, v, and x ([#1399](https://github.com/asciidoc-rs/asciidoc-parser/pull/1399))
+
+### Updated dependencies
+
+* Update codspeed-criterion-compat requirement in /parser ([#1417](https://github.com/asciidoc-rs/asciidoc-parser/pull/1417))
+
 ## [0.31.2](https://github.com/asciidoc-rs/asciidoc-parser/compare/v0.31.1...v0.31.2)
 _13 September 2026_
 
