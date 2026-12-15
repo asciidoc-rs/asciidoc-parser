@@ -1634,9 +1634,17 @@ mod comment_directly_above_block {
         // Other styles rule out only the forms that depend on there being no
         // style.
         check("[normal]\n// comment\nNOTE: a", "paragraph:NOTE: a");
+        check("[example]\n// comment\n* a", "list(list_item(paragraph:a))");
+    }
+
+    #[test]
+    fn attribute_entry_is_evaluated_once() {
+        // Checking whether the line below the comment starts a new block must
+        // not interpret the attribute entry's value, which would advance the
+        // counter an extra time.
         check(
-            "[example]\n// comment\n* a",
-            "comment list(list_item(paragraph:a))",
+            "Text\n\n// comment\n:foo: {counter:n}\n\n{foo} {n}",
+            "paragraph:Text comment attribute paragraph:1 1",
         );
     }
 
@@ -1795,5 +1803,308 @@ mod double_slash_after_marker {
 
             assert_eq!(outline(cell.blocks().iter()), expected, "below: {below:?}");
         }
+    }
+}
+
+/// Block metadata above a comment decorates the block below the comment.
+mod metadata_above_comment {
+    use crate::{blocks::Block, tests::prelude::*};
+
+    /// Describes each block as its context, followed by its title (`.title`),
+    /// ID (`#id`), roles (`@role`), and declared style (`%style`), if any. Then
+    /// comes its content, or its nested blocks in parentheses.
+    fn outline<'a>(blocks: impl Iterator<Item = &'a Block<'a>>) -> String {
+        blocks
+            .map(|block| {
+                let mut result = match block {
+                    Block::Simple(simple) if simple.is_comment_only() => "line_comment".to_owned(),
+                    _ => block.raw_context().to_string(),
+                };
+
+                if let Some(title) = block.title() {
+                    result.push_str(&format!(".{title}"));
+                }
+
+                if let Some(id) = block.id() {
+                    result.push_str(&format!("#{id}"));
+                }
+
+                for role in block.roles() {
+                    result.push_str(&format!("@{role}"));
+                }
+
+                if let Some(style) = block.declared_style() {
+                    result.push_str(&format!("%{style}"));
+                }
+
+                let children = outline(block.child_blocks());
+
+                if !children.is_empty() {
+                    result.push_str(&format!("({children})"));
+                } else if let Some(content) = block.rendered_html_content()
+                    && !content.is_empty()
+                {
+                    result.push_str(&format!(":{content}"));
+                }
+
+                result
+            })
+            .collect::<Vec<_>>()
+            .join(" ")
+    }
+
+    #[track_caller]
+    fn check(input: &str, expected: &str) {
+        let doc = Parser::default().parse(input);
+        assert_eq!(outline(doc.child_blocks()), expected, "input: {input:?}");
+        assert_eq!(doc.warnings().count(), 0, "input: {input:?}");
+    }
+
+    #[test]
+    fn each_kind_of_metadata() {
+        check(".Ti\n// c\n----\nx\n----", "listing.Ti:x");
+        check("[[i]]\n// c\n----\nx\n----", "listing#i:x");
+        check("[#i.r]\n// c\n----\nx\n----", "listing#i@r:x");
+        check("[square]\n// c\n* a", "list%square(list_item(paragraph:a))");
+    }
+
+    #[test]
+    fn each_kind_of_block() {
+        for (below, expected) in [
+            ("text", "paragraph.Ti@r:text"),
+            (" text", "literal.Ti@r:text"),
+            ("NOTE: text", "admonition.Ti@r%NOTE:text"),
+            ("> text", "quote.Ti@r(paragraph:text)"),
+            ("====\ntext\n====", "example.Ti@r(paragraph:text)"),
+            (". a", "list.Ti@r(list_item(paragraph:a))"),
+            ("t:: a", "list.Ti@r(list_item(paragraph:a))"),
+            ("image::x.png[]", "image.Ti@r"),
+            ("'''", "thematic_break.Ti@r"),
+            ("|===\n|a\n|===", "table.Ti@r"),
+            ("toc::[]", "toc.Ti@r"),
+        ] {
+            // A literal paragraph doesn't have a raw context of its own.
+            let expected = expected.replace("literal", "paragraph");
+            check(&format!(".Ti\n[.r]\n// c\n{below}"), &expected);
+        }
+    }
+
+    #[test]
+    fn each_kind_of_comment() {
+        for comments in [
+            "// c\n// d",
+            "// c\n\n// d",
+            "\n// c\n\n",
+            "////\nc\n\n----\n////",
+            "//////\n////\n//////\n\n// d",
+        ] {
+            check(&format!(".Ti\n{comments}\n----\nx\n----"), "listing.Ti:x");
+        }
+    }
+
+    #[test]
+    fn style_selects_the_block_type() {
+        check("[source]\n// c\nx", "paragraph%source:x");
+        check(
+            "[NOTE]\n// c\n====\nx\n====",
+            "admonition%NOTE(paragraph:x)",
+        );
+
+        check("[stem]\n// c\n++++\nx\n++++", "stem%stem:x");
+        check("[discrete]\n// c\n== x", "floating_title#_x%discrete");
+    }
+
+    #[test]
+    fn combines_with_metadata_below_comment() {
+        check(
+            ".Ti\n[.r]\n// c\n[[i]]\n[.s]\n// d\n\n----\nx\n----",
+            "listing.Ti#i@r@s:x",
+        );
+    }
+
+    #[test]
+    fn last_title_wins() {
+        check(".A\n// c\n.B\n----\nx\n----", "listing.B:x");
+        check(".A\n.B\n----\nx\n----", "listing.B:x");
+    }
+
+    #[test]
+    fn comment_is_part_of_the_block_source() {
+        let input = ".Ti\n// c\n----\nx\n----";
+        let doc = Parser::default().parse(input);
+        let block = doc.child_blocks().next().unwrap();
+        assert_eq!(block.span().data(), input);
+    }
+
+    #[test]
+    fn inside_delimited_block() {
+        check(
+            "====\n.Ti\n// c\n----\nx\n----\n====",
+            "example(listing.Ti:x)",
+        );
+
+        // The metadata doesn't escape the enclosing block.
+        check(
+            "====\n.Ti\n// c\n====\n\nx",
+            "example(line_comment.Ti) paragraph:x",
+        );
+    }
+
+    #[test]
+    fn no_block_below_comment() {
+        check(".Ti\n// c", "line_comment.Ti");
+        check(".Ti\n////\nc\n////", "comment.Ti:c");
+
+        // Dangling metadata must not turn the title into text.
+        let doc = Parser::default().parse(".Ti\n// c\n[.r]");
+        assert_eq!(
+            outline(doc.child_blocks()),
+            "line_comment.Ti paragraph:[.r]"
+        );
+        assert_eq!(doc.warnings().count(), 1);
+    }
+
+    #[test]
+    fn attribute_entry_below_comment() {
+        // The attribute entry must still take effect.
+        check(
+            ".Ti\n// c\n:foo: bar\n\n{foo}",
+            "line_comment.Ti attribute paragraph:bar",
+        );
+
+        check(
+            "[example]\n// c\n:foo: bar\n\n{foo}",
+            "line_comment%example attribute paragraph:bar",
+        );
+    }
+
+    #[test]
+    fn attribute_entry_below_comment_is_evaluated_once() {
+        // Looking past the comment for an attribute entry must not interpret
+        // its value, which would advance the counter an extra time.
+        check(
+            ".Ti\n// c\n\n:foo: {counter:n}\n\n{foo} {n}",
+            "line_comment.Ti attribute paragraph:1 1",
+        );
+    }
+
+    #[test]
+    fn comment_style() {
+        // The style applies to the comment itself, and must not hide the
+        // paragraph below it.
+        check(
+            "[comment]\n////\nc\n////\n\nx",
+            "comment%comment:c paragraph:x",
+        );
+    }
+
+    #[test]
+    fn above_list_item() {
+        check(
+            "* a\n[.r]\n// c\n* b",
+            "list(list_item(paragraph:a) list_item@r(paragraph:b))",
+        );
+
+        check(
+            "* a\n[.r]\n// c\n\n* b",
+            "list(list_item(paragraph:a) list_item@r(paragraph:b))",
+        );
+
+        // A blank line above the metadata starts a new list.
+        check(
+            "* a\n\n[.r]\n// c\n* b",
+            "list(list_item(paragraph:a)) list@r(list_item(paragraph:b))",
+        );
+
+        // As does a comment block, since it ends the list item.
+        check(
+            "* a\n[.r]\n////\nc\n////\n* b",
+            "list(list_item(paragraph:a)) list@r(list_item(paragraph:b))",
+        );
+    }
+
+    #[test]
+    fn above_nested_list() {
+        check(
+            "* a\n[square]\n// c\n** b",
+            "list(list_item(paragraph:a list%square(list_item(paragraph:b))))",
+        );
+
+        check(
+            "* a\n+\n[.r]\n// c\n\n. b",
+            "list(list_item(paragraph:a list@r(list_item(paragraph:b))))",
+        );
+    }
+
+    #[test]
+    fn in_description_list() {
+        // A comment below an attribute line ends the description list (matching
+        // Asciidoctor).
+        check(
+            "t:: a\n[.r]\n// c\n* b",
+            "list(list_item(paragraph:a)) list@r(list_item(paragraph:b))",
+        );
+
+        check(
+            "t:: a\n[.r]\n// c\nu:: b",
+            "list(list_item(paragraph:a)) list@r(list_item(paragraph:b))",
+        );
+
+        check(
+            "t:: a\n* b\n[.r]\n// c\n* d",
+            "list(list_item(paragraph:a list(list_item(paragraph:b)))) \
+             list@r(list_item(paragraph:d))",
+        );
+
+        // It doesn't if the attribute line follows a list continuation.
+        check(
+            "t:: a\n+\n[.r]\n// c\n* b",
+            "list(list_item(paragraph:a list@r(list_item(paragraph:b))))",
+        );
+    }
+
+    #[test]
+    fn in_list_continuation() {
+        for (below, expected) in [
+            ("// c\nx", "paragraph.Ti:x"),
+            ("\n// c\nx", "paragraph.Ti:x"),
+            ("////\nc\n////\nx", "paragraph.Ti:x"),
+            ("// c\n[.r]\nx", "paragraph.Ti@r:x"),
+            ("// c\nNOTE: x", "admonition.Ti%NOTE:x"),
+            ("// c\nimage::x.png[]", "image.Ti"),
+        ] {
+            check(
+                &format!("* a\n+\n.Ti\n{below}"),
+                &format!("list(list_item(paragraph:a {expected}))"),
+            );
+        }
+    }
+
+    #[test]
+    fn in_list_continuation_above_detached_block() {
+        // The comment uses up the continuation, so the list item ends before
+        // these blocks (matching Asciidoctor). The metadata stays with the
+        // comment.
+        for (below, expected) in [
+            ("----\nx\n----", "listing:x"),
+            ("====\nx\n====", "example(paragraph:x)"),
+            ("[.r]\n----\nx\n----", "listing@r:x"),
+            ("\nx", "paragraph:x"),
+            ("\n// d\nx", "paragraph:x"),
+            ("[.r]\n\nx", "paragraph@r:x"),
+        ] {
+            check(
+                &format!("* a\n+\n.Ti\n// c\n{below}"),
+                &format!("list(list_item(paragraph:a line_comment.Ti)) {expected}"),
+            );
+        }
+    }
+
+    #[test]
+    fn in_list_continuation_above_continuation() {
+        check(
+            "* a\n+\n.Ti\n// c\n+\nx",
+            "list(list_item(paragraph:a line_comment.Ti paragraph:x))",
+        );
     }
 }

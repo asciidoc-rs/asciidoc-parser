@@ -3,7 +3,7 @@ use std::ops::{RangeFrom, RangeTo};
 use crate::{
     Parser, Span,
     attributes::{Attrlist, AttrlistContext},
-    blocks::simple::is_section_header,
+    blocks::{CompoundDelimitedBlock, ListItemMarker, RawDelimitedBlock},
     content::{Content, SubstitutionGroup},
     document::Attribute,
     span::MatchedItem,
@@ -65,7 +65,7 @@ pub(crate) struct BlockMetadata<'src> {
 
 /// How [`BlockMetadata::parse_impl`] treats an attribute entry that follows
 /// collected block metadata.
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, PartialEq)]
 enum AttributeEntries {
     /// Stop collecting metadata at the attribute entry, leaving it for normal
     /// block dispatch. This scan has no side effects on the parser.
@@ -73,10 +73,41 @@ enum AttributeEntries {
 
     /// Apply the attribute entry to the parser and keep collecting metadata
     /// after it.
-    Apply {
-        /// `true` if blank lines may separate the metadata from the entry.
-        across_blank_lines: bool,
+    Apply,
+}
+
+/// Describes where block metadata was found, which determines whether the
+/// metadata can be carried across a comment to the block below it.
+#[derive(Clone, Copy, Debug)]
+pub(crate) enum MetadataContext {
+    /// The metadata isn't inside a list item.
+    Block,
+
+    /// The metadata is inside (or directly below) a list item.
+    ListItem {
+        /// Whether a list continuation (`+`) precedes the metadata.
+        is_continuation: bool,
+
+        /// Whether the item, or any item that contains it, belongs to a
+        /// description list.
+        in_description_list: bool,
     },
+}
+
+impl MetadataContext {
+    /// Returns the context for metadata inside the innermost of the list items
+    /// described by `markers`.
+    pub(crate) fn list_item<'a, 'src: 'a>(
+        markers: impl IntoIterator<Item = &'a ListItemMarker<'src>>,
+        is_continuation: bool,
+    ) -> Self {
+        Self::ListItem {
+            is_continuation,
+            in_description_list: markers
+                .into_iter()
+                .any(|marker| matches!(marker, ListItemMarker::DefinedTerm { .. })),
+        }
+    }
 }
 
 impl<'src> BlockMetadata<'src> {
@@ -84,7 +115,7 @@ impl<'src> BlockMetadata<'src> {
     #[cfg(test)]
     pub(crate) fn new(data: &'src str) -> Self {
         let mut temp_parser = Parser::default();
-        Self::parse(Span::new(data), &mut temp_parser).item
+        Self::parse(Span::new(data), MetadataContext::Block, &mut temp_parser).item
     }
 
     /// Parse the title and attribute list for a block, if any.
@@ -92,8 +123,12 @@ impl<'src> BlockMetadata<'src> {
     /// Collection stops at an attribute entry, so this never changes the
     /// parser's attributes. That makes it safe for a speculative look-ahead
     /// (such as deciding whether a list item continues).
-    pub(crate) fn parse(source: Span<'src>, parser: &mut Parser) -> MatchAndWarnings<'src, Self> {
-        Self::parse_impl(source, parser, AttributeEntries::Stop)
+    pub(crate) fn parse(
+        source: Span<'src>,
+        context: MetadataContext,
+        parser: &mut Parser,
+    ) -> MatchAndWarnings<'src, Self> {
+        Self::parse_impl(source, context, AttributeEntries::Stop, parser)
     }
 
     /// Parse the title and attribute list for a block, if any, continuing past
@@ -106,24 +141,19 @@ impl<'src> BlockMetadata<'src> {
     ///
     /// Because this changes the parser's attributes, call it only on the path
     /// that actually builds the block, never for a speculative look-ahead.
-    /// `across_blank_lines` permits blank lines between the metadata and an
-    /// attribute entry, which holds everywhere but inside a list item.
     pub(crate) fn parse_with_attribute_entries(
         source: Span<'src>,
+        context: MetadataContext,
         parser: &mut Parser,
-        across_blank_lines: bool,
     ) -> MatchAndWarnings<'src, Self> {
-        Self::parse_impl(
-            source,
-            parser,
-            AttributeEntries::Apply { across_blank_lines },
-        )
+        Self::parse_impl(source, context, AttributeEntries::Apply, parser)
     }
 
     fn parse_impl(
         source: Span<'src>,
-        parser: &mut Parser,
+        context: MetadataContext,
         entry_mode: AttributeEntries,
+        parser: &mut Parser,
     ) -> MatchAndWarnings<'src, Self> {
         let mut warnings: Vec<Warning<'src>> = vec![];
         let source = source.discard_empty_lines();
@@ -146,14 +176,13 @@ impl<'src> BlockMetadata<'src> {
             // `BlockTitleRx` (`^\.(\.?[^ \t.]…)$`), the title text may itself
             // begin with a single period as long as that period is not
             // followed by a space, tab, or another period — so `..gitignore`
-            // is the block title `.gitignore`.
-            if title_source.is_none() {
-                let maybe_title = block_start.take_normalized_line();
-                if let Some(title) = block_title_text(maybe_title.item) {
-                    title_source = Some(title);
-                    block_start = maybe_title.after;
-                    continue;
-                }
+            // is the block title `.gitignore`. As with anchors (below), the
+            // last of several titles wins.
+            let maybe_title = block_start.take_normalized_line();
+            if let Some(title) = block_title_text(maybe_title.item) {
+                title_source = Some(title);
+                block_start = maybe_title.after;
+                continue;
             }
 
             // Try to parse a block anchor. Consecutive block anchors are
@@ -254,25 +283,30 @@ impl<'src> BlockMetadata<'src> {
                 continue;
             }
 
-            // A comment line (`//`) or comment block (`////`) sitting between
-            // already-collected metadata and a *following section heading* is
-            // transparent: the metadata transfers across the comment to that
-            // section (e.g. `[[sub]]` / `// comment` / `=== Sub-section` gives
-            // the section id `sub`, and `[role=…]` / `////…////` / `== Section`
-            // gives the section the role). Asciidoctor skips comments while
-            // gathering block metadata; this crate deliberately *retains*
-            // comment blocks as ordinary blocks, so the transparency is scoped
-            // to the section-transfer case the wider divergence would otherwise
-            // break. A comment that a metadata line directly decorates (with no
-            // following section) is therefore left in place for normal
-            // dispatch.
+            // Comments between metadata and the block that it decorates are
+            // transparent: the metadata carries across them, as it does in
+            // Asciidoctor. This crate otherwise retains comments as blocks of
+            // their own, but one that is skipped here becomes part of the
+            // decorated block's source instead, like the metadata lines
+            // around it.
             //
-            // This only applies once at least one metadata item has been
-            // collected, so a standalone comment (with no preceding metadata)
-            // is untouched.
-            if !(title_source.is_none() && anchor.is_none() && attrlist.is_none())
-                && let Some(after_comments) =
-                    skip_comments_before_section(block_start, parser.level_offset())
+            // This applies only once there is metadata to carry, so any other
+            // comment is untouched.
+            let has_metadata = title_source.is_some() || anchor.is_some() || attrlist.is_some();
+
+            // A `[comment]` style makes a comment of whatever it decorates, so
+            // the comment directly below it is the block that it decorates.
+            let is_comment_style =
+                attrlist.as_ref().and_then(Attrlist::block_style) == Some("comment");
+
+            if has_metadata
+                && !is_comment_style
+                && let Some(after_comments) = skip_comments(
+                    block_start,
+                    context,
+                    anchor.is_some() || attrlist.is_some(),
+                    parser,
+                )
             {
                 block_start = after_comments;
                 continue;
@@ -282,13 +316,14 @@ impl<'src> BlockMetadata<'src> {
             // processed in place, and the metadata carries on past it to the
             // block that follows (as Asciidoctor does). The entry is recorded
             // so the caller can still emit it as a `Block::DocumentAttribute`.
-            if let AttributeEntries::Apply { across_blank_lines } = entry_mode
-                && !(title_source.is_none() && anchor.is_none() && attrlist.is_none())
-            {
-                let entry_start = if across_blank_lines {
-                    block_start.discard_empty_lines()
-                } else {
-                    block_start
+            //
+            // Blank lines may separate the metadata from the entry, except
+            // inside a list item, where a blank line ends the item's
+            // attached content.
+            if entry_mode == AttributeEntries::Apply && has_metadata {
+                let entry_start = match context {
+                    MetadataContext::Block => block_start.discard_empty_lines(),
+                    MetadataContext::ListItem { .. } => block_start,
                 };
 
                 if let Some(entry) = parse_attribute_entry(entry_start, parser) {
@@ -387,26 +422,53 @@ impl<'src> BlockMetadata<'src> {
     }
 }
 
-/// Looks past a run of comment lines (`//`) and comment blocks (`////`),
-/// together with the blank lines around them, to a following section heading.
-/// On success, returns the source span at that heading so already-collected
-/// block metadata attaches to the section rather than to the intervening
-/// comment.
+/// Looks past a run of comment lines (`//`) and comment blocks (`////`) to the
+/// block below them. On success, returns the source span at that block (or at
+/// further metadata for it), so that the metadata collected so far attaches to
+/// that block rather than to the comment.
 ///
-/// Returns `None` unless at least one comment was skipped *and* the run lands
-/// on a section heading — every other case (no comment, or a comment that a
-/// metadata line directly decorates with no following section) leaves the
-/// comment in place for normal block dispatch, preserving this crate's
-/// retention of comment blocks as ordinary blocks.
-fn skip_comments_before_section(source: Span<'_>, level_offset: i32) -> Option<Span<'_>> {
+/// `has_attribute_line` is true if that metadata includes an anchor or an
+/// attribute list.
+///
+/// Returns `None`, which leaves the comment in place as a block of its own that
+/// owns the metadata, if there is no comment or no block for the metadata to
+/// decorate:
+///
+/// * Nothing but comments, or nothing but further metadata, remains.
+/// * An attribute entry follows. It can't be decorated, and has to be parsed as
+///   a block for it to take effect.
+/// * Within a list item, Asciidoctor wouldn't attach the block below the
+///   comment to that item. The comment uses up any list continuation above it.
+///   So, as for a block that has no continuation, a blank line detaches
+///   anything but another list, and a delimited block is always detached.
+fn skip_comments<'src>(
+    source: Span<'src>,
+    context: MetadataContext,
+    has_attribute_line: bool,
+    parser: &Parser,
+) -> Option<Span<'src>> {
+    // A comment, unlike a blank line, separates an attribute line from the rest
+    // of a description list.
+    if let MetadataContext::ListItem {
+        is_continuation: false,
+        in_description_list: true,
+    } = context
+        && has_attribute_line
+    {
+        return None;
+    }
+
     let mut cursor = source;
     let mut skipped_any = false;
+    let mut skipped_blank_line = false;
 
-    loop {
+    let first_line_below = loop {
         let probe = cursor.discard_empty_lines();
         if probe.is_empty() {
             return None;
         }
+
+        skipped_blank_line |= skipped_any && probe != cursor;
 
         let line = probe.take_normalized_line();
         let data = line.item.data();
@@ -415,6 +477,16 @@ fn skip_comments_before_section(source: Span<'_>, level_offset: i32) -> Option<S
         // through its matching closing delimiter — or to end of input if it is
         // never closed, matching Asciidoctor's `read_lines_until terminator`.
         if data.len() >= 4 && data.chars().all(|c| c == '/') {
+            // Like any delimited block, it ends a list item that it isn't
+            // attached to.
+            if let MetadataContext::ListItem {
+                is_continuation: false,
+                ..
+            } = context
+            {
+                return None;
+            }
+
             let mut next = line.after;
             while !next.is_empty() {
                 let inner = next.take_normalized_line();
@@ -436,10 +508,51 @@ fn skip_comments_before_section(source: Span<'_>, level_offset: i32) -> Option<S
             continue;
         }
 
-        // A non-comment line ends the run. The metadata transfers across the
-        // skipped comments only when they precede a section heading.
-        return (skipped_any && is_section_header(data, level_offset)).then_some(probe);
+        // A non-comment line ends the run.
+        break probe;
+    };
+
+    if !skipped_any {
+        return None;
     }
+
+    // Look past any further metadata to the block itself. If another comment
+    // follows instead, it is subject to this same check in its own right.
+    let mut block = first_line_below;
+
+    let block_line = loop {
+        let line = block.take_normalized_line();
+
+        if block_title_text(line.item).is_none()
+            && !(line.item.starts_with('[') && line.item.ends_with(']'))
+        {
+            break line.item;
+        }
+
+        block = line.after.discard_empty_lines();
+        skipped_blank_line |= block != line.after;
+    };
+
+    if block.is_empty() || Attribute::is_entry(block) {
+        return None;
+    }
+
+    if matches!(context, MetadataContext::ListItem { .. }) {
+        let is_detached = if skipped_blank_line {
+            ListItemMarker::parse(block, parser).is_none()
+        } else {
+            // A further list continuation attaches a block of its own.
+            block_line.data() == "+"
+                || RawDelimitedBlock::is_valid_delimiter(&block_line)
+                || CompoundDelimitedBlock::is_valid_delimiter(&block_line)
+        };
+
+        if is_detached {
+            return None;
+        }
+    }
+
+    Some(first_line_below)
 }
 
 /// Parse an attribute entry (`:name: value`) at the start of `source`, if

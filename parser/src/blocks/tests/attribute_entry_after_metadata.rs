@@ -4,7 +4,10 @@
 
 use crate::{
     Parser,
-    blocks::{Block, FindBlocks, IsBlock, metadata::BlockMetadata},
+    blocks::{
+        Block, FindBlocks, IsBlock,
+        metadata::{BlockMetadata, MetadataContext},
+    },
     document::InterpretedValue,
 };
 
@@ -170,7 +173,12 @@ fn speculative_metadata_parse_stops_at_attribute_entry() {
     // attribute entry unread and the parser's attributes untouched.
     let mut parser = Parser::default();
 
-    let metadata = BlockMetadata::parse(crate::Span::new(".T\n:foo: bar\n{foo}"), &mut parser).item;
+    let metadata = BlockMetadata::parse(
+        crate::Span::new(".T\n:foo: bar\n{foo}"),
+        MetadataContext::Block,
+        &mut parser,
+    )
+    .item;
 
     assert_eq!(metadata.title_str(), Some("T"));
     assert_eq!(metadata.block_start.data(), ":foo: bar\n{foo}");

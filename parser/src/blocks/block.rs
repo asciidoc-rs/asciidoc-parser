@@ -4,8 +4,10 @@ use crate::{
     blocks::{
         AdmonitionBlock, Break, CompoundDelimitedBlock, ContentModel, IsBlock, ListBlock, ListItem,
         ListItemMarker, MediaBlock, Preamble, QuoteBlock, RawDelimitedBlock, SectionBlock,
-        SimpleBlock, TableBlock, TocBlock, is_built_in_context, media::TargetResolution,
-        metadata::BlockMetadata, starts_with_admonition_label,
+        SimpleBlock, TableBlock, TocBlock, is_built_in_context,
+        media::TargetResolution,
+        metadata::{BlockMetadata, MetadataContext},
+        starts_with_admonition_label,
     },
     content::{Content, SubstitutionGroup, substitute_attributes_in_reftext},
     document::{Attribute, InterpretedValue, RefType},
@@ -399,16 +401,16 @@ impl<'src> Block<'src> {
         // Optimization not possible; start by looking for block metadata
         // (title, attrlist, etc.). An attribute entry between the metadata and
         // its block is applied here, and the metadata moves on to the block
-        // after it. Blank lines may separate them except inside a list item,
-        // for the same reason given below for the block itself.
+        // after it.
+        let metadata_context = match parent_list_markers {
+            Some(markers) => MetadataContext::list_item(markers, is_continuation),
+            None => MetadataContext::Block,
+        };
+
         let MatchAndWarnings {
             item: mut metadata,
             mut warnings,
-        } = BlockMetadata::parse_with_attribute_entries(
-            source,
-            parser,
-            parent_list_markers.is_none(),
-        );
+        } = BlockMetadata::parse_with_attribute_entries(source, metadata_context, parser);
 
         *attribute_entries = std::mem::take(&mut metadata.attribute_entries);
 
