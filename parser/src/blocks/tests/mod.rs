@@ -1038,3 +1038,41 @@ mod dangling_metadata {
         }
     }
 }
+
+mod duplicate_section_ids {
+    use std::time::{Duration, Instant};
+
+    use crate::{blocks::IsBlock, tests::prelude::*};
+
+    /// Many sections sharing one title must parse in roughly linear time. Each
+    /// gets a generated ID (`_t`, `_t_2`, `_t_3`, …), and searching for a free
+    /// suffix from `2` every time made this input quadratic: under a sanitizer
+    /// build, 4,000 such sections took over seven seconds (issue #1440).
+    ///
+    /// The bound is deliberately loose so the test is not flaky on a slow or
+    /// loaded machine, while still failing decisively if the quadratic search
+    /// returns.
+    #[test]
+    fn many_identically_titled_sections_parse_in_roughly_linear_time() {
+        let sections = 20_000;
+        let source = "== T\n\n".repeat(sections);
+
+        let budget = Duration::from_secs(10);
+
+        let start = Instant::now();
+        let doc = Parser::default().parse(&source);
+        let elapsed = start.elapsed();
+
+        assert!(
+            elapsed < budget,
+            "parsing {sections} identically-titled sections took {elapsed:?}, exceeding the \
+             {budget:?} budget"
+        );
+
+        let ids: Vec<_> = doc.child_blocks().map(|b| b.id().unwrap()).collect();
+        assert_eq!(ids.len(), sections);
+        assert_eq!(ids[0], "_t");
+        assert_eq!(ids[1], "_t_2");
+        assert_eq!(ids[sections - 1], format!("_t_{sections}"));
+    }
+}
