@@ -1693,6 +1693,108 @@ mod comment_directly_above_block {
     }
 }
 
+/// Text that begins with `//` directly after a list marker or admonition label
+/// is not at the start of its source line, so it isn't a comment line.
+mod double_slash_after_marker {
+    use crate::tests::prelude::*;
+
+    /// Describes each block as its context plus its rendered content, if any,
+    /// with nested blocks in parentheses.
+    fn outline<'a>(blocks: impl Iterator<Item = &'a crate::blocks::Block<'a>>) -> String {
+        blocks
+            .map(|block| {
+                format!(
+                    "{context}({content}{children})",
+                    context = block.raw_context(),
+                    content = block.rendered_html_content().unwrap_or_default(),
+                    children = outline(block.child_blocks())
+                )
+            })
+            .collect::<Vec<_>>()
+            .join(" ")
+    }
+
+    #[track_caller]
+    fn check(input: &str, expected: &str) {
+        let doc = Parser::default().parse(input);
+        assert_eq!(outline(doc.child_blocks()), expected, "input: {input:?}");
+    }
+
+    #[test]
+    fn after_list_marker() {
+        for (first, second) in [
+            ("*", "*"),
+            ("-", "-"),
+            (".", "."),
+            ("1.", "2."),
+            ("<1>", "<2>"),
+            ("a::", "b::"),
+            ("* [ ]", "*"),
+        ] {
+            check(
+                &format!("{first} // c\n{second} b"),
+                "list(list_item(paragraph(// c)) list_item(paragraph(b)))",
+            );
+        }
+    }
+
+    #[test]
+    fn after_list_marker_above_text() {
+        check("* // c\nd", "list(list_item(paragraph(// c\nd)))");
+        check("a:: // c\nd", "list(list_item(paragraph(// c\nd)))");
+    }
+
+    #[test]
+    fn after_list_marker_above_attached_block() {
+        check(
+            "* // c\n+\nd",
+            "list(list_item(paragraph(// c) paragraph(d)))",
+        );
+    }
+
+    #[test]
+    fn after_admonition_label() {
+        check("NOTE: // c", "admonition(// c)");
+        check("NOTE: // c\n* a", "admonition(// c\n* a)");
+    }
+
+    #[test]
+    fn later_lines_can_still_be_comments() {
+        check("* // c\n// d\ne", "list(list_item(paragraph(// c\ne)))");
+        check("NOTE: // c\n// d\ne", "admonition(// c\ne)");
+    }
+
+    #[test]
+    fn below_empty_description_list_term() {
+        // Here, the `//` is at the start of its source line.
+        check("a::\n// c\nd", "list(list_item(paragraph(d)))");
+    }
+
+    #[test]
+    fn at_start_of_asciidoc_table_cell() {
+        // The cell's content also starts partway through a source line, but it
+        // is a document of its own, so its first line can be a comment.
+        for (below, expected) in [
+            ("d", "paragraph(d)"),
+            ("* d", "paragraph() list(list_item(paragraph(d)))"),
+        ] {
+            let doc = Parser::default().parse(&format!("|===\na|// c\n{below}\n|==="));
+
+            let Some(crate::blocks::Block::Table(table)) = doc.child_blocks().next() else {
+                panic!("expected a table");
+            };
+
+            let crate::blocks::TableCellContent::AsciiDoc(cell) =
+                table.body_rows()[0].cells()[0].content()
+            else {
+                panic!("expected an AsciiDoc cell");
+            };
+
+            assert_eq!(outline(cell.blocks().iter()), expected, "below: {below:?}");
+        }
+    }
+}
+
 /// Block metadata above a comment decorates the block below the comment.
 mod metadata_above_comment {
     use crate::{blocks::Block, tests::prelude::*};

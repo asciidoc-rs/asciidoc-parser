@@ -98,6 +98,7 @@ impl<'src> SimpleBlock<'src> {
             after,
         } = parse_lines(
             metadata.block_start,
+            metadata.follows_marker,
             &metadata.attrlist,
             false,
             false,
@@ -139,6 +140,26 @@ impl<'src> SimpleBlock<'src> {
         })
     }
 
+    /// Parse a simple block that could be inside a list item.
+    ///
+    /// If `parent_list_markers` is given, the block is inside a list item and
+    /// ends where that item does (see
+    /// [`parse_for_list_item`](Self::parse_for_list_item)). Otherwise, a line
+    /// that looks like a list item is part of the block's text, and
+    /// `is_continuation` has no effect.
+    pub(crate) fn parse_in_context(
+        metadata: &BlockMetadata<'src>,
+        parser: &mut Parser,
+        parent_list_markers: Option<&[ListItemMarker<'src>]>,
+        is_continuation: bool,
+    ) -> Option<MatchedItem<'src, Self>> {
+        if let Some(parent_list_markers) = parent_list_markers {
+            Self::parse_for_list_item(metadata, parser, is_continuation, parent_list_markers)
+        } else {
+            Self::parse(metadata, parser)
+        }
+    }
+
     pub(crate) fn parse_for_list_item(
         metadata: &BlockMetadata<'src>,
         parser: &mut Parser,
@@ -150,6 +171,7 @@ impl<'src> SimpleBlock<'src> {
             after,
         } = parse_lines(
             metadata.block_start,
+            metadata.follows_marker,
             &metadata.attrlist,
             true,
             false,
@@ -204,6 +226,7 @@ impl<'src> SimpleBlock<'src> {
             after,
         } = parse_lines(
             metadata.block_start,
+            metadata.follows_marker,
             &metadata.attrlist,
             true,
             true,
@@ -252,7 +275,7 @@ impl<'src> SimpleBlock<'src> {
         let MatchedItem {
             item: (content, style),
             after,
-        } = parse_lines(source, &None, false, false, false, parser, &[])?;
+        } = parse_lines(source, false, &None, false, false, false, parser, &[])?;
 
         let source = content.original();
 
@@ -295,6 +318,9 @@ impl<'src> SimpleBlock<'src> {
 
 /// Parse the content-bearing lines for this block.
 ///
+/// If `follows_marker` is true, `source` begins directly after a list marker or
+/// admonition label, so its first line is text even if it begins with `//`.
+///
 /// If `force_paragraph_style` is true, indented content is treated as a
 /// paragraph (with indentation stripped) rather than as a literal block. This
 /// is used for definition list items where indentation is purely visual
@@ -302,8 +328,10 @@ impl<'src> SimpleBlock<'src> {
 ///
 /// If `preserve_literal_indent` is true and the content is a literal block,
 /// indentation is preserved as-is (used for `+` continuation content).
+#[allow(clippy::too_many_arguments)]
 fn parse_lines<'src>(
     source: Span<'src>,
+    follows_marker: bool,
     attrlist: &Option<Attrlist<'src>>,
     mut stop_for_list_items: bool,
     force_paragraph_style: bool,
@@ -490,13 +518,16 @@ fn parse_lines<'src>(
             }
         }
 
+        let line_follows_marker = follows_marker && next.byte_offset() == source.byte_offset();
         next = line_mi.after;
 
         // Only strip comment lines in paragraph style. In
         // literal/listing/source blocks, "//" lines are preserved as
         // content; likewise a `[comment]` paragraph retains its content
-        // verbatim (raw).
+        // verbatim (raw). Text that follows a marker is not at the start of its
+        // source line, so it isn't a comment line either.
         if !comment_style
+            && !line_follows_marker
             && style == SimpleBlockStyle::Paragraph
             && line.starts_with("//")
             && !line.starts_with("///")

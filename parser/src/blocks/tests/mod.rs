@@ -6,6 +6,7 @@
 #![allow(clippy::panic)]
 #![allow(clippy::unwrap_used)]
 
+mod attached_paragraph;
 mod r#break;
 mod compound_delimited;
 mod media;
