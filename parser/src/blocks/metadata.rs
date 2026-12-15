@@ -270,7 +270,11 @@ impl<'src> BlockMetadata<'src> {
                     block_start = mi.after;
                 }
 
-                if block_start != original_block_start {
+                // Comparing offsets rather than spans avoids comparing the
+                // rest of the source text, which would make a long run of
+                // lines cost quadratic time. Both spans are suffixes of the
+                // same source, so the offsets differ exactly when the spans do.
+                if block_start.byte_offset() != original_block_start.byte_offset() {
                     continue;
                 }
             }
@@ -570,7 +574,10 @@ fn skip_comments<'src>(
             return None;
         }
 
-        skipped_blank_line |= skipped_any && probe != cursor;
+        // Compare offsets rather than spans (here and below). Comparing spans
+        // compares the rest of the source text, which makes a long run of
+        // lines cost quadratic time.
+        skipped_blank_line |= skipped_any && probe.byte_offset() != cursor.byte_offset();
 
         let line = probe.take_normalized_line();
         let data = line.item.data();
@@ -637,7 +644,7 @@ fn skip_comments<'src>(
         };
 
         block = after.discard_empty_lines();
-        skipped_blank_line |= block != after;
+        skipped_blank_line |= block.byte_offset() != after.byte_offset();
     };
 
     if block.is_empty() {

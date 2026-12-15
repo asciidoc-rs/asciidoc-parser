@@ -964,4 +964,46 @@ mod dangling_metadata {
             assert!(block.roles().len() >= lines);
         }
     }
+
+    /// Scanning a long run of metadata, comment, or anchor lines must take
+    /// roughly linear time. Comparing two positions in the source by comparing
+    /// their spans compares all of the text after them, which made each line
+    /// cost time in proportion to the rest of the document.
+    ///
+    /// A large passthrough block after each run makes that cost plain even for
+    /// a modest number of lines, while being cheap to parse. See the tests
+    /// above regarding the budget.
+    #[test]
+    fn metadata_scan_does_not_compare_the_rest_of_the_document() {
+        let lines = 100_000;
+        let budget = Duration::from_secs(10);
+
+        let tail = format!("++++\n{}\n++++\n", "x".repeat(16 * 1024 * 1024));
+
+        // Each run exercises one comparison: metadata looked past from a
+        // comment, comment lines looked past from metadata, and anchor lines
+        // that name no valid ID.
+        for (head, line) in [
+            (".T\n// c\n", "[.r]\n"),
+            ("[.r]\n", "// c\n"),
+            ("", "[[1bad]]\n"),
+        ] {
+            let mut source = String::from(head);
+            source.push_str(&line.repeat(lines));
+            source.push_str("para\n\n");
+            source.push_str(&tail);
+
+            let start = Instant::now();
+            let doc = Parser::default().parse(&source);
+            let elapsed = start.elapsed();
+
+            assert!(
+                elapsed < budget,
+                "parsing {lines} lines of {line:?} before a large block took {elapsed:?}, \
+                 exceeding the {budget:?} budget"
+            );
+
+            assert!(doc.child_blocks().count() >= 2);
+        }
+    }
 }
