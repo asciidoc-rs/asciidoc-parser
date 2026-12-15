@@ -67,6 +67,12 @@ fn exercise_block(block: &Block<'_>, parser: &Parser) {
             }
         }
 
+        Block::Admonition(admonition) => {
+            if let Some(content) = admonition.content() {
+                exercise_content(content, parser);
+            }
+        }
+
         Block::Section(section) => {
             let _ = section.section_title();
             let _ = section.section_title_inlines();
