@@ -18,6 +18,7 @@ bytecount = "0.6.7"
 memchr = "2.6.4"
 percent-encoding = "2.3.2"
 regex = "1.11.1"
+
 # Exactly the features `regex` itself enables on the shared build (its
 # defaults plus what this crate's use of `meta::Regex` needs, which is the
 # same set): anything beyond them — notably `dfa-build`/`dfa-search` from the
