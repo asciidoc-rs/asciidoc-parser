@@ -4,6 +4,10 @@ permissions:
   pull-requests: write
   contents: write
 
+  # Lets release-plz mint a short-lived crates.io token via trusted publishing
+  # (OIDC) instead of using a long-lived API token.
+  id-token: write
+
 on:
   push:
     branches:
@@ -30,7 +34,6 @@ jobs:
         uses: MarcoIeni/release-plz-action@f67a7e724bdad4a0f6875f186060a0ca2770d76c # v0.5.147
         env:
           GITHUB_TOKEN: ${{ secrets.RELEASE_PLZ_TOKEN }}
-          CARGO_REGISTRY_TOKEN: ${{ secrets.CRATES_IO_SECRET }}
 
       - name: Clean up stale release-plz branches
         run: |
