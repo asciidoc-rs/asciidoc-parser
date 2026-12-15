@@ -1966,16 +1966,37 @@ mod metadata_above_comment {
 
     #[test]
     fn attribute_entry_below_comment() {
-        // The attribute entry must still take effect.
+        // The comment and the attribute entry are both transparent: the entry
+        // takes effect, and the metadata decorates the block below it.
         check(
             ".Ti\n// c\n:foo: bar\n\n{foo}",
-            "line_comment.Ti attribute paragraph:bar",
+            "attribute paragraph.Ti:bar",
         );
 
         check(
             "[example]\n// c\n:foo: bar\n\n{foo}",
-            "line_comment%example attribute paragraph:bar",
+            "attribute paragraph%example:bar",
         );
+
+        // The same holds with the comment below the entry instead.
+        check(".Ti\n:foo: bar\n// c\n{foo}", "attribute paragraph.Ti:bar");
+    }
+
+    #[test]
+    fn attribute_entry_below_comment_in_list_continuation() {
+        // The attribute entry takes effect but, as elsewhere in a list item,
+        // is not one of the item's blocks.
+        check(
+            "* item\n+\n.Ti\n// c\n:foo: bar\n{foo}",
+            "list(list_item(paragraph:item paragraph.Ti:bar))",
+        );
+    }
+
+    #[test]
+    fn attribute_entry_below_comment_without_block() {
+        // With no block for the metadata to decorate, the comment keeps it,
+        // and the attribute entry still takes effect.
+        check(".Ti\n// c\n:foo: bar\n", "line_comment.Ti attribute");
     }
 
     #[test]
@@ -1984,7 +2005,7 @@ mod metadata_above_comment {
         // its value, which would advance the counter an extra time.
         check(
             ".Ti\n// c\n\n:foo: {counter:n}\n\n{foo} {n}",
-            "line_comment.Ti attribute paragraph:1 1",
+            "attribute paragraph.Ti:1 1",
         );
     }
 

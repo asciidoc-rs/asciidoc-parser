@@ -111,6 +111,7 @@ impl<'src> ListItem<'src> {
             source: principal_start,
             block_start: principal_start,
             follows_marker: true,
+            attribute_entries: vec![],
         };
 
         // In a bibliography list, the principal text may begin with a
@@ -217,6 +218,7 @@ impl<'src> ListItem<'src> {
                     source: next_source,
                     block_start: next_source,
                     follows_marker: false,
+                    attribute_entries: vec![],
                 };
 
                 // For definition lists, indented content is treated as a
@@ -525,6 +527,7 @@ impl<'src> ListItem<'src> {
                         source: metadata.item.source,
                         block_start: ext_block_start,
                         follows_marker: false,
+                        attribute_entries: vec![],
                     };
 
                     // Bound native recursion before descending into a nested
@@ -601,6 +604,12 @@ impl<'src> ListItem<'src> {
                 Block::parse_for_list_item(next, parser, &list_markers_including_peer, is_attached);
             warnings.extend(indented_block_maw.warnings);
 
+            // Attribute entries between a block's metadata and the block have
+            // already taken effect. Like any other attribute entry inside a
+            // list item (see below), they don't become blocks of the item.
+            let (_attribute_entries, indented_block_outcome) =
+                indented_block_maw.item.split_attribute_entries();
+
             // A block dropped at parse time (`attribute-missing=drop-line` on a
             // block-macro target) attaches nothing, but — like a real block —
             // it consumes any active continuation and requires the next block
@@ -614,7 +623,7 @@ impl<'src> ListItem<'src> {
             // progress would spin here forever; one that did not advance falls
             // through to the `break` below instead, ending the list item the
             // same way an unparseable source does.
-            if let BlockParseOutcome::Dropped(after) = indented_block_maw.item
+            if let BlockParseOutcome::Dropped(after) = indented_block_outcome
                 && after.byte_offset() > next.byte_offset()
             {
                 next = after;
@@ -625,7 +634,7 @@ impl<'src> ListItem<'src> {
 
             // Anything else ends the list item: `NoMatch` (no block could be
             // made of this source), or the non-advancing `Dropped` above.
-            let BlockParseOutcome::Parsed(indented_block_mi) = indented_block_maw.item else {
+            let BlockParseOutcome::Parsed(indented_block_mi) = indented_block_outcome else {
                 break;
             };
 

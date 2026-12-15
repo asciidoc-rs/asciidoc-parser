@@ -52,6 +52,28 @@ pub(crate) struct BlockMetadata<'src> {
     /// the content of an AsciiDoc table cell can also start partway through a
     /// source line, and `//` does introduce a comment line there.
     pub(crate) follows_marker: bool,
+
+    /// Attribute entries (`:name: value`) found between the metadata lines and
+    /// the block they decorate, in source order.
+    ///
+    /// Asciidoctor processes an attribute entry in that position and carries
+    /// the metadata on to the next block. This is only collected by
+    /// [`BlockMetadata::parse_with_attribute_entries`], which has already
+    /// applied each entry to the parser by the time it returns.
+    pub(crate) attribute_entries: Vec<Attribute<'src>>,
+}
+
+/// How [`BlockMetadata::parse_impl`] treats an attribute entry that follows
+/// collected block metadata.
+#[derive(Clone, Copy, PartialEq)]
+enum AttributeEntries {
+    /// Stop collecting metadata at the attribute entry, leaving it for normal
+    /// block dispatch. This scan has no side effects on the parser.
+    Stop,
+
+    /// Apply the attribute entry to the parser and keep collecting metadata
+    /// after it.
+    Apply,
 }
 
 /// Describes where block metadata was found, which determines whether the
@@ -97,9 +119,40 @@ impl<'src> BlockMetadata<'src> {
     }
 
     /// Parse the title and attribute list for a block, if any.
+    ///
+    /// Collection stops at an attribute entry, so this never changes the
+    /// parser's attributes. That makes it safe for a speculative look-ahead
+    /// (such as deciding whether a list item continues).
     pub(crate) fn parse(
         source: Span<'src>,
         context: MetadataContext,
+        parser: &mut Parser,
+    ) -> MatchAndWarnings<'src, Self> {
+        Self::parse_impl(source, context, AttributeEntries::Stop, parser)
+    }
+
+    /// Parse the title and attribute list for a block, if any, continuing past
+    /// any attribute entry that follows already-collected metadata.
+    ///
+    /// Each such entry is applied to `parser` as it is read (so a later
+    /// metadata line can refer to it) and recorded in
+    /// [`attribute_entries`](Self::attribute_entries). The metadata then
+    /// decorates the block that follows the entries, matching Asciidoctor.
+    ///
+    /// Because this changes the parser's attributes, call it only on the path
+    /// that actually builds the block, never for a speculative look-ahead.
+    pub(crate) fn parse_with_attribute_entries(
+        source: Span<'src>,
+        context: MetadataContext,
+        parser: &mut Parser,
+    ) -> MatchAndWarnings<'src, Self> {
+        Self::parse_impl(source, context, AttributeEntries::Apply, parser)
+    }
+
+    fn parse_impl(
+        source: Span<'src>,
+        context: MetadataContext,
+        entry_mode: AttributeEntries,
         parser: &mut Parser,
     ) -> MatchAndWarnings<'src, Self> {
         let mut warnings: Vec<Warning<'src>> = vec![];
@@ -112,6 +165,7 @@ impl<'src> BlockMetadata<'src> {
         let mut anchor: Option<Span<'src>> = None;
         let mut reftext: Option<Span<'src>> = None;
         let mut attrlist: Option<Attrlist<'src>> = None;
+        let mut attribute_entries: Vec<Attribute<'src>> = vec![];
         let mut block_start = source;
 
         loop {
@@ -258,6 +312,28 @@ impl<'src> BlockMetadata<'src> {
                 continue;
             }
 
+            // An attribute entry between collected metadata and its block is
+            // processed in place, and the metadata carries on past it to the
+            // block that follows (as Asciidoctor does). The entry is recorded
+            // so the caller can still emit it as a `Block::DocumentAttribute`.
+            //
+            // Blank lines may separate the metadata from the entry, except
+            // inside a list item, where a blank line ends the item's
+            // attached content.
+            if entry_mode == AttributeEntries::Apply && has_metadata {
+                let entry_start = match context {
+                    MetadataContext::Block => block_start.discard_empty_lines(),
+                    MetadataContext::ListItem { .. } => block_start,
+                };
+
+                if let Some(entry) = parse_attribute_entry(entry_start, parser) {
+                    parser.set_attribute_from_body(&entry.item, &mut warnings);
+                    attribute_entries.push(entry.item);
+                    block_start = entry.after;
+                    continue;
+                }
+            }
+
             // No more metadata items found.
             break;
         }
@@ -313,6 +389,7 @@ impl<'src> BlockMetadata<'src> {
                 source,
                 block_start,
                 follows_marker: false,
+                attribute_entries,
             },
             warnings,
         }
@@ -347,8 +424,14 @@ impl<'src> BlockMetadata<'src> {
 
 /// Looks past a run of comment lines (`//`) and comment blocks (`////`) to the
 /// block below them. On success, returns the source span at that block (or at
-/// further metadata for it), so that the metadata collected so far attaches to
-/// that block rather than to the comment.
+/// further metadata or an attribute entry before it), so that the metadata
+/// collected so far attaches to that block rather than to the comment.
+///
+/// An attribute entry is looked past like further metadata, since Asciidoctor
+/// carries metadata across one (see
+/// [`BlockMetadata::parse_with_attribute_entries`]). Only its syntax is
+/// checked, so this has no side effects. A speculative
+/// [`BlockMetadata::parse`] still stops at the entry once past the comments.
 ///
 /// `has_attribute_line` is true if that metadata includes an anchor or an
 /// attribute list.
@@ -357,9 +440,8 @@ impl<'src> BlockMetadata<'src> {
 /// owns the metadata, if there is no comment or no block for the metadata to
 /// decorate:
 ///
-/// * Nothing but comments, or nothing but further metadata, remains.
-/// * An attribute entry follows. It can't be decorated, and has to be parsed as
-///   a block for it to take effect.
+/// * Nothing but comments, or nothing but further metadata and attribute
+///   entries, remains.
 /// * Within a list item, Asciidoctor wouldn't attach the block below the
 ///   comment to that item. The comment uses up any list continuation above it.
 ///   So, as for a block that has no continuation, a blank line detaches
@@ -439,24 +521,29 @@ fn skip_comments<'src>(
         return None;
     }
 
-    // Look past any further metadata to the block itself. If another comment
-    // follows instead, it is subject to this same check in its own right.
+    // Look past any further metadata and attribute entries to the block
+    // itself. If another comment follows instead, it is subject to this same
+    // check in its own right.
     let mut block = first_line_below;
 
     let block_line = loop {
         let line = block.take_normalized_line();
 
-        if block_title_text(line.item).is_none()
-            && !(line.item.starts_with('[') && line.item.ends_with(']'))
+        let after = if block_title_text(line.item).is_some()
+            || (line.item.starts_with('[') && line.item.ends_with(']'))
         {
+            line.after
+        } else if let Some(after_entry) = Attribute::skip_entry(block) {
+            after_entry
+        } else {
             break line.item;
-        }
+        };
 
-        block = line.after.discard_empty_lines();
-        skipped_blank_line |= block != line.after;
+        block = after.discard_empty_lines();
+        skipped_blank_line |= block != after;
     };
 
-    if block.is_empty() || Attribute::is_entry(block) {
+    if block.is_empty() {
         return None;
     }
 
@@ -476,6 +563,23 @@ fn skip_comments<'src>(
     }
 
     Some(first_line_below)
+}
+
+/// Parse an attribute entry (`:name: value`) at the start of `source`, if
+/// there is one.
+///
+/// This applies the same first-line test as the attribute-entry dispatch in
+/// `Block::parse_internal_inner`, so the two agree on what an entry is.
+fn parse_attribute_entry<'src>(
+    source: Span<'src>,
+    parser: &Parser,
+) -> Option<MatchedItem<'src, Attribute<'src>>> {
+    let first_line = source.take_line().item.discard_whitespace();
+    if !first_line.starts_with(':') || !(first_line.ends_with(':') || first_line.contains(": ")) {
+        return None;
+    }
+
+    Attribute::parse(source, parser)
 }
 
 /// Determine whether `line` is a block title — a line introduced by a single

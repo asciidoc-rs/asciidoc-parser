@@ -14,7 +14,7 @@ use crate::{
         Content, DeferredParts, SubstitutionGroup, inline_builder::fold_reference_text,
         substitute_attributes_in_reftext,
     },
-    document::{InterpretedValue, RefType, title_freeze},
+    document::{Attribute, InterpretedValue, RefType, title_freeze},
     inlines::InlineNode,
     internal::debug::DebugSliceReference,
     parser::{ResolvedAttributes, ResolvedReference, XrefSignifier},
@@ -1100,10 +1100,35 @@ fn peer_or_ancestor_section<'src>(
     // section line. We create a temporary parser to avoid modifying the real
     // parser state.
     let mut temp_parser = Parser::default();
+    let mut block_metadata =
+        BlockMetadata::parse(source, MetadataContext::Block, &mut temp_parser).item;
 
-    let block_metadata_maw = BlockMetadata::parse(source, MetadataContext::Block, &mut temp_parser);
+    // The heading's effective level depends on `leveloffset`, as the live
+    // parser holds it at this point.
+    let mut level_offset = parser.level_offset();
 
-    let block_metadata = block_metadata_maw.item;
+    // If an attribute entry lies between the metadata and the heading, the real
+    // parse applies it (see `BlockMetadata::parse_with_attribute_entries`)
+    // before reading the heading, and it may change `leveloffset`. Repeat the
+    // scan with the entries applied to a copy of the live parser, so that a
+    // relative value (`+1`), an attribute reference, or a locked attribute
+    // resolves just as it will in the real parse. The copy is only needed in
+    // this uncommon case.
+    if !block_metadata.is_empty()
+        && Attribute::is_entry(block_metadata.block_start.discard_empty_lines())
+    {
+        let mut entry_parser = parser.clone();
+
+        block_metadata = BlockMetadata::parse_with_attribute_entries(
+            source,
+            MetadataContext::Block,
+            &mut entry_parser,
+        )
+        .item;
+
+        level_offset = entry_parser.level_offset();
+    }
+
     if block_metadata.is_discrete() {
         return false;
     }
@@ -1117,9 +1142,10 @@ fn peer_or_ancestor_section<'src>(
     // fold the following peer/ancestor section into the current one.
     let source_after_metadata = block_metadata.block_start.discard_empty_lines();
 
-    // Compare effective levels: the boundary heading's `leveloffset` is read
-    // from the *live* parser (every block up to this point, including any
-    // `:leveloffset:` attribute entry, has already been applied), while `level`
+    // Compare effective levels: the boundary heading's `leveloffset` is that of
+    // the live parser (every block up to this point, including any
+    // `:leveloffset:` attribute entry, has already been applied), updated by
+    // any attribute entry in the metadata above the heading, while `level`
     // is the current section's own effective level. A heading whose effective
     // level is below 1 has no section representation, so `parse_title_line`
     // returns `None` and it is treated as ordinary content — exactly as an
@@ -1137,7 +1163,7 @@ fn peer_or_ancestor_section<'src>(
     // a bare `=` here is treated as ordinary content, exactly as before.
     if let Some(mi) = parse_title_line(
         source_after_metadata,
-        parser.level_offset(),
+        level_offset,
         false,
         &mut ignored_warnings,
     ) {

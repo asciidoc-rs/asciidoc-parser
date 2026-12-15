@@ -7,6 +7,7 @@
 #![allow(clippy::unwrap_used)]
 
 mod attached_paragraph;
+mod attribute_entry_after_metadata;
 mod r#break;
 mod compound_delimited;
 mod media;

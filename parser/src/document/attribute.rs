@@ -162,7 +162,14 @@ impl<'src> Attribute<'src> {
     /// such as advancing a counter, so a look-ahead must use this rather than
     /// [`parse`](Self::parse).
     pub(crate) fn is_entry(source: Span<'_>) -> bool {
-        AttributeEntrySyntax::parse(source).is_some()
+        Self::skip_entry(source).is_some()
+    }
+
+    /// If `source` begins with an attribute entry, returns the source that
+    /// follows it, without interpreting its value. Like
+    /// [`is_entry`](Self::is_entry), this is safe for a look-ahead.
+    pub(crate) fn skip_entry(source: Span<'_>) -> Option<Span<'_>> {
+        AttributeEntrySyntax::parse(source).map(|entry| entry.after)
     }
 
     /// Return a [`Span`] describing the attribute name.

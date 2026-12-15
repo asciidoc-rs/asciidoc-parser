@@ -216,6 +216,7 @@ impl<'src> AdmonitionBlock<'src> {
             source: content_start,
             block_start: content_start,
             follows_marker: true,
+            attribute_entries: vec![],
         };
 
         if let Some(inner) = SimpleBlock::parse_in_context(
