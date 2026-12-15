@@ -1891,12 +1891,15 @@ fn process_content<'src>(
                 }
             }
 
+            // Everything queued from here until the owned parse ends is located
+            // relative to this cell's own source.
+            let owned_warnings_mark = parser.owned_cell_warnings_len();
+
             let owned = OwnedCell::new(expanded, |source| {
                 // Warnings from the owned parse borrow the owned source and so
-                // cannot escape it; the include path is rare and currently
-                // warning-free, so they are dropped here. The `debug_assert`
-                // turns any future warning added to this path into a loud test
-                // failure rather than a silent loss.
+                // cannot escape it. They are resolved through this cell's
+                // source map below and queued with the other owned-cell
+                // warnings, which a document-level cell surfaces.
                 let mut owned_warnings: Vec<Warning<'_>> = vec![];
 
                 // Substitution warnings (e.g. `attribute-missing=warn`)
@@ -1914,6 +1917,14 @@ fn process_content<'src>(
                 let (title, inline, toc, blocks, attributes, footnotes) =
                     parse_asciidoc_cell_body(Span::new(source), parser, &mut owned_warnings);
 
+                // A warning from the cell's own block parse is located by its
+                // line in the owned source. One that already carries a
+                // pre-resolved origin (raised by a directive in a cell nested
+                // within) keeps it.
+                for w in owned_warnings {
+                    parser.record_owned_cell_warning(w.source.line(), w.warning, w.origin);
+                }
+
                 let owned_root = Span::new(source);
                 for sw in parser.drain_substitution_warnings_since(substitution_warnings_mark) {
                     let warning_source = owned_root.slice(sw.offset..sw.offset + sw.len);
@@ -1927,12 +1938,6 @@ fn process_content<'src>(
                 }
                 parser.pop_owned_cell_source_map();
 
-                debug_assert!(
-                    owned_warnings.is_empty(),
-                    "warnings from an include-expanded AsciiDoc cell are dropped; \
-                     propagate them before adding any to this path"
-                );
-
                 OwnedCellInner {
                     title,
                     inline,
@@ -1941,6 +1946,14 @@ fn process_content<'src>(
                     attributes,
                     footnotes,
                 }
+            });
+
+            // Rebase what the owned parse queued onto the source this cell was
+            // sliced from: the document at document level, or the enclosing
+            // owned cell (which rebases it again in turn) otherwise.
+            parser.rebase_owned_cell_warnings_since(owned_warnings_mark, |origin| {
+                absolute_cell_directive_origin(Some(origin.clone()), cell_origin.as_ref())
+                    .unwrap_or(origin)
             });
 
             // A directive buried in this cell's owned source (e.g. an

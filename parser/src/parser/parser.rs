@@ -2191,6 +2191,29 @@ impl Parser {
         }
     }
 
+    /// Returns how many owned-cell warnings are queued, as a mark for
+    /// [`rebase_owned_cell_warnings_since`](Self::rebase_owned_cell_warnings_since).
+    pub(crate) fn owned_cell_warnings_len(&self) -> usize {
+        self.owned_cell_warnings.borrow().len()
+    }
+
+    /// Rewrites the origin of every owned-cell warning queued since `mark`
+    /// with `rebase`.
+    ///
+    /// An owned cell's source map numbers the cell's own lines from 1, so a
+    /// warning queued while the cell was parsed is located relative to the
+    /// cell. Once the cell is parsed, its caller rebases those warnings onto
+    /// the source the cell was sliced from.
+    pub(crate) fn rebase_owned_cell_warnings_since(
+        &self,
+        mark: usize,
+        rebase: impl Fn(SourceLine) -> SourceLine,
+    ) {
+        for rw in self.owned_cell_warnings.borrow_mut().iter_mut().skip(mark) {
+            rw.origin = rebase(rw.origin.clone());
+        }
+    }
+
     /// Takes the owned-cell warnings recorded during parsing, leaving the
     /// buffer empty.
     pub(crate) fn take_owned_cell_warnings(&self) -> Vec<ResolvedWarning> {

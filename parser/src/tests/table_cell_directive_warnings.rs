@@ -43,3 +43,80 @@ fn conditional_warning_in_cell_included_content_keeps_its_origin() {
         Some(SourceLine(Some("inc.adoc".to_owned()), 3))
     );
 }
+
+/// The warnings of a parse that matches `kind`, with each one's origin.
+fn origins_of(
+    doc: &crate::Document<'_>,
+    kind: impl Fn(&WarningType) -> bool,
+) -> Vec<Option<SourceLine>> {
+    doc.warnings()
+        .filter(|w| kind(&w.warning))
+        .map(|w| w.origin.clone())
+        .collect()
+}
+
+fn is_unterminated(warning: &WarningType) -> bool {
+    matches!(warning, WarningType::UnterminatedDelimitedBlock)
+}
+
+/// A cell that holds a directive is parsed from its own preprocessed copy, and
+/// the block warnings of that parse used to be dropped (or, in a debug build,
+/// to panic). This is the input libFuzzer minimized it to (issue #1441).
+#[test]
+fn block_warning_in_preprocessed_cell_is_reported_issue_1441() {
+    let doc = Parser::default().parse("|===\na|!===\ninclude::");
+
+    // One for the outer table, one for the nested table in the cell.
+    assert_eq!(origins_of(&doc, is_unterminated).len(), 2);
+}
+
+/// The nested table's warning is located at the document line it is on, not
+/// at its line within the cell (issue #1441).
+#[test]
+fn block_warning_in_preprocessed_cell_has_document_origin_issue_1441() {
+    let doc = Parser::default().parse("para\n\n|===\na|!===\ninclude::\n|===");
+
+    assert_eq!(
+        origins_of(&doc, is_unterminated),
+        [Some(SourceLine(None, 4))]
+    );
+}
+
+/// A block warning raised in a file the cell included names that file and
+/// line (issue #1441).
+#[test]
+fn block_warning_in_cell_included_content_names_the_file_issue_1441() {
+    let handler = InlineFileHandler::from_pairs([("inc.adoc", "line one\n\n!===\nfoo")]);
+
+    let doc = Parser::default()
+        .with_safe_mode(SafeMode::Server)
+        .with_include_file_handler(handler)
+        .parse("|===\na| include::inc.adoc[]\n|===");
+
+    assert_eq!(
+        origins_of(&doc, is_unterminated),
+        [Some(SourceLine(Some("inc.adoc".to_owned()), 3))]
+    );
+}
+
+/// A substitution warning in a preprocessed cell was located at its line
+/// within the cell rather than in the document. A cell nested in such a cell
+/// is rebased through each enclosing cell in turn (issue #1441).
+#[test]
+fn substitution_warning_in_preprocessed_cell_has_document_origin_issue_1441() {
+    let doc = Parser::default().parse(
+        ":attribute-missing: warn\n\n|===\na|include::\n{nope}\n\n!===\na!include::\n{nope2}\n!===\n|===",
+    );
+
+    let missing = |name: &'static str| move |w: &WarningType| matches!(w, WarningType::SkippingReferenceToMissingAttribute(n) if n == name);
+
+    assert_eq!(
+        origins_of(&doc, missing("nope")),
+        [Some(SourceLine(None, 5))]
+    );
+
+    assert_eq!(
+        origins_of(&doc, missing("nope2")),
+        [Some(SourceLine(None, 9))]
+    );
+}

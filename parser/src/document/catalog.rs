@@ -12,7 +12,7 @@ use crate::{
 /// via cross-references, including anchors, sections, and bibliography entries.
 /// It provides functionality for registering new references, resolving
 /// reference text to IDs, and detecting duplicate IDs.
-#[derive(Clone, Eq, PartialEq)]
+#[derive(Clone)]
 pub struct Catalog {
     /// Primary registry mapping IDs to reference entries.
     ///
@@ -71,7 +71,33 @@ pub struct Catalog {
     /// full, since a partial include may not have carried the referenced
     /// anchor across. See [`interpret_xref_target`](crate::content).
     pub(crate) includes: HashMap<String, bool>,
+
+    /// For each `{base_id}{separator}` prefix that
+    /// [`generate_and_register_unique_id`](Self::generate_and_register_unique_id)
+    /// has had to disambiguate, the lowest numeric suffix not yet known to be
+    /// taken.
+    ///
+    /// Without it, the n-th block to share a base ID re-probes every suffix
+    /// from `2` up, which makes a document of many identically-titled
+    /// sections quadratic to parse. Because [`refs`](Self::refs) only ever
+    /// grows, every suffix below the recorded value stays taken, so resuming
+    /// the search there finds the same ID a search from `2` would. This is
+    /// bookkeeping derived from `refs`, so it takes no part in equality.
+    unique_id_next_suffix: HashMap<String, usize>,
 }
+
+impl PartialEq for Catalog {
+    fn eq(&self, other: &Self) -> bool {
+        self.refs == other.refs
+            && self.reftext_to_id == other.reftext_to_id
+            && self.footnotes == other.footnotes
+            && self.images == other.images
+            && self.links == other.links
+            && self.includes == other.includes
+    }
+}
+
+impl Eq for Catalog {}
 
 impl Default for Catalog {
     fn default() -> Self {
@@ -88,6 +114,7 @@ impl Catalog {
             images: Vec::new(),
             links: Vec::new(),
             includes: HashMap::new(),
+            unique_id_next_suffix: HashMap::new(),
         }
     }
 
@@ -152,13 +179,15 @@ impl Catalog {
         let unique_id = if !self.contains_id(base_id) {
             base_id.to_string()
         } else {
-            let mut counter = 2;
+            let prefix = format!("{base_id}{separator}");
+            let next_suffix = self.unique_id_next_suffix.entry(prefix).or_insert(2);
+
             loop {
-                let candidate = format!("{base_id}{separator}{counter}");
-                if !self.contains_id(&candidate) {
+                let candidate = format!("{base_id}{separator}{next_suffix}");
+                *next_suffix += 1;
+                if !self.refs.contains_key(&candidate) {
                     break candidate;
                 }
-                counter += 1;
             }
         };
 
@@ -772,6 +801,49 @@ mod tests {
         let id2 = catalog.generate_and_register_unique_id("taken", None, RefType::Section, "-");
         assert_eq!(id2, "taken-3");
         assert!(catalog.contains_id("taken-3"));
+    }
+
+    /// Resuming the suffix search where the last one for the same prefix left
+    /// off must still skip a suffix registered explicitly in the meantime,
+    /// and must keep separate counts per separator (issue #1440).
+    #[test]
+    fn generate_unique_id_resumes_without_reusing_a_taken_suffix() {
+        let mut catalog = Catalog::new();
+        let generate = |catalog: &mut Catalog, separator: &str| {
+            catalog.generate_and_register_unique_id("a", None, RefType::Section, separator)
+        };
+
+        assert_eq!(generate(&mut catalog, "_"), "a");
+        assert_eq!(generate(&mut catalog, "_"), "a_2");
+
+        catalog.register_ref("a_3", None, RefType::Anchor).unwrap();
+        catalog.register_ref("a_5", None, RefType::Anchor).unwrap();
+
+        assert_eq!(generate(&mut catalog, "_"), "a_4");
+        assert_eq!(generate(&mut catalog, "_"), "a_6");
+        assert_eq!(generate(&mut catalog, "-"), "a-2");
+        assert_eq!(generate(&mut catalog, "_"), "a_7");
+        assert_eq!(generate(&mut catalog, "-"), "a-3");
+    }
+
+    /// The bookkeeping that makes the suffix search resume takes no part in
+    /// equality: two catalogs holding the same refs are equal however they
+    /// were built (issue #1440).
+    #[test]
+    fn unique_id_bookkeeping_does_not_affect_equality() {
+        let mut generated = Catalog::new();
+        generated.generate_and_register_unique_id("a", None, RefType::Section, "_");
+        generated.generate_and_register_unique_id("a", None, RefType::Section, "_");
+
+        let mut registered = Catalog::new();
+        registered
+            .register_ref("a", None, RefType::Section)
+            .unwrap();
+        registered
+            .register_ref("a_2", None, RefType::Section)
+            .unwrap();
+
+        assert_eq!(generated, registered);
     }
 
     #[test]

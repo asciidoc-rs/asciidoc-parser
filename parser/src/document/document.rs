@@ -152,19 +152,32 @@ impl<'src> Document<'src> {
 
             // Warnings raised during preprocessing (e.g. an unresolved include
             // directive) are carried the same way and reconstituted here.
-            for pw in preprocessor_warnings {
-                warnings.push(Warning::with_origin(
-                    root.slice(pw.offset..pw.offset + pw.len),
-                    pw.warning,
-                    pw.origin,
-                ));
+            // Both lists are sliced in one batch each: a document can carry a
+            // great many of them, and slicing each from the root on its own
+            // would rescan the source for every one.
+            let ranges: Vec<_> = preprocessor_warnings
+                .iter()
+                .map(|pw| pw.offset..pw.offset + pw.len)
+                .collect();
+
+            for (pw, source) in preprocessor_warnings
+                .into_iter()
+                .zip(root.slice_many(&ranges))
+            {
+                warnings.push(Warning::with_origin(source, pw.warning, pw.origin));
             }
 
-            for sw in parser.take_substitution_warnings() {
-                warnings.push(Warning::new(
-                    root.slice(sw.offset..sw.offset + sw.len),
-                    sw.warning,
-                ));
+            let substitution_warnings = parser.take_substitution_warnings();
+            let ranges: Vec<_> = substitution_warnings
+                .iter()
+                .map(|sw| sw.offset..sw.offset + sw.len)
+                .collect();
+
+            for (sw, source) in substitution_warnings
+                .into_iter()
+                .zip(root.slice_many(&ranges))
+            {
+                warnings.push(Warning::new(source, sw.warning));
             }
 
             let mut blocks = maw_blocks.item.item;
