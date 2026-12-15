@@ -1638,6 +1638,17 @@ mod comment_directly_above_block {
     }
 
     #[test]
+    fn attribute_entry_is_evaluated_once() {
+        // Checking whether the line below the comment starts a new block must
+        // not interpret the attribute entry's value, which would advance the
+        // counter an extra time.
+        check(
+            "Text\n\n// comment\n:foo: {counter:n}\n\n{foo} {n}",
+            "paragraph:Text comment attribute paragraph:1 1",
+        );
+    }
+
+    #[test]
     fn in_list_continuation() {
         for (below, expected) in [
             ("NOTE: Text", "admonition:Text"),
@@ -1964,6 +1975,16 @@ mod metadata_above_comment {
         check(
             "[example]\n// c\n:foo: bar\n\n{foo}",
             "line_comment%example attribute paragraph:bar",
+        );
+    }
+
+    #[test]
+    fn attribute_entry_below_comment_is_evaluated_once() {
+        // Looking past the comment for an attribute entry must not interpret
+        // its value, which would advance the counter an extra time.
+        check(
+            ".Ti\n// c\n\n:foo: {counter:n}\n\n{foo} {n}",
+            "line_comment.Ti attribute paragraph:1 1",
         );
     }
 

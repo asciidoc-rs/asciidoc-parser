@@ -721,7 +721,7 @@ fn starts_new_block(
         || line.starts_with([' ', '\t'])
         || starts_with_admonition_label(line)
         || starts_unstyled_quote(source, parser, parent_list_markers)
-        || (line.starts_with(':') && Attribute::parse(source, parser).is_some())
+        || Attribute::is_entry(source)
 }
 
 /// Reports whether `line` is a section heading (so a paragraph that has already

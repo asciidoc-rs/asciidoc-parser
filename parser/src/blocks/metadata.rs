@@ -456,7 +456,7 @@ fn skip_comments<'src>(
         skipped_blank_line |= block != line.after;
     };
 
-    if block.is_empty() || (block.starts_with(':') && Attribute::parse(block, parser).is_some()) {
+    if block.is_empty() || Attribute::is_entry(block) {
         return None;
     }
 
