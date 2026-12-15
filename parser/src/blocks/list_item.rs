@@ -294,10 +294,12 @@ impl<'src> ListItem<'src> {
                 //
                 // Existing content is required so the phantom line-end after an
                 // empty description-list term — not a real blank line — still
-                // lets that term's own metadata-prefixed nested list attach. A
+                // lets that term's own metadata-prefixed nested list attach.
+                // Principal text that renders empty (e.g. `{empty}`) is not
+                // kept in `blocks`, but it is content all the same. A
                 // continuation marker likewise keeps such metadata as part of
                 // this item.
-                if !continuation_active && !blocks.is_empty() {
+                if !continuation_active && (!blocks.is_empty() || has_empty_principal_text) {
                     let following_metadata =
                         BlockMetadata::parse(after_blanks, metadata_context, parser).item;
 

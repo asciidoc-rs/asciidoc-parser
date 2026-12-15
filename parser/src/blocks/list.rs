@@ -1384,6 +1384,43 @@ mod tests {
     }
 
     #[test]
+    fn blank_line_before_metadata_ends_list_after_empty_principal_text() {
+        // Principal text that renders empty is still content, so the blank
+        // line before the metadata ends the list as it would after any other
+        // text (matching Asciidoctor).
+        let doc = crate::Parser::default().parse("* a\n** {empty}\n\n[.r]\n** c");
+
+        assert_eq!(
+            top_level_contexts_and_roles(&doc),
+            vec![
+                ("list".to_owned(), vec![]),
+                ("list".to_owned(), vec!["r".to_owned()]),
+            ]
+        );
+
+        // The same holds at the top level, including for a description list.
+        let doc = crate::Parser::default().parse("* {empty}\n\n[.r]\n* c");
+
+        assert_eq!(
+            top_level_contexts_and_roles(&doc),
+            vec![
+                ("list".to_owned(), vec![]),
+                ("list".to_owned(), vec!["r".to_owned()]),
+            ]
+        );
+
+        let doc = crate::Parser::default().parse("a:: {empty}\n\n[.r]\nb:: c");
+
+        assert_eq!(
+            top_level_contexts_and_roles(&doc),
+            vec![
+                ("list".to_owned(), vec![]),
+                ("list".to_owned(), vec!["r".to_owned()]),
+            ]
+        );
+    }
+
+    #[test]
     fn blank_line_before_title_and_anchor_ends_deeply_nested_lists() {
         let doc = crate::Parser::default().parse("* a\n** b\n*** c\n\n[[anc]]\n.Title\n** d");
 
