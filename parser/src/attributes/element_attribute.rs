@@ -665,6 +665,11 @@ impl BlockStyleShorthand {
         }
     }
 
+    /// Return the block style, if any.
+    pub(crate) fn block_style(&self) -> Option<&str> {
+        self.block_style.as_deref()
+    }
+
     /// Merge the first-position attribute of a later block attribute line,
     /// following Asciidoctor's semantics:
     ///

@@ -929,6 +929,16 @@ impl<'src> BlockAttributeLines<'src> {
         }
     }
 
+    /// Return the block style of the lines so far, as
+    /// [`Attrlist::block_style`] would report it once they are
+    /// [finished](Self::finish).
+    pub(crate) fn block_style(&self) -> Option<&str> {
+        match &self.first_positional {
+            Some(shorthand) => shorthand.block_style(),
+            None => self.attrlist.block_style(),
+        }
+    }
+
     /// Merge a subsequent block attribute line into the lines so far.
     pub(crate) fn push(&mut self, later: Attrlist<'src>) {
         // Roles only need the running-model treatment once a formal `role=`
@@ -2299,6 +2309,37 @@ mod tests {
                 .count(),
             2
         );
+    }
+
+    #[test]
+    fn block_attribute_lines_block_style_before_finish() {
+        let p = Parser::default();
+
+        let parse = |source: &'static str| {
+            crate::attributes::Attrlist::parse(crate::Span::new(source), &p, AttrlistContext::Block)
+                .unwrap_if_no_warnings()
+                .item
+        };
+
+        // While the first line's shorthand is unchanged, the style is read
+        // from that line.
+        let mut lines = crate::attributes::BlockAttributeLines::new(parse("comment.r"));
+        assert_eq!(lines.block_style(), Some("comment"));
+
+        lines.push(parse("%o"));
+        assert_eq!(lines.block_style(), Some("comment"));
+
+        // A later line that sets a style replaces it before the lines are
+        // finished, and finishing reports the same style.
+        lines.push(parse("source"));
+        assert_eq!(lines.block_style(), Some("source"));
+        assert_eq!(lines.finish().block_style(), Some("source"));
+
+        let mut lines = crate::attributes::BlockAttributeLines::new(parse(".r"));
+        assert_eq!(lines.block_style(), None);
+
+        lines.push(parse("comment"));
+        assert_eq!(lines.block_style(), Some("comment"));
     }
 
     #[test]

@@ -60,10 +60,15 @@ where
             warnings.append(&mut maw.warnings);
         }
 
+        // Attribute entries that sat between a block's metadata and the block
+        // itself come first in document order.
+        let (attribute_entries, outcome) = maw.item.split_attribute_entries();
+        blocks.extend(attribute_entries.into_iter().map(Block::DocumentAttribute));
+
         // Where the outcome says parsing should resume. `NoMatch` consumed
         // nothing, so it resumes where this iteration began — which the
         // progress rule below turns into an advance.
-        let after = match maw.item {
+        let after = match outcome {
             BlockParseOutcome::Parsed(mi) => {
                 let after = mi.after;
                 blocks.push(mi.item);
@@ -74,7 +79,7 @@ where
             // block, but parsing must still advance past its source.
             BlockParseOutcome::Dropped(after) => after,
 
-            BlockParseOutcome::NoMatch => source,
+            BlockParseOutcome::NoMatch | BlockParseOutcome::AfterAttributeEntries { .. } => source,
         };
 
         // Progress guarantee. This loop is bounded on `source` being non-empty,

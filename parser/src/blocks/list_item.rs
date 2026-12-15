@@ -3,8 +3,9 @@ use crate::{
     attributes::Attrlist,
     blocks::{
         Block, ChildBlocks, CompoundDelimitedBlock, ContentModel, IsBlock, ListBlock,
-        ListItemMarker, RawDelimitedBlock, SimpleBlock, block::BlockParseOutcome,
-        metadata::BlockMetadata,
+        ListItemMarker, RawDelimitedBlock, SimpleBlock,
+        block::BlockParseOutcome,
+        metadata::{BlockMetadata, MetadataContext},
     },
     content::Content,
     internal::debug::DebugSliceReference,
@@ -110,6 +111,7 @@ impl<'src> ListItem<'src> {
             source: principal_start,
             block_start: principal_start,
             follows_marker: true,
+            attribute_entries: vec![],
         };
 
         // In a bibliography list, the principal text may begin with a
@@ -216,6 +218,7 @@ impl<'src> ListItem<'src> {
                     source: next_source,
                     block_start: next_source,
                     follows_marker: false,
+                    attribute_entries: vec![],
                 };
 
                 // For definition lists, indented content is treated as a
@@ -245,14 +248,25 @@ impl<'src> ListItem<'src> {
 
         let mut had_content_starting_with_plus = false;
 
+        // `true` if the previous line was a blank line that this (outermost
+        // description-list) item keeps, together with the attribute or anchor
+        // lines below it, rather than ending the list there.
+        let mut keeps_blank_separated_metadata = false;
+
         loop {
             if next.is_empty() {
                 break;
             }
 
+            let after_kept_blank_line = keeps_blank_separated_metadata;
+            keeps_blank_separated_metadata = false;
+
             let next_line_mi: MatchedItem<'_, Span<'_>> = next.take_normalized_line();
             let is_attached = continuation_active || directly_below_attached_comment;
             directly_below_attached_comment = false;
+
+            let metadata_context =
+                MetadataContext::list_item(&list_markers_including_peer, continuation_active);
 
             // Don't consume `+` as continuation if:
             // - A continuation is already active (consecutive `+` - second one
@@ -270,34 +284,51 @@ impl<'src> ListItem<'src> {
             }
 
             if next_line_mi.item.data().is_empty() {
-                if parent_list_markers.is_empty() {
-                    let after_blanks = next.discard_empty_lines();
+                let after_blanks = next.discard_empty_lines();
 
-                    // A blank line that genuinely separates this item's content
-                    // from following block metadata (a title, anchor, or
-                    // attribute list) ends the list: that metadata decorates a
-                    // new, separate block rather than the next item (matching
-                    // Asciidoctor). Leave `next` at the blank line so
-                    // `ListBlock::parse` stops here.
-                    //
-                    // Existing content is required so the phantom line-end
-                    // after an empty description-list term
-                    // - not a real blank line - still lets
-                    // that term's own metadata-prefixed nested list
-                    // attach. A continuation marker likewise keeps such
-                    // metadata as part of this item.
-                    if !continuation_active
-                        && !blocks.is_empty()
-                        && !BlockMetadata::parse(after_blanks, parser).item.is_empty()
-                    {
+                // A blank line that genuinely separates this item's content
+                // from following block metadata (a title, anchor, or attribute
+                // list) ends the list, and every list it is nested in: that
+                // metadata decorates a new, separate block rather than the next
+                // item (matching Asciidoctor). Leave `next` at the blank line
+                // so that `ListBlock::parse` stops here and each enclosing item
+                // sees the same blank line in turn.
+                //
+                // Existing content is required so the phantom line-end after an
+                // empty description-list term — not a real blank line — still
+                // lets that term's own metadata-prefixed nested list attach.
+                // Principal text that renders empty (e.g. `{empty}`) is not
+                // kept in `blocks`, but it is content all the same. A
+                // continuation marker likewise keeps such metadata as part of
+                // this item.
+                if !continuation_active && (!blocks.is_empty() || has_empty_principal_text) {
+                    let following_metadata =
+                        BlockMetadata::parse(after_blanks, metadata_context, parser).item;
+
+                    if !following_metadata.is_empty() {
+                        // The one exception is an outermost description list,
+                        // which keeps attribute and anchor lines (but not a
+                        // title) when they lead into a list that is not one of
+                        // its own siblings. That list then becomes a new block
+                        // in this item, after any list nested above it.
+                        if parent_list_markers.is_empty()
+                            && description_list_keeps_metadata(&marker, &following_metadata, parser)
+                        {
+                            next = after_blanks;
+                            next_block_must_be_indented = true;
+                            keeps_blank_separated_metadata = true;
+                            continue;
+                        }
+
                         break;
                     }
+                }
 
+                if parent_list_markers.is_empty() {
                     next = after_blanks;
                     next_block_must_be_indented = true;
                     continue;
-                } else if let after_blanks = next.discard_empty_lines()
-                    && let Some(new_item_marker) = ListItemMarker::parse(after_blanks, parser)
+                } else if let Some(new_item_marker) = ListItemMarker::parse(after_blanks, parser)
                     && !marker.is_match_for(&new_item_marker.item)
                     && !parent_list_markers
                         .iter()
@@ -340,7 +371,7 @@ impl<'src> ListItem<'src> {
             }
 
             let is_indented = next.starts_with(' ') || next.starts_with('\t');
-            let metadata = BlockMetadata::parse(next, parser);
+            let metadata = BlockMetadata::parse(next, metadata_context, parser);
 
             if let Some(list_item_marker_mi) =
                 ListItemMarker::parse(metadata.item.block_start, parser)
@@ -368,15 +399,20 @@ impl<'src> ListItem<'src> {
                 // level. The new list will be a child block of
                 // this list item.
 
-                // But if we're after a blank line and the block is not indented
-                // (and no continuation is active), and there is a block
-                // attribute line or anchor before the new list
-                // marker, break the list instead of nesting. A
-                // blank line followed by a block attribute line
-                // signals the start of a new, separate list.
+                // But if a nested list has just ended here (and the block is
+                // not indented, and no continuation is active), and there is
+                // block metadata before the new list marker, break the list
+                // instead of nesting. A blank line followed by such metadata
+                // has already ended the list above, unless an outermost
+                // description list keeps it (`after_kept_blank_line`), so this
+                // is reached when the nested list's item refused to nest a list
+                // below the metadata at the block-nesting limit. Leaving that
+                // list to the enclosing lists, rather than nesting it here one
+                // level up, keeps it with its metadata as a new, separate list.
                 if next_block_must_be_indented
                     && !is_indented
                     && !continuation_active
+                    && !after_kept_blank_line
                     && !blocks.is_empty()
                     && (metadata.item.title.is_some()
                         || metadata.item.attrlist.is_some()
@@ -440,7 +476,7 @@ impl<'src> ListItem<'src> {
                         break;
                     }
 
-                    let more_maw = BlockMetadata::parse(gap, parser);
+                    let more_maw = BlockMetadata::parse(gap, metadata_context, parser);
                     if more_maw.item.is_empty() {
                         ext_block_start = gap;
                         break;
@@ -491,6 +527,7 @@ impl<'src> ListItem<'src> {
                         source: metadata.item.source,
                         block_start: ext_block_start,
                         follows_marker: false,
+                        attribute_entries: vec![],
                     };
 
                     // Bound native recursion before descending into a nested
@@ -567,6 +604,12 @@ impl<'src> ListItem<'src> {
                 Block::parse_for_list_item(next, parser, &list_markers_including_peer, is_attached);
             warnings.extend(indented_block_maw.warnings);
 
+            // Attribute entries between a block's metadata and the block have
+            // already taken effect. Like any other attribute entry inside a
+            // list item (see below), they don't become blocks of the item.
+            let (_attribute_entries, indented_block_outcome) =
+                indented_block_maw.item.split_attribute_entries();
+
             // A block dropped at parse time (`attribute-missing=drop-line` on a
             // block-macro target) attaches nothing, but — like a real block —
             // it consumes any active continuation and requires the next block
@@ -580,7 +623,7 @@ impl<'src> ListItem<'src> {
             // progress would spin here forever; one that did not advance falls
             // through to the `break` below instead, ending the list item the
             // same way an unparseable source does.
-            if let BlockParseOutcome::Dropped(after) = indented_block_maw.item
+            if let BlockParseOutcome::Dropped(after) = indented_block_outcome
                 && after.byte_offset() > next.byte_offset()
             {
                 next = after;
@@ -591,7 +634,7 @@ impl<'src> ListItem<'src> {
 
             // Anything else ends the list item: `NoMatch` (no block could be
             // made of this source), or the non-advancing `Dropped` above.
-            let BlockParseOutcome::Parsed(indented_block_mi) = indented_block_maw.item else {
+            let BlockParseOutcome::Parsed(indented_block_mi) = indented_block_outcome else {
                 break;
             };
 
@@ -697,6 +740,24 @@ impl<'src> ListItem<'src> {
     }
 }
 
+/// Returns `true` if an item of an outermost description list (`marker`) keeps
+/// the blank-separated block `metadata` that follows its content, rather than
+/// ending the list there.
+///
+/// Asciidoctor reads attribute and anchor lines below a description-list item
+/// as part of that item when the line after them starts a list that is not a
+/// sibling of the item. A block title is not kept this way.
+fn description_list_keeps_metadata<'src>(
+    marker: &ListItemMarker<'src>,
+    metadata: &BlockMetadata<'src>,
+    parser: &mut Parser,
+) -> bool {
+    matches!(marker, ListItemMarker::DefinedTerm { .. })
+        && metadata.title_source.is_none()
+        && ListItemMarker::parse(metadata.block_start.discard_empty_lines(), parser)
+            .is_some_and(|new_item_marker| !marker.is_match_for(&new_item_marker.item))
+}
+
 impl<'src> IsBlock<'src> for ListItem<'src> {
     fn content_model(&self) -> ContentModel {
         ContentModel::Compound
@@ -763,7 +824,10 @@ mod tests {
     #![allow(clippy::unwrap_used)]
 
     use crate::{
-        blocks::{ContentModel, metadata::BlockMetadata},
+        blocks::{
+            ContentModel,
+            metadata::{BlockMetadata, MetadataContext},
+        },
         span::MatchedItem,
         tests::prelude::*,
         warnings::Warning,
@@ -773,7 +837,12 @@ mod tests {
         let mut parser = crate::Parser::default();
         let mut warnings: Vec<Warning<'a>> = vec![];
 
-        let metadata = BlockMetadata::parse(crate::Span::new(source), &mut parser).item;
+        let metadata = BlockMetadata::parse(
+            crate::Span::new(source),
+            MetadataContext::Block,
+            &mut parser,
+        )
+        .item;
 
         let result = crate::blocks::list_item::ListItem::parse(
             &metadata,

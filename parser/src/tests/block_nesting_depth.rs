@@ -10,7 +10,11 @@
 //! instead of being descended into.
 
 use crate::{
-    Parser, document::InterpretedValue, parser::ModificationContext, warnings::WarningType,
+    Parser,
+    blocks::{FindBlocks, IsBlock},
+    document::InterpretedValue,
+    parser::ModificationContext,
+    warnings::WarningType,
 };
 
 /// Collects the limit reported by every
@@ -257,4 +261,26 @@ fn limit_cannot_be_raised_by_the_document() {
         InterpretedValue::Value("32".to_string()),
         "the document assignment must not change the effective cap"
     );
+}
+
+#[test]
+fn capped_list_below_metadata_does_not_nest_in_an_ancestor() {
+    // The innermost item refuses to nest the `***` list that sits directly
+    // below an attribute list. Its parent item then ends the list there too,
+    // rather than nesting that list one level up, so the attribute list starts
+    // a new, separate list.
+    let doc = Parser::default()
+        .with_intrinsic_attribute("max-block-nesting", "1", ModificationContext::ApiOnly)
+        .parse("* a\n** b\n[.r]\n*** c");
+
+    assert_eq!(nesting_warning_limits(&doc), vec![1]);
+
+    let blocks: Vec<_> = doc.child_blocks().collect();
+    assert_eq!(blocks.len(), 2);
+
+    assert_eq!(blocks[0].raw_context().as_ref(), "list");
+    assert_eq!(blocks[0].child_blocks().count(), 1);
+
+    assert_eq!(blocks[1].raw_context().as_ref(), "list");
+    assert_eq!(blocks[1].roles(), vec!["r"]);
 }
