@@ -1340,6 +1340,212 @@ mod tests {
         assert_eq!(lists[1].anchor().unwrap().data(), "second");
     }
 
+    /// Returns the top-level blocks of `doc` as `(context, roles)` pairs.
+    fn top_level_contexts_and_roles(doc: &crate::Document<'_>) -> Vec<(String, Vec<String>)> {
+        doc.child_blocks()
+            .map(|b| {
+                (
+                    b.raw_context().to_string(),
+                    b.roles().iter().map(|r| r.to_string()).collect(),
+                )
+            })
+            .collect()
+    }
+
+    #[test]
+    fn blank_line_before_metadata_ends_nested_list_and_its_parent() {
+        // The blank line is consumed by the nested item, but it still ends the
+        // outer list as well: the attribute list decorates a new list rather
+        // than becoming the role of a second outer item (matching Asciidoctor).
+        let doc = crate::Parser::default().parse("* a\n** b\n\n[.r]\n* c");
+
+        assert_eq!(
+            top_level_contexts_and_roles(&doc),
+            vec![
+                ("list".to_owned(), vec![]),
+                ("list".to_owned(), vec!["r".to_owned()]),
+            ]
+        );
+
+        let lists: Vec<_> = doc.child_blocks().collect();
+        assert_eq!(lists[0].child_blocks().count(), 1);
+        assert_eq!(lists[1].child_blocks().count(), 1);
+
+        // The same applies to a marker of the nested list's own level.
+        let doc = crate::Parser::default().parse("* a\n** b\n\n[.r]\n** c");
+
+        assert_eq!(
+            top_level_contexts_and_roles(&doc),
+            vec![
+                ("list".to_owned(), vec![]),
+                ("list".to_owned(), vec!["r".to_owned()]),
+            ]
+        );
+    }
+
+    #[test]
+    fn blank_line_before_metadata_ends_list_after_empty_principal_text() {
+        // Principal text that renders empty is still content, so the blank
+        // line before the metadata ends the list as it would after any other
+        // text (matching Asciidoctor).
+        let doc = crate::Parser::default().parse("* a\n** {empty}\n\n[.r]\n** c");
+
+        assert_eq!(
+            top_level_contexts_and_roles(&doc),
+            vec![
+                ("list".to_owned(), vec![]),
+                ("list".to_owned(), vec!["r".to_owned()]),
+            ]
+        );
+
+        // The same holds at the top level, including for a description list.
+        let doc = crate::Parser::default().parse("* {empty}\n\n[.r]\n* c");
+
+        assert_eq!(
+            top_level_contexts_and_roles(&doc),
+            vec![
+                ("list".to_owned(), vec![]),
+                ("list".to_owned(), vec!["r".to_owned()]),
+            ]
+        );
+
+        let doc = crate::Parser::default().parse("a:: {empty}\n\n[.r]\nb:: c");
+
+        assert_eq!(
+            top_level_contexts_and_roles(&doc),
+            vec![
+                ("list".to_owned(), vec![]),
+                ("list".to_owned(), vec!["r".to_owned()]),
+            ]
+        );
+    }
+
+    #[test]
+    fn blank_line_before_title_and_anchor_ends_deeply_nested_lists() {
+        let doc = crate::Parser::default().parse("* a\n** b\n*** c\n\n[[anc]]\n.Title\n** d");
+
+        let blocks: Vec<_> = doc.child_blocks().collect();
+        assert_eq!(blocks.len(), 2);
+        assert_eq!(blocks[0].raw_context().as_ref(), "list");
+        assert_eq!(blocks[0].child_blocks().count(), 1);
+
+        assert_eq!(blocks[1].raw_context().as_ref(), "list");
+        assert_eq!(blocks[1].id(), Some("anc"));
+        assert_eq!(blocks[1].title(), Some("Title"));
+        assert_eq!(blocks[1].child_blocks().count(), 1);
+    }
+
+    #[test]
+    fn blank_line_before_metadata_ends_nested_description_list() {
+        let doc = crate::Parser::default().parse("a:: x\nb::: y\n\n[.r]\nc:: z");
+
+        assert_eq!(
+            top_level_contexts_and_roles(&doc),
+            vec![
+                ("list".to_owned(), vec![]),
+                ("list".to_owned(), vec!["r".to_owned()]),
+            ]
+        );
+    }
+
+    #[test]
+    fn blank_line_before_metadata_still_allows_ancestor_list_continuation() {
+        // A detached continuation after a nested list still attaches to the
+        // outer item; only block metadata ends the list.
+        let doc = crate::Parser::default().parse("* a\n** b\n\n+\npara");
+
+        let blocks: Vec<_> = doc.child_blocks().collect();
+        assert_eq!(blocks.len(), 1);
+
+        let item = blocks[0].child_blocks().next().unwrap();
+        let contexts: Vec<_> = item
+            .child_blocks()
+            .map(|b| b.raw_context().to_string())
+            .collect();
+
+        assert_eq!(contexts, vec!["paragraph", "list", "paragraph"]);
+    }
+
+    #[test]
+    fn outer_description_list_keeps_blank_separated_attribute_list_before_list() {
+        // An outermost description list keeps blank-separated attribute and
+        // anchor lines that lead into a list which is not its own sibling: the
+        // nested list ends and a new list starts in the same description
+        // (matching Asciidoctor).
+        let doc = crate::Parser::default().parse("a:: b\n* c\n\n[.r]\n* d");
+
+        let blocks: Vec<_> = doc.child_blocks().collect();
+        assert_eq!(blocks.len(), 1);
+        assert_eq!(blocks[0].raw_context().as_ref(), "list");
+
+        let items: Vec<_> = blocks[0].child_blocks().collect();
+        assert_eq!(items.len(), 1);
+
+        let item_blocks: Vec<_> = items[0].child_blocks().collect();
+        assert_eq!(item_blocks.len(), 3);
+        assert_eq!(item_blocks[0].raw_context().as_ref(), "paragraph");
+
+        assert_eq!(item_blocks[1].raw_context().as_ref(), "list");
+        assert!(item_blocks[1].roles().is_empty());
+        assert_eq!(item_blocks[1].child_blocks().count(), 1);
+
+        assert_eq!(item_blocks[2].raw_context().as_ref(), "list");
+        assert_eq!(item_blocks[2].roles(), vec!["r"]);
+        assert_eq!(item_blocks[2].child_blocks().count(), 1);
+
+        // The same holds with no list nested above the metadata, and for an
+        // anchor.
+        let doc = crate::Parser::default().parse("a:: b\n\n[[x]]\n* d");
+
+        let blocks: Vec<_> = doc.child_blocks().collect();
+        assert_eq!(blocks.len(), 1);
+
+        let item_blocks: Vec<_> = blocks[0]
+            .child_blocks()
+            .next()
+            .unwrap()
+            .child_blocks()
+            .collect();
+
+        assert_eq!(item_blocks.len(), 2);
+        assert_eq!(item_blocks[1].raw_context().as_ref(), "list");
+        assert_eq!(item_blocks[1].id(), Some("x"));
+    }
+
+    #[test]
+    fn outer_description_list_ends_at_blank_separated_title_or_sibling() {
+        // A block title is not kept by the description list ...
+        let doc = crate::Parser::default().parse("a:: b\n* c\n\n.T\n* d");
+
+        let blocks: Vec<_> = doc.child_blocks().collect();
+        assert_eq!(blocks.len(), 2);
+        assert_eq!(blocks[0].raw_context().as_ref(), "list");
+        assert_eq!(blocks[1].raw_context().as_ref(), "list");
+        assert_eq!(blocks[1].title(), Some("T"));
+
+        // ... and neither is an attribute list before one of its own siblings.
+        let doc = crate::Parser::default().parse("a:: b\n* c\n\n[.r]\nd:: e");
+
+        assert_eq!(
+            top_level_contexts_and_roles(&doc),
+            vec![
+                ("list".to_owned(), vec![]),
+                ("list".to_owned(), vec!["r".to_owned()]),
+            ]
+        );
+
+        // An outer list of another type never keeps it.
+        let doc = crate::Parser::default().parse("* a\nb:: c\n\n[.r]\n* d");
+
+        assert_eq!(
+            top_level_contexts_and_roles(&doc),
+            vec![
+                ("list".to_owned(), vec![]),
+                ("list".to_owned(), vec!["r".to_owned()]),
+            ]
+        );
+    }
+
     #[test]
     fn lines_starting_with_c_or_d_paren_are_a_paragraph_not_a_roman_list() {
         // Only `i`, `v`, and `x` (either case) spell a Roman-numeral marker,
