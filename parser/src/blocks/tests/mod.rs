@@ -773,3 +773,194 @@ mod error_cases {
         assert!(doc.catalog().contains_id("dup"));
     }
 }
+
+mod dangling_metadata {
+    use std::time::{Duration, Instant};
+
+    use crate::{blocks::IsBlock, tests::prelude::*};
+
+    /// Each line of a run of block attribute lines with no block below it
+    /// becomes a paragraph of its own, and the metadata from that line on is
+    /// reported as missing its block.
+    #[test]
+    fn each_line_of_a_dangling_run_becomes_a_paragraph() {
+        let doc = Parser::default().parse("[.a]\n[.b]\n[.c]\n");
+
+        let content: Vec<_> = doc
+            .child_blocks()
+            .map(|b| b.rendered_html_content().unwrap())
+            .collect();
+
+        assert_eq!(content, vec!["[.a]", "[.b]", "[.c]"]);
+        assert!(doc.child_blocks().all(|b| b.attrlist().is_none()));
+
+        let warnings: Vec<_> = doc
+            .warnings()
+            .map(|w| (w.warning.clone(), w.source.data()))
+            .collect();
+
+        assert_eq!(
+            warnings,
+            vec![
+                (
+                    WarningType::MissingBlockAfterTitleOrAttributeList,
+                    "[.a]\n[.b]\n[.c]\n"
+                ),
+                (
+                    WarningType::MissingBlockAfterTitleOrAttributeList,
+                    "[.b]\n[.c]\n"
+                ),
+                (WarningType::MissingBlockAfterTitleOrAttributeList, "[.c]\n"),
+            ]
+        );
+    }
+
+    #[test]
+    fn dangling_run_reports_a_malformed_line_once() {
+        // The malformed shorthand on the second line is reported when the run
+        // is first read, and not again when that line's own paragraph is
+        // parsed.
+        let doc = Parser::default().parse("[.r]\n[%%x]\n");
+
+        assert_eq!(doc.child_blocks().count(), 2);
+
+        assert_eq!(
+            doc.warnings()
+                .filter(|w| w.warning == WarningType::EmptyShorthandName)
+                .count(),
+            1
+        );
+    }
+
+    #[test]
+    fn dangling_run_advances_a_counter_once_per_line() {
+        // Reading the run evaluates each line's counter reference once; each
+        // line is then evaluated once more as paragraph text.
+        let doc = Parser::default().parse("[.{counter:c}]\n[.{counter:c}]\n[.{counter:c}]\n");
+
+        let content: Vec<_> = doc
+            .child_blocks()
+            .map(|b| b.rendered_html_content().unwrap())
+            .collect();
+
+        assert_eq!(content, vec!["[.4]", "[.5]", "[.6]"]);
+    }
+
+    #[test]
+    fn dangling_anchor_reftext_is_discarded() {
+        // The anchor's reftext is dropped along with the anchor itself.
+        let doc = Parser::default().parse("[[a2,Ref text]]\n");
+
+        // The line is read as paragraph text, where it is an inline anchor.
+        let block = doc.child_blocks().next().unwrap();
+        assert_eq!(block.rendered_html_content(), Some("<a id=\"a2\"></a>"));
+        assert!(block.id().is_none());
+        assert!(block.anchor_reftext().is_none());
+    }
+
+    #[test]
+    fn dangling_run_ending_in_an_empty_anchor() {
+        // An empty `[[]]` anchor supplies no metadata, so the run's last line
+        // is dropped rather than reported as metadata missing its block.
+        let doc = Parser::default().parse("[.r]\n[.s]\n[[]]\n");
+
+        let content: Vec<_> = doc
+            .child_blocks()
+            .map(|b| b.rendered_html_content().unwrap())
+            .collect();
+
+        assert_eq!(content, vec!["[.r]", "[.s]"]);
+
+        assert_eq!(
+            doc.warnings()
+                .filter(|w| w.warning == WarningType::MissingBlockAfterTitleOrAttributeList)
+                .count(),
+            2
+        );
+    }
+
+    #[test]
+    fn dangling_run_inside_a_delimited_block() {
+        let doc = Parser::default().parse("====\n[.a]\n[.b]\n====\n");
+
+        let example = doc.child_blocks().next().unwrap();
+
+        let content: Vec<_> = example
+            .child_blocks()
+            .map(|b| b.rendered_html_content().unwrap())
+            .collect();
+
+        assert_eq!(content, vec!["[.a]", "[.b]"]);
+
+        assert_eq!(
+            doc.warnings()
+                .filter(|w| w.warning == WarningType::MissingBlockAfterTitleOrAttributeList)
+                .count(),
+            2
+        );
+    }
+
+    /// A long run of block attribute lines with nothing below it must parse in
+    /// roughly linear time. Each line of the run is read as a paragraph in
+    /// turn, and the metadata from the next line on dangles in the same way;
+    /// scanning (and merging) the rest of the run again for every line made
+    /// this input cubic, taking minutes for a few thousand lines.
+    ///
+    /// The bound is deliberately loose (seconds, versus a few milliseconds when
+    /// linear) so the test is not flaky on a slow or loaded machine, while
+    /// still failing decisively if the super-linear behavior returns.
+    #[test]
+    fn long_dangling_attribute_run_parses_in_roughly_linear_time() {
+        let mut source = String::from(".T\n// c\n");
+        source.push_str(&"[.r]\n".repeat(4_000));
+
+        let budget = Duration::from_secs(10);
+
+        let start = Instant::now();
+        let doc = Parser::default().parse(&source);
+        let elapsed = start.elapsed();
+
+        assert!(
+            elapsed < budget,
+            "parsing a run of 4000 dangling block attribute lines took {elapsed:?}, exceeding the \
+             {budget:?} budget"
+        );
+
+        assert_eq!(doc.child_blocks().count(), 4_001);
+        assert_eq!(doc.warnings().count(), 4_000);
+    }
+
+    /// Merging a long run of block attribute lines above a block must take
+    /// roughly linear time. Encoding the merged shorthand (or the folded
+    /// `role` attribute) again for every line made it quadratic. See the test
+    /// above regarding the budget.
+    #[test]
+    fn long_attribute_run_merges_in_roughly_linear_time() {
+        let lines = 100_000;
+        let budget = Duration::from_secs(10);
+
+        for (head, line) in [
+            ("", "[.r]\n"),
+            ("", "[.r%o]\n"),
+            ("[role=a]\n", "[.r]\n"),
+            ("[role=a]\n", "[.x y]\n"),
+        ] {
+            let mut source = String::from(head);
+            source.push_str(&line.repeat(lines));
+            source.push_str("para\n");
+
+            let start = Instant::now();
+            let doc = Parser::default().parse(&source);
+            let elapsed = start.elapsed();
+
+            assert!(
+                elapsed < budget,
+                "merging {lines} lines of {line:?} took {elapsed:?}, exceeding the {budget:?} budget"
+            );
+
+            let block = doc.child_blocks().next().unwrap();
+            assert_eq!(block.rendered_html_content(), Some("para"));
+            assert!(block.roles().len() >= lines);
+        }
+    }
+}

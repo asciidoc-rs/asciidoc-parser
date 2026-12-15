@@ -858,7 +858,7 @@ fn document_title_marker(line: Span<'_>, level_offset: i32) -> Option<(char, usi
 /// neither the metadata nor the heading is folded here — both are left for the
 /// block parser, which produces a `SectionType::Discrete` heading (see #1014).
 /// The effective style is tracked with last-wins semantics that mirror
-/// `Attrlist::merge_block_attribute_line` / `merge_block_style_shorthand` — a
+/// `BlockAttributeLines` (in `attributes::attrlist`) — a
 /// line that specifies a block style overrides the running one, and a line with
 /// none leaves it unchanged — so the header's decision always agrees with the
 /// `BlockMetadata::is_discrete` decision the block parser would make on the
@@ -3149,7 +3149,7 @@ mod tests {
         // Whether a `[float]`/`[discrete]` style above a level-0 (`=`) title
         // suppresses doctitle promotion is decided by the run's *effective*
         // (merged, last-wins) block style — the same value the block parser
-        // computes via `Attrlist::merge_block_attribute_line` — not by any
+        // computes via `BlockAttributeLines` — not by any
         // single line in isolation.
 
         // A later non-discrete style overrides an earlier `float`, so the

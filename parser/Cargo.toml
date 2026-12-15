@@ -45,6 +45,10 @@ pretty_assertions_sorted = "1.2.3"
 
 [[bench]]
 harness = false
+name = "dangling_block_attributes"
+
+[[bench]]
+harness = false
 name = "element_attributes"
 
 [[bench]]

@@ -2,7 +2,7 @@ use std::ops::{RangeFrom, RangeTo};
 
 use crate::{
     Parser, Span,
-    attributes::{Attrlist, AttrlistContext},
+    attributes::{Attrlist, AttrlistContext, BlockAttributeLines},
     blocks::simple::is_section_header,
     content::{Content, SubstitutionGroup},
     span::MatchedItem,
@@ -63,6 +63,17 @@ impl<'src> BlockMetadata<'src> {
 
     /// Parse the title and attribute list for a block, if any.
     pub(crate) fn parse(source: Span<'src>, parser: &mut Parser) -> MatchAndWarnings<'src, Self> {
+        Self::parse_noting_last_item_line(source, parser).0
+    }
+
+    /// Like [`parse`](Self::parse), but also returns the start of the last
+    /// source line that contributed a title, anchor, or attribute list to the
+    /// metadata (`None` if no line did). Lines read past that point, such as an
+    /// empty `[[]]` anchor, are consumed without adding anything.
+    pub(crate) fn parse_noting_last_item_line(
+        source: Span<'src>,
+        parser: &mut Parser,
+    ) -> (MatchAndWarnings<'src, Self>, Option<Span<'src>>) {
         let mut warnings: Vec<Warning<'src>> = vec![];
         let source = source.discard_empty_lines();
 
@@ -72,8 +83,9 @@ impl<'src> BlockMetadata<'src> {
         let mut title_source: Option<Span<'src>> = None;
         let mut anchor: Option<Span<'src>> = None;
         let mut reftext: Option<Span<'src>> = None;
-        let mut attrlist: Option<Attrlist<'src>> = None;
+        let mut attrlist: Option<BlockAttributeLines<'src>> = None;
         let mut block_start = source;
+        let mut last_item_line: Option<Span<'src>> = None;
 
         loop {
             let original_block_start = block_start;
@@ -88,6 +100,7 @@ impl<'src> BlockMetadata<'src> {
                 let maybe_title = block_start.take_normalized_line();
                 if let Some(title) = block_title_text(maybe_title.item) {
                     title_source = Some(title);
+                    last_item_line = Some(block_start);
                     block_start = maybe_title.after;
                     continue;
                 }
@@ -127,6 +140,7 @@ impl<'src> BlockMetadata<'src> {
                         if anchor_span.is_xml_name() {
                             anchor = Some(anchor_span);
                             reftext = Some(reftext_span);
+                            last_item_line = Some(block_start);
                             block_start = mi.after;
                         } else {
                             warnings.push(Warning::new(
@@ -145,6 +159,7 @@ impl<'src> BlockMetadata<'src> {
                             // last-wins semantics consistent across both
                             // fields.
                             reftext = None;
+                            last_item_line = Some(block_start);
                             block_start = mi.after;
                         } else {
                             warnings.push(Warning::new(
@@ -184,9 +199,11 @@ impl<'src> BlockMetadata<'src> {
                 }
 
                 match attrlist {
-                    Some(ref mut existing) => existing.merge_block_attribute_line(attrlist_item),
-                    None => attrlist = Some(attrlist_item),
+                    Some(ref mut existing) => existing.push(attrlist_item),
+                    None => attrlist = Some(BlockAttributeLines::new(attrlist_item)),
                 }
+
+                last_item_line = Some(block_start);
                 block_start = new_block_start;
                 continue;
             }
@@ -218,6 +235,8 @@ impl<'src> BlockMetadata<'src> {
             // No more metadata items found.
             break;
         }
+
+        let attrlist = attrlist.map(BlockAttributeLines::finish);
 
         // Determine the block title. A `.Title` line takes precedence; failing
         // that, a `title=` attribute in the block's attribute list supplies the
@@ -260,7 +279,7 @@ impl<'src> BlockMetadata<'src> {
             ),
         };
 
-        MatchAndWarnings {
+        let metadata = MatchAndWarnings {
             item: Self {
                 title_source,
                 title,
@@ -272,7 +291,9 @@ impl<'src> BlockMetadata<'src> {
                 follows_marker: false,
             },
             warnings,
-        }
+        };
+
+        (metadata, last_item_line)
     }
 
     /// Returns the block's rendered title text, if any.
@@ -300,6 +321,80 @@ impl<'src> BlockMetadata<'src> {
             false
         }
     }
+}
+
+/// A run of block metadata lines that reaches the end of its source with no
+/// block below it, remembered so that its lines are not scanned again.
+///
+/// Such metadata is reported with
+/// [`MissingBlockAfterTitleOrAttributeList`](WarningType::MissingBlockAfterTitleOrAttributeList)
+/// and its first line is then read as a paragraph. The block parse that follows
+/// starts on the run's next line, which is itself dangling metadata running to
+/// the same end. Scanning the rest of the run again for every line (and merging
+/// its attribute lists again) makes a long run cost far more than linear time,
+/// so the parse that finds the run records how far it reaches, and each later
+/// line of the run skips straight to the outcome the scan would reach.
+///
+/// The run is identified by address within the source text, so it can only
+/// match a suffix of the very text it was found in. It is held by the
+/// [`Parser`] only between one block parse and the next.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct DanglingMetadataRun {
+    /// Address of the line on which the next block parse must start.
+    resume_at: usize,
+
+    /// Address of the start of the last line in the run that supplies a title,
+    /// anchor, or attribute list. From any later line, the metadata would be
+    /// empty, which has a different outcome.
+    last_item_line: usize,
+
+    /// Address just past the end of the source holding the run.
+    source_end: usize,
+}
+
+impl DanglingMetadataRun {
+    /// Describe the rest of a dangling metadata run whose block ended at
+    /// `after`, if any line that supplies metadata remains in it.
+    ///
+    /// `last_item_line` is the start of the run's last such line.
+    pub(crate) fn resume_after(after: Span<'_>, last_item_line: usize) -> Option<Self> {
+        let resume_at = after.discard_empty_lines();
+        let resume_at_address = span_address(resume_at);
+
+        (resume_at_address <= last_item_line).then(|| Self {
+            resume_at: resume_at_address,
+            last_item_line,
+            source_end: resume_at_address + resume_at.len(),
+        })
+    }
+
+    /// Describe a run of dangling block metadata — metadata followed by
+    /// nothing but blank lines in its source — once its first line has been
+    /// read as a paragraph ending at `after`. `last_item_line` (from
+    /// [`BlockMetadata::parse_noting_last_item_line`]) is the start of the
+    /// run's last line that supplies a title, anchor, or attribute list.
+    pub(crate) fn new(after: Span<'_>, last_item_line: Span<'_>) -> Option<Self> {
+        Self::resume_after(after, span_address(last_item_line))
+    }
+
+    /// Return the address of the start of the run's last line that supplies a
+    /// title, anchor, or attribute list.
+    pub(crate) fn last_item_line(&self) -> usize {
+        self.last_item_line
+    }
+
+    /// Return `true` if a block parse of `source` starts on the run's next line
+    /// (after skipping blank lines), within the same source text.
+    pub(crate) fn resumes_at(&self, source: Span<'_>) -> bool {
+        let source = source.discard_empty_lines();
+        let address = span_address(source);
+        address == self.resume_at && address + source.len() == self.source_end
+    }
+}
+
+/// Return the address of the first byte of `span` within its source text.
+fn span_address(span: Span<'_>) -> usize {
+    span.data().as_ptr() as usize
 }
 
 /// Looks past a run of comment lines (`//`) and comment blocks (`////`),

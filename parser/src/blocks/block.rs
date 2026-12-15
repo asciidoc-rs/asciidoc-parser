@@ -4,8 +4,10 @@ use crate::{
     blocks::{
         AdmonitionBlock, Break, CompoundDelimitedBlock, ContentModel, IsBlock, ListBlock, ListItem,
         ListItemMarker, MediaBlock, Preamble, QuoteBlock, RawDelimitedBlock, SectionBlock,
-        SimpleBlock, TableBlock, TocBlock, is_built_in_context, media::TargetResolution,
-        metadata::BlockMetadata, starts_with_admonition_label,
+        SimpleBlock, TableBlock, TocBlock, is_built_in_context,
+        media::TargetResolution,
+        metadata::{BlockMetadata, DanglingMetadataRun},
+        starts_with_admonition_label,
     },
     content::{Content, SubstitutionGroup, substitute_attributes_in_reftext},
     document::{Attribute, InterpretedValue, RefType},
@@ -276,6 +278,10 @@ impl<'src> Block<'src> {
         is_continuation: bool,
         content_start: &mut Option<Span<'src>>,
     ) -> MatchAndWarnings<'src, BlockParseOutcome<'src>> {
+        // A dangling metadata run found by the previous block parse applies
+        // only to the parse that immediately follows it.
+        let dangling_run = parser.dangling_metadata_run.take();
+
         // Optimization: If the first line doesn't match any of the early
         // indications for delimited blocks, titles, or attrlists, we
         // can skip directly to treating this as a simple block. That
@@ -355,12 +361,25 @@ impl<'src> Block<'src> {
             };
         }
 
+        // Resume a run of block metadata lines with nothing below it, found by
+        // the previous block parse, without scanning the rest of it again.
+        if parent_list_markers.is_none()
+            && !is_continuation
+            && let Some(run) = dangling_run
+            && run.resumes_at(source)
+        {
+            return Self::parse_dangling_metadata_line(source, run, parser);
+        }
+
         // Optimization not possible; start by looking for block metadata
         // (title, attrlist, etc.).
-        let MatchAndWarnings {
-            item: mut metadata,
-            mut warnings,
-        } = BlockMetadata::parse(source, parser);
+        let (
+            MatchAndWarnings {
+                item: mut metadata,
+                mut warnings,
+            },
+            last_item_line,
+        ) = BlockMetadata::parse_noting_last_item_line(source, parser);
 
         // A block title stashed by an enclosing section heading (see
         // `SectionBlock::parse`) is claimed by the next block parsed — this
@@ -441,6 +460,11 @@ impl<'src> Block<'src> {
         // `SimpleBlock::parse` (which can consume a caption counter) happens at
         // most once per block.
         let mut simple_block_mi = None;
+
+        // Set when the metadata turns out to dangle at the end of its source:
+        // the start of its last line that supplies a title, anchor, or
+        // attribute list.
+        let mut dangling_run_last_item = None;
 
         if !is_literal {
             if let Some(mut adm_maw) =
@@ -748,6 +772,16 @@ impl<'src> Block<'src> {
                         WarningType::MissingBlockAfterTitleOrAttributeList,
                     ));
 
+                    // If only blank lines follow the metadata, every later line
+                    // of it that supplies metadata dangles in the same way.
+                    // Remember the run (once its first line has been read
+                    // below) so those lines need not be scanned again.
+                    let dangles_to_end = parent_list_markers.is_none()
+                        && !is_continuation
+                        && metadata.block_start.discard_empty_lines().is_empty();
+
+                    dangling_run_last_item = last_item_line.filter(|_| dangles_to_end);
+
                     // Remove the metadata content so that SimpleBlock will read
                     // the title/attrlist line(s) as regular
                     // content. The speculative parse failed, so the
@@ -755,6 +789,7 @@ impl<'src> Block<'src> {
                     metadata.title_source = None;
                     metadata.title = None;
                     metadata.anchor = None;
+                    metadata.anchor_reftext = None;
                     metadata.attrlist = None;
                     metadata.block_start = metadata.source;
                 } else if metadata.block_start.byte_offset() > source.byte_offset() {
@@ -798,6 +833,10 @@ impl<'src> Block<'src> {
             ),
         };
 
+        parser.dangling_metadata_run = dangling_run_last_item
+            .zip(simple_block_mi.as_ref())
+            .and_then(|(last_item_line, mi)| DanglingMetadataRun::new(mi.after, last_item_line));
+
         let mut result = MatchAndWarnings {
             item: match simple_block_mi {
                 Some(mi) => BlockParseOutcome::Parsed(MatchedItem {
@@ -821,6 +860,54 @@ impl<'src> Block<'src> {
         }
 
         result
+    }
+
+    /// Parse the next line of a [`DanglingMetadataRun`] found by the previous
+    /// block parse. `source` starts on that line.
+    ///
+    /// The result is the one a full parse would reach: scanning from this line
+    /// finds metadata (the line is at or before the run's last line that
+    /// supplies any), which reaches the same end of source with no block below
+    /// it. So the metadata is reported as missing its block, and the line is
+    /// then read as a paragraph without it. That paragraph carries no ID to
+    /// register.
+    ///
+    /// Warnings found while scanning the metadata are not repeated: the scan
+    /// that found the run already reported them for every line in it.
+    fn parse_dangling_metadata_line(
+        source: Span<'src>,
+        run: DanglingMetadataRun,
+        parser: &mut Parser,
+    ) -> MatchAndWarnings<'src, BlockParseOutcome<'src>> {
+        let source = source.discard_empty_lines();
+
+        let metadata = BlockMetadata {
+            title_source: None,
+            title: None,
+            anchor: None,
+            anchor_reftext: None,
+            attrlist: None,
+            source,
+            block_start: source,
+            follows_marker: false,
+        };
+
+        let warnings = vec![Warning::new(
+            source,
+            WarningType::MissingBlockAfterTitleOrAttributeList,
+        )];
+
+        let item = SimpleBlock::parse(&metadata, parser).map_or(BlockParseOutcome::NoMatch, |mi| {
+            parser.dangling_metadata_run =
+                DanglingMetadataRun::resume_after(mi.after, run.last_item_line());
+
+            BlockParseOutcome::Parsed(MatchedItem {
+                item: Self::Simple(mi.item),
+                after: mi.after,
+            })
+        });
+
+        MatchAndWarnings { item, warnings }
     }
 
     /// Determine the [`XrefSignifier`] a cross-reference uses to build

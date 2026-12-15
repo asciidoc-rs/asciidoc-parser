@@ -553,47 +553,6 @@ impl<'src> ElementAttribute<'src> {
             .collect()
     }
 
-    /// Merge the shorthand of two first-position (block style) attributes drawn
-    /// from separate block attribute lines, following Asciidoctor's semantics:
-    ///
-    /// * the block style and ID are taken from the later line if it specifies
-    ///   them, otherwise retained from the earlier line;
-    /// * roles and options accumulate, with the earlier line's values first.
-    ///
-    /// The result is a freshly synthesized positional attribute whose value
-    /// re-encodes the merged shorthand so that the usual accessors continue to
-    /// work. A component with an empty name — which a run of shorthand
-    /// delimiters produces, and which every accessor discards — is left out of
-    /// that encoding; see [`synthesize_shorthand`].
-    pub(crate) fn merge_block_style_shorthand(earlier: &Self, later: &Self) -> Self {
-        let block_style = later
-            .block_style_internal()
-            .or(earlier.block_style_internal());
-        let id = later.id_internal().or(earlier.id_internal());
-
-        let mut roles = earlier.roles_internal();
-        roles.extend(later.roles_internal());
-
-        let mut options = earlier.options_internal();
-        options.extend(later.options_internal());
-
-        let (value, shorthand_item_indices) =
-            synthesize_shorthand(block_style, id, &roles, &options);
-
-        Self {
-            name: None,
-            value: CowStr::from(value),
-            shorthand_item_indices,
-
-            // The merged shorthand is the first positional of the earlier line,
-            // so it keeps that line's position (1).
-            positional_index: earlier.positional_index,
-            value_is_quoted: false,
-            value_is_substituted: false,
-            restored_value_ranges: vec![],
-        }
-    }
-
     /// Return a copy of this first-position (block style) attribute with its
     /// role shorthand (`.role`) items removed, retaining the block style, ID,
     /// and options. Used while merging block attribute lines, where a formal
@@ -606,21 +565,9 @@ impl<'src> ElementAttribute<'src> {
             return self.clone();
         }
 
-        let block_style = self.block_style_internal();
-        let id = self.id_internal();
-        let options = self.options_internal();
-
-        let (value, shorthand_item_indices) = synthesize_shorthand(block_style, id, &[], &options);
-
-        Self {
-            name: None,
-            value: CowStr::from(value),
-            shorthand_item_indices,
-            positional_index: self.positional_index,
-            value_is_quoted: false,
-            value_is_substituted: false,
-            restored_value_ranges: vec![],
-        }
+        let mut shorthand = BlockStyleShorthand::of(self);
+        shorthand.clear_roles();
+        shorthand.into_attribute(self.positional_index)
     }
 
     /// Synthesize a named `role` attribute whose value is the space-separated
@@ -693,6 +640,93 @@ impl<'src> ElementAttribute<'src> {
     pub(crate) fn value_is_substituted(&self) -> bool {
         self.value_is_substituted
     }
+}
+
+/// The shorthand items of a first-position (block style) attribute, held as
+/// separate parts so that those of many block attribute lines can be merged
+/// without encoding the accumulated value again for each line. See
+/// [`BlockAttributeLines`](crate::attributes::BlockAttributeLines).
+#[derive(Clone, Debug)]
+pub(crate) struct BlockStyleShorthand {
+    block_style: Option<String>,
+    id: Option<String>,
+    roles: Vec<String>,
+    options: Vec<String>,
+}
+
+impl BlockStyleShorthand {
+    /// Read the shorthand items of a first-position attribute.
+    pub(crate) fn of(attr: &ElementAttribute<'_>) -> Self {
+        Self {
+            block_style: attr.block_style_internal().map(str::to_string),
+            id: attr.id_internal().map(str::to_string),
+            roles: to_strings(attr.roles_internal()),
+            options: to_strings(attr.options_internal()),
+        }
+    }
+
+    /// Merge the first-position attribute of a later block attribute line,
+    /// following Asciidoctor's semantics:
+    ///
+    /// * the block style and ID are taken from the later line if it specifies
+    ///   them, otherwise retained;
+    /// * roles (unless `include_roles` is `false`) and options accumulate, with
+    ///   the earlier lines' values first.
+    pub(crate) fn merge(&mut self, later: &ElementAttribute<'_>, include_roles: bool) {
+        if let Some(block_style) = later.block_style_internal() {
+            self.block_style = Some(block_style.to_string());
+        }
+
+        if let Some(id) = later.id_internal() {
+            self.id = Some(id.to_string());
+        }
+
+        if include_roles {
+            self.roles.extend(to_strings(later.roles_internal()));
+        }
+
+        self.options.extend(to_strings(later.options_internal()));
+    }
+
+    /// Remove the role items.
+    pub(crate) fn clear_roles(&mut self) {
+        self.roles.clear();
+    }
+
+    /// Encode the shorthand as a positional attribute at `positional_index`.
+    ///
+    /// The value is freshly synthesized so that the usual accessors read the
+    /// shorthand back. A component with an empty name — which a run of
+    /// shorthand delimiters produces, and which every accessor discards — is
+    /// left out of that encoding; see [`synthesize_shorthand`].
+    pub(crate) fn into_attribute<'src>(
+        self,
+        positional_index: Option<usize>,
+    ) -> ElementAttribute<'src> {
+        let roles: Vec<&str> = self.roles.iter().map(String::as_str).collect();
+        let options: Vec<&str> = self.options.iter().map(String::as_str).collect();
+
+        let (value, shorthand_item_indices) = synthesize_shorthand(
+            self.block_style.as_deref(),
+            self.id.as_deref(),
+            &roles,
+            &options,
+        );
+
+        ElementAttribute {
+            name: None,
+            value: CowStr::from(value),
+            shorthand_item_indices,
+            positional_index,
+            value_is_quoted: false,
+            value_is_substituted: false,
+            restored_value_ranges: vec![],
+        }
+    }
+}
+
+fn to_strings(items: Vec<&str>) -> Vec<String> {
+    items.into_iter().map(str::to_string).collect()
 }
 
 /// Build the shorthand encoding of a set of shorthand components that were
@@ -2579,12 +2613,24 @@ mod tests {
         }
     }
 
-    mod merge_block_style_shorthand {
+    mod block_style_shorthand_merge {
         use crate::{
-            attributes::{AttrlistContext, element_attribute::ParseShorthand},
+            attributes::{
+                AttrlistContext,
+                element_attribute::{BlockStyleShorthand, ParseShorthand},
+            },
             strings::CowStr,
             tests::prelude::*,
         };
+
+        fn merge<'a>(
+            earlier: &crate::attributes::ElementAttribute<'_>,
+            later: &crate::attributes::ElementAttribute<'_>,
+        ) -> crate::attributes::ElementAttribute<'a> {
+            let mut shorthand = BlockStyleShorthand::of(earlier);
+            shorthand.merge(later, true);
+            shorthand.into_attribute(earlier.positional_index())
+        }
 
         fn parse(value: &str) -> crate::attributes::ElementAttribute<'_> {
             let p = Parser::default();
@@ -2603,8 +2649,7 @@ mod tests {
             let earlier = parse("#myid");
             let later = parse(".myrole");
 
-            let merged =
-                crate::attributes::ElementAttribute::merge_block_style_shorthand(&earlier, &later);
+            let merged = merge(&earlier, &later);
 
             assert!(merged.name().is_none());
             assert_eq!(merged.id().unwrap(), "myid");
@@ -2627,8 +2672,7 @@ mod tests {
             // See https://github.com/asciidoc-rs/asciidoc-parser/issues/1273.
             assert_eq!(earlier.options(), vec!["f"]);
 
-            let merged =
-                crate::attributes::ElementAttribute::merge_block_style_shorthand(&earlier, &later);
+            let merged = merge(&earlier, &later);
 
             assert_eq!(
                 merged,
@@ -2652,8 +2696,7 @@ mod tests {
             let earlier = parse("...role");
             let later = parse("style##myid");
 
-            let merged =
-                crate::attributes::ElementAttribute::merge_block_style_shorthand(&earlier, &later);
+            let merged = merge(&earlier, &later);
 
             assert_eq!(
                 merged,
@@ -2677,8 +2720,7 @@ mod tests {
             let earlier = parse("");
             let later = parse("");
 
-            let merged =
-                crate::attributes::ElementAttribute::merge_block_style_shorthand(&earlier, &later);
+            let merged = merge(&earlier, &later);
 
             assert_eq!(
                 merged,
