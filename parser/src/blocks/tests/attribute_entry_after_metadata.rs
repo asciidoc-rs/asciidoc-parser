@@ -128,6 +128,49 @@ fn metadata_and_attribute_entry_before_section() {
 }
 
 #[test]
+fn leveloffset_entry_between_metadata_and_section() {
+    // The section-boundary look-ahead applies the entry too, so `B`, which the
+    // entry shifts to level 2, is nested in `A` rather than ending it.
+    let doc = Parser::default().parse("== A\n\n[[s]]\n:leveloffset: +1\n== B\n\nbody");
+
+    let blocks: Vec<_> = doc.child_blocks().collect();
+    assert_eq!(blocks.len(), 1);
+
+    let Block::Section(section_a) = blocks[0] else {
+        panic!("expected a section, got {:?}", blocks[0]);
+    };
+    assert_eq!(section_a.level(), 1);
+
+    let children: Vec<_> = section_a.child_blocks().collect();
+    assert_eq!(children.len(), 2);
+
+    assert_attribute_entry(children[0], "leveloffset", "+1");
+
+    let Block::Section(section_b) = children[1] else {
+        panic!("expected a section, got {:?}", children[1]);
+    };
+    assert_eq!(section_b.level(), 2);
+    assert_eq!(section_b.id(), Some("s"));
+}
+
+#[test]
+fn dangling_literal_metadata_applies_attribute_entry_once() {
+    // `[literal]` metadata with nothing below the entry decorates no block. The
+    // entry must be read only once, so the counter advances only once.
+    let doc = Parser::default().parse("intro\n\n[literal]\n:foo: {counter:n}\n");
+
+    let blocks: Vec<_> = doc.child_blocks().collect();
+    assert_eq!(blocks.len(), 2);
+
+    assert_attribute_entry(blocks[1], "foo", "1");
+
+    assert_eq!(
+        doc.attribute_value("n"),
+        InterpretedValue::Value("1".to_owned())
+    );
+}
+
+#[test]
 fn attribute_entry_in_list_continuation() {
     let doc = Parser::default().parse("* item\n+\n.T\n:foo: bar\n{foo}");
 
