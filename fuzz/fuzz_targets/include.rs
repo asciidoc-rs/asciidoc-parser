@@ -8,13 +8,20 @@
 //! steer a particular target to a particular file (or to itself, to exercise
 //! recursive includes). A file whose content is exactly `!` resolves as not
 //! found.
+//!
+//! The include depth is capped at 6 (and the document cannot raise it).
+//! Without the cap, a file that includes itself more than once expands
+//! exponentially up to the default depth of 64, and every run ends in that
+//! one known out-of-memory.
+//
+// TODO: Lift the cap once the parser bounds total include expansion (#1443).
 
 #![no_main]
 
 use asciidoc_parser::{
     Parser, SafeMode,
     attributes::Attrlist,
-    parser::{IncludeContent, IncludeFileHandler, IncludeResolution},
+    parser::{IncludeContent, IncludeFileHandler, IncludeResolution, ModificationContext},
 };
 use libfuzzer_sys::fuzz_target;
 
@@ -35,9 +42,9 @@ impl IncludeFileHandler for FuzzIncludeHandler {
             return IncludeResolution::NotFound;
         }
 
-        let hash = target
-            .bytes()
-            .fold(0usize, |acc, b| acc.wrapping_mul(31).wrapping_add(b as usize));
+        let hash = target.bytes().fold(0usize, |acc, b| {
+            acc.wrapping_mul(31).wrapping_add(b as usize)
+        });
 
         match self.files.get(hash % self.files.len()) {
             Some(file) if file == "!" => IncludeResolution::NotFound,
@@ -68,6 +75,7 @@ fuzz_target!(|data: &[u8]| {
     let files = pieces.map(str::to_owned).collect();
 
     let doc = Parser::default()
+        .with_intrinsic_attribute("max-include-depth", "6", ModificationContext::ApiOnly)
         .with_safe_mode(safe_mode)
         .with_include_file_handler(FuzzIncludeHandler { files })
         .parse(source);

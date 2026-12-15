@@ -1,17 +1,15 @@
 [package]
-name = "asciidoc-parser-fuzz"
-version = "0.0.0"
-publish = false
 edition = "2024"
+name = "asciidoc-parser-fuzz"
+publish = false
+version = "0.0.0"
 
 [package.metadata]
 cargo-fuzz = true
 
 [dependencies]
+asciidoc-parser = { path = "../parser" }
 libfuzzer-sys = "0.4.13"
-
-[dependencies.asciidoc-parser]
-path = "../parser"
 
 # Keep this crate out of the main workspace so that `cargo test --workspace`
 # on stable never tries to build libFuzzer.
@@ -19,22 +17,22 @@ path = "../parser"
 members = ["."]
 
 [[bin]]
+bench = false
+doc = false
 name = "parse"
 path = "fuzz_targets/parse.rs"
 test = false
-doc = false
-bench = false
 
 [[bin]]
+bench = false
+doc = false
 name = "render"
 path = "fuzz_targets/render.rs"
 test = false
-doc = false
-bench = false
 
 [[bin]]
+bench = false
+doc = false
 name = "include"
 path = "fuzz_targets/include.rs"
 test = false
-doc = false
-bench = false
