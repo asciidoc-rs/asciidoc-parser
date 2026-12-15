@@ -778,7 +778,10 @@ mod error_cases {
 mod dangling_metadata {
     use std::time::{Duration, Instant};
 
-    use crate::{blocks::IsBlock, tests::prelude::*};
+    use crate::{
+        blocks::{ContentModel, IsBlock},
+        tests::prelude::*,
+    };
 
     /// Each line of a run of block attribute lines with no block below it
     /// becomes a paragraph of its own, and the metadata from that line on is
@@ -929,6 +932,34 @@ mod dangling_metadata {
 
         assert_eq!(doc.child_blocks().count(), 4_001);
         assert_eq!(doc.warnings().count(), 4_000);
+    }
+
+    /// The same holds for a run inside a section. Before each block in a
+    /// section, the parser checks whether the next line starts a peer or
+    /// ancestor section, which scanned the rest of the run again for every
+    /// line of it. See the test above regarding the budget.
+    #[test]
+    fn long_dangling_attribute_run_in_a_section_parses_in_roughly_linear_time() {
+        let lines = 20_000;
+        let budget = Duration::from_secs(10);
+
+        let mut source = String::from("== Section\n");
+        source.push_str(&"[.r]\n".repeat(lines));
+
+        let start = Instant::now();
+        let doc = Parser::default().parse(&source);
+        let elapsed = start.elapsed();
+
+        assert!(
+            elapsed < budget,
+            "parsing a run of {lines} dangling block attribute lines in a section took \
+             {elapsed:?}, exceeding the {budget:?} budget"
+        );
+
+        let section = doc.child_blocks().next().unwrap();
+        assert_eq!(section.content_model(), ContentModel::Compound);
+        assert_eq!(section.child_blocks().count(), lines);
+        assert_eq!(doc.warnings().count(), lines);
     }
 
     /// Merging a long run of block attribute lines above a block must take
