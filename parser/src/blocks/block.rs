@@ -151,6 +151,34 @@ pub(crate) enum BlockParseOutcome<'src> {
 
     /// No block matched. This happens only for empty or all-blank input.
     NoMatch,
+
+    /// Block metadata was followed by one or more attribute entries before the
+    /// block it decorates (e.g. `.Title` / `:name: value` / paragraph).
+    ///
+    /// The entries have already been applied to the parser. They come first in
+    /// document order, so a block-collection loop that keeps attribute entries
+    /// emits each as a [`Block::DocumentAttribute`] ahead of `outcome`, which
+    /// is the decorated block. Note that the decorated block's span starts at
+    /// its metadata and so encloses the entries' spans.
+    AfterAttributeEntries {
+        /// The attribute entries, in source order.
+        entries: Vec<Attribute<'src>>,
+
+        /// The outcome for the block the metadata decorates. Never itself an
+        /// `AfterAttributeEntries`.
+        outcome: Box<BlockParseOutcome<'src>>,
+    },
+}
+
+impl<'src> BlockParseOutcome<'src> {
+    /// Separate any attribute entries that preceded the block from the
+    /// outcome for the block itself.
+    pub(crate) fn split_attribute_entries(self) -> (Vec<Attribute<'src>>, Self) {
+        match self {
+            Self::AfterAttributeEntries { entries, outcome } => (entries, *outcome),
+            other => (vec![], other),
+        }
+    }
 }
 
 impl<'src> Block<'src> {
@@ -170,9 +198,9 @@ impl<'src> Block<'src> {
         let MatchAndWarnings { item, warnings } = Self::parse_internal(source, parser, None, false);
 
         MatchAndWarnings {
-            item: match item {
+            item: match item.split_attribute_entries().1 {
                 BlockParseOutcome::Parsed(mi) => Some(mi),
-                BlockParseOutcome::Dropped(_) | BlockParseOutcome::NoMatch => None,
+                _ => None,
             },
             warnings,
         }
@@ -232,12 +260,17 @@ impl<'src> Block<'src> {
         // first content line rather than at the preceding style-attribute line.
         let mut content_start: Option<Span<'src>> = None;
 
+        // Attribute entries that sat between the block's metadata and its
+        // content. `parse_internal_inner` has already applied them.
+        let mut attribute_entries: Vec<Attribute<'src>> = vec![];
+
         let mut result = Self::parse_internal_inner(
             source,
             parser,
             parent_list_markers,
             is_continuation,
             &mut content_start,
+            &mut attribute_entries,
         );
 
         // Record a DEBUG-severity diagnostic when a block declared a style this
@@ -265,6 +298,13 @@ impl<'src> Block<'src> {
             result.warnings.push(Warning::new(span, warning));
         }
 
+        if !attribute_entries.is_empty() {
+            result.item = BlockParseOutcome::AfterAttributeEntries {
+                entries: attribute_entries,
+                outcome: Box::new(result.item),
+            };
+        }
+
         result
     }
 
@@ -275,6 +315,7 @@ impl<'src> Block<'src> {
         parent_list_markers: Option<&[ListItemMarker<'src>]>,
         is_continuation: bool,
         content_start: &mut Option<Span<'src>>,
+        attribute_entries: &mut Vec<Attribute<'src>>,
     ) -> MatchAndWarnings<'src, BlockParseOutcome<'src>> {
         // Optimization: If the first line doesn't match any of the early
         // indications for delimited blocks, titles, or attrlists, we
@@ -356,11 +397,20 @@ impl<'src> Block<'src> {
         }
 
         // Optimization not possible; start by looking for block metadata
-        // (title, attrlist, etc.).
+        // (title, attrlist, etc.). An attribute entry between the metadata and
+        // its block is applied here, and the metadata moves on to the block
+        // after it. Blank lines may separate them except inside a list item,
+        // for the same reason given below for the block itself.
         let MatchAndWarnings {
             item: mut metadata,
             mut warnings,
-        } = BlockMetadata::parse(source, parser);
+        } = BlockMetadata::parse_with_attribute_entries(
+            source,
+            parser,
+            parent_list_markers.is_none(),
+        );
+
+        *attribute_entries = std::mem::take(&mut metadata.attribute_entries);
 
         // A block title stashed by an enclosing section heading (see
         // `SectionBlock::parse`) is claimed by the next block parsed — this
@@ -739,7 +789,16 @@ impl<'src> Block<'src> {
             );
 
             if simple_block_mi.is_none() {
-                if !metadata.is_empty() {
+                if !attribute_entries.is_empty() {
+                    // The metadata decorates no block, but the attribute
+                    // entries after it have already taken effect and must not
+                    // be re-read as paragraph text, so the metadata is dropped
+                    // rather than rendered. Asciidoctor drops it the same way.
+                    return MatchAndWarnings {
+                        item: BlockParseOutcome::Dropped(metadata.block_start),
+                        warnings,
+                    };
+                } else if !metadata.is_empty() {
                     // We have a metadata with no block. Treat it as a simple
                     // block but issue a warning.
 

@@ -1113,7 +1113,11 @@ fn peer_or_ancestor_section<'src>(
         temp_parser.set_attribute_by_value_from_header("leveloffset", level_offset.to_string());
     }
 
-    let block_metadata_maw = BlockMetadata::parse(source, &mut temp_parser);
+    // Look past any attribute entry between the metadata and the heading, as
+    // the real parse will. Applying the entry here only touches the temporary
+    // parser.
+    let block_metadata_maw =
+        BlockMetadata::parse_with_attribute_entries(source, &mut temp_parser, true);
 
     let block_metadata = block_metadata_maw.item;
     if block_metadata.is_discrete() {
