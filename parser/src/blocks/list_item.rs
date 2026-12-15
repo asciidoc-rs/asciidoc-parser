@@ -245,10 +245,18 @@ impl<'src> ListItem<'src> {
 
         let mut had_content_starting_with_plus = false;
 
+        // `true` if the previous line was a blank line that this (outermost
+        // description-list) item keeps, together with the attribute or anchor
+        // lines below it, rather than ending the list there.
+        let mut keeps_blank_separated_metadata = false;
+
         loop {
             if next.is_empty() {
                 break;
             }
+
+            let after_kept_blank_line = keeps_blank_separated_metadata;
+            keeps_blank_separated_metadata = false;
 
             let next_line_mi: MatchedItem<'_, Span<'_>> = next.take_normalized_line();
             let is_attached = continuation_active || directly_below_attached_comment;
@@ -270,34 +278,48 @@ impl<'src> ListItem<'src> {
             }
 
             if next_line_mi.item.data().is_empty() {
-                if parent_list_markers.is_empty() {
-                    let after_blanks = next.discard_empty_lines();
+                let after_blanks = next.discard_empty_lines();
 
-                    // A blank line that genuinely separates this item's content
-                    // from following block metadata (a title, anchor, or
-                    // attribute list) ends the list: that metadata decorates a
-                    // new, separate block rather than the next item (matching
-                    // Asciidoctor). Leave `next` at the blank line so
-                    // `ListBlock::parse` stops here.
-                    //
-                    // Existing content is required so the phantom line-end
-                    // after an empty description-list term
-                    // - not a real blank line - still lets
-                    // that term's own metadata-prefixed nested list
-                    // attach. A continuation marker likewise keeps such
-                    // metadata as part of this item.
-                    if !continuation_active
-                        && !blocks.is_empty()
-                        && !BlockMetadata::parse(after_blanks, parser).item.is_empty()
-                    {
+                // A blank line that genuinely separates this item's content
+                // from following block metadata (a title, anchor, or attribute
+                // list) ends the list, and every list it is nested in: that
+                // metadata decorates a new, separate block rather than the next
+                // item (matching Asciidoctor). Leave `next` at the blank line
+                // so that `ListBlock::parse` stops here and each enclosing item
+                // sees the same blank line in turn.
+                //
+                // Existing content is required so the phantom line-end after an
+                // empty description-list term — not a real blank line — still
+                // lets that term's own metadata-prefixed nested list attach. A
+                // continuation marker likewise keeps such metadata as part of
+                // this item.
+                if !continuation_active && !blocks.is_empty() {
+                    let following_metadata = BlockMetadata::parse(after_blanks, parser).item;
+
+                    if !following_metadata.is_empty() {
+                        // The one exception is an outermost description list,
+                        // which keeps attribute and anchor lines (but not a
+                        // title) when they lead into a list that is not one of
+                        // its own siblings. That list then becomes a new block
+                        // in this item, after any list nested above it.
+                        if parent_list_markers.is_empty()
+                            && description_list_keeps_metadata(&marker, &following_metadata, parser)
+                        {
+                            next = after_blanks;
+                            next_block_must_be_indented = true;
+                            keeps_blank_separated_metadata = true;
+                            continue;
+                        }
+
                         break;
                     }
+                }
 
+                if parent_list_markers.is_empty() {
                     next = after_blanks;
                     next_block_must_be_indented = true;
                     continue;
-                } else if let after_blanks = next.discard_empty_lines()
-                    && let Some(new_item_marker) = ListItemMarker::parse(after_blanks, parser)
+                } else if let Some(new_item_marker) = ListItemMarker::parse(after_blanks, parser)
                     && !marker.is_match_for(&new_item_marker.item)
                     && !parent_list_markers
                         .iter()
@@ -377,6 +399,7 @@ impl<'src> ListItem<'src> {
                 if next_block_must_be_indented
                     && !is_indented
                     && !continuation_active
+                    && !after_kept_blank_line
                     && !blocks.is_empty()
                     && (metadata.item.title.is_some()
                         || metadata.item.attrlist.is_some()
@@ -695,6 +718,24 @@ impl<'src> ListItem<'src> {
     pub fn has_empty_principal_text(&self) -> bool {
         self.has_empty_principal_text
     }
+}
+
+/// Returns `true` if an item of an outermost description list (`marker`) keeps
+/// the blank-separated block `metadata` that follows its content, rather than
+/// ending the list there.
+///
+/// Asciidoctor reads attribute and anchor lines below a description-list item
+/// as part of that item when the line after them starts a list that is not a
+/// sibling of the item. A block title is not kept this way.
+fn description_list_keeps_metadata<'src>(
+    marker: &ListItemMarker<'src>,
+    metadata: &BlockMetadata<'src>,
+    parser: &mut Parser,
+) -> bool {
+    matches!(marker, ListItemMarker::DefinedTerm { .. })
+        && metadata.title_source.is_none()
+        && ListItemMarker::parse(metadata.block_start.discard_empty_lines(), parser)
+            .is_some_and(|new_item_marker| !marker.is_match_for(&new_item_marker.item))
 }
 
 impl<'src> IsBlock<'src> for ListItem<'src> {
