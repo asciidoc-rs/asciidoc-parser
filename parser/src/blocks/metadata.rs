@@ -424,8 +424,14 @@ impl<'src> BlockMetadata<'src> {
 
 /// Looks past a run of comment lines (`//`) and comment blocks (`////`) to the
 /// block below them. On success, returns the source span at that block (or at
-/// further metadata for it), so that the metadata collected so far attaches to
-/// that block rather than to the comment.
+/// further metadata or an attribute entry before it), so that the metadata
+/// collected so far attaches to that block rather than to the comment.
+///
+/// An attribute entry is looked past like further metadata, since Asciidoctor
+/// carries metadata across one (see
+/// [`BlockMetadata::parse_with_attribute_entries`]). Only its syntax is
+/// checked, so this has no side effects. A speculative
+/// [`BlockMetadata::parse`] still stops at the entry once past the comments.
 ///
 /// `has_attribute_line` is true if that metadata includes an anchor or an
 /// attribute list.
@@ -434,9 +440,8 @@ impl<'src> BlockMetadata<'src> {
 /// owns the metadata, if there is no comment or no block for the metadata to
 /// decorate:
 ///
-/// * Nothing but comments, or nothing but further metadata, remains.
-/// * An attribute entry follows. It can't be decorated, and has to be parsed as
-///   a block for it to take effect.
+/// * Nothing but comments, or nothing but further metadata and attribute
+///   entries, remains.
 /// * Within a list item, Asciidoctor wouldn't attach the block below the
 ///   comment to that item. The comment uses up any list continuation above it.
 ///   So, as for a block that has no continuation, a blank line detaches
@@ -516,24 +521,29 @@ fn skip_comments<'src>(
         return None;
     }
 
-    // Look past any further metadata to the block itself. If another comment
-    // follows instead, it is subject to this same check in its own right.
+    // Look past any further metadata and attribute entries to the block
+    // itself. If another comment follows instead, it is subject to this same
+    // check in its own right.
     let mut block = first_line_below;
 
     let block_line = loop {
         let line = block.take_normalized_line();
 
-        if block_title_text(line.item).is_none()
-            && !(line.item.starts_with('[') && line.item.ends_with(']'))
+        let after = if block_title_text(line.item).is_some()
+            || (line.item.starts_with('[') && line.item.ends_with(']'))
         {
+            line.after
+        } else if let Some(after_entry) = Attribute::skip_entry(block) {
+            after_entry
+        } else {
             break line.item;
-        }
+        };
 
-        block = line.after.discard_empty_lines();
-        skipped_blank_line |= block != line.after;
+        block = after.discard_empty_lines();
+        skipped_blank_line |= block != after;
     };
 
-    if block.is_empty() || Attribute::is_entry(block) {
+    if block.is_empty() {
         return None;
     }
 
