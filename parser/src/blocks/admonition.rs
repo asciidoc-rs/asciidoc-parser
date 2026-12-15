@@ -3,7 +3,7 @@ use crate::{
     attributes::Attrlist,
     blocks::{
         AdmonitionVariant, Block, ChildBlocks, CompoundDelimitedBlock, ContentModel, IsBlock,
-        RawDelimitedBlock, SimpleBlock, TableBlock, metadata::BlockMetadata,
+        ListItemMarker, RawDelimitedBlock, SimpleBlock, TableBlock, metadata::BlockMetadata,
     },
     content::Content,
     document::InterpretedValue,
@@ -74,15 +74,27 @@ impl<'src> AdmonitionBlock<'src> {
     ///
     /// Returns `None` (without consuming the block) when the content is not an
     /// admonition, so that the caller can fall through to other block parsers.
+    ///
+    /// `parent_list_markers` is given if the block is inside a list item, in
+    /// which case `is_continuation` tells whether it was attached by a `+`
+    /// continuation.
     pub(crate) fn parse(
         metadata: &BlockMetadata<'src>,
         parser: &mut Parser,
+        parent_list_markers: Option<&[ListItemMarker<'src>]>,
+        is_continuation: bool,
     ) -> Option<MatchAndWarnings<'src, Option<MatchedItem<'src, Self>>>> {
         // Masquerade form: the block style names an admonition type.
         if let Some(style) = metadata.attrlist.as_ref().and_then(|a| a.block_style())
             && let Some(variant) = AdmonitionVariant::from_style(style)
         {
-            return Some(Self::parse_masquerade(metadata, parser, variant));
+            return Some(Self::parse_masquerade(
+                metadata,
+                parser,
+                variant,
+                parent_list_markers,
+                is_continuation,
+            ));
         }
 
         // Paragraph form: the first line begins with `LABEL: `. This form does
@@ -101,6 +113,8 @@ impl<'src> AdmonitionBlock<'src> {
                 parser,
                 variant,
                 content_start,
+                parent_list_markers,
+                is_continuation,
             ));
         }
 
@@ -112,6 +126,8 @@ impl<'src> AdmonitionBlock<'src> {
         metadata: &BlockMetadata<'src>,
         parser: &mut Parser,
         variant: AdmonitionVariant,
+        parent_list_markers: Option<&[ListItemMarker<'src>]>,
+        is_continuation: bool,
     ) -> MatchAndWarnings<'src, Option<MatchedItem<'src, Self>>> {
         let first_line = metadata.block_start.take_normalized_line().item;
 
@@ -158,7 +174,9 @@ impl<'src> AdmonitionBlock<'src> {
         }
 
         // Otherwise the style is applied to a paragraph: simple content.
-        if let Some(inner) = SimpleBlock::parse(metadata, parser) {
+        if let Some(inner) =
+            SimpleBlock::parse_in_context(metadata, parser, parent_list_markers, is_continuation)
+        {
             return Self::finish(
                 metadata,
                 parser,
@@ -183,6 +201,8 @@ impl<'src> AdmonitionBlock<'src> {
         parser: &mut Parser,
         variant: AdmonitionVariant,
         content_start: Span<'src>,
+        parent_list_markers: Option<&[ListItemMarker<'src>]>,
+        is_continuation: bool,
     ) -> MatchAndWarnings<'src, Option<MatchedItem<'src, Self>>> {
         // Build a metadata that begins after the stripped label so that the
         // paragraph content is parsed without it. The admonition retains the
@@ -198,7 +218,12 @@ impl<'src> AdmonitionBlock<'src> {
             follows_marker: true,
         };
 
-        if let Some(inner) = SimpleBlock::parse(&inner_metadata, parser) {
+        if let Some(inner) = SimpleBlock::parse_in_context(
+            &inner_metadata,
+            parser,
+            parent_list_markers,
+            is_continuation,
+        ) {
             return Self::finish(
                 metadata,
                 parser,
@@ -216,8 +241,8 @@ impl<'src> AdmonitionBlock<'src> {
         // non-whitespace character after the label on the first line
         // (trailing whitespace is trimmed before the match).
         // `content_start` therefore points at non-empty content, so
-        // `SimpleBlock::parse` always returns `Some`. This fall-through
-        // is kept as a defensive default that mirrors
+        // `SimpleBlock::parse_in_context` always returns `Some`. This
+        // fall-through is kept as a defensive default that mirrors
         // `parse_masquerade`.
         MatchAndWarnings {
             item: None,

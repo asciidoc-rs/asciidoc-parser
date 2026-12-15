@@ -237,6 +237,12 @@ impl<'src> ListItem<'src> {
 
         let mut next_block_must_be_indented = false;
         let mut continuation_active = false;
+
+        // `true` if the previous block was a comment that used up a
+        // continuation and nothing separates it from the next block, which is
+        // then attached by that same continuation.
+        let mut directly_below_attached_comment = false;
+
         let mut had_content_starting_with_plus = false;
 
         loop {
@@ -245,6 +251,8 @@ impl<'src> ListItem<'src> {
             }
 
             let next_line_mi: MatchedItem<'_, Span<'_>> = next.take_normalized_line();
+            let is_attached = continuation_active || directly_below_attached_comment;
+            directly_below_attached_comment = false;
 
             // Don't consume `+` as continuation if:
             // - A continuation is already active (consecutive `+` - second one
@@ -555,12 +563,8 @@ impl<'src> ListItem<'src> {
 
             // A list item does not terminate if subsequent blocks are indented
             // (i.e. use literal syntax).
-            let indented_block_maw = Block::parse_for_list_item(
-                next,
-                parser,
-                &list_markers_including_peer,
-                continuation_active,
-            );
+            let indented_block_maw =
+                Block::parse_for_list_item(next, parser, &list_markers_including_peer, is_attached);
             warnings.extend(indented_block_maw.warnings);
 
             // A block dropped at parse time (`attribute-missing=drop-line` on a
@@ -616,11 +620,13 @@ impl<'src> ListItem<'src> {
                 // Document attributes and orphaned metadata are transparent to
                 // continuation logic. Keep continuation_active
                 // and next_block_must_be_indented unchanged.
+                directly_below_attached_comment = is_attached;
             } else if is_comment_only && continuation_active {
                 // A comment uses up the continuation, but a block directly
                 // below the comment still attaches to this item. (If a blank
                 // line follows instead, it sets `next_block_must_be_indented`.)
                 continuation_active = false;
+                directly_below_attached_comment = true;
                 next_block_must_be_indented = false;
             } else if continuation_active {
                 // This block consumed the continuation.

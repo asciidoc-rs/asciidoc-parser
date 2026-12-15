@@ -443,7 +443,8 @@ impl<'src> Block<'src> {
         let mut simple_block_mi = None;
 
         if !is_literal {
-            if let Some(mut adm_maw) = AdmonitionBlock::parse(&metadata, parser)
+            if let Some(mut adm_maw) =
+                AdmonitionBlock::parse(&metadata, parser, parent_list_markers, is_continuation)
                 && let Some(adm) = adm_maw.item
             {
                 if !adm_maw.warnings.is_empty() {
@@ -470,7 +471,8 @@ impl<'src> Block<'src> {
                 };
             }
 
-            if let Some(mut quote_maw) = QuoteBlock::parse(&metadata, parser, parent_list_markers)
+            if let Some(mut quote_maw) =
+                QuoteBlock::parse(&metadata, parser, parent_list_markers, is_continuation)
                 && let Some(quote) = quote_maw.item
             {
                 if !quote_maw.warnings.is_empty() {
@@ -729,11 +731,12 @@ impl<'src> Block<'src> {
             // another block, but there isn't.
 
             // The following check disables that spin loop.
-            simple_block_mi = if let Some(plm) = parent_list_markers {
-                SimpleBlock::parse_for_list_item(&metadata, parser, is_continuation, plm)
-            } else {
-                SimpleBlock::parse(&metadata, parser)
-            };
+            simple_block_mi = SimpleBlock::parse_in_context(
+                &metadata,
+                parser,
+                parent_list_markers,
+                is_continuation,
+            );
 
             if simple_block_mi.is_none() {
                 if !metadata.is_empty() {
@@ -787,13 +790,12 @@ impl<'src> Block<'src> {
         // above) parse now.
         let simple_block_mi = match simple_block_mi {
             Some(mi) => Some(mi),
-            None => {
-                if let Some(plm) = parent_list_markers {
-                    SimpleBlock::parse_for_list_item(&metadata, parser, is_continuation, plm)
-                } else {
-                    SimpleBlock::parse(&metadata, parser)
-                }
-            }
+            None => SimpleBlock::parse_in_context(
+                &metadata,
+                parser,
+                parent_list_markers,
+                is_continuation,
+            ),
         };
 
         let mut result = MatchAndWarnings {

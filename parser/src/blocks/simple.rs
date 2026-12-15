@@ -140,6 +140,26 @@ impl<'src> SimpleBlock<'src> {
         })
     }
 
+    /// Parse a simple block that could be inside a list item.
+    ///
+    /// If `parent_list_markers` is given, the block is inside a list item and
+    /// ends where that item does (see
+    /// [`parse_for_list_item`](Self::parse_for_list_item)). Otherwise, a line
+    /// that looks like a list item is part of the block's text, and
+    /// `is_continuation` has no effect.
+    pub(crate) fn parse_in_context(
+        metadata: &BlockMetadata<'src>,
+        parser: &mut Parser,
+        parent_list_markers: Option<&[ListItemMarker<'src>]>,
+        is_continuation: bool,
+    ) -> Option<MatchedItem<'src, Self>> {
+        if let Some(parent_list_markers) = parent_list_markers {
+            Self::parse_for_list_item(metadata, parser, is_continuation, parent_list_markers)
+        } else {
+            Self::parse(metadata, parser)
+        }
+    }
+
     pub(crate) fn parse_for_list_item(
         metadata: &BlockMetadata<'src>,
         parser: &mut Parser,
