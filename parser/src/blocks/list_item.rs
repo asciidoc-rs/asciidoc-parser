@@ -390,12 +390,16 @@ impl<'src> ListItem<'src> {
                 // level. The new list will be a child block of
                 // this list item.
 
-                // But if we're after a blank line and the block is not indented
-                // (and no continuation is active), and there is a block
-                // attribute line or anchor before the new list
-                // marker, break the list instead of nesting. A
-                // blank line followed by a block attribute line
-                // signals the start of a new, separate list.
+                // But if a nested list has just ended here (and the block is
+                // not indented, and no continuation is active), and there is
+                // block metadata before the new list marker, break the list
+                // instead of nesting. A blank line followed by such metadata
+                // has already ended the list above, unless an outermost
+                // description list keeps it (`after_kept_blank_line`), so this
+                // is reached when the nested list's item refused to nest a list
+                // below the metadata at the block-nesting limit. Leaving that
+                // list to the enclosing lists, rather than nesting it here one
+                // level up, keeps it with its metadata as a new, separate list.
                 if next_block_must_be_indented
                     && !is_indented
                     && !continuation_active
