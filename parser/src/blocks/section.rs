@@ -1096,6 +1096,18 @@ fn peer_or_ancestor_section<'src>(
     warnings: &mut Vec<Warning<'src>>,
     parser: &Parser,
 ) -> bool {
+    // The previous block parse may have found a run of block metadata here
+    // that reaches the end of this same source with nothing below it but
+    // blank lines. Such a run holds no heading, so it is not a section
+    // boundary. Answering from the run, rather than scanning the rest of it
+    // again, keeps a long run from costing quadratic time.
+    if parser
+        .dangling_metadata_run
+        .is_some_and(|run| run.resumes_at(source))
+    {
+        return false;
+    }
+
     // Skip over any block metadata (title, anchor, attrlist) to find the actual
     // section line. We create a temporary parser to avoid modifying the real
     // parser state.
