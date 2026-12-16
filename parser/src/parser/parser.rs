@@ -32,8 +32,8 @@ use crate::{
         SafeMode, SourceLine, SourceMap, SvgFileHandler, XrefSignifier,
         built_in_attrs::{
             built_in_attr, built_in_default_values, derived_backend_value,
-            is_derived_backend_value, max_attribute_value_size_default, synthesized_attr,
-            user_home_default,
+            inactive_safe_mode_flag_lock, is_derived_backend_value,
+            max_attribute_value_size_default, synthesized_attr, user_home_default,
         },
         is_datetime_attribute,
         preprocessor::preprocess,
@@ -1099,6 +1099,18 @@ impl Parser {
             return Some(av);
         }
         synthesized_attr(name, &self.attribute_values)
+    }
+
+    /// Returns the attribute definition that decides whether a document
+    /// attribute entry may write `name`: the
+    /// [`effective_attribute`](Self::effective_attribute), or failing that
+    /// the write lock on an inactive `safe-mode-*` flag (see
+    /// [`inactive_safe_mode_flag_lock`]). That lock is kept out of
+    /// `effective_attribute` so the attribute readers continue to see the
+    /// inactive flags as absent.
+    fn effective_attribute_for_write(&self, name: &str) -> Option<&AttributeValue> {
+        self.effective_attribute(name)
+            .or_else(|| inactive_safe_mode_flag_lock(name, &self.attribute_values))
     }
 
     /// Reports whether `name` is `relfilesuffix` in its unset state, in which
@@ -2835,8 +2847,9 @@ impl Parser {
 
         // Verify that we have permission to overwrite any existing attribute
         // value, considering both a per-parser entry and the shared built-in
-        // default it would shadow (a built-in such as `sp` is `ApiOnly`).
-        if let Some(existing_attr) = self.effective_attribute(&attr_name)
+        // default it would shadow (a built-in such as `sp` is `ApiOnly`), and
+        // the lock on the inactive `safe-mode-*` flags.
+        if let Some(existing_attr) = self.effective_attribute_for_write(&attr_name)
             && (existing_attr.modification_context == ModificationContext::ApiOnly
                 || existing_attr.modification_context == ModificationContext::ApiOrDocumentBody)
         {
@@ -3038,8 +3051,9 @@ impl Parser {
 
         // Verify that we have permission to overwrite any existing attribute
         // value, considering both a per-parser entry and the shared built-in
-        // default it would shadow.
-        if let Some(existing_attr) = self.effective_attribute(&attr_name)
+        // default it would shadow, and the lock on the inactive `safe-mode-*`
+        // flags.
+        if let Some(existing_attr) = self.effective_attribute_for_write(&attr_name)
             && (existing_attr.modification_context != ModificationContext::Anywhere
                 && existing_attr.modification_context != ModificationContext::ApiOrDocumentBody)
         {
