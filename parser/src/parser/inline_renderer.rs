@@ -1564,27 +1564,218 @@ fn encode_attribute_value(value: String) -> String {
 /// Reports whether `target` begins with a URI scheme that can execute script
 /// when placed in an `href` — `javascript:`, `data:`, or `vbscript:`.
 ///
-/// Leading control and space characters are ignored first, because a browser
-/// strips them before it parses the scheme (so `"\u{1}javascript:…"` is still
-/// live). The comparison is ASCII-case-insensitive.
+/// The scheme is read from `target` as a browser would read it once the value
+/// sits in an `href` attribute (see [`href_as_browser_reads_it`]): character
+/// references are decoded, embedded tab and newline characters are dropped,
+/// and leading control and space characters are ignored. So
+/// `&#106;avascript:…`, `javascript&colon;…`, `java&#09;script:…`, and
+/// `"\u{1}javascript:…"` are all still live script URIs and are all rejected.
+/// The comparison is ASCII-case-insensitive.
 ///
 /// Escaping the quote delimiter (see [`encode_attribute_value`]) stops an
 /// author from breaking out of an attribute, but not from placing a live
 /// script URI in an `href`; that requires rejecting the scheme outright. This
-/// guards the explicit `link:` macro and the `image:`/`icon:` `link=`
-/// attribute. The auto-linker already restricts bare URLs to a safe scheme set
+/// guards the explicit `link:` macro, the `image:`/`icon:` `link=` attribute,
+/// and the destination of an inter-document cross reference. The auto-linker
+/// already restricts bare URLs to a safe scheme set
 /// (`https?`/`file`/`ftp`/`irc`).
 pub(crate) fn has_dangerous_scheme(target: &str) -> bool {
-    let target = target.trim_start_matches(|c: char| c <= ' ');
-
-    const DANGEROUS_SCHEMES: [&str; 3] = ["javascript:", "data:", "vbscript:"];
-
-    DANGEROUS_SCHEMES.iter().any(|scheme| {
-        target
-            .get(..scheme.len())
-            .is_some_and(|prefix| prefix.eq_ignore_ascii_case(scheme))
-    })
+    starts_with_dangerous_scheme(&href_as_browser_reads_it(target))
 }
+
+/// The URI schemes [`has_dangerous_scheme`] rejects, lowercase and with their
+/// delimiting colon.
+const DANGEROUS_SCHEMES: [&str; 3] = ["javascript:", "data:", "vbscript:"];
+
+/// Reports whether `href`, already normalized by [`href_as_browser_reads_it`],
+/// begins with one of the [`DANGEROUS_SCHEMES`].
+fn starts_with_dangerous_scheme(href: &str) -> bool {
+    DANGEROUS_SCHEMES
+        .iter()
+        .any(|scheme| href.starts_with(scheme))
+}
+
+/// Returns `href` as a browser's URL parser sees it when the value is written
+/// into an HTML attribute, for the purpose of reading its scheme.
+///
+/// The steps follow the order in which a browser applies them:
+///
+/// 1. The HTML tokenizer decodes character references in the attribute value —
+///    decimal (`&#106;`) and hexadecimal (`&#x6A;`) numeric references, with or
+///    without the closing `;`, and named references (`&colon;`, `&Tab;`). This
+///    happens once: `&amp;#106;` decodes to the literal text `&#106;`, not to
+///    `j`.
+/// 2. The WHATWG URL parser removes every ASCII tab, line feed, and carriage
+///    return, wherever it occurs (`java&#09;script:` is `javascript:`).
+/// 3. It then strips leading C0 control characters and spaces.
+///
+/// The result is ASCII-lowercased, since URL schemes are case-insensitive.
+///
+/// The renderer emits these values without decoding them — a character
+/// reference in a target reaches the `href` as written — so the check must
+/// decode them itself, or it compares text the browser never sees.
+fn href_as_browser_reads_it(href: &str) -> String {
+    let decoded = decode_character_references(href);
+
+    let without_tabs_and_newlines: String = decoded
+        .chars()
+        .filter(|c| !matches!(c, '\t' | '\n' | '\r'))
+        .collect();
+
+    without_tabs_and_newlines
+        .trim_start_matches(|c: char| c <= ' ')
+        .to_ascii_lowercase()
+}
+
+/// Decodes every HTML character reference in `value` in a single pass, as the
+/// HTML tokenizer does for an attribute value. An `&` that does not begin a
+/// recognized reference is kept as-is.
+fn decode_character_references(value: &str) -> String {
+    let mut decoded = String::with_capacity(value.len());
+    let mut rest = value;
+
+    while let Some(amp) = rest.find('&') {
+        let (before, _) = rest.split_at(amp);
+        decoded.push_str(before);
+
+        // `&` is a single byte, so the byte after it is a character boundary.
+        let (_, after_amp) = rest.split_at(amp + 1);
+
+        match decode_one_character_reference(after_amp, &mut decoded) {
+            Some(consumed) => rest = after_amp.split_at(consumed).1,
+
+            None => {
+                decoded.push('&');
+                rest = after_amp;
+            }
+        }
+    }
+
+    decoded.push_str(rest);
+    decoded
+}
+
+/// Decodes the character reference that `after_amp` (the text following an
+/// `&`) begins with, appending its value to `decoded`. Returns the number of
+/// bytes of `after_amp` the reference occupies, or `None` (appending nothing)
+/// if `after_amp` does not begin one.
+fn decode_one_character_reference(after_amp: &str, decoded: &mut String) -> Option<usize> {
+    if let Some(numeric) = after_amp.strip_prefix('#') {
+        let (radix, digits_and_rest, prefix_len) = match numeric.strip_prefix(['x', 'X']) {
+            Some(hex) => (16, hex, 2),
+            None => (10, numeric, 1),
+        };
+
+        let digits_len = digits_and_rest
+            .bytes()
+            .take_while(|b| {
+                if radix == 16 {
+                    b.is_ascii_hexdigit()
+                } else {
+                    b.is_ascii_digit()
+                }
+            })
+            .count();
+
+        if digits_len == 0 {
+            return None;
+        }
+
+        let (digits, after_digits) = digits_and_rest.split_at(digits_len);
+
+        // A numeric reference to NUL, to a surrogate, or past the last code
+        // point (including one too large to parse at all) decodes to U+FFFD.
+        // None of those can form part of a scheme, so the finer points of the
+        // HTML spec's remapping (such as the windows-1252 table for
+        // `&#128;`–`&#159;`) do not matter here.
+        let value = u32::from_str_radix(digits, radix)
+            .ok()
+            .and_then(char::from_u32)
+            .filter(|c| *c != '\0')
+            .unwrap_or(char::REPLACEMENT_CHARACTER);
+
+        decoded.push(value);
+
+        // The closing `;` is optional for a numeric reference.
+        let semicolon_len = usize::from(after_digits.starts_with(';'));
+        return Some(prefix_len + digits_len + semicolon_len);
+    }
+
+    let name_len = after_amp
+        .bytes()
+        .take_while(u8::is_ascii_alphanumeric)
+        .count();
+
+    let (name, after_name) = after_amp.split_at(name_len);
+
+    // A named reference that could contribute to a scheme always ends with
+    // `;`. (The legacy forms a browser also accepts without one — `&amp`,
+    // `&lt`, `&nbsp`, … — decode to characters no scheme can contain.)
+    if !after_name.starts_with(';') {
+        return None;
+    }
+
+    let (_, value) = NAMED_CHARACTER_REFERENCES
+        .iter()
+        .find(|(candidate, _)| *candidate == name)?;
+
+    decoded.push_str(value);
+    Some(name_len + 1)
+}
+
+/// The HTML named character references whose values are ASCII — the only ones
+/// that can contribute to a URI scheme, its `:` delimiter, or the whitespace
+/// the URL parser removes. Every other named reference decodes to a
+/// non-ASCII character, which no scheme contains, so leaving it undecoded
+/// cannot change the result of [`has_dangerous_scheme`].
+const NAMED_CHARACTER_REFERENCES: [(&str, &str); 46] = [
+    ("Tab", "\t"),
+    ("NewLine", "\n"),
+    ("excl", "!"),
+    ("quot", "\""),
+    ("QUOT", "\""),
+    ("num", "#"),
+    ("dollar", "$"),
+    ("percnt", "%"),
+    ("amp", "&"),
+    ("AMP", "&"),
+    ("apos", "'"),
+    ("lpar", "("),
+    ("rpar", ")"),
+    ("ast", "*"),
+    ("midast", "*"),
+    ("plus", "+"),
+    ("comma", ","),
+    ("period", "."),
+    ("sol", "/"),
+    ("colon", ":"),
+    ("semi", ";"),
+    ("lt", "<"),
+    ("LT", "<"),
+    ("equals", "="),
+    ("gt", ">"),
+    ("GT", ">"),
+    ("quest", "?"),
+    ("commat", "@"),
+    ("lsqb", "["),
+    ("lbrack", "["),
+    ("bsol", "\\"),
+    ("rsqb", "]"),
+    ("rbrack", "]"),
+    ("Hat", "^"),
+    ("lowbar", "_"),
+    ("UnderBar", "_"),
+    ("grave", "`"),
+    ("DiacriticalGrave", "`"),
+    ("lcub", "{"),
+    ("lbrace", "{"),
+    ("verbar", "|"),
+    ("vert", "|"),
+    ("VerticalLine", "|"),
+    ("rcub", "}"),
+    ("rbrace", "}"),
+    ("fjlig", "fj"),
+];
 
 /// Reports whether `href` — the `src` a `link=self` image/icon resolves to —
 /// would place a script-capable URI in the wrapping anchor's `href`.
@@ -1606,47 +1797,28 @@ pub(crate) fn has_dangerous_scheme(target: &str) -> bool {
 /// a raster image data URI, which merely displays. An embedded SVG comes from a
 /// trusted local file (the parity case) and stays exempt; an author-supplied
 /// `data:image/svg…` target is script-navigable and is rejected.
+///
+/// Every comparison reads `href` as a browser would, exactly as
+/// [`has_dangerous_scheme`] does.
 pub(crate) fn has_dangerous_self_href(href: &str, from_uri_target: bool) -> bool {
-    if !has_dangerous_scheme(href) {
+    let href = href_as_browser_reads_it(href);
+
+    if !starts_with_dangerous_scheme(&href) {
         return false;
     }
 
     // A dangerous scheme that is not a `data:image/*` source (`javascript:`,
-    // `vbscript:`, `data:text/html`, …) is always rejected.
-    if !is_image_data_uri(href) {
+    // `vbscript:`, `data:text/html`, …) is always rejected: `data:image/*` is
+    // the one `data:` form that is a legitimate image source.
+    if !href.starts_with("data:image/") {
         return true;
     }
 
     // A `data:image/*` source is exempt, except an author-supplied SVG data
-    // URI, whose script runs when the anchor is followed.
-    from_uri_target && is_svg_data_uri(href)
-}
-
-/// Reports whether `href` is a `data:image/*` URI (the leading control/space
-/// characters are ignored and the comparison is ASCII-case-insensitive, as in
-/// [`has_dangerous_scheme`]). This is the one `data:` form that is a legitimate
-/// image source, so it is exempt from the `link=self` rejection above.
-fn is_image_data_uri(href: &str) -> bool {
-    let href = href.trim_start_matches(|c: char| c <= ' ');
-
-    const IMAGE_DATA_PREFIX: &str = "data:image/";
-
-    href.get(..IMAGE_DATA_PREFIX.len())
-        .is_some_and(|prefix| prefix.eq_ignore_ascii_case(IMAGE_DATA_PREFIX))
-}
-
-/// Reports whether `href` is a `data:image/svg…` URI. SVG is the one image
-/// media type that executes embedded script when the URI is opened as a
-/// top-level document, so an author-supplied SVG data URI is not a safe
-/// `link=self` target (see [`has_dangerous_self_href`]). Raster image data URIs
-/// never begin with `svg`, so they are unaffected.
-fn is_svg_data_uri(href: &str) -> bool {
-    let href = href.trim_start_matches(|c: char| c <= ' ');
-
-    const SVG_DATA_PREFIX: &str = "data:image/svg";
-
-    href.get(..SVG_DATA_PREFIX.len())
-        .is_some_and(|prefix| prefix.eq_ignore_ascii_case(SVG_DATA_PREFIX))
+    // URI, whose script runs when the anchor is followed. SVG is the one image
+    // media type that executes embedded script when the URI is opened as a
+    // top-level document; raster image data URIs never begin with `svg`.
+    from_uri_target && href.starts_with("data:image/svg")
 }
 
 /// Escapes a value for safe interpolation into an HTML attribute.
@@ -1952,7 +2124,8 @@ fn link_constraint_attrs(attrlist: &Attrlist<'_>, window: Option<&str>) -> Strin
 mod tests {
     use super::{
         HtmlInlineRenderer, InlineRenderer, QuoteScope, QuoteType, data_uri_mimetype,
-        drop_anchor_tags, encode_html_attribute, extname, has_extname,
+        decode_character_references, drop_anchor_tags, encode_html_attribute, extname,
+        has_dangerous_scheme, has_dangerous_self_href, has_extname, href_as_browser_reads_it,
     };
     use crate::{Span, attributes::Attrlist};
 
@@ -2072,5 +2245,112 @@ mod tests {
             drop_anchor_tags("<article>text</article>"),
             "<article>text</article>"
         );
+    }
+
+    #[test]
+    fn decodes_decimal_and_hex_numeric_references() {
+        assert_eq!(decode_character_references("&#106;&#x6A;&#X6a;"), "jjj");
+    }
+
+    #[test]
+    fn decodes_a_numeric_reference_without_its_semicolon() {
+        // A browser decodes a numeric reference that lacks its closing `;`.
+        assert_eq!(decode_character_references("&#106avascript"), "javascript");
+
+        // Hex digits are consumed greedily, as a browser does: `&#x6Aa` is
+        // U+06AA, not `j` followed by `a`.
+        assert_eq!(decode_character_references("&#x3A//"), "://");
+        assert_eq!(decode_character_references("&#x6Aa"), "\u{6AA}");
+    }
+
+    #[test]
+    fn decodes_leading_zeros_in_a_numeric_reference() {
+        assert_eq!(decode_character_references("&#0000106;"), "j");
+    }
+
+    #[test]
+    fn decodes_an_invalid_numeric_reference_to_the_replacement_character() {
+        // NUL, a surrogate, a value past the last code point, and one too large
+        // to parse at all.
+        assert_eq!(
+            decode_character_references("&#0;&#xD800;&#x110000;&#99999999999999;"),
+            "\u{FFFD}\u{FFFD}\u{FFFD}\u{FFFD}"
+        );
+    }
+
+    #[test]
+    fn keeps_an_ampersand_that_begins_no_reference() {
+        assert_eq!(
+            decode_character_references("a & b &# &#x; &#xg; &bogus; &colon"),
+            "a & b &# &#x; &#xg; &bogus; &colon"
+        );
+    }
+
+    #[test]
+    fn decodes_named_references() {
+        assert_eq!(
+            decode_character_references("&Tab;&NewLine;&colon;&fjlig;&amp;"),
+            "\t\n:fj&"
+        );
+    }
+
+    #[test]
+    fn decodes_references_in_a_single_pass() {
+        // `&amp;#106;` is the literal text `&#106;` to a browser, not `j`.
+        assert_eq!(decode_character_references("&amp;#106;"), "&#106;");
+    }
+
+    #[test]
+    fn normalizes_an_href_as_a_browser_reads_it() {
+        assert_eq!(
+            href_as_browser_reads_it(" \u{1}&#1;J&#x0D;a\tv\na&#10;S&Tab;cript&colon;x"),
+            "javascript:x"
+        );
+    }
+
+    #[test]
+    fn rejects_dangerous_schemes_hidden_behind_character_references() {
+        for target in [
+            "&#106;avascript:alert(1)",
+            "&#x6A;avascript:alert(1)",
+            "&#106avascript:alert(1)",
+            "javascript&colon;alert(1)",
+            "java&#09;script:alert(1)",
+            "java&Tab;script:alert(1)",
+            "java\tscript:alert(1)",
+            "java\r\nscript:alert(1)",
+            "&#32;javascript:alert(1)",
+            "&#x64;ata:text/html,x",
+            "&#118;bscript:x",
+        ] {
+            assert!(has_dangerous_scheme(target), "{target:?} was not rejected");
+        }
+    }
+
+    #[test]
+    fn allows_targets_whose_references_spell_no_dangerous_scheme() {
+        for target in [
+            "&amp;#106;avascript:alert(1)",
+            "https://example.com/?a=1&amp;b=2",
+            "&#104;ttps://example.com",
+            "page.html#&#106;avascript:x",
+        ] {
+            assert!(!has_dangerous_scheme(target), "{target:?} was rejected");
+        }
+    }
+
+    #[test]
+    fn self_href_reads_the_data_uri_as_a_browser_does() {
+        // An encoded raster data URI is still exempt; an encoded SVG one from
+        // an author-supplied target is still rejected.
+        assert!(!has_dangerous_self_href(
+            "&#100;ata:image/png;base64,x",
+            true
+        ));
+        assert!(has_dangerous_self_href(
+            "&#100;ata:image/&#115;vg+xml,x",
+            true
+        ));
+        assert!(has_dangerous_self_href("&#106;avascript:x", false));
     }
 }
