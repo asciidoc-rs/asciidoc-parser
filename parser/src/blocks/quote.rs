@@ -114,7 +114,7 @@ impl<'src> QuoteBlock<'src> {
     /// [`FindBlocks`](crate::blocks::FindBlocks).
     ///
     /// [`Document`]: crate::Document
-    pub fn child_blocks(&'src self) -> ChildBlocks<'src> {
+    pub fn child_blocks(&self) -> ChildBlocks<'_> {
         ChildBlocks::from_slice(self.blocks())
     }
 
@@ -843,17 +843,20 @@ impl<'src> IsBlock<'src> for QuoteBlock<'src> {
         self.type_.name().into()
     }
 
-    fn declared_style(&'src self) -> Option<&'src str> {
+    fn declared_style<'a>(&'a self) -> Option<&'a str>
+    where
+        'src: 'a,
+    {
         self.meta
             .attrlist()
             .and_then(|attrlist| attrlist.block_style())
     }
 
-    fn rendered_html_content(&'src self) -> Option<&'src str> {
+    fn rendered_html_content(&self) -> Option<&str> {
         self.content.as_ref().map(|content| content.rendered_html())
     }
 
-    fn inlines(&'src self) -> Option<&'src [InlineNode<'src>]> {
+    fn inlines(&self) -> Option<&[InlineNode<'src>]> {
         self.content.as_ref().map(|content| content.inlines())
     }
 
@@ -874,7 +877,7 @@ impl<'src> IsBlock<'src> for QuoteBlock<'src> {
         self.content.as_mut()
     }
 
-    fn title_source(&'src self) -> Option<Span<'src>> {
+    fn title_source(&self) -> Option<Span<'src>> {
         self.meta.title_source()
     }
 
@@ -886,15 +889,15 @@ impl<'src> IsBlock<'src> for QuoteBlock<'src> {
         self.meta.title()
     }
 
-    fn anchor(&'src self) -> Option<Span<'src>> {
+    fn anchor(&self) -> Option<Span<'src>> {
         self.meta.anchor()
     }
 
-    fn anchor_reftext(&'src self) -> Option<Span<'src>> {
+    fn anchor_reftext(&self) -> Option<Span<'src>> {
         self.meta.anchor_reftext()
     }
 
-    fn attrlist(&'src self) -> Option<&'src Attrlist<'src>> {
+    fn attrlist(&self) -> Option<&Attrlist<'src>> {
         self.meta.attrlist()
     }
 }

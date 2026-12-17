@@ -765,7 +765,7 @@ impl<'src> IsBlock<'src> for Document {
         "document".into()
     }
 
-    fn title_source(&'src self) -> Option<Span<'src>> {
+    fn title_source(&self) -> Option<Span<'src>> {
         // Document title is reflected in the Header.
         None
     }
@@ -775,28 +775,34 @@ impl<'src> IsBlock<'src> for Document {
         None
     }
 
-    fn id(&'src self) -> Option<&'src str> {
+    fn id<'a>(&'a self) -> Option<&'a str>
+    where
+        'src: 'a,
+    {
         // A document ID is assigned with a block attribute line above the
         // document title and is reflected in the Header.
         self.internal.borrow_dependent().header.id()
     }
 
-    fn roles(&'src self) -> Vec<&'src str> {
+    fn roles<'a>(&'a self) -> Vec<&'a str>
+    where
+        'src: 'a,
+    {
         // Document role(s) are assigned with a block attribute line above the
         // document title and are reflected in the Header (the default
         // implementation reads `attrlist()`, which a document does not have).
         self.internal.borrow_dependent().header.roles()
     }
 
-    fn anchor(&'src self) -> Option<Span<'src>> {
+    fn anchor(&self) -> Option<Span<'src>> {
         None
     }
 
-    fn anchor_reftext(&'src self) -> Option<Span<'src>> {
+    fn anchor_reftext(&self) -> Option<Span<'src>> {
         None
     }
 
-    fn attrlist(&'src self) -> Option<&'src Attrlist<'src>> {
+    fn attrlist(&self) -> Option<&Attrlist<'src>> {
         // Document attributes are reflected in the Header.
         None
     }

@@ -47,7 +47,7 @@ impl<'src> SectionBlock<'src> {
     /// [`FindBlocks`](crate::blocks::FindBlocks).
     ///
     /// [`Document`]: crate::Document
-    pub fn child_blocks(&'src self) -> ChildBlocks<'src> {
+    pub fn child_blocks(&self) -> ChildBlocks<'_> {
         ChildBlocks::from_slice(&self.blocks)
     }
 
@@ -658,12 +658,12 @@ impl<'src> SectionBlock<'src> {
 
     /// Return the processed section title after substitutions have been
     /// applied.
-    pub fn section_title(&'src self) -> &'src str {
+    pub fn section_title(&self) -> &str {
         self.section_title.rendered_html()
     }
 
     /// Return the type of this section (normal or appendix).
-    pub fn section_type(&'src self) -> SectionType {
+    pub fn section_type(&self) -> SectionType {
         self.section_type
     }
 
@@ -671,7 +671,7 @@ impl<'src> SectionBlock<'src> {
     /// in the `IsBlock` trait to retrieve the effective ID for this block,
     /// which considers both auto-generated IDs and manually-set IDs.
     #[cfg(test)]
-    pub(crate) fn section_id(&'src self) -> Option<&'src str> {
+    pub(crate) fn section_id(&self) -> Option<&str> {
         self.section_id.as_deref()
     }
 
@@ -681,7 +681,7 @@ impl<'src> SectionBlock<'src> {
     /// (one with a style such as `preface` or `glossary`) and the sections
     /// nested in it are numbered only when `sectnums` is `all`; an appendix
     /// is always lettered.
-    pub fn section_number(&'src self) -> Option<&'src SectionNumber> {
+    pub fn section_number(&self) -> Option<&SectionNumber> {
         self.section_number.as_ref()
     }
 
@@ -765,9 +765,8 @@ impl<'src> SectionBlock<'src> {
     /// Returns the ID under which this section is registered in the catalog, if
     /// any, as an owned string.
     ///
-    /// Mirrors the effective-ID precedence of [`IsBlock::id`] (attribute-list
-    /// ID, then explicit anchor, then the auto-generated section ID) but
-    /// without the `&'src self` borrow, so the document-order title
+    /// This is [`IsBlock::id`] (attribute-list ID, then explicit anchor, then
+    /// the auto-generated section ID) copied out, so the document-order title
     /// resolution pass can key titles by ID while walking `&mut` blocks.
     pub(crate) fn reference_id(&self) -> Option<String> {
         self.meta
@@ -877,7 +876,7 @@ impl<'src> IsBlock<'src> for SectionBlock<'src> {
         &mut self.blocks
     }
 
-    fn title_source(&'src self) -> Option<Span<'src>> {
+    fn title_source(&self) -> Option<Span<'src>> {
         self.meta.title_source()
     }
 
@@ -889,15 +888,15 @@ impl<'src> IsBlock<'src> for SectionBlock<'src> {
         self.meta.title()
     }
 
-    fn anchor(&'src self) -> Option<Span<'src>> {
+    fn anchor(&self) -> Option<Span<'src>> {
         self.meta.anchor()
     }
 
-    fn anchor_reftext(&'src self) -> Option<Span<'src>> {
+    fn anchor_reftext(&self) -> Option<Span<'src>> {
         self.meta.anchor_reftext()
     }
 
-    fn attrlist(&'src self) -> Option<&'src Attrlist<'src>> {
+    fn attrlist(&self) -> Option<&Attrlist<'src>> {
         self.meta.attrlist()
     }
 
@@ -905,7 +904,10 @@ impl<'src> IsBlock<'src> for SectionBlock<'src> {
         self.meta.caption()
     }
 
-    fn id(&'src self) -> Option<&'src str> {
+    fn id<'a>(&'a self) -> Option<&'a str>
+    where
+        'src: 'a,
+    {
         // An explicit ID above the heading wins, and an attribute-list ID
         // (`[id=…]`/`[#id]`) takes precedence over a `[[id]]` block anchor —
         // matching the precedence used when the section registers itself in the

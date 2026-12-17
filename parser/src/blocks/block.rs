@@ -1200,7 +1200,10 @@ impl<'src> IsBlock<'src> for Block<'src> {
         }
     }
 
-    fn declared_style(&'src self) -> Option<&'src str> {
+    fn declared_style<'a>(&'a self) -> Option<&'a str>
+    where
+        'src: 'a,
+    {
         match self {
             Self::Simple(b) => b.declared_style(),
             Self::Media(b) => b.declared_style(),
@@ -1219,7 +1222,10 @@ impl<'src> IsBlock<'src> for Block<'src> {
         }
     }
 
-    fn resolved_style(&'src self) -> Option<&'src str> {
+    fn resolved_style<'a>(&'a self) -> Option<&'a str>
+    where
+        'src: 'a,
+    {
         match self {
             Self::Simple(b) => b.resolved_style(),
             Self::Media(b) => b.resolved_style(),
@@ -1238,7 +1244,7 @@ impl<'src> IsBlock<'src> for Block<'src> {
         }
     }
 
-    fn rendered_html_content(&'src self) -> Option<&'src str> {
+    fn rendered_html_content(&self) -> Option<&str> {
         match self {
             Self::Simple(b) => b.rendered_html_content(),
             Self::Media(b) => b.rendered_html_content(),
@@ -1257,7 +1263,7 @@ impl<'src> IsBlock<'src> for Block<'src> {
         }
     }
 
-    fn inlines(&'src self) -> Option<&'src [InlineNode<'src>]> {
+    fn inlines(&self) -> Option<&[InlineNode<'src>]> {
         match self {
             Self::Simple(b) => b.inlines(),
             Self::Media(b) => b.inlines(),
@@ -1333,7 +1339,7 @@ impl<'src> IsBlock<'src> for Block<'src> {
         }
     }
 
-    fn title_source(&'src self) -> Option<Span<'src>> {
+    fn title_source(&self) -> Option<Span<'src>> {
         match self {
             Self::Simple(b) => b.title_source(),
             Self::Media(b) => b.title_source(),
@@ -1428,7 +1434,10 @@ impl<'src> IsBlock<'src> for Block<'src> {
         }
     }
 
-    fn id(&'src self) -> Option<&'src str> {
+    fn id<'a>(&'a self) -> Option<&'a str>
+    where
+        'src: 'a,
+    {
         // Three variants override the trait default:
         //
         // * A `MediaBlock` additionally recognizes a named `id=` _inside_ its
@@ -1457,7 +1466,7 @@ impl<'src> IsBlock<'src> for Block<'src> {
         }
     }
 
-    fn anchor(&'src self) -> Option<Span<'src>> {
+    fn anchor(&self) -> Option<Span<'src>> {
         match self {
             Self::Simple(b) => b.anchor(),
             Self::Media(b) => b.anchor(),
@@ -1476,7 +1485,7 @@ impl<'src> IsBlock<'src> for Block<'src> {
         }
     }
 
-    fn anchor_reftext(&'src self) -> Option<Span<'src>> {
+    fn anchor_reftext(&self) -> Option<Span<'src>> {
         match self {
             Self::Simple(b) => b.anchor_reftext(),
             Self::Media(b) => b.anchor_reftext(),
@@ -1495,7 +1504,7 @@ impl<'src> IsBlock<'src> for Block<'src> {
         }
     }
 
-    fn attrlist(&'src self) -> Option<&'src Attrlist<'src>> {
+    fn attrlist(&self) -> Option<&Attrlist<'src>> {
         match self {
             Self::Simple(b) => b.attrlist(),
             Self::Media(b) => b.attrlist(),

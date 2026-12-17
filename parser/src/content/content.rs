@@ -504,7 +504,7 @@ impl<'src> Content<'src> {
     /// [`Parser::with_inline_renderer`](crate::Parser::with_inline_renderer)
     /// drives this output too; [`render_with`](Self::render_with) folds the
     /// same tree through any renderer supplied at render time instead.
-    pub fn rendered_html(&'src self) -> &'src str {
+    pub fn rendered_html(&self) -> &str {
         self.rendered.as_ref()
     }
 

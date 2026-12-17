@@ -173,17 +173,17 @@ impl<'src> Attribute<'src> {
     }
 
     /// Return a [`Span`] describing the attribute name.
-    pub fn name(&'src self) -> &'src Span<'src> {
+    pub fn name(&self) -> &Span<'src> {
         &self.name
     }
 
     /// Return a [`Span`] containing the attribute's raw value (if present).
-    pub fn raw_value(&'src self) -> Option<Span<'src>> {
+    pub fn raw_value(&self) -> Option<Span<'src>> {
         self.value_source
     }
 
     /// Return the attribute's interpolated value.
-    pub fn value(&'src self) -> &'src InterpretedValue {
+    pub fn value(&self) -> &InterpretedValue {
         &self.value
     }
 }
@@ -203,7 +203,7 @@ impl<'src> IsBlock<'src> for Attribute<'src> {
         "attribute".into()
     }
 
-    fn title_source(&'src self) -> Option<Span<'src>> {
+    fn title_source(&self) -> Option<Span<'src>> {
         None
     }
 
@@ -211,15 +211,15 @@ impl<'src> IsBlock<'src> for Attribute<'src> {
         None
     }
 
-    fn anchor(&'src self) -> Option<Span<'src>> {
+    fn anchor(&self) -> Option<Span<'src>> {
         None
     }
 
-    fn anchor_reftext(&'src self) -> Option<Span<'src>> {
+    fn anchor_reftext(&self) -> Option<Span<'src>> {
         None
     }
 
-    fn attrlist(&'src self) -> Option<&'src Attrlist<'src>> {
+    fn attrlist(&self) -> Option<&Attrlist<'src>> {
         None
     }
 }

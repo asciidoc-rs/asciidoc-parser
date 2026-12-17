@@ -33,7 +33,7 @@ pub trait IsBlock<'src>: Debug + Eq + PartialEq {
     ///
     /// This content will contain the text _after_ substitutions have been
     /// applied.
-    fn rendered_html_content(&'src self) -> Option<&'src str> {
+    fn rendered_html_content(&self) -> Option<&str> {
         None
     }
 
@@ -50,7 +50,7 @@ pub trait IsBlock<'src>: Debug + Eq + PartialEq {
     /// `None` a block with no directly-contained content returns.
     /// See [`Content::inlines`](crate::content::Content::inlines) for the
     /// tree's guarantees.
-    fn inlines(&'src self) -> Option<&'src [InlineNode<'src>]> {
+    fn inlines(&self) -> Option<&[InlineNode<'src>]> {
         None
     }
 
@@ -73,7 +73,10 @@ pub trait IsBlock<'src>: Debug + Eq + PartialEq {
     /// performed by this function.
     ///
     /// [`raw_context()`]: Self::raw_context
-    fn resolved_context(&'src self) -> CowStr<'src> {
+    fn resolved_context<'a>(&'a self) -> CowStr<'a>
+    where
+        'src: 'a,
+    {
         if let Some(declared_style) = self.declared_style() {
             if is_built_in_context(declared_style) {
                 return declared_style.into();
@@ -134,7 +137,10 @@ pub trait IsBlock<'src>: Debug + Eq + PartialEq {
     ///
     /// That value is then interpreted and resolved. That interpretation is not
     /// performed by this function.
-    fn declared_style(&'src self) -> Option<&'src str> {
+    fn declared_style<'a>(&'a self) -> Option<&'a str>
+    where
+        'src: 'a,
+    {
         self.attrlist()
             .and_then(|attrlist| attrlist.nth_attribute(1))
             .and_then(|attr| attr.block_style())
@@ -156,7 +162,10 @@ pub trait IsBlock<'src>: Debug + Eq + PartialEq {
     /// override it.
     ///
     /// [`declared_style()`]: Self::declared_style
-    fn resolved_style(&'src self) -> Option<&'src str> {
+    fn resolved_style<'a>(&'a self) -> Option<&'a str>
+    where
+        'src: 'a,
+    {
         self.declared_style()
     }
 
@@ -214,7 +223,10 @@ pub trait IsBlock<'src>: Debug + Eq + PartialEq {
     /// * Goal 1
     /// * Goal 2
     /// ```
-    fn id(&'src self) -> Option<&'src str> {
+    fn id<'a>(&'a self) -> Option<&'a str>
+    where
+        'src: 'a,
+    {
         self.anchor()
             .map(|a| a.data())
             .or_else(|| self.attrlist().and_then(|attrlist| attrlist.id()))
@@ -241,7 +253,10 @@ pub trait IsBlock<'src>: Debug + Eq + PartialEq {
     /// `sidebarblock.role1`).
     ///
     /// [named attribute]: https://docs.asciidoctor.org/asciidoc/latest/attributes/positional-and-named-attributes/#named
-    fn roles(&'src self) -> Vec<&'src str> {
+    fn roles<'a>(&'a self) -> Vec<&'a str>
+    where
+        'src: 'a,
+    {
         match self.attrlist() {
             Some(attrlist) => attrlist.roles(),
             None => vec![],
@@ -312,7 +327,10 @@ pub trait IsBlock<'src>: Debug + Eq + PartialEq {
     /// ```
     ///
     /// [named attribute]: https://docs.asciidoctor.org/asciidoc/latest/attributes/positional-and-named-attributes/#named
-    fn options(&'src self) -> Vec<&'src str> {
+    fn options<'a>(&'a self) -> Vec<&'a str>
+    where
+        'src: 'a,
+    {
         match self.attrlist() {
             Some(attrlist) => attrlist.options(),
             None => vec![],
@@ -324,13 +342,16 @@ pub trait IsBlock<'src>: Debug + Eq + PartialEq {
     /// See [`options()`] for a description of option syntax.
     ///
     /// [`options()`]: Self::options
-    fn has_option<N: AsRef<str>>(&'src self, name: N) -> bool {
+    fn has_option<'a, N: AsRef<str>>(&'a self, name: N) -> bool
+    where
+        'src: 'a,
+    {
         self.attrlist()
             .is_some_and(|attrlist| attrlist.has_option(name))
     }
 
     /// Returns the source text for the title for this block, if present.
-    fn title_source(&'src self) -> Option<Span<'src>>;
+    fn title_source(&self) -> Option<Span<'src>>;
 
     /// Returns the rendered title for this block, if present.
     fn title(&self) -> Option<&str>;
@@ -377,17 +398,17 @@ pub trait IsBlock<'src>: Debug + Eq + PartialEq {
     }
 
     /// Returns the anchor for this block, if present.
-    fn anchor(&'src self) -> Option<Span<'src>>;
+    fn anchor(&self) -> Option<Span<'src>>;
 
     /// Returns the reference text for this block's anchor, if present.
-    fn anchor_reftext(&'src self) -> Option<Span<'src>>;
+    fn anchor_reftext(&self) -> Option<Span<'src>>;
 
     /// Returns the attribute list for this block, if present.
-    fn attrlist(&'src self) -> Option<&'src Attrlist<'src>>;
+    fn attrlist(&self) -> Option<&Attrlist<'src>>;
 
     /// Returns the default substitution group that is applied unless you
     /// customize the substitutions for a particular element.
-    fn substitution_group(&'src self) -> SubstitutionGroup {
+    fn substitution_group(&self) -> SubstitutionGroup {
         SubstitutionGroup::Normal
     }
 }

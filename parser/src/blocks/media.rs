@@ -86,7 +86,7 @@ impl<'src> MediaBlock<'src> {
     /// iterator is always empty. See [`FindBlocks`](crate::blocks::FindBlocks)
     /// to search from a [`Block`](crate::blocks::Block) or
     /// [`Document`](crate::Document).
-    pub fn child_blocks(&'src self) -> ChildBlocks<'src> {
+    pub fn child_blocks(&self) -> ChildBlocks<'_> {
         ChildBlocks::empty()
     }
 
@@ -230,7 +230,7 @@ impl<'src> MediaBlock<'src> {
     /// This is the target exactly as written in the source, _before_ any
     /// attribute references within it are resolved. See
     /// [`resolved_target()`](Self::resolved_target) for the resolved form.
-    pub fn target(&'src self) -> Option<&'src Span<'src>> {
+    pub fn target(&self) -> Option<&Span<'src>> {
         Some(&self.target)
     }
 
@@ -331,7 +331,7 @@ impl<'src> MediaBlock<'src> {
     /// macro invocation.
     ///
     /// [`attrlist()`]: Self::attrlist()
-    pub fn macro_attrlist(&'src self) -> &'src Attrlist<'src> {
+    pub fn macro_attrlist(&self) -> &Attrlist<'src> {
         &self.macro_attrlist
     }
 }
@@ -350,7 +350,7 @@ impl<'src> IsBlock<'src> for MediaBlock<'src> {
         .into()
     }
 
-    fn title_source(&'src self) -> Option<Span<'src>> {
+    fn title_source(&self) -> Option<Span<'src>> {
         self.meta.title_source()
     }
 
@@ -370,7 +370,10 @@ impl<'src> IsBlock<'src> for MediaBlock<'src> {
         self.meta.number()
     }
 
-    fn id(&'src self) -> Option<&'src str> {
+    fn id<'a>(&'a self) -> Option<&'a str>
+    where
+        'src: 'a,
+    {
         // In addition to a block anchor (`[[id]]`/`[#id]`) or the block
         // attribute list above the macro, a media block may carry its ID as a
         // named `id=` attribute _inside_ the macro attribute list (e.g.
@@ -382,15 +385,15 @@ impl<'src> IsBlock<'src> for MediaBlock<'src> {
             .or_else(|| self.macro_attrlist.id())
     }
 
-    fn anchor(&'src self) -> Option<Span<'src>> {
+    fn anchor(&self) -> Option<Span<'src>> {
         self.meta.anchor()
     }
 
-    fn anchor_reftext(&'src self) -> Option<Span<'src>> {
+    fn anchor_reftext(&self) -> Option<Span<'src>> {
         self.meta.anchor_reftext()
     }
 
-    fn attrlist(&'src self) -> Option<&'src Attrlist<'src>> {
+    fn attrlist(&self) -> Option<&Attrlist<'src>> {
         self.meta.attrlist()
     }
 }

@@ -35,7 +35,7 @@ impl<'src> ListBlock<'src> {
     /// [`FindBlocks`](crate::blocks::FindBlocks).
     ///
     /// [`Document`]: crate::Document
-    pub fn child_blocks(&'src self) -> ChildBlocks<'src> {
+    pub fn child_blocks(&self) -> ChildBlocks<'_> {
         ChildBlocks::from_slice(&self.items)
     }
 
@@ -470,7 +470,7 @@ impl<'src> IsBlock<'src> for ListBlock<'src> {
         &mut self.items
     }
 
-    fn title_source(&'src self) -> Option<Span<'src>> {
+    fn title_source(&self) -> Option<Span<'src>> {
         self.meta.title_source()
     }
 
@@ -482,19 +482,22 @@ impl<'src> IsBlock<'src> for ListBlock<'src> {
         self.meta.title()
     }
 
-    fn anchor(&'src self) -> Option<Span<'src>> {
+    fn anchor(&self) -> Option<Span<'src>> {
         self.meta.anchor()
     }
 
-    fn anchor_reftext(&'src self) -> Option<Span<'src>> {
+    fn anchor_reftext(&self) -> Option<Span<'src>> {
         self.meta.anchor_reftext()
     }
 
-    fn attrlist(&'src self) -> Option<&'src Attrlist<'src>> {
+    fn attrlist(&self) -> Option<&Attrlist<'src>> {
         self.meta.attrlist()
     }
 
-    fn resolved_style(&'src self) -> Option<&'src str> {
+    fn resolved_style<'a>(&'a self) -> Option<&'a str>
+    where
+        'src: 'a,
+    {
         // A list's resolved style is its declared style, except that a
         // top-level unordered list in a `bibliography` section resolves
         // to `bibliography` even though the author declared no style on

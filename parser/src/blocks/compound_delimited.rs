@@ -41,7 +41,7 @@ impl<'src> CompoundDelimitedBlock<'src> {
     /// [`FindBlocks`](crate::blocks::FindBlocks).
     ///
     /// [`Document`]: crate::Document
-    pub fn child_blocks(&'src self) -> ChildBlocks<'src> {
+    pub fn child_blocks(&self) -> ChildBlocks<'_> {
         ChildBlocks::from_slice(&self.blocks)
     }
 
@@ -221,7 +221,7 @@ impl<'src> IsBlock<'src> for CompoundDelimitedBlock<'src> {
         &mut self.blocks
     }
 
-    fn title_source(&'src self) -> Option<Span<'src>> {
+    fn title_source(&self) -> Option<Span<'src>> {
         self.meta.title_source()
     }
 
@@ -241,15 +241,15 @@ impl<'src> IsBlock<'src> for CompoundDelimitedBlock<'src> {
         self.meta.number()
     }
 
-    fn anchor(&'src self) -> Option<Span<'src>> {
+    fn anchor(&self) -> Option<Span<'src>> {
         self.meta.anchor()
     }
 
-    fn anchor_reftext(&'src self) -> Option<Span<'src>> {
+    fn anchor_reftext(&self) -> Option<Span<'src>> {
         self.meta.anchor_reftext()
     }
 
-    fn attrlist(&'src self) -> Option<&'src Attrlist<'src>> {
+    fn attrlist(&self) -> Option<&Attrlist<'src>> {
         self.meta.attrlist()
     }
 }

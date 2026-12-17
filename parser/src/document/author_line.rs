@@ -45,7 +45,7 @@ impl<'src> AuthorLine<'src> {
     }
 
     /// Return an iterator over the authors in this author line.
-    pub fn authors(&'src self) -> Authors<'src> {
+    pub fn authors(&self) -> Authors<'_> {
         Authors::new(&self.authors)
     }
 }
