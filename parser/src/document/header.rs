@@ -967,9 +967,11 @@ fn is_document_metadata_line(line: Span<'_>) -> bool {
 
     // A `[[anchor]]` block anchor is document metadata when it names a
     // non-empty anchor; the empty `[[]]` form is not (`inner` would be the
-    // two-character `[]`).
-    if inner.starts_with('[') && inner.ends_with(']') {
-        return inner.len() > 2;
+    // two-character `[]`). Any other line that starts with `[[`, such as an
+    // inline anchor at the start of paragraph text (`[[id]]text[x]`), is not
+    // metadata at all: `[` cannot start an attribute list.
+    if inner.starts_with('[') {
+        return inner.len() > 2 && inner.ends_with(']');
     }
 
     true
@@ -1015,8 +1017,9 @@ fn parse_document_metadata<'src>(
     // Drop the enclosing square brackets.
     let inner = line.slice(1..line.len() - 1);
 
-    // A `[[id]]` / `[[id,reftext]]` block anchor still has its inner brackets.
-    if inner.starts_with('[') && inner.ends_with(']') {
+    // A `[[id]]` / `[[id,reftext]]` block anchor still has its inner brackets
+    // (`is_document_metadata_line` has checked the closing one).
+    if inner.starts_with('[') {
         return parse_document_metadata_anchor(inner.slice(1..inner.len() - 1), parser);
     }
 
@@ -3077,6 +3080,23 @@ mod tests {
 
         assert_eq!(header.title(), None);
         assert_eq!(header.id(), None);
+    }
+
+    #[test]
+    fn inline_anchor_line_above_title_is_not_metadata() {
+        // A line that starts with an inline anchor and ends with `]` is
+        // paragraph text, not a block attribute list, so the header has no
+        // title and the line is kept (matching Asciidoctor).
+        let doc = Parser::default().parse("[[a1]]x y[a]\n= Document Title\n\ncontent");
+        let header = doc.header();
+
+        assert_eq!(header.title(), None);
+        assert_eq!(header.id(), None);
+        assert_eq!(
+            rendered_paragraphs(&doc),
+            vec!["<a id=\"a1\"></a>x y[a]\n= Document Title", "content"]
+        );
+        assert!(doc.warnings().next().is_none());
     }
 
     #[test]

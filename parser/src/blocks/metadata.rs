@@ -821,10 +821,13 @@ fn parse_maybe_attrlist_line<'src>(
     // Drop opening and closing braces now that we know they are there.
     let attrlist_src = line.slice(1..line.len() - 1);
 
-    if attrlist_src.starts_with(' ')
-        || attrlist_src.starts_with('\t')
-        || (attrlist_src.starts_with('[') && attrlist_src.ends_with(']'))
-    {
+    // `[` cannot start an attribute list (Asciidoctor's `BlockAttributeLineRx`
+    // leaves it out of the second character's class). A line that starts with
+    // `[[` is block metadata only as a whole-line block anchor, which
+    // `parse_maybe_block_anchor` has already tried, so anything else, such as
+    // an inline anchor at the start of paragraph text (`[[id]]text[x]`), is not
+    // metadata.
+    if attrlist_src.starts_with([' ', '\t', '[']) {
         return None;
     }
 
