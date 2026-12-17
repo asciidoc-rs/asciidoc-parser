@@ -1587,7 +1587,7 @@ pub(super) fn render_xref_segment(
 /// references in block content. Instead, the footnote captures its
 /// cross-references here — as a structured template plus the references in
 /// placeholder order — and they are resolved alongside the block references
-/// (see [`Footnote::resolve_references`]).
+/// (see [`FootnoteEntry::resolve_references`]).
 ///
 /// # Every cross-reference is recorded; not every one is a splice point
 ///
@@ -1609,7 +1609,7 @@ pub(super) fn render_xref_segment(
 /// unresolvable — it is simply baked into its enclosing piece as its
 /// unresolved-fallback rendering rather than addressable by index.
 ///
-/// [`Footnote::resolve_references`]: crate::document::Footnote::resolve_references
+/// [`FootnoteEntry::resolve_references`]: crate::document::FootnoteEntry::resolve_references
 #[derive(Clone, Eq, Hash, PartialEq)]
 pub(crate) struct FootnoteDeferred {
     /// The footnote's structured template: literal runs of already-rendered

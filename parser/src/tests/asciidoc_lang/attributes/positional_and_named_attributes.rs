@@ -2011,7 +2011,7 @@ If there is a closing single quote, and the first character is not an escaped si
                     },
                 },
                 blocks: &[Block::Quote(QuoteBlock {
-                    type_: QuoteType::Quote,
+                    type_: QuoteBlockType::Quote,
                     content_model: ContentModel::Compound,
                     content: None,
                     blocks: &[Block::Simple(SimpleBlock {
@@ -2123,7 +2123,7 @@ That's because the parser already knows to look for the closing square bracket a
                     },
                 },
                 blocks: &[Block::Quote(QuoteBlock {
-                    type_: QuoteType::Quote,
+                    type_: QuoteBlockType::Quote,
                     content_model: ContentModel::Compound,
                     content: None,
                     blocks: &[Block::Simple(SimpleBlock {

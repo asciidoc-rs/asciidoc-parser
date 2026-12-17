@@ -8,7 +8,7 @@ pub(crate) use crate::{
     ASCIIDOCTOR_VERSION, HasSpan, Parser, SafeMode,
     blocks::{
         AdmonitionVariant, ColumnStyle, ContentModel, FindBlocks, Frame, Grid, HorizontalAlignment,
-        IsBlock, QuoteType, SectionType, SimpleBlockStyle, Stripes, VerticalAlignment,
+        IsBlock, QuoteBlockType, SectionType, SimpleBlockStyle, Stripes, VerticalAlignment,
     },
     content::SubstitutionGroup,
     parser::{ModificationContext, RenderContext},

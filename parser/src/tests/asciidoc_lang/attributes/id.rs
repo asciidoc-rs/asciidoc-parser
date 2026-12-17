@@ -667,7 +667,7 @@ ____
         assert_eq!(
             mi.item,
             Block::Quote(QuoteBlock {
-                type_: QuoteType::Quote,
+                type_: QuoteBlockType::Quote,
                 content_model: ContentModel::Compound,
                 content: None,
                 blocks: &[Block::Simple(SimpleBlock {

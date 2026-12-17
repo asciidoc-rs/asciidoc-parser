@@ -33,7 +33,7 @@ pub struct Catalog {
     ///
     /// A nested document (an AsciiDoc table cell) keeps its own footnote list:
     /// footnotes defined inside a cell are *not* shared with the main document.
-    pub(crate) footnotes: Vec<Footnote>,
+    pub(crate) footnotes: Vec<FootnoteEntry>,
 
     /// Images referenced by `image:`/`image::` macros, recorded in document
     /// order while substituting inline macros — but only when the parser was
@@ -335,17 +335,17 @@ impl Catalog {
     }
 
     /// Returns the footnotes registered in this document, in document order.
-    pub fn footnotes(&self) -> &[Footnote] {
+    pub fn footnotes(&self) -> &[FootnoteEntry] {
         &self.footnotes
     }
 
-    /// Registers a newly-defined [`Footnote`].
-    pub(crate) fn register_footnote(&mut self, footnote: Footnote) {
+    /// Registers a newly-defined [`FootnoteEntry`].
+    pub(crate) fn register_footnote(&mut self, footnote: FootnoteEntry) {
         self.footnotes.push(footnote);
     }
 
     /// Returns the registered footnote with the given ID, if one exists.
-    pub(crate) fn footnote_with_id(&self, id: &str) -> Option<&Footnote> {
+    pub(crate) fn footnote_with_id(&self, id: &str) -> Option<&FootnoteEntry> {
         self.footnotes.iter().find(|f| f.id.as_deref() == Some(id))
     }
 
@@ -420,13 +420,13 @@ impl Catalog {
     /// behind. Used to give a nested document (an AsciiDoc table cell) its own
     /// footnote registry so its footnotes are not shared with the enclosing
     /// document.
-    pub(crate) fn take_footnotes(&mut self) -> Vec<Footnote> {
+    pub(crate) fn take_footnotes(&mut self) -> Vec<FootnoteEntry> {
         std::mem::take(&mut self.footnotes)
     }
 
     /// Restores a previously-[taken](Self::take_footnotes) footnote list,
     /// discarding any footnotes registered in the meantime.
-    pub(crate) fn restore_footnotes(&mut self, footnotes: Vec<Footnote>) {
+    pub(crate) fn restore_footnotes(&mut self, footnotes: Vec<FootnoteEntry>) {
         self.footnotes = footnotes;
     }
 
@@ -482,9 +482,9 @@ pub(crate) struct CatalogCheckpoint {
 /// extracted to an item in the document's footnote list. The same footnote can
 /// be referenced from multiple locations by assigning it an ID at the first
 /// occurrence and repeating that ID (with empty text) afterward; only the
-/// defining occurrence produces a `Footnote` entry.
+/// defining occurrence produces a `FootnoteEntry`.
 #[derive(Clone, Eq, Hash, PartialEq)]
-pub struct Footnote {
+pub struct FootnoteEntry {
     /// The footnote's number, assigned in document order via the
     /// `footnote-number` counter. Normally a consecutive integer (`1`, `2`, …),
     /// but stored as a string because the counter honors any seed the document
@@ -524,7 +524,7 @@ pub struct Footnote {
     pub(crate) location: Option<(usize, usize)>,
 }
 
-impl Footnote {
+impl FootnoteEntry {
     /// Resolves any cross-references embedded in this footnote's text using
     /// `resolver`, then rebuilds [`text`](Self::text) from the resolved state.
     /// Any unresolved target is reported in `warnings`.
@@ -562,8 +562,8 @@ impl Footnote {
     /// `--test-threads=1`) found `folded: None` reached exactly once: this
     /// module's own
     /// `a_footnote_folds_when_given_one_and_renders_its_template_otherwise`,
-    /// which builds a bare `Footnote` by hand precisely to exercise this arm.
-    /// No production parse takes it. It is kept regardless — a footnote
+    /// which builds a bare `FootnoteEntry` by hand precisely to exercise this
+    /// arm. No production parse takes it. It is kept regardless — a footnote
     /// whose defining content retained no render attributes would still land
     /// here, and rendering its template is the honest answer to that, better
     /// than leaving the parse-time fallback standing as though resolution
@@ -601,12 +601,12 @@ pub(crate) fn folds_by_index(texts: Vec<(String, String)>) -> BTreeMap<String, S
     texts.into_iter().collect()
 }
 
-impl std::fmt::Debug for Footnote {
+impl std::fmt::Debug for FootnoteEntry {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         // The deferred cross-reference state is an internal implementation
         // detail, omitted unless present so that the (very common)
         // cross-reference-free footnote debugs as a plain field set.
-        let mut s = f.debug_struct("Footnote");
+        let mut s = f.debug_struct("FootnoteEntry");
         s.field("index", &self.index);
         s.field("id", &self.id);
         s.field("text", &self.text);
@@ -724,7 +724,7 @@ mod tests {
     use super::*;
 
     /// Both arms of the fold-or-template choice in
-    /// [`Footnote::resolve_references`], pinned directly.
+    /// [`FootnoteEntry::resolve_references`], pinned directly.
     ///
     /// The fold arm is what every footnote in the crate takes — measured, 55 of
     /// 55 across the suite once the document-order title pass began collecting
@@ -747,8 +747,8 @@ mod tests {
             parser::{CatalogResolver, HtmlInlineRenderer, ReferenceWarnings},
         };
 
-        fn footnote() -> Footnote {
-            Footnote {
+        fn footnote() -> FootnoteEntry {
+            FootnoteEntry {
                 index: "1".to_string(),
                 id: None,
                 text: "the parse-time fallback".to_string(),
