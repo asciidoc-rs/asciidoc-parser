@@ -193,6 +193,15 @@ fn warn_still_fires_for_a_doctitle_reference_that_is_never_defined() {
         warnings[0].warning,
         WarningType::SkippingReferenceToMissingAttribute("never-defined".to_string())
     );
+    assert_eq!(
+        warnings[0].source,
+        Span {
+            data: "{never-defined}",
+            line: 2,
+            col: 3,
+            offset: 27,
+        }
+    );
 }
 
 #[test]

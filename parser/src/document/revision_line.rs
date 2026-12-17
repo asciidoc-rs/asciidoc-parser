@@ -21,28 +21,42 @@ pub struct RevisionLine<'src> {
 
 impl<'src> RevisionLine<'src> {
     pub(crate) fn parse(source: Span<'src>, parser: &mut Parser) -> Self {
-        let (left_of_colon, revremark) = if let Some((loc, remark)) = source.split_once(':') {
-            (loc.to_owned(), Some(remark.trim().to_owned()))
+        let (left_of_colon, revremark) = if let Some(colon) = source.data().find(':') {
+            (
+                source.slice_to(..colon),
+                Some(source.slice_from(colon + 1..).trim_surrounding_whitespace()),
+            )
         } else {
-            (source.data().to_owned(), None)
+            (source, None)
         };
 
-        let (revnumber, revdate) = if let Some((rev, date)) = left_of_colon.split_once(',') {
+        let (revnumber, revdate) = if let Some(comma) = left_of_colon.data().find(',') {
             // When there's a comma, we have a revision number followed by a
             // date.
-            let rev_trimmed = rev.trim();
+            let rev_trimmed = left_of_colon
+                .slice_to(..comma)
+                .trim_surrounding_whitespace();
+
             let cleaned_rev = strip_non_numeric_prefix(rev_trimmed);
-            (Some(cleaned_rev), date.trim().to_owned())
+
+            (
+                Some(cleaned_rev),
+                Some(
+                    left_of_colon
+                        .slice_from(comma + 1..)
+                        .trim_surrounding_whitespace(),
+                ),
+            )
         } else {
             // No comma: Check if this is a standalone revision number.
-            let trimmed = left_of_colon.trim();
-            if is_valid_standalone_revision(trimmed) {
+            let trimmed = left_of_colon.trim_surrounding_whitespace();
+            if is_valid_standalone_revision(trimmed.data()) {
                 // This is a standalone revision number (like "v1.2.3").
                 let cleaned_rev = strip_non_numeric_prefix(trimmed);
-                (Some(cleaned_rev), String::new())
+                (Some(cleaned_rev), None)
             } else {
                 // This is just a date or other content, not a revision number.
-                (None, trimmed.to_owned())
+                (None, Some(trimmed))
             }
         };
 
@@ -51,22 +65,22 @@ impl<'src> RevisionLine<'src> {
         // component written as an attribute reference (e.g.
         // `{project-version}`) is reflected in `doc.attr` with its
         // value resolved rather than as the raw `{...}` text.
-        let revnumber = revnumber.map(|s| {
-            let resolved = apply_header_subs(&s, parser);
+        let revnumber = revnumber.map(|span| {
+            let resolved = apply_header_subs(span, parser);
             parser.set_attribute_by_value_from_header("revnumber", &resolved);
             resolved
         });
 
-        let revdate = {
-            let resolved = apply_header_subs(&revdate, parser);
+        let revdate = revdate.map_or_else(String::new, |span| {
+            let resolved = apply_header_subs(span, parser);
             if !resolved.is_empty() {
                 parser.set_attribute_by_value_from_header("revdate", &resolved);
             }
             resolved
-        };
+        });
 
-        let revremark = revremark.map(|s| {
-            let resolved = apply_header_subs(&s, parser);
+        let revremark = revremark.map(|span| {
+            let resolved = apply_header_subs(span, parser);
             parser.set_attribute_by_value_from_header("revremark", &resolved);
             resolved
         });
@@ -120,10 +134,8 @@ impl<'src> HasSpan<'src> for RevisionLine<'src> {
     }
 }
 
-fn apply_header_subs(source: &str, parser: &Parser) -> String {
-    let span = Span::new(source);
-
-    let mut content = Content::from(span);
+fn apply_header_subs(source: Span<'_>, parser: &Parser) -> String {
+    let mut content = Content::from(source);
     SubstitutionGroup::Header.apply(&mut content, parser, None);
 
     content.rendered_html().to_string()
@@ -133,11 +145,11 @@ fn is_valid_standalone_revision(s: &str) -> bool {
     STANDALONE_REVISION.is_match(s)
 }
 
-fn strip_non_numeric_prefix(s: &str) -> String {
+fn strip_non_numeric_prefix(span: Span<'_>) -> Span<'_> {
     NON_NUMERIC_PREFIX
-        .captures(s)
+        .captures(span.data())
         .and_then(|captures| captures.get(1))
-        .map_or_else(|| s.to_owned(), |m| m.as_str().to_owned())
+        .map_or(span, |m| span.slice(m.range()))
 }
 
 static STANDALONE_REVISION: LazyLock<Regex> = LazyLock::new(|| {
@@ -554,5 +566,95 @@ mod tests {
             parser.attribute_value("revremark").as_maybe_str(),
             Some("remark")
         );
+    }
+
+    mod missing_attribute_spans {
+        #![allow(clippy::panic)]
+
+        use crate::tests::prelude::*;
+
+        #[test]
+        fn missing_attribute_warnings_preserve_document_relative_spans() {
+            let mut parser = Parser::default().with_intrinsic_attribute(
+                "attribute-missing",
+                "warn",
+                ModificationContext::ApiOrDocumentBody,
+            );
+            let doc = parser.parse("= Café\nAuthor\nv{rev}, Café {date}: Café {remark}");
+            let warnings: Vec<_> = doc.warnings().collect();
+
+            let [w0, w1, w2] = warnings.as_slice() else {
+                panic!("expected 3 warnings, got {warnings:?}");
+            };
+
+            assert_eq!(
+                w0.warning,
+                WarningType::SkippingReferenceToMissingAttribute("rev".to_string()),
+            );
+            assert_eq!(
+                w0.source,
+                Span {
+                    data: "{rev}",
+                    line: 3,
+                    col: 2,
+                    offset: 16,
+                },
+            );
+            assert_eq!(
+                w1.warning,
+                WarningType::SkippingReferenceToMissingAttribute("date".to_string()),
+            );
+            assert_eq!(
+                w1.source,
+                Span {
+                    data: "{date}",
+                    line: 3,
+                    col: 14,
+                    offset: 29,
+                },
+            );
+            assert_eq!(
+                w2.warning,
+                WarningType::SkippingReferenceToMissingAttribute("remark".to_string()),
+            );
+            assert_eq!(
+                w2.source,
+                Span {
+                    data: "{remark}",
+                    line: 3,
+                    col: 27,
+                    offset: 43,
+                },
+            );
+        }
+
+        #[test]
+        fn date_only_revision_line_missing_attribute_preserves_document_relative_span() {
+            let mut parser = Parser::default().with_intrinsic_attribute(
+                "attribute-missing",
+                "warn",
+                ModificationContext::ApiOrDocumentBody,
+            );
+            let doc = parser.parse("= Café\nAuthor\nCafé {date}");
+            let warnings: Vec<_> = doc.warnings().collect();
+
+            let [warning] = warnings.as_slice() else {
+                panic!("expected 1 warning, got {warnings:?}");
+            };
+
+            assert_eq!(
+                warning.warning,
+                WarningType::SkippingReferenceToMissingAttribute("date".to_string()),
+            );
+            assert_eq!(
+                warning.source,
+                Span {
+                    data: "{date}",
+                    line: 3,
+                    col: 6,
+                    offset: 21,
+                },
+            );
+        }
     }
 }

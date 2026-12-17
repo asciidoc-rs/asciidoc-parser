@@ -25,9 +25,9 @@ pub struct AuthorLine<'src> {
 
 impl<'src> AuthorLine<'src> {
     pub(crate) fn parse(source: Span<'src>, parser: &mut Parser) -> Self {
-        let authors: Vec<Author> = split_authors(source.data())
+        let authors: Vec<Author> = split_authors(source)
             .into_iter()
-            .filter_map(|raw_author| Author::parse(raw_author, parser, false))
+            .filter_map(|raw_author| Author::parse_from_line(raw_author, parser))
             .collect();
 
         // Populate the derived author document attributes from the implicit
@@ -77,7 +77,9 @@ static NUMERIC_CHARACTER_REFERENCE: LazyLock<Regex> = LazyLock::new(|| {
 /// Semicolons that terminate a numeric HTML character reference (such as
 /// `&#174;`) are never treated as separators, even when followed by a space, so
 /// a name like `AsciiDoc&#174; WG` is not split apart.
-fn split_authors(data: &str) -> Vec<&str> {
+fn split_authors(source: Span<'_>) -> Vec<Span<'_>> {
+    let data = source.data();
+
     // Byte offsets of the semicolons that terminate a numeric character
     // reference; these are excluded from consideration as separators.
     let char_ref_terminators: Vec<usize> = NUMERIC_CHARACTER_REFERENCE
@@ -86,7 +88,7 @@ fn split_authors(data: &str) -> Vec<&str> {
         .collect();
 
     let bytes = data.as_bytes();
-    let mut authors: Vec<&str> = Vec::new();
+    let mut authors: Vec<Span<'_>> = Vec::new();
     let mut start = 0;
 
     for (index, c) in data.char_indices() {
@@ -102,12 +104,12 @@ fn split_authors(data: &str) -> Vec<&str> {
         };
 
         if is_separator {
-            authors.push(&data[start..index]);
+            authors.push(source.slice(start..index));
             start = index + 1;
         }
     }
 
-    authors.push(&data[start..]);
+    authors.push(source.slice_from(start..));
     authors
 }
 
