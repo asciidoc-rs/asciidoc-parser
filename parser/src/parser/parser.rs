@@ -1101,8 +1101,10 @@ impl Parser {
         synthesized_attr(name, &self.attribute_values)
     }
 
-    /// Returns the attribute definition that decides whether a document
-    /// attribute entry may write `name`: the
+    /// Returns the attribute definition that decides whether a document write
+    /// (an attribute entry, or a `{counter:…}` / `{counter2:…}` directive —
+    /// see [`attribute_is_locked`](Self::attribute_is_locked)) may change
+    /// `name`: the
     /// [`effective_attribute`](Self::effective_attribute), or failing that
     /// the write lock on an inactive `safe-mode-*` flag (see
     /// [`inactive_safe_mode_flag_lock`]). That lock is kept out of
@@ -3333,7 +3335,11 @@ impl Parser {
     /// *locked* against modification by a counter: it has an effective value
     /// whose [`ModificationContext`] is
     /// [`ApiOnly`](ModificationContext::ApiOnly) — an API-set override or a
-    /// locked built-in such as `max-include-depth`.
+    /// locked built-in such as `max-include-depth` — or that is an inactive
+    /// `safe-mode-*` flag (see
+    /// [`effective_attribute_for_write`](Self::effective_attribute_for_write)),
+    /// so a `{counter:…}` / `{counter2:…}` directive cannot define one any more
+    /// than an attribute entry can.
     ///
     /// This mirrors Asciidoctor's `Document#attribute_locked?`, which is `true`
     /// exactly for an attribute supplied through the API (its
@@ -3345,7 +3351,7 @@ impl Parser {
     /// from the body, yet a counter *may* advance it (matching Asciidoctor,
     /// where `{counter:outfilesuffix}` moves it while it is not API-locked).
     fn attribute_is_locked(&self, name: &str) -> bool {
-        self.effective_attribute(name)
+        self.effective_attribute_for_write(name)
             .is_some_and(|a| a.modification_context == ModificationContext::ApiOnly)
     }
 

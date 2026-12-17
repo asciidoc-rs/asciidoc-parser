@@ -181,3 +181,56 @@ fn issue_1472_document_cannot_unset_active_safe_mode_flag() {
         assert_eq!(rendered_paragraphs(&doc), vec!["DEFINED"], "{safe:?}");
     }
 }
+
+#[test]
+fn issue_1472_counter_cannot_define_inactive_safe_mode_flag() {
+    for safe in ALL_SAFE_MODES {
+        for other in ALL_SAFE_MODES.into_iter().filter(|m| *m != safe) {
+            let flag = flag_for(other);
+
+            for directive in ["counter", "counter2"] {
+                let mut parser = Parser::default().with_safe_mode(safe);
+
+                let doc = parser.parse(&format!(
+                    ":probe: {{{directive}:{flag}}}\n\nifdef::{flag}[]\nDEFINED\nendif::[]\n"
+                ));
+
+                assert!(
+                    !parser.has_attribute(flag),
+                    "{safe:?}: {{{directive}:{flag}}} defined {flag}"
+                );
+
+                assert!(
+                    rendered_paragraphs(&doc)
+                        .iter()
+                        .all(|p| !p.contains("DEFINED")),
+                    "{safe:?}: ifdef::{flag}[] evaluated true after {{{directive}:{flag}}}"
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn counter_cannot_enable_allow_uri_read() {
+    for safe in ALL_SAFE_MODES {
+        for directive in ["counter", "counter2"] {
+            let mut parser = uri_parser(safe);
+
+            let doc = parser.parse(&format!(
+                ":probe: {{{directive}:allow-uri-read}}\n\ninclude::{URI}[]\n"
+            ));
+
+            assert!(
+                !parser.is_attribute_set("allow-uri-read"),
+                "{safe:?}: {{{directive}:allow-uri-read}} set allow-uri-read"
+            );
+
+            let paras = rendered_paragraphs(&doc);
+            assert!(
+                paras.iter().all(|p| !p.contains(REMOTE_CONTENT)),
+                "{safe:?}: URI content was fetched: {paras:?}"
+            );
+        }
+    }
+}
