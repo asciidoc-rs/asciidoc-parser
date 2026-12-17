@@ -3,6 +3,7 @@ use crate::{HasSpan, Span, strings::CowStr};
 /// A callout number in verbatim content (`<1>`, `<.>`, or `<!--1-->` for
 /// XML).
 #[derive(Clone, Debug, Eq, PartialEq)]
+#[non_exhaustive]
 pub struct Callout<'src> {
     /// The callout number to display. For an automatically-numbered callout
     /// (`<.>`) this is the resolved sequential number.

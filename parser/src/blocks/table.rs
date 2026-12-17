@@ -45,10 +45,12 @@ fn absolute_cell_directive_origin(
 ) -> Option<SourceLine> {
     let deferred = deferred?;
     match cell_origin {
-        Some(cell_origin) if deferred.0.as_deref() == cell_origin.0.as_deref() => Some(SourceLine(
-            cell_origin.0.clone(),
-            cell_origin.1 + deferred.1.saturating_sub(1),
-        )),
+        Some(cell_origin) if deferred.file.as_deref() == cell_origin.file.as_deref() => {
+            Some(SourceLine::new(
+                cell_origin.file.clone(),
+                cell_origin.line + deferred.line.saturating_sub(1),
+            ))
+        }
         _ => Some(deferred),
     }
 }
@@ -1868,7 +1870,7 @@ fn process_content<'src>(
             } else {
                 parser.owned_cell_original_file_and_line(trimmed.line())
             };
-            let cell_origin_file = cell_origin.as_ref().and_then(|sl| sl.0.clone());
+            let cell_origin_file = cell_origin.as_ref().and_then(|sl| sl.file.clone());
 
             // Re-run the preprocessor over the cell content, naming the file it
             // came from so an unresolved directive is attributed to it. Keep
@@ -3474,7 +3476,7 @@ mod tests {
 
     #[test]
     fn absolute_cell_directive_origin_resolves_locations() {
-        let cell_origin = SourceLine(Some("outer.adoc".to_owned()), 5);
+        let cell_origin = SourceLine::new(Some("outer.adoc".to_owned()), 5);
 
         // No deferred origin (e.g. an unresolved include target): stays None.
         assert_eq!(
@@ -3486,20 +3488,20 @@ mod tests {
         // absolute within that file.
         assert_eq!(
             absolute_cell_directive_origin(
-                Some(SourceLine(Some("inc.adoc".to_owned()), 3)),
+                Some(SourceLine::new(Some("inc.adoc".to_owned()), 3)),
                 Some(&cell_origin)
             ),
-            Some(SourceLine(Some("inc.adoc".to_owned()), 3))
+            Some(SourceLine::new(Some("inc.adoc".to_owned()), 3))
         );
 
         // The cell's own file, first line (pass-relative line 1): resolves to
         // the cell's own location.
         assert_eq!(
             absolute_cell_directive_origin(
-                Some(SourceLine(Some("outer.adoc".to_owned()), 1)),
+                Some(SourceLine::new(Some("outer.adoc".to_owned()), 1)),
                 Some(&cell_origin)
             ),
-            Some(SourceLine(Some("outer.adoc".to_owned()), 5))
+            Some(SourceLine::new(Some("outer.adoc".to_owned()), 5))
         );
 
         // The cell's own file, a later line (pass-relative line 3): translated
@@ -3507,16 +3509,16 @@ mod tests {
         // line 5.
         assert_eq!(
             absolute_cell_directive_origin(
-                Some(SourceLine(Some("outer.adoc".to_owned()), 3)),
+                Some(SourceLine::new(Some("outer.adoc".to_owned()), 3)),
                 Some(&cell_origin)
             ),
-            Some(SourceLine(Some("outer.adoc".to_owned()), 7))
+            Some(SourceLine::new(Some("outer.adoc".to_owned()), 7))
         );
 
         // With no resolved cell origin, the deferred origin is kept unchanged.
         assert_eq!(
-            absolute_cell_directive_origin(Some(SourceLine(None, 2)), None),
-            Some(SourceLine(None, 2))
+            absolute_cell_directive_origin(Some(SourceLine::new(None, 2)), None),
+            Some(SourceLine::new(None, 2))
         );
     }
 
@@ -3630,7 +3632,7 @@ mod tests {
             assert_eq!(
                 doc.source_map()
                     .original_file_and_line(warnings[0].source.line()),
-                Some(SourceLine(None, 2))
+                Some(SourceLine::new(None, 2))
             );
         }
 
@@ -3659,7 +3661,7 @@ mod tests {
             assert_eq!(
                 doc.source_map()
                     .original_file_and_line(warnings[0].source.line()),
-                Some(SourceLine(None, 4))
+                Some(SourceLine::new(None, 4))
             );
         }
 
@@ -3690,7 +3692,7 @@ mod tests {
             assert_eq!(
                 doc.source_map()
                     .original_file_and_line(warnings[0].source.line()),
-                Some(SourceLine(Some("outer.adoc".to_string()), 4))
+                Some(SourceLine::new(Some("outer.adoc".to_string()), 4))
             );
         }
 
@@ -3795,7 +3797,7 @@ mod tests {
             // the warning: `cell.adoc` line 2.
             assert_eq!(
                 warnings[0].origin,
-                Some(SourceLine(Some("cell.adoc".to_string()), 2))
+                Some(SourceLine::new(Some("cell.adoc".to_string()), 2))
             );
 
             // Its `source` span is a best-effort anchor into the document — the
@@ -3804,7 +3806,7 @@ mod tests {
             assert_eq!(
                 doc.source_map()
                     .original_file_and_line(warnings[0].source.line()),
-                Some(SourceLine(None, 2))
+                Some(SourceLine::new(None, 2))
             );
         }
 
@@ -3829,7 +3831,7 @@ mod tests {
             assert_eq!(
                 doc.source_map()
                     .original_file_and_line(warnings[0].source.line()),
-                Some(SourceLine(None, 6))
+                Some(SourceLine::new(None, 6))
             );
             assert!(warnings[0].origin.is_none());
         }
@@ -3858,12 +3860,12 @@ mod tests {
             );
             assert_eq!(
                 warnings[0].origin,
-                Some(SourceLine(Some("cell.adoc".to_string()), 1))
+                Some(SourceLine::new(Some("cell.adoc".to_string()), 1))
             );
             assert_eq!(
                 doc.source_map()
                     .original_file_and_line(warnings[0].source.line()),
-                Some(SourceLine(None, 6))
+                Some(SourceLine::new(None, 6))
             );
         }
     }

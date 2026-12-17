@@ -4139,7 +4139,7 @@ mod tests {
         p.record_owned_cell_warning(
             1,
             WarningType::UnterminatedConditionalDirective("ifdef::foo[]".to_owned()),
-            Some(SourceLine(Some("inc.adoc".to_owned()), 3)),
+            Some(SourceLine::new(Some("inc.adoc".to_owned()), 3)),
         );
         let overridden = p.take_owned_cell_warnings();
         let [overridden] = overridden.as_slice() else {
@@ -4147,7 +4147,7 @@ mod tests {
         };
         assert_eq!(
             overridden.origin,
-            SourceLine(Some("inc.adoc".to_owned()), 3)
+            SourceLine::new(Some("inc.adoc".to_owned()), 3)
         );
 
         // Publish a cell source map (output line 1 came from `cell.adoc` line
@@ -4169,7 +4169,10 @@ mod tests {
         let [recorded] = recorded.as_slice() else {
             panic!("expected exactly one recorded warning, got {recorded:?}");
         };
-        assert_eq!(recorded.origin, SourceLine(Some("cell.adoc".to_owned()), 2));
+        assert_eq!(
+            recorded.origin,
+            SourceLine::new(Some("cell.adoc".to_owned()), 2)
+        );
         assert_eq!(
             recorded.warning,
             WarningType::IncludeFileNotFound("y.adoc".to_owned())

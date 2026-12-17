@@ -748,7 +748,7 @@ fn sort_warnings(warnings: &mut [Warning<'_>]) {
     warnings.sort_by_key(|warning| {
         (
             warning.source.byte_offset(),
-            warning.origin.as_ref().map_or(0, |origin| origin.1),
+            warning.origin.as_ref().map_or(0, |origin| origin.line),
         )
     });
 }
