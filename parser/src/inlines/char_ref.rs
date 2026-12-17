@@ -5,7 +5,12 @@ use crate::strings::CowStr;
 /// (the renderer), not stored in the tree.
 ///
 /// [`InlineNode::CharRef`]: super::InlineNode::CharRef
+///
+/// This enum is `non_exhaustive`: further character reference forms may be
+/// recognized as the parser grows, so a host matching on it needs a catch-all
+/// arm.
 #[derive(Clone, Debug, Eq, PartialEq)]
+#[non_exhaustive]
 pub enum CharRef<'src> {
     /// A special character that the HTML fold escapes (`<` → `&lt;`, `>` →
     /// `&gt;`, `&` → `&amp;`).

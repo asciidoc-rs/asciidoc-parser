@@ -19,7 +19,11 @@ use crate::{
 /// Every node carries a `location` [`Span`] (directly or on its inner struct),
 /// so [`InlineNode`] implements [`HasSpan`] and locates itself exactly the way
 /// blocks do.
+///
+/// This enum is `non_exhaustive`: further inline node kinds may be recognized
+/// as the parser grows, so a host matching on it needs a catch-all arm.
 #[derive(Clone, Debug, Eq, PartialEq)]
+#[non_exhaustive]
 pub enum InlineNode<'src> {
     // ─── ASG literal nodes (leaves) ───────────────────────────────────
     /// Logical text between constructs. `value` is the *reader's* text

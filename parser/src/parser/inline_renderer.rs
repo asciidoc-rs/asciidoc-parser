@@ -363,7 +363,11 @@ pub enum SpecialCharacter {
 /// Specifies which [quote type] is being rendered.
 ///
 /// [quote type]: https://docs.asciidoctor.org/asciidoc/latest/subs/quotes/
+///
+/// This enum is `non_exhaustive`: further quote types may be recognized as the
+/// parser grows, so a host matching on it needs a catch-all arm.
 #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
+#[non_exhaustive]
 pub enum QuoteType {
     /// Strong (often bold) formatting.
     Strong,
@@ -413,7 +417,11 @@ pub enum QuoteScope {
 /// Specifies which [character replacement] is being rendered.
 ///
 /// [character replacement]: https://docs.asciidoctor.org/asciidoc/latest/subs/replacements/
+///
+/// This enum is `non_exhaustive`: further replacement types may be recognized
+/// as the parser grows, so a host matching on it needs a catch-all arm.
 #[derive(Clone, Debug, Eq, PartialEq)]
+#[non_exhaustive]
 pub enum CharacterReplacementType {
     /// Copyright `(C)`.
     Copyright,
