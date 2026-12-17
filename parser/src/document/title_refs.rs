@@ -23,7 +23,7 @@
 use std::collections::HashMap;
 
 use crate::{
-    HasSpan, Parser, Span,
+    HasSpan, Span,
     blocks::{Block, IsBlock},
     content::{
         XrefSegment, XrefTemplatePiece, fold_resolved_title, render_xref_template,
@@ -35,7 +35,7 @@ use crate::{
     },
     inlines::InlineNode,
     parser::{
-        InlineRenderer, ReferenceResolver, ReferenceWarnings, ResolutionContext, ResolvedAttributes,
+        InlineRenderer, ReferenceResolver, ReferenceWarnings, RenderSnapshot, ResolutionContext,
     },
 };
 
@@ -67,13 +67,14 @@ struct TitleNode<'src> {
     /// `rendered` — see [`fold_resolved_title`] for why it is a copy.
     inlines: Vec<InlineNode<'src>>,
 
-    /// The document attributes in force where this title was written, retained
-    /// on its content because a fold running later than its parse cannot read
-    /// them from the parser.
+    /// The render snapshot (document attributes in force where this title was
+    /// written, plus the parse's path resolver and file handlers) retained on
+    /// its content, so it can be folded later than its parse without the
+    /// parser.
     ///
     /// `None` leaves the title on the template path, as it does everywhere
     /// else.
-    render_attributes: Option<ResolvedAttributes>,
+    render_snapshot: Option<RenderSnapshot>,
 }
 
 /// Resolves the cross-references embedded in every section heading and block
@@ -91,7 +92,6 @@ pub(crate) fn resolve_title_references<'src>(
     resolver: &dyn ReferenceResolver,
     renderer: &dyn InlineRenderer,
     warnings: &mut ReferenceWarnings<'src>,
-    parser: &Parser,
 ) {
     let mut nodes: Vec<TitleNode<'src>> = Vec::new();
     collect(blocks, &mut nodes);
@@ -169,12 +169,11 @@ pub(crate) fn resolve_title_references<'src>(
             &mut memo,
             &mut in_progress,
             warnings,
-            parser,
         );
     }
 
     let mut index = 0;
-    write_back(blocks, &memo, &mut index, renderer, warnings, parser);
+    write_back(blocks, &memo, &mut index, renderer, warnings);
 }
 
 /// Walks `blocks` in document order, collecting each section heading and block
@@ -201,7 +200,7 @@ fn collect<'src>(blocks: &mut [Block<'src>], nodes: &mut Vec<TitleNode<'src>>) {
                     map_id,
                     source: section.section_title_source(),
                     inlines: section.section_title_inlines().to_vec(),
-                    render_attributes: section.section_title_render_attributes().cloned(),
+                    render_snapshot: section.section_title_render_snapshot().cloned(),
                 });
             }
         }
@@ -233,7 +232,7 @@ fn collect<'src>(blocks: &mut [Block<'src>], nodes: &mut Vec<TitleNode<'src>>) {
                     map_id: None,
                     source,
                     inlines: title.inlines().to_vec(),
-                    render_attributes: title.render_attributes().cloned(),
+                    render_snapshot: title.render_snapshot().cloned(),
                 });
             }
         }
@@ -253,7 +252,6 @@ fn write_back<'src>(
     index: &mut usize,
     renderer: &dyn InlineRenderer,
     warnings: &mut ReferenceWarnings<'src>,
-    parser: &Parser,
 ) {
     for block in blocks.iter_mut() {
         if let Block::Section(section) = block
@@ -275,7 +273,7 @@ fn write_back<'src>(
                 // tree is not reachable while the pass is still computing.
                 section
                     .section_title_content()
-                    .collect_own_folded_footnotes(renderer, parser, warnings);
+                    .collect_own_folded_footnotes(renderer, warnings);
             }
             *index += 1;
         }
@@ -294,19 +292,12 @@ fn write_back<'src>(
                 );
 
                 // After the mirror, for the reason given in the section arm.
-                title.collect_own_folded_footnotes(renderer, parser, warnings);
+                title.collect_own_folded_footnotes(renderer, warnings);
             }
             *index += 1;
         }
 
-        write_back(
-            block.child_blocks_mut(),
-            memo,
-            index,
-            renderer,
-            warnings,
-            parser,
-        );
+        write_back(block.child_blocks_mut(), memo, index, renderer, warnings);
     }
 }
 
@@ -329,7 +320,6 @@ fn compute<'src>(
     memo: &mut [Option<Resolution>],
     in_progress: &mut [bool],
     warnings: &mut ReferenceWarnings<'src>,
-    parser: &Parser,
 ) -> String {
     if let Some(Some(resolution)) = memo.get(index) {
         return resolution.rendered.clone();
@@ -407,7 +397,6 @@ fn compute<'src>(
                         memo,
                         in_progress,
                         warnings,
-                        parser,
                     ))
                 };
             }
@@ -441,11 +430,9 @@ fn compute<'src>(
     // title carried across a section heading, whose inline nodes cannot cross
     // the `'src`-erasing hop it travels on. Every other title folds.
     let rendered = node
-        .render_attributes
+        .render_snapshot
         .as_ref()
-        .and_then(|attributes| {
-            fold_resolved_title(&node.inlines, &block_ordered, attributes, renderer, parser)
-        })
+        .and_then(|snapshot| fold_resolved_title(&node.inlines, &block_ordered, snapshot, renderer))
         .unwrap_or_else(|| render_xref_template(&node.template, &block, renderer));
 
     if let Some(flag) = in_progress.get_mut(index) {

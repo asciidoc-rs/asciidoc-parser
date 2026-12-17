@@ -21,15 +21,16 @@ use crate::{
     blocks::{SectionNumber, SectionType, metadata::DanglingMetadataRun},
     content::{OwnedTitle, SubstitutionGroup, XrefSegment, XrefTemplatePiece},
     document::{
-        Attribute, Catalog, CatalogCheckpoint, DuplicateIdError, Footnote, InterpretedValue,
+        Attribute, Catalog, CatalogCheckpoint, DuplicateIdError, FootnoteEntry, InterpretedValue,
         RefType,
         title_freeze::{FrozenTitles, TitleFreezeState},
     },
     parser::{
         AllowableValue, AttributeValue, DatetimeContext, DefaultPathResolver, DocinfoFileHandler,
         HtmlInlineRenderer, ImageFileHandler, IncludeFileHandler, InlineRenderer,
-        ModificationContext, PathResolver, ReferenceTime, RenderContext, ResolvedAttributes,
-        SafeMode, SourceLine, SourceMap, SvgFileHandler, XrefSignifier,
+        ModificationContext, PathResolver, ReferenceTime, RenderConfig, RenderContext,
+        RenderSnapshot, ResolvedAttributes, SafeMode, SourceLine, SourceMap, SvgFileHandler,
+        XrefSignifier,
         built_in_attrs::{
             built_in_attr, built_in_default_values, derived_backend_value,
             inactive_safe_mode_flag_lock, is_derived_backend_value,
@@ -70,8 +71,8 @@ use crate::{
 /// The [`Document`] a parse returns is both `Send` and `Sync`, so finished
 /// documents can be collected on one thread to build a cross-document index
 /// and then resolved in parallel with
-/// [`Document::resolve_references`] — each worker passing its own clone of the
-/// configured parser, which has the same configuration as the one that parsed.
+/// [`Document::resolve_references`], which needs no parser: each document
+/// keeps the configuration it was parsed with.
 ///
 /// ```
 /// use asciidoc_parser::{Parser, SafeMode};
@@ -161,13 +162,24 @@ pub struct Parser {
     /// Specifies the name of the primary file to be parsed.
     pub(crate) primary_file_name: Option<String>,
 
-    /// Specifies how to generate clean and secure paths relative to the parsing
-    /// context.
+    /// The parse-wide configuration a render reads: the path resolver and the
+    /// image/SVG file handlers.
     ///
-    /// Defaults to [`DefaultPathResolver`]; a host can substitute custom
-    /// path/URL rewriting via
-    /// [`with_path_resolver`](Self::with_path_resolver).
-    pub(crate) path_resolver: Arc<dyn PathResolver>,
+    /// Bundled behind one [`Arc`] because every substituted content retains a
+    /// reference to it (see `Content::render_snapshot`), so that content can be
+    /// rendered again after the parse without the parser. Bundling it keeps
+    /// that to one pointer per content instead of three. A builder method that
+    /// replaces one of its handlers copies the bundle on write, so a parser
+    /// cloned from a configured template shares the template's bundle until
+    /// either of them is reconfigured.
+    ///
+    /// The path resolver defaults to [`DefaultPathResolver`]; a host can
+    /// substitute custom path/URL rewriting via
+    /// [`with_path_resolver`](Self::with_path_resolver). Without an SVG file
+    /// handler, inline SVG images fall back to rendering their alt text;
+    /// without an image file handler, images that `data-uri` asks to embed
+    /// fall back to an ordinary web path.
+    pub(crate) render_config: Arc<RenderConfig>,
 
     /// Handler for resolving include:: directives.
     pub(crate) include_file_handler: Option<Arc<dyn IncludeFileHandler>>,
@@ -175,17 +187,6 @@ pub struct Parser {
     /// Handler for resolving docinfo files. If absent, no docinfo content is
     /// resolved.
     pub(crate) docinfo_file_handler: Option<Arc<dyn DocinfoFileHandler>>,
-
-    /// Handler for reading the contents of an SVG file requested by an inline
-    /// image with the `inline` option. If absent, inline SVG images fall back
-    /// to rendering their alt text.
-    pub(crate) svg_file_handler: Option<Arc<dyn SvgFileHandler>>,
-
-    /// Handler for reading the bytes of an image file that must be embedded as
-    /// a `data:` URI (when the `data-uri` attribute is set below
-    /// [`SafeMode::Secure`]). If absent, such images fall back to an ordinary
-    /// web path.
-    pub(crate) image_file_handler: Option<Arc<dyn ImageFileHandler>>,
 
     /// Whether referenced images are recorded in the document catalog as they
     /// are encountered (Asciidoctor's `catalog_assets` API option). When
@@ -400,7 +401,7 @@ pub struct Parser {
     /// document-relative location for its cross-reference warning;
     /// `define_footnote` reads this counter to detect that case and leave
     /// the location unset (see
-    /// [`Footnote::location`](crate::document::Footnote)). It is incremented
+    /// [`FootnoteEntry::location`](crate::document::FootnoteEntry)). It is incremented
     /// and decremented around each owned sub-source parse, so it nests
     /// correctly.
     ///
@@ -571,7 +572,7 @@ pub struct Parser {
     /// `doc*` attributes too). See [`with_reference_time`] and
     /// [`resolve_datetime_attribute`].
     ///
-    /// [`input_mtime`]: Self::input_mtime
+    /// [`input_mtime`]: Self::input_mtime()
     /// [`with_reference_time`]: Self::with_reference_time
     /// [`resolve_datetime_attribute`]: Self::resolve_datetime_attribute
     reference_time: Option<ReferenceTime>,
@@ -705,11 +706,13 @@ impl Default for Parser {
             default_attribute_values: built_in_default_values(),
             renderer: Arc::new(HtmlInlineRenderer::new()),
             primary_file_name: None,
-            path_resolver: Arc::new(DefaultPathResolver::default()),
+            render_config: Arc::new(RenderConfig {
+                path_resolver: Arc::new(DefaultPathResolver::default()),
+                image_file_handler: None,
+                svg_file_handler: None,
+            }),
             include_file_handler: None,
             docinfo_file_handler: None,
-            svg_file_handler: None,
-            image_file_handler: None,
             catalog_assets: false,
             safe: SafeMode::default(),
             catalog: RefCell::new(Catalog::new()),
@@ -843,7 +846,7 @@ impl Parser {
         // Resolve cross-references against this document's own catalog. For
         // multi-document workflows, use `parse_deferred` and resolve later with
         // a caller-supplied resolver via `Document::resolve_references`.
-        document.resolve_against_own_catalog(&*self.renderer, self);
+        document.resolve_against_own_catalog(&*self.renderer);
 
         document
     }
@@ -1569,21 +1572,26 @@ impl Parser {
         RenderContext::new(self)
     }
 
-    /// Creates a [`RenderContext`] that pairs `attributes` with **this
-    /// parser's configuration** — its path resolver and file handlers.
+    /// Takes the [`RenderSnapshot`] a content retains so it can be rendered
+    /// again **later than its parse**, without this parser.
     ///
-    /// This is how a fold running *later than its parse* is assembled. The two
-    /// halves come from different places on purpose:
+    /// It pairs the two halves a later render needs:
     ///
-    /// - the document attributes are **order-dependent** (a `:imagesdir:` line
-    ///   rebinds them for everything after it), so they must be the ones the
-    ///   content was parsed under — retained on the content itself, see
-    ///   `Content::render_attributes`;
-    /// - the resolver and handlers are **parse-wide configuration** that cannot
-    ///   change mid-parse, so the parser supplies them at fold time rather than
-    ///   each content (and with it [`Document`]) retaining them.
-    pub(crate) fn render_context_with(&self, attributes: ResolvedAttributes) -> RenderContext {
-        RenderContext::from_parts(attributes, self)
+    /// - the document attributes as they stand **now**. They are
+    ///   order-dependent (a `:imagesdir:` line rebinds them for everything
+    ///   after it), so they must be the ones in effect where the content was
+    ///   written, and are therefore taken at that point;
+    /// - this parser's [`RenderConfig`] (path resolver and file handlers),
+    ///   shared by [`Arc`]. It cannot change mid-parse, so every snapshot taken
+    ///   from one parse points at the same bundle.
+    ///
+    /// Retaining the configuration is what lets `Content::render_with` and
+    /// [`Document::resolve_references`] run without a parser, so a document
+    /// can be resolved and rendered on any thread.
+    ///
+    /// [`Document::resolve_references`]: crate::Document::resolve_references
+    pub(crate) fn render_snapshot(&self) -> RenderSnapshot {
+        RenderSnapshot::new(self.snapshot_attributes(), Arc::clone(&self.render_config))
     }
 
     /// Returns the reference instant this parse has already captured for its
@@ -2145,7 +2153,7 @@ impl Parser {
             None
         };
 
-        self.catalog.borrow_mut().register_footnote(Footnote {
+        self.catalog.borrow_mut().register_footnote(FootnoteEntry {
             index: index.clone(),
             id: id.map(|s| s.to_owned()),
             text,
@@ -2161,14 +2169,14 @@ impl Parser {
     /// cell) its own footnote registry; see [`restore_footnotes`].
     ///
     /// [`restore_footnotes`]: Self::restore_footnotes
-    pub(crate) fn take_footnotes(&self) -> Vec<Footnote> {
+    pub(crate) fn take_footnotes(&self) -> Vec<FootnoteEntry> {
         self.catalog.borrow_mut().take_footnotes()
     }
 
     /// Restores a previously-[taken](Self::take_footnotes) footnote list,
     /// discarding any footnotes registered in the meantime (i.e. those defined
     /// inside the nested document).
-    pub(crate) fn restore_footnotes(&self, footnotes: Vec<Footnote>) {
+    pub(crate) fn restore_footnotes(&self, footnotes: Vec<FootnoteEntry>) {
         self.catalog.borrow_mut().restore_footnotes(footnotes);
     }
 
@@ -2769,7 +2777,7 @@ impl Parser {
     /// [`SvgFileHandler`]: crate::parser::SvgFileHandler
     #[must_use]
     pub fn with_svg_file_handler<SFH: SvgFileHandler + 'static>(mut self, handler: SFH) -> Self {
-        self.svg_file_handler = Some(Arc::new(handler));
+        Arc::make_mut(&mut self.render_config).svg_file_handler = Some(Arc::new(handler));
         self
     }
 
@@ -2788,7 +2796,7 @@ impl Parser {
         mut self,
         handler: IFH,
     ) -> Self {
-        self.image_file_handler = Some(Arc::new(handler));
+        Arc::make_mut(&mut self.render_config).image_file_handler = Some(Arc::new(handler));
         self
     }
 
@@ -2805,7 +2813,7 @@ impl Parser {
     /// [`DefaultPathResolver`]: crate::parser::DefaultPathResolver
     #[must_use]
     pub fn with_path_resolver<PR: PathResolver + 'static>(mut self, path_resolver: PR) -> Self {
-        self.path_resolver = Arc::new(path_resolver);
+        Arc::make_mut(&mut self.render_config).path_resolver = Arc::new(path_resolver);
         self
     }
 
@@ -2911,7 +2919,7 @@ impl Parser {
     /// [`image_uri`]: crate::parser::InlineRenderer::image_uri
     /// [`with_image_file_handler`]: Self::with_image_file_handler
     pub fn image_file_handler(&self) -> Option<&dyn ImageFileHandler> {
-        self.image_file_handler.as_deref()
+        self.render_config.image_file_handler.as_deref()
     }
 
     /// Returns the [`SvgFileHandler`] registered on this parser, if any.
@@ -2931,7 +2939,86 @@ impl Parser {
     /// [`render_image`]: crate::parser::InlineRenderer::render_image
     /// [`with_svg_file_handler`]: Self::with_svg_file_handler
     pub fn svg_file_handler(&self) -> Option<&dyn SvgFileHandler> {
-        self.svg_file_handler.as_deref()
+        self.render_config.svg_file_handler.as_deref()
+    }
+
+    /// Returns the [`InlineRenderer`] this parser renders inline content with.
+    ///
+    /// This is the renderer set via [`with_inline_renderer`], or the default
+    /// [`HtmlInlineRenderer`] when none was set.
+    ///
+    /// [`InlineRenderer`]: crate::parser::InlineRenderer
+    /// [`HtmlInlineRenderer`]: crate::parser::HtmlInlineRenderer
+    /// [`with_inline_renderer`]: Self::with_inline_renderer
+    pub fn inline_renderer(&self) -> &dyn InlineRenderer {
+        self.renderer.as_ref()
+    }
+
+    /// Returns the [`PathResolver`] this parser resolves asset targets with.
+    ///
+    /// This is the resolver set via [`with_path_resolver`], or the default
+    /// [`DefaultPathResolver`] when none was set. A renderer reaches the same
+    /// resolver through [`RenderContext::path_resolver`].
+    ///
+    /// [`PathResolver`]: crate::parser::PathResolver
+    /// [`DefaultPathResolver`]: crate::parser::DefaultPathResolver
+    /// [`with_path_resolver`]: Self::with_path_resolver
+    pub fn path_resolver(&self) -> &dyn PathResolver {
+        self.render_config.path_resolver.as_ref()
+    }
+
+    /// Returns the [`IncludeFileHandler`] registered on this parser, if any.
+    ///
+    /// Returns `None` when no handler was registered via
+    /// [`with_include_file_handler`].
+    ///
+    /// [`IncludeFileHandler`]: crate::parser::IncludeFileHandler
+    /// [`with_include_file_handler`]: Self::with_include_file_handler
+    pub fn include_file_handler(&self) -> Option<&dyn IncludeFileHandler> {
+        self.include_file_handler.as_deref()
+    }
+
+    /// Returns the [`DocinfoFileHandler`] registered on this parser, if any.
+    ///
+    /// Returns `None` when no handler was registered via
+    /// [`with_docinfo_file_handler`].
+    ///
+    /// [`DocinfoFileHandler`]: crate::parser::DocinfoFileHandler
+    /// [`with_docinfo_file_handler`]: Self::with_docinfo_file_handler
+    pub fn docinfo_file_handler(&self) -> Option<&dyn DocinfoFileHandler> {
+        self.docinfo_file_handler.as_deref()
+    }
+
+    /// Returns the name of the primary file to be parsed, if one was set via
+    /// [`with_primary_file_name`].
+    ///
+    /// [`with_primary_file_name`]: Self::with_primary_file_name
+    pub fn primary_file_name(&self) -> Option<&str> {
+        self.primary_file_name.as_deref()
+    }
+
+    /// Returns `true` if referenced image assets are recorded in the document
+    /// catalog, as configured via [`with_catalog_assets`].
+    ///
+    /// [`with_catalog_assets`]: Self::with_catalog_assets
+    pub fn catalog_assets(&self) -> bool {
+        self.catalog_assets
+    }
+
+    /// Returns the fixed reference time set via [`with_reference_time`], if
+    /// any.
+    ///
+    /// [`with_reference_time`]: Self::with_reference_time
+    pub fn reference_time(&self) -> Option<&ReferenceTime> {
+        self.reference_time.as_ref()
+    }
+
+    /// Returns the source modification time set via [`with_input_mtime`], if
+    /// any.
+    ///
+    /// [`with_input_mtime`]: Self::with_input_mtime
+    pub fn input_mtime(&self) -> Option<&ReferenceTime> {
+        self.input_mtime.as_ref()
     }
 
     /// Returns the document name (`docname`): the base name of the primary

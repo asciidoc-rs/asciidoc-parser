@@ -441,7 +441,9 @@ impl SubstitutionGroup {
             // attributes this content was written under, which by then the
             // parse has moved on from (`:imagesdir:`, `:icons:` and
             // `:data-uri:` all rebind for everything after them). Retain them
-            // here, where "now" is still this point in the document.
+            // here, where "now" is still this point in the document, together
+            // with the parse's path resolver and file handlers, so the fold
+            // needs no parser.
             //
             // Retained for **every** content, not just the ones the crate
             // itself re-renders (a deferred cross-reference, via
@@ -453,7 +455,7 @@ impl SubstitutionGroup {
             // which is the least forgivable shape for a bug to take. The
             // snapshot is `Arc`-shared internally, so retaining one allocates
             // nothing beyond its box.
-            content.set_render_attributes(parser.snapshot_attributes());
+            content.set_render_snapshot(parser.render_snapshot());
         }
     }
 
@@ -630,7 +632,7 @@ mod tests {
             SubstitutionGroup::Stem.apply(&mut content, &p, None);
             assert_eq!(
                 content.rendered,
-                CowStr::Boxed("*a* &lt; {color}".to_string().into_boxed_str())
+                CowStr::from("*a* &lt; {color}".to_string())
             );
         }
     }
@@ -1225,10 +1227,9 @@ mod tests {
             assert!(!content.is_empty());
             assert_eq!(
                 content.rendered,
-                CowStr::Boxed(
+                CowStr::from(
                     "Text with pass<through> <span class=\"icon\">[github&#93;</span> content."
                         .to_string()
-                        .into_boxed_str()
                 )
             );
         }
@@ -1371,7 +1372,7 @@ mod tests {
             let p = Parser::default();
             SubstitutionGroup::Normal.apply(&mut content, &p, None);
             assert!(content.is_empty());
-            assert_eq!(content.rendered, CowStr::Borrowed(""));
+            assert_eq!(content.rendered, CowStr::from(""));
         }
 
         #[test]
@@ -1380,7 +1381,7 @@ mod tests {
             let p = Parser::default();
             SubstitutionGroup::Normal.apply(&mut content, &p, None);
             assert!(!content.is_empty());
-            assert_eq!(content.rendered, CowStr::Borrowed("blah"));
+            assert_eq!(content.rendered, CowStr::from("blah"));
         }
 
         #[test]
@@ -1389,10 +1390,7 @@ mod tests {
             let p = Parser::default();
             SubstitutionGroup::Normal.apply(&mut content, &p, None);
             assert!(!content.is_empty());
-            assert_eq!(
-                content.rendered,
-                CowStr::Boxed("bl&lt;ah&gt;".to_string().into_boxed_str())
-            );
+            assert_eq!(content.rendered, CowStr::from("bl&lt;ah&gt;".to_string()));
         }
 
         #[test]
@@ -1403,7 +1401,7 @@ mod tests {
             assert!(!content.is_empty());
             assert_eq!(
                 content.rendered,
-                CowStr::Boxed("bl&lt;a&amp;h&gt;".to_string().into_boxed_str())
+                CowStr::from("bl&lt;a&amp;h&gt;".to_string())
             );
         }
 
@@ -1415,11 +1413,7 @@ mod tests {
             assert!(!content.is_empty());
             assert_eq!(
                 content.rendered,
-                CowStr::Boxed(
-                    "One <strong>word</strong> is strong."
-                        .to_string()
-                        .into_boxed_str()
-                )
+                CowStr::from("One <strong>word</strong> is strong.".to_string())
             );
         }
 
@@ -1431,11 +1425,7 @@ mod tests {
             assert!(!content.is_empty());
             assert_eq!(
                 content.rendered,
-                CowStr::Boxed(
-                    "One <strong>wo&lt;r&gt;d</strong> is strong."
-                        .to_string()
-                        .into_boxed_str()
-                )
+                CowStr::from("One <strong>wo&lt;r&gt;d</strong> is strong.".to_string())
             );
         }
 
@@ -1447,7 +1437,7 @@ mod tests {
             assert!(!content.is_empty());
             assert_eq!(
                 content.rendered,
-                CowStr::Boxed(r#"<span id="id">a few words</span>"#.to_string().into_boxed_str())
+                CowStr::from(r#"<span id="id">a few words</span>"#.to_string())
             );
         }
     }
@@ -1463,7 +1453,7 @@ mod tests {
             let p = Parser::default();
             SubstitutionGroup::AttributeEntryValue.apply(&mut content, &p, None);
             assert!(content.is_empty());
-            assert_eq!(content.rendered, CowStr::Borrowed(""));
+            assert_eq!(content.rendered, CowStr::from(""));
         }
 
         #[test]
@@ -1472,7 +1462,7 @@ mod tests {
             let p = Parser::default();
             SubstitutionGroup::AttributeEntryValue.apply(&mut content, &p, None);
             assert!(!content.is_empty());
-            assert_eq!(content.rendered, CowStr::Borrowed("blah"));
+            assert_eq!(content.rendered, CowStr::from("blah"));
         }
 
         #[test]
@@ -1481,10 +1471,7 @@ mod tests {
             let p = Parser::default();
             SubstitutionGroup::Normal.apply(&mut content, &p, None);
             assert!(!content.is_empty());
-            assert_eq!(
-                content.rendered,
-                CowStr::Boxed("bl&lt;ah&gt;".to_string().into_boxed_str())
-            );
+            assert_eq!(content.rendered, CowStr::from("bl&lt;ah&gt;".to_string()));
         }
 
         #[test]
@@ -1495,7 +1482,7 @@ mod tests {
             assert!(!content.is_empty());
             assert_eq!(
                 content.rendered,
-                CowStr::Boxed("bl&lt;a&amp;h&gt;".to_string().into_boxed_str())
+                CowStr::from("bl&lt;a&amp;h&gt;".to_string())
             );
         }
 
@@ -1507,7 +1494,7 @@ mod tests {
             assert!(!content.is_empty());
             assert_eq!(
                 content.rendered,
-                CowStr::Boxed("One *word* is strong.".to_string().into_boxed_str())
+                CowStr::from("One *word* is strong.".to_string())
             );
         }
 
@@ -1525,7 +1512,7 @@ mod tests {
             assert!(!content.is_empty());
             assert_eq!(
                 content.rendered,
-                CowStr::Boxed("bl&lt;ah&gt; red".to_string().into_boxed_str())
+                CowStr::from("bl&lt;ah&gt; red".to_string())
             );
         }
     }
@@ -1539,7 +1526,7 @@ mod tests {
             let p = Parser::default();
             SubstitutionGroup::Header.apply(&mut content, &p, None);
             assert!(content.is_empty());
-            assert_eq!(content.rendered, CowStr::Borrowed(""));
+            assert_eq!(content.rendered, CowStr::from(""));
         }
 
         #[test]
@@ -1548,7 +1535,7 @@ mod tests {
             let p = Parser::default();
             SubstitutionGroup::Header.apply(&mut content, &p, None);
             assert!(!content.is_empty());
-            assert_eq!(content.rendered, CowStr::Borrowed("blah"));
+            assert_eq!(content.rendered, CowStr::from("blah"));
         }
 
         #[test]
@@ -1557,10 +1544,7 @@ mod tests {
             let p = Parser::default();
             SubstitutionGroup::Header.apply(&mut content, &p, None);
             assert!(!content.is_empty());
-            assert_eq!(
-                content.rendered,
-                CowStr::Boxed("bl&lt;ah&gt;".to_string().into_boxed_str())
-            );
+            assert_eq!(content.rendered, CowStr::from("bl&lt;ah&gt;".to_string()));
         }
 
         #[test]
@@ -1571,7 +1555,7 @@ mod tests {
             assert!(!content.is_empty());
             assert_eq!(
                 content.rendered,
-                CowStr::Boxed("bl&lt;a&amp;h&gt;".to_string().into_boxed_str())
+                CowStr::from("bl&lt;a&amp;h&gt;".to_string())
             );
         }
 
@@ -1581,7 +1565,7 @@ mod tests {
             let p = Parser::default();
             SubstitutionGroup::Header.apply(&mut content, &p, None);
             assert!(!content.is_empty());
-            assert_eq!(content.rendered, CowStr::Borrowed("One *word* is strong."));
+            assert_eq!(content.rendered, CowStr::from("One *word* is strong."));
         }
 
         #[test]
@@ -1592,7 +1576,7 @@ mod tests {
             assert!(!content.is_empty());
             assert_eq!(
                 content.rendered,
-                CowStr::Boxed("One *wo&lt;r&gt;d* is strong.".to_string().into_boxed_str())
+                CowStr::from("One *wo&lt;r&gt;d* is strong.".to_string())
             );
         }
 
@@ -1602,7 +1586,7 @@ mod tests {
             let p = Parser::default();
             SubstitutionGroup::Header.apply(&mut content, &p, None);
             assert!(!content.is_empty());
-            assert_eq!(content.rendered, CowStr::Borrowed("[#id]#a few words#"));
+            assert_eq!(content.rendered, CowStr::from("[#id]#a few words#"));
         }
     }
 
@@ -1615,7 +1599,7 @@ mod tests {
             let p = Parser::default();
             SubstitutionGroup::Title.apply(&mut content, &p, None);
             assert!(content.is_empty());
-            assert_eq!(content.rendered, CowStr::Borrowed(""));
+            assert_eq!(content.rendered, CowStr::from(""));
         }
 
         #[test]
@@ -1624,7 +1608,7 @@ mod tests {
             let p = Parser::default();
             SubstitutionGroup::Title.apply(&mut content, &p, None);
             assert!(!content.is_empty());
-            assert_eq!(content.rendered, CowStr::Borrowed("blah"));
+            assert_eq!(content.rendered, CowStr::from("blah"));
         }
 
         #[test]
@@ -1633,10 +1617,7 @@ mod tests {
             let p = Parser::default();
             SubstitutionGroup::Title.apply(&mut content, &p, None);
             assert!(!content.is_empty());
-            assert_eq!(
-                content.rendered,
-                CowStr::Boxed("bl&lt;ah&gt;".to_string().into_boxed_str())
-            );
+            assert_eq!(content.rendered, CowStr::from("bl&lt;ah&gt;".to_string()));
         }
 
         #[test]
@@ -1647,7 +1628,7 @@ mod tests {
             assert!(!content.is_empty());
             assert_eq!(
                 content.rendered,
-                CowStr::Boxed("bl&lt;a&amp;h&gt;".to_string().into_boxed_str())
+                CowStr::from("bl&lt;a&amp;h&gt;".to_string())
             );
         }
 
@@ -1659,11 +1640,7 @@ mod tests {
             assert!(!content.is_empty());
             assert_eq!(
                 content.rendered,
-                CowStr::Boxed(
-                    "One <strong>word</strong> is strong."
-                        .to_string()
-                        .into_boxed_str()
-                )
+                CowStr::from("One <strong>word</strong> is strong.".to_string())
             );
         }
 
@@ -1675,11 +1652,7 @@ mod tests {
             assert!(!content.is_empty());
             assert_eq!(
                 content.rendered,
-                CowStr::Boxed(
-                    "One <strong>wo&lt;r&gt;d</strong> is strong."
-                        .to_string()
-                        .into_boxed_str()
-                )
+                CowStr::from("One <strong>wo&lt;r&gt;d</strong> is strong.".to_string())
             );
         }
 
@@ -1691,7 +1664,7 @@ mod tests {
             assert!(!content.is_empty());
             assert_eq!(
                 content.rendered,
-                CowStr::Boxed(r#"<span id="id">a few words</span>"#.to_string().into_boxed_str())
+                CowStr::from(r#"<span id="id">a few words</span>"#.to_string())
             );
         }
 

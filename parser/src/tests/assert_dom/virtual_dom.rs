@@ -17,7 +17,7 @@ use crate::{
     blocks::{
         AdmonitionBlock, Block, Break, ColumnStyle, CompoundDelimitedBlock, ContentModel,
         FindBlocks, Frame, Grid, HorizontalAlignment, IsBlock, ListBlock, ListItem, ListItemMarker,
-        ListType, MediaBlock, MediaType, Preamble, QuoteBlock, QuoteType, RawDelimitedBlock,
+        ListType, MediaBlock, MediaType, Preamble, QuoteBlock, QuoteBlockType, RawDelimitedBlock,
         SectionBlock, SimpleBlock, SimpleBlockStyle, Stripes, TableBlock, TableCellContent,
         TableColumn, TableRow, VerticalAlignment,
     },
@@ -1639,33 +1639,23 @@ fn raw_delimited_to_node<'a>(raw: &'a RawDelimitedBlock<'a>) -> VirtualNode {
     }
 
     if tag != "comment" {
-        // Check if this is a source block by looking for style="source" in
-        // attrlist.
-        let is_source_block = raw
-            .attrlist()
-            .and_then(|attrlist| attrlist.attributes().next())
-            .map(|attr| attr.value() == "source")
-            .unwrap_or(false);
-
-        if is_source_block {
+        // Detect a source block from the declared style, which has any
+        // shorthand (`%option`, `#id`, `.role`) already split off, so
+        // `[source%nowrap,ruby]` is a source block too.
+        if raw.declared_style() == Some("source") {
             // For source blocks, create pre > code structure.
             let mut code = VirtualNode::new("code");
 
-            // Add data-lang attribute if language is specified (second
-            // positional attribute).
-            if let Some(attrlist) = raw.attrlist() {
-                let mut attrs = attrlist.attributes();
-
-                // Skip first attribute (style="source").
-                attrs.next();
-
-                // Second attribute is the language, which yields both a
-                // `language-<lang>` class and a `data-lang` attribute.
-                if let Some(lang_attr) = attrs.next() {
-                    code = code
-                        .with_class(format!("language-{}", lang_attr.value()))
-                        .with_attribute("data-lang", lang_attr.value());
-                }
+            // The language is the `language` attribute, which Asciidoctor maps
+            // from the second positional attribute. It yields both a
+            // `language-<lang>` class and a `data-lang` attribute.
+            if let Some(lang_attr) = raw
+                .attrlist()
+                .and_then(|attrlist| attrlist.named_or_positional_attribute("language", 2))
+            {
+                code = code
+                    .with_class(format!("language-{}", lang_attr.value()))
+                    .with_attribute("data-lang", lang_attr.value());
             }
 
             // Add the block's rendered content to the code element, parsing any
@@ -2145,7 +2135,7 @@ fn quote_to_node<'a>(quote: &'a QuoteBlock<'a>) -> VirtualNode {
 
     match quote.type_() {
         // A verse renders its content verbatim inside `<pre class="content">`.
-        QuoteType::Verse => {
+        QuoteBlockType::Verse => {
             let rendered = quote
                 .content()
                 .map(|c| c.rendered_html().to_string())
@@ -2161,7 +2151,7 @@ fn quote_to_node<'a>(quote: &'a QuoteBlock<'a>) -> VirtualNode {
         // (a delimited or markdown-style quote) holds nested blocks; simple
         // content (a styled or quoted paragraph) holds inline text rendered
         // directly, without a wrapping paragraph.
-        QuoteType::Quote => {
+        QuoteBlockType::Quote => {
             let mut blockquote = VirtualNode::new("blockquote");
 
             match quote.content_model() {
@@ -2981,6 +2971,16 @@ mod tests {
         }
 
         #[test]
+        fn source_block_honors_nowrap_shorthand_option() {
+            let doc = Parser::default().parse("[source%nowrap,ruby]\n----\nputs 1\n----\n");
+            assert_css(
+                &doc,
+                ".listingblock pre.nowrap > code.language-ruby[data-lang=\"ruby\"]",
+                1,
+            );
+        }
+
+        #[test]
         fn asciidoc_cell_inherits_parent_prewrap_setting() {
             // A parent's unset `prewrap` carries into a nested AsciiDoc cell.
             let doc = Parser::default().parse(":prewrap!:\n\n|===\na|\n----\ncell\n----\n|===\n");
@@ -3019,6 +3019,44 @@ mod tests {
             assert_css(&doc, "pre", 2);
             assert_css(&doc, ".literalblock pre.nowrap", 1);
             assert_css(&doc, "pre.nowrap", 1);
+        }
+    }
+
+    mod source_block {
+        use crate::tests::{assert_dom::assert_css, prelude::*};
+
+        #[test]
+        fn style_with_id_and_role_shorthand() {
+            let doc = Parser::default().parse("[source#id.role,ruby]\n----\nputs 1\n----\n");
+            assert_css(&doc, "#id", 1);
+            assert_css(&doc, ".listingblock.role", 1);
+            assert_css(&doc, "pre > code.language-ruby[data-lang=\"ruby\"]", 1);
+        }
+
+        #[test]
+        fn style_with_linenums_shorthand() {
+            let doc = Parser::default().parse("[source%linenums,ruby]\n----\nputs 1\n----\n");
+            assert_css(&doc, "pre > code.language-ruby[data-lang=\"ruby\"]", 1);
+        }
+
+        #[test]
+        fn language_named_attribute() {
+            let doc = Parser::default().parse("[source,language=ruby]\n----\nputs 1\n----\n");
+            assert_css(&doc, "pre > code.language-ruby[data-lang=\"ruby\"]", 1);
+        }
+
+        #[test]
+        fn named_attribute_is_not_language() {
+            // A named attribute in the second slot is not the language.
+            let doc = Parser::default().parse("[source,opts=nowrap]\n----\nputs 1\n----\n");
+            assert_css(&doc, "pre.nowrap > code", 1);
+            assert_css(&doc, "code[data-lang]", 0);
+        }
+
+        #[test]
+        fn source_masquerading_literal_block() {
+            let doc = Parser::default().parse("[source%nowrap,ruby]\n....\nputs 1\n....\n");
+            assert_css(&doc, ".listingblock pre.nowrap > code.language-ruby", 1);
         }
     }
 

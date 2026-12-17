@@ -89,7 +89,7 @@ struct SideEffects {
 
 /// One footnote catalog entry as this corpus compares it.
 ///
-/// Field-by-field rather than through [`Footnote`](crate::document::Footnote)'s
+/// Field-by-field rather than through [`FootnoteEntry`](crate::document::FootnoteEntry)'s
 /// own `Debug`, which omits `location` — and `location` is one of the five
 /// facts this corpus exists to compare. Reaching for the whole-struct spelling
 /// the way [`warnings`](SideEffects::warnings) does would have silently dropped
@@ -142,13 +142,7 @@ fn snapshot(parser: &Parser) -> SideEffects {
             catalog.links().to_vec(),
             catalog
                 .entries()
-                .map(|(id, entry)| {
-                    (
-                        id.to_string(),
-                        entry.reftext.clone(),
-                        entry.ref_type.clone(),
-                    )
-                })
+                .map(|(id, entry)| (id.to_string(), entry.reftext.clone(), entry.ref_type))
                 .collect(),
             catalog
                 .footnotes()

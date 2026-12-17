@@ -865,7 +865,7 @@ fn anchor_reftext_string(anchor: &Anchor<'_>, parser: &Parser) -> Option<String>
 /// for correctness of the common case" policy already established
 /// elsewhere.
 fn is_bibliography_inner(anchor: &Anchor<'_>, source: Span<'_>) -> bool {
-    if !matches!(anchor.id, CowStr::Borrowed(_)) {
+    if anchor.id.as_borrowed().is_none() {
         return false;
     }
 
@@ -1709,7 +1709,7 @@ mod tests {
         let anchor = assert_anchor(&nodes[0]);
 
         // The id borrows from source (no allocation).
-        assert!(matches!(anchor.id, CowStr::Borrowed(_)));
+        assert!(anchor.id.is_borrowed());
         assert_eq!(anchor.id.as_ref(), "install");
 
         // Its location covers the whole anchor, the `[[` / `]]` included.
@@ -1729,7 +1729,7 @@ mod tests {
         let nodes = build_src(Span::new("anchor:install[Installation]"));
 
         let anchor = assert_anchor(&nodes[0]);
-        assert!(matches!(anchor.id, CowStr::Borrowed(_)));
+        assert!(anchor.id.is_borrowed());
         assert_eq!(anchor.id.as_ref(), "install");
         assert_eq!(anchor.location.data(), "anchor:install[Installation]");
 
@@ -1802,7 +1802,7 @@ mod tests {
             InlineNode::Text { value, location } => {
                 assert_eq!(value.as_ref(), "a]b");
                 assert!(
-                    matches!(value, CowStr::Boxed(_)),
+                    value.is_boxed(),
                     "an unescaped value is synthesized (owned), got {value:?}"
                 );
                 assert_eq!(location.data(), "a\\]b");
@@ -1971,7 +1971,7 @@ mod tests {
         assert_eq!(anchor.id.as_ref(), "custom-id");
         // The id has no honest `'src` slice of its own (it comes from the
         // attribute's resolved value), so it is necessarily owned.
-        assert!(matches!(anchor.id, CowStr::Boxed(_)));
+        assert!(anchor.id.is_boxed());
 
         let golden = golden_attributes_with(source, &parser);
         assert!(
@@ -2067,7 +2067,7 @@ mod tests {
         match &reftext[0] {
             InlineNode::Text { value, .. } => {
                 assert_eq!(value.as_ref(), "Custom Text");
-                assert!(matches!(value, CowStr::Boxed(_)));
+                assert!(value.is_boxed());
             }
             other => panic!("expected Text, got {other:?}"),
         }
@@ -2213,7 +2213,7 @@ mod tests {
                 _ => None,
             })
             .unwrap_or_else(|| panic!("expected an Anchor node: {nodes:?}"));
-        assert!(matches!(anchor.id, CowStr::Boxed(_)), "id is synthesized");
+        assert!(anchor.id.is_boxed(), "id is synthesized");
 
         apply_ref_side_effects(&nodes, &parser, Span::new(source), false);
 
@@ -2423,7 +2423,7 @@ mod tests {
         assert!(anchor.is_bibliography);
 
         // The id borrows from source (no allocation).
-        assert!(matches!(anchor.id, CowStr::Borrowed(_)));
+        assert!(anchor.id.is_borrowed());
         assert_eq!(anchor.id.as_ref(), "gof");
 
         // Its location covers the whole anchor, the triple brackets included.
@@ -2511,7 +2511,7 @@ mod tests {
         let anchor = assert_anchor(&nodes[0]);
         assert!(anchor.is_bibliography);
         assert_eq!(anchor.id.as_ref(), "gof");
-        assert!(matches!(anchor.id, CowStr::Boxed(_)), "id is synthesized");
+        assert!(anchor.id.is_boxed(), "id is synthesized");
 
         let folded = crate::content::inline_builder::fold_html(
             &nodes,
@@ -2717,11 +2717,7 @@ mod tests {
                     .ids()
                     .map(|id| {
                         let entry = catalog.get_ref(id).unwrap();
-                        (
-                            id.to_string(),
-                            entry.reftext.clone(),
-                            entry.ref_type.clone(),
-                        )
+                        (id.to_string(), entry.reftext.clone(), entry.ref_type)
                     })
                     .collect::<Vec<_>>()
             };

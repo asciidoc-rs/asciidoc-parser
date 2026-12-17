@@ -17,7 +17,7 @@ use crate::{
     document::{Attribute, InterpretedValue, RefType, title_freeze},
     inlines::InlineNode,
     internal::debug::DebugSliceReference,
-    parser::{ResolvedAttributes, ResolvedReference, XrefSignifier},
+    parser::{RenderSnapshot, ResolvedReference, XrefSignifier},
     span::MatchedItem,
     strings::CowStr,
     warnings::{Warning, WarningType},
@@ -727,7 +727,7 @@ impl<'src> SectionBlock<'src> {
 
     /// Returns the section title's [`Content`] itself, for a caller that needs
     /// more of it than [`section_title_inlines`](Self::section_title_inlines)
-    /// and [`section_title_render_attributes`](Self::section_title_render_attributes)
+    /// and [`section_title_render_snapshot`](Self::section_title_render_snapshot)
     /// expose — the deferred cross-reference segments a heading carries, which
     /// the document-order title pass resolves.
     ///
@@ -754,12 +754,11 @@ impl<'src> SectionBlock<'src> {
         self.meta.title_mut()
     }
 
-    /// The document attributes in force where this heading was written, when
-    /// they were retained — the order-dependent half of the render context a
-    /// fold of the tree above needs. See
-    /// [`Content::render_attributes`](crate::content::Content).
-    pub(crate) fn section_title_render_attributes(&self) -> Option<&ResolvedAttributes> {
-        self.section_title.render_attributes()
+    /// The render snapshot taken where this heading was written, when it was
+    /// retained — what a fold of the tree above needs besides a renderer. See
+    /// [`Content::render_snapshot`](crate::content::Content).
+    pub(crate) fn section_title_render_snapshot(&self) -> Option<&RenderSnapshot> {
+        self.section_title.render_snapshot()
     }
 
     /// Returns the ID under which this section is registered in the catalog, if

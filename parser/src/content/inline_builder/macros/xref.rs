@@ -2876,8 +2876,6 @@ mod tests {
         // since an expanded value's bytes have no `'src` counterpart of
         // their own. A reference text recovered from such a run is necessarily
         // owned rather than borrowed.
-        use crate::strings::CowStr;
-
         let parser = expanding_parser();
 
         let source = "xref:{id}[{label}]";
@@ -2892,7 +2890,7 @@ mod tests {
         match &reference.children[0] {
             InlineNode::Text { value, .. } => {
                 assert_eq!(value.as_ref(), "Install Now");
-                assert!(matches!(value, CowStr::Boxed(_)), "{value:?}");
+                assert!(value.is_boxed(), "{value:?}");
             }
 
             other => panic!("expected a Text child, got {other:?}"),

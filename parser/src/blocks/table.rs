@@ -10,7 +10,7 @@ use crate::{
         caption::assign_block_caption, metadata::BlockMetadata, parse_utils::parse_blocks_until,
     },
     content::{Content, SubstitutionGroup},
-    document::{Footnote, InterpretedValue, TocConfig, TocMode},
+    document::{FootnoteEntry, InterpretedValue, TocConfig, TocMode},
     parser::{
         AttributeValue, InlineRenderer, ModificationContext, ReferenceResolver, ReferenceWarnings,
         ResolvedAttributes, SourceLine, built_in_attr, built_in_attrs_iter,
@@ -580,7 +580,6 @@ impl<'src> TableBlock<'src> {
         resolver: &dyn ReferenceResolver,
         renderer: &dyn InlineRenderer,
         warnings: &mut ReferenceWarnings<'src>,
-        parser: &Parser,
     ) {
         let rows = self
             .header_row
@@ -590,7 +589,7 @@ impl<'src> TableBlock<'src> {
 
         for row in rows {
             for cell in row.cells.iter_mut() {
-                cell.resolve_references(resolver, renderer, warnings, parser);
+                cell.resolve_references(resolver, renderer, warnings);
             }
         }
     }
@@ -2096,7 +2095,7 @@ fn parse_asciidoc_cell_body<'src>(
     TocConfig,
     Vec<Block<'src>>,
     ResolvedAttributes,
-    Vec<Footnote>,
+    Vec<FootnoteEntry>,
 ) {
     let first_line = content.take_line();
     let (title_source, body) = if first_line.item.data().starts_with("= ") {
@@ -2463,16 +2462,15 @@ impl<'src> TableCell<'src> {
         resolver: &dyn ReferenceResolver,
         renderer: &dyn InlineRenderer,
         warnings: &mut ReferenceWarnings<'src>,
-        parser: &Parser,
     ) {
         let source = self.source;
 
         match &mut self.content {
             TableCellContent::Simple(content) => {
-                content.resolve_references(resolver, renderer, warnings, parser);
+                content.resolve_references(resolver, renderer, warnings);
             }
             TableCellContent::AsciiDoc(cell) => {
-                cell.resolve_references(resolver, renderer, warnings, source, parser);
+                cell.resolve_references(resolver, renderer, warnings, source);
             }
         }
     }
@@ -2622,7 +2620,7 @@ impl<'src> AsciiDocCell<'src> {
     /// document. It mirrors
     /// [`Catalog::footnotes`](crate::document::Catalog::footnotes), which
     /// exposes the top-level document's own footnotes.
-    pub fn footnotes(&self) -> &[Footnote] {
+    pub fn footnotes(&self) -> &[FootnoteEntry] {
         match &self.store {
             CellStore::Borrowed(cell) => &cell.footnotes,
             CellStore::Owned(cell) => &cell.borrow_dependent().footnotes,
@@ -2688,7 +2686,6 @@ impl<'src> AsciiDocCell<'src> {
         renderer: &dyn InlineRenderer,
         warnings: &mut ReferenceWarnings<'src>,
         source: Span<'src>,
-        parser: &Parser,
     ) {
         match &mut self.store {
             CellStore::Borrowed(cell) => {
@@ -2701,7 +2698,7 @@ impl<'src> AsciiDocCell<'src> {
                 let enclosing = warnings.take_footnote_texts();
 
                 for block in &mut cell.blocks {
-                    block.resolve_references(resolver, renderer, warnings, parser);
+                    block.resolve_references(resolver, renderer, warnings);
                 }
 
                 let mut folded = crate::document::folds_by_index(warnings.take_footnote_texts());
@@ -2731,12 +2728,7 @@ impl<'src> AsciiDocCell<'src> {
                         let mut owned_warnings = ReferenceWarnings::default();
 
                         for block in &mut dependent.blocks {
-                            block.resolve_references(
-                                resolver,
-                                renderer,
-                                &mut owned_warnings,
-                                parser,
-                            );
+                            block.resolve_references(resolver, renderer, &mut owned_warnings);
                         }
 
                         // A cell footnote records no document location, so its
@@ -2781,7 +2773,7 @@ struct BorrowedCell<'src> {
     toc: TocConfig,
     blocks: Vec<Block<'src>>,
     attributes: ResolvedAttributes,
-    footnotes: Vec<Footnote>,
+    footnotes: Vec<FootnoteEntry>,
 }
 
 self_cell! {
@@ -2805,7 +2797,7 @@ struct OwnedCellInner<'src> {
     toc: TocConfig,
     blocks: Vec<Block<'src>>,
     attributes: ResolvedAttributes,
-    footnotes: Vec<Footnote>,
+    footnotes: Vec<FootnoteEntry>,
 }
 
 /// Parse the value of the `cols` attribute into a list of columns, mirroring
@@ -3473,7 +3465,7 @@ mod tests {
     use crate::{
         Span,
         content::{FootnoteDeferred, XrefTemplatePiece},
-        document::Footnote,
+        document::FootnoteEntry,
         parser::{
             HtmlInlineRenderer, ReferenceResolver, ReferenceWarnings, ResolutionContext,
             ResolvedReference, SourceLine,
@@ -3563,7 +3555,7 @@ mod tests {
                 // resolving it would rebuild `text` from the template
                 // (`RESOLVED`), so the sentinel `text` below changes if — and
                 // only if — the shared cell is mistakenly resolved.
-                footnotes: vec![Footnote {
+                footnotes: vec![FootnoteEntry {
                     index: "1".to_string(),
                     id: None,
                     text: "UNRESOLVED".to_string(),
@@ -3587,7 +3579,6 @@ mod tests {
             &HtmlInlineRenderer::new(),
             &mut warnings,
             Span::new(""),
-            &crate::Parser::default(),
         );
 
         // Resolution was skipped silently: no warnings, and the two references

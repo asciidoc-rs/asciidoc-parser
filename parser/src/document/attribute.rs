@@ -265,7 +265,7 @@ impl InterpretedValue {
         // line and is left untouched.
         let folded = fold_continuation_value(raw_value.data());
         if let Some(ref folded) = folded {
-            content.rendered = CowStr::Boxed(folded.clone().into_boxed_str());
+            content.rendered = CowStr::from(folded.clone());
         }
 
         // Asciidoctor's `apply_attribute_value_subs`: when the *entire* value
@@ -295,7 +295,7 @@ impl InterpretedValue {
                         Content::from(raw_value.slice(inner_match.range()))
                     } else {
                         let mut content = Content::from(*raw_value);
-                        content.rendered = CowStr::Boxed(inner.to_owned().into_boxed_str());
+                        content.rendered = CowStr::from(inner.to_owned());
                         content
                     };
                     group.apply(&mut inner_content, parser, None);

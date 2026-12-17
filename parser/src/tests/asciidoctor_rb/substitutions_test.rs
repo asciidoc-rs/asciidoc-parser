@@ -270,7 +270,7 @@ mod quotes {
 
         assert_eq!(
             content.rendered,
-            CowStr::Boxed(r#"&#8220;a few quoted words&#8221;"#.to_string().into_boxed_str())
+            CowStr::from(r#"&#8220;a few quoted words&#8221;"#.to_string())
         );
     }
 
@@ -304,7 +304,7 @@ mod quotes {
 
         assert_eq!(
             content.rendered,
-            CowStr::Boxed(r#""`a few quoted words`""#.to_string().into_boxed_str())
+            CowStr::from(r#""`a few quoted words`""#.to_string())
         );
     }
 
@@ -332,11 +332,7 @@ mod quotes {
 
         assert_eq!(
             content.rendered,
-            CowStr::Boxed(
-                "&#8220;a few\nquoted words&#8221;"
-                    .to_string()
-                    .into_boxed_str()
-            )
+            CowStr::from("&#8220;a few\nquoted words&#8221;".to_string())
         );
     }
 
@@ -362,7 +358,7 @@ mod quotes {
 
         assert_eq!(
             content.rendered,
-            CowStr::Boxed(r#"&#8220;Here's Johnny!&#8221;"#.to_string().into_boxed_str())
+            CowStr::from(r#"&#8220;Here's Johnny!&#8221;"#.to_string())
         );
     }
 
@@ -388,7 +384,7 @@ mod quotes {
 
         assert_eq!(
             content.rendered,
-            CowStr::Boxed(r#"&#8220;Here`s Johnny!&#8221;"#.to_string().into_boxed_str())
+            CowStr::from(r#"&#8220;Here`s Johnny!&#8221;"#.to_string())
         );
     }
 
@@ -416,10 +412,8 @@ mod quotes {
 
         assert_eq!(
             content.rendered,
-            CowStr::Boxed(
-                r#"&#8220;<code>E=mc<sup>2</sup></code> is the solution!&#8221;"#
-                    .to_string()
-                    .into_boxed_str()
+            CowStr::from(
+                r#"&#8220;<code>E=mc<sup>2</sup></code> is the solution!&#8221;"#.to_string()
             )
         );
     }
@@ -435,11 +429,7 @@ mod quotes {
 
         assert_eq!(
             content.rendered,
-            CowStr::Boxed(
-                r#"&#8220;`E=mc<sup>2</sup>` is the solution!&#8221;"#
-                    .to_string()
-                    .into_boxed_str()
-            )
+            CowStr::from(r#"&#8220;`E=mc<sup>2</sup>` is the solution!&#8221;"#.to_string())
         );
     }
 
@@ -470,7 +460,7 @@ mod quotes {
 
         assert_eq!(
             content.rendered,
-            CowStr::Boxed(r#"&#8216;a few quoted words&#8217;"#.to_string().into_boxed_str())
+            CowStr::from(r#"&#8216;a few quoted words&#8217;"#.to_string())
         );
     }
 
@@ -498,7 +488,7 @@ mod quotes {
 
         assert_eq!(
             content.rendered,
-            CowStr::Boxed(r#"'`a few quoted words`'"#.to_string().into_boxed_str())
+            CowStr::from(r#"'`a few quoted words`'"#.to_string())
         );
     }
 
@@ -526,11 +516,7 @@ mod quotes {
 
         assert_eq!(
             content.rendered,
-            CowStr::Boxed(
-                "&#8216;a few\nquoted words&#8217;"
-                    .to_string()
-                    .into_boxed_str()
-            )
+            CowStr::from("&#8216;a few\nquoted words&#8217;".to_string())
         );
     }
 
@@ -558,7 +544,7 @@ mod quotes {
 
         assert_eq!(
             content.rendered,
-            CowStr::Boxed(r#"&#8216;That isn't what I did.&#8217;"#.to_string().into_boxed_str())
+            CowStr::from(r#"&#8216;That isn't what I did.&#8217;"#.to_string())
         );
     }
 
@@ -585,7 +571,7 @@ mod quotes {
 
         assert_eq!(
             content.rendered,
-            CowStr::Boxed(r#"&#8216;Here`s Johnny!&#8217;"#.to_string().into_boxed_str())
+            CowStr::from(r#"&#8216;Here`s Johnny!&#8217;"#.to_string())
         );
     }
 
@@ -612,7 +598,7 @@ mod quotes {
 
         assert_eq!(
             content.rendered,
-            CowStr::Boxed(r#"<mark>a few words</mark>"#.to_string().into_boxed_str())
+            CowStr::from(r#"<mark>a few words</mark>"#.to_string())
         );
     }
 
@@ -636,7 +622,7 @@ mod quotes {
 
         assert_eq!(
             content.rendered,
-            CowStr::Boxed(r#"#a few words#"#.to_string().into_boxed_str())
+            CowStr::from(r#"#a few words#"#.to_string())
         );
     }
 
@@ -663,7 +649,7 @@ mod quotes {
 
         assert_eq!(
             content.rendered,
-            CowStr::Boxed("<mark>a few\nwords</mark>".to_string().into_boxed_str())
+            CowStr::from("<mark>a few\nwords</mark>".to_string())
         );
     }
 
@@ -689,7 +675,7 @@ mod quotes {
 
         assert_eq!(
             content.rendered,
-            CowStr::Boxed(r##"111 <mark>mark a</mark> 222 &#8220;quote a&#8221; 333 <mark>mark b</mark> 444"##.to_string().into_boxed_str())
+            CowStr::from(r##"111 <mark>mark a</mark> 222 &#8220;quote a&#8221; 333 <mark>mark b</mark> 444"##.to_string())
         );
     }
 
@@ -717,11 +703,7 @@ mod quotes {
 
         assert_eq!(
             content.rendered,
-            CowStr::Boxed(
-                r###"<mark>--anything goes </mark>"###
-                    .to_string()
-                    .into_boxed_str()
-            )
+            CowStr::from(r###"<mark>--anything goes </mark>"###.to_string())
         );
     }
 
@@ -746,7 +728,7 @@ mod quotes {
 
         assert_eq!(
             content.rendered,
-            CowStr::Boxed(r###"##--anything goes ##"###.to_string().into_boxed_str())
+            CowStr::from(r###"##--anything goes ##"###.to_string())
         );
     }
 
@@ -773,11 +755,7 @@ mod quotes {
 
         assert_eq!(
             content.rendered,
-            CowStr::Boxed(
-                "<mark>--anything\ngoes </mark>"
-                    .to_string()
-                    .into_boxed_str()
-            )
+            CowStr::from("<mark>--anything\ngoes </mark>".to_string())
         );
     }
 
@@ -802,11 +780,7 @@ mod quotes {
 
         assert_eq!(
             content.rendered,
-            CowStr::Boxed(
-                r#"<span class="statement">a few words</span>"#
-                    .to_string()
-                    .into_boxed_str()
-            )
+            CowStr::from(r#"<span class="statement">a few words</span>"#.to_string())
         );
     }
 
@@ -831,7 +805,7 @@ mod quotes {
 
         assert_eq!(
             content.rendered,
-            CowStr::Boxed(r#"<strong>a few strong words</strong>"#.to_string().into_boxed_str())
+            CowStr::from(r#"<strong>a few strong words</strong>"#.to_string())
         );
     }
 
@@ -856,7 +830,7 @@ mod quotes {
 
         assert_eq!(
             content.rendered,
-            CowStr::Boxed(r#"*a few strong words*"#.to_string().into_boxed_str())
+            CowStr::from(r#"*a few strong words*"#.to_string())
         );
     }
 
@@ -879,11 +853,7 @@ mod quotes {
 
         assert_eq!(
             content.rendered,
-            CowStr::Boxed(
-                "<strong>a few\nstrong words</strong>"
-                    .to_string()
-                    .into_boxed_str()
-            )
+            CowStr::from("<strong>a few\nstrong words</strong>".to_string())
         );
     }
 
@@ -906,7 +876,7 @@ mod quotes {
         assert!(!content.is_empty());
         assert_eq!(
             content.rendered,
-            CowStr::Boxed("<strong>bl*ck</strong>-eye".to_string().into_boxed_str())
+            CowStr::from("<strong>bl*ck</strong>-eye".to_string())
         );
     }
 
@@ -930,7 +900,7 @@ mod quotes {
 
         assert_eq!(
             content.rendered,
-            CowStr::Boxed("<strong>黑*眼圈</strong>".to_string().into_boxed_str())
+            CowStr::from("<strong>黑*眼圈</strong>".to_string())
         );
     }
 
@@ -955,11 +925,7 @@ mod quotes {
 
         assert_eq!(
             content.rendered,
-            CowStr::Boxed(
-                "<em>a few emphasized words</em>"
-                    .to_string()
-                    .into_boxed_str()
-            )
+            CowStr::from("<em>a few emphasized words</em>".to_string())
         );
     }
 
@@ -984,7 +950,7 @@ mod quotes {
 
         assert_eq!(
             content.rendered,
-            CowStr::Boxed("_a few emphasized words_".to_string().into_boxed_str())
+            CowStr::from("_a few emphasized words_".to_string())
         );
     }
 
@@ -1010,7 +976,7 @@ mod quotes {
 
         assert_eq!(
             content.rendered,
-            CowStr::Borrowed(r#"\'a few emphasized words'"#)
+            CowStr::from(r#"\'a few emphasized words'"#)
         );
     }
 
@@ -1035,7 +1001,7 @@ mod quotes {
 
         assert_eq!(
             content.rendered,
-            CowStr::Borrowed("<em>a few\nemphasized words</em>")
+            CowStr::from("<em>a few\nemphasized words</em>")
         );
     }
 
@@ -1063,7 +1029,7 @@ mod quotes {
 
         assert_eq!(
             content.rendered,
-            CowStr::Borrowed(r#"&#8216;I told him, 'Just go for it!'&#8217;"#)
+            CowStr::from(r#"&#8216;I told him, 'Just go for it!'&#8217;"#)
         );
     }
 
@@ -1086,7 +1052,7 @@ mod quotes {
         let p = Parser::default();
         SubstitutionGroup::Normal.apply(&mut content, &p, None);
         assert!(!content.is_empty());
-        assert_eq!(content.rendered, CowStr::Borrowed(r#"'Here's Johnny!'"#));
+        assert_eq!(content.rendered, CowStr::from(r#"'Here's Johnny!'"#));
     }
 
     #[test]
@@ -1110,7 +1076,7 @@ mod quotes {
 
         assert_eq!(
             content.rendered,
-            CowStr::Borrowed(r#"<em>a few emphasized words</em>"#)
+            CowStr::from(r#"<em>a few emphasized words</em>"#)
         );
     }
 
@@ -1135,7 +1101,7 @@ mod quotes {
 
         assert_eq!(
             content.rendered,
-            CowStr::Borrowed(r#"_a few emphasized words_"#)
+            CowStr::from(r#"_a few emphasized words_"#)
         );
     }
 
@@ -1160,7 +1126,7 @@ mod quotes {
 
         assert_eq!(
             content.rendered,
-            CowStr::Borrowed("<em>a few\nemphasized words</em>")
+            CowStr::from("<em>a few\nemphasized words</em>")
         );
     }
 
@@ -1846,10 +1812,7 @@ mod quotes {
         SubstitutionGroup::Custom(vec![SubstitutionStep::Quotes]).apply(&mut content, &p, None);
         assert!(!content.is_empty());
 
-        assert_eq!(
-            content.rendered,
-            CowStr::Borrowed("<strong>Git</strong>Hub")
-        );
+        assert_eq!(content.rendered, CowStr::from("<strong>Git</strong>Hub"));
     }
 
     #[test]
@@ -1870,10 +1833,7 @@ mod quotes {
         SubstitutionGroup::Custom(vec![SubstitutionStep::Quotes]).apply(&mut content, &p, None);
         assert!(!content.is_empty());
 
-        assert_eq!(
-            content.rendered,
-            CowStr::Borrowed("<strong>*Git</strong>*Hub")
-        );
+        assert_eq!(content.rendered, CowStr::from("<strong>*Git</strong>*Hub"));
     }
 
     #[test]
@@ -1896,7 +1856,7 @@ mod quotes {
 
         assert_eq!(
             content.rendered,
-            CowStr::Borrowed("<strong>G\ni\nt\n</strong>Hub")
+            CowStr::from("<strong>G\ni\nt\n</strong>Hub")
         );
     }
 
@@ -1918,10 +1878,7 @@ mod quotes {
         SubstitutionGroup::Custom(vec![SubstitutionStep::Quotes]).apply(&mut content, &p, None);
         assert!(!content.is_empty());
 
-        assert_eq!(
-            content.rendered,
-            CowStr::Borrowed("<strong>bl*ck</strong>-eye")
-        );
+        assert_eq!(content.rendered, CowStr::from("<strong>bl*ck</strong>-eye"));
     }
 
     #[test]
@@ -1944,7 +1901,7 @@ mod quotes {
 
         assert_eq!(
             content.rendered,
-            CowStr::Borrowed(r#"Git<strong class="blue">Hub</strong>"#)
+            CowStr::from(r#"Git<strong class="blue">Hub</strong>"#)
         );
     }
 
@@ -1974,7 +1931,7 @@ mod quotes {
 
         assert_eq!(
             content.rendered,
-            CowStr::Borrowed(r#"Git[blue]<strong>*Hub</strong>*"#)
+            CowStr::from(r#"Git[blue]<strong>*Hub</strong>*"#)
         );
     }
 
@@ -1994,7 +1951,7 @@ mod quotes {
         let p = Parser::default();
         SubstitutionGroup::Custom(vec![SubstitutionStep::Quotes]).apply(&mut content, &p, None);
         assert!(!content.is_empty());
-        assert_eq!(content.rendered, CowStr::Borrowed("<em>Git</em>Hub"));
+        assert_eq!(content.rendered, CowStr::from("<em>Git</em>Hub"));
     }
 
     #[test]
@@ -2013,7 +1970,7 @@ mod quotes {
         let p = Parser::default();
         SubstitutionGroup::Custom(vec![SubstitutionStep::Quotes]).apply(&mut content, &p, None);
         assert!(!content.is_empty());
-        assert_eq!(content.rendered, CowStr::Borrowed("__Git__Hub"));
+        assert_eq!(content.rendered, CowStr::from("__Git__Hub"));
     }
 
     #[test]
@@ -2032,7 +1989,7 @@ mod quotes {
         let p = Parser::default();
         SubstitutionGroup::Custom(vec![SubstitutionStep::Quotes]).apply(&mut content, &p, None);
         assert!(!content.is_empty());
-        assert_eq!(content.rendered, CowStr::Borrowed("__GitHub__"));
+        assert_eq!(content.rendered, CowStr::from("__GitHub__"));
     }
 
     #[test]
@@ -2051,7 +2008,7 @@ mod quotes {
         let p = Parser::default();
         SubstitutionGroup::Custom(vec![SubstitutionStep::Quotes]).apply(&mut content, &p, None);
         assert!(!content.is_empty());
-        assert_eq!(content.rendered, CowStr::Borrowed("<em>G\ni\nt\n</em>Hub"));
+        assert_eq!(content.rendered, CowStr::from("<em>G\ni\nt\n</em>Hub"));
     }
 
     #[test]
@@ -2074,7 +2031,7 @@ mod quotes {
 
         assert_eq!(
             content.rendered,
-            CowStr::Borrowed(r#"<em class="gray">Git</em>Hub"#)
+            CowStr::from(r#"<em class="gray">Git</em>Hub"#)
         );
     }
 
@@ -2094,7 +2051,7 @@ mod quotes {
         let p = Parser::default();
         SubstitutionGroup::Custom(vec![SubstitutionStep::Quotes]).apply(&mut content, &p, None);
         assert!(!content.is_empty());
-        assert_eq!(content.rendered, CowStr::Borrowed(r#"[gray]__Git__Hub"#));
+        assert_eq!(content.rendered, CowStr::from(r#"[gray]__Git__Hub"#));
     }
 
     #[test]
@@ -2125,7 +2082,7 @@ mod quotes {
 
         assert_eq!(
             content.rendered,
-            CowStr::Borrowed(r#"call <code>save()</code> to persist the changes"#)
+            CowStr::from(r#"call <code>save()</code> to persist the changes"#)
         );
     }
 
@@ -2140,7 +2097,7 @@ mod quotes {
 
         assert_eq!(
             content.rendered,
-            CowStr::Borrowed(r#"call <code>save()</code> to persist the changes"#)
+            CowStr::from(r#"call <code>save()</code> to persist the changes"#)
         );
     }
 
@@ -2172,7 +2129,7 @@ mod quotes {
 
         assert_eq!(
             content.rendered,
-            CowStr::Borrowed(r#"call <code class="method">save()</code> to persist the changes"#)
+            CowStr::from(r#"call <code class="method">save()</code> to persist the changes"#)
         );
     }
 
@@ -2188,7 +2145,7 @@ mod quotes {
 
         assert_eq!(
             content.rendered,
-            CowStr::Borrowed(r#"call <code class="method">save()</code> to persist the changes"#)
+            CowStr::from(r#"call <code class="method">save()</code> to persist the changes"#)
         );
     }
 
@@ -2217,7 +2174,7 @@ mod quotes {
 
         assert_eq!(
             content.rendered,
-            CowStr::Borrowed(r#"call `save()` to persist the changes"#)
+            CowStr::from(r#"call `save()` to persist the changes"#)
         );
     }
 
@@ -2246,7 +2203,7 @@ mod quotes {
 
         assert_eq!(
             content.rendered,
-            CowStr::Borrowed(r#"call [method]`save()` to persist the changes"#)
+            CowStr::from(r#"call [method]`save()` to persist the changes"#)
         );
     }
 
@@ -2275,7 +2232,7 @@ mod quotes {
 
         assert_eq!(
             content.rendered,
-            CowStr::Borrowed(r#"call [method]<code>save()</code> to persist the changes"#)
+            CowStr::from(r#"call [method]<code>save()</code> to persist the changes"#)
         );
     }
 
@@ -2304,7 +2261,7 @@ mod quotes {
 
         assert_eq!(
             content.rendered,
-            CowStr::Borrowed(r#"call \[method]`save()` to persist the changes"#)
+            CowStr::from(r#"call \[method]`save()` to persist the changes"#)
         );
     }
 
@@ -2333,10 +2290,7 @@ mod quotes {
         SubstitutionGroup::Normal.apply(&mut content, &p, None);
         assert!(!content.is_empty());
 
-        assert_eq!(
-            content.rendered,
-            CowStr::Borrowed(r#"[x-]+leave it alone+"#)
-        );
+        assert_eq!(content.rendered, CowStr::from(r#"[x-]+leave it alone+"#));
     }
 
     #[test]
@@ -2361,7 +2315,7 @@ mod quotes {
         let p = Parser::default();
         SubstitutionGroup::Normal.apply(&mut content, &p, None);
         assert!(!content.is_empty());
-        assert_eq!(content.rendered, CowStr::Borrowed(r#"Git<code>Hub</code>"#));
+        assert_eq!(content.rendered, CowStr::from(r#"Git<code>Hub</code>"#));
     }
 
     #[test]
@@ -2370,7 +2324,7 @@ mod quotes {
         let p = Parser::default();
         SubstitutionGroup::Custom(vec![SubstitutionStep::Quotes]).apply(&mut content, &p, None);
         assert!(!content.is_empty());
-        assert_eq!(content.rendered, CowStr::Borrowed(r#"Git<code>Hub</code>"#));
+        assert_eq!(content.rendered, CowStr::from(r#"Git<code>Hub</code>"#));
     }
 
     #[test]
@@ -2384,7 +2338,7 @@ mod quotes {
 
         assert_eq!(
             content.rendered,
-            CowStr::Borrowed(r#"Git<code class="test">Hub</code>"#)
+            CowStr::from(r#"Git<code class="test">Hub</code>"#)
         );
     }
 
@@ -2410,7 +2364,7 @@ mod quotes {
         let p = Parser::default();
         SubstitutionGroup::Custom(vec![SubstitutionStep::Quotes]).apply(&mut content, &p, None);
         assert!(!content.is_empty());
-        assert_eq!(content.rendered, CowStr::Borrowed(r#"Git``Hub``"#));
+        assert_eq!(content.rendered, CowStr::from(r#"Git``Hub``"#));
     }
 
     #[test]
@@ -2437,10 +2391,7 @@ mod quotes {
         SubstitutionGroup::Normal.apply(&mut content, &p, None);
         assert!(!content.is_empty());
 
-        assert_eq!(
-            content.rendered,
-            CowStr::Borrowed("Git<code>\nH\nu\nb</code>")
-        );
+        assert_eq!(content.rendered, CowStr::from("Git<code>\nH\nu\nb</code>"));
     }
 
     #[test]
@@ -2451,10 +2402,7 @@ mod quotes {
         SubstitutionGroup::Custom(vec![SubstitutionStep::Quotes]).apply(&mut content, &p, None);
         assert!(!content.is_empty());
 
-        assert_eq!(
-            content.rendered,
-            CowStr::Borrowed("Git<code>\nH\nu\nb</code>")
-        );
+        assert_eq!(content.rendered, CowStr::from("Git<code>\nH\nu\nb</code>"));
     }
 
     #[test]
@@ -2479,7 +2427,7 @@ mod quotes {
 
         assert_eq!(
             content.rendered,
-            CowStr::Borrowed(
+            CowStr::from(
                 "x<sup>2</sup> = x * x, e = mc<sup>2</sup>, there\'s a 1<sup>st</sup> time for everything"
             )
         );
@@ -2501,7 +2449,7 @@ mod quotes {
         let p = Parser::default();
         SubstitutionGroup::Custom(vec![SubstitutionStep::Quotes]).apply(&mut content, &p, None);
         assert!(!content.is_empty());
-        assert_eq!(content.rendered, CowStr::Borrowed("x^2^ = x * x"));
+        assert_eq!(content.rendered, CowStr::from("x^2^ = x * x"));
     }
 
     #[test]
@@ -2520,7 +2468,7 @@ mod quotes {
         let p = Parser::default();
         SubstitutionGroup::Custom(vec![SubstitutionStep::Quotes]).apply(&mut content, &p, None);
         assert!(!content.is_empty());
-        assert_eq!(content.rendered, CowStr::Borrowed("x^(n\n-\n1)^"));
+        assert_eq!(content.rendered, CowStr::from("x^(n\n-\n1)^"));
     }
 
     #[test]
@@ -2545,7 +2493,7 @@ mod quotes {
 
         assert_eq!(
             content.rendered,
-            CowStr::Boxed(r#"Night <sup>A poem by Jane Kondo</sup>."#.to_string().into_boxed_str())
+            CowStr::from(r#"Night <sup>A poem by Jane Kondo</sup>."#.to_string())
         );
     }
 
@@ -2570,7 +2518,7 @@ mod quotes {
 
         assert_eq!(
             content.rendered,
-            CowStr::Borrowed("Night <sup>A poem by Jane Kondo</sup>.")
+            CowStr::from("Night <sup>A poem by Jane Kondo</sup>.")
         );
     }
 
@@ -2590,7 +2538,7 @@ mod quotes {
         let p = Parser::default();
         SubstitutionGroup::Custom(vec![SubstitutionStep::Quotes]).apply(&mut content, &p, None);
         assert!(!content.is_empty());
-        assert_eq!(content.rendered, CowStr::Borrowed("a ^^ b"));
+        assert_eq!(content.rendered, CowStr::from("a ^^ b"));
     }
 
     #[ignore]
@@ -2620,7 +2568,7 @@ mod quotes {
 
         assert_eq!(
             content.rendered,
-            CowStr::Borrowed(
+            CowStr::from(
                 r#"<a href="http://localhost" target="_blank" rel="noopener">Text</a> on the 21<sup>st</sup> and 22<sup>nd</sup>"#
             )
         );
@@ -2642,7 +2590,7 @@ mod quotes {
         let p = Parser::default();
         SubstitutionGroup::Custom(vec![SubstitutionStep::Quotes]).apply(&mut content, &p, None);
         assert!(!content.is_empty());
-        assert_eq!(content.rendered, CowStr::Borrowed("H<sub>2</sub>O"));
+        assert_eq!(content.rendered, CowStr::from("H<sub>2</sub>O"));
     }
 
     #[test]
@@ -2661,7 +2609,7 @@ mod quotes {
         let p = Parser::default();
         SubstitutionGroup::Custom(vec![SubstitutionStep::Quotes]).apply(&mut content, &p, None);
         assert!(!content.is_empty());
-        assert_eq!(content.rendered, CowStr::Borrowed("H~2~O"));
+        assert_eq!(content.rendered, CowStr::from("H~2~O"));
     }
 
     #[test]
@@ -2683,10 +2631,7 @@ mod quotes {
         SubstitutionGroup::Custom(vec![SubstitutionStep::Quotes]).apply(&mut content, &p, None);
         assert!(!content.is_empty());
 
-        assert_eq!(
-            content.rendered,
-            CowStr::Borrowed("project~ view\non\nGitHub~")
-        );
+        assert_eq!(content.rendered, CowStr::from("project~ view\non\nGitHub~"));
     }
 
     #[test]
@@ -2705,7 +2650,7 @@ mod quotes {
         let p = Parser::default();
         SubstitutionGroup::Custom(vec![SubstitutionStep::Quotes]).apply(&mut content, &p, None);
         assert!(!content.is_empty());
-        assert_eq!(content.rendered, CowStr::Borrowed("a ~~ b"));
+        assert_eq!(content.rendered, CowStr::from("a ~~ b"));
     }
 
     #[test]
@@ -2730,7 +2675,7 @@ mod quotes {
 
         assert_eq!(
             content.rendered,
-            CowStr::Borrowed("http://www.abc.com/~def[DEF] and http://www.abc.com/~ghi[GHI]")
+            CowStr::from("http://www.abc.com/~def[DEF] and http://www.abc.com/~ghi[GHI]")
         );
     }
 
@@ -2755,7 +2700,7 @@ mod quotes {
 
         assert_eq!(
             content.rendered,
-            CowStr::Borrowed(r#"<span class="white red-background">alert</span>"#)
+            CowStr::from(r#"<span class="white red-background">alert</span>"#)
         );
     }
 
@@ -2779,7 +2724,7 @@ mod quotes {
 
         assert_eq!(
             content.rendered,
-            CowStr::Borrowed(r#"<span id="bond">007</span>"#)
+            CowStr::from(r#"<span id="bond">007</span>"#)
         );
     }
 
@@ -2804,7 +2749,7 @@ mod quotes {
 
         assert_eq!(
             content.rendered,
-            CowStr::Borrowed(r#"<span id="bond" class="white red-background">007</span>"#)
+            CowStr::from(r#"<span id="bond" class="white red-background">007</span>"#)
         );
     }
 
@@ -2829,7 +2774,7 @@ mod quotes {
 
         assert_eq!(
             content.rendered,
-            CowStr::Borrowed(r#"<span id="bond" class="white red-background">007</span>"#)
+            CowStr::from(r#"<span id="bond" class="white red-background">007</span>"#)
         );
     }
 
@@ -2854,7 +2799,7 @@ mod quotes {
 
         assert_eq!(
             content.rendered,
-            CowStr::Borrowed(r#"<span id="bond" class="white red-background">007</span>"#)
+            CowStr::from(r#"<span id="bond" class="white red-background">007</span>"#)
         );
     }
 
@@ -2891,7 +2836,7 @@ mod quotes {
 
         assert_eq!(
             content.rendered,
-            CowStr::Borrowed(r#"<strong id="idname">blah</strong>"#)
+            CowStr::from(r#"<strong id="idname">blah</strong>"#)
         );
     }
 
@@ -2915,7 +2860,7 @@ mod quotes {
 
         assert_eq!(
             content.rendered,
-            CowStr::Boxed(r#"<strong class="rolename">blah</strong>"#.to_string().into_boxed_str())
+            CowStr::from(r#"<strong class="rolename">blah</strong>"#.to_string())
         );
     }
 
@@ -2939,7 +2884,7 @@ mod quotes {
 
         assert_eq!(
             content.rendered,
-            CowStr::Boxed(r#"<span class="red">alert</span>"#.to_string().into_boxed_str())
+            CowStr::from(r#"<span class="red">alert</span>"#.to_string())
         );
     }
 
@@ -2964,7 +2909,7 @@ mod quotes {
 
         assert_eq!(
             content.rendered,
-            CowStr::Boxed(r#"<span class="red">alert</span>"#.to_string().into_boxed_str())
+            CowStr::from(r#"<span class="red">alert</span>"#.to_string())
         );
     }
 
@@ -2986,10 +2931,7 @@ mod quotes {
         SubstitutionGroup::Custom(vec![SubstitutionStep::Quotes]).apply(&mut content, &p, None);
         assert!(!content.is_empty());
 
-        assert_eq!(
-            content.rendered,
-            CowStr::Boxed("anonymous".to_string().into_boxed_str())
-        );
+        assert_eq!(content.rendered, CowStr::from("anonymous".to_string()));
     }
 
     #[test]
@@ -3014,11 +2956,7 @@ mod quotes {
 
         assert_eq!(
             content.rendered,
-            CowStr::Boxed(
-                r#"<span id="idname" class="rolename">pass</span>"#
-                    .to_string()
-                    .into_boxed_str()
-            )
+            CowStr::from(r#"<span id="idname" class="rolename">pass</span>"#.to_string())
         );
     }
 
@@ -3033,11 +2971,7 @@ mod quotes {
 
         assert_eq!(
             content.rendered,
-            CowStr::Boxed(
-                r#"<span id="idname" class="rolename">pass</span>"#
-                    .to_string()
-                    .into_boxed_str()
-            )
+            CowStr::from(r#"<span id="idname" class="rolename">pass</span>"#.to_string())
         );
     }
 
@@ -3053,10 +2987,9 @@ mod quotes {
 
         assert_eq!(
             content.rendered,
-            CowStr::Boxed(
+            CowStr::from(
                 r#"key: [ <strong>before <span class="redacted">redacted</span> after</strong> ]"#
                     .to_string()
-                    .into_boxed_str()
             )
         );
     }
@@ -3113,7 +3046,7 @@ mod quotes {
 
         assert_eq!(
             content.rendered,
-            CowStr::Boxed(r#"<span class="red">phrase</span>"#.to_string().into_boxed_str())
+            CowStr::from(r#"<span class="red">phrase</span>"#.to_string())
         );
     }
 }
@@ -5091,7 +5024,7 @@ mod macros {
             b64 = CIRCLE_SVG_BASE64,
         );
 
-        assert_eq!(content.rendered, CowStr::Boxed(expected.into_boxed_str()));
+        assert_eq!(content.rendered, CowStr::from(expected));
     }
 
     // Not ported to this crate:
@@ -5996,10 +5929,7 @@ mod macros {
         );
 
         SubstitutionGroup::Custom(vec![SubstitutionStep::Macros]).apply(&mut content, &p, None);
-        assert_eq!(
-            content.rendered,
-            CowStr::Boxed(expected.to_string().into_boxed_str())
-        );
+        assert_eq!(content.rendered, CowStr::from(expected.to_string()));
     }
 
     #[test]
@@ -6021,10 +5951,7 @@ mod macros {
         let p = Parser::default();
 
         SubstitutionGroup::Custom(vec![SubstitutionStep::Macros]).apply(&mut content, &p, None);
-        assert_eq!(
-            content.rendered,
-            CowStr::Boxed(expected.to_string().into_boxed_str())
-        );
+        assert_eq!(content.rendered, CowStr::from(expected.to_string()));
     }
 
     #[test]
@@ -6047,10 +5974,7 @@ mod macros {
         let p = Parser::default();
 
         SubstitutionGroup::Custom(vec![SubstitutionStep::Macros]).apply(&mut content, &p, None);
-        assert_eq!(
-            content.rendered,
-            CowStr::Boxed(expected.to_string().into_boxed_str())
-        );
+        assert_eq!(content.rendered, CowStr::from(expected.to_string()));
     }
 
     #[ignore]
@@ -6077,10 +6001,7 @@ mod macros {
         let p = Parser::default();
 
         SubstitutionGroup::Custom(vec![SubstitutionStep::Macros]).apply(&mut content, &p, None);
-        assert_eq!(
-            content.rendered,
-            CowStr::Boxed(expected.to_string().into_boxed_str())
-        );
+        assert_eq!(content.rendered, CowStr::from(expected.to_string()));
     }
 
     #[test]
@@ -6103,10 +6024,7 @@ mod macros {
         let p = Parser::default();
 
         SubstitutionGroup::Custom(vec![SubstitutionStep::Macros]).apply(&mut content, &p, None);
-        assert_eq!(
-            content.rendered,
-            CowStr::Boxed(expected.to_string().into_boxed_str())
-        );
+        assert_eq!(content.rendered, CowStr::from(expected.to_string()));
     }
 
     #[test]
@@ -6132,10 +6050,7 @@ mod macros {
         );
 
         SubstitutionGroup::Custom(vec![SubstitutionStep::Macros]).apply(&mut content, &p, None);
-        assert_eq!(
-            content.rendered,
-            CowStr::Boxed(expected.to_string().into_boxed_str())
-        );
+        assert_eq!(content.rendered, CowStr::from(expected.to_string()));
     }
 
     #[test]
@@ -6162,10 +6077,7 @@ mod macros {
         );
 
         SubstitutionGroup::Custom(vec![SubstitutionStep::Macros]).apply(&mut content, &p, None);
-        assert_eq!(
-            content.rendered,
-            CowStr::Boxed(expected.to_string().into_boxed_str())
-        );
+        assert_eq!(content.rendered, CowStr::from(expected.to_string()));
     }
 
     #[test]
@@ -6194,10 +6106,7 @@ mod macros {
         );
 
         SubstitutionGroup::Custom(vec![SubstitutionStep::Macros]).apply(&mut content, &p, None);
-        assert_eq!(
-            content.rendered,
-            CowStr::Boxed(expected.to_string().into_boxed_str())
-        );
+        assert_eq!(content.rendered, CowStr::from(expected.to_string()));
     }
 
     #[test]
@@ -6226,10 +6135,7 @@ mod macros {
         );
 
         SubstitutionGroup::Custom(vec![SubstitutionStep::Macros]).apply(&mut content, &p, None);
-        assert_eq!(
-            content.rendered,
-            CowStr::Boxed(expected.to_string().into_boxed_str())
-        );
+        assert_eq!(content.rendered, CowStr::from(expected.to_string()));
     }
 
     #[test]
@@ -6259,10 +6165,7 @@ mod macros {
         );
 
         SubstitutionGroup::Custom(vec![SubstitutionStep::Macros]).apply(&mut content, &p, None);
-        assert_eq!(
-            content.rendered,
-            CowStr::Boxed(expected.to_string().into_boxed_str())
-        );
+        assert_eq!(content.rendered, CowStr::from(expected.to_string()));
     }
 
     mod footnotes {
@@ -8671,10 +8574,7 @@ mod macros {
         );
 
         SubstitutionGroup::Custom(vec![SubstitutionStep::Macros]).apply(&mut content, &p, None);
-        assert_eq!(
-            content.rendered,
-            CowStr::Boxed(expected.to_string().into_boxed_str())
-        );
+        assert_eq!(content.rendered, CowStr::from(expected.to_string()));
     }
 
     #[test]
@@ -8692,10 +8592,7 @@ mod macros {
         );
 
         SubstitutionGroup::Custom(vec![SubstitutionStep::Macros]).apply(&mut content, &p, None);
-        assert_eq!(
-            content.rendered,
-            CowStr::Boxed(expected.to_string().into_boxed_str())
-        );
+        assert_eq!(content.rendered, CowStr::from(expected.to_string()));
     }
 
     #[test]
@@ -8712,10 +8609,7 @@ mod macros {
         );
 
         SubstitutionGroup::Custom(vec![SubstitutionStep::Macros]).apply(&mut content, &p, None);
-        assert_eq!(
-            content.rendered,
-            CowStr::Boxed(expected.to_string().into_boxed_str())
-        );
+        assert_eq!(content.rendered, CowStr::from(expected.to_string()));
     }
 }
 
@@ -11107,10 +11001,7 @@ foo&#8201;&#8212;&#8201;"#;
             &p,
             None,
         );
-        assert_eq!(
-            content.rendered,
-            CowStr::Boxed(expected.to_string().into_boxed_str())
-        );
+        assert_eq!(content.rendered, CowStr::from(expected.to_string()));
     }
 
     #[test]
@@ -11136,7 +11027,7 @@ foo&#8201;&#8212;&#8201;"#;
         );
         assert_eq!(
             content.rendered,
-            CowStr::Boxed("富&#8212;&#8203;巴".to_string().into_boxed_str())
+            CowStr::from("富&#8212;&#8203;巴".to_string())
         );
     }
 
@@ -11164,11 +11055,7 @@ foo&#8201;&#8212;&#8201;"#;
 
         assert_eq!(
             content.rendered,
-            CowStr::Boxed(
-                "&#169; &#174; &#8482; (C) (R) (TM)"
-                    .to_string()
-                    .into_boxed_str()
-            )
+            CowStr::from("&#169; &#174; &#8482; (C) (R) (TM)".to_string())
         );
     }
 
@@ -11194,10 +11081,7 @@ foo&#8201;&#8212;&#8201;"#;
             &p,
             None,
         );
-        assert_eq!(
-            content.rendered,
-            CowStr::Boxed(input.to_string().into_boxed_str())
-        );
+        assert_eq!(content.rendered, CowStr::from(input.to_string()));
     }
 
     #[test]
@@ -11223,10 +11107,7 @@ foo&#8201;&#8212;&#8201;"#;
             None,
         );
 
-        assert_eq!(
-            content.rendered,
-            CowStr::Boxed(input.to_string().into_boxed_str())
-        );
+        assert_eq!(content.rendered, CowStr::from(input.to_string()));
     }
 
     #[test]

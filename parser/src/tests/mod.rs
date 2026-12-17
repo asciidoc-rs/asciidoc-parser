@@ -21,6 +21,7 @@ mod inline_tree;
 pub(crate) mod linear_time;
 mod origin;
 mod parse_termination;
+mod parser_accessors;
 pub(crate) mod prelude;
 mod receiver_lifetimes;
 mod safe_mode_locks;

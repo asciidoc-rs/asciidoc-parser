@@ -617,7 +617,7 @@ mod tests {
             let p = Parser::default();
             apply_special_characters(&mut content, &*p.renderer);
             assert!(content.is_empty());
-            assert_eq!(content.rendered, CowStr::Borrowed(""));
+            assert_eq!(content.rendered, CowStr::from(""));
         }
 
         #[test]
@@ -626,7 +626,7 @@ mod tests {
             let p = Parser::default();
             apply_special_characters(&mut content, &*p.renderer);
             assert!(!content.is_empty());
-            assert_eq!(content.rendered, CowStr::Borrowed("blah"));
+            assert_eq!(content.rendered, CowStr::from("blah"));
         }
 
         #[test]
@@ -635,10 +635,7 @@ mod tests {
             let p = Parser::default();
             apply_special_characters(&mut content, &*p.renderer);
             assert!(!content.is_empty());
-            assert_eq!(
-                content.rendered,
-                CowStr::Boxed("bl&lt;ah&gt;".to_string().into_boxed_str())
-            );
+            assert_eq!(content.rendered, CowStr::from("bl&lt;ah&gt;".to_string()));
         }
 
         #[test]
@@ -649,7 +646,7 @@ mod tests {
             assert!(!content.is_empty());
             assert_eq!(
                 content.rendered,
-                CowStr::Boxed("bl&lt;a&amp;h&gt;".to_string().into_boxed_str())
+                CowStr::from("bl&lt;a&amp;h&gt;".to_string())
             );
         }
     }
@@ -667,7 +664,7 @@ mod tests {
             let p = Parser::default();
             SubstitutionGroup::Custom(vec![SubstitutionStep::Quotes]).apply(&mut content, &p, None);
             assert!(content.is_empty());
-            assert_eq!(content.rendered, CowStr::Borrowed(""));
+            assert_eq!(content.rendered, CowStr::from(""));
         }
 
         #[test]
@@ -676,7 +673,7 @@ mod tests {
             let p = Parser::default();
             SubstitutionGroup::Custom(vec![SubstitutionStep::Quotes]).apply(&mut content, &p, None);
             assert!(!content.is_empty());
-            assert_eq!(content.rendered, CowStr::Borrowed("blah"));
+            assert_eq!(content.rendered, CowStr::from("blah"));
         }
 
         #[test]
@@ -685,10 +682,7 @@ mod tests {
             let p = Parser::default();
             SubstitutionGroup::Custom(vec![SubstitutionStep::Quotes]).apply(&mut content, &p, None);
             assert!(!content.is_empty());
-            assert_eq!(
-                content.rendered,
-                CowStr::Boxed("bl<ah>".to_string().into_boxed_str())
-            );
+            assert_eq!(content.rendered, CowStr::from("bl<ah>".to_string()));
         }
 
         #[test]
@@ -699,11 +693,7 @@ mod tests {
             assert!(!content.is_empty());
             assert_eq!(
                 content.rendered,
-                CowStr::Boxed(
-                    "One <strong>word</strong> is strong."
-                        .to_string()
-                        .into_boxed_str()
-                )
+                CowStr::from("One <strong>word</strong> is strong.".to_string())
             );
         }
 
@@ -715,7 +705,7 @@ mod tests {
             assert!(!content.is_empty());
             assert_eq!(
                 content.rendered,
-                CowStr::Boxed(r#"<span id="id">a few words</span>"#.to_string().into_boxed_str())
+                CowStr::from(r#"<span id="id">a few words</span>"#.to_string())
             );
         }
 
@@ -772,10 +762,7 @@ mod tests {
 
             SubstitutionGroup::Custom(vec![SubstitutionStep::Quotes]).apply(&mut content, &p, None);
 
-            assert_eq!(
-                content.rendered,
-                CowStr::Boxed(r"\`code``".to_string().into_boxed_str())
-            );
+            assert_eq!(content.rendered, CowStr::from(r"\`code``".to_string()));
         }
     }
 
@@ -793,7 +780,7 @@ mod tests {
             let p = Parser::default();
             apply_attributes(&mut content, &p, SplicedValueEscaping::Verbatim);
             assert!(content.is_empty());
-            assert_eq!(content.rendered, CowStr::Borrowed(""));
+            assert_eq!(content.rendered, CowStr::from(""));
         }
 
         #[test]
@@ -802,7 +789,7 @@ mod tests {
             let p = Parser::default();
             apply_attributes(&mut content, &p, SplicedValueEscaping::Verbatim);
             assert!(!content.is_empty());
-            assert_eq!(content.rendered, CowStr::Borrowed("blah"));
+            assert_eq!(content.rendered, CowStr::from("blah"));
         }
 
         #[test]
@@ -811,10 +798,7 @@ mod tests {
             let p = Parser::default();
             apply_attributes(&mut content, &p, SplicedValueEscaping::Verbatim);
             assert!(!content.is_empty());
-            assert_eq!(
-                content.rendered,
-                CowStr::Boxed("bl{ah}".to_string().into_boxed_str())
-            );
+            assert_eq!(content.rendered, CowStr::from("bl{ah}".to_string()));
         }
 
         #[test]
@@ -826,10 +810,7 @@ mod tests {
             let p = Parser::default();
             apply_attributes(&mut content, &p, SplicedValueEscaping::Verbatim);
             assert!(!content.is_empty());
-            assert_eq!(
-                content.rendered,
-                CowStr::Boxed("bl{ah}".to_string().into_boxed_str())
-            );
+            assert_eq!(content.rendered, CowStr::from("bl{ah}".to_string()));
         }
 
         #[test]
@@ -838,10 +819,7 @@ mod tests {
             let p = Parser::default();
             apply_attributes(&mut content, &p, SplicedValueEscaping::Verbatim);
             assert!(!content.is_empty());
-            assert_eq!(
-                content.rendered,
-                CowStr::Boxed("bl ah".to_string().into_boxed_str())
-            );
+            assert_eq!(content.rendered, CowStr::from("bl ah".to_string()));
         }
 
         #[test]
@@ -850,10 +828,7 @@ mod tests {
             let p = Parser::default();
             apply_attributes(&mut content, &p, SplicedValueEscaping::Verbatim);
             assert!(!content.is_empty());
-            assert_eq!(
-                content.rendered,
-                CowStr::Boxed("bl{sp}ah".to_string().into_boxed_str())
-            );
+            assert_eq!(content.rendered, CowStr::from("bl{sp}ah".to_string()));
         }
 
         #[test]
@@ -861,10 +836,7 @@ mod tests {
             let mut content = Content::from(crate::Span::new("{counter:n}-{counter:n}"));
             let p = Parser::default();
             apply_attributes(&mut content, &p, SplicedValueEscaping::Verbatim);
-            assert_eq!(
-                content.rendered,
-                CowStr::Boxed("1-2".to_string().into_boxed_str())
-            );
+            assert_eq!(content.rendered, CowStr::from("1-2".to_string()));
         }
 
         #[test]
@@ -872,10 +844,7 @@ mod tests {
             let mut content = Content::from(crate::Span::new("{counter2:n}{counter:n}"));
             let p = Parser::default();
             apply_attributes(&mut content, &p, SplicedValueEscaping::Verbatim);
-            assert_eq!(
-                content.rendered,
-                CowStr::Boxed("2".to_string().into_boxed_str())
-            );
+            assert_eq!(content.rendered, CowStr::from("2".to_string()));
         }
 
         #[test]
@@ -883,10 +852,7 @@ mod tests {
             let mut content = Content::from(crate::Span::new("\\{counter:n} {counter:n}"));
             let p = Parser::default();
             apply_attributes(&mut content, &p, SplicedValueEscaping::Verbatim);
-            assert_eq!(
-                content.rendered,
-                CowStr::Boxed("{counter:n} 1".to_string().into_boxed_str())
-            );
+            assert_eq!(content.rendered, CowStr::from("{counter:n} 1".to_string()));
         }
 
         #[test]
@@ -903,10 +869,7 @@ mod tests {
 
             let mut content = Content::from(crate::Span::new("\\{group-id\\}"));
             apply_attributes(&mut content, &p, SplicedValueEscaping::Verbatim);
-            assert_eq!(
-                content.rendered,
-                CowStr::Boxed("{group-id}".to_string().into_boxed_str())
-            );
+            assert_eq!(content.rendered, CowStr::from("{group-id}".to_string()));
         }
 
         #[test]
@@ -922,10 +885,7 @@ mod tests {
 
             let mut content = Content::from(crate::Span::new("{group-id\\}"));
             apply_attributes(&mut content, &p, SplicedValueEscaping::Verbatim);
-            assert_eq!(
-                content.rendered,
-                CowStr::Boxed("{group-id}".to_string().into_boxed_str())
-            );
+            assert_eq!(content.rendered, CowStr::from("{group-id}".to_string()));
         }
 
         #[test]
@@ -937,10 +897,7 @@ mod tests {
             let mut content = Content::from(crate::Span::new("{counter:n\\} {counter:n}"));
             let p = Parser::default();
             apply_attributes(&mut content, &p, SplicedValueEscaping::Verbatim);
-            assert_eq!(
-                content.rendered,
-                CowStr::Boxed("{counter:n} 1".to_string().into_boxed_str())
-            );
+            assert_eq!(content.rendered, CowStr::from("{counter:n} 1".to_string()));
         }
 
         mod attribute_missing {
@@ -1359,7 +1316,7 @@ mod tests {
                 None,
             );
             assert!(content.is_empty());
-            assert_eq!(content.rendered, CowStr::Borrowed(""));
+            assert_eq!(content.rendered, CowStr::from(""));
         }
 
         #[test]

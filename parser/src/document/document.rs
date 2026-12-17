@@ -596,37 +596,28 @@ impl Document {
     /// diagnostic. Because each sweep is independent, those warnings replace
     /// (rather than accumulate on top of) any left by an earlier sweep.
     ///
-    /// # The `parser` argument
+    /// # No parser needed
     ///
-    /// Pass the [`Parser`] that produced this document. Resolving a
-    /// cross-reference changes what its content renders to, and re-rendering
-    /// needs the parse-wide configuration a renderer reads — the path resolver
-    /// and the image/SVG file handlers. A [`Document`] does not retain those
-    /// itself; they are the parser's configuration, not part of what the parse
-    /// produced. The order-dependent half — the document attributes in force
-    /// where each block was written — *is* retained per content, so only the
-    /// parse-wide half is supplied here.
-    ///
-    /// A parser configured differently from the one that parsed will therefore
-    /// resolve targets identically but may render an affected block's images or
-    /// paths differently. Multi-document pipelines that build one parser per
-    /// document should pass that document's own; a pipeline that clones one
-    /// configured parser per worker thread can pass any of those clones, since
-    /// they share the same configuration. Nothing else is read from `parser`:
-    /// what the parse itself decided (its catalog, and any section title whose
-    /// reference text was fixed while parsing) is kept on the document.
+    /// Resolving a cross-reference changes what its content renders to, so the
+    /// affected content is re-rendered here. Everything that re-rendering needs
+    /// comes from the document itself: each content retains the document
+    /// attributes in force where it was written and the path resolver and
+    /// image/SVG file handlers its parse was configured with, and the document
+    /// keeps what the parse decided (its catalog, and any section title whose
+    /// reference text was fixed while parsing). A document can therefore be
+    /// resolved on any thread, after the parser that produced it has been
+    /// reused, reconfigured or dropped.
     pub fn resolve_references(
         &mut self,
         resolver: &dyn ReferenceResolver,
         renderer: &dyn InlineRenderer,
-        parser: &Parser,
     ) -> Vec<ReferenceWarning> {
         self.internal.with_dependent_mut(|_owner, dependent| {
             let source = dependent.source;
             let mut warnings = ReferenceWarnings::default();
 
             for block in dependent.blocks.iter_mut() {
-                block.resolve_references(resolver, renderer, &mut warnings, parser);
+                block.resolve_references(resolver, renderer, &mut warnings);
             }
 
             // Section titles are resolved separately, in document order, so
@@ -639,7 +630,6 @@ impl Document {
                 resolver,
                 renderer,
                 &mut warnings,
-                parser,
             );
 
             // Footnote text is extracted out of block content, so its
@@ -649,7 +639,7 @@ impl Document {
             // The tree's answer for each footnote, folded by the content that
             // defines it during the block walk above. A footnote with an entry
             // here renders from its subtree; one without falls back to its
-            // placeholder template. See `Footnote::resolve_references`.
+            // placeholder template. See `FootnoteEntry::resolve_references`.
             let mut folded = crate::document::folds_by_index(warnings.take_footnote_texts());
 
             for footnote in dependent.catalog.footnotes.iter_mut() {
@@ -670,7 +660,6 @@ impl Document {
     pub(crate) fn resolve_against_own_catalog(
         &mut self,
         renderer: &dyn InlineRenderer,
-        parser: &Parser,
     ) -> Vec<ReferenceWarning> {
         self.internal.with_dependent_mut(|_owner, dependent| {
             let source = dependent.source;
@@ -685,7 +674,7 @@ impl Document {
 
             let resolver = CatalogResolver::new(&dependent.catalog);
             for block in dependent.blocks.iter_mut() {
-                block.resolve_references(&resolver, renderer, &mut warnings, parser);
+                block.resolve_references(&resolver, renderer, &mut warnings);
             }
 
             // Section titles are resolved separately, in document order, so
@@ -698,7 +687,6 @@ impl Document {
                 &resolver,
                 renderer,
                 &mut warnings,
-                parser,
             );
 
             // Footnote text is extracted out of block content, so its
