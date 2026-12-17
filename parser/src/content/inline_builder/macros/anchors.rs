@@ -2717,11 +2717,7 @@ mod tests {
                     .ids()
                     .map(|id| {
                         let entry = catalog.get_ref(id).unwrap();
-                        (
-                            id.to_string(),
-                            entry.reftext.clone(),
-                            entry.ref_type.clone(),
-                        )
+                        (id.to_string(), entry.reftext.clone(), entry.ref_type)
                     })
                     .collect::<Vec<_>>()
             };

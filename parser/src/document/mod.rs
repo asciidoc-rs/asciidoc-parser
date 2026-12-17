@@ -12,7 +12,7 @@ mod author_line;
 pub use author_line::{AuthorLine, Authors};
 
 mod catalog;
-pub use catalog::{Catalog, Footnote, ImageReference, RefEntry, RefType};
+pub use catalog::{Catalog, FootnoteEntry, ImageReference, RefEntry, RefType};
 pub(crate) use catalog::{CatalogCheckpoint, DuplicateIdError, folds_by_index};
 
 mod docinfo;

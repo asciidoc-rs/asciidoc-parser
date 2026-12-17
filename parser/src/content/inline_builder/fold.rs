@@ -100,7 +100,7 @@ pub(crate) enum Xrefs<'a> {
 /// cross-reference inside it is never reached by the document-order pass that
 /// resolves the block's own references; the footnote has to carry its
 /// references itself, as a template plus a segment list, and resolve them from
-/// the catalog later ([`Footnote::resolve_references`]).
+/// the catalog later ([`FootnoteEntry::resolve_references`]).
 ///
 /// # Only a top-level reference becomes a splice point
 ///
@@ -125,9 +125,10 @@ pub(crate) enum Xrefs<'a> {
 /// assumed: every footnote in the suite reaches
 /// `Content::collect_own_folded_footnotes`, whose tree-fold answer is what
 /// production `text` actually reflects, both before and after any resolution
-/// sweep (see [`Footnote::resolve_references`]'s own docs for the instrumented
-/// count); this template is only ever rendered once, at registration, before
-/// any reference — nested or not — has a resolved destination to lose.
+/// sweep (see [`FootnoteEntry::resolve_references`]'s own docs for the
+/// instrumented count); this template is only ever rendered once, at
+/// registration, before any reference — nested or not — has a resolved
+/// destination to lose.
 /// `a_reference_nested_in_a_span_of_a_footnote_stays_its_fallback` pins the
 /// boundary, and the complementary
 /// `an_unresolvable_reference_nested_in_a_footnote_is_still_warned_about` pins
@@ -156,10 +157,10 @@ pub(crate) enum Xrefs<'a> {
 ///
 /// A footnote's catalog entry is registered when the footnote is recognized.
 /// That is not
-/// a convenience: `Footnote::resolve_references` runs on the **catalog entry**,
-/// driven from the catalog, with no access to the tree the footnote came from,
-/// so nothing later in the parse can go back and derive the pair. Recognition
-/// is also the last moment the subtree is still final —
+/// a convenience: `FootnoteEntry::resolve_references` runs on the **catalog
+/// entry**, driven from the catalog, with no access to the tree the footnote
+/// came from, so nothing later in the parse can go back and derive the pair.
+/// Recognition is also the last moment the subtree is still final —
 /// [`apply_post_replacements`](super::apply_post_replacements) descends into a
 /// [`Styled`](crate::inlines::Styled)/[`Ref`](InlineNode::Ref) child but not
 /// into a [`Footnote`](InlineNode::Footnote)'s — matching Asciidoctor's own
@@ -184,7 +185,7 @@ pub(crate) enum Xrefs<'a> {
 /// fold does not re-render what this one rendered: a footnote's subtree is
 /// folded exactly once per parse, here.
 ///
-/// [`Footnote::resolve_references`]: crate::document::Footnote::resolve_references
+/// [`FootnoteEntry::resolve_references`]: crate::document::FootnoteEntry::resolve_references
 pub(crate) fn fold_deferring_xrefs(
     nodes: &[InlineNode<'_>],
     renderer: &dyn InlineRenderer,

@@ -21,7 +21,7 @@ use crate::{
     blocks::{SectionNumber, SectionType, metadata::DanglingMetadataRun},
     content::{OwnedTitle, SubstitutionGroup, XrefSegment, XrefTemplatePiece},
     document::{
-        Attribute, Catalog, CatalogCheckpoint, DuplicateIdError, Footnote, InterpretedValue,
+        Attribute, Catalog, CatalogCheckpoint, DuplicateIdError, FootnoteEntry, InterpretedValue,
         RefType,
         title_freeze::{FrozenTitles, TitleFreezeState},
     },
@@ -401,7 +401,7 @@ pub struct Parser {
     /// document-relative location for its cross-reference warning;
     /// `define_footnote` reads this counter to detect that case and leave
     /// the location unset (see
-    /// [`Footnote::location`](crate::document::Footnote)). It is incremented
+    /// [`FootnoteEntry::location`](crate::document::FootnoteEntry)). It is incremented
     /// and decremented around each owned sub-source parse, so it nests
     /// correctly.
     ///
@@ -551,7 +551,7 @@ pub struct Parser {
     /// `doc*` attributes too). See [`with_reference_time`] and
     /// [`resolve_datetime_attribute`].
     ///
-    /// [`input_mtime`]: Self::input_mtime
+    /// [`input_mtime`]: Self::input_mtime()
     /// [`with_reference_time`]: Self::with_reference_time
     /// [`resolve_datetime_attribute`]: Self::resolve_datetime_attribute
     reference_time: Option<ReferenceTime>,
@@ -2123,7 +2123,7 @@ impl Parser {
             None
         };
 
-        self.catalog.borrow_mut().register_footnote(Footnote {
+        self.catalog.borrow_mut().register_footnote(FootnoteEntry {
             index: index.clone(),
             id: id.map(|s| s.to_owned()),
             text,
@@ -2139,14 +2139,14 @@ impl Parser {
     /// cell) its own footnote registry; see [`restore_footnotes`].
     ///
     /// [`restore_footnotes`]: Self::restore_footnotes
-    pub(crate) fn take_footnotes(&self) -> Vec<Footnote> {
+    pub(crate) fn take_footnotes(&self) -> Vec<FootnoteEntry> {
         self.catalog.borrow_mut().take_footnotes()
     }
 
     /// Restores a previously-[taken](Self::take_footnotes) footnote list,
     /// discarding any footnotes registered in the meantime (i.e. those defined
     /// inside the nested document).
-    pub(crate) fn restore_footnotes(&self, footnotes: Vec<Footnote>) {
+    pub(crate) fn restore_footnotes(&self, footnotes: Vec<FootnoteEntry>) {
         self.catalog.borrow_mut().restore_footnotes(footnotes);
     }
 
@@ -2910,6 +2910,85 @@ impl Parser {
     /// [`with_svg_file_handler`]: Self::with_svg_file_handler
     pub fn svg_file_handler(&self) -> Option<&dyn SvgFileHandler> {
         self.render_config.svg_file_handler.as_deref()
+    }
+
+    /// Returns the [`InlineRenderer`] this parser renders inline content with.
+    ///
+    /// This is the renderer set via [`with_inline_renderer`], or the default
+    /// [`HtmlInlineRenderer`] when none was set.
+    ///
+    /// [`InlineRenderer`]: crate::parser::InlineRenderer
+    /// [`HtmlInlineRenderer`]: crate::parser::HtmlInlineRenderer
+    /// [`with_inline_renderer`]: Self::with_inline_renderer
+    pub fn inline_renderer(&self) -> &dyn InlineRenderer {
+        self.renderer.as_ref()
+    }
+
+    /// Returns the [`PathResolver`] this parser resolves asset targets with.
+    ///
+    /// This is the resolver set via [`with_path_resolver`], or the default
+    /// [`DefaultPathResolver`] when none was set. A renderer reaches the same
+    /// resolver through [`RenderContext::path_resolver`].
+    ///
+    /// [`PathResolver`]: crate::parser::PathResolver
+    /// [`DefaultPathResolver`]: crate::parser::DefaultPathResolver
+    /// [`with_path_resolver`]: Self::with_path_resolver
+    pub fn path_resolver(&self) -> &dyn PathResolver {
+        self.render_config.path_resolver.as_ref()
+    }
+
+    /// Returns the [`IncludeFileHandler`] registered on this parser, if any.
+    ///
+    /// Returns `None` when no handler was registered via
+    /// [`with_include_file_handler`].
+    ///
+    /// [`IncludeFileHandler`]: crate::parser::IncludeFileHandler
+    /// [`with_include_file_handler`]: Self::with_include_file_handler
+    pub fn include_file_handler(&self) -> Option<&dyn IncludeFileHandler> {
+        self.include_file_handler.as_deref()
+    }
+
+    /// Returns the [`DocinfoFileHandler`] registered on this parser, if any.
+    ///
+    /// Returns `None` when no handler was registered via
+    /// [`with_docinfo_file_handler`].
+    ///
+    /// [`DocinfoFileHandler`]: crate::parser::DocinfoFileHandler
+    /// [`with_docinfo_file_handler`]: Self::with_docinfo_file_handler
+    pub fn docinfo_file_handler(&self) -> Option<&dyn DocinfoFileHandler> {
+        self.docinfo_file_handler.as_deref()
+    }
+
+    /// Returns the name of the primary file to be parsed, if one was set via
+    /// [`with_primary_file_name`].
+    ///
+    /// [`with_primary_file_name`]: Self::with_primary_file_name
+    pub fn primary_file_name(&self) -> Option<&str> {
+        self.primary_file_name.as_deref()
+    }
+
+    /// Returns `true` if referenced image assets are recorded in the document
+    /// catalog, as configured via [`with_catalog_assets`].
+    ///
+    /// [`with_catalog_assets`]: Self::with_catalog_assets
+    pub fn catalog_assets(&self) -> bool {
+        self.catalog_assets
+    }
+
+    /// Returns the fixed reference time set via [`with_reference_time`], if
+    /// any.
+    ///
+    /// [`with_reference_time`]: Self::with_reference_time
+    pub fn reference_time(&self) -> Option<&ReferenceTime> {
+        self.reference_time.as_ref()
+    }
+
+    /// Returns the source modification time set via [`with_input_mtime`], if
+    /// any.
+    ///
+    /// [`with_input_mtime`]: Self::with_input_mtime
+    pub fn input_mtime(&self) -> Option<&ReferenceTime> {
+        self.input_mtime.as_ref()
     }
 
     /// Returns the document name (`docname`): the base name of the primary

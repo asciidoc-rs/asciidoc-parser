@@ -339,7 +339,7 @@ However, note that the lines of a styled paragraph are first parsed like a parag
     assert_eq!(
         mi.item,
         Block::Quote(QuoteBlock {
-            type_: QuoteType::Quote,
+            type_: QuoteBlockType::Quote,
             content_model: ContentModel::Simple,
             content: Some(Content {
                 original: Span {
