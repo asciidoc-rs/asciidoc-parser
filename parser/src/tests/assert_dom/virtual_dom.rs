@@ -53,6 +53,23 @@ thread_local! {
     static PREWRAP: Cell<bool> = const { Cell::new(true) };
 }
 
+/// Restores [`PREWRAP`] to its previous value when dropped, so a nested
+/// AsciiDoc cell can apply its own `prewrap` setting and reinstate the
+/// enclosing document's afterward.
+struct PrewrapScopeGuard(bool);
+
+impl Drop for PrewrapScopeGuard {
+    fn drop(&mut self) {
+        PREWRAP.with(|p| p.set(self.0));
+    }
+}
+
+/// Sets [`PREWRAP`] to `value` for the current scope, returning a guard that
+/// restores the previous value on drop.
+fn scoped_prewrap(value: bool) -> PrewrapScopeGuard {
+    PrewrapScopeGuard(PREWRAP.with(|p| p.replace(value)))
+}
+
 /// Creates the `<pre>` element for a verbatim (literal, listing, or source)
 /// block. Matching Asciidoctor, the element carries a `nowrap` class when the
 /// block has the `nowrap` option or the document's `prewrap` attribute is
@@ -2478,6 +2495,9 @@ fn table_row_to_node(row: &TableRow<'_>, header_row: bool, wrap_in_paragraph: bo
                     },
                 );
 
+                // The cell's own `prewrap` setting governs its verbatim blocks.
+                let _prewrap_scope = scoped_prewrap(cell.is_attribute_set("prewrap"));
+
                 if cell.is_inline() {
                     // An `inline` doctype renders block content as bare inline
                     // content, without the `<div class="paragraph"><p>`
@@ -2958,6 +2978,38 @@ mod tests {
         fn source_block_honors_nowrap_option() {
             let doc = Parser::default().parse("[source,ruby,opts=nowrap]\n----\nputs 1\n----\n");
             assert_css(&doc, "pre.nowrap > code", 1);
+        }
+
+        #[test]
+        fn asciidoc_cell_inherits_parent_prewrap_setting() {
+            // A parent's unset `prewrap` carries into a nested AsciiDoc cell.
+            let doc = Parser::default().parse(":prewrap!:\n\n|===\na|\n----\ncell\n----\n|===\n");
+            assert_css(&doc, "td pre.nowrap", 1);
+        }
+
+        #[test]
+        fn asciidoc_cell_can_reset_prewrap_unset_by_parent() {
+            // An attribute the parent explicitly unsets is not locked, so the
+            // cell may set it again: the cell's listing wraps while the outer
+            // one does not.
+            let doc = Parser::default().parse(
+                ":prewrap!:\n\n|===\na|\n:prewrap:\n\n----\ncell\n----\n|===\n\n----\nafter\n----\n",
+            );
+            assert_css(&doc, "pre", 2);
+            assert_css(&doc, "td pre.nowrap", 0);
+            assert_css(&doc, "pre.nowrap", 1);
+        }
+
+        #[test]
+        fn asciidoc_cell_cannot_unset_locked_prewrap() {
+            // `prewrap` is set by default, and an attribute set in the parent
+            // is locked inside a nested AsciiDoc cell, so the cell's
+            // `:prewrap!:` is ignored (as in Asciidoctor). The outer listing is
+            // unaffected too.
+            let doc = Parser::default()
+                .parse("|===\na|\n:prewrap!:\n\n----\ncell\n----\n|===\n\n----\nafter\n----\n");
+            assert_css(&doc, "pre", 2);
+            assert_css(&doc, "pre.nowrap", 0);
         }
 
         #[test]
