@@ -2950,12 +2950,6 @@ mod preformatted_blocks {
         assert_eq!(pre_text(&doc), "def names\n\n    @names.split\n\nend");
     }
 
-    // NOTE: divergence from Asciidoctor. This crate does not apply the `nowrap`
-    // option (nor the `prewrap` document attribute) as a `nowrap` class on the
-    // `<pre>` element.
-    // TODO: honor the `nowrap` option / `prewrap` attribute on verbatim blocks
-    // (#1504).
-    #[ignore]
     #[test]
     fn literal_block_should_honor_nowrap_option() {
         verifies!(
@@ -2980,11 +2974,6 @@ mod preformatted_blocks {
         assert_css(&doc, "pre.nowrap", 1);
     }
 
-    // NOTE: divergence from Asciidoctor (see
-    // `literal_block_should_honor_nowrap_option`): the `prewrap` document
-    // attribute is not honored.
-    // TODO: honor the `prewrap` attribute on verbatim blocks (#1504).
-    #[ignore]
     #[test]
     fn literal_block_should_set_nowrap_class_if_prewrap_document_attribute_is_disabled() {
         verifies!(
