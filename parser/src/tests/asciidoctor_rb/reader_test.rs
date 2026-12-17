@@ -72,8 +72,7 @@
 use std::sync::{Arc, Mutex};
 
 use crate::{
-    attributes::Attrlist,
-    parser::{IncludeContent, IncludeFileHandler, IncludeResolution},
+    parser::{IncludeContent, IncludeContext, IncludeFileHandler, IncludeResolution},
     tests::prelude::{inline_file_handler::InlineFileHandler, *},
 };
 
@@ -178,13 +177,10 @@ impl RecordingIncludeFileHandler {
 }
 
 impl IncludeFileHandler for RecordingIncludeFileHandler {
-    fn resolve_target<'src>(
-        &self,
-        source: Option<&str>,
-        target: &str,
-        attrlist: &Attrlist<'src>,
-        _parser: &Parser,
-    ) -> IncludeResolution {
+    fn resolve_target(&self, context: &IncludeContext<'_>) -> IncludeResolution {
+        let source = context.source();
+        let target = context.target();
+        let attrlist = context.attrlist();
         let encoding = attrlist
             .named_attribute("encoding")
             .map(|a| a.value().to_string());

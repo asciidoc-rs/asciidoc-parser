@@ -4,7 +4,11 @@
 
 use std::sync::{Arc, Mutex};
 
-use crate::{document::DocinfoLocation, parser::DocinfoFileHandler, tests::prelude::*};
+use crate::{
+    document::DocinfoLocation,
+    parser::{DocinfoContext, DocinfoFileHandler},
+    tests::prelude::*,
+};
 
 track_file!("ref/asciidoc-lang/docs/modules/docinfo/pages/index.adoc");
 
@@ -35,12 +39,9 @@ impl TestDocinfo {
 }
 
 impl DocinfoFileHandler for TestDocinfo {
-    fn resolve_docinfo(
-        &self,
-        docinfodir: Option<&str>,
-        file_name: &str,
-        _parser: &Parser,
-    ) -> Option<String> {
+    fn resolve_docinfo(&self, context: &DocinfoContext<'_>) -> Option<String> {
+        let docinfodir = context.docinfodir();
+        let file_name = context.file_name();
         self.requests
             .lock()
             .unwrap()

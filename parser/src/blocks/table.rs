@@ -3597,8 +3597,9 @@ mod tests {
         #![allow(clippy::indexing_slicing)]
 
         use crate::{
-            attributes::Attrlist,
-            parser::{IncludeContent, IncludeFileHandler, IncludeResolution, SourceLine},
+            parser::{
+                IncludeContent, IncludeContext, IncludeFileHandler, IncludeResolution, SourceLine,
+            },
             tests::prelude::{inline_file_handler::InlineFileHandler, *},
         };
 
@@ -3714,13 +3715,9 @@ mod tests {
             }
 
             impl IncludeFileHandler for DirRelativeHandler {
-                fn resolve_target<'src>(
-                    &self,
-                    source: Option<&str>,
-                    target: &str,
-                    _attrlist: &Attrlist<'src>,
-                    _parser: &Parser,
-                ) -> IncludeResolution {
+                fn resolve_target(&self, context: &IncludeContext<'_>) -> IncludeResolution {
+                    let source = context.source();
+                    let target = context.target();
                     let dir = source.and_then(|s| s.rfind('/').map(|i| &s[..i]));
                     let path = match dir {
                         Some(dir) => format!("{dir}/{target}"),

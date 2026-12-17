@@ -12,8 +12,8 @@ use crate::{
     content::AttributeMissing,
     document::{Attribute, InterpretedValue},
     parser::{
-        DeferredWarning, Fidelity, IncludeResolution, SourceLine, SourceMap, Transform,
-        attribute_lookup_name,
+        DeferredWarning, Fidelity, IncludeContext, IncludeResolution, SourceLine, SourceMap,
+        Transform, attribute_lookup_name,
     },
     span::MatchedItem,
     warnings::{Warning, WarningType},
@@ -904,13 +904,18 @@ impl<'p> PreprocessorState<'p> {
         // the warning recorded below, mirroring Asciidoctor's distinct
         // `include file not found`, `include file not readable`, and
         // `invalid byte sequence in UTF-8` messages.
-        let resolution = self
-            .parser
-            .include_file_handler
-            .as_ref()
-            .map_or(IncludeResolution::NotFound, |ifh| {
-                ifh.resolve_target(file_name, &target, &attrlist, self.parser)
-            });
+        let resolution =
+            self.parser
+                .include_file_handler
+                .as_ref()
+                .map_or(IncludeResolution::NotFound, |ifh| {
+                    ifh.resolve_target(&IncludeContext::new(
+                        file_name,
+                        &target,
+                        &attrlist,
+                        self.parser,
+                    ))
+                });
 
         // Matched exhaustively (no catch-all) on purpose: although
         // `IncludeResolution` is `non_exhaustive` for downstream crates,
@@ -3029,9 +3034,8 @@ mod tests {
 
     use crate::{
         SafeMode,
-        attributes::Attrlist,
         parser::{
-            IncludeContent, IncludeFileHandler, IncludeResolution, SourceLine,
+            IncludeContent, IncludeContext, IncludeFileHandler, IncludeResolution, SourceLine,
             preprocessor::{MAX_INDENT_WIDTH, preprocess},
         },
         tests::{fixtures::inline_file_handler::InlineFileHandler, prelude::*},
@@ -3173,13 +3177,9 @@ mod tests {
         }
 
         impl IncludeFileHandler for RecordingHandler {
-            fn resolve_target<'src>(
-                &self,
-                source: Option<&str>,
-                target: &str,
-                _attrlist: &Attrlist<'src>,
-                _parser: &Parser,
-            ) -> IncludeResolution {
+            fn resolve_target(&self, context: &IncludeContext<'_>) -> IncludeResolution {
+                let source = context.source();
+                let target = context.target();
                 self.calls
                     .lock()
                     .unwrap()
@@ -4979,13 +4979,7 @@ mod tests {
         struct TranscodingFileHandler;
 
         impl IncludeFileHandler for TranscodingFileHandler {
-            fn resolve_target<'src>(
-                &self,
-                _source: Option<&str>,
-                _target: &str,
-                _attrlist: &Attrlist<'src>,
-                _parser: &Parser,
-            ) -> IncludeResolution {
+            fn resolve_target(&self, _context: &IncludeContext<'_>) -> IncludeResolution {
                 // Pretend the bytes on disk were `iso-8859-1` and we decoded
                 // them; the returned content is valid UTF-8.
                 IncludeResolution::Found(IncludeContent::transcoded("Résumé."))
@@ -5800,9 +5794,9 @@ mod tests {
 
         use crate::{
             SafeMode,
-            attributes::Attrlist,
             parser::{
-                IncludeContent, IncludeFileHandler, IncludeResolution, preprocessor::preprocess,
+                IncludeContent, IncludeContext, IncludeFileHandler, IncludeResolution,
+                preprocessor::preprocess,
             },
             tests::{fixtures::inline_file_handler::InlineFileHandler, prelude::*},
         };
@@ -5815,13 +5809,8 @@ mod tests {
         }
 
         impl IncludeFileHandler for FanOutHandler {
-            fn resolve_target<'src>(
-                &self,
-                _source: Option<&str>,
-                target: &str,
-                _attrlist: &Attrlist<'src>,
-                _parser: &Parser,
-            ) -> IncludeResolution {
+            fn resolve_target(&self, context: &IncludeContext<'_>) -> IncludeResolution {
+                let target = context.target();
                 self.calls.fetch_add(1, Ordering::Relaxed);
                 IncludeContent::new((self.body)(target)).into()
             }

@@ -1,6 +1,6 @@
 use std::{fmt::Debug, sync::Arc};
 
-use crate::{Parser, attributes::Attrlist};
+use crate::{Parser, attributes::Attrlist, document::InterpretedValue, parser::SafeMode};
 
 /// An `IncludeFileHandler` is responsible for providing the text content for an
 /// `include::` directive when encountered.
@@ -22,14 +22,12 @@ pub trait IncludeFileHandler: Debug + Send + Sync {
     /// Provide the file content for an `include::` directive, if available.
     ///
     /// # Parameters
-    /// - `source`: The path to the document that is including the file. A root
-    ///   document may be signaled via `None` depending on how the parser was
-    ///   invoked. This path should be considered when resolving relative paths.
-    /// - `target`: The path to the document that was provided in the
-    ///   `include::` directive.
-    /// - `attrlist`: Any attributes specified on the include directive.
-    /// - `parser`: An implementation may read document attribute values from
-    ///   the [`Parser`] state.
+    /// - `context`: Describes the `include::` directive being resolved — the
+    ///   including document's path ([`IncludeContext::source`]), the
+    ///   directive's target ([`IncludeContext::target`]) and attributes
+    ///   ([`IncludeContext::attrlist`]) — and lets the implementation read
+    ///   document attribute values as they stand at the directive. See
+    ///   [`IncludeContext`].
     ///
     /// Return the outcome as an [`IncludeResolution`]:
     ///
@@ -85,13 +83,7 @@ pub trait IncludeFileHandler: Debug + Send + Sync {
     /// [`WarningType::IncludeFileNotDecodable`] warning.
     ///
     /// [`WarningType::IncludeFileNotDecodable`]: crate::warnings::WarningType::IncludeFileNotDecodable
-    fn resolve_target<'src>(
-        &self,
-        source: Option<&str>,
-        target: &str,
-        attrlist: &Attrlist<'src>,
-        parser: &Parser,
-    ) -> IncludeResolution;
+    fn resolve_target(&self, context: &IncludeContext<'_>) -> IncludeResolution;
 }
 
 /// An `Arc<T>` wrapping any `IncludeFileHandler` (including an unsized
@@ -108,14 +100,99 @@ pub trait IncludeFileHandler: Debug + Send + Sync {
 ///
 /// [`Parser::with_include_file_handler`]: crate::Parser::with_include_file_handler
 impl<T: IncludeFileHandler + ?Sized> IncludeFileHandler for Arc<T> {
-    fn resolve_target<'src>(
-        &self,
-        source: Option<&str>,
-        target: &str,
-        attrlist: &Attrlist<'src>,
-        parser: &Parser,
-    ) -> IncludeResolution {
-        (**self).resolve_target(source, target, attrlist, parser)
+    fn resolve_target(&self, context: &IncludeContext<'_>) -> IncludeResolution {
+        (**self).resolve_target(context)
+    }
+}
+
+/// Describes an `include::` directive that an [`IncludeFileHandler`] is asked
+/// to resolve, and the document state as it stands at that directive.
+///
+/// The parser builds one for each call to
+/// [`IncludeFileHandler::resolve_target`]. It is `non_exhaustive` and read
+/// through methods, so that the parser can hand a handler more information in
+/// the future without changing the trait's signature.
+///
+/// The document-attribute lookups mirror the identically-named [`Parser`]
+/// methods exactly, answering as the parser would at the point in the document
+/// where the directive appears (an attribute entry *after* the directive is
+/// not yet in effect).
+///
+/// [`Parser`]: crate::Parser
+#[derive(Debug)]
+#[non_exhaustive]
+pub struct IncludeContext<'a> {
+    source: Option<&'a str>,
+    target: &'a str,
+    attrlist: &'a Attrlist<'a>,
+    parser: &'a Parser,
+}
+
+impl<'a> IncludeContext<'a> {
+    pub(crate) fn new(
+        source: Option<&'a str>,
+        target: &'a str,
+        attrlist: &'a Attrlist<'a>,
+        parser: &'a Parser,
+    ) -> Self {
+        Self {
+            source,
+            target,
+            attrlist,
+            parser,
+        }
+    }
+
+    /// The path to the document that is including the file.
+    ///
+    /// A root document may be signaled via `None` depending on how the parser
+    /// was invoked (see [`Parser::with_primary_file_name`]). This path should
+    /// be considered when resolving relative paths.
+    ///
+    /// [`Parser::with_primary_file_name`]: crate::Parser::with_primary_file_name
+    pub fn source(&self) -> Option<&'a str> {
+        self.source
+    }
+
+    /// The path to the file, as provided in the `include::` directive (after
+    /// attribute references in it have been replaced).
+    pub fn target(&self) -> &'a str {
+        self.target
+    }
+
+    /// Any attributes specified on the `include::` directive.
+    pub fn attrlist(&self) -> &'a Attrlist<'a> {
+        self.attrlist
+    }
+
+    /// Returns the value of the document attribute named `name`, exactly as
+    /// [`Parser::attribute_value`] would answer at the directive.
+    ///
+    /// [`Parser::attribute_value`]: crate::Parser::attribute_value
+    pub fn attribute_value<N: AsRef<str>>(&self, name: N) -> InterpretedValue {
+        self.parser.attribute_value(name)
+    }
+
+    /// Reports whether the document attribute named `name` has a value (or is
+    /// set without one), exactly as [`Parser::has_attribute`] would answer at
+    /// the directive.
+    ///
+    /// [`Parser::has_attribute`]: crate::Parser::has_attribute
+    pub fn has_attribute<N: AsRef<str>>(&self, name: N) -> bool {
+        self.parser.has_attribute(name)
+    }
+
+    /// Reports whether the document attribute named `name` is set, exactly as
+    /// [`Parser::is_attribute_set`] would answer at the directive.
+    ///
+    /// [`Parser::is_attribute_set`]: crate::Parser::is_attribute_set
+    pub fn is_attribute_set<N: AsRef<str>>(&self, name: N) -> bool {
+        self.parser.is_attribute_set(name)
+    }
+
+    /// Returns the safe mode the parse is running under.
+    pub fn safe_mode(&self) -> SafeMode {
+        self.parser.safe_mode()
     }
 }
 
@@ -240,10 +317,12 @@ impl From<&str> for IncludeContent {
 
 #[cfg(test)]
 mod tests {
-    use std::sync::Arc;
+    #![allow(clippy::unwrap_used)]
 
-    use super::{IncludeContent, IncludeFileHandler, IncludeResolution};
-    use crate::{Parser, SafeMode, attributes::Attrlist, tests::prelude::rendered_paragraphs};
+    use std::sync::{Arc, Mutex};
+
+    use super::{IncludeContent, IncludeContext, IncludeFileHandler, IncludeResolution};
+    use crate::{Parser, SafeMode, tests::prelude::rendered_paragraphs};
 
     #[test]
     fn resolution_from_include_content_is_found() {
@@ -279,6 +358,66 @@ mod tests {
         assert!(!from_str.encoding_handled());
     }
 
+    // Every accessor on `IncludeContext` reports what the parser knows at the
+    // directive: the directive's own parts, and the document attributes as
+    // they stand there (an entry below the directive is not yet in effect).
+    #[test]
+    fn context_describes_the_directive_and_the_document_state_at_it() {
+        #[derive(Debug, Default)]
+        struct Recording(Mutex<Vec<String>>);
+
+        impl IncludeFileHandler for Recording {
+            fn resolve_target(&self, context: &IncludeContext<'_>) -> IncludeResolution {
+                let lines = [
+                    format!("source={:?}", context.source()),
+                    format!("target={}", context.target()),
+                    format!(
+                        "lines={:?}",
+                        context
+                            .attrlist()
+                            .named_attribute("lines")
+                            .map(|a| a.value().to_owned())
+                    ),
+                    format!("before={:?}", context.attribute_value("before")),
+                    format!("after={:?}", context.attribute_value("after")),
+                    format!("has_before={}", context.has_attribute("before")),
+                    format!("has_after={}", context.has_attribute("after")),
+                    format!("set_unset={}", context.is_attribute_set("unset-me")),
+                    format!("set_before={}", context.is_attribute_set("before")),
+                    format!("safe={:?}", context.safe_mode()),
+                ];
+                self.0.lock().unwrap().extend(lines);
+                IncludeResolution::Found(IncludeContent::new("Included."))
+            }
+        }
+
+        let handler = Arc::new(Recording::default());
+
+        let _ = Parser::default()
+            .with_safe_mode(SafeMode::Server)
+            .with_primary_file_name("dir/main.adoc")
+            .with_include_file_handler(Arc::clone(&handler))
+            .parse(
+                ":before: yes\n:unset-me!:\n\ninclude::{before}-part.adoc[lines=1]\n\n:after: later\n",
+            );
+
+        assert_eq!(
+            *handler.0.lock().unwrap(),
+            vec![
+                "source=Some(\"dir/main.adoc\")",
+                "target=yes-part.adoc",
+                "lines=Some(\"1\")",
+                "before=InterpretedValue::Value(\"yes\")",
+                "after=InterpretedValue::Unset",
+                "has_before=true",
+                "has_after=false",
+                "set_unset=false",
+                "set_before=true",
+                "safe=Server",
+            ]
+        );
+    }
+
     // The blanket `impl<T: IncludeFileHandler + ?Sized> IncludeFileHandler for
     // Arc<T>` above lets `Arc<dyn IncludeFileHandler>` be handed straight to
     // `Parser::with_include_file_handler` -- no delegating newtype required.
@@ -288,13 +427,7 @@ mod tests {
         struct Fixed;
 
         impl IncludeFileHandler for Fixed {
-            fn resolve_target<'src>(
-                &self,
-                _source: Option<&str>,
-                _target: &str,
-                _attrlist: &Attrlist<'src>,
-                _parser: &Parser,
-            ) -> IncludeResolution {
+            fn resolve_target(&self, _context: &IncludeContext<'_>) -> IncludeResolution {
                 IncludeResolution::Found(IncludeContent::new(
                     "Included via an Arc-wrapped trait object.",
                 ))
