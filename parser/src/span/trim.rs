@@ -145,13 +145,14 @@ mod tests {
         fn whitespace_only() {
             let s = crate::Span::new(" \t\n ").trim_surrounding_whitespace();
 
+            // An all-whitespace span trims to an empty span at its end.
             assert_eq!(
                 s,
                 Span {
                     data: "",
-                    line: 1,
-                    col: 1,
-                    offset: 0,
+                    line: 2,
+                    col: 2,
+                    offset: 4,
                 }
             );
         }
