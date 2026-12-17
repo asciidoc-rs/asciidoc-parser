@@ -63,6 +63,17 @@ pub(crate) struct BlockMetadata<'src> {
     pub(crate) attribute_entries: Vec<Attribute<'src>>,
 }
 
+/// Whether [`BlockMetadata::parse_impl`] is looking ahead or parsing metadata
+/// that is kept.
+#[derive(Clone, Copy, PartialEq)]
+enum Mode {
+    /// A speculative look-ahead: see [`BlockMetadata::parse`].
+    LookAhead,
+
+    /// Metadata that is kept, treating attribute entries as given.
+    Keep(AttributeEntries),
+}
+
 /// How [`BlockMetadata::parse_impl`] treats an attribute entry that follows
 /// collected block metadata.
 #[derive(Clone, Copy, PartialEq)]
@@ -115,20 +126,45 @@ impl<'src> BlockMetadata<'src> {
     #[cfg(test)]
     pub(crate) fn new(data: &'src str) -> Self {
         let mut temp_parser = Parser::default();
-        Self::parse(Span::new(data), MetadataContext::Block, &mut temp_parser).item
+        Self::parse_to_keep(Span::new(data), MetadataContext::Block, &mut temp_parser).item
     }
 
-    /// Parse the title and attribute list for a block, if any.
+    /// Parse the title and attribute list for a block, if any, without
+    /// changing the parser's state. This is for a speculative look-ahead (such
+    /// as deciding whether a list item continues).
     ///
     /// Collection stops at an attribute entry, so this never changes the
-    /// parser's attributes. That makes it safe for a speculative look-ahead
-    /// (such as deciding whether a list item continues).
+    /// parser's attributes. The title is not substituted: a look-ahead only
+    /// needs to know whether there is one, and substituting it could register
+    /// an anchor or footnote. Any other change from evaluating the attribute
+    /// list (such as advancing a `{counter:…}`) is undone before returning, so
+    /// that it happens only once, when the lines are parsed for real.
+    ///
+    /// The result is only good for that decision. To keep the metadata, parse
+    /// it again with [`parse_to_keep`](Self::parse_to_keep).
     pub(crate) fn parse(
         source: Span<'src>,
         context: MetadataContext,
         parser: &mut Parser,
     ) -> MatchAndWarnings<'src, Self> {
-        Self::parse_impl(source, context, AttributeEntries::Stop, parser).0
+        let checkpoint = parser.look_ahead_checkpoint();
+        let metadata = Self::parse_impl(source, context, Mode::LookAhead, parser).0;
+        parser.roll_back_look_ahead(checkpoint);
+        metadata
+    }
+
+    /// Parse the title and attribute list for a block, if any, as metadata that
+    /// is kept: the title is substituted, and evaluating the title and
+    /// attribute list takes effect.
+    ///
+    /// Like [`parse`](Self::parse), collection stops at an attribute entry, so
+    /// this never changes the parser's attributes.
+    pub(crate) fn parse_to_keep(
+        source: Span<'src>,
+        context: MetadataContext,
+        parser: &mut Parser,
+    ) -> MatchAndWarnings<'src, Self> {
+        Self::parse_impl(source, context, Mode::Keep(AttributeEntries::Stop), parser).0
     }
 
     /// Parse the title and attribute list for a block, if any, continuing past
@@ -146,7 +182,7 @@ impl<'src> BlockMetadata<'src> {
         context: MetadataContext,
         parser: &mut Parser,
     ) -> MatchAndWarnings<'src, Self> {
-        Self::parse_impl(source, context, AttributeEntries::Apply, parser).0
+        Self::parse_impl(source, context, Mode::Keep(AttributeEntries::Apply), parser).0
     }
 
     /// Like [`parse_with_attribute_entries`](Self::parse_with_attribute_entries),
@@ -159,13 +195,13 @@ impl<'src> BlockMetadata<'src> {
         context: MetadataContext,
         parser: &mut Parser,
     ) -> (MatchAndWarnings<'src, Self>, Option<Span<'src>>) {
-        Self::parse_impl(source, context, AttributeEntries::Apply, parser)
+        Self::parse_impl(source, context, Mode::Keep(AttributeEntries::Apply), parser)
     }
 
     fn parse_impl(
         source: Span<'src>,
         context: MetadataContext,
-        entry_mode: AttributeEntries,
+        mode: Mode,
         parser: &mut Parser,
     ) -> (MatchAndWarnings<'src, Self>, Option<Span<'src>>) {
         let mut warnings: Vec<Warning<'src>> = vec![];
@@ -343,7 +379,7 @@ impl<'src> BlockMetadata<'src> {
             // Blank lines may separate the metadata from the entry, except
             // inside a list item, where a blank line ends the item's
             // attached content.
-            if entry_mode == AttributeEntries::Apply && has_metadata {
+            if mode == Mode::Keep(AttributeEntries::Apply) && has_metadata {
                 let entry_start = match context {
                     MetadataContext::Block => block_start.discard_empty_lines(),
                     MetadataContext::ListItem { .. } => block_start,
@@ -367,6 +403,9 @@ impl<'src> BlockMetadata<'src> {
         // that, a `title=` attribute in the block's attribute list supplies the
         // title (Asciidoctor treats the two as equivalent).
         let title: Option<Content<'src>> = match title_source.as_ref() {
+            // A look-ahead only asks whether there is a title, so it is left
+            // unsubstituted (see `BlockMetadata::parse`).
+            Some(span) if mode == Mode::LookAhead => Some(Content::from(*span)),
             Some(span) => {
                 let mut content = Content::from(*span);
                 SubstitutionGroup::Normal.apply(&mut content, parser, None);
@@ -392,7 +431,7 @@ impl<'src> BlockMetadata<'src> {
                     // here and not re-resolved later,
                     // matching the pre-existing
                     // treatment of a substituted value.
-                    let rendered = if value_is_substituted {
+                    let rendered = if value_is_substituted || mode == Mode::LookAhead {
                         value.to_string()
                     } else {
                         let mut content = Content::from(Span::new(value));

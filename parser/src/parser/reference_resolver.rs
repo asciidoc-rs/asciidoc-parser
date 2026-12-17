@@ -30,7 +30,12 @@ use crate::{
 /// [`Basic`](Self::Basic), mirroring Asciidoctor.
 ///
 /// [Cross reference styles]: https://docs.asciidoctor.org/asciidoc/latest/macros/xref-text-and-style/#cross-reference-styles
+///
+/// This enum is `non_exhaustive`: further cross-reference styles may be
+/// recognized as the parser grows, so a host matching on it needs a catch-all
+/// arm.
 #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
+#[non_exhaustive]
 pub enum XrefStyle {
     /// The signifier and number followed by the title, quoted (or emphasized
     /// for a chapter or appendix): e.g. `Section 2.3, “Installation”`.

@@ -86,7 +86,11 @@ impl<'src> HasSpan<'src> for Styled<'src> {
 /// The first four variants are ASG-native; the remainder are crate extensions
 /// that project to the nearest ASG-legal form (typically a `span` carrying a
 /// role) when emitting conformant ASG.
+///
+/// This enum is `non_exhaustive`: further styles may be recognized as the
+/// parser grows, so a host matching on it needs a catch-all arm.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[non_exhaustive]
 pub enum StyleVariant {
     /// Strong (`*bold*`). ASG `variant="strong"`.
     Strong,
