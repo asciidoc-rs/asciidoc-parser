@@ -1373,50 +1373,37 @@ mod tests {
     /// giving quadratic (O(n²)) parse time and a practical denial of service on
     /// modestly-sized input. This guards that the parse stays roughly linear.
     ///
-    /// The bound is deliberately loose (seconds, versus a handful of
-    /// milliseconds when linear) so the test is not flaky on a slow or loaded
-    /// machine, while still failing decisively if the quadratic behavior
-    /// returns — the quadratic parse of this input takes tens of seconds.
+    /// The test compares the time for a run against the time for a run a
+    /// quarter as long, rather than against a fixed budget, so that it measures
+    /// how the parse grows and not how fast the machine is (issue #1514).
     #[test]
     fn many_consecutive_delimiters_parse_in_roughly_linear_time() {
-        use std::time::{Duration, Instant};
+        use crate::tests::linear_time::{assert_roughly_linear, timed_parse};
 
         // Each of these patterns previously exercised the quadratic path: none
         // contains a blank line, so the quoted-paragraph scan ran to end of
         // input on every block.
-        let example_run = "====\n".repeat(20_000);
-
-        let mut example_run_with_text = "====\n".repeat(10_000);
-        example_run_with_text.push_str("text\n");
-        example_run_with_text.push_str(&"====\n".repeat(10_000));
-
-        let open_run = "--\n".repeat(20_000);
-
-        let budget = Duration::from_secs(10);
-
-        for source in [&example_run, &example_run_with_text, &open_run] {
-            let start = Instant::now();
-            let _ = Parser::default().parse(source);
-            let elapsed = start.elapsed();
-
-            assert!(
-                elapsed < budget,
-                "parsing {} delimiter lines took {elapsed:?}, exceeding the {budget:?} budget \
-                 (a sign the quadratic quoted-paragraph rescan has returned)",
-                source.lines().count(),
-            );
+        for (name, build) in [
+            (
+                "example delimiters",
+                (|n: usize| "====\n".repeat(n)) as fn(usize) -> String,
+            ),
+            ("example delimiters around text", |n| {
+                format!("{}text\n{}", "====\n".repeat(n / 2), "====\n".repeat(n / 2))
+            }),
+            ("open block delimiters", |n| "--\n".repeat(n)),
+        ] {
+            assert_roughly_linear(name, 5_000, |lines| timed_parse(&build(lines)).1);
         }
     }
 
     /// Checking whether a paragraph that starts with `"` is a quoted paragraph
     /// must not scan past the block that interrupts it. Otherwise, each such
     /// paragraph rescans the rest of the input when there are no blank lines.
-    /// See the test above regarding the budget.
+    /// See the test above regarding how the time is checked.
     #[test]
     fn many_interrupted_quote_openers_parse_in_roughly_linear_time() {
-        use std::time::{Duration, Instant};
-
-        let budget = Duration::from_secs(10);
+        use crate::tests::linear_time::{assert_roughly_linear, timed_parse};
 
         for unit in [
             "* z\n+\n// c\n\"a\n",
@@ -1426,16 +1413,9 @@ mod tests {
             "\"a\n----\nx\n----\n",
             "// c\n\"a\n[.r]\n",
         ] {
-            let source = format!("Text\n\n* z\n{}", unit.repeat(20_000));
-
-            let start = Instant::now();
-            let _ = Parser::default().parse(&source);
-            let elapsed = start.elapsed();
-
-            assert!(
-                elapsed < budget,
-                "parsing repeated {unit:?} took {elapsed:?}, exceeding the {budget:?} budget",
-            );
+            assert_roughly_linear(&format!("repeated {unit:?}"), 5_000, |units| {
+                timed_parse(&format!("Text\n\n* z\n{}", unit.repeat(units))).1
+            });
         }
     }
 

@@ -777,11 +777,14 @@ mod error_cases {
 }
 
 mod dangling_metadata {
-    use std::time::{Duration, Instant};
+    use std::time::Instant;
 
     use crate::{
         blocks::{ContentModel, IsBlock},
-        tests::prelude::*,
+        tests::{
+            linear_time::{assert_roughly_linear, timed_parse},
+            prelude::*,
+        },
     };
 
     /// Each line of a run of block attribute lines with no block below it
@@ -911,89 +914,73 @@ mod dangling_metadata {
     /// scanning (and merging) the rest of the run again for every line made
     /// this input cubic, taking minutes for a few thousand lines.
     ///
-    /// The bound is deliberately loose (seconds, versus a few milliseconds when
-    /// linear) so the test is not flaky on a slow or loaded machine, while
-    /// still failing decisively if the super-linear behavior returns.
+    /// The test compares the time for a run against the time for a run a
+    /// quarter as long, rather than against a fixed budget, so that it measures
+    /// how the parse grows and not how fast the machine is (issue #1514).
     #[test]
     fn long_dangling_attribute_run_parses_in_roughly_linear_time() {
-        let mut source = String::from(".T\n// c\n");
-        source.push_str(&"[.r]\n".repeat(4_000));
+        assert_roughly_linear("dangling block attribute lines", 1_000, |lines| {
+            let mut source = String::from(".T\n// c\n");
+            source.push_str(&"[.r]\n".repeat(lines));
 
-        let budget = Duration::from_secs(10);
+            let (doc, elapsed) = timed_parse(&source);
 
-        let start = Instant::now();
-        let doc = Parser::default().parse(&source);
-        let elapsed = start.elapsed();
+            assert_eq!(doc.child_blocks().count(), lines + 1);
+            assert_eq!(doc.warnings().count(), lines);
 
-        assert!(
-            elapsed < budget,
-            "parsing a run of 4000 dangling block attribute lines took {elapsed:?}, exceeding the \
-             {budget:?} budget"
-        );
-
-        assert_eq!(doc.child_blocks().count(), 4_001);
-        assert_eq!(doc.warnings().count(), 4_000);
+            elapsed
+        });
     }
 
     /// The same holds for a run inside a section. Before each block in a
     /// section, the parser checks whether the next line starts a peer or
     /// ancestor section, which scanned the rest of the run again for every
-    /// line of it. See the test above regarding the budget.
+    /// line of it.
     #[test]
     fn long_dangling_attribute_run_in_a_section_parses_in_roughly_linear_time() {
-        let lines = 20_000;
-        let budget = Duration::from_secs(10);
+        assert_roughly_linear(
+            "dangling block attribute lines in a section",
+            5_000,
+            |lines| {
+                let mut source = String::from("== Section\n");
+                source.push_str(&"[.r]\n".repeat(lines));
 
-        let mut source = String::from("== Section\n");
-        source.push_str(&"[.r]\n".repeat(lines));
+                let (doc, elapsed) = timed_parse(&source);
 
-        let start = Instant::now();
-        let doc = Parser::default().parse(&source);
-        let elapsed = start.elapsed();
+                let section = doc.child_blocks().next().unwrap();
+                assert_eq!(section.content_model(), ContentModel::Compound);
+                assert_eq!(section.child_blocks().count(), lines);
+                assert_eq!(doc.warnings().count(), lines);
 
-        assert!(
-            elapsed < budget,
-            "parsing a run of {lines} dangling block attribute lines in a section took \
-             {elapsed:?}, exceeding the {budget:?} budget"
+                elapsed
+            },
         );
-
-        let section = doc.child_blocks().next().unwrap();
-        assert_eq!(section.content_model(), ContentModel::Compound);
-        assert_eq!(section.child_blocks().count(), lines);
-        assert_eq!(doc.warnings().count(), lines);
     }
 
     /// Merging a long run of block attribute lines above a block must take
     /// roughly linear time. Encoding the merged shorthand (or the folded
-    /// `role` attribute) again for every line made it quadratic. See the test
-    /// above regarding the budget.
+    /// `role` attribute) again for every line made it quadratic.
     #[test]
     fn long_attribute_run_merges_in_roughly_linear_time() {
-        let lines = 100_000;
-        let budget = Duration::from_secs(10);
-
         for (head, line) in [
             ("", "[.r]\n"),
             ("", "[.r%o]\n"),
             ("[role=a]\n", "[.r]\n"),
             ("[role=a]\n", "[.x y]\n"),
         ] {
-            let mut source = String::from(head);
-            source.push_str(&line.repeat(lines));
-            source.push_str("para\n");
+            assert_roughly_linear(&format!("lines of {line:?}"), 25_000, |lines| {
+                let mut source = String::from(head);
+                source.push_str(&line.repeat(lines));
+                source.push_str("para\n");
 
-            let start = Instant::now();
-            let doc = Parser::default().parse(&source);
-            let elapsed = start.elapsed();
+                let (doc, elapsed) = timed_parse(&source);
 
-            assert!(
-                elapsed < budget,
-                "merging {lines} lines of {line:?} took {elapsed:?}, exceeding the {budget:?} budget"
-            );
+                let block = doc.child_blocks().next().unwrap();
+                assert_eq!(block.rendered_html_content(), Some("para"));
+                assert!(block.roles().len() >= lines);
 
-            let block = doc.child_blocks().next().unwrap();
-            assert_eq!(block.rendered_html_content(), Some("para"));
-            assert!(block.roles().len() >= lines);
+                elapsed
+            });
         }
     }
 
@@ -1032,11 +1019,13 @@ mod dangling_metadata {
 
         // Each run exercises one comparison: metadata looked past from a
         // comment, comment lines looked past from metadata, and anchor lines
-        // that name no valid ID.
+        // that name no valid ID. Such an anchor line is paragraph text, so
+        // blank lines separate them to make each the start of a block of its
+        // own, where it is read as possible metadata.
         for (head, line) in [
             (".T\n// c\n", "[.r]\n"),
             ("[.r]\n", "// c\n"),
-            ("", "[[1bad]]\n"),
+            ("", "[[1bad]]\n\n"),
         ] {
             let mut run = String::from(head);
             run.push_str(&line.repeat(lines));
@@ -1067,77 +1056,57 @@ mod dangling_metadata {
 }
 
 mod duplicate_section_ids {
-    use std::time::{Duration, Instant};
-
-    use crate::{blocks::IsBlock, tests::prelude::*};
+    use crate::{
+        blocks::IsBlock,
+        tests::{
+            linear_time::{assert_roughly_linear, timed_parse},
+            prelude::*,
+        },
+    };
 
     /// Many sections sharing one title must parse in roughly linear time. Each
     /// gets a generated ID (`_t`, `_t_2`, `_t_3`, …), and searching for a free
     /// suffix from `2` every time made this input quadratic: under a sanitizer
     /// build, 4,000 such sections took over seven seconds (issue #1440).
-    ///
-    /// The bound is deliberately loose so the test is not flaky on a slow or
-    /// loaded machine, while still failing decisively if the quadratic search
-    /// returns.
     #[test]
     fn many_identically_titled_sections_parse_in_roughly_linear_time() {
-        let sections = 20_000;
-        let source = "== T\n\n".repeat(sections);
+        assert_roughly_linear("identically-titled sections", 5_000, |sections| {
+            let source = "== T\n\n".repeat(sections);
 
-        let budget = Duration::from_secs(10);
+            let (doc, elapsed) = timed_parse(&source);
 
-        let start = Instant::now();
-        let doc = Parser::default().parse(&source);
-        let elapsed = start.elapsed();
+            let ids: Vec<_> = doc.child_blocks().map(|b| b.id().unwrap()).collect();
+            assert_eq!(ids.len(), sections);
+            assert_eq!(ids[0], "_t");
+            assert_eq!(ids[1], "_t_2");
+            assert_eq!(ids[sections - 1], format!("_t_{sections}"));
 
-        assert!(
-            elapsed < budget,
-            "parsing {sections} identically-titled sections took {elapsed:?}, exceeding the \
-             {budget:?} budget"
-        );
-
-        let ids: Vec<_> = doc.child_blocks().map(|b| b.id().unwrap()).collect();
-        assert_eq!(ids.len(), sections);
-        assert_eq!(ids[0], "_t");
-        assert_eq!(ids[1], "_t_2");
-        assert_eq!(ids[sections - 1], format!("_t_{sections}"));
+            elapsed
+        });
     }
 }
 
 mod many_warnings {
-    use std::time::{Duration, Instant};
-
-    use crate::tests::prelude::*;
+    use crate::tests::linear_time::{assert_roughly_linear, timed_parse};
 
     /// A document that records a great many substitution warnings must still
     /// parse in roughly linear time. Each warning was turned back into a span
     /// by scanning the source from its start to the warning, which made this
     /// quadratic (issue #1442).
-    ///
-    /// The bound is deliberately loose so the test is not flaky on a slow or
-    /// loaded machine, while still failing decisively if the quadratic scan
-    /// returns.
     #[test]
     fn many_missing_attribute_warnings_parse_in_roughly_linear_time_issue_1442() {
-        let references = 50_000;
-        let mut source = String::from(":attribute-missing: warn\n\n");
-        source.push_str(&"{nope}\n".repeat(references));
+        assert_roughly_linear("missing attribute references", 12_500, |references| {
+            let mut source = String::from(":attribute-missing: warn\n\n");
+            source.push_str(&"{nope}\n".repeat(references));
 
-        let budget = Duration::from_secs(10);
+            let (doc, elapsed) = timed_parse(&source);
 
-        let start = Instant::now();
-        let doc = Parser::default().parse(&source);
-        let elapsed = start.elapsed();
+            let lines: Vec<_> = doc.warnings().map(|w| w.source.line()).collect();
+            assert_eq!(lines.len(), references);
+            assert_eq!(lines.first(), Some(&3));
+            assert_eq!(lines.last(), Some(&(references + 2)));
 
-        assert!(
-            elapsed < budget,
-            "parsing {references} missing attribute references took {elapsed:?}, exceeding the \
-             {budget:?} budget"
-        );
-
-        let lines: Vec<_> = doc.warnings().map(|w| w.source.line()).collect();
-        assert_eq!(lines.len(), references);
-        assert_eq!(lines.first(), Some(&3));
-        assert_eq!(lines.last(), Some(&(references + 2)));
+            elapsed
+        });
     }
 }
