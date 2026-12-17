@@ -612,7 +612,7 @@ mod tests {
             "\\menu:File[Save]",
         ];
 
-        let renderer = HtmlInlineRenderer {};
+        let renderer = HtmlInlineRenderer::new();
         let parser = experimental_parser();
 
         for fixture in fixtures {
@@ -637,7 +637,7 @@ mod tests {
         // (default-parser) output byte-for-byte.
         let fixtures = ["kbd:[Ctrl+T]", "btn:[Save]", "menu:File[Save]"];
 
-        let renderer = HtmlInlineRenderer {};
+        let renderer = HtmlInlineRenderer::new();
 
         for fixture in fixtures {
             let nodes = build_src(Span::new(fixture));
@@ -775,7 +775,7 @@ mod tests {
         assert_eq!(
             crate::content::inline_builder::fold_html(
                 &nodes,
-                &HtmlInlineRenderer {},
+                &HtmlInlineRenderer::new(),
                 &experimental_parser().render_context()
             ),
             golden_macros_in("macros_experimental", "\\kbd:[X]", &experimental_parser())
@@ -847,7 +847,7 @@ mod tests {
         // fold reproduces the golden output byte-for-byte, which is
         // what these fixtures pin.
         let parser = experimental_parser();
-        let renderer = HtmlInlineRenderer {};
+        let renderer = HtmlInlineRenderer::new();
 
         let fixtures = [
             // Keyboard keys crossing each escaped special, alone and in a
@@ -1074,7 +1074,7 @@ mod tests {
             assert_eq!(
                 crate::content::inline_builder::fold_html(
                     &nodes,
-                    &HtmlInlineRenderer {},
+                    &HtmlInlineRenderer::new(),
                     &parser.render_context()
                 ),
                 golden_normal(source, &parser),
@@ -1170,7 +1170,7 @@ mod tests {
             assert_eq!(
                 crate::content::inline_builder::fold_html(
                     &nodes,
-                    &HtmlInlineRenderer {},
+                    &HtmlInlineRenderer::new(),
                     &parser.render_context()
                 ),
                 golden_normal(filtered, &parser),
@@ -1207,7 +1207,7 @@ mod tests {
         assert_eq!(
             crate::content::inline_builder::fold_html(
                 inlines,
-                &HtmlInlineRenderer {},
+                &HtmlInlineRenderer::new(),
                 &Parser::default().render_context()
             ),
             rendered,
@@ -1247,7 +1247,7 @@ mod tests {
         assert_eq!(
             crate::content::inline_builder::fold_html(
                 inlines,
-                &HtmlInlineRenderer {},
+                &HtmlInlineRenderer::new(),
                 &Parser::default().render_context()
             ),
             rendered,

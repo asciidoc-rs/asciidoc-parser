@@ -1336,7 +1336,7 @@ mod tests {
 
             let folded = fold_html(
                 &build(Span::new(fixture), &parser, None),
-                &HtmlInlineRenderer {},
+                &HtmlInlineRenderer::new(),
             );
 
             assert_eq!(
@@ -1356,7 +1356,7 @@ mod tests {
 
             let folded = fold_html(
                 &build(Span::new(fixture), &parser, None),
-                &HtmlInlineRenderer {},
+                &HtmlInlineRenderer::new(),
             );
 
             assert_eq!(
@@ -1378,7 +1378,7 @@ mod tests {
         for fixture in ["before{flag-on}after", "before{flag-off}after"] {
             let folded = fold_html(
                 &build(Span::new(fixture), &bool_parser, None),
-                &HtmlInlineRenderer {},
+                &HtmlInlineRenderer::new(),
             );
 
             assert_eq!(
@@ -1466,7 +1466,7 @@ mod tests {
                 "for {source:?}: {nodes:?}"
             );
             assert_eq!(
-                fold_html(&nodes, &HtmlInlineRenderer {}),
+                fold_html(&nodes, &HtmlInlineRenderer::new()),
                 expected,
                 "for {source:?}"
             );
@@ -1500,7 +1500,7 @@ mod tests {
         assert_raw(&nodes[2], ">");
 
         // The fold emits the tag verbatim, unescaped.
-        assert_eq!(fold_html(&nodes, &HtmlInlineRenderer {}), "<b>");
+        assert_eq!(fold_html(&nodes, &HtmlInlineRenderer::new()), "<b>");
     }
 
     #[test]
@@ -1569,7 +1569,7 @@ mod tests {
         // rendering for this order) — the
         // documented `subs=attributes+` trick for inspecting a stored
         // attribute value.
-        assert_eq!(fold_html(&nodes, &HtmlInlineRenderer {}), "&lt;b&gt;");
+        assert_eq!(fold_html(&nodes, &HtmlInlineRenderer::new()), "&lt;b&gt;");
     }
 
     #[test]
@@ -1591,7 +1591,7 @@ mod tests {
         );
 
         assert_eq!(
-            fold_html(&nodes, &HtmlInlineRenderer {}),
+            fold_html(&nodes, &HtmlInlineRenderer::new()),
             golden_attributes_with("{note}", &parser),
         );
     }
@@ -1609,7 +1609,7 @@ mod tests {
         let nodes = build(Span::new(source), &parser, None);
 
         assert_eq!(
-            fold_html(&nodes, &HtmlInlineRenderer {}),
+            fold_html(&nodes, &HtmlInlineRenderer::new()),
             golden_attributes_with(source, &parser),
         );
     }
@@ -1628,7 +1628,7 @@ mod tests {
         let nodes = build(Span::new(source), &parser, None);
 
         assert_eq!(
-            fold_html(&nodes, &HtmlInlineRenderer {}),
+            fold_html(&nodes, &HtmlInlineRenderer::new()),
             golden_attributes_with(source, &parser),
         );
     }
@@ -1725,7 +1725,7 @@ mod tests {
             let nodes = build(Span::new(source), &parser, None);
 
             assert_eq!(
-                fold_html(&nodes, &HtmlInlineRenderer {}),
+                fold_html(&nodes, &HtmlInlineRenderer::new()),
                 golden_attributes_with(source, &parser),
                 "fold diverged from the golden recording for {source:?}"
             );
@@ -1787,7 +1787,7 @@ mod tests {
         for fixture in fixtures {
             let folded = fold_html(
                 &build(Span::new(fixture), &Parser::default(), None),
-                &HtmlInlineRenderer {},
+                &HtmlInlineRenderer::new(),
             );
 
             assert_eq!(
@@ -1807,7 +1807,7 @@ mod tests {
         );
 
         assert_eq!(
-            fold_html(&nodes, &HtmlInlineRenderer {}),
+            fold_html(&nodes, &HtmlInlineRenderer::new()),
             "1-2",
             "{nodes:?}"
         );
@@ -1824,14 +1824,22 @@ mod tests {
         // `counter2:n` advances the counter to `1` and splices no node;
         // `counter:n` then advances it again and displays `2`.
         assert_eq!(nodes.len(), 1);
-        assert_eq!(fold_html(&nodes, &HtmlInlineRenderer {}), "2", "{nodes:?}");
+        assert_eq!(
+            fold_html(&nodes, &HtmlInlineRenderer::new()),
+            "2",
+            "{nodes:?}"
+        );
     }
 
     #[test]
     fn a_counter_directive_with_a_seed_starts_from_it() {
         let nodes = build(Span::new("{counter:n:9}"), &Parser::default(), None);
 
-        assert_eq!(fold_html(&nodes, &HtmlInlineRenderer {}), "9", "{nodes:?}");
+        assert_eq!(
+            fold_html(&nodes, &HtmlInlineRenderer::new()),
+            "9",
+            "{nodes:?}"
+        );
     }
 
     #[test]
@@ -1851,7 +1859,7 @@ mod tests {
         );
 
         assert_eq!(
-            fold_html(&nodes, &HtmlInlineRenderer {}),
+            fold_html(&nodes, &HtmlInlineRenderer::new()),
             "1 <strong>2</strong>",
             "{nodes:?}"
         );
@@ -1865,7 +1873,7 @@ mod tests {
         );
 
         assert_eq!(
-            fold_html(&nodes, &HtmlInlineRenderer {}),
+            fold_html(&nodes, &HtmlInlineRenderer::new()),
             "<strong>1</strong> 2",
             "{nodes:?}"
         );
@@ -1903,7 +1911,7 @@ mod tests {
         let nodes = build(Span::new(source), &parser_with_missing_mode(mode), None);
 
         assert_eq!(
-            fold_html(&nodes, &HtmlInlineRenderer {}),
+            fold_html(&nodes, &HtmlInlineRenderer::new()),
             golden_attributes_in(
                 &format!("attribute_refs_missing_{mode}"),
                 source,
@@ -2073,7 +2081,7 @@ mod tests {
         );
 
         assert_eq!(
-            fold_html(&nodes, &HtmlInlineRenderer {}),
+            fold_html(&nodes, &HtmlInlineRenderer::new()),
             "keep\n<em>{nope}</em>\nkeep too",
             "{nodes:?}"
         );
@@ -2090,7 +2098,7 @@ mod tests {
         let source = "{counter:n}\n{undefined-thing} {counter:n}\n{counter:n}";
 
         let nodes = build(Span::new(source), &parser, None);
-        let folded = fold_html(&nodes, &HtmlInlineRenderer {});
+        let folded = fold_html(&nodes, &HtmlInlineRenderer::new());
 
         assert_eq!(folded, "1\n3");
 
@@ -2149,7 +2157,7 @@ mod tests {
         assert_eq!(
             super::super::fold_html(
                 inlines,
-                &HtmlInlineRenderer {},
+                &HtmlInlineRenderer::new(),
                 &Parser::default().render_context()
             ),
             rendered,
@@ -2182,7 +2190,7 @@ mod tests {
         assert_eq!(
             super::super::fold_html(
                 inlines,
-                &HtmlInlineRenderer {},
+                &HtmlInlineRenderer::new(),
                 &Parser::default().render_context()
             ),
             rendered,
@@ -2202,7 +2210,7 @@ mod tests {
         let source = "_a\nb_ {undefined-thing}";
 
         let nodes = build(Span::new(source), &parser, None);
-        let folded = fold_html(&nodes, &HtmlInlineRenderer {});
+        let folded = fold_html(&nodes, &HtmlInlineRenderer::new());
 
         assert!(
             folded.contains("{undefined-thing}"),
@@ -2225,7 +2233,7 @@ mod tests {
         let source = "_a\n{undefined-thing}\nb_";
 
         let nodes = build(Span::new(source), &parser, None);
-        let folded = fold_html(&nodes, &HtmlInlineRenderer {});
+        let folded = fold_html(&nodes, &HtmlInlineRenderer::new());
 
         assert!(
             folded.contains("{undefined-thing}"),

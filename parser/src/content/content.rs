@@ -530,8 +530,7 @@ impl<'src> Content<'src> {
     /// cannot change how a construct is rendered as a function of document
     /// state: `icons`, `data-uri` and the safe mode are read from the values
     /// in effect where this content was written, whichever parser is handed
-    /// in (`render_with_takes_document_attributes_from_the_content` pins
-    /// this). What *does* follow `parser` is its parse-wide configuration —
+    /// in. What *does* follow `parser` is its parse-wide configuration —
     /// the path resolver and the image/SVG file handlers — so a mismatched
     /// parser resolves image paths and reads embedded files the way *it* was
     /// configured to.
@@ -1960,7 +1959,7 @@ mod tests {
             ];
 
             assert_eq!(
-                render_xref_template(&template, &[segment("a")], &HtmlInlineRenderer {}),
+                render_xref_template(&template, &[segment("a")], &HtmlInlineRenderer::new()),
                 r##"see <a href="#a">[a]</a> here"##
             );
         }
@@ -1977,7 +1976,7 @@ mod tests {
             ];
 
             assert_eq!(
-                render_xref_template(&template, &[segment("a")], &HtmlInlineRenderer {}),
+                render_xref_template(&template, &[segment("a")], &HtmlInlineRenderer::new()),
                 "x\u{e000}0\u{e001}y <a href=\"#a\">[a]</a>"
             );
         }
@@ -1994,7 +1993,7 @@ mod tests {
             ];
 
             assert_eq!(
-                render_xref_template(&template, &[segment("a")], &HtmlInlineRenderer {}),
+                render_xref_template(&template, &[segment("a")], &HtmlInlineRenderer::new()),
                 "ab"
             );
         }

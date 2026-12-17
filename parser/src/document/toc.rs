@@ -26,7 +26,11 @@ use crate::{Parser, document::InterpretedValue};
 ///
 /// [`toc` attribute]: https://docs.asciidoctor.org/asciidoc/latest/toc/
 /// [AsciiDoc table cell]: crate::blocks::TableCellContent::AsciiDoc
+///
+/// This enum is `non_exhaustive`: further TOC placement modes may be recognized
+/// as the parser grows, so a host matching on it needs a catch-all arm.
 #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
+#[non_exhaustive]
 pub enum TocMode {
     /// The `toc` attribute is unset: no table of contents is generated.
     Disabled,

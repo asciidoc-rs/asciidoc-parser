@@ -21,7 +21,8 @@ use crate::{
     blocks::{SectionNumber, SectionType, metadata::DanglingMetadataRun},
     content::{OwnedTitle, SubstitutionGroup, XrefSegment, XrefTemplatePiece},
     document::{
-        Attribute, Catalog, DuplicateIdError, Footnote, InterpretedValue, RefType,
+        Attribute, Catalog, CatalogCheckpoint, DuplicateIdError, Footnote, InterpretedValue,
+        RefType,
         title_freeze::{Resolution, TitleFreezeState},
     },
     parser::{
@@ -631,6 +632,16 @@ pub(crate) struct DeferredWarning {
     pub(crate) origin: Option<SourceLine>,
 }
 
+/// Parser state recorded before a speculative look-ahead. See
+/// [`Parser::look_ahead_checkpoint`].
+#[derive(Debug)]
+pub(crate) struct LookAheadCheckpoint {
+    counter_values: Arc<HashMap<String, String>>,
+    locked_counter_values: HashMap<String, String>,
+    catalog: CatalogCheckpoint,
+    substitution_warnings: usize,
+}
+
 /// A warning whose location is already resolved to an originating
 /// `(file, line)`, independent of any source map.
 ///
@@ -671,7 +682,7 @@ impl Default for Parser {
             attribute_values: Arc::new(HashMap::new()),
             baseline_attribute_values: Arc::new(HashMap::new()),
             default_attribute_values: built_in_default_values(),
-            renderer: Arc::new(HtmlInlineRenderer {}),
+            renderer: Arc::new(HtmlInlineRenderer::new()),
             primary_file_name: None,
             path_resolver: Arc::new(DefaultPathResolver::default()),
             include_file_handler: None,
@@ -1603,10 +1614,8 @@ impl Parser {
     /// Use this rather than reading `notitle` or `showtitle` directly:
     /// re-deriving this precedence from a raw attribute read is easy to get
     /// subtly wrong, as the pair's mirroring can leave one spelling's stored
-    /// value looking inconsistent with the toggle's true, resolved state
-    /// (see issue asciidoc-rs/asciidoc-parser#1148, where a downstream
-    /// re-implementation of this exact logic repeatedly drifted out of sync
-    /// with this one). After parsing, prefer
+    /// value looking inconsistent with the toggle's true, resolved state.
+    /// After parsing, prefer
     /// [`Document::show_title`](crate::Document::show_title), which mirrors
     /// this method and needs no [`Parser`] in hand.
     pub fn resolve_show_title(&self, default_shown: bool) -> bool {
@@ -2127,6 +2136,35 @@ impl Parser {
     /// inside the nested document).
     pub(crate) fn restore_footnotes(&self, footnotes: Vec<Footnote>) {
         self.catalog.borrow_mut().restore_footnotes(footnotes);
+    }
+
+    /// Records the parser state that evaluating block metadata or a
+    /// description list term can change, so that a speculative look-ahead can
+    /// [undo](Self::roll_back_look_ahead) those changes.
+    ///
+    /// Deciding where a list item or paragraph ends means parsing the lines
+    /// that follow it, which are parsed again (and kept) once they are reached.
+    /// Substituting a title, an attribute list, or a term can advance a
+    /// `{counter:…}`, register an anchor, a footnote (which also advances the
+    /// `footnote-number` counter), an image, or a link, and record a warning.
+    /// Without the roll-back each of these happens once per look-ahead as well
+    /// as once for the kept parse.
+    pub(crate) fn look_ahead_checkpoint(&self) -> LookAheadCheckpoint {
+        LookAheadCheckpoint {
+            counter_values: Arc::clone(&self.counter_values.borrow()),
+            locked_counter_values: self.locked_counter_values.borrow().clone(),
+            catalog: self.catalog.borrow().checkpoint(),
+            substitution_warnings: self.substitution_warnings_len(),
+        }
+    }
+
+    /// Undoes any change made since `checkpoint` was
+    /// [taken](Self::look_ahead_checkpoint).
+    pub(crate) fn roll_back_look_ahead(&self, checkpoint: LookAheadCheckpoint) {
+        *self.counter_values.borrow_mut() = checkpoint.counter_values;
+        *self.locked_counter_values.borrow_mut() = checkpoint.locked_counter_values;
+        self.catalog.borrow_mut().roll_back(checkpoint.catalog);
+        self.truncate_substitution_warnings(checkpoint.substitution_warnings);
     }
 
     /// Records a warning produced while replacing attribute references.

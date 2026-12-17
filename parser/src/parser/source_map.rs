@@ -112,7 +112,11 @@ pub enum Fidelity {
 
 /// Identifies which preprocessor transform is responsible for a non-verbatim
 /// line. Informational: it tells a consumer *why* a column is unavailable.
+///
+/// This enum is `non_exhaustive`: further transforms may be recognized as the
+/// parser grows, so a host matching on it needs a catch-all arm.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[non_exhaustive]
 pub enum Transform {
     /// Tabs were expanded to spaces per the `tabsize` attribute.
     TabExpansion,

@@ -917,7 +917,7 @@ mod tests {
             "_indexterm2:[y] in em_",
         ];
 
-        let renderer = HtmlInlineRenderer {};
+        let renderer = HtmlInlineRenderer::new();
 
         for fixture in fixtures {
             let folded = fold_html(&build_src(Span::new(fixture)), &renderer);
@@ -1020,7 +1020,7 @@ mod tests {
                 "expected the term(s) to be recognized for {source:?}: {nodes:?}"
             );
 
-            let folded = fold_html(&nodes, &HtmlInlineRenderer {});
+            let folded = fold_html(&nodes, &HtmlInlineRenderer::new());
             assert_eq!(folded, expected, "fold for {source:?}");
             assert_eq!(golden_macros(source), expected, "golden for {source:?}");
         }
@@ -1035,7 +1035,7 @@ mod tests {
         // literal source. (An all-concealed level reaches the same
         // consumed-and-empty outcome; see the test above.)
         for source in ["leading (((coffee)))", "((a)) (((b)))"] {
-            let folded = fold_html(&build_src(Span::new(source)), &HtmlInlineRenderer {});
+            let folded = fold_html(&build_src(Span::new(source)), &HtmlInlineRenderer::new());
             assert_eq!(
                 folded,
                 golden_macros(source),
@@ -1149,7 +1149,7 @@ mod tests {
             "((*a* b)) and indexterm:[c]",
         ];
 
-        let renderer = HtmlInlineRenderer {};
+        let renderer = HtmlInlineRenderer::new();
 
         for fixture in fixtures {
             let folded = fold_html(&build_src(Span::new(fixture)), &renderer);
@@ -1242,7 +1242,7 @@ mod tests {
             "x indexterm:[Coffee,region=Kona] y",
         ] {
             assert_eq!(
-                fold_html(&build_src(Span::new(fixture)), &HtmlInlineRenderer {}),
+                fold_html(&build_src(Span::new(fixture)), &HtmlInlineRenderer::new()),
                 golden_macros(fixture),
                 "fold diverged from the golden output for {fixture:?}"
             );
@@ -1307,7 +1307,7 @@ mod tests {
             assert_eq!(
                 crate::content::inline_builder::fold_html(
                     inlines,
-                    &HtmlInlineRenderer {},
+                    &HtmlInlineRenderer::new(),
                     &crate::Parser::default().render_context()
                 ),
                 rendered,
@@ -1334,7 +1334,7 @@ mod tests {
             assert_eq!(
                 crate::content::inline_builder::fold_html(
                     section.section_title_inlines(),
-                    &HtmlInlineRenderer {},
+                    &HtmlInlineRenderer::new(),
                     &crate::Parser::default().render_context()
                 ),
                 section.section_title(),
@@ -1362,7 +1362,7 @@ mod tests {
             "a term crossing a span must be left unrecognized: {nodes:?}"
         );
 
-        let folded = fold_html(&nodes, &HtmlInlineRenderer {});
+        let folded = fold_html(&nodes, &HtmlInlineRenderer::new());
         assert!(folded.contains("indexterm2:["));
         assert_eq!(golden_macros(source), "<strong>bold</strong> term");
     }
@@ -1411,7 +1411,7 @@ mod tests {
             "((a *bold* term)) end",
         ] {
             assert_eq!(
-                fold_html(&build_src(Span::new(source)), &HtmlInlineRenderer {}),
+                fold_html(&build_src(Span::new(source)), &HtmlInlineRenderer::new()),
                 golden_macros(source),
                 "fold diverged from the golden output for {source:?}"
             );
@@ -1453,7 +1453,7 @@ mod tests {
             assert_eq!(
                 crate::content::inline_builder::fold_html(
                     inlines,
-                    &HtmlInlineRenderer {},
+                    &HtmlInlineRenderer::new(),
                     &crate::Parser::default().render_context()
                 ),
                 rendered,
@@ -1483,7 +1483,7 @@ mod tests {
             let nodes = build_src(Span::new(source));
 
             assert_eq!(
-                fold_html(&nodes, &HtmlInlineRenderer {}),
+                fold_html(&nodes, &HtmlInlineRenderer::new()),
                 golden_macros(source),
                 "fold diverged from the golden output for {source:?}"
             );
@@ -1515,7 +1515,7 @@ mod tests {
             let nodes = build_src(Span::new(source));
 
             assert_ne!(
-                fold_html(&nodes, &HtmlInlineRenderer {}),
+                fold_html(&nodes, &HtmlInlineRenderer::new()),
                 golden_macros(source),
                 "expected a divergence for {source:?}"
             );
@@ -1540,7 +1540,7 @@ mod tests {
             let nodes = build_src(Span::new(source));
 
             assert_eq!(
-                fold_html(&nodes, &HtmlInlineRenderer {}),
+                fold_html(&nodes, &HtmlInlineRenderer::new()),
                 golden_macros(source),
                 "expected parity for {source:?}"
             );
@@ -1605,7 +1605,7 @@ mod tests {
             assert_eq!(
                 crate::content::inline_builder::fold_html(
                     &nodes,
-                    &HtmlInlineRenderer {},
+                    &HtmlInlineRenderer::new(),
                     &parser.render_context()
                 ),
                 crate::content::inline_builder::snapshot::recorded("indexterm_expanded", source),
@@ -1709,7 +1709,7 @@ mod tests {
             r"(((y))) and \(((x)))",
         ] {
             assert_eq!(
-                fold_html(&build_src(Span::new(fixture)), &HtmlInlineRenderer {}),
+                fold_html(&build_src(Span::new(fixture)), &HtmlInlineRenderer::new()),
                 golden_macros(fixture),
                 "fold diverged from the golden output for {fixture:?}"
             );
@@ -1770,7 +1770,7 @@ mod tests {
             assert_eq!(
                 crate::content::inline_builder::fold_html(
                     inlines,
-                    &HtmlInlineRenderer {},
+                    &HtmlInlineRenderer::new(),
                     &crate::Parser::default().render_context()
                 ),
                 rendered,
@@ -1794,7 +1794,7 @@ mod tests {
             assert_eq!(
                 crate::content::inline_builder::fold_html(
                     section.section_title_inlines(),
-                    &HtmlInlineRenderer {},
+                    &HtmlInlineRenderer::new(),
                     &crate::Parser::default().render_context()
                 ),
                 section.section_title(),
@@ -1839,7 +1839,7 @@ mod tests {
             assert_eq!(
                 crate::content::inline_builder::fold_html(
                     inlines,
-                    &HtmlInlineRenderer {},
+                    &HtmlInlineRenderer::new(),
                     &crate::Parser::default().render_context()
                 ),
                 rendered,
@@ -1866,7 +1866,7 @@ mod tests {
             assert_eq!(
                 crate::content::inline_builder::fold_html(
                     section.section_title_inlines(),
-                    &HtmlInlineRenderer {},
+                    &HtmlInlineRenderer::new(),
                     &crate::Parser::default().render_context()
                 ),
                 section.section_title(),
@@ -1911,7 +1911,7 @@ mod tests {
             other => panic!("expected a paren-wrapped index term, got {other:?}"),
         }
 
-        let folded = fold_html(&nodes, &HtmlInlineRenderer {});
+        let folded = fold_html(&nodes, &HtmlInlineRenderer::new());
         assert_eq!(folded, "(<strong>bold</strong> term)");
         assert_eq!(golden_macros(source), "(<strong>bold</strong> term)");
     }
