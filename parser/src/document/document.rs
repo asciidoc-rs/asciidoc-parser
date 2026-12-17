@@ -433,9 +433,7 @@ impl Document {
     /// one toggle (assigning either updates the other, per
     /// [Asciidoctor#3804]), and precedence between the two default-then-decide
     /// how a raw read of just one name resolves. Re-deriving that precedence
-    /// from a direct attribute read is easy to get subtly wrong -- see [issue
-    /// #1148], where a downstream re-implementation of this exact logic
-    /// repeatedly drifted out of sync with the parser's.
+    /// from a direct attribute read is easy to get subtly wrong.
     ///
     /// `default_shown` decides the outcome when neither attribute is present:
     /// a standalone document shows its title by default, while embedded
@@ -443,7 +441,6 @@ impl Document {
     ///
     /// [document attribute]: https://docs.asciidoctor.org/asciidoc/latest/attributes/document-attributes/
     /// [Asciidoctor#3804]: https://github.com/asciidoctor/asciidoctor/issues/3804
-    /// [issue #1148]: https://github.com/asciidoc-rs/asciidoc-parser/issues/1148
     /// [`Parser::resolve_show_title`]: crate::Parser::resolve_show_title
     pub fn show_title(&self, default_shown: bool) -> bool {
         self.internal
