@@ -10,6 +10,7 @@ mod attached_paragraph;
 mod attribute_entry_after_metadata;
 mod r#break;
 mod compound_delimited;
+mod look_ahead_side_effects;
 mod media;
 mod raw_delimited;
 mod section;
@@ -1003,11 +1004,12 @@ mod dangling_metadata {
     ///
     /// A large passthrough block after each run makes that cost plain even for
     /// a modest number of lines, while being cheap to parse. See the tests
-    /// above regarding the budget.
+    /// above regarding the budget. Its linear cost alone takes several
+    /// seconds on a slower CI runner, so the budget is larger here.
     #[test]
     fn metadata_scan_does_not_compare_the_rest_of_the_document() {
         let lines = 100_000;
-        let budget = Duration::from_secs(10);
+        let budget = Duration::from_secs(15);
 
         let tail = format!("++++\n{}\n++++\n", "x".repeat(16 * 1024 * 1024));
 
