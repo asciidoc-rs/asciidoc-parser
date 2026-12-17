@@ -20,7 +20,7 @@ use crate::{
 /// Collects the limit reported by every
 /// [`MaxBlockNestingExceeded`](WarningType::MaxBlockNestingExceeded) warning in
 /// a document (there is one per truncation point; they should all agree).
-fn nesting_warning_limits(doc: &crate::Document<'_>) -> Vec<usize> {
+fn nesting_warning_limits(doc: &crate::Document) -> Vec<usize> {
     doc.warnings()
         .filter_map(|w| match &w.warning {
             WarningType::MaxBlockNestingExceeded(limit) => Some(*limit),

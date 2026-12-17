@@ -2729,7 +2729,7 @@ mod intrinsic_attributes {
     /// counter-increment tests wrap their references in a `[subs=attributes]`
     /// passthrough block, so the output is that block's substituted text split
     /// into lines (Asciidoctor's `output.lines.map(&:rstrip)`).
-    fn raw_block_lines(doc: &crate::Document<'_>) -> Vec<String> {
+    fn raw_block_lines(doc: &crate::Document) -> Vec<String> {
         for b in doc.child_blocks() {
             if let crate::blocks::Block::RawDelimited(raw) = b {
                 return raw

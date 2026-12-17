@@ -355,7 +355,7 @@ mod tests {
 
     /// Parses a minimal document with the given header attribute lines and
     /// returns the parsed [`Document`](crate::Document) for inspection.
-    fn doc_with(header: &str) -> crate::Document<'static> {
+    fn doc_with(header: &str) -> crate::Document {
         let src = format!("= Title\n{header}\n\n== Section\n\ncontent");
         Parser::default().parse(&src)
     }

@@ -25,7 +25,7 @@ use crate::{
 
 /// Collects the rendered inline content of every content-bearing location in
 /// `doc`, in a fixed document order.
-fn collect_rendered(doc: &Document<'_>) -> Vec<String> {
+fn collect_rendered(doc: &Document) -> Vec<String> {
     use crate::blocks::{Block, IsBlock, TableCellContent, TableRow};
 
     fn cells(row: &TableRow<'_>, out: &mut Vec<String>) {
@@ -81,7 +81,7 @@ fn collect_rendered(doc: &Document<'_>) -> Vec<String> {
 }
 
 /// Collects the first simple block's content from a parsed document.
-fn first_simple_inlines<'a>(doc: &'a Document<'a>) -> &'a [InlineNode<'a>] {
+fn first_simple_inlines<'a>(doc: &'a Document) -> &'a [InlineNode<'a>] {
     use crate::blocks::Block;
 
     for block in doc.child_blocks() {
@@ -96,7 +96,7 @@ fn first_simple_inlines<'a>(doc: &'a Document<'a>) -> &'a [InlineNode<'a>] {
 /// The rendered (string-pipeline) content of the first simple block in `doc` —
 /// the counterpart of [`first_simple_inlines`], for a test that pins both
 /// views of the same content.
-fn first_simple_rendered<'a>(doc: &'a Document<'a>) -> &'a str {
+fn first_simple_rendered(doc: &Document) -> &str {
     use crate::blocks::Block;
 
     for block in doc.child_blocks() {
@@ -863,7 +863,7 @@ fn a_footnote_subtree_that_defers_a_reference_form_still_mirrors_what_it_holds()
 
 /// Collects every cross-reference/link node found inside footnote subtrees of
 /// simple blocks in `doc`.
-fn collect_footnote_refs<'a>(doc: &'a Document<'a>) -> Vec<Ref<'a>> {
+fn collect_footnote_refs<'a>(doc: &'a Document) -> Vec<Ref<'a>> {
     use crate::blocks::Block;
 
     fn walk<'a>(nodes: &[InlineNode<'a>], in_footnote: bool, out: &mut Vec<Ref<'a>>) {
@@ -935,7 +935,7 @@ fn inline_tree_numbers_footnotes_in_document_order() {
 
 /// Collects every [`Ref`](InlineNode::Ref) node from the simple blocks of
 /// `doc`, recursing into formatting spans and reference children.
-fn collect_refs<'a>(doc: &'a Document<'a>) -> Vec<Ref<'a>> {
+fn collect_refs<'a>(doc: &'a Document) -> Vec<Ref<'a>> {
     use crate::blocks::Block;
 
     fn walk<'a>(nodes: &[InlineNode<'a>], out: &mut Vec<Ref<'a>>) {
@@ -1232,7 +1232,7 @@ fn inline_tree_build_tolerates_a_stateful_renderer() {
 /// Collects every cross-reference/link node from the inline tree of every
 /// section heading in `doc`, recursing into nested sections and into formatting
 /// spans and reference children within each title.
-fn collect_section_title_refs<'a>(doc: &'a Document<'a>) -> Vec<Ref<'a>> {
+fn collect_section_title_refs<'a>(doc: &'a Document) -> Vec<Ref<'a>> {
     use crate::blocks::{Block, FindBlocks};
 
     fn refs_in<'a>(nodes: &[InlineNode<'a>], out: &mut Vec<Ref<'a>>) {
@@ -1403,7 +1403,7 @@ fn re_resolving_a_title_clears_a_now_unresolved_tree_destination() {
 
     /// The resolved `href` of the first cross-reference in any section heading,
     /// scoped so the tree borrow is released before the next resolution.
-    fn title_xref_href(doc: &Document<'_>) -> Option<String> {
+    fn title_xref_href(doc: &Document) -> Option<String> {
         collect_section_title_refs(doc)
             .iter()
             .find(|r| r.variant == RefVariant::Xref)
@@ -1447,7 +1447,7 @@ fn re_resolving_a_title_clears_a_now_unresolved_tree_destination() {
 
 /// The first [`Footnote`](InlineNode::Footnote) node found anywhere in the
 /// simple blocks of `doc`, in document order.
-fn first_footnote<'a>(doc: &'a Document<'a>) -> Footnote<'a> {
+fn first_footnote<'a>(doc: &'a Document) -> Footnote<'a> {
     use crate::blocks::Block;
 
     fn find<'a>(nodes: &[InlineNode<'a>]) -> Option<Footnote<'a>> {
@@ -1763,7 +1763,7 @@ fn re_resolving_clears_a_now_unresolved_footnote_tree_destination() {
     /// The resolved `href` of the first cross-reference in the first footnote's
     /// subtree, scoped so the tree borrow is released before the next
     /// resolution.
-    fn footnote_xref_href(doc: &Document<'_>) -> Option<String> {
+    fn footnote_xref_href(doc: &Document) -> Option<String> {
         refs_in(&first_footnote(doc).children)
             .into_iter()
             .find(|r| r.variant == RefVariant::Xref)
@@ -2134,7 +2134,7 @@ fn a_terms_default_reftext_folds_before_nested_references_resolve() {
 }
 
 /// The inline tree of the first description-list term in `doc`.
-fn description_term_tree<'a>(doc: &'a Document<'a>) -> Vec<InlineNode<'a>> {
+fn description_term_tree<'a>(doc: &'a Document) -> Vec<InlineNode<'a>> {
     use crate::blocks::{Block, FindBlocks, ListItemMarker};
 
     for block in doc.descendant_blocks() {

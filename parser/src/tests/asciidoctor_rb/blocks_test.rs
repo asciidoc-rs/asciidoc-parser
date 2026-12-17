@@ -1696,7 +1696,7 @@ mod example_blocks {
     // Returns the top-level example blocks, skipping the `attribute`-context
     // blocks this crate emits for mid-document attribute entries (Asciidoctor
     // does not model those as blocks).
-    fn example_blocks<'a>(doc: &'a crate::Document<'a>) -> Vec<&'a crate::blocks::Block<'a>> {
+    fn example_blocks<'a>(doc: &'a crate::Document) -> Vec<&'a crate::blocks::Block<'a>> {
         doc.child_blocks()
             .filter(|b| b.raw_context().as_ref() == "example")
             .collect()

@@ -590,9 +590,7 @@ Since AsciiDoc offers more advanced formatting, the double enclosure is necessar
     );
 }
 
-fn first_simple_block<'src>(
-    doc: &'src crate::Document<'src>,
-) -> &'src crate::blocks::SimpleBlock<'src> {
+fn first_simple_block<'src>(doc: &'src crate::Document) -> &'src crate::blocks::SimpleBlock<'src> {
     let block = doc.child_blocks().next().unwrap();
     let crate::blocks::Block::Simple(sb) = block else {
         panic!("Wrong block type found: {block:#?}");
