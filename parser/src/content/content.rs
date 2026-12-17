@@ -86,10 +86,17 @@ pub struct Content<'src> {
     /// [`inlines`](Self::inlines) needs, and the reason it can be folded
     /// **later than its parse**.
     ///
-    /// Retained only for content carrying a deferred cross-reference, which is
-    /// the only content whose rendering is rebuilt after the parse (see
-    /// [`resolve_references`](Self::resolve_references)); `None` for everything
-    /// else, which is nearly everything.
+    /// Retained for **every** content that has been through a substitution
+    /// pass ([`SubstitutionGroup::apply`](crate::content::SubstitutionGroup)),
+    /// not just the ones the crate itself re-renders after the parse (a
+    /// deferred cross-reference, see
+    /// [`resolve_references`](Self::resolve_references); a defined footnote).
+    /// [`render_with`](Self::render_with) is public and folds *any* content
+    /// through a caller's renderer, so retaining the snapshot only for some
+    /// content would make that API silently wrong. The full rationale is at the
+    /// `set_render_attributes` call in `SubstitutionGroup::apply_inner`
+    /// (`parser/src/content/substitution_group.rs`). `None` only for content
+    /// that never went through that pass.
     ///
     /// It must be taken *here* rather than read back at resolution time,
     /// because document attributes are mutable parse state: a `:imagesdir:` or
@@ -375,7 +382,12 @@ impl<'src> Content<'src> {
     /// retained — see [`render_attributes`](Self::render_attributes) (the
     /// field).
     ///
-    /// `Some` exactly for content carrying a deferred cross-reference.
+    /// `Some` for every content that has been through a substitution pass,
+    /// whether or not it carries a deferred cross-reference, because
+    /// [`render_with`](Self::render_with) can fold any content later than its
+    /// parse. See the `set_render_attributes` call in
+    /// `SubstitutionGroup::apply_inner`
+    /// (`parser/src/content/substitution_group.rs`) for why.
     pub(crate) fn render_attributes(&self) -> Option<&ResolvedAttributes> {
         self.render_attributes.as_deref()
     }
