@@ -34,6 +34,9 @@ pub use r#break::{Break, BreakType};
 
 pub(crate) mod caption;
 
+mod common_metadata;
+pub(crate) use common_metadata::CommonMetadata;
+
 mod compound_delimited;
 pub use compound_delimited::{CompoundDelimitedBlock, CompoundDelimitedContext};
 

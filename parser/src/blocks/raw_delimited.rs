@@ -2,7 +2,8 @@ use crate::{
     HasSpan, Parser, Span,
     attributes::Attrlist,
     blocks::{
-        ChildBlocks, ContentModel, IsBlock, caption::assign_block_caption, metadata::BlockMetadata,
+        ChildBlocks, CommonMetadata, ContentModel, IsBlock, caption::assign_block_caption,
+        metadata::BlockMetadata,
     },
     content::{Content, SubstitutionGroup},
     inlines::InlineNode,
@@ -40,20 +41,33 @@ use crate::{
 /// listing block) or `literal` (parsed as a literal block). Every other open
 /// block is handled by
 /// [`CompoundDelimitedBlock`](crate::blocks::CompoundDelimitedBlock).
-#[derive(Clone, Debug, Eq, Hash, PartialEq)]
+#[derive(Clone, Eq, Hash, PartialEq)]
 pub struct RawDelimitedBlock<'src> {
     content: Content<'src>,
     content_model: ContentModel,
     context: CowStr<'src>,
     source: Span<'src>,
-    title_source: Option<Span<'src>>,
-    title: Option<Content<'src>>,
-    caption: Option<String>,
-    number: Option<usize>,
-    anchor: Option<Span<'src>>,
-    anchor_reftext: Option<Span<'src>>,
-    attrlist: Option<Attrlist<'src>>,
+    meta: CommonMetadata<'src>,
     substitution_group: SubstitutionGroup,
+}
+
+impl std::fmt::Debug for RawDelimitedBlock<'_> {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("RawDelimitedBlock")
+            .field("content", &self.content)
+            .field("content_model", &self.content_model)
+            .field("context", &self.context)
+            .field("source", &self.source)
+            .field("title_source", &self.meta.title_source())
+            .field("title", &self.meta.title())
+            .field("caption", &self.meta.caption())
+            .field("number", &self.meta.number())
+            .field("anchor", &self.meta.anchor())
+            .field("anchor_reftext", &self.meta.anchor_reftext())
+            .field("attrlist", &self.meta.attrlist())
+            .field("substitution_group", &self.substitution_group)
+            .finish()
+    }
 }
 
 impl<'src> RawDelimitedBlock<'src> {
@@ -76,7 +90,7 @@ impl<'src> RawDelimitedBlock<'src> {
     /// goes through the read-only [`IsBlock::title`]/[`IsBlock::title_content`]
     /// accessors.
     pub(crate) fn title_content_mut(&mut self) -> Option<&mut Content<'src>> {
-        self.title.as_mut()
+        self.meta.title_mut()
     }
 
     pub(crate) fn is_valid_delimiter(line: &Span<'src>) -> bool {
@@ -252,13 +266,14 @@ impl<'src> RawDelimitedBlock<'src> {
                                 .source
                                 .trim_remainder(line.after)
                                 .trim_trailing_line_end(),
-                            title_source: metadata.title_source,
-                            title: metadata.title.clone(),
-                            caption: caption.clone(),
-                            number,
-                            anchor: metadata.anchor,
-                            anchor_reftext: metadata.anchor_reftext,
-                            attrlist: attrlist.clone(),
+                            meta: CommonMetadata::new(
+                                metadata.title_source,
+                                metadata.title.clone(),
+                                metadata.anchor,
+                                metadata.anchor_reftext,
+                                attrlist.clone(),
+                            )
+                            .with_caption(caption.clone(), number),
                             substitution_group,
                         },
                         after: line.after,
@@ -282,13 +297,14 @@ impl<'src> RawDelimitedBlock<'src> {
                         .source
                         .trim_remainder(next)
                         .trim_trailing_line_end(),
-                    title_source: metadata.title_source,
-                    title: metadata.title.clone(),
-                    caption,
-                    number,
-                    anchor: metadata.anchor,
-                    anchor_reftext: metadata.anchor_reftext,
-                    attrlist,
+                    meta: CommonMetadata::new(
+                        metadata.title_source,
+                        metadata.title.clone(),
+                        metadata.anchor,
+                        metadata.anchor_reftext,
+                        attrlist,
+                    )
+                    .with_caption(caption, number),
                     substitution_group,
                 },
                 after: next,
@@ -415,35 +431,35 @@ impl<'src> IsBlock<'src> for RawDelimitedBlock<'src> {
     }
 
     fn title_source(&self) -> Option<Span<'src>> {
-        self.title_source
+        self.meta.title_source()
     }
 
     fn title(&self) -> Option<&str> {
-        self.title.as_ref().map(Content::rendered_str)
+        self.meta.title().map(Content::rendered_str)
     }
 
     fn title_content(&self) -> Option<&Content<'src>> {
-        self.title.as_ref()
+        self.meta.title()
     }
 
     fn caption(&self) -> Option<&str> {
-        self.caption.as_deref()
+        self.meta.caption()
     }
 
     fn number(&self) -> Option<usize> {
-        self.number
+        self.meta.number()
     }
 
     fn anchor(&self) -> Option<Span<'src>> {
-        self.anchor
+        self.meta.anchor()
     }
 
     fn anchor_reftext(&self) -> Option<Span<'src>> {
-        self.anchor_reftext
+        self.meta.anchor_reftext()
     }
 
     fn attrlist(&self) -> Option<&Attrlist<'src>> {
-        self.attrlist.as_ref()
+        self.meta.attrlist()
     }
 
     fn substitution_group(&self) -> SubstitutionGroup {

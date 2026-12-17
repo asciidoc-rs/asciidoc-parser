@@ -2,7 +2,7 @@ use crate::{
     HasSpan, Parser, Span,
     attributes::Attrlist,
     blocks::{
-        Block, ChildBlocks, ContentModel, IsBlock, ListItem, ListItemMarker,
+        Block, ChildBlocks, CommonMetadata, ContentModel, IsBlock, ListItem, ListItemMarker,
         metadata::{BlockMetadata, MetadataContext},
     },
     content::Content,
@@ -22,11 +22,7 @@ pub struct ListBlock<'src> {
     type_: ListType,
     items: Vec<Block<'src>>,
     source: Span<'src>,
-    title_source: Option<Span<'src>>,
-    title: Option<Content<'src>>,
-    anchor: Option<Span<'src>>,
-    anchor_reftext: Option<Span<'src>>,
-    attrlist: Option<Attrlist<'src>>,
+    meta: CommonMetadata<'src>,
     is_checklist: bool,
     is_bibliography: bool,
 }
@@ -52,7 +48,7 @@ impl<'src> ListBlock<'src> {
     /// goes through the read-only [`IsBlock::title`]/[`IsBlock::title_content`]
     /// accessors.
     pub(crate) fn title_content_mut(&mut self) -> Option<&mut Content<'src>> {
-        self.title.as_mut()
+        self.meta.title_mut()
     }
 
     pub(crate) fn parse(
@@ -337,6 +333,10 @@ impl<'src> ListBlock<'src> {
         let is_bibliography = own_style_bibliography
             || (section_propagated_bibliography && type_ == ListType::Unordered);
 
+        // The items were pushed one at a time, so the vector can hold up to
+        // twice as many as it does; give the slack back now that it is final.
+        items.shrink_to_fit();
+
         Some(MatchedItem {
             item: Self {
                 type_,
@@ -346,11 +346,7 @@ impl<'src> ListBlock<'src> {
                     .trim_remainder(next_item_source)
                     .trim_trailing_line_end()
                     .trim_trailing_whitespace(),
-                title_source: metadata.title_source,
-                title: metadata.title.clone(),
-                anchor: metadata.anchor,
-                anchor_reftext: metadata.anchor_reftext,
-                attrlist: metadata.attrlist.clone(),
+                meta: CommonMetadata::from_metadata(metadata),
                 is_checklist,
                 is_bibliography,
             },
@@ -443,8 +439,8 @@ impl<'src> ListBlock<'src> {
         // An explicit `[start=N]` attribute takes precedence; otherwise derive
         // the start from an explicit first-item marker.
         let resolved = self
-            .attrlist
-            .as_ref()
+            .meta
+            .attrlist()
             .and_then(|attrlist| attrlist.named_attribute("start"))
             .and_then(|attr| attr.value().trim().parse::<i64>().ok())
             .or_else(|| {
@@ -475,27 +471,27 @@ impl<'src> IsBlock<'src> for ListBlock<'src> {
     }
 
     fn title_source(&self) -> Option<Span<'src>> {
-        self.title_source
+        self.meta.title_source()
     }
 
     fn title(&self) -> Option<&str> {
-        self.title.as_ref().map(Content::rendered_str)
+        self.meta.title().map(Content::rendered_str)
     }
 
     fn title_content(&self) -> Option<&Content<'src>> {
-        self.title.as_ref()
+        self.meta.title()
     }
 
     fn anchor(&self) -> Option<Span<'src>> {
-        self.anchor
+        self.meta.anchor()
     }
 
     fn anchor_reftext(&self) -> Option<Span<'src>> {
-        self.anchor_reftext
+        self.meta.anchor_reftext()
     }
 
     fn attrlist(&self) -> Option<&Attrlist<'src>> {
-        self.attrlist.as_ref()
+        self.meta.attrlist()
     }
 
     fn resolved_style<'a>(&'a self) -> Option<&'a str>
@@ -527,11 +523,11 @@ impl std::fmt::Debug for ListBlock<'_> {
             .field("type_", &self.type_)
             .field("items", &DebugSliceReference(&self.items))
             .field("source", &self.source)
-            .field("title_source", &self.title_source)
-            .field("title", &self.title)
-            .field("anchor", &self.anchor)
-            .field("anchor_reftext", &self.anchor_reftext)
-            .field("attrlist", &self.attrlist)
+            .field("title_source", &self.meta.title_source())
+            .field("title", &self.meta.title())
+            .field("anchor", &self.meta.anchor())
+            .field("anchor_reftext", &self.meta.anchor_reftext())
+            .field("attrlist", &self.meta.attrlist())
             .field("is_checklist", &self.is_checklist)
             .field("is_bibliography", &self.is_bibliography)
             .finish()
@@ -606,6 +602,13 @@ mod tests {
         assert!(warnings.is_empty());
 
         result
+    }
+
+    #[test]
+    fn items_hold_no_spare_capacity() {
+        let list = list_parse("* a\n* b\n* c\n").unwrap().item;
+        assert_eq!(list.items.len(), 3);
+        assert_eq!(list.items.capacity(), list.items.len());
     }
 
     /// Like [`list_parse`], but also returns the warnings produced. Used for

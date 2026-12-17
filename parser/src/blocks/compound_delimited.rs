@@ -2,7 +2,7 @@ use crate::{
     HasSpan, Parser, Span,
     attributes::Attrlist,
     blocks::{
-        Block, ChildBlocks, ContentModel, IsBlock, caption::assign_block_caption,
+        Block, ChildBlocks, CommonMetadata, ContentModel, IsBlock, caption::assign_block_caption,
         metadata::BlockMetadata, parse_utils::parse_blocks_until,
     },
     content::Content,
@@ -31,13 +31,7 @@ pub struct CompoundDelimitedBlock<'src> {
     blocks: Vec<Block<'src>>,
     context: CowStr<'src>,
     source: Span<'src>,
-    title_source: Option<Span<'src>>,
-    title: Option<Content<'src>>,
-    caption: Option<String>,
-    number: Option<usize>,
-    anchor: Option<Span<'src>>,
-    anchor_reftext: Option<Span<'src>>,
-    attrlist: Option<Attrlist<'src>>,
+    meta: CommonMetadata<'src>,
 }
 
 impl<'src> CompoundDelimitedBlock<'src> {
@@ -60,7 +54,7 @@ impl<'src> CompoundDelimitedBlock<'src> {
     /// goes through the read-only [`IsBlock::title`]/[`IsBlock::title_content`]
     /// accessors.
     pub(crate) fn title_content_mut(&mut self) -> Option<&mut Content<'src>> {
-        self.title.as_mut()
+        self.meta.title_mut()
     }
 
     pub(crate) fn is_valid_delimiter(line: &Span<'src>) -> bool {
@@ -196,13 +190,7 @@ impl<'src> CompoundDelimitedBlock<'src> {
                     blocks: blocks.item,
                     context: context.into(),
                     source: source.trim_trailing_whitespace(),
-                    title_source: metadata.title_source,
-                    title: metadata.title.clone(),
-                    caption,
-                    number,
-                    anchor: metadata.anchor,
-                    anchor_reftext: metadata.anchor_reftext,
-                    attrlist: metadata.attrlist.clone(),
+                    meta: CommonMetadata::from_metadata(metadata).with_caption(caption, number),
                 },
                 after,
             }),
@@ -234,35 +222,35 @@ impl<'src> IsBlock<'src> for CompoundDelimitedBlock<'src> {
     }
 
     fn title_source(&self) -> Option<Span<'src>> {
-        self.title_source
+        self.meta.title_source()
     }
 
     fn title(&self) -> Option<&str> {
-        self.title.as_ref().map(Content::rendered_str)
+        self.meta.title().map(Content::rendered_str)
     }
 
     fn title_content(&self) -> Option<&Content<'src>> {
-        self.title.as_ref()
+        self.meta.title()
     }
 
     fn caption(&self) -> Option<&str> {
-        self.caption.as_deref()
+        self.meta.caption()
     }
 
     fn number(&self) -> Option<usize> {
-        self.number
+        self.meta.number()
     }
 
     fn anchor(&self) -> Option<Span<'src>> {
-        self.anchor
+        self.meta.anchor()
     }
 
     fn anchor_reftext(&self) -> Option<Span<'src>> {
-        self.anchor_reftext
+        self.meta.anchor_reftext()
     }
 
     fn attrlist(&self) -> Option<&Attrlist<'src>> {
-        self.attrlist.as_ref()
+        self.meta.attrlist()
     }
 }
 
@@ -278,13 +266,13 @@ impl std::fmt::Debug for CompoundDelimitedBlock<'_> {
             .field("blocks", &DebugSliceReference(&self.blocks))
             .field("context", &self.context)
             .field("source", &self.source)
-            .field("title_source", &self.title_source)
-            .field("title", &self.title)
-            .field("caption", &self.caption)
-            .field("number", &self.number)
-            .field("anchor", &self.anchor)
-            .field("anchor_reftext", &self.anchor_reftext)
-            .field("attrlist", &self.attrlist)
+            .field("title_source", &self.meta.title_source())
+            .field("title", &self.meta.title())
+            .field("caption", &self.meta.caption())
+            .field("number", &self.meta.number())
+            .field("anchor", &self.meta.anchor())
+            .field("anchor_reftext", &self.meta.anchor_reftext())
+            .field("attrlist", &self.meta.attrlist())
             .finish()
     }
 }

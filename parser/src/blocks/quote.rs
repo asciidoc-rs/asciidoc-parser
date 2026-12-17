@@ -6,8 +6,8 @@ use crate::{
     HasSpan, Parser, Span,
     attributes::Attrlist,
     blocks::{
-        Block, ChildBlocks, CompoundDelimitedBlock, ContentModel, IsBlock, ListItemMarker,
-        RawDelimitedBlock, SimpleBlock, TableBlock, metadata::BlockMetadata,
+        Block, ChildBlocks, CommonMetadata, CompoundDelimitedBlock, ContentModel, IsBlock,
+        ListItemMarker, RawDelimitedBlock, SimpleBlock, TableBlock, metadata::BlockMetadata,
         parse_utils::parse_blocks_until, simple::interrupts_paragraph,
     },
     content::{Content, SubstitutionGroup},
@@ -102,11 +102,7 @@ pub struct QuoteBlock<'src> {
     attribution: Option<String>,
     citetitle: Option<String>,
     source: Span<'src>,
-    title_source: Option<Span<'src>>,
-    title: Option<Content<'src>>,
-    anchor: Option<Span<'src>>,
-    anchor_reftext: Option<Span<'src>>,
-    attrlist: Option<Attrlist<'src>>,
+    meta: CommonMetadata<'src>,
 }
 
 impl<'src> QuoteBlock<'src> {
@@ -131,7 +127,7 @@ impl<'src> QuoteBlock<'src> {
     /// goes through the read-only [`IsBlock::title`]/[`IsBlock::title_content`]
     /// accessors.
     pub(crate) fn title_content_mut(&mut self) -> Option<&mut Content<'src>> {
-        self.title.as_mut()
+        self.meta.title_mut()
     }
 
     /// Parse a blockquote, if the given metadata and content describe one.
@@ -288,11 +284,7 @@ impl<'src> QuoteBlock<'src> {
                     attribution,
                     citetitle,
                     source,
-                    title_source: metadata.title_source,
-                    title: metadata.title.clone(),
-                    anchor: metadata.anchor,
-                    anchor_reftext: metadata.anchor_reftext,
-                    attrlist: metadata.attrlist.clone(),
+                    meta: CommonMetadata::from_metadata(metadata),
                 },
                 after,
             }),
@@ -333,11 +325,7 @@ impl<'src> QuoteBlock<'src> {
                     attribution,
                     citetitle,
                     source,
-                    title_source: metadata.title_source,
-                    title: metadata.title.clone(),
-                    anchor: metadata.anchor,
-                    anchor_reftext: metadata.anchor_reftext,
-                    attrlist: metadata.attrlist.clone(),
+                    meta: CommonMetadata::from_metadata(metadata),
                 },
                 after: inner.after,
             }),
@@ -402,11 +390,7 @@ impl<'src> QuoteBlock<'src> {
                     attribution,
                     citetitle,
                     source,
-                    title_source: metadata.title_source,
-                    title: metadata.title.clone(),
-                    anchor: metadata.anchor,
-                    anchor_reftext: metadata.anchor_reftext,
-                    attrlist: metadata.attrlist.clone(),
+                    meta: CommonMetadata::from_metadata(metadata),
                 },
                 after: discard_empty_lines_outside_list(after, parent_list_markers),
             }),
@@ -528,11 +512,7 @@ impl<'src> QuoteBlock<'src> {
                     attribution,
                     citetitle,
                     source,
-                    title_source: metadata.title_source,
-                    title: metadata.title.clone(),
-                    anchor: metadata.anchor,
-                    anchor_reftext: metadata.anchor_reftext,
-                    attrlist: metadata.attrlist.clone(),
+                    meta: CommonMetadata::from_metadata(metadata),
                 },
                 after: discard_empty_lines_outside_list(after, parent_list_markers),
             }),
@@ -867,8 +847,8 @@ impl<'src> IsBlock<'src> for QuoteBlock<'src> {
     where
         'src: 'a,
     {
-        self.attrlist
-            .as_ref()
+        self.meta
+            .attrlist()
             .and_then(|attrlist| attrlist.block_style())
     }
 
@@ -898,27 +878,27 @@ impl<'src> IsBlock<'src> for QuoteBlock<'src> {
     }
 
     fn title_source(&self) -> Option<Span<'src>> {
-        self.title_source
+        self.meta.title_source()
     }
 
     fn title(&self) -> Option<&str> {
-        self.title.as_ref().map(Content::rendered_str)
+        self.meta.title().map(Content::rendered_str)
     }
 
     fn title_content(&self) -> Option<&Content<'src>> {
-        self.title.as_ref()
+        self.meta.title()
     }
 
     fn anchor(&self) -> Option<Span<'src>> {
-        self.anchor
+        self.meta.anchor()
     }
 
     fn anchor_reftext(&self) -> Option<Span<'src>> {
-        self.anchor_reftext
+        self.meta.anchor_reftext()
     }
 
     fn attrlist(&self) -> Option<&Attrlist<'src>> {
-        self.attrlist.as_ref()
+        self.meta.attrlist()
     }
 }
 
@@ -938,11 +918,11 @@ impl std::fmt::Debug for QuoteBlock<'_> {
             .field("attribution", &self.attribution)
             .field("citetitle", &self.citetitle)
             .field("source", &self.source)
-            .field("title_source", &self.title_source)
-            .field("title", &self.title)
-            .field("anchor", &self.anchor)
-            .field("anchor_reftext", &self.anchor_reftext)
-            .field("attrlist", &self.attrlist)
+            .field("title_source", &self.meta.title_source())
+            .field("title", &self.meta.title())
+            .field("anchor", &self.meta.anchor())
+            .field("anchor_reftext", &self.meta.anchor_reftext())
+            .field("attrlist", &self.meta.attrlist())
             .finish()
     }
 }
