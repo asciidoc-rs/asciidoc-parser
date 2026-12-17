@@ -131,14 +131,14 @@ static INLINE_ANCHOR: LazyLock<Regex> = LazyLock::new(|| {
 ///
 /// # The bracketed label stays in the flow
 ///
-/// The anchor renders from its id alone (`render_anchor(id,
-/// None)`), and the bracketed label (`[label]`, or `[xreftext]` when
-/// one was supplied) is pushed into the output as ordinary text — text every
-/// *later* step then scans. So the label is emitted here as the sibling nodes
-/// that follow the anchor node (sliced from the match's own outer brackets and
-/// its label range with [`emit_range`], so each keeps its exact `'src`
-/// provenance), rather than as the anchor's own children: that is what lets
-/// every family after this one see the label as ordinary flow text (an
+/// The anchor renders from its id alone (`render_anchor` receives no
+/// reference text for it), and the bracketed label (`[label]`, or `[xreftext]`
+/// when one was supplied) is pushed into the output as ordinary text — text
+/// every *later* step then scans. So the label is emitted here as the sibling
+/// nodes that follow the anchor node (sliced from the match's own outer
+/// brackets and its label range with [`emit_range`], so each keeps its exact
+/// `'src` provenance), rather than as the anchor's own children: that is what
+/// lets every family after this one see the label as ordinary flow text (an
 /// auto-link written in an xreftext is linked),
 /// with no container to descend into.
 ///

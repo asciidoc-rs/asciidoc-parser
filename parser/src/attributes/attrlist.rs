@@ -754,10 +754,11 @@ impl<'src> Attrlist<'src> {
     /// `[x<TAB>y]#y#` gives `x` and `y` too.
     ///
     /// This is what [`Styled::roles`](crate::inlines::Styled::roles) holds,
-    /// and what the built-in HTML renderer writes as the span's `class`. It is
-    /// meant for a custom [`InlineRenderer`](crate::parser::InlineRenderer),
-    /// whose `render_styled` receives the attribute list but not the
-    /// [`Styled`](crate::inlines::Styled) node.
+    /// and what the built-in HTML renderer writes as the span's `class`. A
+    /// custom [`InlineRenderer`](crate::parser::InlineRenderer) can read it
+    /// straight off the [`Styled`](crate::inlines::Styled) node its
+    /// `render_styled` receives; this method answers the same question for a
+    /// caller that holds only the attribute list.
     ///
     /// Don't use it on a block's attribute list: there, a bare first
     /// positional attribute is the block's style, not a role.
@@ -776,8 +777,10 @@ impl<'src> Attrlist<'src> {
     /// Asciidoctor writes it.
     ///
     /// `has_id` says whether the span has an id, which suppresses the
-    /// quote-delimited fallback role. It is a parameter because
-    /// `render_styled` receives the id separately from the list.
+    /// quote-delimited fallback role. It is a parameter because a span's id
+    /// can come from outside the list (the [`Styled`] node's own `id`).
+    ///
+    /// [`Styled`]: crate::inlines::Styled
     pub(crate) fn quoted_text_class_entries(&self, has_id: bool) -> Vec<&str> {
         let mut roles = self.roles();
 
