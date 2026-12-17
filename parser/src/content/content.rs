@@ -298,7 +298,7 @@ pub(crate) fn sanitize_title(source: &str) -> String {
 /// [`Content::from_owned_title`]) when the next block claims it. Carrying the
 /// deferred template and cross-references along means an embedded `<<id>>`
 /// still resolves once the catalog is complete.
-#[derive(Clone, Debug, Eq, PartialEq)]
+#[derive(Clone, Debug)]
 pub(crate) struct OwnedTitle {
     /// The rendered title text (the unresolved-fallback rendering when
     /// cross-references are present).

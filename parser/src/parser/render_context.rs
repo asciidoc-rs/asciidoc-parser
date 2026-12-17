@@ -229,18 +229,6 @@ impl RenderSnapshot {
     }
 }
 
-/// Two snapshots are equal when their attributes are equal and they share the
-/// **same** configuration bundle. Handlers are trait objects with no notion of
-/// equality of their own, so identity is the only comparison available; two
-/// snapshots from one parse always share their bundle.
-impl PartialEq for RenderSnapshot {
-    fn eq(&self, other: &Self) -> bool {
-        self.attributes == other.attributes && Arc::ptr_eq(&self.config, &other.config)
-    }
-}
-
-impl Eq for RenderSnapshot {}
-
 /// Serializes the tests that write `SOURCE_DATE_EPOCH`, which is process-wide
 /// state the whole test binary shares.
 #[cfg(test)]
