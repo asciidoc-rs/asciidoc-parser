@@ -29,7 +29,10 @@ use crate::{
         XrefSegment, XrefTemplatePiece, fold_resolved_title, render_xref_template,
         resolved_destinations,
     },
-    document::{Catalog, title_freeze::Resolution},
+    document::{
+        Catalog,
+        title_freeze::{FrozenTitles, Resolution},
+    },
     inlines::InlineNode,
     parser::{
         InlineRenderer, ReferenceResolver, ReferenceWarnings, ResolutionContext, ResolvedAttributes,
@@ -84,6 +87,7 @@ struct TitleNode<'src> {
 pub(crate) fn resolve_title_references<'src>(
     blocks: &mut [Block<'src>],
     catalog: &Catalog,
+    frozen_titles: &FrozenTitles,
     resolver: &dyn ReferenceResolver,
     renderer: &dyn InlineRenderer,
     warnings: &mut ReferenceWarnings<'src>,
@@ -120,7 +124,7 @@ pub(crate) fn resolve_title_references<'src>(
         .map(|node| {
             node.map_id
                 .as_deref()
-                .and_then(|id| parser.frozen_title_resolution(id))
+                .and_then(|id| frozen_titles.resolution(id))
                 .cloned()
         })
         .collect();

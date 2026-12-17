@@ -10,6 +10,7 @@ use crate::{
     blocks::{Block, ContentModel, IsBlock, Preamble, parse_utils::parse_blocks_until},
     document::{
         Author, Catalog, Docinfo, DocinfoLocation, Header, InterpretedValue, TocConfig, TocMode,
+        title_freeze::FrozenTitles,
     },
     internal::{debug::DebugSliceReference, opaque_iter::opaque_slice_iter},
     parser::{
@@ -53,6 +54,7 @@ struct InternalDependent<'src> {
     warnings: Vec<Warning<'src>>,
     source_map: SourceMap,
     catalog: Catalog,
+    frozen_titles: FrozenTitles,
     attributes: ResolvedAttributes,
     toc: TocConfig,
     docinfo: Docinfo,
@@ -298,6 +300,7 @@ impl Document {
                 warnings,
                 source_map: (*source_map).clone(),
                 catalog: parser.take_catalog(),
+                frozen_titles: parser.take_frozen_titles(),
                 attributes,
                 toc,
                 docinfo,
@@ -609,7 +612,9 @@ impl Document {
     /// paths differently. Multi-document pipelines that build one parser per
     /// document should pass that document's own; a pipeline that clones one
     /// configured parser per worker thread can pass any of those clones, since
-    /// they share the same configuration.
+    /// they share the same configuration. Nothing else is read from `parser`:
+    /// what the parse itself decided (its catalog, and any section title whose
+    /// reference text was fixed while parsing) is kept on the document.
     pub fn resolve_references(
         &mut self,
         resolver: &dyn ReferenceResolver,
@@ -630,6 +635,7 @@ impl Document {
             crate::document::title_refs::resolve_title_references(
                 &mut dependent.blocks,
                 &dependent.catalog,
+                &dependent.frozen_titles,
                 resolver,
                 renderer,
                 &mut warnings,
@@ -688,6 +694,7 @@ impl Document {
             crate::document::title_refs::resolve_title_references(
                 &mut dependent.blocks,
                 &dependent.catalog,
+                &dependent.frozen_titles,
                 &resolver,
                 renderer,
                 &mut warnings,

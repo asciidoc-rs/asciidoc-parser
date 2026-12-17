@@ -1629,6 +1629,71 @@ mod xrefs_in_titles {
         );
     }
 
+    /// Resolves `doc` against its own catalog with `parser`, the way a
+    /// multi-document pipeline resolves each document after parsing them all.
+    fn resolve_with(doc: &mut crate::Document, parser: &Parser) {
+        let catalog = doc.catalog().clone();
+        let resolver = crate::parser::CatalogResolver::new(&catalog);
+        doc.resolve_references(&resolver, &crate::parser::HtmlInlineRenderer::new(), parser);
+    }
+
+    /// The titles frozen during a parse belong to the document, not to the
+    /// parser: resolving with a clone of the configured parser taken *before*
+    /// the parse — what each worker of a multi-threaded pipeline holds —
+    /// keeps them, exactly as resolving with the parser that parsed would.
+    #[test]
+    fn a_frozen_title_survives_resolution_with_a_clone_taken_before_the_parse() {
+        let template = Parser::default();
+
+        let mut doc = std::thread::scope(|s| {
+            let mut worker = template.clone();
+            s.spawn(move || {
+                worker
+                    .parse_deferred("[#s1]\n== <<forward>>\n\n== <<s1>>\n\n[#forward]\n== Forward")
+            })
+            .join()
+            .unwrap()
+        });
+
+        resolve_with(&mut doc, &template.clone());
+
+        let sections: Vec<_> = sections(&doc);
+        assert_eq!(
+            sections[0].section_title(),
+            r##"<a href="#forward">[forward]</a>"##
+        );
+        assert_eq!(
+            sections[1].section_title(),
+            r##"<a href="#s1">[forward]</a>"##
+        );
+        assert_eq!(sections[2].section_title(), "Forward");
+    }
+
+    /// Nor does a parser that has since parsed another document lend that
+    /// document's frozen titles to this one, even under the same id.
+    #[test]
+    fn a_reused_parser_does_not_lend_its_frozen_titles_to_an_earlier_document() {
+        let mut parser = Parser::default();
+
+        let mut doc1 =
+            parser.parse_deferred("[#s1]\n== <<forward>>\n\n== <<s1>>\n\n[#forward]\n== Forward");
+
+        // Freezes `s1` again, this time as `[other]`.
+        let _doc2 = parser.parse("[#s1]\n== <<other>>\n\n== <<s1>>\n\n[#other]\n== Other");
+
+        resolve_with(&mut doc1, &parser);
+
+        let sections: Vec<_> = sections(&doc1);
+        assert_eq!(
+            sections[0].section_title(),
+            r##"<a href="#forward">[forward]</a>"##
+        );
+        assert_eq!(
+            sections[1].section_title(),
+            r##"<a href="#s1">[forward]</a>"##
+        );
+    }
+
     fn sections<'a>(doc: &'a crate::Document) -> Vec<&'a crate::blocks::SectionBlock<'a>> {
         doc.child_blocks()
             .filter_map(|block| {

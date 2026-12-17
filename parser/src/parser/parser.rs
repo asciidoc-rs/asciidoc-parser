@@ -23,7 +23,7 @@ use crate::{
     document::{
         Attribute, Catalog, CatalogCheckpoint, DuplicateIdError, Footnote, InterpretedValue,
         RefType,
-        title_freeze::{Resolution, TitleFreezeState},
+        title_freeze::{FrozenTitles, TitleFreezeState},
     },
     parser::{
         AllowableValue, AttributeValue, DatetimeContext, DefaultPathResolver, DocinfoFileHandler,
@@ -1956,12 +1956,16 @@ impl Parser {
         self.catalog.borrow_mut().set_reftext(id, reftext);
     }
 
-    /// Returns the frozen title resolution for `id`, if its reference text
-    /// was demanded — and so permanently fixed — during parsing rather than
-    /// left to the ordinary document-order pass. See
-    /// `document::title_freeze` (issue #1110).
-    pub(crate) fn frozen_title_resolution(&self, id: &str) -> Option<&Resolution> {
-        self.title_freeze.frozen_resolution(id)
+    /// Hands over the titles frozen during this parse — those whose reference
+    /// text was demanded, and so permanently fixed, before the parse was over —
+    /// to the [`Document`] the parse produced. See `document::title_freeze`
+    /// (issue #1110).
+    ///
+    /// Like [`take_catalog`](Self::take_catalog), this moves per-document
+    /// state off the parser, so resolving the document later does not depend
+    /// on which parser (or which clone of it) the caller supplies.
+    pub(crate) fn take_frozen_titles(&mut self) -> FrozenTitles {
+        self.title_freeze.take_frozen()
     }
 
     /// Returns the parser's parse-time, demand-driven title state — see

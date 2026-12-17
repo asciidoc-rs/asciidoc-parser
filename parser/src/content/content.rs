@@ -517,13 +517,13 @@ impl<'src> Content<'src> {
     ///
     /// # Which parser to supply
     ///
-    /// The one that parsed this content, or a clone of it — a clone shares
-    /// the same configuration, so a multi-threaded pipeline can render each
-    /// document with its worker's own clone (see [`Parser`]'s "Threads"
-    /// section). Nothing in the type system ties a content to its parser — a
-    /// `Content` holds no reference to it — so this is a contract rather than
-    /// a guarantee, and it is worth being precise about what a caller risks by
-    /// breaking it.
+    /// The one that parsed this content, or any clone of the same configured
+    /// parser — clones share their configuration, so a multi-threaded pipeline
+    /// can render each document with its worker's own clone (see [`Parser`]'s
+    /// "Threads" section). Nothing in the type system ties a content to its
+    /// parser — a `Content` holds no reference to it — so this is a contract
+    /// rather than a guarantee, and it is worth being precise about what a
+    /// caller risks by breaking it.
     ///
     /// The **document attributes always come from this content's own
     /// snapshot**, never from `parser`. Supplying a different parser therefore
