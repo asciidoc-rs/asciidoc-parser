@@ -1365,6 +1365,193 @@ fn huge_duplication_factor_does_not_overallocate() {
     assert_eq!(row_text(&table.body_rows()[0])[0], "x".to_string());
 }
 
+/// Parse `source` as a single block, returning the [`TableBlock`] it produced
+/// and the warnings reported while parsing it.
+fn parse_table_with_warnings(source: &str) -> (TableBlock<'_>, Vec<crate::warnings::Warning<'_>>) {
+    let mut parser = Parser::default();
+    let maw = Block::parse(Span::new(source), &mut parser);
+    match maw.item.unwrap().item {
+        Block::Table(table) => (table, maw.warnings),
+        other => panic!("expected a table block, got {other:?}"),
+    }
+}
+
+/// Return the source text of every
+/// [`TableColumnCountClamped`](crate::warnings::WarningType::TableColumnCountClamped)
+/// warning, asserting that each one names the 1,000-column limit.
+fn column_clamp_sources<'src>(warnings: &[crate::warnings::Warning<'src>]) -> Vec<&'src str> {
+    warnings
+        .iter()
+        .filter_map(|w| match w.warning {
+            crate::warnings::WarningType::TableColumnCountClamped(limit) => {
+                assert_eq!(limit, 1_000);
+                Some(w.source.data())
+            }
+
+            _ => None,
+        })
+        .collect()
+}
+
+#[test]
+fn huge_cols_count_is_clamped_issue_1444() {
+    // Regression test for #1444: the deprecated single-integer `cols` form
+    // materializes one column per count before any row is read, so this
+    // 30-byte table used to allocate about 1.4 GB. The count is clamped to
+    // `MAX_COLUMNS` (1,000) with a warning pointing at the attribute list.
+    let (table, warnings) = parse_table_with_warnings("[cols=\"88888881\"]\n|===\n|a\n|===");
+    assert_eq!(table.columns().len(), 1_000);
+    assert_eq!(column_clamp_sources(&warnings), vec!["cols=\"88888881\""]);
+}
+
+#[test]
+fn huge_cols_multiplier_is_clamped_issue_1444() {
+    // Regression test for #1444: a `<n>*` multiplier in `cols` is clamped the
+    // same way as the single-integer form.
+    let (table, warnings) = parse_table_with_warnings("[cols=\"88888881*\"]\n|===\n|a\n|===");
+    assert_eq!(table.columns().len(), 1_000);
+    assert_eq!(column_clamp_sources(&warnings), vec!["cols=\"88888881*\""]);
+
+    // An absurdly large multiplier that doesn't parse as a number falls back
+    // to a count of 1 and is not clamped.
+    let (table, warnings) =
+        parse_table_with_warnings("[cols=\"99999999999999999999999*\"]\n|===\n|a\n|===");
+    assert_eq!(table.columns().len(), 1);
+    assert!(column_clamp_sources(&warnings).is_empty());
+}
+
+#[test]
+fn cols_multipliers_are_clamped_in_total_issue_1444() {
+    // Regression test for #1444: the limit applies to the total across all of
+    // the specifiers, not to each multiplier alone. The first 600 columns
+    // carry the first spec; only 400 of the second spec's columns fit, and the
+    // trailing spec is dropped entirely.
+    let (table, warnings) = parse_table_with_warnings("[cols=\"600*a,600*h,e\"]\n|===\n|a\n|===");
+
+    let columns = table.columns();
+    assert_eq!(columns.len(), 1_000);
+    assert_eq!(columns[599].style(), ColumnStyle::AsciiDoc);
+    assert_eq!(columns[600].style(), ColumnStyle::Header);
+    assert_eq!(columns[999].style(), ColumnStyle::Header);
+    assert_eq!(
+        column_clamp_sources(&warnings),
+        vec!["cols=\"600*a,600*h,e\""]
+    );
+}
+
+#[test]
+fn cols_at_the_limit_is_not_clamped() {
+    // Exactly `MAX_COLUMNS` columns is allowed and reports no warning, in
+    // each of the forms the `cols` attribute accepts.
+    for source in [
+        "[cols=\"1000\"]\n|===\n|a\n|===",
+        "[cols=\"1000*\"]\n|===\n|a\n|===",
+        "[cols=\"999*,1\"]\n|===\n|a\n|===",
+    ] {
+        let (table, warnings) = parse_table_with_warnings(source);
+        assert_eq!(table.columns().len(), 1_000, "{source}");
+        assert!(column_clamp_sources(&warnings).is_empty(), "{source}");
+    }
+}
+
+#[test]
+fn huge_cols_count_on_data_table_is_clamped_issue_1444() {
+    // Regression test for #1444: a CSV table takes its column count from the
+    // same clamped `cols` value.
+    let (table, warnings) =
+        parse_table_with_warnings("[format=csv,cols=\"88888881\"]\n|===\na\n|===");
+    assert_eq!(table.columns().len(), 1_000);
+    assert_eq!(column_clamp_sources(&warnings).len(), 1);
+}
+
+#[test]
+fn huge_first_row_colspan_is_clamped_issue_1444() {
+    // Regression test for #1444: without a `cols` attribute the column count
+    // comes from the first row, where a span counts as that many columns. The
+    // count is clamped, and the spanning cell (whose own span is clamped for
+    // the grid walk) still fills the first row exactly. Its reported colspan
+    // keeps the literal parsed value.
+    let (table, warnings) = parse_table_with_warnings("|===\n88888881+|a\n|b\n|===");
+    assert_eq!(table.columns().len(), 1_000);
+    assert_eq!(column_clamp_sources(&warnings), vec!["88888881+|a"]);
+
+    let rows = table.body_rows();
+    assert_eq!(rows.len(), 1);
+    assert_eq!(rows[0].cells().len(), 1);
+    assert_eq!(rows[0].cells()[0].colspan(), 88_888_881);
+}
+
+#[test]
+fn colspan_just_past_cols_limit_still_overruns() {
+    // Clamping a column span for the grid walk must not let a span wider than
+    // the table pass as one that fits: with 1,000 columns from `cols`, a
+    // `1001+` cell still overruns, so its row is dropped with a warning. The
+    // following row stays aligned to the grid.
+    let (table, warnings) =
+        parse_table_with_warnings("[cols=\"1000\"]\n|===\n1001+|a\n1000+|b\n|===");
+
+    assert!(warnings.iter().any(|w| matches!(
+        w.warning,
+        crate::warnings::WarningType::TableCellExceedsColumnCount
+    )));
+    assert!(column_clamp_sources(&warnings).is_empty());
+
+    let rows = table.body_rows();
+    assert_eq!(rows.len(), 1);
+    assert_eq!(rows[0].cells()[0].colspan(), 1_000);
+}
+
+#[test]
+fn huge_colspan_with_small_cols_still_overruns() {
+    // A span far wider than the table, which the grid walk clamps to bound its
+    // arithmetic, overruns a two-column table just as the literal span would.
+    let (table, warnings) =
+        parse_table_with_warnings("[cols=\"2*\"]\n|===\n88888881+|a\n|b |c\n|===");
+
+    assert!(warnings.iter().any(|w| matches!(
+        w.warning,
+        crate::warnings::WarningType::TableCellExceedsColumnCount
+    )));
+
+    let rows: Vec<_> = table.body_rows().iter().map(row_text).collect();
+    assert_eq!(rows, vec![vec!["b".to_string(), "c".to_string()]]);
+}
+
+#[test]
+fn first_row_column_count_does_not_overflow_issue_1444() {
+    // Regression test for #1444: a span near `usize::MAX` alongside further
+    // cells must not overflow the column count; it saturates and is clamped.
+    let source = format!("|===\n{}+|a 2*|b\n|===", usize::MAX);
+    let (table, warnings) = parse_table_with_warnings(&source);
+    assert_eq!(table.columns().len(), 1_000);
+    assert_eq!(column_clamp_sources(&warnings).len(), 1);
+}
+
+#[test]
+fn first_row_duplication_total_is_clamped_issue_1444() {
+    // Regression test for #1444: each duplication factor is already capped at
+    // 1,000, but several duplicated cells on the first row sum past the column
+    // limit, so the total is clamped as well.
+    let (table, warnings) = parse_table_with_warnings("|===\n1000*|a 1000*|b\n|===");
+    assert_eq!(table.columns().len(), 1_000);
+    assert_eq!(column_clamp_sources(&warnings).len(), 1);
+    assert_eq!(table.body_rows().len(), 2);
+}
+
+#[test]
+fn huge_cols_count_on_nested_table_is_clamped_issue_1444() {
+    // Regression test for #1444: the minimized fuzzer input, where the huge
+    // `cols` count sits on a table nested in an AsciiDoc (`a`) cell.
+    let doc = Parser::default().parse(
+        "[cols=\"1,2a\"]\n|===\n|Normal cell\n|Cell with neste*d table\n[cols=\"88888881\"]\n!===\n!Nested table cell 1 !Nested tabithcell 2\n!===\n|===",
+    );
+
+    assert!(doc.warnings().any(|w| matches!(
+        w.warning,
+        crate::warnings::WarningType::TableColumnCountClamped(1_000)
+    )));
+}
+
 // The `format` attribute selects the data format, and an unrecognized value
 // falls back to PSV. (Exercises `resolve_data_format`, including its
 // unrecognized-value arm.)
