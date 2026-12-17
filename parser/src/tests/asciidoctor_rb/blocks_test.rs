@@ -3292,11 +3292,6 @@ mod preformatted_blocks {
         );
     }
 
-    // NOTE: divergence from Asciidoctor. This crate does not honor the
-    // `listing-caption` attribute to prepend a numbered caption to a listing
-    // block's title. Kept `#[ignore]`d with the Ruby-intended title.
-    // TODO: honor the `listing-caption` attribute (#1505).
-    #[ignore]
     #[test]
     fn should_prepend_caption_specified_by_listing_caption_attribute_and_number_to_title_of_listing_block_with_title()
      {
@@ -3328,11 +3323,6 @@ mod preformatted_blocks {
         );
     }
 
-    // NOTE: divergence from Asciidoctor. This crate does not evaluate a
-    // `caption` attribute containing a `{counter:..}` reference to prepend a
-    // numbered caption. Kept `#[ignore]`d with the Ruby-intended title.
-    // TODO: honor a `caption` attribute with a counter on a listing block.
-    #[ignore]
     #[test]
     fn should_prepend_caption_specified_by_caption_attribute_on_listing_block_even_if_listing_caption_attribute_is_not_set()
      {

@@ -1583,9 +1583,16 @@ fn raw_delimited_to_node<'a>(raw: &'a RawDelimitedBlock<'a>) -> VirtualNode {
         node = node.with_id(id);
     }
 
-    // Add block title if present.
+    // Add block title if present, prefixed by any caption (e.g. "Listing 1. ")
+    // assigned during parsing.
     if let Some(title) = raw.title() {
-        let title_node = VirtualNode::new("div").with_class("title").with_text(title);
+        let caption_text = match raw.caption() {
+            Some(prefix) => format!("{prefix}{title}"),
+            None => title.to_string(),
+        };
+        let title_node = VirtualNode::new("div")
+            .with_class("title")
+            .with_text(caption_text);
         node.children.push(title_node);
     }
 
