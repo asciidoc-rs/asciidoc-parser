@@ -76,14 +76,19 @@ without a full `Parser`/`Content` round trip.
 
 ## Nesting depth
 
+Two different things here recurse on the native stack, and each is bounded in its own way. Unlike
+block parsing, which caps one counter (`max-block-nesting`), neither is bounded by a single
+counter: the first needs no cap at all, and the second has its own.
+
+### The tree's depth: bounded by construction
+
 The `InlineNode` tree is recursive (`Styled`, `Ref`, `Footnote`, `IndexTerm` and `Stem` nodes
 hold children; an `Anchor` can hold a reftext tree). Almost everything that touches it walks it
 recursively: the steps here as they descend into earlier steps' spans, the fold, the side-effect
-replay, cross-reference assignment, and the derived `Drop`/`PartialEq`/`Debug` impls. Unlike
-block parsing, which needs the `max-block-nesting` cap, there is **no inline nesting cap**. None
-is needed, because the tree's depth is bounded by a constant (roughly one level per quote sub
-plus a few macro-family levels), however deeply the source nests its markup. Three properties of
-this module guarantee that:
+replay, cross-reference assignment, and the derived `Drop`/`PartialEq`/`Debug` impls. The
+tree's depth is bounded by a constant (roughly one level per quote sub plus a few macro-family
+levels), however deeply the source nests its markup, and three properties of this module
+guarantee it:
 
 1. **A construct ends at its first closing delimiter.** Every quote sub and macro family
    recognizes its construct with a lazy, non-overlapping match. None balances its delimiters, so
@@ -95,18 +100,37 @@ this module guarantee that:
    produced, then match at the current level. A span created at that level is not revisited by
    the sub that made it.
 3. **A nested build is never spliced back into the tree.** A passthrough body built under its own
-   substitution group (`passthrough_text`) is folded to a string and kept as one opaque `Raw`
-   leaf. An attribute value is substituted once, where it is defined, and referenced as text.
+   substitution group is folded to a string and kept as one opaque `Raw` leaf. An attribute
+   value is substituted once, where it is defined, and referenced as text.
 
-Depth can grow with the input only if one of these breaks. For example, matching macro brackets
-in a balanced (or greedy) way would break (1), and a family re-scanning its own `Ref`'s children
-would break (2). Together those two changes turn `xref:x[` repeated *n* times into an *n*-deep
-tree. With such a change, a crafted line could overflow the stack and abort the process, so a
-change to any of these properties must either keep the depth bounded or add an explicit cap
-like the block one. `parser/src/tests/inline_nesting_depth.rs` pins the bound: it nests each
-child-bearing construct, and then all of them mixed together, thousands of levels deep, and
-asserts that the resulting tree stays shallow. The `render` fuzz target (`fuzz/`) backs that up
-with less targeted inputs.
+The tree's depth can grow with the input only if one of these breaks. For example, matching
+macro brackets in a balanced (or greedy) way would break (1), and a family re-scanning its own
+`Ref`'s children would break (2). Together those two changes turn `xref:x[` repeated *n* times
+into an *n*-deep tree.
+
+### Nested builds: capped
+
+Property 3 keeps a passthrough body's *result* out of the tree, but building that body is itself
+a recursive call. A body whose substitution list includes `macros` (`pass:m[…]`, `pass:n[…]`,
+the `[x-]++…++` compatibility form's `Normal` build) runs passthrough extraction again, and an
+escaped `\]` does not end a macro's body, so `pass:m[pass:m[x\]]` builds `pass:m[x]` in turn.
+One more backslash per level nests these builds as deeply as the input likes, with each one
+holding native stack until its body is folded. Left alone, 1,500 levels (a ~1 MB line) overflow a
+2 MiB thread stack and abort the process.
+
+So these builds are counted. `enter_nested_build` (in `passthrough_step.rs`) is the only way into
+one, and at `Parser::MAX_PASSTHROUGH_NESTING` (32) it builds the body with every step it asked
+for *except* `macros`, so nothing inside it is extracted and the recursion stops, and records a
+`MaxPassthroughNestingExceeded` warning. Any new code path that starts a build from inside a
+build must go through it too. Passthroughs are the only such path today: the same escaped-`\]`
+chains through `xref:`, `link:`, `footnote:`, `kbd:`, `stem:`, `indexterm:` and `image:` stay
+linear, since those macros' text is matched within the enclosing tree, not rebuilt.
+
+`parser/src/tests/inline_nesting_depth.rs` pins both bounds. It nests each child-bearing
+construct, alone and mixed, thousands of levels deep and asserts that the tree stays shallow. It
+also checks escaped passthrough chains at, just past, and far past the cap, including one that
+runs on a default 2 MiB thread stack. The `render` fuzz target (`fuzz/`) backs that up with less
+targeted inputs.
 
 ## Testing
 

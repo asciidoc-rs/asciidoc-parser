@@ -455,6 +455,27 @@ pub struct Parser {
     /// [`parse_blocks_until`]: crate::blocks::parse_utils::parse_blocks_until
     pub(crate) block_nesting_limit: usize,
 
+    /// How many passthrough bodies are being built one inside another right
+    /// now.
+    ///
+    /// A passthrough body whose substitution list includes `macros` is built by
+    /// a nested inline build that extracts passthroughs again, and escaping
+    /// each closing `]` lets a crafted document nest those builds without
+    /// bound — each one a native stack frame chain, so enough of them abort the
+    /// process. The passthrough step increments this on entry to each such
+    /// build and restores it on exit; at
+    /// [`MAX_PASSTHROUGH_NESTING`](Self::MAX_PASSTHROUGH_NESTING) it builds the
+    /// body without `macros` instead, with a [`MaxPassthroughNestingExceeded`]
+    /// warning (see issue #1500).
+    ///
+    /// A [`Cell`] because the inline builder holds only a shared `&Parser`.
+    /// The step always restores the value it found, so it is back at `0`
+    /// whenever no build is running and needs no per-parse reset.
+    ///
+    /// [`MaxPassthroughNestingExceeded`]:
+    /// crate::warnings::WarningType::MaxPassthroughNestingExceeded
+    pub(crate) passthrough_nesting_depth: Cell<usize>,
+
     /// Source map of the document currently being parsed, populated by
     /// [`Document::parse`] for the duration of the parse (and `None` outside
     /// it).
@@ -712,6 +733,7 @@ impl Default for Parser {
             include_budget: SharedIncludeBudget::default(),
             block_nesting_depth: 0,
             block_nesting_limit: Self::DEFAULT_MAX_BLOCK_NESTING,
+            passthrough_nesting_depth: Cell::new(0),
             source_map: None,
             owned_cell_source_maps: vec![],
             owned_cell_warnings: RefCell::new(vec![]),
@@ -748,6 +770,14 @@ impl Parser {
     /// mirroring the `max-block-nesting` built-in default (see
     /// [`built_in_attrs`](super::built_in_attrs)).
     pub(crate) const DEFAULT_MAX_BLOCK_NESTING: usize = 32;
+    /// How many macro-enabled passthrough bodies may be built one inside
+    /// another before the next is built without `macros`; see
+    /// [`passthrough_nesting_depth`](Self::passthrough_nesting_depth).
+    ///
+    /// Real documents nest these a level or two at most. 32 matches the block
+    /// cap's default and keeps the deepest chain of nested builds well inside
+    /// even a small thread stack.
+    pub(crate) const MAX_PASSTHROUGH_NESTING: usize = 32;
 
     /// Creates a new [`Parser`] with the default configuration.
     ///

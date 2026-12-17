@@ -1,16 +1,17 @@
-//! Regression coverage for the inline tree's depth bound (issue #1500).
+//! Regression coverage for the inline builder's two recursion bounds (issue
+//! #1500): the depth of the tree it builds, and the depth of the passthrough
+//! builds it nests.
 //!
-//! Unlike block parsing — which descends once per nested block and so needs
-//! the explicit `max-block-nesting` cap (see `block_nesting_depth.rs`) — the
-//! inline builder has no input-driven recursion *knob* to cap. Its tree is
-//! recursive ([`Styled`], [`Ref`], [`Footnote`], [`IndexTerm`], and [`Stem`]
-//! nodes hold children; an [`Anchor`] can hold a reftext tree), and the builder
-//! steps, the fold, the side-effect passes, and the derived `Drop` /
-//! `PartialEq` / `Debug` impls all walk it recursively. What keeps that safe
-//! is that the tree's **depth is bounded by a constant**, independent of how
-//! deeply the source nests its markup. The "Nesting depth" section of the
-//! `inline_builder` module's README states the three properties this rests
-//! on:
+//! Block parsing descends once per nested block and so needs the explicit
+//! `max-block-nesting` cap (see `block_nesting_depth.rs`). The inline tree
+//! needs no such cap, though it is recursive ([`Styled`], [`Ref`],
+//! [`Footnote`], [`IndexTerm`], and [`Stem`] nodes hold children; an [`Anchor`]
+//! can hold a reftext tree), and the builder steps, the fold, the side-effect
+//! passes, and the derived `Drop` / `PartialEq` / `Debug` impls all walk it
+//! recursively. What keeps that safe is that the tree's **depth is bounded by a
+//! constant**, independent of how deeply the source nests its markup. The
+//! "Nesting depth" section of the `inline_builder` module's README states the
+//! three properties this rests on:
 //!
 //! 1. A construct ends at its first closing delimiter (lazy, non-overlapping
 //!    matches; no delimiter balancing), so it never encloses a complete
@@ -28,6 +29,13 @@
 //! would make depth grow with the input and fail here — long before a real
 //! document could turn it into a stack overflow.
 //!
+//! The tree's depth is not the only recursion, though. Building a passthrough
+//! body is itself a nested build, and an escaped passthrough chain
+//! (`pass:m[pass:m[x\]]`) nests those without bound while the tree stays
+//! shallow. Those builds *are* capped, at
+//! [`MAX_PASSTHROUGH_NESTING`](Parser::MAX_PASSTHROUGH_NESTING); the last
+//! section of this file pins that cap.
+//!
 //! [`Styled`]: crate::inlines::Styled
 //! [`Ref`]: crate::inlines::Ref
 //! [`Footnote`]: crate::inlines::Footnote
@@ -40,6 +48,7 @@ use crate::{
     Parser,
     blocks::{FindBlocks, IsBlock},
     inlines::InlineNode,
+    warnings::WarningType,
 };
 
 /// How many levels deep each pathological input nests its markup.
@@ -318,4 +327,179 @@ fn every_construct_mixed() {
         depth >= 5,
         "expected the mixed nest to build a multi-level tree, got depth {depth}"
     );
+}
+
+// ---------------------------------------------------------------------------
+// Nested passthrough builds.
+//
+// The tree's depth is not the whole story: a passthrough body whose
+// substitution list includes `macros` is built by a nested build that extracts
+// passthroughs again, and each such build holds native stack until its body is
+// folded to one `Raw` leaf. Escaping each closing `]` nests these builds
+// without bound while the tree stays shallow, so they are capped separately at
+// `Parser::MAX_PASSTHROUGH_NESTING`.
+// ---------------------------------------------------------------------------
+
+/// Wraps `inner` in `levels` levels of `open … ]`, escaping every `]` already
+/// inside once more per level, so each level's body unescapes to exactly the
+/// next level (`pass:m[pass:m[x\]]`, `pass:m[pass:m[pass:m[x\\]\]]`, …).
+fn escaped_chain(open: &str, inner: &str, levels: usize) -> String {
+    let mut source = inner.to_string();
+
+    for _ in 0..levels {
+        source = format!("{open}{}]", source.replace(']', "\\]"));
+    }
+
+    source
+}
+
+/// Parses `source` on a large stack (see [`max_inline_depth`]) and returns the
+/// first block's rendered HTML and how many
+/// [`MaxPassthroughNestingExceeded`](WarningType::MaxPassthroughNestingExceeded)
+/// warnings the document reported, with the limit each reported.
+fn passthrough_outcome(source: String) -> (String, Vec<usize>) {
+    std::thread::Builder::new()
+        .name("inline_nesting_depth".to_string())
+        .stack_size(PARSE_STACK_SIZE)
+        .spawn(move || {
+            let mut parser = Parser::default();
+            let doc = parser.parse(&source);
+
+            let html = doc
+                .child_blocks()
+                .next()
+                .and_then(|block| block.rendered_html_content())
+                .unwrap_or_default()
+                .to_string();
+
+            let limits = doc
+                .warnings()
+                .filter_map(|w| match &w.warning {
+                    WarningType::MaxPassthroughNestingExceeded(limit) => Some(*limit),
+                    _ => None,
+                })
+                .collect();
+
+            // The depth scope is always restored, so the parser is ready for
+            // its next document.
+            assert_eq!(parser.passthrough_nesting_depth.get(), 0);
+
+            (html, limits)
+        })
+        .expect("spawn parse thread")
+        .join()
+        .expect("parsing nested passthroughs must not overflow the stack")
+}
+
+#[test]
+fn passthrough_chain_up_to_the_cap_is_fully_substituted() {
+    // `MAX_PASSTHROUGH_NESTING` nested builds are allowed: every level is
+    // unwrapped, and nothing is reported.
+    let (html, limits) = passthrough_outcome(escaped_chain(
+        "pass:m[",
+        "x",
+        Parser::MAX_PASSTHROUGH_NESTING,
+    ));
+
+    assert_eq!(html, "x");
+    assert!(limits.is_empty(), "unexpected warnings: {limits:?}");
+}
+
+#[test]
+fn passthrough_chain_past_the_cap_stops_extracting() {
+    // One level more, and the innermost body is built without `macros`: its
+    // own text is still `x`, so the output is unchanged, but the cap is
+    // reported once.
+    let (html, limits) = passthrough_outcome(escaped_chain(
+        "pass:m[",
+        "x",
+        Parser::MAX_PASSTHROUGH_NESTING + 1,
+    ));
+
+    assert_eq!(html, "x");
+    assert_eq!(limits, vec![Parser::MAX_PASSTHROUGH_NESTING]);
+}
+
+#[test]
+fn long_passthrough_chain_is_cut_off_at_the_cap() {
+    // Before the cap, a chain like this overflowed a 2 MiB thread stack
+    // (release build) at ~1,500 levels and aborted the process. Now the
+    // nested builds stop at the cap: the body that would have started one
+    // more is built without `macros`, so the rest of the chain is emitted as
+    // its own text, exactly the chain that many levels shorter.
+    let levels = 200;
+    let cut = Parser::MAX_PASSTHROUGH_NESTING + 1;
+
+    for open in ["pass:m[", "pass:n[", "pass:q,m["] {
+        let (html, limits) = passthrough_outcome(escaped_chain(open, "x", levels));
+
+        assert_eq!(
+            html,
+            escaped_chain(open, "x", levels - cut),
+            "{open}…] chain"
+        );
+        assert_eq!(
+            limits,
+            vec![Parser::MAX_PASSTHROUGH_NESTING],
+            "{open}…] chain"
+        );
+    }
+}
+
+#[test]
+fn compat_passthrough_at_the_cap_is_built_without_macros() {
+    // The `[x-]++…++` compatibility form runs its body through a nested
+    // `Normal` build (rendered as monospace), so it counts toward the same
+    // cap. At the cap, that body gets `Normal` minus `macros`: quotes and
+    // special characters still apply, but the `pass:[…]` inside it is no
+    // longer extracted.
+    let (html, limits) = passthrough_outcome(escaped_chain(
+        "pass:m[",
+        "[x-]++*b* pass:[<i>]++",
+        Parser::MAX_PASSTHROUGH_NESTING,
+    ));
+
+    assert_eq!(html, "<code><strong>b</strong> pass:[&lt;i&gt;]</code>");
+    assert_eq!(limits, vec![Parser::MAX_PASSTHROUGH_NESTING]);
+
+    // One level shallower, the same body is built with `macros` and its own
+    // passthrough is honored.
+    let (html, limits) = passthrough_outcome(escaped_chain(
+        "pass:m[",
+        "[x-]++*b* pass:[<i>]++",
+        Parser::MAX_PASSTHROUGH_NESTING - 1,
+    ));
+
+    assert_eq!(html, "<code><strong>b</strong> <i></code>");
+    assert!(limits.is_empty(), "unexpected warnings: {limits:?}");
+}
+
+#[test]
+fn capped_passthrough_chain_fits_a_default_thread_stack() {
+    // The point of the cap: a chain far past it runs in bounded stack. A
+    // capped chain needs a few hundred KiB in a debug build (well under
+    // 100 KiB in release) however long it is; before the cap, 400 levels
+    // needed more than 512 KiB even in release. So this runs a long chain on
+    // the 2 MiB stack `std::thread` gives a spawned thread by default.
+    //
+    // Unlike the tests above, a regression here aborts the test binary (a
+    // stack overflow cannot be caught) rather than failing an assertion; the
+    // thread's name says which test it was.
+    let source = escaped_chain("pass:m[", "x", 500);
+
+    let limits = std::thread::Builder::new()
+        .name("capped_passthrough_chain_fits_a_default_thread_stack".to_string())
+        .stack_size(2 * 1024 * 1024)
+        .spawn(move || {
+            Parser::default()
+                .parse(&source)
+                .warnings()
+                .filter(|w| matches!(w.warning, WarningType::MaxPassthroughNestingExceeded(_)))
+                .count()
+        })
+        .expect("spawn parse thread")
+        .join()
+        .expect("a capped passthrough chain must fit a default thread stack");
+
+    assert_eq!(limits, 1);
 }
