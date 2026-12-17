@@ -22,7 +22,7 @@ use crate::{
     blocks::{SectionNumber, SectionType, metadata::DanglingMetadataRun},
     content::{OwnedTitle, SubstitutionGroup, XrefSegment, XrefTemplatePiece},
     document::{
-        Attribute, Catalog, CatalogListLengths, DuplicateIdError, Footnote, InterpretedValue,
+        Attribute, Catalog, CatalogCheckpoint, DuplicateIdError, Footnote, InterpretedValue,
         RefType,
         title_freeze::{Resolution, TitleFreezeState},
     },
@@ -563,7 +563,7 @@ pub(crate) struct DeferredWarning {
 pub(crate) struct LookAheadCheckpoint {
     counter_values: Arc<HashMap<String, String>>,
     locked_counter_values: HashMap<String, String>,
-    catalog_lists: CatalogListLengths,
+    catalog: CatalogCheckpoint,
     substitution_warnings: usize,
 }
 
@@ -2073,7 +2073,7 @@ impl Parser {
     /// Deciding where a list item or paragraph ends means parsing the lines
     /// that follow it, which are parsed again (and kept) once they are reached.
     /// Substituting a title, an attribute list, or a term can advance a
-    /// `{counter:…}`, register a footnote (which also advances the
+    /// `{counter:…}`, register an anchor, a footnote (which also advances the
     /// `footnote-number` counter), an image, or a link, and record a warning.
     /// Without the roll-back each of these happens once per look-ahead as well
     /// as once for the kept parse.
@@ -2081,7 +2081,7 @@ impl Parser {
         LookAheadCheckpoint {
             counter_values: Arc::clone(&self.counter_values.borrow()),
             locked_counter_values: self.locked_counter_values.borrow().clone(),
-            catalog_lists: self.catalog.borrow().list_lengths(),
+            catalog: self.catalog.borrow().checkpoint(),
             substitution_warnings: self.substitution_warnings_len(),
         }
     }
@@ -2091,9 +2091,7 @@ impl Parser {
     pub(crate) fn roll_back_look_ahead(&self, checkpoint: LookAheadCheckpoint) {
         *self.counter_values.borrow_mut() = checkpoint.counter_values;
         *self.locked_counter_values.borrow_mut() = checkpoint.locked_counter_values;
-        self.catalog
-            .borrow_mut()
-            .roll_back_lists(checkpoint.catalog_lists);
+        self.catalog.borrow_mut().roll_back(checkpoint.catalog);
         self.truncate_substitution_warnings(checkpoint.substitution_warnings);
     }
 

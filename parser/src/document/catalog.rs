@@ -84,6 +84,11 @@ pub struct Catalog {
     /// the search there finds the same ID a search from `2` would. This is
     /// bookkeeping derived from `refs`, so it takes no part in equality.
     unique_id_next_suffix: HashMap<String, usize>,
+
+    /// Every ID added to [`refs`](Self::refs), in the order it was added, so
+    /// that [`roll_back`](Self::roll_back) can remove the ones a speculative
+    /// parse added. This is bookkeeping, so it takes no part in equality.
+    registered_ids: Vec<String>,
 }
 
 impl PartialEq for Catalog {
@@ -115,6 +120,7 @@ impl Catalog {
             links: Vec::new(),
             includes: HashMap::new(),
             unique_id_next_suffix: HashMap::new(),
+            registered_ids: Vec::new(),
         }
     }
 
@@ -146,6 +152,7 @@ impl Catalog {
         };
 
         self.refs.insert(id.to_string(), entry);
+        self.registered_ids.push(id.to_string());
 
         if let Some(reftext) = reftext {
             self.reftext_to_id
@@ -200,6 +207,7 @@ impl Catalog {
         };
 
         self.refs.insert(unique_id.clone(), entry);
+        self.registered_ids.push(unique_id.clone());
 
         if let Some(reftext) = reftext {
             self.reftext_to_id
@@ -422,30 +430,47 @@ impl Catalog {
         self.footnotes = footnotes;
     }
 
-    /// Records how many footnotes, images, and links have been registered so
-    /// far, so that a speculative parse can later discard anything it
-    /// registers (see [`roll_back_lists`](Self::roll_back_lists)).
-    pub(crate) fn list_lengths(&self) -> CatalogListLengths {
-        CatalogListLengths {
+    /// Records how many IDs, footnotes, images, and links have been
+    /// registered so far, so that a speculative parse can later discard
+    /// anything it registers (see [`roll_back`](Self::roll_back)).
+    pub(crate) fn checkpoint(&self) -> CatalogCheckpoint {
+        CatalogCheckpoint {
+            registered_ids: self.registered_ids.len(),
             footnotes: self.footnotes.len(),
             images: self.images.len(),
             links: self.links.len(),
         }
     }
 
-    /// Discards any footnotes, images, and links registered since `lengths`
-    /// was [recorded](Self::list_lengths).
-    pub(crate) fn roll_back_lists(&mut self, lengths: CatalogListLengths) {
-        self.footnotes.truncate(lengths.footnotes);
-        self.images.truncate(lengths.images);
-        self.links.truncate(lengths.links);
+    /// Discards any IDs, footnotes, images, and links registered since
+    /// `checkpoint` was [taken](Self::checkpoint).
+    pub(crate) fn roll_back(&mut self, checkpoint: CatalogCheckpoint) {
+        if self.registered_ids.len() > checkpoint.registered_ids {
+            for id in self.registered_ids.split_off(checkpoint.registered_ids) {
+                if let Some(entry) = self.refs.remove(&id)
+                    && let Some(reftext) = entry.reftext
+                    && self.reftext_to_id.get(&reftext) == Some(&id)
+                {
+                    self.reftext_to_id.remove(&reftext);
+                }
+            }
+
+            // A suffix recorded as taken may be free again. The record is only
+            // a shortcut, so start each search over.
+            self.unique_id_next_suffix.clear();
+        }
+
+        self.footnotes.truncate(checkpoint.footnotes);
+        self.images.truncate(checkpoint.images);
+        self.links.truncate(checkpoint.links);
     }
 }
 
-/// The lengths of the [`Catalog`]'s append-only lists at some point in the
-/// parse. See [`Catalog::list_lengths`].
+/// The lengths of the [`Catalog`]'s append-only records at some point in the
+/// parse. See [`Catalog::checkpoint`].
 #[derive(Clone, Copy, Debug)]
-pub(crate) struct CatalogListLengths {
+pub(crate) struct CatalogCheckpoint {
+    registered_ids: usize,
     footnotes: usize,
     images: usize,
     links: usize,

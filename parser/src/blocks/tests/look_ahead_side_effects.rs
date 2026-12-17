@@ -211,6 +211,38 @@ mod block_metadata {
     }
 
     #[test]
+    fn anchor_in_single_quoted_title_attribute_is_not_a_duplicate() {
+        // A single-quoted attribute value is substituted when the attribute
+        // list is parsed, so the look-ahead registers the anchor before the
+        // kept parse does.
+        let doc =
+            Parser::default().parse("* item\n+\n[title='Title [[a]]anchor']\nBody.\n\nSee <<a>>.");
+
+        assert!(doc.warnings().next().is_none());
+        assert!(doc.catalog().contains_id("a"));
+
+        assert_eq!(
+            describe(&doc),
+            [
+                "text: item",
+                "title: Title <a id=\"a\"></a>anchor",
+                "text: Body.",
+                "text: See <a href=\"#a\">[a]</a>.",
+            ]
+        );
+    }
+
+    #[test]
+    fn anchor_with_reftext_in_single_quoted_title_attribute() {
+        // The look-ahead's reference text is withdrawn along with its ID, and
+        // the kept parse registers both again.
+        let doc = Parser::default().parse("* item\n+\n[title='Title [[a,Alpha]]anchor']\nBody.");
+
+        assert!(doc.warnings().next().is_none());
+        assert_eq!(doc.catalog().resolve_id("Alpha").as_deref(), Some("a"));
+    }
+
+    #[test]
     fn missing_attribute_in_title_attached_to_a_list_item_is_reported_once() {
         let doc = Parser::default()
             .parse(":attribute-missing: warn\n\n* item\n+\n.Title {missing}\nBody.");
