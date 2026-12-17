@@ -1799,9 +1799,14 @@ const NAMED_CHARACTER_REFERENCES: [(&str, &str); 46] = [
 /// `data:image/svg…` target is script-navigable and is rejected.
 ///
 /// Every comparison reads `href` as a browser would, exactly as
-/// [`has_dangerous_scheme`] does.
+/// [`has_dangerous_scheme`] does. The trusted-file exemption, though, also
+/// requires the *unnormalized* `href` to be spelled as the data URI the crate
+/// writes itself (see below): `from_uri_target` is decided on the target as
+/// written, so a target that only reads as a data URI once normalized
+/// (`&#100;ata:image/svg+xml,…`) is not URI-ish, yet is still author-supplied.
 pub(crate) fn has_dangerous_self_href(href: &str, from_uri_target: bool) -> bool {
-    let href = href_as_browser_reads_it(href);
+    let raw_href = href;
+    let href = href_as_browser_reads_it(raw_href);
 
     if !starts_with_dangerous_scheme(&href) {
         return false;
@@ -1818,7 +1823,23 @@ pub(crate) fn has_dangerous_self_href(href: &str, from_uri_target: bool) -> bool
     // URI, whose script runs when the anchor is followed. SVG is the one image
     // media type that executes embedded script when the URI is opened as a
     // top-level document; raster image data URIs never begin with `svg`.
-    from_uri_target && href.starts_with("data:image/svg")
+    if !href.starts_with("data:image/svg") {
+        return false;
+    }
+
+    // An SVG data URI is trusted only when the crate embedded it from a local
+    // file, and the crate writes that one literally, as
+    // `data:image/svg+xml;base64,…`. One that reads as an SVG data URI only
+    // after decoding a character reference or dropping a control or
+    // whitespace character was spelled that way by the author.
+    const SVG_DATA_PREFIX: &str = "data:image/svg";
+
+    let embedded_by_the_crate = !from_uri_target
+        && raw_href
+            .get(..SVG_DATA_PREFIX.len())
+            .is_some_and(|prefix| prefix.eq_ignore_ascii_case(SVG_DATA_PREFIX));
+
+    !embedded_by_the_crate
 }
 
 /// Escapes a value for safe interpolation into an HTML attribute.
@@ -2352,5 +2373,31 @@ mod tests {
             true
         ));
         assert!(has_dangerous_self_href("&#106;avascript:x", false));
+    }
+
+    #[test]
+    fn self_href_trusts_only_a_literally_spelled_svg_data_uri() {
+        // The crate's own embedded SVG (not from a URI target) is exempt, in
+        // either case, since `data_uri_mimetype` keeps the extension's case.
+        assert!(!has_dangerous_self_href(
+            "data:image/svg+xml;base64,PHN2Zz4=",
+            false
+        ));
+
+        assert!(!has_dangerous_self_href(
+            "data:image/SVG;base64,PHN2Zz4=",
+            false
+        ));
+
+        // A non-URI-ish target that a browser reads as an SVG data URI is
+        // author-supplied however `from_uri_target` was decided.
+        for href in [
+            "&#100;ata:image/svg+xml,x",
+            "&#32;data:image/svg+xml,x",
+            "\u{1}data:image/svg+xml,x",
+            "da\tta:image/svg+xml,x",
+        ] {
+            assert!(has_dangerous_self_href(href, false), "{href:?} was trusted");
+        }
     }
 }

@@ -810,3 +810,35 @@ fn xref_to_another_document_remains_a_live_link() {
 
     assert_eq!(warnings_of(src), []);
 }
+
+#[test]
+fn image_link_self_with_encoded_svg_data_uri_drops_the_wrapping_link() {
+    // The target is not URI-ish as written (it starts with `&`), so it is
+    // passed through as a plain path; the browser still reads the resulting
+    // `href` as an SVG data URI, whose script runs when the link is followed.
+    let src = "image:&#100;ata:image/svg+xml,%3Csvg%20onload=alert(1)%3E[alt,link=self]";
+
+    assert_eq!(
+        render_paragraph(src),
+        r#"<span class="image"><img src="&#100;ata:image/svg+xml,%3Csvg%20onload=alert(1)%3E" alt="alt"></span>"#
+    );
+
+    assert_eq!(
+        warnings_of(src),
+        [WarningType::UnsafeLinkSchemeRejected(
+            "&#100;ata:image/svg+xml,%3Csvg%20onload=alert(1)%3E".to_string()
+        )]
+    );
+}
+
+#[test]
+fn image_link_self_with_svg_data_uri_split_by_literal_tab_drops_the_wrapping_link() {
+    let src = "image:da\tta:image/svg+xml,%3Csvg%20onload=alert(1)%3E[alt,link=self]";
+
+    assert_eq!(
+        render_paragraph(src),
+        "<span class=\"image\"><img src=\"da\tta:image/svg+xml,%3Csvg%20onload=alert(1)%3E\" alt=\"alt\"></span>"
+    );
+
+    assert_eq!(warnings_of(src).len(), 1);
+}
