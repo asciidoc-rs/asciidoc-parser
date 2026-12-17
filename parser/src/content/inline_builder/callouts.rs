@@ -350,7 +350,7 @@ fn rebuild_callout_level<'src>(
 
                     None if *is_xml => CalloutGuard::Xml,
 
-                    None => CalloutGuard::LineComment(CowStr::Borrowed("")),
+                    None => CalloutGuard::LineComment(CowStr::from("")),
                 };
 
                 out.push(InlineNode::Callout(Box::new(Callout {

@@ -27,7 +27,7 @@
 //! step's own recognizers, so a future needle cannot drift out of its class
 //! unnoticed.
 
-use crate::{inlines::InlineNode, strings::CowStr};
+use crate::inlines::InlineNode;
 
 /// The passthrough-extraction pass. Union of its two phases' own sniffs: the
 /// macro/doubled forms (`++`, `$$`, and `pass:`/`ss:`) and the bare or
@@ -130,16 +130,17 @@ pub(crate) fn trigger_mask(value: &str) -> u32 {
 ///
 /// - **Freshness** — no step has run since the scan
 ///   ([`invalidate`](Self::invalidate) is called after every step that does),
-///   so the node the mask describes is untouched, whatever its [`CowStr`]
-///   variant.
-/// - **A matching borrowed identity** — a [`Borrowed`](CowStr::Borrowed)
-///   value's bytes live in the source, which outlives the whole build, so the
-///   same address and length can only ever name the same bytes again. An
-///   *owned* value earns no such key: a step can free it and the allocator can
-///   hand its address, at the same length, to a different replacement value
-///   (and an inlined value's address is just its slot in the node vector) —
-///   those rescan once a step has run, which only ever happens on a level that
-///   carries trigger bytes anyway.
+///   so the node the mask describes is untouched, whatever its storage.
+/// - **A matching borrowed identity** — a borrowed value's
+///   ([`CowStr::as_borrowed`]) bytes live in the source, which outlives the
+///   whole build, so the same address and length can only ever name the same
+///   bytes again. An *owned* value earns no such key: a step can free it and
+///   the allocator can hand its address, at the same length, to a different
+///   replacement value (and an inlined value's address is just its slot in the
+///   node vector) — those rescan once a step has run, which only ever happens
+///   on a level that carries trigger bytes anyway.
+///
+/// [`CowStr::as_borrowed`]: crate::strings::CowStr::as_borrowed
 #[derive(Default)]
 pub(crate) struct LoneTextSniff {
     /// The address/length identity of the **borrowed** lone value `mask`
@@ -159,10 +160,9 @@ impl LoneTextSniff {
             return true;
         };
 
-        let borrowed_key = match value {
-            CowStr::Borrowed(text) => Some((text.as_ptr() as usize, text.len())),
-            _ => None,
-        };
+        let borrowed_key = value
+            .as_borrowed()
+            .map(|text| (text.as_ptr() as usize, text.len()));
 
         let reusable = self.fresh || (borrowed_key.is_some() && borrowed_key == self.borrowed_key);
 

@@ -728,7 +728,7 @@ mod tests {
                 submenus,
                 item,
             } => {
-                assert!(matches!(menu, CowStr::Borrowed(_)));
+                assert!(menu.is_borrowed());
                 assert_eq!(menu.as_ref(), "View");
                 assert_eq!(
                     submenus,
@@ -819,7 +819,7 @@ mod tests {
                 submenus,
                 item,
             } => {
-                assert!(matches!(menu, CowStr::Borrowed(_)));
+                assert!(menu.is_borrowed());
                 assert_eq!(menu.as_ref(), "View");
                 assert_eq!(submenus, &[CowStr::from("Tools"), CowStr::from("Options")]);
                 assert_eq!(item.as_deref(), Some("Advanced"));
@@ -1107,7 +1107,7 @@ mod tests {
                 item,
             } => {
                 assert_eq!(menu.as_ref(), "View");
-                assert!(matches!(menu, CowStr::Boxed(_)), "{menu:?}");
+                assert!(menu.is_boxed(), "{menu:?}");
                 assert_eq!(submenus.len(), 1);
                 assert_eq!(submenus[0].as_ref(), "Zoom");
                 assert_eq!(item.as_deref(), Some("Reset"));

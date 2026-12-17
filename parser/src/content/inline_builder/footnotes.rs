@@ -1409,7 +1409,7 @@ mod tests {
         let footnote = assert_footnote(&nodes[0]);
 
         // The id borrows from source (no allocation).
-        assert!(matches!(footnote.id, Some(CowStr::Borrowed(_))));
+        assert!(footnote.id.as_ref().is_some_and(CowStr::is_borrowed));
         assert_eq!(footnote.id.as_deref(), Some("disc"));
         assert_eq!(footnote.number.as_deref(), Some("1"));
         assert!(!footnote.is_reference);

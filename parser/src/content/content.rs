@@ -353,7 +353,7 @@ impl<'src> Content<'src> {
         // the source span — borrow the span rather than allocating an owned
         // copy of text we already hold.
         let rendered = if filtered == span.data() {
-            CowStr::Borrowed(span.data())
+            CowStr::from(span.data())
         } else {
             filtered.to_string().into()
         };
@@ -463,7 +463,7 @@ impl<'src> Content<'src> {
         // is the common plain-prose paragraph case; only a genuinely multi-line
         // block pays for the `join`.
         let rendered = match filtered_lines {
-            [only] => CowStr::Borrowed(only),
+            [only] => CowStr::from(*only),
             _ => filtered_lines.join("\n").into(),
         };
 
@@ -1828,7 +1828,7 @@ mod tests {
     }
 
     mod from_filtered {
-        use crate::{Span, content::Content, strings::CowStr};
+        use crate::{Span, content::Content};
 
         #[test]
         fn borrows_source_when_filter_is_a_no_op() {
@@ -1837,7 +1837,7 @@ mod tests {
             // text we already hold.
             let content = Content::from_filtered(Span::new("plain text"), "plain text");
 
-            assert!(matches!(content.rendered, CowStr::Borrowed(_)));
+            assert!(content.rendered.is_borrowed());
             assert_eq!(content.rendered.as_ref(), "plain text");
         }
 
@@ -1847,7 +1847,7 @@ mod tests {
             // an owned copy.
             let content = Content::from_filtered(Span::new("a|b"), "ab");
 
-            assert!(matches!(content.rendered, CowStr::Boxed(_)));
+            assert!(content.rendered.is_boxed());
             assert_eq!(content.rendered.as_ref(), "ab");
         }
     }

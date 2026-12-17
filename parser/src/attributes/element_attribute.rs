@@ -1262,12 +1262,12 @@ fn restore_tokens(
 pub(crate) struct ParseShorthand(pub bool);
 
 fn cowstr_from_source_and_span<'src>(source: &CowStr<'src>, span: &Span<'_>) -> CowStr<'src> {
-    if let CowStr::Borrowed(source) = source {
+    if let Some(source) = source.as_borrowed() {
         let borrowed: Span<'src> = Span::new(source)
             .discard(span.byte_offset())
             .slice_to(..span.len());
 
-        CowStr::Borrowed(borrowed.data())
+        CowStr::from(borrowed.data())
     } else {
         CowStr::from(span.data().to_string())
     }

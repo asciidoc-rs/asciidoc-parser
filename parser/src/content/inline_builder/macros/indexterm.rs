@@ -1620,9 +1620,7 @@ mod tests {
         // value's bytes have no `'src` counterpart — while the node's
         // `location` falls back to the whole match's source span,
         // exactly as an anchor's does.
-        use crate::{
-            Parser, content::inline_builder::build, parser::ModificationContext, strings::CowStr,
-        };
+        use crate::{Parser, content::inline_builder::build, parser::ModificationContext};
 
         let parser = Parser::default().with_intrinsic_attribute(
             "term",
@@ -1644,7 +1642,7 @@ mod tests {
         assert!(term.visible);
         assert_eq!(term.terms.len(), 1);
         assert_eq!(term.terms[0].as_ref(), "coffee");
-        assert!(matches!(term.terms[0], CowStr::Boxed(_)), "{term:?}");
+        assert!(term.terms[0].is_boxed(), "{term:?}");
 
         assert_eq!(term.location.data(), "(({term}))");
         assert_eq!(term.location.line(), 1);
