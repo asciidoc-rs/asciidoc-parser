@@ -1,4 +1,8 @@
-use std::{borrow::Cow, num::IntErrorKind, sync::LazyLock};
+use std::{
+    borrow::Cow,
+    num::IntErrorKind,
+    sync::{Arc, LazyLock, Mutex, PoisonError},
+};
 
 use regex::{Captures, Regex, Replacer};
 
@@ -181,6 +185,36 @@ pub(crate) struct IncludeBudget {
     /// directive is expanded, and no further budget warning is recorded: the
     /// one recorded when the limit was reached already explains why.
     exhausted: bool,
+}
+
+/// A document's [`IncludeBudget`], shared by every clone of the [`Parser`] that
+/// takes part in the same parse.
+///
+/// An AsciiDoc table cell is preprocessed on a clone of the parser, and must
+/// draw on the same budget as the rest of the document, so the budget is
+/// shared rather than copied. It is shared through an [`Arc`] (not an `Rc`)
+/// because [`Parser`] is [`Send`]. Only one thread ever touches a given budget
+/// — a parse runs on one thread, and
+/// [`parse_deferred`](Parser::parse_deferred) starts each parse with a fresh
+/// budget — so the [`Mutex`] is never contended; it is there only because
+/// sharing a [`Cell`](std::cell::Cell) across an `Arc` would cost the parser
+/// its `Send`.
+#[derive(Clone, Debug, Default)]
+pub(crate) struct SharedIncludeBudget(Arc<Mutex<IncludeBudget>>);
+
+impl SharedIncludeBudget {
+    /// Returns the budget spent so far.
+    fn get(&self) -> IncludeBudget {
+        // A poisoned lock still holds a valid budget: the lock is only ever
+        // held to copy an `IncludeBudget` in or out, which cannot leave it
+        // half-written.
+        *self.0.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// Records the budget spent so far.
+    fn set(&self, budget: IncludeBudget) {
+        *self.0.lock().unwrap_or_else(PoisonError::into_inner) = budget;
+    }
 }
 
 /// A single open block-form conditional preprocessor directive.
@@ -3135,7 +3169,7 @@ mod tests {
     fn nested_include_in_subdirectory_resolves_relative_to_its_own_file() {
         #[derive(Debug)]
         struct RecordingHandler {
-            calls: std::cell::RefCell<Vec<(Option<String>, String)>>,
+            calls: std::sync::Mutex<Vec<(Option<String>, String)>>,
         }
 
         impl IncludeFileHandler for RecordingHandler {
@@ -3147,7 +3181,8 @@ mod tests {
                 _parser: &Parser,
             ) -> IncludeResolution {
                 self.calls
-                    .borrow_mut()
+                    .lock()
+                    .unwrap()
                     .push((source.map(str::to_owned), target.to_owned()));
 
                 let dir = source.and_then(|s| s.rfind('/').map(|i| &s[..i]));
@@ -3173,7 +3208,7 @@ mod tests {
         }
 
         let handler = RecordingHandler {
-            calls: std::cell::RefCell::new(Vec::new()),
+            calls: std::sync::Mutex::new(Vec::new()),
         };
         let parser = Parser::default()
             .with_safe_mode(SafeMode::Server)
@@ -5758,7 +5793,10 @@ mod tests {
         #![allow(clippy::indexing_slicing)]
         #![allow(clippy::unwrap_used)]
 
-        use std::{cell::Cell, rc::Rc};
+        use std::sync::{
+            Arc,
+            atomic::{AtomicUsize, Ordering},
+        };
 
         use crate::{
             SafeMode,
@@ -5772,7 +5810,7 @@ mod tests {
         /// Serves `body(target)` for every target and counts the calls.
         #[derive(Debug)]
         struct FanOutHandler {
-            calls: Rc<Cell<usize>>,
+            calls: Arc<AtomicUsize>,
             body: fn(&str) -> String,
         }
 
@@ -5784,18 +5822,18 @@ mod tests {
                 _attrlist: &Attrlist<'src>,
                 _parser: &Parser,
             ) -> IncludeResolution {
-                self.calls.set(self.calls.get() + 1);
+                self.calls.fetch_add(1, Ordering::Relaxed);
                 IncludeContent::new((self.body)(target)).into()
             }
         }
 
-        fn fan_out_parser(body: fn(&str) -> String) -> (Parser, Rc<Cell<usize>>) {
-            let calls = Rc::new(Cell::new(0));
+        fn fan_out_parser(body: fn(&str) -> String) -> (Parser, Arc<AtomicUsize>) {
+            let calls = Arc::new(AtomicUsize::new(0));
 
             let parser = Parser::default()
                 .with_safe_mode(SafeMode::Unsafe)
                 .with_include_file_handler(FanOutHandler {
-                    calls: Rc::clone(&calls),
+                    calls: Arc::clone(&calls),
                     body,
                 });
 
@@ -5814,7 +5852,7 @@ mod tests {
 
             let doc = parser.parse("include::a.adoc[]\n");
 
-            assert_eq!(calls.get(), 1);
+            assert_eq!(calls.load(Ordering::Relaxed), 1);
 
             let warnings: Vec<_> = doc.warnings().map(|w| w.warning.clone()).collect();
 
@@ -5844,7 +5882,7 @@ mod tests {
 
             let doc = parser.parse("include::a.adoc[]\n");
 
-            assert_eq!(calls.get(), 10000);
+            assert_eq!(calls.load(Ordering::Relaxed), 10000);
 
             let count_warnings = doc
                 .warnings()

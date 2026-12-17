@@ -2,7 +2,7 @@
 
 #![allow(clippy::unwrap_used)]
 
-use std::{cell::RefCell, rc::Rc};
+use std::sync::{Arc, Mutex};
 
 use crate::{document::DocinfoLocation, parser::DocinfoFileHandler, tests::prelude::*};
 
@@ -10,26 +10,26 @@ track_file!("ref/asciidoc-lang/docs/modules/docinfo/pages/index.adoc");
 
 /// A log of the docinfo files the parser requested: each entry is the
 /// `docinfodir` (if any) and the requested file name.
-type DocinfoRequests = Rc<RefCell<Vec<(Option<String>, String)>>>;
+type DocinfoRequests = Arc<Mutex<Vec<(Option<String>, String)>>>;
 
 /// A [`DocinfoFileHandler`] backed by a fixed map of file name to content. It
 /// records each request so tests can assert what the parser asked for.
 #[derive(Clone, Debug)]
 struct TestDocinfo {
-    files: Rc<HashMap<String, String>>,
+    files: Arc<HashMap<String, String>>,
     requests: DocinfoRequests,
 }
 
 impl TestDocinfo {
     fn new(files: &[(&str, &str)]) -> Self {
         Self {
-            files: Rc::new(
+            files: Arc::new(
                 files
                     .iter()
                     .map(|(k, v)| (k.to_string(), v.to_string()))
                     .collect(),
             ),
-            requests: Rc::new(RefCell::new(vec![])),
+            requests: Arc::new(Mutex::new(vec![])),
         }
     }
 }
@@ -42,7 +42,8 @@ impl DocinfoFileHandler for TestDocinfo {
         _parser: &Parser,
     ) -> Option<String> {
         self.requests
-            .borrow_mut()
+            .lock()
+            .unwrap()
             .push((docinfodir.map(|s| s.to_string()), file_name.to_string()));
         self.files.get(file_name).cloned()
     }
@@ -427,7 +428,7 @@ Note that if you use this attribute, only the specified folder will be searched;
         .parse("= Doc\n:docinfo: shared-head\n\nBody.");
     assert_eq!(doc.docinfo(DocinfoLocation::Head), "HEAD");
     assert_eq!(
-        *handler.requests.borrow(),
+        *handler.requests.lock().unwrap(),
         vec![(None, "docinfo.html".to_string())]
     );
 
@@ -441,7 +442,7 @@ Note that if you use this attribute, only the specified folder will be searched;
         .parse("= Doc\n:docinfo: shared-head\n:docinfodir: common/meta\n\nBody.");
     assert_eq!(doc.docinfo(DocinfoLocation::Head), "HEAD");
     assert_eq!(
-        *handler.requests.borrow(),
+        *handler.requests.lock().unwrap(),
         vec![(Some("common/meta".to_string()), "docinfo.html".to_string())]
     );
 }

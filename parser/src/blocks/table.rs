@@ -1,4 +1,4 @@
-use std::{borrow::Cow, collections::VecDeque, rc::Rc, sync::Arc};
+use std::{borrow::Cow, collections::VecDeque, sync::Arc};
 
 use self_cell::self_cell;
 
@@ -1892,7 +1892,7 @@ fn process_content<'src>(
                     parser.register_include(key, *full);
                 }
             }
-            let cell_source_map = Rc::new(cell_source_map);
+            let cell_source_map = Arc::new(cell_source_map);
 
             // The cell's first line as it appears in the source it was sliced
             // from. Only a directive on that first line reaches this inner

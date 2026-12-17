@@ -69,7 +69,7 @@
 //! at the directive's own line, as Asciidoctor does only when `sourcemap` is
 //! enabled, because this crate always maintains a source map).
 
-use std::{cell::RefCell, rc::Rc};
+use std::sync::{Arc, Mutex};
 
 use crate::{
     attributes::Attrlist,
@@ -114,7 +114,7 @@ enum MockResolution {
 
 #[derive(Clone, Debug)]
 struct RecordingIncludeFileHandler {
-    calls: Rc<RefCell<Vec<RecordedInclude>>>,
+    calls: Arc<Mutex<Vec<RecordedInclude>>>,
 
     /// What the handler returns from `resolve_target`.
     result: MockResolution,
@@ -123,7 +123,7 @@ struct RecordingIncludeFileHandler {
 impl RecordingIncludeFileHandler {
     fn new(content: &'static str) -> Self {
         Self {
-            calls: Rc::new(RefCell::new(Vec::new())),
+            calls: Arc::new(Mutex::new(Vec::new())),
             result: MockResolution::Found(content, false),
         }
     }
@@ -173,7 +173,7 @@ impl RecordingIncludeFileHandler {
     /// clone of the handler shares this record with the copy handed to the
     /// parser.
     fn calls(&self) -> Vec<RecordedInclude> {
-        self.calls.borrow().clone()
+        self.calls.lock().unwrap().clone()
     }
 }
 
@@ -189,7 +189,8 @@ impl IncludeFileHandler for RecordingIncludeFileHandler {
             .named_attribute("encoding")
             .map(|a| a.value().to_string());
         self.calls
-            .borrow_mut()
+            .lock()
+            .unwrap()
             .push((source.map(str::to_owned), target.to_owned(), encoding));
         match self.result {
             MockResolution::Found(content, transcoded) => {

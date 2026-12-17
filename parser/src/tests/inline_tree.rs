@@ -131,17 +131,20 @@ const RENDERER_FREE_CONSTRUCTS: &[&str] = &[
 ];
 
 /// A renderer that reports, through its own output, how many times it has been
-/// called — the only way to observe an `Rc<dyn InlineRenderer>`,
+/// called — the only way to observe an `Arc<dyn InlineRenderer>`,
 /// which cannot be downcast to read a counter field.
 #[derive(Debug, Default)]
 struct OrdinalRenderer {
-    calls: std::cell::Cell<usize>,
+    calls: std::sync::atomic::AtomicUsize,
 }
 
 impl InlineRenderer for OrdinalRenderer {
     fn render_special_character(&self, _type_: SpecialCharacter, dest: &mut String) {
-        self.calls.set(self.calls.get() + 1);
-        dest.push_str(&format!("[{}]", self.calls.get()));
+        let call = self
+            .calls
+            .fetch_add(1, std::sync::atomic::Ordering::Relaxed)
+            + 1;
+        dest.push_str(&format!("[{call}]"));
     }
 }
 
@@ -1173,12 +1176,15 @@ fn inline_tree_build_tolerates_a_stateful_renderer() {
     /// sees the renderer's stateful bytes, and the tree stays logical.
     #[derive(Debug, Default)]
     struct FlipRenderer {
-        flipped: std::cell::Cell<bool>,
+        flipped: std::sync::atomic::AtomicBool,
     }
 
     impl InlineRenderer for FlipRenderer {
         fn render_special_character(&self, _type_: SpecialCharacter, dest: &mut String) {
-            if self.flipped.replace(true) {
+            if self
+                .flipped
+                .swap(true, std::sync::atomic::Ordering::Relaxed)
+            {
                 dest.push_str("[second]");
             } else {
                 dest.push_str("[first]");

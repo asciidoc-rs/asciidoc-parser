@@ -54,7 +54,16 @@ use crate::{
 /// [`path_resolver`](RenderContext::path_resolver). The identically-named
 /// [`Parser`](crate::Parser) accessors answer the same question for a caller
 /// that holds the parser, which a renderer does not.
-pub trait InlineRenderer: Debug {
+///
+/// # Thread safety
+///
+/// Implementations must be [`Send`] and [`Sync`]. Clones of a
+/// [`Parser`](crate::Parser) share one renderer, and a multi-document pipeline
+/// may run those clones on several threads at once, so the renderer can be
+/// called concurrently. Keep any mutable state behind a
+/// [`Mutex`](std::sync::Mutex) or atomics. See the "Threads" section of
+/// [`Parser`](crate::Parser#threads).
+pub trait InlineRenderer: Debug + Send + Sync {
     /// Renders the substitution for a special character.
     ///
     /// The renderer should write the appropriate rendering to `dest`.

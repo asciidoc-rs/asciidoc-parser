@@ -1,4 +1,4 @@
-use std::{fmt::Debug, rc::Rc};
+use std::{fmt::Debug, sync::Arc};
 
 use crate::parser::RenderContext;
 
@@ -21,7 +21,16 @@ use crate::parser::RenderContext;
 /// [`SvgFileHandler`]: crate::parser::SvgFileHandler
 /// [`IncludeFileHandler`]: crate::parser::IncludeFileHandler
 /// [`DocinfoFileHandler`]: crate::parser::DocinfoFileHandler
-pub trait ImageFileHandler: Debug {
+///
+/// # Thread safety
+///
+/// Implementations must be [`Send`] and [`Sync`]. Clones of a
+/// [`Parser`](crate::Parser) share one handler, and a multi-document pipeline
+/// may run those clones on several threads at once, so the handler can be
+/// called concurrently. Keep any mutable state behind a
+/// [`Mutex`](std::sync::Mutex) or atomics. See the "Threads" section of
+/// [`Parser`](crate::Parser#threads).
+pub trait ImageFileHandler: Debug + Send + Sync {
     /// Provide the raw bytes of an image file, if available.
     ///
     /// # Parameters
@@ -39,18 +48,18 @@ pub trait ImageFileHandler: Debug {
     fn resolve_image(&self, target: &str, context: &RenderContext) -> Option<Vec<u8>>;
 }
 
-/// An `Rc<T>` wrapping any `ImageFileHandler` (including an unsized `Rc<dyn
+/// An `Arc<T>` wrapping any `ImageFileHandler` (including an unsized `Arc<dyn
 /// ImageFileHandler>`) is itself an `ImageFileHandler`, delegating to the
 /// wrapped handler.
 ///
 /// See the analogous impl on
 /// [`IncludeFileHandler`](crate::parser::IncludeFileHandler) for why this is
-/// useful: it lets a handler already held behind an `Rc` be passed straight to
+/// useful: it lets a handler already held behind an `Arc` be passed straight to
 /// [`Parser::with_image_file_handler`], whose `Sized` bound a trait object
 /// cannot otherwise satisfy.
 ///
 /// [`Parser::with_image_file_handler`]: crate::Parser::with_image_file_handler
-impl<T: ImageFileHandler + ?Sized> ImageFileHandler for Rc<T> {
+impl<T: ImageFileHandler + ?Sized> ImageFileHandler for Arc<T> {
     fn resolve_image(&self, target: &str, context: &RenderContext) -> Option<Vec<u8>> {
         (**self).resolve_image(target, context)
     }
@@ -58,7 +67,7 @@ impl<T: ImageFileHandler + ?Sized> ImageFileHandler for Rc<T> {
 
 #[cfg(test)]
 mod tests {
-    use std::rc::Rc;
+    use std::sync::Arc;
 
     use super::ImageFileHandler;
     use crate::{
@@ -68,7 +77,7 @@ mod tests {
     };
 
     // The blanket `impl<T: ImageFileHandler + ?Sized> ImageFileHandler for
-    // Rc<T>` above lets `Rc<dyn ImageFileHandler>` be handed straight to
+    // Arc<T>` above lets `Arc<dyn ImageFileHandler>` be handed straight to
     // `Parser::with_image_file_handler` -- no delegating newtype required.
     #[test]
     fn rc_dyn_image_file_handler_resolves_through_the_parser() {
@@ -81,7 +90,7 @@ mod tests {
             }
         }
 
-        let handler: Rc<dyn ImageFileHandler> = Rc::new(Fixed);
+        let handler: Arc<dyn ImageFileHandler> = Arc::new(Fixed);
 
         // Below `Secure`, with `data-uri` set, the default HTML renderer
         // embeds the image bytes -- read through the registered

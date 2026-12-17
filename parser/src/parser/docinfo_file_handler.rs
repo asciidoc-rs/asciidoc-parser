@@ -1,4 +1,4 @@
-use std::{fmt::Debug, rc::Rc};
+use std::{fmt::Debug, sync::Arc};
 
 use crate::Parser;
 
@@ -14,7 +14,16 @@ use crate::Parser;
 /// [docinfo file]: https://docs.asciidoctor.org/asciidoc/latest/docinfo/
 /// [`Parser`]: crate::Parser
 /// [`IncludeFileHandler`]: crate::parser::IncludeFileHandler
-pub trait DocinfoFileHandler: Debug {
+///
+/// # Thread safety
+///
+/// Implementations must be [`Send`] and [`Sync`]. Clones of a
+/// [`Parser`] share one handler, and a multi-document pipeline
+/// may run those clones on several threads at once, so the handler can be
+/// called concurrently. Keep any mutable state behind a
+/// [`Mutex`](std::sync::Mutex) or atomics. See the "Threads" section of
+/// [`Parser`](crate::Parser#threads).
+pub trait DocinfoFileHandler: Debug + Send + Sync {
     /// Provide the content of a docinfo file, if available.
     ///
     /// # Parameters
@@ -47,18 +56,18 @@ pub trait DocinfoFileHandler: Debug {
     ) -> Option<String>;
 }
 
-/// An `Rc<T>` wrapping any `DocinfoFileHandler` (including an unsized
-/// `Rc<dyn DocinfoFileHandler>`) is itself a `DocinfoFileHandler`, delegating
+/// An `Arc<T>` wrapping any `DocinfoFileHandler` (including an unsized
+/// `Arc<dyn DocinfoFileHandler>`) is itself a `DocinfoFileHandler`, delegating
 /// to the wrapped handler.
 ///
 /// See the analogous impl on
 /// [`IncludeFileHandler`](crate::parser::IncludeFileHandler) for why this is
-/// useful: it lets a handler already held behind an `Rc` be passed straight to
+/// useful: it lets a handler already held behind an `Arc` be passed straight to
 /// [`Parser::with_docinfo_file_handler`], whose `Sized` bound a trait object
 /// cannot otherwise satisfy.
 ///
 /// [`Parser::with_docinfo_file_handler`]: crate::Parser::with_docinfo_file_handler
-impl<T: DocinfoFileHandler + ?Sized> DocinfoFileHandler for Rc<T> {
+impl<T: DocinfoFileHandler + ?Sized> DocinfoFileHandler for Arc<T> {
     fn resolve_docinfo(
         &self,
         docinfodir: Option<&str>,
@@ -71,13 +80,13 @@ impl<T: DocinfoFileHandler + ?Sized> DocinfoFileHandler for Rc<T> {
 
 #[cfg(test)]
 mod tests {
-    use std::rc::Rc;
+    use std::sync::Arc;
 
     use super::DocinfoFileHandler;
     use crate::{Parser, SafeMode, document::DocinfoLocation};
 
     // The blanket `impl<T: DocinfoFileHandler + ?Sized> DocinfoFileHandler for
-    // Rc<T>` above lets `Rc<dyn DocinfoFileHandler>` be handed straight to
+    // Arc<T>` above lets `Arc<dyn DocinfoFileHandler>` be handed straight to
     // `Parser::with_docinfo_file_handler` -- no delegating newtype required.
     #[test]
     fn rc_dyn_docinfo_file_handler_resolves_through_the_parser() {
@@ -95,7 +104,7 @@ mod tests {
             }
         }
 
-        let handler: Rc<dyn DocinfoFileHandler> = Rc::new(Fixed);
+        let handler: Arc<dyn DocinfoFileHandler> = Arc::new(Fixed);
 
         // Docinfo is resolved below `Secure`; `Server` also exercises the
         // safe-mode lock's own docinfo handling.
