@@ -89,7 +89,7 @@ impl<'src> HasSpan<'src> for Styled<'src> {
 ///
 /// This enum is `non_exhaustive`: further styles may be recognized as the
 /// parser grows, so a host matching on it needs a catch-all arm.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
 #[non_exhaustive]
 pub enum StyleVariant {
     /// Strong (`*bold*`). ASG `variant="strong"`.
@@ -122,7 +122,7 @@ pub enum StyleVariant {
 
 /// Whether a [`Styled`] span was written in constrained or unconstrained form.
 /// ASG: `form`.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
 pub enum SpanForm {
     /// Constrained form — the single-delimiter syntax (`*bold*`), which
     /// requires word boundaries around the span.

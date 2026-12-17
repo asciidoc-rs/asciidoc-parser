@@ -661,7 +661,7 @@ impl std::fmt::Display for ImageReference {
 ///
 /// This enum is `non_exhaustive`: further reference types may be recognized as
 /// the parser grows, so a host matching on it needs a catch-all arm.
-#[derive(Clone, PartialEq, Eq)]
+#[derive(Clone, Copy, Eq, Hash, PartialEq)]
 #[non_exhaustive]
 pub enum RefType {
     /// Standard anchor element (`[[id]]` or `[[id,reftext]]`).

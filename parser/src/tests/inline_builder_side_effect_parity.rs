@@ -142,13 +142,7 @@ fn snapshot(parser: &Parser) -> SideEffects {
             catalog.links().to_vec(),
             catalog
                 .entries()
-                .map(|(id, entry)| {
-                    (
-                        id.to_string(),
-                        entry.reftext.clone(),
-                        entry.ref_type.clone(),
-                    )
-                })
+                .map(|(id, entry)| (id.to_string(), entry.reftext.clone(), entry.ref_type))
                 .collect(),
             catalog
                 .footnotes()
