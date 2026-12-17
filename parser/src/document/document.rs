@@ -639,7 +639,7 @@ impl Document {
             // The tree's answer for each footnote, folded by the content that
             // defines it during the block walk above. A footnote with an entry
             // here renders from its subtree; one without falls back to its
-            // placeholder template. See `Footnote::resolve_references`.
+            // placeholder template. See `FootnoteEntry::resolve_references`.
             let mut folded = crate::document::folds_by_index(warnings.take_footnote_texts());
 
             for footnote in dependent.catalog.footnotes.iter_mut() {
