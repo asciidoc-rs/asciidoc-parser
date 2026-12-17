@@ -2472,7 +2472,11 @@ impl<'src> HasSpan<'src> for TableCell<'src> {
 /// an [`AsciiDoc`](ColumnStyle::AsciiDoc) column produces
 /// [`AsciiDoc`](Self::AsciiDoc) content, and every other style produces
 /// [`Simple`](Self::Simple) inline content.
+///
+/// This enum is `non_exhaustive`: further cell content kinds may be recognized
+/// as the parser grows, so a host matching on it needs a catch-all arm.
 #[derive(Clone, Debug, Eq, Hash, PartialEq)]
+#[non_exhaustive]
 pub enum TableCellContent<'src> {
     /// Inline content: the cell's text after its substitutions (normal for most
     /// styles, verbatim for [`Literal`](ColumnStyle::Literal)) have been

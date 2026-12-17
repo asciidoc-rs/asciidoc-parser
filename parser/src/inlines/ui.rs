@@ -25,7 +25,11 @@ impl<'src> HasSpan<'src> for Ui<'src> {
 }
 
 /// The kind of a [`Ui`] macro, with its parsed contents.
+///
+/// This enum is `non_exhaustive`: further UI macro kinds may be recognized as
+/// the parser grows, so a host matching on it needs a catch-all arm.
 #[derive(Clone, Debug, Eq, PartialEq)]
+#[non_exhaustive]
 pub enum UiKind<'src> {
     /// A keyboard macro (`kbd:[Ctrl+T]`), holding one or more keys.
     Keyboard(Vec<CowStr<'src>>),

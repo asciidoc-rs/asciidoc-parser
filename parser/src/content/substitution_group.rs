@@ -12,7 +12,11 @@ use crate::{
 ///
 /// `SubstitutionGroup` specifies the default or overridden substitution group
 /// to be applied.
+///
+/// This enum is `non_exhaustive`: further substitution groups may be recognized
+/// as the parser grows, so a host matching on it needs a catch-all arm.
 #[derive(Clone, Debug, Eq, Hash, PartialEq)]
+#[non_exhaustive]
 pub enum SubstitutionGroup {
     /// The normal substitution group is applied to the majority of the AsciiDoc
     /// block and inline elements except for specific elements described in the

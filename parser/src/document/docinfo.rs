@@ -17,7 +17,11 @@ use crate::{
 /// by name) and a distinct insertion point in the output document.
 ///
 /// [docinfo]: https://docs.asciidoctor.org/asciidoc/latest/docinfo/
+///
+/// This enum is `non_exhaustive`: further docinfo locations may be recognized
+/// as the parser grows, so a host matching on it needs a catch-all arm.
 #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
+#[non_exhaustive]
 pub enum DocinfoLocation {
     /// Head docinfo: injected into the top of the document (appended to the
     /// HTML `<head>` element, or the DocBook root `<info>` element).
