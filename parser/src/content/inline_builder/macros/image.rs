@@ -698,7 +698,7 @@ fn build_image_node<'src>(
     });
 
     // Pre-extract the resolved alt/width/height into owned values, ending the
-    // `&'src self`-tied borrows before the attribute list is moved into the
+    // borrows of `attrlist` before the attribute list is moved into the
     // node (the same read-then-move shape [`attributes_of`] uses). An icon
     // carries a `size` rather than width/height, recomputed at fold time
     // from `attrs`.

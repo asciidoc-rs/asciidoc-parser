@@ -603,7 +603,7 @@ impl<'src> Header<'src> {
     }
 
     /// Return a [`Span`] describing the raw document title, if there was one.
-    pub fn title_source(&'src self) -> Option<Span<'src>> {
+    pub fn title_source(&self) -> Option<Span<'src>> {
         self.title_source
     }
 
@@ -710,7 +710,7 @@ impl<'src> Header<'src> {
     }
 
     /// Return an iterator over the attributes in this header.
-    pub fn attributes(&'src self) -> HeaderAttributes<'src> {
+    pub fn attributes(&self) -> HeaderAttributes<'_> {
         HeaderAttributes::new(&self.attributes)
     }
 
@@ -737,7 +737,7 @@ impl<'src> Header<'src> {
     }
 
     /// Return an iterator over the comments in this header.
-    pub fn comments(&'src self) -> Comments<'src> {
+    pub fn comments(&self) -> Comments<'_> {
         Comments::new(&self.comments)
     }
 }

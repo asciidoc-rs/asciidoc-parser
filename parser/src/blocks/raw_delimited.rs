@@ -63,7 +63,7 @@ impl<'src> RawDelimitedBlock<'src> {
     /// or raw content rather than child blocks, so this iterator is always
     /// empty. See [`FindBlocks`](crate::blocks::FindBlocks) to search from a
     /// [`Block`](crate::blocks::Block) or [`Document`](crate::Document).
-    pub fn child_blocks(&'src self) -> ChildBlocks<'src> {
+    pub fn child_blocks(&self) -> ChildBlocks<'_> {
         ChildBlocks::empty()
     }
 
@@ -406,7 +406,7 @@ impl<'src> IsBlock<'src> for RawDelimitedBlock<'src> {
         Some(self.content.rendered_html())
     }
 
-    fn inlines(&'src self) -> Option<&'src [InlineNode<'src>]> {
+    fn inlines(&self) -> Option<&[InlineNode<'src>]> {
         Some(self.content.inlines())
     }
 
@@ -414,7 +414,7 @@ impl<'src> IsBlock<'src> for RawDelimitedBlock<'src> {
         self.context.clone()
     }
 
-    fn title_source(&'src self) -> Option<Span<'src>> {
+    fn title_source(&self) -> Option<Span<'src>> {
         self.title_source
     }
 
@@ -434,19 +434,19 @@ impl<'src> IsBlock<'src> for RawDelimitedBlock<'src> {
         self.number
     }
 
-    fn anchor(&'src self) -> Option<Span<'src>> {
+    fn anchor(&self) -> Option<Span<'src>> {
         self.anchor
     }
 
-    fn anchor_reftext(&'src self) -> Option<Span<'src>> {
+    fn anchor_reftext(&self) -> Option<Span<'src>> {
         self.anchor_reftext
     }
 
-    fn attrlist(&'src self) -> Option<&'src Attrlist<'src>> {
+    fn attrlist(&self) -> Option<&Attrlist<'src>> {
         self.attrlist.as_ref()
     }
 
-    fn substitution_group(&'src self) -> SubstitutionGroup {
+    fn substitution_group(&self) -> SubstitutionGroup {
         self.substitution_group.clone()
     }
 }

@@ -324,7 +324,7 @@ impl<'src> ElementAttribute<'src> {
     }
 
     /// Return the attribute name, if one was found.
-    pub fn name(&'src self) -> Option<&'src str> {
+    pub fn name(&self) -> Option<&str> {
         self.name_str()
     }
 
@@ -342,7 +342,7 @@ impl<'src> ElementAttribute<'src> {
     /// Shorthand items are only parsed for certain element attributes. If this
     /// attribute is not of the appropriate kind, this will return an empty
     /// list.
-    pub fn shorthand_items(&'src self) -> Vec<&'src str> {
+    pub fn shorthand_items(&self) -> Vec<&str> {
         self.shorthand_items_internal()
     }
 
@@ -382,7 +382,7 @@ impl<'src> ElementAttribute<'src> {
     }
 
     /// Return the block style name from shorthand syntax.
-    pub fn block_style(&'src self) -> Option<&'src str> {
+    pub fn block_style(&self) -> Option<&str> {
         self.block_style_internal()
     }
 
@@ -428,7 +428,7 @@ impl<'src> ElementAttribute<'src> {
     /// * Goal 1
     /// * Goal 2
     /// ```
-    pub fn id(&'src self) -> Option<&'src str> {
+    pub fn id(&self) -> Option<&str> {
         self.id_internal()
     }
 
@@ -461,7 +461,7 @@ impl<'src> ElementAttribute<'src> {
     /// `sidebarblock.role1`).
     ///
     /// [named attribute]: https://docs.asciidoctor.org/asciidoc/latest/attributes/positional-and-named-attributes/#named
-    pub fn roles(&'src self) -> Vec<&'src str> {
+    pub fn roles(&self) -> Vec<&str> {
         self.roles_internal()
     }
 
@@ -539,7 +539,7 @@ impl<'src> ElementAttribute<'src> {
     /// ```
     ///
     /// [named attribute]: https://docs.asciidoctor.org/asciidoc/latest/attributes/positional-and-named-attributes/#named
-    pub fn options(&'src self) -> Vec<&'src str> {
+    pub fn options(&self) -> Vec<&str> {
         self.options_internal()
     }
 
@@ -619,7 +619,7 @@ impl<'src> ElementAttribute<'src> {
     ///
     /// Note that this value will have had special characters and attribute
     /// value replacements applied to it.
-    pub fn value(&'src self) -> &'src str {
+    pub fn value(&self) -> &str {
         self.value.as_ref()
     }
 

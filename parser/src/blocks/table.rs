@@ -164,7 +164,7 @@ impl<'src> TableBlock<'src> {
     /// therefore always empty. To reach the blocks inside AsciiDoc cells, use
     /// [`FindBlocks::find_blocks`](crate::blocks::FindBlocks::find_blocks) with
     /// [`BlockSelector::traverse_documents`](crate::blocks::BlockSelector::traverse_documents).
-    pub fn child_blocks(&'src self) -> ChildBlocks<'src> {
+    pub fn child_blocks(&self) -> ChildBlocks<'_> {
         ChildBlocks::empty()
     }
 
@@ -594,7 +594,7 @@ impl<'src> IsBlock<'src> for TableBlock<'src> {
         "table".into()
     }
 
-    fn title_source(&'src self) -> Option<Span<'src>> {
+    fn title_source(&self) -> Option<Span<'src>> {
         self.title_source
     }
 
@@ -618,15 +618,15 @@ impl<'src> IsBlock<'src> for TableBlock<'src> {
         self.number
     }
 
-    fn anchor(&'src self) -> Option<Span<'src>> {
+    fn anchor(&self) -> Option<Span<'src>> {
         self.anchor
     }
 
-    fn anchor_reftext(&'src self) -> Option<Span<'src>> {
+    fn anchor_reftext(&self) -> Option<Span<'src>> {
         self.anchor_reftext
     }
 
-    fn attrlist(&'src self) -> Option<&'src Attrlist<'src>> {
+    fn attrlist(&self) -> Option<&Attrlist<'src>> {
         self.attrlist.as_ref()
     }
 }

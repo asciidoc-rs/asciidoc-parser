@@ -495,12 +495,12 @@ impl<'src> Attrlist<'src> {
 
     /// Returns an iterator over the attributes contained within
     /// this attrlist.
-    pub fn attributes(&'src self) -> ElementAttributes<'src> {
+    pub fn attributes(&self) -> ElementAttributes<'_> {
         ElementAttributes::new(&self.attributes)
     }
 
     /// Returns the anchor found in this attribute list, if any.
-    pub fn anchor(&'src self) -> Option<&'src str> {
+    pub fn anchor(&self) -> Option<&str> {
         self.anchor.as_deref()
     }
 
@@ -523,7 +523,7 @@ impl<'src> Attrlist<'src> {
     }
 
     /// Returns the first attribute with the given name.
-    pub fn named_attribute(&'src self, name: &str) -> Option<&'src ElementAttribute<'src>> {
+    pub fn named_attribute(&self, name: &str) -> Option<&ElementAttribute<'src>> {
         self.attributes.iter().find(|attr| {
             if let Some(attr_name) = attr.name() {
                 attr_name == name
@@ -542,7 +542,7 @@ impl<'src> Attrlist<'src> {
     /// `image::x[Alt,,3]` has `Alt` at position 1 and `3` at position 3,
     /// with position 2 empty). A position that is empty, or that is
     /// occupied by a named attribute, yields `None`.
-    pub fn nth_attribute(&'src self, n: usize) -> Option<&'src ElementAttribute<'src>> {
+    pub fn nth_attribute(&self, n: usize) -> Option<&ElementAttribute<'src>> {
         if n == 0 {
             None
         } else {
@@ -560,10 +560,10 @@ impl<'src> Attrlist<'src> {
     /// This method will search by name first, and fall back to positional
     /// indexing if the name doesn't yield a match.
     pub fn named_or_positional_attribute(
-        &'src self,
+        &self,
         name: &str,
         index: usize,
-    ) -> Option<&'src ElementAttribute<'src>> {
+    ) -> Option<&ElementAttribute<'src>> {
         self.named_attribute(name)
             .or_else(|| self.nth_attribute(index))
     }
@@ -598,7 +598,7 @@ impl<'src> Attrlist<'src> {
     /// * Goal 1
     /// * Goal 2
     /// ```
-    pub fn id(&'src self) -> Option<&'src str> {
+    pub fn id(&self) -> Option<&str> {
         self.anchor().or_else(|| {
             self.nth_attribute(1)
                 .and_then(|attr1| attr1.id())
@@ -627,7 +627,7 @@ impl<'src> Attrlist<'src> {
     /// `sidebarblock.role1`).
     ///
     /// [named attribute]: https://docs.asciidoctor.org/asciidoc/latest/attributes/positional-and-named-attributes/#named
-    pub fn roles(&'src self) -> Vec<&'src str> {
+    pub fn roles(&self) -> Vec<&str> {
         let mut roles = self
             .nth_attribute(1)
             .map(|attr1| attr1.roles())
@@ -657,8 +657,8 @@ impl<'src> Attrlist<'src> {
     /// from the source attribute's own base offset and advanced by each
     /// role's own occurrence count as the split walks left to right, not one
     /// shared starting point per attribute.
-    pub(crate) fn roles_with_token_offset(&'src self) -> Vec<(&'src str, usize)> {
-        let mut roles: Vec<(&'src str, usize)> = vec![];
+    pub(crate) fn roles_with_token_offset(&self) -> Vec<(&str, usize)> {
+        let mut roles: Vec<(&str, usize)> = vec![];
 
         if let Some(base) = self.nth_attribute_token_offset(1)
             && let Some(attr1) = self.nth_attribute(1)
@@ -692,7 +692,7 @@ impl<'src> Attrlist<'src> {
     /// [`into_owned`](Self::into_owned) from a temporary — whose `source` is a
     /// coarser *location tag* rather than the text — it is the
     /// owned copy that method kept.
-    pub(crate) fn source_text(&'src self) -> &'src str {
+    pub(crate) fn source_text(&self) -> &str {
         match &self.source_text {
             Some(text) => text.as_ref(),
             None => self.source.data(),
@@ -714,7 +714,7 @@ impl<'src> Attrlist<'src> {
     /// Returns the verbatim role only when the first positional attribute was
     /// genuinely quote-delimited; otherwise the normal shorthand path already
     /// produced the role, id, and block style, so this returns `None`.
-    pub(crate) fn quoted_text_fallback_role(&'src self) -> Option<&'src str> {
+    pub(crate) fn quoted_text_fallback_role(&self) -> Option<&str> {
         if !self.nth_attribute(1)?.value_is_quoted() {
             return None;
         }
@@ -761,7 +761,7 @@ impl<'src> Attrlist<'src> {
     ///
     /// Don't use it on a block's attribute list: there, a bare first
     /// positional attribute is the block's style, not a role.
-    pub fn quoted_text_roles(&'src self) -> Vec<&'src str> {
+    pub fn quoted_text_roles(&self) -> Vec<&str> {
         // `split_ascii_whitespace` splits on exactly HTML's whitespace set,
         // which is how a browser reads the rendered `class`.
         self.quoted_text_class_entries(self.id().is_some())
@@ -778,7 +778,7 @@ impl<'src> Attrlist<'src> {
     /// `has_id` says whether the span has an id, which suppresses the
     /// quote-delimited fallback role. It is a parameter because
     /// `render_styled` receives the id separately from the list.
-    pub(crate) fn quoted_text_class_entries(&'src self, has_id: bool) -> Vec<&'src str> {
+    pub(crate) fn quoted_text_class_entries(&self, has_id: bool) -> Vec<&str> {
         let mut roles = self.roles();
 
         if let Some(block_style) = self.nth_attribute(1).and_then(|attr1| attr1.block_style()) {
@@ -862,7 +862,7 @@ impl<'src> Attrlist<'src> {
     /// ```
     ///
     /// [named attribute]: https://docs.asciidoctor.org/asciidoc/latest/attributes/positional-and-named-attributes/#named
-    pub fn options(&'src self) -> Vec<&'src str> {
+    pub fn options(&self) -> Vec<&str> {
         let mut options = self
             .nth_attribute(1)
             .map(|attr1| attr1.options())
@@ -884,7 +884,7 @@ impl<'src> Attrlist<'src> {
     /// See [`options()`] for a description of option syntax.
     ///
     /// [`options()`]: Self::options
-    pub fn has_option<N: AsRef<str>>(&'src self, name: N) -> bool {
+    pub fn has_option<N: AsRef<str>>(&self, name: N) -> bool {
         // PERF: Might help to optimize away the construction of the options
         // Vec.
         let options = self.options();
@@ -893,7 +893,7 @@ impl<'src> Attrlist<'src> {
     }
 
     /// Return the block style name from shorthand syntax.
-    pub fn block_style(&'src self) -> Option<&'src str> {
+    pub fn block_style(&self) -> Option<&str> {
         self.nth_attribute(1).and_then(|a| a.block_style())
     }
 }

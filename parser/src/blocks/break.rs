@@ -78,7 +78,7 @@ impl<'src> Break<'src> {
     /// A thematic break never has child blocks, so this iterator is always
     /// empty. See [`FindBlocks`](crate::blocks::FindBlocks) to search from a
     /// [`Block`](crate::blocks::Block) or [`Document`](crate::Document).
-    pub fn child_blocks(&'src self) -> ChildBlocks<'src> {
+    pub fn child_blocks(&self) -> ChildBlocks<'_> {
         ChildBlocks::empty()
     }
 
@@ -137,7 +137,7 @@ impl<'src> IsBlock<'src> for Break<'src> {
         .into()
     }
 
-    fn title_source(&'src self) -> Option<Span<'src>> {
+    fn title_source(&self) -> Option<Span<'src>> {
         self.title_source
     }
 
@@ -149,15 +149,15 @@ impl<'src> IsBlock<'src> for Break<'src> {
         self.title.as_ref()
     }
 
-    fn anchor(&'src self) -> Option<Span<'src>> {
+    fn anchor(&self) -> Option<Span<'src>> {
         self.anchor
     }
 
-    fn anchor_reftext(&'src self) -> Option<Span<'src>> {
+    fn anchor_reftext(&self) -> Option<Span<'src>> {
         None
     }
 
-    fn attrlist(&'src self) -> Option<&'src Attrlist<'src>> {
+    fn attrlist(&self) -> Option<&Attrlist<'src>> {
         self.attrlist.as_ref()
     }
 }
