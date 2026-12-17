@@ -1680,11 +1680,23 @@ pub(crate) fn find_matches(sub: &QuoteSub, s: &str) -> Vec<QuoteMatch> {
     let mut base = 0usize;
 
     let delim = candidate_needle(sub.type_, sub.scope);
+    let close = closing_needle(sub.type_, sub.scope);
 
     'retry: loop {
         let haystack = &s[base..];
         let bytes = haystack.as_bytes();
         let mut at = 0usize;
+
+        // The last position known to hold a closing delimiter a match could
+        // end on ([`next_closer`]). Candidates are visited in ascending
+        // order, so the closer search only ever moves forward, and the whole
+        // scan costs one pass over the haystack however many candidates
+        // consult it.
+        let mut closer: Option<usize> = None;
+
+        // The bracket positions [`candidate_starts`] reads, maintained
+        // incrementally for the same reason.
+        let mut brackets = BracketTracker::default();
 
         // The candidate scan. Every match of a quote pattern contains its
         // whole opening delimiter — so instead of handing the whole haystack
@@ -1709,8 +1721,26 @@ pub(crate) fn find_matches(sub: &QuoteSub, s: &str) -> Vec<QuoteMatch> {
 
             let d = at + found;
 
+            // Every match reachable from this candidate opens at `d` or
+            // later and has a non-empty body, so it closes on a delimiter at
+            // or beyond `min`. With no such delimiter left, neither this
+            // candidate nor any later one can match — and without this
+            // check each of them would hand the engine an attempt that
+            // sweeps the lazy body to the end of the haystack before
+            // failing, which is quadratic over a run of unclosed openers
+            // (`*a *a *a …`).
+            let min = d + delim.len() + 1;
+
+            if closer.is_none_or(|c| c < min) {
+                closer = next_closer(sub, haystack, close, min);
+
+                if closer.is_none() {
+                    break;
+                }
+            }
+
             let mut starts = [0usize; 6];
-            let count = candidate_starts(haystack, d, &mut starts);
+            let count = candidate_starts(haystack, d, &mut starts, &mut brackets);
 
             for &start in starts.get(..count).unwrap_or_default() {
                 if start < at {
@@ -2017,8 +2047,86 @@ fn derive_via_captures(sub: &QuoteSub, haystack: &str, start: usize) -> Option<D
         }),
     }
 }
-/// pattern contains its opening delimiter at `d` could start at, returning how
-/// many were written.
+
+/// The first position at or after `min` where `close` (`sub`'s closing
+/// delimiter) sits such that a match of `sub` could end on it, or `None` if
+/// there is none.
+///
+/// This is a *necessary* condition only, so it may admit a position the
+/// pattern would still reject, but never rejects one it would accept: every
+/// sub's match ends with its closing delimiter, and a constrained sub's body
+/// ends in `\S` and its delimiter is followed by `\b{end-half}`, both of which
+/// are checked here with the engine's own definitions (`char::is_whitespace`
+/// is the same `White_Space` property `\s` reads). Unconstrained bodies have
+/// no edge classes, so for them any occurrence counts.
+fn next_closer(sub: &QuoteSub, haystack: &str, close: &[u8], min: usize) -> Option<usize> {
+    let bytes = haystack.as_bytes();
+    let look = regex_automata::util::look::LookMatcher::new();
+    let mut from = min;
+
+    while let Some(found) = memchr::memmem::find(bytes.get(from..).unwrap_or_default(), close) {
+        let p = from + found;
+
+        if sub.scope == QuoteScope::Unconstrained
+            || (haystack
+                .get(..p)
+                .and_then(|before| before.chars().next_back())
+                .is_some_and(|ch| !ch.is_whitespace())
+                && look
+                    .is_word_end_half_unicode(bytes, p + close.len())
+                    .unwrap_or(true))
+        {
+            return Some(p);
+        }
+
+        from = p + 1;
+    }
+
+    None
+}
+
+/// The nearest `[` and `]` before a position, maintained incrementally for
+/// [`candidate_starts`] as [`find_matches`] visits candidates in ascending
+/// order, so that locating them costs one pass over the haystack in total
+/// rather than a backward scan to its start per candidate.
+#[derive(Default)]
+struct BracketTracker {
+    /// Everything before this position has been scanned.
+    pos: usize,
+
+    /// The last `[` before `pos`.
+    open: Option<usize>,
+
+    /// The last `]` before `pos`.
+    close: Option<usize>,
+}
+
+impl BracketTracker {
+    /// The last `[` before `to` with no `]` after it (and before `to`): the
+    /// opening bracket of an attribute list that is still unclosed at `to`.
+    ///
+    /// Queries must not move backward; `find_matches` only ever asks about
+    /// positions at or beyond the previous candidate's.
+    fn unclosed_open_before(&mut self, bytes: &[u8], to: usize) -> Option<usize> {
+        let gap = bytes.get(self.pos..to).unwrap_or_default();
+
+        if let Some(i) = memchr::memrchr(b'[', gap) {
+            self.open = Some(self.pos + i);
+        }
+
+        if let Some(i) = memchr::memrchr(b']', gap) {
+            self.close = Some(self.pos + i);
+        }
+
+        self.pos = self.pos.max(to);
+
+        self.open
+            .filter(|&open| self.close.is_none_or(|close| close < open))
+    }
+}
+
+/// Writes into `starts` every position a match whose pattern contains its
+/// opening delimiter at `d` could start at, returning how many were written.
 ///
 /// A quote pattern's text before its opening delimiter is at most: an
 /// optional escaping backslash *or* one boundary-prefix character (the `^`
@@ -2040,7 +2148,15 @@ fn derive_via_captures(sub: &QuoteSub, haystack: &str, start: usize) -> Option<D
 /// A start the pattern cannot actually use (say, `[` with no construct after
 /// the list) just fails its anchored attempt; over-enumeration costs a few
 /// bytes of engine work, never a wrong match.
-fn candidate_starts(haystack: &str, d: usize, starts: &mut [usize; 6]) -> usize {
+///
+/// `brackets` locates the `[` either list shape needs; it must have been
+/// asked about no position past `d - 1`.
+fn candidate_starts(
+    haystack: &str,
+    d: usize,
+    starts: &mut [usize; 6],
+    brackets: &mut BracketTracker,
+) -> usize {
     let bytes = haystack.as_bytes();
     let mut count = 0usize;
 
@@ -2051,9 +2167,11 @@ fn candidate_starts(haystack: &str, d: usize, starts: &mut [usize; 6]) -> usize 
         }
     };
 
-    // Bracket interior: the nearest `[` before `d` with no `]` between.
-    if let Some(open) = memchr::memrchr(b'[', bytes.get(..d).unwrap_or_default())
-        && memchr::memrchr(b']', bytes.get(open + 1..d).unwrap_or_default()).is_none()
+    // Closed attribute list: `d` directly follows `]`; find its `[`. (Asked
+    // before the bracket interior below, which queries the later position.)
+    if d > 0
+        && bytes.get(d - 1) == Some(&b']')
+        && let Some(open) = brackets.unclosed_open_before(bytes, d - 1)
     {
         if let Some(before) = prev_char_start(haystack, open) {
             push(before, &mut count);
@@ -2062,12 +2180,8 @@ fn candidate_starts(haystack: &str, d: usize, starts: &mut [usize; 6]) -> usize 
         push(open, &mut count);
     }
 
-    // Closed attribute list: `d` directly follows `]`; find its `[`.
-    if d > 0
-        && bytes.get(d - 1) == Some(&b']')
-        && let Some(open) = memchr::memrchr(b'[', bytes.get(..d - 1).unwrap_or_default())
-        && memchr::memrchr(b']', bytes.get(open + 1..d - 1).unwrap_or_default()).is_none()
-    {
+    // Bracket interior: the nearest `[` before `d` with no `]` between.
+    if let Some(open) = brackets.unclosed_open_before(bytes, d) {
         if let Some(before) = prev_char_start(haystack, open) {
             push(before, &mut count);
         }
@@ -5682,12 +5796,87 @@ mod tests {
         // where neither can, and the answer is to skip the match rather than
         // mis-shape it. A synthetic sub whose body group is optional pins
         // that skip path (and, with it, the fallback's own miss arm).
+        //
+        // The synthetic pattern can also match an empty body, which no real
+        // one can, so each haystack carries a later `**` as well: the
+        // candidate scan only attempts a match once a closing delimiter past
+        // a non-empty body exists.
         use super::{find_matches, quote_sub};
         use crate::parser::{QuoteScope, QuoteType};
 
-        let synthetic = quote_sub(QuoteType::Strong, QuoteScope::Unconstrained, r"\*\*(x)?y");
+        let synthetic = quote_sub(
+            QuoteType::Strong,
+            QuoteScope::Unconstrained,
+            r"\*\*(x)?\*\*",
+        );
 
-        assert!(find_matches(&synthetic, "**y").is_empty());
-        assert!(find_matches(&synthetic, "a**y b").is_empty());
+        assert!(find_matches(&synthetic, "**** **").is_empty());
+        assert!(find_matches(&synthetic, "a**** b**").is_empty());
+    }
+
+    #[test]
+    fn next_closer_finds_only_a_delimiter_a_match_could_end_on() {
+        use super::{BracketTracker, next_closer, quote_subs};
+        use crate::parser::{QuoteScope, QuoteType};
+
+        let sub = |type_, scope| {
+            quote_subs()
+                .iter()
+                .find(|sub| sub.type_ == type_ && sub.scope == scope)
+                .unwrap()
+        };
+
+        let constrained = sub(QuoteType::Strong, QuoteScope::Constrained);
+        let unconstrained = sub(QuoteType::Strong, QuoteScope::Unconstrained);
+
+        // A constrained closer needs a non-space character before it and no
+        // word character after it; `min` bounds the search from below.
+        assert_eq!(next_closer(constrained, "*a *b* c", b"*", 2), Some(5));
+        assert_eq!(next_closer(constrained, "*a *a *a ", b"*", 2), None);
+        assert_eq!(next_closer(constrained, "*a*a*a", b"*", 2), None);
+        assert_eq!(next_closer(constrained, "*a*a*", b"*", 2), Some(4));
+        assert_eq!(next_closer(constrained, "*a*é *a*→", b"*", 2), Some(8));
+        assert_eq!(next_closer(constrained, "*ab*", b"*", 9), None);
+
+        // An unconstrained closer has no edge classes: any occurrence counts.
+        assert_eq!(next_closer(unconstrained, "**a ** b", b"**", 3), Some(4));
+        assert_eq!(next_closer(unconstrained, "**a b", b"**", 3), None);
+
+        // The bracket tracker answers the last `[` still unclosed before a
+        // position, carrying what it has scanned forward between queries.
+        let bytes = b"[a] [b *c";
+        let mut brackets = BracketTracker::default();
+
+        assert_eq!(brackets.unclosed_open_before(bytes, 0), None);
+        assert_eq!(brackets.unclosed_open_before(bytes, 2), Some(0));
+        assert_eq!(brackets.unclosed_open_before(bytes, 4), None);
+        assert_eq!(brackets.unclosed_open_before(bytes, 7), Some(4));
+        assert_eq!(brackets.unclosed_open_before(bytes, 9), Some(4));
+    }
+
+    #[test]
+    fn a_run_of_unclosed_openers_is_scanned_in_linear_time() {
+        // Each unclosed opener used to hand the engine an anchored attempt
+        // that swept its lazy body to the end of the haystack before failing
+        // (#1461), so a run of them took quadratic time: 100,000 took tens of
+        // seconds. The scan now stops at the first candidate with no closer
+        // left.
+        use super::{find_matches, quote_subs};
+        use crate::tests::linear_time::assert_roughly_linear;
+
+        for unit in [
+            "*a ", "_a ", "`a ", "#a ", "\"`a ", "*a b\n", "*a*a ", "[*a ",
+        ] {
+            assert_roughly_linear(&format!("runs of {unit:?}"), 10_000, |n| {
+                let text = unit.repeat(n);
+                let started = std::time::Instant::now();
+
+                for sub in quote_subs() {
+                    assert!(find_matches(sub, &text).is_empty(), "{unit:?}");
+                }
+
+                started.elapsed()
+            });
+        }
     }
 }
