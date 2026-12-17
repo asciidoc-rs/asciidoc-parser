@@ -4616,9 +4616,8 @@ mod special_sections {
     // (this crate models section numbers on the AST, not as rendered `N.`
     // prefixes) and on behaviors this crate does not model: appendix
     // *subsection* numbering (A.1, …), `sectnumlevels`-limited numbering, book
-    // parts and non-appendix special sections (preface / glossary /
-    // bibliography / dedication / colophon / abstract / index / partintro),
-    // table-of-contents rendering, and the DocBook backend. Out of scope.
+    // parts, table-of-contents rendering, and the DocBook backend. Out of
+    // scope. (The special-section numbering tests further down are covered.)
     non_normative!(
         r##"
     test 'should continue numbering after appendix' do
@@ -4802,6 +4801,20 @@ mod special_sections {
       assert_xpath '//*[@id="toc"]//a[@href="#_level_3"][text()="Level 3"]', output, 1
     end
 
+"##
+    );
+
+    /// The document shared by the special-section numbering tests below.
+    const SPECIAL_SECTIONS_INPUT: &str = "[preface]\n== Preface\n\n=== Preface Subsection\n\ncontent\n\n\
+             == Section One\n\ncontent\n\n\
+             [appendix]\n== Attribute Options\n\nDetails\n\n\
+             [appendix]\n== Migration\n\nDetails\n\n=== Gotchas\n\nDetails\n\n\
+             [glossary]\n== Glossary\n\nTerms\n";
+
+    #[test]
+    fn should_not_number_special_sections_or_their_subsections_by_default_except_for_appendices() {
+        verifies!(
+            r##"
     test 'should not number special sections or their subsections by default except for appendices' do
       input = <<~'EOS'
       :doctype: book
@@ -4848,6 +4861,51 @@ mod special_sections {
       assert_xpath '(//h2)[5][text()="Glossary"]', output, 1
     end
 
+"##
+        );
+
+        let doc = Parser::default().parse(&format!(
+            ":doctype: book\n:sectnums:\n\n{}",
+            SPECIAL_SECTIONS_INPUT
+        ));
+
+        let numbers: Vec<Option<String>> = all_sections(&doc)
+            .iter()
+            .map(|s| s.section_number().map(|n| n.to_string()))
+            .collect();
+
+        let captions: Vec<Option<&str>> = all_sections(&doc).iter().map(|s| s.caption()).collect();
+
+        assert_eq!(
+            numbers,
+            vec![
+                None,
+                None,
+                Some("1".to_owned()),
+                Some("A".to_owned()),
+                Some("B".to_owned()),
+                Some("B.1".to_owned()),
+                None,
+            ]
+        );
+
+        assert_eq!(
+            captions,
+            vec![
+                None,
+                None,
+                None,
+                Some("Appendix A: "),
+                Some("Appendix B: "),
+                None,
+                None
+            ]
+        );
+    }
+
+    // NOTE: Table-of-contents rendering is not modeled.
+    non_normative!(
+        r##"
     test 'should not number special sections or their subsections in toc by default except for appendices' do
       input = <<~'EOS'
       :doctype: book
@@ -4895,6 +4953,13 @@ mod special_sections {
       assert_xpath '//*[@id="toc"]/ul//li/a[text()="Glossary"]', output, 1
     end
 
+"##
+    );
+
+    #[test]
+    fn should_number_special_sections_and_their_subsections_when_sectnums_is_all() {
+        verifies!(
+            r##"
     test 'should number special sections and their subsections when sectnums is all' do
       input = <<~'EOS'
       :doctype: book
@@ -4941,6 +5006,52 @@ mod special_sections {
       assert_xpath '(//h2)[5][text()="3. Glossary"]', output, 1
     end
 
+"##
+        );
+
+        let doc = Parser::default().parse(&format!(
+            ":doctype: book\n:sectnums: all\n\n{}",
+            SPECIAL_SECTIONS_INPUT
+        ));
+
+        let numbers: Vec<Option<String>> = all_sections(&doc)
+            .iter()
+            .map(|s| s.section_number().map(|n| n.to_string()))
+            .collect();
+
+        let captions: Vec<Option<&str>> = all_sections(&doc).iter().map(|s| s.caption()).collect();
+
+        assert_eq!(
+            numbers,
+            vec![
+                Some("1".to_owned()),
+                Some("1.1".to_owned()),
+                Some("2".to_owned()),
+                Some("A".to_owned()),
+                Some("B".to_owned()),
+                Some("B.1".to_owned()),
+                Some("3".to_owned()),
+            ]
+        );
+
+        assert_eq!(
+            captions,
+            vec![
+                None,
+                None,
+                None,
+                Some("Appendix A: "),
+                Some("Appendix B: "),
+                None,
+                None
+            ]
+        );
+    }
+
+    // NOTE: The remaining tests assert on table-of-contents rendering and on
+    // other behaviors this crate does not model. Out of scope.
+    non_normative!(
+        r##"
     test 'should number special sections and their subsections in toc when sectnums is all' do
       input = <<~'EOS'
       :doctype: book

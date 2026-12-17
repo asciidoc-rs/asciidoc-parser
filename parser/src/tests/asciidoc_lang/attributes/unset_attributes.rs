@@ -165,10 +165,7 @@ All of the sections below where the attribute is unset will not be numbered.
 
         let document = parser.parse("= Title\n:sectnums:\n\n== Section Title\n\nsectnums = {sectnums}\n\n:!sectnums:\n\nsectnums = {sectnums}\n\n== Section Title\n\n=== Section Title\n\n:sectnums:\n\n== Section Title\n\nsectnums = {sectnums}");
 
-        assert_eq!(
-            parser.attribute_value("sectnums"),
-            InterpretedValue::Value("all".to_owned())
-        );
+        assert_eq!(parser.attribute_value("sectnums"), InterpretedValue::Set);
 
         // The sections before `sectnums` is unset are numbered; the sections
         // where it is unset are not; and numbering resumes once it is reset.

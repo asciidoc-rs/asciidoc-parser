@@ -157,6 +157,15 @@ pub struct Parser {
     /// child sections as a normal section or appendix.)
     pub(crate) topmost_section_type: SectionType,
 
+    /// Whether the section being parsed sits inside a special section (one
+    /// with a style such as `preface` or `glossary`) and, if so, whether that
+    /// special section is numbered.
+    ///
+    /// `None` outside any special section. A section nested in a special
+    /// section is numbered only when its parent is, so this is saved and
+    /// restored around each section body.
+    pub(crate) enclosing_special_section_numbered: Option<bool>,
+
     /// True while parsing the direct block children of a section that carries
     /// the `bibliography` style.
     ///
@@ -595,6 +604,7 @@ impl Default for Parser {
             },
             sectnumlevels: 3,
             topmost_section_type: SectionType::Normal,
+            enclosing_special_section_numbered: None,
             parsing_bibliography_section_body: false,
             in_delimited_block: false,
             in_bibliography_list_item: Cell::new(false),

@@ -707,7 +707,7 @@ fn build_built_in_default_values() -> HashMap<String, String> {
     // `:lang:` resolves to `en`).
     //
     // This map holds the defaults for attributes that are *not* set by default:
-    // the reference page's "turn-on" attributes (`toc`, `sectnums`) and its
+    // the reference page's "turn-on" attributes (such as `toc`) and its
     // implied `(x)` / effective `_empty_[=x]` values. Because these attributes
     // are absent from [`build_built_in_attrs`], they are treated as missing
     // when referenced while unset; their default is applied only once they
@@ -722,7 +722,11 @@ fn build_built_in_default_values() -> HashMap<String, String> {
     let mut defaults: HashMap<String, String> = HashMap::new();
 
     // Turn-on attributes (reference page section: section title / TOC).
-    defaults.insert("sectnums".to_owned(), "all".to_owned());
+    //
+    // `sectnums` is deliberately absent: a bare `:sectnums:` numbers only
+    // ordinary sections, while `:sectnums: all` numbers special sections too,
+    // so the two must read back differently (as they do in Asciidoctor, where
+    // the bare form is an empty string).
     defaults.insert("toc".to_owned(), "auto".to_owned());
     defaults.insert("toclevels".to_owned(), "2".to_owned());
 

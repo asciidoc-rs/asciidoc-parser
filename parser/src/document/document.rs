@@ -1882,12 +1882,17 @@ mod tests {
 
         #[test]
         fn set_flag_attribute() {
-            // A bare `:sectnums:` turns the attribute on; its resolved value is
-            // the built-in default `all`.
+            // A bare `:sectnums:` turns the attribute on without a value, which
+            // keeps it distinct from `:sectnums: all` (that one also numbers
+            // special sections).
             let doc = Parser::default().parse("= Title\n:sectnums:\n\nBody.");
 
             assert!(doc.has_attribute("sectnums"));
             assert!(doc.is_attribute_set("sectnums"));
+            assert_eq!(doc.attribute_value("sectnums"), InterpretedValue::Set);
+
+            let doc = Parser::default().parse("= Title\n:sectnums: all\n\nBody.");
+
             assert_eq!(
                 doc.attribute_value("sectnums"),
                 InterpretedValue::Value("all".to_string())

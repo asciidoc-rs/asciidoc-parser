@@ -163,7 +163,44 @@ impl<'src> SectionBlock<'src> {
         // (parts use the separate `partnums` attribute, which this crate does
         // not yet model), so section numbering is restricted to level 1
         // and deeper.
-        let sectnums_active = parser.is_attribute_set("sectnums")
+        //
+        // A section with a style other than `sect0` ... `sect9` (or `abstract`
+        // in a book, which is a chapter) is a special section, such as a
+        // `preface` or `glossary`. A special section is numbered only when
+        // it is an appendix or `sectnums` is `all`; a section nested in a
+        // special section is numbered only when its parent is. A section
+        // that is not numbered does not advance the section counter either.
+        let style = if discrete {
+            None
+        } else {
+            metadata
+                .attrlist
+                .as_ref()
+                .and_then(|attrlist| attrlist.block_style())
+        };
+
+        let is_special = style.is_some_and(|style| is_special_section_style(style, parser));
+        let is_appendix_style = style == Some("appendix");
+
+        let numbering_allowed = if is_special {
+            is_appendix_style || sectnums_is_all(parser)
+        } else {
+            parser.enclosing_special_section_numbered.unwrap_or(true)
+        };
+
+        let sectnums_set = parser.is_attribute_set("sectnums");
+
+        // What a subsection of this section inherits: whether it is in a
+        // special section and, if so, whether its parent is numbered.
+        let special_section_numbered_for_children =
+            if is_special || parser.enclosing_special_section_numbered.is_some() {
+                Some(numbering_allowed && (is_appendix_style || sectnums_set))
+            } else {
+                None
+            };
+
+        let sectnums_active = numbering_allowed
+            && sectnums_set
             && level >= MIN_SECTION_LEVEL as usize
             && level <= parser.sectnumlevels
             && !discrete;
@@ -351,6 +388,11 @@ impl<'src> SectionBlock<'src> {
         let previously_in_bibliography_section = parser.parsing_bibliography_section_body;
         parser.parsing_bibliography_section_body = is_bibliography_section;
 
+        let previous_special_section_numbered = parser.enclosing_special_section_numbered;
+        if !discrete {
+            parser.enclosing_special_section_numbered = special_section_numbered_for_children;
+        }
+
         // A special section that does not support nested sections (a
         // `glossary`, `bibliography`, `colophon`, `dedication`, or
         // `index` section) logs an error for each subsection found
@@ -399,6 +441,7 @@ impl<'src> SectionBlock<'src> {
         );
 
         parser.parsing_bibliography_section_body = previously_in_bibliography_section;
+        parser.enclosing_special_section_numbered = previous_special_section_numbered;
 
         let blocks = maw_blocks.item;
         let source = metadata.source.trim_remainder(blocks.after);
@@ -624,6 +667,11 @@ impl<'src> SectionBlock<'src> {
     }
 
     /// Return the section number assigned to this section, if any.
+    ///
+    /// Sections are numbered only while `sectnums` is set. A special section
+    /// (one with a style such as `preface` or `glossary`) and the sections
+    /// nested in it are numbered only when `sectnums` is `all`; an appendix
+    /// is always lettered.
     pub fn section_number(&'src self) -> Option<&'src SectionNumber> {
         self.section_number.as_ref()
     }
@@ -760,6 +808,27 @@ fn join_signifier(signifier: Option<&str>, number: &str) -> String {
         Some(signifier) if !signifier.is_empty() => format!("{signifier} {number}"),
         _ => number.to_string(),
     }
+}
+
+/// Returns `true` when a section with the given style is a special section
+/// (such as a `preface`, `glossary`, or `appendix`), matching Asciidoctor's
+/// rule: any style other than `sect0` ... `sect9`, except `abstract` in a book,
+/// where it marks a chapter.
+fn is_special_section_style(style: &str, parser: &Parser) -> bool {
+    let is_sect_level_style = style
+        .strip_prefix("sect")
+        .is_some_and(|n| n.len() == 1 && n.bytes().all(|b| b.is_ascii_digit()));
+
+    !is_sect_level_style && !(style == "abstract" && is_book_doctype(parser))
+}
+
+/// Returns `true` when `sectnums` is `all`, which numbers special sections as
+/// well as ordinary ones. A bare `:sectnums:` (an empty value) does not.
+fn sectnums_is_all(parser: &Parser) -> bool {
+    matches!(
+        parser.attribute_value("sectnums"),
+        InterpretedValue::Value(ref v) if v == "all"
+    )
 }
 
 /// Returns `true` when the active `doctype` is `book`, the only doctype under
@@ -3933,6 +4002,133 @@ mod tests {
             } else {
                 panic!("Expected level 1 section");
             }
+        }
+
+        /// Returns each section's number, in document order (`None` for an
+        /// unnumbered section).
+        fn section_numbers(input: &str) -> Vec<Option<String>> {
+            let document = Parser::default().parse(input);
+
+            all_sections(&document)
+                .iter()
+                .map(|section| section.section_number().map(ToString::to_string))
+                .collect()
+        }
+
+        fn expected(numbers: &[Option<&str>]) -> Vec<Option<String>> {
+            numbers.iter().map(|n| n.map(str::to_owned)).collect()
+        }
+
+        const SPECIAL_SECTIONS_DOC: &str = "[preface]\n== Preface\n\n=== Scope\n\n\
+            == First\n\n=== Inner\n\n\
+            [glossary]\n== Glossary\n\n\
+            == Second\n\n\
+            [appendix]\n== Extra\n\n=== More\n";
+
+        #[test]
+        fn bare_sectnums_skips_special_sections_issue_1488() {
+            // Regression test for #1488: a bare `:sectnums:` does not number a
+            // special section or anything nested in it, and neither uses up a
+            // number. Appendices keep their letters.
+            assert_eq!(
+                section_numbers(&format!("= Title\n:sectnums:\n\n{SPECIAL_SECTIONS_DOC}")),
+                expected(&[
+                    None,
+                    None,
+                    Some("1"),
+                    Some("1.1"),
+                    None,
+                    Some("2"),
+                    Some("A"),
+                    Some("A.1"),
+                ])
+            );
+        }
+
+        #[test]
+        fn sectnums_all_numbers_special_sections_issue_1488() {
+            // Regression test for #1488: `:sectnums: all` numbers special
+            // sections and their subsections like any other section.
+            assert_eq!(
+                section_numbers(&format!(
+                    "= Title\n:sectnums: all\n\n{SPECIAL_SECTIONS_DOC}"
+                )),
+                expected(&[
+                    Some("1"),
+                    Some("1.1"),
+                    Some("2"),
+                    Some("2.1"),
+                    Some("3"),
+                    Some("4"),
+                    Some("A"),
+                    Some("A.1"),
+                ])
+            );
+        }
+
+        #[test]
+        fn nested_special_section_is_not_numbered() {
+            // A special style on a subsection makes it special too: it and its
+            // own subsections are skipped, and its next sibling carries on from
+            // the last number.
+            assert_eq!(
+                section_numbers(
+                    ":sectnums:\n\n== One\n\n=== A\n\n[glossary]\n=== Gloss\n\n==== Deep\n\n=== B\n"
+                ),
+                expected(&[Some("1"), Some("1.1"), None, None, Some("1.2")])
+            );
+        }
+
+        #[test]
+        fn section_level_style_is_not_special() {
+            // A `sectN` style names a section level and is not a special
+            // section, so it is numbered.
+            assert_eq!(
+                section_numbers(":sectnums:\n\n[sect1]\n== One\n\n== Two\n"),
+                expected(&[Some("1"), Some("2")])
+            );
+        }
+
+        #[test]
+        fn abstract_is_special_except_in_book() {
+            // `abstract` is a special section in an article ...
+            assert_eq!(
+                section_numbers(":sectnums:\n\n[abstract]\n== Abstract\n\n== One\n"),
+                expected(&[None, Some("1")])
+            );
+
+            // ... but marks an ordinary chapter in a book.
+            assert_eq!(
+                section_numbers(
+                    ":doctype: book\n:sectnums:\n\n[abstract]\n== Abstract\n\n== One\n"
+                ),
+                expected(&[Some("1"), Some("2")])
+            );
+        }
+
+        #[test]
+        fn discrete_heading_in_special_section_leaves_it_special() {
+            // A discrete heading is not part of the section hierarchy, so the
+            // subsection after it is still inside the special section.
+            assert_eq!(
+                section_numbers(
+                    ":sectnums:\n\n[preface]\n== Preface\n\n[discrete]\n=== Aside\n\n=== Scope\n\n== One\n"
+                ),
+                expected(&[None, None, None, Some("1")])
+            );
+        }
+
+        #[test]
+        fn subsection_of_unnumbered_section_in_special_section() {
+            // Inside a special section, a subsection is numbered only if its
+            // parent is: `Scope` is unnumbered because `sectnums` is unset
+            // there, so `Deep` stays unnumbered after it is set again.
+            assert_eq!(
+                section_numbers(
+                    ":sectnums: all\n\n[preface]\n== Preface\n\n:sectnums!:\n\n=== Scope\n\n:sectnums: all\n\n==== Deep\n"
+                ),
+                expected(&[Some("1"), None, None])
+            );
         }
     }
 

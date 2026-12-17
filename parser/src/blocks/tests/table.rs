@@ -1023,10 +1023,10 @@ fn asciidoc_cell_may_set_sectnumlevels() {
     );
 
     // The other attributes the cell set are likewise honored (a bare
-    // `:sectnums:` resolves to its `all` default).
+    // `:sectnums:` is set without a value).
     assert_eq!(
         cell.attribute_value("sectnums"),
-        crate::document::InterpretedValue::Value("all".to_string())
+        crate::document::InterpretedValue::Set
     );
 
     // Section numbering within the cell honors the cell-local depth, not just
