@@ -77,6 +77,22 @@ static SAFE_MODE_ACTIVE_FLAG: LazyLock<AttributeValue> = LazyLock::new(|| Attrib
     value: InterpretedValue::Set,
 });
 
+/// The lock placed on each *inactive* `safe-mode-{name}` flag (one that names
+/// a safe mode other than the active one). The flag itself stays absent (its
+/// value is [`Unset`](InterpretedValue::Unset), and it is never returned to
+/// the attribute readers), but a document assignment to it is rejected with
+/// an `AttributeValueIsLocked` warning, like one to `safe-mode-name` or
+/// `safe-mode-level`. Without the lock a document could define, say,
+/// `:safe-mode-unsafe:` under `SafeMode::Secure`, so that a conditional such
+/// as `ifdef::safe-mode-unsafe[]` would report a mode that is not in effect.
+/// See [`inactive_safe_mode_flag_lock`].
+static SAFE_MODE_INACTIVE_FLAG: LazyLock<AttributeValue> = LazyLock::new(|| AttributeValue {
+    allowable_value: AllowableValue::Any,
+    modification_context: ModificationContext::ApiOnly,
+    silent_when_locked: false,
+    value: InterpretedValue::Unset,
+});
+
 /// The synthesized `max-attribute-value-size` default under `SafeMode::Secure`:
 /// a `4096`-byte cap on resolved attribute values. It is API/CLI-only
 /// (`ApiOnly`), so a document assignment to it is rejected (locked) in every
@@ -342,6 +358,29 @@ pub(crate) fn synthesized_attr(
     None
 }
 
+/// Returns the write lock for `name` if it is an *inactive* `safe-mode-{name}`
+/// flag — `safe-mode-unsafe`, `safe-mode-safe`, `safe-mode-server`, or
+/// `safe-mode-secure`, other than the one for the active safe mode (as
+/// reported by `safe-mode-name` in `overrides`, layered over the built-in
+/// default). Returns `None` for any other name, including the active flag,
+/// which [`synthesized_attr`] resolves.
+///
+/// This is consulted only by the attribute *writers* that apply document
+/// attribute entries, never by the readers, so the inactive flags remain
+/// genuinely absent (matching Asciidoctor) while still being locked against
+/// document assignment.
+pub(crate) fn inactive_safe_mode_flag_lock(
+    name: &str,
+    overrides: &HashMap<String, AttributeValue>,
+) -> Option<&'static AttributeValue> {
+    let suffix = name.strip_prefix("safe-mode-")?;
+
+    let is_inactive_flag = matches!(suffix, "unsafe" | "safe" | "server" | "secure")
+        && stored_value("safe-mode-name", overrides).as_deref() != Some(suffix);
+
+    is_inactive_flag.then(|| &*SAFE_MODE_INACTIVE_FLAG)
+}
+
 pub(super) fn built_in_default_values() -> Arc<HashMap<String, String>> {
     BUILT_IN_DEFAULT_VALUES.clone()
 }
@@ -557,6 +596,14 @@ fn build_built_in_attrs() -> HashMap<String, AttributeValue> {
     attrs.insert("stylesheet".to_owned(), any(ApiOrHeader, Set));
 
     // ### Security attributes
+    //
+    // `allow-uri-read` permits content (most notably an `include::` directive
+    // with a URI target) to be read from a URI. It is unset by default and,
+    // matching Asciidoctor, can only be enabled from the API (`ApiOnly`): a
+    // document must not be able to grant itself permission to make the
+    // processor fetch remote content, so an attribute entry for it is rejected
+    // with an `AttributeValueIsLocked` warning in every safe mode.
+    attrs.insert("allow-uri-read".to_owned(), any(ApiOnly, Unset));
     attrs.insert("max-include-depth".to_owned(), set(ApiOnly, "64"));
 
     // The maximum depth of nested block structures (a delimited block's body, a
