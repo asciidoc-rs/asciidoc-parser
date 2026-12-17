@@ -800,7 +800,7 @@ fn asciidoc_cell_exposes_inherited_attributes_for_introspection() {
 #[test]
 fn include_expanded_asciidoc_cell_exposes_inherited_attributes_for_introspection() {
     // A cell whose first line is an `include::` directive is parsed from an
-    // owned, include-expanded source (the `AsciiDocCell::Owned` variant) rather
+    // owned, include-expanded source (the `CellStore::Owned` variant) rather
     // than borrowed from the document source. The introspection accessors reach
     // through that owned store just the same, so the nested document still
     // reports itself nested and exposes the attributes it inherited.
@@ -871,7 +871,7 @@ fn asciidoc_cell_exposes_its_own_footnotes() {
 #[test]
 fn include_expanded_asciidoc_cell_exposes_its_own_footnotes() {
     // A cell whose first line is an `include::` directive is parsed from an
-    // owned, include-expanded source (the `AsciiDocCell::Owned` variant). Its
+    // owned, include-expanded source (the `CellStore::Owned` variant). Its
     // footnotes reach through the owned store the same way, exercising the
     // owned-store branch of `footnotes()`.
     use crate::{SafeMode, tests::fixtures::inline_file_handler::InlineFileHandler};
