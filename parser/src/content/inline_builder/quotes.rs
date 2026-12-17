@@ -4824,7 +4824,7 @@ mod tests {
         .unwrap();
 
         assert_eq!(result.as_ref(), "ell");
-        assert!(matches!(result, CowStr::Borrowed(_)));
+        assert!(result.is_borrowed());
     }
 
     #[test]
@@ -4859,7 +4859,7 @@ mod tests {
         .unwrap();
 
         assert_eq!(result.as_ref(), "value");
-        assert!(matches!(result, CowStr::Boxed(_)));
+        assert!(result.is_boxed());
     }
 
     #[test]
@@ -4904,7 +4904,7 @@ mod tests {
 
         assert_eq!(result.as_ref(), "abcd");
         assert!(
-            matches!(result, CowStr::Boxed(_)),
+            result.is_boxed(),
             "a multi-piece result is always owned, even when every piece is verbatim"
         );
     }

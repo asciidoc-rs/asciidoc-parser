@@ -38,12 +38,12 @@ pub(crate) const MAX_INLINE_STR_LEN: usize = 3 * std::mem::size_of::<isize>() - 
 /// because it doesn't fit.
 #[derive(Clone, Copy, Debug, Eq, Error, Hash, PartialEq)]
 #[error("string is too long to be stored inline")]
-pub struct StringTooLongError;
+pub(crate) struct StringTooLongError;
 
 /// An inline string that can contain almost three words
 /// of UTF-8 text.
 #[derive(Debug, Clone, Copy, Eq)]
-pub struct InlineStr {
+pub(crate) struct InlineStr {
     inner: [u8; MAX_INLINE_STR_LEN],
     len: u8,
 }
@@ -120,28 +120,25 @@ impl fmt::Display for InlineStr {
     }
 }
 
-/// A copy-on-write string that can be owned, borrowed,
-/// or inlined.
+/// A copy-on-write string that either borrows its text from the parsed
+/// source or owns it.
 ///
-/// It is three words long.
+/// `CowStr` derefs to [`str`], so most code reads it as a `&str` (through
+/// [`as_str`](Self::as_str), [`Deref`], [`AsRef<str>`], or [`Display`]). Two
+/// values compare and hash by their text alone.
 ///
-/// NOTE: The [`Debug`] implementation for this struct elides the storage
-/// mechanism that is chosen when pretty printing (as occurs when using the
-/// `dbg!()` macro. To obtain that information, use the “normal” debug
-/// formatting as shown below:
+/// How a value stores its text is an implementation detail and may change in
+/// any release. The parser borrows from the source where it can and owns the
+/// text where it has to (for example, after a substitution changed it), but
+/// which choice it makes for any particular value is not part of its API
+/// contract. [`as_borrowed`](Self::as_borrowed) reports whether a value happens
+/// to borrow; it does not promise that it will.
 ///
-/// ```
-/// # use asciidoc_parser::strings::CowStr;
-///
-/// let s: &'static str = "0123456789abcdefghijklm";
-/// let s: CowStr = s.into();
-/// assert_eq!(
-///     format!("{s:?}"),
-///     "CowStr::Borrowed(\"0123456789abcdefghijklm\")"
-/// );
-/// ```
-#[derive(Eq)]
-pub enum CowStr<'a> {
+/// [`Display`]: fmt::Display
+pub struct CowStr<'a>(Repr<'a>);
+
+/// The storage behind a [`CowStr`].
+enum Repr<'a> {
     /// An owned, immutable string.
     Boxed(Box<str>),
 
@@ -166,14 +163,14 @@ impl Hash for CowStr<'_> {
 
 impl std::clone::Clone for CowStr<'_> {
     fn clone(&self) -> Self {
-        match self {
-            CowStr::Boxed(s) => match InlineStr::try_from(&**s) {
-                Ok(inline) => CowStr::Inlined(inline),
-                Err(..) => CowStr::Boxed(s.clone()),
+        Self(match &self.0 {
+            Repr::Boxed(s) => match InlineStr::try_from(&**s) {
+                Ok(inline) => Repr::Inlined(inline),
+                Err(..) => Repr::Boxed(s.clone()),
             },
-            CowStr::Borrowed(s) => CowStr::Borrowed(s),
-            CowStr::Inlined(s) => CowStr::Inlined(*s),
-        }
+            Repr::Borrowed(s) => Repr::Borrowed(s),
+            Repr::Inlined(s) => Repr::Inlined(*s),
+        })
     }
 }
 
@@ -183,46 +180,48 @@ impl<'a> std::cmp::PartialEq<CowStr<'a>> for CowStr<'a> {
     }
 }
 
+impl Eq for CowStr<'_> {}
+
 impl<'a> From<&'a str> for CowStr<'a> {
     fn from(s: &'a str) -> Self {
-        CowStr::Borrowed(s)
+        Self(Repr::Borrowed(s))
     }
 }
 
 impl From<String> for CowStr<'_> {
     fn from(s: String) -> Self {
-        CowStr::Boxed(s.into_boxed_str())
+        Self(Repr::Boxed(s.into_boxed_str()))
     }
 }
 
 impl From<char> for CowStr<'_> {
     fn from(c: char) -> Self {
-        CowStr::Inlined(c.into())
+        Self(Repr::Inlined(c.into()))
     }
 }
 
 impl<'a> From<Cow<'a, str>> for CowStr<'a> {
     fn from(s: Cow<'a, str>) -> Self {
         match s {
-            Cow::Borrowed(s) => CowStr::Borrowed(s),
-            Cow::Owned(s) => CowStr::Boxed(s.into_boxed_str()),
+            Cow::Borrowed(s) => s.into(),
+            Cow::Owned(s) => s.into(),
         }
     }
 }
 
 impl<'a> From<CowStr<'a>> for Cow<'a, str> {
     fn from(s: CowStr<'a>) -> Self {
-        match s {
-            CowStr::Boxed(s) => Cow::Owned(s.to_string()),
-            CowStr::Inlined(s) => Cow::Owned(s.to_string()),
-            CowStr::Borrowed(s) => Cow::Borrowed(s),
+        match s.0 {
+            Repr::Boxed(s) => Cow::Owned(s.into()),
+            Repr::Inlined(s) => Cow::Owned(s.to_string()),
+            Repr::Borrowed(s) => Cow::Borrowed(s),
         }
     }
 }
 
 impl<'a> From<Cow<'a, char>> for CowStr<'a> {
     fn from(s: Cow<'a, char>) -> Self {
-        CowStr::Inlined(InlineStr::from(*s))
+        (*s).into()
     }
 }
 
@@ -230,11 +229,7 @@ impl Deref for CowStr<'_> {
     type Target = str;
 
     fn deref(&self) -> &str {
-        match self {
-            CowStr::Boxed(b) => b,
-            CowStr::Borrowed(b) => b,
-            CowStr::Inlined(s) => s.deref(),
-        }
+        self.0.as_str()
     }
 }
 
@@ -244,33 +239,80 @@ impl Borrow<str> for CowStr<'_> {
     }
 }
 
-impl CowStr<'_> {
+impl Repr<'_> {
+    fn as_str(&self) -> &str {
+        match self {
+            Repr::Boxed(b) => b,
+            Repr::Borrowed(b) => b,
+            Repr::Inlined(s) => s.deref(),
+        }
+    }
+}
+
+impl<'a> CowStr<'a> {
+    /// Returns the text as a `&str`.
+    pub fn as_str(&self) -> &str {
+        self.deref()
+    }
+
+    /// Returns the text as a slice of the source it was read from, if this
+    /// value borrows it.
+    ///
+    /// Unlike [`as_str`](Self::as_str), the slice this returns lives as long as
+    /// the source (`'a`), not just as long as this `CowStr`. Returns `None`
+    /// when the value owns its text. Whether any particular value borrows is
+    /// not guaranteed: treat `None` as "copy the text if you need to keep it".
+    pub fn as_borrowed(&self) -> Option<&'a str> {
+        match self.0 {
+            Repr::Borrowed(s) => Some(s),
+            Repr::Boxed(_) | Repr::Inlined(_) => None,
+        }
+    }
+
     /// Rebuilds this string with no borrow left, so it can outlive the text it
     /// was read from.
     ///
-    /// A [`Boxed`](CowStr::Boxed) or [`Inlined`](CowStr::Inlined) value already
-    /// owns its bytes and is returned as-is (only its *declared* lifetime
-    /// changes); a [`Borrowed`](CowStr::Borrowed) one is copied, preferring the
+    /// A value that already owns its bytes is returned as-is (only its
+    /// *declared* lifetime changes); a borrowed one is copied, preferring the
     /// inline representation for a short string exactly as
     /// [`Clone`](CowStr::clone) does.
     pub(crate) fn into_owned<'dst>(self) -> CowStr<'dst> {
-        match self {
-            CowStr::Boxed(b) => CowStr::Boxed(b),
-            CowStr::Inlined(s) => CowStr::Inlined(s),
-            CowStr::Borrowed(b) => match InlineStr::try_from(b) {
-                Ok(inline) => CowStr::Inlined(inline),
-                Err(..) => CowStr::Boxed(b.into()),
+        CowStr(match self.0 {
+            Repr::Boxed(b) => Repr::Boxed(b),
+            Repr::Inlined(s) => Repr::Inlined(s),
+            Repr::Borrowed(b) => match InlineStr::try_from(b) {
+                Ok(inline) => Repr::Inlined(inline),
+                Err(..) => Repr::Boxed(b.into()),
             },
-        }
+        })
     }
 
     /// Convert the `CowStr` into an owned `String`.
     pub fn into_string(self) -> String {
-        match self {
-            CowStr::Boxed(b) => b.into(),
-            CowStr::Borrowed(b) => b.to_owned(),
-            CowStr::Inlined(s) => s.deref().to_owned(),
+        match self.0 {
+            Repr::Boxed(b) => b.into(),
+            Repr::Borrowed(b) => b.to_owned(),
+            Repr::Inlined(s) => s.deref().to_owned(),
         }
+    }
+
+    /// Whether this value borrows its text (test-only storage probe).
+    #[cfg(test)]
+    pub(crate) fn is_borrowed(&self) -> bool {
+        matches!(self.0, Repr::Borrowed(_))
+    }
+
+    /// Whether this value owns its text in a heap allocation (test-only
+    /// storage probe).
+    #[cfg(test)]
+    pub(crate) fn is_boxed(&self) -> bool {
+        matches!(self.0, Repr::Boxed(_))
+    }
+
+    /// Whether this value owns its text inline (test-only storage probe).
+    #[cfg(test)]
+    pub(crate) fn is_inlined(&self) -> bool {
+        matches!(self.0, Repr::Inlined(_))
     }
 }
 
@@ -280,17 +322,11 @@ impl fmt::Display for CowStr<'_> {
     }
 }
 
+/// Formats the text as a quoted string, exactly as [`str`]'s own `Debug` does,
+/// whatever the storage behind it.
 impl fmt::Debug for CowStr<'_> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        if f.alternate() {
-            write!(f, "{:?}", self.as_ref())
-        } else {
-            match self {
-                Self::Boxed(b) => f.debug_tuple("CowStr::Boxed").field(b).finish(),
-                Self::Borrowed(b) => f.debug_tuple("CowStr::Borrowed").field(b).finish(),
-                Self::Inlined(s) => f.debug_tuple("CowStr::Inlined").field(s).finish(),
-            }
-        }
+        fmt::Debug::fmt(self.as_str(), f)
     }
 }
 
@@ -491,23 +527,17 @@ mod tests {
             let short = String::from("0123456789abcde");
             let long = String::from("0123456789abcdefghijklmnopqrstuvwxyz");
 
-            assert!(matches!(
-                detach(CowStr::Borrowed(&short)),
-                CowStr::Inlined(_)
-            ));
+            assert!(detach(CowStr::from(short.as_str())).is_inlined());
 
-            assert!(matches!(detach(CowStr::Borrowed(&long)), CowStr::Boxed(_)));
+            assert!(detach(CowStr::from(long.as_str())).is_boxed());
 
-            assert!(matches!(
-                detach(CowStr::Boxed(long.clone().into_boxed_str())),
-                CowStr::Boxed(_)
-            ));
+            assert!(detach(CowStr::from(long.clone())).is_boxed());
 
-            assert!(matches!(detach(CowStr::from('x')), CowStr::Inlined(_)));
+            assert!(detach(CowStr::from('x')).is_inlined());
 
             // The bytes survive every route.
-            assert_eq!(detach(CowStr::Borrowed(&short)).as_ref(), short);
-            assert_eq!(detach(CowStr::Borrowed(&long)).as_ref(), long);
+            assert_eq!(detach(CowStr::from(short.as_str())).as_ref(), short);
+            assert_eq!(detach(CowStr::from(long.as_str())).as_ref(), long);
         }
 
         #[test]
@@ -526,10 +556,7 @@ mod tests {
             let smort: CowStr = s.into();
             let smort_clone = smort.clone();
 
-            if let CowStr::Inlined(..) = smort_clone {
-            } else {
-                panic!("Expected a Inlined variant!");
-            }
+            assert!(smort_clone.is_inlined(), "Expected a Inlined variant!");
         }
 
         #[test]
@@ -537,22 +564,22 @@ mod tests {
             let s = "some text";
             let cow = Cow::Borrowed(s);
             let actual = CowStr::from(cow);
-            let expected = CowStr::Borrowed(s);
+            let expected = CowStr::from(s);
             assert_eq!(actual, expected);
-            assert!(variant_eq(&actual, &expected));
+            assert!(variant_eq(&actual.0, &expected.0));
 
             let s = "some text".to_string();
             let cow: Cow<str> = Cow::Owned(s.clone());
             let actual = CowStr::from(cow);
-            let expected = CowStr::Boxed(s.into_boxed_str());
+            let expected = CowStr::from(s);
             assert_eq!(actual, expected);
-            assert!(variant_eq(&actual, &expected));
+            assert!(variant_eq(&actual.0, &expected.0));
         }
 
         #[test]
         fn cow_str_to_cow() {
             let s = "some text";
-            let cow_str = CowStr::Borrowed(s);
+            let cow_str = CowStr::from(s);
             let actual = Cow::from(cow_str);
             let expected = Cow::Borrowed(s);
             assert_eq!(actual, expected);
@@ -560,14 +587,14 @@ mod tests {
 
             let s = "s";
             let inline_str: InlineStr = InlineStr::try_from(s).unwrap();
-            let cow_str = CowStr::Inlined(inline_str);
+            let cow_str = CowStr(Repr::Inlined(inline_str));
             let actual = Cow::from(cow_str);
             let expected: Cow<str> = Cow::Owned(s.to_string());
             assert_eq!(actual, expected);
             assert!(variant_eq(&actual, &expected));
 
             let s = "s";
-            let cow_str = CowStr::Boxed(s.to_string().into_boxed_str());
+            let cow_str = CowStr::from(s.to_string());
             let actual = Cow::from(cow_str);
             let expected: Cow<str> = Cow::Owned(s.to_string());
             assert_eq!(actual, expected);
@@ -579,16 +606,16 @@ mod tests {
             let c = 'c';
             let cow: Cow<char> = Cow::Owned(c);
             let actual = CowStr::from(cow);
-            let expected = CowStr::Inlined(InlineStr::from(c));
+            let expected = CowStr::from(c);
             assert_eq!(actual, expected);
-            assert!(variant_eq(&actual, &expected));
+            assert!(variant_eq(&actual.0, &expected.0));
 
             let c = 'c';
             let cow: Cow<char> = Cow::Borrowed(&c);
             let actual = CowStr::from(cow);
-            let expected = CowStr::Inlined(InlineStr::from(c));
+            let expected = CowStr::from(c);
             assert_eq!(actual, expected);
-            assert!(variant_eq(&actual, &expected));
+            assert!(variant_eq(&actual.0, &expected.0));
         }
 
         fn variant_eq<T>(a: &T, b: &T) -> bool {
@@ -624,10 +651,7 @@ mod tests {
             let c = '藏';
             let s: CowStr = c.into();
 
-            assert_eq!(
-                format!("{s:?}"),
-                "CowStr::Inlined(InlineStr { inner: [232, 151, 143, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0], len: 3 })"
-            );
+            assert_eq!(format!("{s:?}"), r#""藏""#);
         }
 
         #[test]
@@ -635,7 +659,7 @@ mod tests {
             let s = "blah blah blah".to_string();
             let s: CowStr = s.into();
 
-            assert_eq!(format!("{s:?}"), "CowStr::Boxed(\"blah blah blah\")");
+            assert_eq!(format!("{s:?}"), r#""blah blah blah""#);
         }
 
         #[test]
@@ -643,63 +667,42 @@ mod tests {
             let s: &'static str = "0123456789abcdefghijklm";
             let s: CowStr = s.into();
 
-            assert_eq!(
-                format!("{s:?}"),
-                "CowStr::Borrowed(\"0123456789abcdefghijklm\")"
-            );
+            assert_eq!(format!("{s:?}"), r#""0123456789abcdefghijklm""#);
         }
 
         #[test]
         fn impl_clone_boxed_long() {
             let s = "this string won't fit in a box".to_owned();
             let s: CowStr = s.into();
-            if let CowStr::Boxed(_) = s {
-            } else {
-                panic!("Expected Boxed case");
-            }
+            assert!(s.is_boxed(), "Expected Boxed case");
 
             let s2 = s.clone();
             assert_eq!(s.deref(), s2.deref());
 
-            if let CowStr::Boxed(_) = s2 {
-            } else {
-                panic!("Expected Boxed clone");
-            }
+            assert!(s2.is_boxed(), "Expected Boxed clone");
         }
 
         #[test]
         fn impl_clone_borrowed() {
             let s = "this long string is borrowed";
             let s: CowStr = s.into();
-            if let CowStr::Borrowed(_) = s {
-            } else {
-                panic!("Expected Borrowed case");
-            }
+            assert!(s.is_borrowed(), "Expected Borrowed case");
 
             let s2 = s.clone();
             assert_eq!(s.deref(), s2.deref());
 
-            if let CowStr::Borrowed(_) = s2 {
-            } else {
-                panic!("Expected Borrowed clone");
-            }
+            assert!(s2.is_borrowed(), "Expected Borrowed clone");
         }
 
         #[test]
         fn impl_clone_inlined() {
             let s: CowStr = 's'.into();
-            if let CowStr::Inlined(_) = s {
-            } else {
-                panic!("Expected Inlined case");
-            }
+            assert!(s.is_inlined(), "Expected Inlined case");
 
             let s2 = s.clone();
             assert_eq!(s.deref(), s2.deref());
 
-            if let CowStr::Inlined(_) = s2 {
-            } else {
-                panic!("Expected Inlined clone");
-            }
+            assert!(s2.is_inlined(), "Expected Inlined clone");
         }
 
         #[test]
@@ -714,16 +717,13 @@ mod tests {
             let expected = hasher.finish();
 
             let s: CowStr = '🍔'.into();
-            if let CowStr::Inlined(_) = s {
-            } else {
-                panic!("Expected Inlined case");
-            }
+            assert!(s.is_inlined(), "Expected Inlined case");
             let mut hasher = DefaultHasher::new();
             s.hash(&mut hasher);
             let actual = hasher.finish();
             assert_eq!(expected, actual);
 
-            let s = CowStr::Borrowed("🍔");
+            let s = CowStr::from("🍔");
             let mut hasher = DefaultHasher::new();
             s.hash(&mut hasher);
             let actual = hasher.finish();
@@ -731,10 +731,7 @@ mod tests {
 
             let s = "🍔".to_owned();
             let s: CowStr = s.into();
-            if let CowStr::Boxed(_) = s {
-            } else {
-                panic!("Expected Boxed case");
-            }
+            assert!(s.is_boxed(), "Expected Boxed case");
             let mut hasher = DefaultHasher::new();
             s.hash(&mut hasher);
             assert_eq!(expected, actual);
@@ -746,10 +743,29 @@ mod tests {
             let s: CowStr = s.into();
             assert_eq!(s.deref(), "xyz");
 
-            if let CowStr::Borrowed(_) = s {
-            } else {
-                panic!("Expected Borrowed case");
-            }
+            assert!(s.is_borrowed(), "Expected Borrowed case");
+        }
+
+        #[test]
+        fn as_str() {
+            assert_eq!(CowStr::from("xyz").as_str(), "xyz");
+            assert_eq!(CowStr::from("xyz".to_string()).as_str(), "xyz");
+            assert_eq!(CowStr::from('x').as_str(), "x");
+        }
+
+        #[test]
+        fn as_borrowed() {
+            // The returned slice carries the source lifetime, so it outlives
+            // the `CowStr` it came from.
+            let source = String::from("some source text");
+            let borrowed = {
+                let s = CowStr::from(source.as_str());
+                s.as_borrowed()
+            };
+            assert_eq!(borrowed, Some("some source text"));
+
+            assert_eq!(CowStr::from("owned".to_string()).as_borrowed(), None);
+            assert_eq!(CowStr::from('x').as_borrowed(), None);
         }
 
         #[test]
@@ -763,10 +779,7 @@ mod tests {
         fn into_string_boxed() {
             let s = "this string won't fit in a box".to_owned();
             let s: CowStr = s.into();
-            if let CowStr::Boxed(_) = s {
-            } else {
-                panic!("Expected Boxed case");
-            }
+            assert!(s.is_boxed(), "Expected Boxed case");
 
             let s2 = s.into_string();
             assert_eq!(&s2, "this string won't fit in a box");
@@ -776,10 +789,7 @@ mod tests {
         fn into_string_borrowed() {
             let s = "this long string is borrowed";
             let s: CowStr = s.into();
-            if let CowStr::Borrowed(_) = s {
-            } else {
-                panic!("Expected Borrowed case");
-            }
+            assert!(s.is_borrowed(), "Expected Borrowed case");
 
             let s2 = s.into_string();
             assert_eq!(&s2, "this long string is borrowed");
@@ -788,10 +798,7 @@ mod tests {
         #[test]
         fn into_string_inlined() {
             let s: CowStr = 's'.into();
-            if let CowStr::Inlined(_) = s {
-            } else {
-                panic!("Expected Inlined case");
-            }
+            assert!(s.is_inlined(), "Expected Inlined case");
 
             let s2 = s.into_string();
             assert_eq!(&s2, "s");

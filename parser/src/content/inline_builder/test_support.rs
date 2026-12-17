@@ -69,7 +69,7 @@ pub(super) fn assert_text(node: &InlineNode<'_>, data: &str, line: usize, col: u
     match node {
         InlineNode::Text { value, location } => {
             assert!(
-                matches!(value, CowStr::Borrowed(_)),
+                value.is_borrowed(),
                 "text value should borrow from source, got {value:?}"
             );
             assert_eq!(value.as_ref(), data);

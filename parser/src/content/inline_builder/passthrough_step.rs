@@ -1392,7 +1392,7 @@ mod tests {
         match &nodes[0] {
             InlineNode::Raw { value, .. } => {
                 assert!(
-                    matches!(value, CowStr::Borrowed(_)),
+                    value.is_borrowed(),
                     "triple-plus content should borrow from source, got {value:?}"
                 );
             }
@@ -1442,7 +1442,7 @@ mod tests {
 
         match &nodes[0] {
             InlineNode::Raw { value, .. } => {
-                assert!(matches!(value, CowStr::Boxed(_)), "got {value:?}");
+                assert!(value.is_boxed(), "got {value:?}");
             }
             other => panic!("expected Raw, got {other:?}"),
         }

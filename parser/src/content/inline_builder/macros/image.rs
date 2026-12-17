@@ -1325,13 +1325,13 @@ mod tests {
         #[test]
         fn image_macro_without_target_is_left_literal() {
             let content = apply_macros("image:[]");
-            assert_eq!(content.rendered, CowStr::Borrowed("image:[]"));
+            assert_eq!(content.rendered, CowStr::from("image:[]"));
         }
 
         #[test]
         fn icon_macro_without_target_is_left_literal() {
             let content = apply_macros("icon:[]");
-            assert_eq!(content.rendered, CowStr::Borrowed("icon:[]"));
+            assert_eq!(content.rendered, CowStr::from("icon:[]"));
         }
 
         // Same, with alt text in the brackets and surrounding text: the macro
@@ -1339,7 +1339,7 @@ mod tests {
         #[test]
         fn image_macro_without_target_but_with_alt_text_is_left_literal() {
             let content = apply_macros("See image:[alt] here.");
-            assert_eq!(content.rendered, CowStr::Borrowed("See image:[alt] here."));
+            assert_eq!(content.rendered, CowStr::from("See image:[alt] here."));
         }
 
         // Only the *trailing* portion of the target is optional, so a
@@ -1349,11 +1349,7 @@ mod tests {
             let content = apply_macros("image:a[Alt]");
             assert_eq!(
                 content.rendered,
-                CowStr::Boxed(
-                    r#"<span class="image"><img src="a" alt="Alt"></span>"#
-                        .to_string()
-                        .into_boxed_str()
-                )
+                CowStr::from(r#"<span class="image"><img src="a" alt="Alt"></span>"#.to_string())
             );
         }
     }
@@ -1487,7 +1483,7 @@ mod tests {
 
         // The target borrows from source (no allocation), and the alt is the
         // supplied positional value.
-        assert!(matches!(image.target, CowStr::Borrowed(_)));
+        assert!(image.target.is_borrowed());
         assert_eq!(image.target.as_ref(), "sunset.jpg");
         assert_eq!(image.alt.as_deref(), Some("Sunset"));
         assert_eq!(image.width, None);
