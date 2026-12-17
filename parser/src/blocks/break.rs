@@ -19,7 +19,11 @@ pub struct Break<'src> {
 }
 
 /// A break may be one of two different types.
+///
+/// This enum is `non_exhaustive`: further break types may be recognized as the
+/// parser grows, so a host matching on it needs a catch-all arm.
 #[derive(Clone, Copy, Eq, Hash, PartialEq)]
+#[non_exhaustive]
 pub enum BreakType {
     /// A thematic break (aka horizontal rule).
     Thematic,

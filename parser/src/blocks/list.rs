@@ -522,7 +522,11 @@ impl std::fmt::Debug for ListBlock<'_> {
 }
 
 /// Represents the type of a list.
+///
+/// This enum is `non_exhaustive`: further list types may be recognized as the
+/// parser grows, so a host matching on it needs a catch-all arm.
 #[derive(Clone, Copy, Eq, Hash, PartialEq)]
+#[non_exhaustive]
 pub enum ListType {
     /// An unordered list is a list with items prefixed with symbol, such as a
     /// disc (aka bullet).
