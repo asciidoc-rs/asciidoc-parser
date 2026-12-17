@@ -1,7 +1,9 @@
 use crate::{
     HasSpan, Parser, Span,
     attributes::{Attrlist, AttrlistContext},
-    blocks::{ChildBlocks, CommonMetadata, ContentModel, IsBlock, metadata::BlockMetadata},
+    blocks::{
+        ChildBlocks, CommonMetadata, ContentModel, IsBlock, IsBlockSealed, metadata::BlockMetadata,
+    },
     content::Content,
     span::MatchedItem,
     strings::CowStr,
@@ -141,6 +143,8 @@ impl<'src> TocBlock<'src> {
         &self.macro_attrlist
     }
 }
+
+impl<'src> IsBlockSealed<'src> for TocBlock<'src> {}
 
 impl<'src> IsBlock<'src> for TocBlock<'src> {
     fn content_model(&self) -> ContentModel {

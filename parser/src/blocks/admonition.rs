@@ -3,8 +3,8 @@ use crate::{
     attributes::Attrlist,
     blocks::{
         AdmonitionVariant, Block, ChildBlocks, CommonMetadata, CompoundDelimitedBlock,
-        ContentModel, IsBlock, ListItemMarker, RawDelimitedBlock, SimpleBlock, TableBlock,
-        metadata::BlockMetadata,
+        ContentModel, IsBlock, IsBlockSealed, ListItemMarker, RawDelimitedBlock, SimpleBlock,
+        TableBlock, metadata::BlockMetadata,
     },
     content::Content,
     document::InterpretedValue,
@@ -382,6 +382,16 @@ pub(crate) fn starts_with_admonition_label(line: Span<'_>) -> bool {
     admonition_paragraph_prefix(line).is_some()
 }
 
+impl<'src> IsBlockSealed<'src> for AdmonitionBlock<'src> {
+    fn child_blocks_mut(&mut self) -> &mut [Block<'src>] {
+        &mut self.blocks
+    }
+
+    fn content_mut(&mut self) -> Option<&mut Content<'src>> {
+        self.content.as_mut()
+    }
+}
+
 impl<'src> IsBlock<'src> for AdmonitionBlock<'src> {
     fn content_model(&self) -> ContentModel {
         self.content_model
@@ -404,14 +414,6 @@ impl<'src> IsBlock<'src> for AdmonitionBlock<'src> {
 
     fn inlines(&self) -> Option<&[InlineNode<'src>]> {
         self.content.as_ref().map(|content| content.inlines())
-    }
-
-    fn child_blocks_mut(&mut self) -> &mut [Block<'src>] {
-        &mut self.blocks
-    }
-
-    fn content_mut(&mut self) -> Option<&mut Content<'src>> {
-        self.content.as_mut()
     }
 
     fn title_source(&self) -> Option<Span<'src>> {

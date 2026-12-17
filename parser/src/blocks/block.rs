@@ -2,9 +2,9 @@ use crate::{
     HasSpan, Parser, Span,
     attributes::Attrlist,
     blocks::{
-        AdmonitionBlock, Break, CompoundDelimitedBlock, ContentModel, IsBlock, ListBlock, ListItem,
-        ListItemMarker, MediaBlock, Preamble, QuoteBlock, RawDelimitedBlock, SectionBlock,
-        SimpleBlock, TableBlock, TocBlock, is_built_in_context,
+        AdmonitionBlock, Break, CompoundDelimitedBlock, ContentModel, IsBlock, IsBlockSealed,
+        ListBlock, ListItem, ListItemMarker, MediaBlock, Preamble, QuoteBlock, RawDelimitedBlock,
+        SectionBlock, SimpleBlock, TableBlock, TocBlock, is_built_in_context,
         media::TargetResolution,
         metadata::{BlockMetadata, DanglingMetadataRun, MetadataContext},
         starts_with_admonition_label,
@@ -1112,9 +1112,9 @@ impl<'src> Block<'src> {
     /// using `resolver` to map targets to destinations and `renderer` to render
     /// the resulting links. Unresolved targets are reported in `warnings`.
     ///
-    /// This drives the recursion uniformly via the [`IsBlock::content_mut`] and
-    /// [`IsBlock::child_blocks_mut`] accessors, so it needs no per-block-type
-    /// special casing.
+    /// This drives the recursion uniformly via the
+    /// [`IsBlockSealed::content_mut`] and [`IsBlockSealed::child_blocks_mut`]
+    /// accessors, so it needs no per-block-type special casing.
     pub(crate) fn resolve_references(
         &mut self,
         resolver: &dyn ReferenceResolver,
@@ -1175,6 +1175,46 @@ impl<'src> Block<'src> {
             Self::Break(b) => b.title_content_mut(),
             Self::Toc(b) => b.title_content_mut(),
             _ => None,
+        }
+    }
+}
+
+impl<'src> IsBlockSealed<'src> for Block<'src> {
+    fn child_blocks_mut(&mut self) -> &mut [Block<'src>] {
+        match self {
+            Self::Simple(b) => b.child_blocks_mut(),
+            Self::Media(b) => b.child_blocks_mut(),
+            Self::Section(b) => b.child_blocks_mut(),
+            Self::List(b) => b.child_blocks_mut(),
+            Self::ListItem(b) => b.child_blocks_mut(),
+            Self::RawDelimited(b) => b.child_blocks_mut(),
+            Self::CompoundDelimited(b) => b.child_blocks_mut(),
+            Self::Admonition(b) => b.child_blocks_mut(),
+            Self::Quote(b) => b.child_blocks_mut(),
+            Self::Table(b) => b.child_blocks_mut(),
+            Self::Preamble(b) => b.child_blocks_mut(),
+            Self::Break(b) => b.child_blocks_mut(),
+            Self::Toc(b) => b.child_blocks_mut(),
+            Self::DocumentAttribute(b) => b.child_blocks_mut(),
+        }
+    }
+
+    fn content_mut(&mut self) -> Option<&mut Content<'src>> {
+        match self {
+            Self::Simple(b) => b.content_mut(),
+            Self::Media(b) => b.content_mut(),
+            Self::Section(b) => b.content_mut(),
+            Self::List(b) => b.content_mut(),
+            Self::ListItem(b) => b.content_mut(),
+            Self::RawDelimited(b) => b.content_mut(),
+            Self::CompoundDelimited(b) => b.content_mut(),
+            Self::Admonition(b) => b.content_mut(),
+            Self::Quote(b) => b.content_mut(),
+            Self::Table(b) => b.content_mut(),
+            Self::Preamble(b) => b.content_mut(),
+            Self::Break(b) => b.content_mut(),
+            Self::Toc(b) => b.content_mut(),
+            Self::DocumentAttribute(b) => b.content_mut(),
         }
     }
 }
@@ -1297,44 +1337,6 @@ impl<'src> IsBlock<'src> for Block<'src> {
             Self::Break(b) => b.raw_context(),
             Self::Toc(b) => b.raw_context(),
             Self::DocumentAttribute(b) => b.raw_context(),
-        }
-    }
-
-    fn child_blocks_mut(&mut self) -> &mut [Block<'src>] {
-        match self {
-            Self::Simple(b) => b.child_blocks_mut(),
-            Self::Media(b) => b.child_blocks_mut(),
-            Self::Section(b) => b.child_blocks_mut(),
-            Self::List(b) => b.child_blocks_mut(),
-            Self::ListItem(b) => b.child_blocks_mut(),
-            Self::RawDelimited(b) => b.child_blocks_mut(),
-            Self::CompoundDelimited(b) => b.child_blocks_mut(),
-            Self::Admonition(b) => b.child_blocks_mut(),
-            Self::Quote(b) => b.child_blocks_mut(),
-            Self::Table(b) => b.child_blocks_mut(),
-            Self::Preamble(b) => b.child_blocks_mut(),
-            Self::Break(b) => b.child_blocks_mut(),
-            Self::Toc(b) => b.child_blocks_mut(),
-            Self::DocumentAttribute(b) => b.child_blocks_mut(),
-        }
-    }
-
-    fn content_mut(&mut self) -> Option<&mut Content<'src>> {
-        match self {
-            Self::Simple(b) => b.content_mut(),
-            Self::Media(b) => b.content_mut(),
-            Self::Section(b) => b.content_mut(),
-            Self::List(b) => b.content_mut(),
-            Self::ListItem(b) => b.content_mut(),
-            Self::RawDelimited(b) => b.content_mut(),
-            Self::CompoundDelimited(b) => b.content_mut(),
-            Self::Admonition(b) => b.content_mut(),
-            Self::Quote(b) => b.content_mut(),
-            Self::Table(b) => b.content_mut(),
-            Self::Preamble(b) => b.content_mut(),
-            Self::Break(b) => b.content_mut(),
-            Self::Toc(b) => b.content_mut(),
-            Self::DocumentAttribute(b) => b.content_mut(),
         }
     }
 

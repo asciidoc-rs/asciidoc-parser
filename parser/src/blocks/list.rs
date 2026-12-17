@@ -2,7 +2,8 @@ use crate::{
     HasSpan, Parser, Span,
     attributes::Attrlist,
     blocks::{
-        Block, ChildBlocks, CommonMetadata, ContentModel, IsBlock, ListItem, ListItemMarker,
+        Block, ChildBlocks, CommonMetadata, ContentModel, IsBlock, IsBlockSealed, ListItem,
+        ListItemMarker,
         metadata::{BlockMetadata, MetadataContext},
     },
     content::Content,
@@ -457,6 +458,12 @@ impl<'src> ListBlock<'src> {
     }
 }
 
+impl<'src> IsBlockSealed<'src> for ListBlock<'src> {
+    fn child_blocks_mut(&mut self) -> &mut [Block<'src>] {
+        &mut self.items
+    }
+}
+
 impl<'src> IsBlock<'src> for ListBlock<'src> {
     fn content_model(&self) -> ContentModel {
         ContentModel::Compound
@@ -464,10 +471,6 @@ impl<'src> IsBlock<'src> for ListBlock<'src> {
 
     fn raw_context(&self) -> CowStr<'src> {
         "list".into()
-    }
-
-    fn child_blocks_mut(&mut self) -> &mut [Block<'src>] {
-        &mut self.items
     }
 
     fn title_source(&self) -> Option<Span<'src>> {

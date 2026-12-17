@@ -3,7 +3,7 @@ use std::fmt::Debug;
 use crate::{
     Span,
     attributes::Attrlist,
-    blocks::{Block, is_built_in_context},
+    blocks::is_built_in_context,
     content::{Content, SubstitutionGroup},
     inlines::InlineNode,
     strings::CowStr,
@@ -19,10 +19,17 @@ use crate::{
 /// block in turn, in document order, converting it to a corresponding chunk of
 /// output.
 ///
-/// This trait implements many of the same core methods as the [`Block`] enum
-/// but provides a mechanism for third-party code to extend the behavior of
-/// blocks.
-pub trait IsBlock<'src>: Debug + Eq + PartialEq {
+/// This trait describes the properties common to every block type in the
+/// parsed document model: [`Block`], each of the concrete block structs it
+/// wraps, and [`Document`](crate::Document).
+///
+/// The trait is sealed: it cannot be implemented outside this crate. Bring it
+/// into scope to call its methods. (A third-party block type could not be
+/// placed in the block tree in any case, and sealing leaves room to add
+/// methods to the trait without a breaking change.)
+///
+/// [`Block`]: crate::blocks::Block
+pub trait IsBlock<'src>: Debug + Eq + PartialEq + sealed::Sealed<'src> {
     /// Returns the [`ContentModel`] for this block.
     fn content_model(&self) -> ContentModel;
 
@@ -167,30 +174,6 @@ pub trait IsBlock<'src>: Debug + Eq + PartialEq {
         'src: 'a,
     {
         self.declared_style()
-    }
-
-    /// Returns a mutable slice of the child blocks contained within this block.
-    ///
-    /// The default returns an empty slice; container blocks override it to
-    /// expose their children for in-place passes such as cross-reference
-    /// resolution. This is a low-level extension hook; to read a block's
-    /// children, use its inherent `child_blocks()` accessor or
-    /// [`FindBlocks::child_blocks()`].
-    ///
-    /// [`FindBlocks::child_blocks()`]: crate::blocks::FindBlocks::child_blocks
-    fn child_blocks_mut(&mut self) -> &mut [Block<'src>] {
-        &mut []
-    }
-
-    /// Returns a mutable reference to this block's own resolvable content — its
-    /// body or description-list term — if any.
-    ///
-    /// The default returns `None`; content-bearing blocks override it. This is
-    /// used by in-place passes such as cross-reference resolution. A section
-    /// keeps the default: its heading is resolved by the document-order title
-    /// pass, not the per-content pass.
-    fn content_mut(&mut self) -> Option<&mut Content<'src>> {
-        None
     }
 
     /// Returns the ID for this block, if present.
@@ -410,6 +393,36 @@ pub trait IsBlock<'src>: Debug + Eq + PartialEq {
     /// customize the substitutions for a particular element.
     fn substitution_group(&self) -> SubstitutionGroup {
         SubstitutionGroup::Normal
+    }
+}
+
+pub(crate) mod sealed {
+    use crate::{blocks::Block, content::Content};
+
+    /// Seals [`IsBlock`](super::IsBlock) and carries the crate-internal
+    /// mutable accessors used by in-place passes over the block tree (such as
+    /// cross-reference resolution).
+    pub trait Sealed<'src> {
+        /// Returns a mutable slice of the child blocks contained within this
+        /// block.
+        ///
+        /// The default returns an empty slice; container blocks override it to
+        /// expose their children for in-place passes such as cross-reference
+        /// resolution.
+        fn child_blocks_mut(&mut self) -> &mut [Block<'src>] {
+            &mut []
+        }
+
+        /// Returns a mutable reference to this block's own resolvable content
+        /// — its body or description-list term — if any.
+        ///
+        /// The default returns `None`; content-bearing blocks override it. This
+        /// is used by in-place passes such as cross-reference resolution. A
+        /// section keeps the default: its heading is resolved by the
+        /// document-order title pass, not the per-content pass.
+        fn content_mut(&mut self) -> Option<&mut Content<'src>> {
+            None
+        }
     }
 }
 

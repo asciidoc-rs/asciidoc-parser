@@ -6,8 +6,9 @@ use crate::{
     HasSpan, Parser, Span,
     attributes::Attrlist,
     blocks::{
-        Block, ChildBlocks, CommonMetadata, ContentModel, IsBlock, SectionNumber, SectionType,
-        caption::assign_block_caption, metadata::BlockMetadata, parse_utils::parse_blocks_until,
+        Block, ChildBlocks, CommonMetadata, ContentModel, IsBlock, IsBlockSealed, SectionNumber,
+        SectionType, caption::assign_block_caption, metadata::BlockMetadata,
+        parse_utils::parse_blocks_until,
     },
     content::{Content, SubstitutionGroup},
     document::{Footnote, InterpretedValue, TocConfig, TocMode},
@@ -594,6 +595,8 @@ impl<'src> TableBlock<'src> {
         }
     }
 }
+
+impl<'src> IsBlockSealed<'src> for TableBlock<'src> {}
 
 impl<'src> IsBlock<'src> for TableBlock<'src> {
     fn content_model(&self) -> ContentModel {

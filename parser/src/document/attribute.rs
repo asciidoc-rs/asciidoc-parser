@@ -5,7 +5,7 @@ use regex::Regex;
 use crate::{
     HasSpan, Parser, Span,
     attributes::Attrlist,
-    blocks::{ContentModel, IsBlock},
+    blocks::{ContentModel, IsBlock, IsBlockSealed},
     content::{Content, SubstitutionGroup},
     span::MatchedItem,
     strings::CowStr,
@@ -193,6 +193,8 @@ impl<'src> HasSpan<'src> for Attribute<'src> {
         self.source
     }
 }
+
+impl<'src> IsBlockSealed<'src> for Attribute<'src> {}
 
 impl<'src> IsBlock<'src> for Attribute<'src> {
     fn content_model(&self) -> ContentModel {

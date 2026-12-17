@@ -7,7 +7,9 @@ use self_cell::self_cell;
 use crate::{
     HasSpan, Parser, Span,
     attributes::Attrlist,
-    blocks::{Block, ContentModel, IsBlock, Preamble, parse_utils::parse_blocks_until},
+    blocks::{
+        Block, ContentModel, IsBlock, IsBlockSealed, Preamble, parse_utils::parse_blocks_until,
+    },
     document::{
         Author, Catalog, Docinfo, DocinfoLocation, Header, InterpretedValue, TocConfig, TocMode,
         title_freeze::FrozenTitles,
@@ -752,6 +754,8 @@ fn sort_warnings(warnings: &mut [Warning<'_>]) {
         )
     });
 }
+
+impl<'src> IsBlockSealed<'src> for Document {}
 
 impl<'src> IsBlock<'src> for Document {
     fn content_model(&self) -> ContentModel {

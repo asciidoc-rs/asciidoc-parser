@@ -2,8 +2,8 @@ use crate::{
     HasSpan, Parser, Span,
     attributes::Attrlist,
     blocks::{
-        Block, ChildBlocks, CommonMetadata, ContentModel, IsBlock, caption::assign_block_caption,
-        metadata::BlockMetadata, parse_utils::parse_blocks_until,
+        Block, ChildBlocks, CommonMetadata, ContentModel, IsBlock, IsBlockSealed,
+        caption::assign_block_caption, metadata::BlockMetadata, parse_utils::parse_blocks_until,
     },
     content::Content,
     internal::debug::DebugSliceReference,
@@ -208,6 +208,12 @@ impl<'src> CompoundDelimitedBlock<'src> {
     }
 }
 
+impl<'src> IsBlockSealed<'src> for CompoundDelimitedBlock<'src> {
+    fn child_blocks_mut(&mut self) -> &mut [Block<'src>] {
+        &mut self.blocks
+    }
+}
+
 impl<'src> IsBlock<'src> for CompoundDelimitedBlock<'src> {
     fn content_model(&self) -> ContentModel {
         ContentModel::Compound
@@ -215,10 +221,6 @@ impl<'src> IsBlock<'src> for CompoundDelimitedBlock<'src> {
 
     fn raw_context(&self) -> CowStr<'src> {
         self.context.clone()
-    }
-
-    fn child_blocks_mut(&mut self) -> &mut [Block<'src>] {
-        &mut self.blocks
     }
 
     fn title_source(&self) -> Option<Span<'src>> {

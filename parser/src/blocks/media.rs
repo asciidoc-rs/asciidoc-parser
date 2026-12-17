@@ -2,7 +2,8 @@ use crate::{
     HasSpan, Parser, Span,
     attributes::{Attrlist, AttrlistContext},
     blocks::{
-        ChildBlocks, CommonMetadata, ContentModel, IsBlock, caption, metadata::BlockMetadata,
+        ChildBlocks, CommonMetadata, ContentModel, IsBlock, IsBlockSealed, caption,
+        metadata::BlockMetadata,
     },
     content::{Content, substitute_attributes_in_macro_target},
     span::MatchedItem,
@@ -335,6 +336,8 @@ impl<'src> MediaBlock<'src> {
         &self.macro_attrlist
     }
 }
+
+impl<'src> IsBlockSealed<'src> for MediaBlock<'src> {}
 
 impl<'src> IsBlock<'src> for MediaBlock<'src> {
     fn content_model(&self) -> ContentModel {
