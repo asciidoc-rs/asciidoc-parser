@@ -5529,15 +5529,10 @@ mod tests {
         };
 
         /// Serves `body(target)` for every target and counts the calls.
+        #[derive(Debug)]
         struct FanOutHandler {
             calls: Rc<Cell<usize>>,
             body: fn(&str) -> String,
-        }
-
-        impl std::fmt::Debug for FanOutHandler {
-            fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-                f.debug_struct("FanOutHandler").finish_non_exhaustive()
-            }
         }
 
         impl IncludeFileHandler for FanOutHandler {
