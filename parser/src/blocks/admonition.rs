@@ -2,8 +2,9 @@ use crate::{
     HasSpan, Parser, Span,
     attributes::Attrlist,
     blocks::{
-        AdmonitionVariant, Block, ChildBlocks, CompoundDelimitedBlock, ContentModel, IsBlock,
-        ListItemMarker, RawDelimitedBlock, SimpleBlock, TableBlock, metadata::BlockMetadata,
+        AdmonitionVariant, Block, ChildBlocks, CommonMetadata, CompoundDelimitedBlock,
+        ContentModel, IsBlock, ListItemMarker, RawDelimitedBlock, SimpleBlock, TableBlock,
+        metadata::BlockMetadata,
     },
     content::Content,
     document::InterpretedValue,
@@ -39,11 +40,7 @@ pub struct AdmonitionBlock<'src> {
     content: Option<Content<'src>>,
     blocks: Vec<Block<'src>>,
     source: Span<'src>,
-    title_source: Option<Span<'src>>,
-    title: Option<Content<'src>>,
-    anchor: Option<Span<'src>>,
-    anchor_reftext: Option<Span<'src>>,
-    attrlist: Option<Attrlist<'src>>,
+    meta: CommonMetadata<'src>,
 }
 
 impl<'src> AdmonitionBlock<'src> {
@@ -66,7 +63,7 @@ impl<'src> AdmonitionBlock<'src> {
     /// goes through the read-only [`IsBlock::title`]/[`IsBlock::title_content`]
     /// accessors.
     pub(crate) fn title_content_mut(&mut self) -> Option<&mut Content<'src>> {
-        self.title.as_mut()
+        self.meta.title_mut()
     }
 
     /// Parse an admonition block, if the given metadata and content describe
@@ -279,11 +276,7 @@ impl<'src> AdmonitionBlock<'src> {
                     content,
                     blocks,
                     source,
-                    title_source: metadata.title_source,
-                    title: metadata.title.clone(),
-                    anchor: metadata.anchor,
-                    anchor_reftext: metadata.anchor_reftext,
-                    attrlist: metadata.attrlist.clone(),
+                    meta: CommonMetadata::from_metadata(metadata),
                 },
                 after,
             }),
@@ -419,27 +412,27 @@ impl<'src> IsBlock<'src> for AdmonitionBlock<'src> {
     }
 
     fn title_source(&'src self) -> Option<Span<'src>> {
-        self.title_source
+        self.meta.title_source()
     }
 
     fn title(&self) -> Option<&str> {
-        self.title.as_ref().map(Content::rendered_str)
+        self.meta.title().map(Content::rendered_str)
     }
 
     fn title_content(&self) -> Option<&Content<'src>> {
-        self.title.as_ref()
+        self.meta.title()
     }
 
     fn anchor(&'src self) -> Option<Span<'src>> {
-        self.anchor
+        self.meta.anchor()
     }
 
     fn anchor_reftext(&'src self) -> Option<Span<'src>> {
-        self.anchor_reftext
+        self.meta.anchor_reftext()
     }
 
     fn attrlist(&'src self) -> Option<&'src Attrlist<'src>> {
-        self.attrlist.as_ref()
+        self.meta.attrlist()
     }
 }
 
@@ -459,11 +452,11 @@ impl std::fmt::Debug for AdmonitionBlock<'_> {
             .field("content", &self.content)
             .field("blocks", &DebugSliceReference(&self.blocks))
             .field("source", &self.source)
-            .field("title_source", &self.title_source)
-            .field("title", &self.title)
-            .field("anchor", &self.anchor)
-            .field("anchor_reftext", &self.anchor_reftext)
-            .field("attrlist", &self.attrlist)
+            .field("title_source", &self.meta.title_source())
+            .field("title", &self.meta.title())
+            .field("anchor", &self.meta.anchor())
+            .field("anchor_reftext", &self.meta.anchor_reftext())
+            .field("attrlist", &self.meta.attrlist())
             .finish()
     }
 }

@@ -1673,6 +1673,35 @@ fn is_plausible_style_name(style: &str) -> bool {
 mod tests {
     #![allow(clippy::unwrap_used)]
 
+    mod memory {
+        use crate::{
+            Parser, Span,
+            blocks::{Block, parse_utils::parse_blocks_until},
+        };
+
+        /// `Block` is the element type of every child-block vector in the
+        /// tree, so its size is paid once per block in a document. It is the
+        /// size of its largest variant; keep the rarely-set metadata out of
+        /// line (see `CommonMetadata`) so it stays small.
+        #[test]
+        #[cfg(target_pointer_width = "64")]
+        fn block_stays_small() {
+            let size = std::mem::size_of::<Block>();
+            assert!(size <= 296, "Block is {size} bytes");
+        }
+
+        #[test]
+        fn parsed_blocks_hold_no_spare_capacity() {
+            let mut parser = Parser::default();
+            let blocks = parse_blocks_until(Span::new("a\n\nb\n\nc\n"), |_, _| false, &mut parser)
+                .item
+                .item;
+
+            assert_eq!(blocks.len(), 3);
+            assert_eq!(blocks.capacity(), blocks.len());
+        }
+    }
+
     mod unknown_block_style {
         use crate::{
             Parser,

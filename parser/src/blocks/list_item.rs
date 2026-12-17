@@ -2,8 +2,8 @@ use crate::{
     HasSpan, Parser, Span,
     attributes::Attrlist,
     blocks::{
-        Block, ChildBlocks, CompoundDelimitedBlock, ContentModel, IsBlock, ListBlock,
-        ListItemMarker, RawDelimitedBlock, SimpleBlock,
+        Block, ChildBlocks, CommonMetadata, CompoundDelimitedBlock, ContentModel, IsBlock,
+        ListBlock, ListItemMarker, RawDelimitedBlock, SimpleBlock,
         block::BlockParseOutcome,
         metadata::{BlockMetadata, MetadataContext},
     },
@@ -26,9 +26,7 @@ pub struct ListItem<'src> {
     marker: ListItemMarker<'src>,
     blocks: Vec<Block<'src>>,
     source: Span<'src>,
-    anchor: Option<Span<'src>>,
-    anchor_reftext: Option<Span<'src>>,
-    attrlist: Option<Attrlist<'src>>,
+    meta: CommonMetadata<'src>,
     checkbox: Option<bool>,
     has_empty_principal_text: bool,
 }
@@ -693,14 +691,23 @@ impl<'src> ListItem<'src> {
 
         let source = source.trim_remainder(next).trim_trailing_whitespace();
 
+        // Most items hold a single block, but the first push into an empty
+        // vector reserves room for four; give the slack back now that the
+        // item's blocks are final.
+        blocks.shrink_to_fit();
+
         Some(MatchedItem {
             item: Self {
                 marker,
                 blocks,
                 source,
-                anchor: metadata.anchor,
-                anchor_reftext: metadata.anchor_reftext,
-                attrlist: metadata.attrlist.clone(),
+                meta: CommonMetadata::new(
+                    None,
+                    None,
+                    metadata.anchor,
+                    metadata.anchor_reftext,
+                    metadata.attrlist.clone(),
+                ),
                 checkbox,
                 has_empty_principal_text,
             },
@@ -785,15 +792,15 @@ impl<'src> IsBlock<'src> for ListItem<'src> {
     }
 
     fn anchor(&'src self) -> Option<Span<'src>> {
-        self.anchor
+        self.meta.anchor()
     }
 
     fn anchor_reftext(&'src self) -> Option<Span<'src>> {
-        self.anchor_reftext
+        self.meta.anchor_reftext()
     }
 
     fn attrlist(&'src self) -> Option<&'src Attrlist<'src>> {
-        self.attrlist.as_ref()
+        self.meta.attrlist()
     }
 }
 
@@ -809,9 +816,9 @@ impl std::fmt::Debug for ListItem<'_> {
             .field("marker", &self.marker)
             .field("blocks", &DebugSliceReference(&self.blocks))
             .field("source", &self.source)
-            .field("anchor", &self.anchor)
-            .field("anchor_reftext", &self.anchor_reftext)
-            .field("attrlist", &self.attrlist)
+            .field("anchor", &self.meta.anchor())
+            .field("anchor_reftext", &self.meta.anchor_reftext())
+            .field("attrlist", &self.meta.attrlist())
             .field("checkbox", &self.checkbox)
             .field("has_empty_principal_text", &self.has_empty_principal_text)
             .finish()
@@ -855,6 +862,13 @@ mod tests {
         assert!(warnings.is_empty());
 
         result
+    }
+
+    #[test]
+    fn blocks_hold_no_spare_capacity() {
+        let li = li_parse("- blah").unwrap().item;
+        assert_eq!(li.blocks.len(), 1);
+        assert_eq!(li.blocks.capacity(), li.blocks.len());
     }
 
     #[test]
