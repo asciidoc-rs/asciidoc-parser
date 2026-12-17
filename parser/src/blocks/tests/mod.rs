@@ -1002,16 +1002,33 @@ mod dangling_metadata {
     /// their spans compares all of the text after them, which made each line
     /// cost time in proportion to the rest of the document.
     ///
-    /// A large passthrough block after each run makes that cost plain even for
-    /// a modest number of lines, while being cheap to parse. See the tests
-    /// above regarding the budget. Its linear cost alone takes several
-    /// seconds on a slower CI runner, so the budget is larger here.
+    /// A large passthrough block after each run makes that cost plain: with
+    /// the quadratic comparison, every line of the run pays for the whole
+    /// block. Rather than a fixed time budget, which only measures how fast
+    /// the machine is (a coverage build on a slow CI runner took longer than
+    /// 10 seconds for the linear case; see issue #1498), the test compares
+    /// times measured in the same process. Parsing the run
+    /// followed by the block must take little more than parsing the run alone
+    /// plus parsing the block alone. The quadratic comparison makes it take
+    /// many times longer.
     #[test]
     fn metadata_scan_does_not_compare_the_rest_of_the_document() {
-        let lines = 100_000;
-        let budget = Duration::from_secs(15);
+        let lines = 20_000;
 
         let tail = format!("++++\n{}\n++++\n", "x".repeat(16 * 1024 * 1024));
+
+        // Times one parse of `source`, checking that it produced at least
+        // `min_blocks` blocks so that a parse that dropped content cannot pass
+        // as a fast one.
+        let time_to_parse = |source: &str, min_blocks: usize| {
+            let start = Instant::now();
+            let doc = Parser::default().parse(source);
+            let elapsed = start.elapsed();
+            assert!(doc.child_blocks().count() >= min_blocks);
+            elapsed
+        };
+
+        let tail_alone = time_to_parse(&tail, 1);
 
         // Each run exercises one comparison: metadata looked past from a
         // comment, comment lines looked past from metadata, and anchor lines
@@ -1021,22 +1038,30 @@ mod dangling_metadata {
             ("[.r]\n", "// c\n"),
             ("", "[[1bad]]\n"),
         ] {
-            let mut source = String::from(head);
-            source.push_str(&line.repeat(lines));
-            source.push_str("para\n\n");
-            source.push_str(&tail);
+            let mut run = String::from(head);
+            run.push_str(&line.repeat(lines));
+            run.push_str("para\n\n");
 
-            let start = Instant::now();
-            let doc = Parser::default().parse(&source);
-            let elapsed = start.elapsed();
+            let run_alone = time_to_parse(&run, 1);
+
+            // Linear time puts the combined parse close to `run_alone +
+            // tail_alone`; the factor of 2 leaves room for noise between
+            // measurements.
+            let limit = 2 * (run_alone + tail_alone);
+
+            // One slow parse on a loaded machine should not decide the result,
+            // so the combined parse is measured twice and the faster time
+            // counts. The combined input must keep both the paragraph and the
+            // passthrough block.
+            let source = format!("{run}{tail}");
+            let together = time_to_parse(&source, 2).min(time_to_parse(&source, 2));
 
             assert!(
-                elapsed < budget,
-                "parsing {lines} lines of {line:?} before a large block took {elapsed:?}, \
-                 exceeding the {budget:?} budget"
+                together < limit,
+                "parsing {lines} lines of {line:?} before a large block took {together:?}, \
+                 more than twice the {run_alone:?} for the lines alone plus the {tail_alone:?} \
+                 for the block alone"
             );
-
-            assert!(doc.child_blocks().count() >= 2);
         }
     }
 }
