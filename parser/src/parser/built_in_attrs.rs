@@ -559,6 +559,18 @@ fn build_built_in_attrs() -> HashMap<String, AttributeValue> {
     // ### Security attributes
     attrs.insert("max-include-depth".to_owned(), set(ApiOnly, "64"));
 
+    // The total include budget for one document: how many include directives
+    // may be resolved (`max-include-count`) and how many bytes of included
+    // content may be merged (`max-include-size`, 64 MiB), counted across every
+    // nesting level. `max-include-depth` alone bounds only how deep includes
+    // nest, not how many there are, so a file that includes itself twice would
+    // otherwise expand to 2^64 copies. Asciidoctor has no such limit; these are
+    // a deliberate divergence. Like `max-include-depth` they are `ApiOnly`, so
+    // a hostile document cannot raise its own budget; an API caller that
+    // trusts its input can raise either one, or unset it to remove the limit.
+    attrs.insert("max-include-count".to_owned(), set(ApiOnly, "10000"));
+    attrs.insert("max-include-size".to_owned(), set(ApiOnly, "67108864"));
+
     // The maximum depth of nested block structures (a delimited block's body, a
     // section body, a table cell, a nested list) the parser will descend into.
     // Each level parses on a fresh native call stack, so an unbounded document

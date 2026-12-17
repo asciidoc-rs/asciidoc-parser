@@ -9,12 +9,11 @@
 //! recursive includes). A file whose content is exactly `!` resolves as not
 //! found.
 //!
-//! The include depth is capped at 6 (and the document cannot raise it).
-//! Without the cap, a file that includes itself more than once expands
-//! exponentially up to the default depth of 64, and every run ends in that
-//! one known out-of-memory.
-//
-// TODO: Lift the cap once the parser bounds total include expansion (#1443).
+//! The default include depth applies, but the total include budget is
+//! lowered to 200 includes and 1 MiB of included content (and the document
+//! cannot raise either). The parser's defaults (10000 includes and 64 MiB)
+//! bound the expansion too, but a run that spends all of that budget takes
+//! long enough to read as a timeout.
 
 #![no_main]
 
@@ -75,7 +74,8 @@ fuzz_target!(|data: &[u8]| {
     let files = pieces.map(str::to_owned).collect();
 
     let doc = Parser::default()
-        .with_intrinsic_attribute("max-include-depth", "6", ModificationContext::ApiOnly)
+        .with_intrinsic_attribute("max-include-count", "200", ModificationContext::ApiOnly)
+        .with_intrinsic_attribute("max-include-size", "1048576", ModificationContext::ApiOnly)
         .with_safe_mode(safe_mode)
         .with_include_file_handler(FuzzIncludeHandler { files })
         .parse(source);

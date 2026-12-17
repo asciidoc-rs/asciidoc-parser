@@ -36,7 +36,7 @@ use crate::{
             user_home_default,
         },
         is_datetime_attribute,
-        preprocessor::preprocess,
+        preprocessor::{IncludeBudget, preprocess},
         safe_mode::masked_doc_path,
     },
     warnings::{Warning, WarningType},
@@ -325,6 +325,16 @@ pub struct Parser {
     /// the two cannot be merged.
     pub(crate) owned_subsource_depth: usize,
 
+    /// How much of the document's total include budget (`max-include-count`
+    /// and `max-include-size`) has been spent so far. It lives on the parser,
+    /// not on a single preprocessor pass, because an AsciiDoc table cell is
+    /// preprocessed in a pass of its own and must draw on the same budget as
+    /// the rest of the document. Each pass runs on a clone of the parser, so
+    /// the budget is shared through an `Rc` rather than copied;
+    /// [`parse_deferred`](Self::parse_deferred) replaces it with a fresh one at
+    /// the start of each parse, which also detaches it from any clone.
+    pub(crate) include_budget: Rc<Cell<IncludeBudget>>,
+
     /// Number of nested block-parsing scopes currently open on the call stack.
     ///
     /// Every level of block nesting — a delimited block's body, a section body,
@@ -596,6 +606,7 @@ impl Default for Parser {
             locked_attribute_names: HashSet::new(),
             nested_document_depth: 0,
             owned_subsource_depth: 0,
+            include_budget: Rc::default(),
             block_nesting_depth: 0,
             block_nesting_limit: Self::DEFAULT_MAX_BLOCK_NESTING,
             source_map: None,
@@ -753,6 +764,9 @@ impl Parser {
         // source reaches the preprocessor or header parser.
         let stripped_source = self.skip_front_matter(source);
         let source = stripped_source.as_deref().unwrap_or(source);
+
+        // Start each parse with the whole include budget available.
+        self.include_budget = Rc::default();
 
         let (preprocessed_source, source_map, preprocessor_warnings, includes) =
             preprocess(source, self);

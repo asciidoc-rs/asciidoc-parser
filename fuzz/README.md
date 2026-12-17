@@ -62,14 +62,10 @@ GitHub issue.
 
 These are filed but not yet fixed, so the targets can still report them:
 
-* [#1443] — includes can expand exponentially before `max-include-depth`
-  stops them. The `include` target caps the depth at 6 so this does not end
-  every run.
 * [#1444] — a huge column count in `cols` (e.g. `cols="88888881"`) allocates
   unbounded memory. Both `parse` and `render` can report it as an
   out-of-memory.
 
-[#1443]: https://github.com/asciidoc-rs/asciidoc-parser/issues/1443
 [#1444]: https://github.com/asciidoc-rs/asciidoc-parser/issues/1444
 
 ## CI
