@@ -1,4 +1,4 @@
-use std::{borrow::Cow, sync::LazyLock};
+use std::{borrow::Cow, num::IntErrorKind, sync::LazyLock};
 
 use regex::{Captures, Regex, Replacer};
 
@@ -902,7 +902,7 @@ impl<'p> PreprocessorState<'p> {
             // selected, re-indented lines.
             let (selected, tag_diagnostics) =
                 select_included_lines(include_content.content(), &attrlist);
-            let (selected, nested_reindent) =
+            let (selected, nested_reindent, clamped_widths) =
                 reindent_included_lines(selected, &attrlist, self.parser);
 
             // Merging this content must not take the document's included
@@ -935,6 +935,16 @@ impl<'p> PreprocessorState<'p> {
             // that was never found) is reported against the include
             // directive's own cursor.
             self.emit_tag_filter_warnings(&tag_diagnostics, file_name, source_line_number);
+
+            // So is an `indent` or `tabsize` width that had to be clamped.
+            for warning in clamped_widths {
+                self.warnings.push(DeferredWarning {
+                    offset: self.output.len(),
+                    len: 0,
+                    warning,
+                    origin: Some(SourceLine(to_owned(file_name), source_line_number)),
+                });
+            }
 
             // The parser only handles UTF-8 content, so an `encoding`
             // attribute requesting any other encoding cannot be honored
@@ -2704,27 +2714,57 @@ impl Reindented {
 /// The returned [`Reindented`] records, per line, whether the content was
 /// changed (and by which transform), so the preprocessor can mark the
 /// corresponding source-map segments as non-verbatim.
+///
+/// Both widths are clamped to [`MAX_INDENT_WIDTH`]; the returned warnings name
+/// each width that was clamped (only when the clamped width was actually used).
 fn reindent_included_lines(
     text: String,
     attrlist: &Attrlist<'_>,
     parser: &Parser,
-) -> (String, Reindented) {
+) -> (String, Reindented, Vec<WarningType>) {
     // Asciidoctor coerces the value with `String#to_i` (a non-numeric value
     // yields 0). A negative value disables indentation normalization.
     let indent: Option<i64> = attrlist
         .named_attribute("indent")
-        .map(|a| a.value().trim().parse().unwrap_or(0));
+        .map(|a| parse_width(a.value()));
 
     let tab_size = match parser.attribute_value("tabsize") {
-        InterpretedValue::Value(v) => v.trim().parse().unwrap_or(0),
+        InterpretedValue::Value(v) => parse_width(&v),
         _ => 0,
     };
 
     let expand = tab_size > 0 && text.contains('\t');
     let apply_indent = matches!(indent, Some(i) if i >= 0);
     if !expand && !apply_indent {
-        return (text, Reindented::default());
+        return (text, Reindented::default(), vec![]);
     }
+
+    let mut clamped = vec![];
+    let mut clamp = |name: &str, width: i64| -> usize {
+        // Only non-negative widths reach here, so a failed conversion can only
+        // mean a width too large for `usize`.
+        match usize::try_from(width) {
+            Ok(width) if width <= MAX_INDENT_WIDTH => width,
+            _ => {
+                clamped.push(WarningType::IndentWidthClamped(
+                    name.to_string(),
+                    MAX_INDENT_WIDTH,
+                ));
+
+                MAX_INDENT_WIDTH
+            }
+        }
+    };
+
+    let tab_size = if expand {
+        clamp("tabsize", tab_size)
+    } else {
+        0
+    };
+    let indent = match indent {
+        Some(i) if apply_indent => clamp("indent", i),
+        _ => 0,
+    };
 
     let mut lines: Vec<String> = text.lines().map(str::to_string).collect();
 
@@ -2741,7 +2781,7 @@ fn reindent_included_lines(
 
     if apply_indent {
         // Tabs, if any, have already been expanded above.
-        adjust_indentation(&mut lines, indent.unwrap_or(0) as usize);
+        adjust_indentation(&mut lines, indent);
     }
 
     let changes = originals
@@ -2766,7 +2806,31 @@ fn reindent_included_lines(
         output.push('\n');
     }
 
-    (output, Reindented { changes })
+    (output, Reindented { changes }, clamped)
+}
+
+/// The largest `indent` or `tabsize` width honored when re-indenting included
+/// content. Each indented line (or each expanded tab) allocates up to this
+/// many spaces, so without a cap a single directive such as `indent=2^62`
+/// would request an allocation large enough to abort the process. No realistic
+/// document indents by, or sets tab stops at, anywhere near this many columns.
+/// (Asciidoctor has no such cap.)
+const MAX_INDENT_WIDTH: usize = 256;
+
+/// Parse an `indent` or `tabsize` width the way Ruby's `String#to_i` would for
+/// the values that matter here: an integer, with surrounding whitespace
+/// ignored. A value too large (or too small) for `i64` saturates rather than
+/// falling back to 0, so it is clamped like any other oversized width instead
+/// of silently being treated as zero. Any other unparseable value yields 0.
+fn parse_width(value: &str) -> i64 {
+    match value.trim().parse::<i64>() {
+        Ok(width) => width,
+        Err(err) => match err.kind() {
+            IntErrorKind::PosOverflow => i64::MAX,
+            IntErrorKind::NegOverflow => i64::MIN,
+            _ => 0,
+        },
+    }
 }
 
 /// Strip the common leading block indent from `lines` and, when `indent` is
@@ -2932,7 +2996,7 @@ mod tests {
         attributes::Attrlist,
         parser::{
             IncludeContent, IncludeFileHandler, IncludeResolution, SourceLine,
-            preprocessor::preprocess,
+            preprocessor::{MAX_INDENT_WIDTH, preprocess},
         },
         tests::{fixtures::inline_file_handler::InlineFileHandler, prelude::*},
     };
@@ -5026,6 +5090,181 @@ mod tests {
         // line is flush left), so no further indentation change is
         // made.
         assert_eq!(output, "----\n    a\nno-tab\n    b\n----\n");
+    }
+
+    /// Preprocess `source` with `a.adoc` resolving to `content`, returning the
+    /// output and the warnings raised.
+    fn preprocess_with_a(source: &str, content: &'static str) -> (String, Vec<WarningType>) {
+        let handler = InlineFileHandler::from_pairs([("a.adoc", content)]);
+        let parser = Parser::default()
+            .with_safe_mode(SafeMode::Server)
+            .with_primary_file_name("main.adoc")
+            .with_include_file_handler(handler);
+
+        let (output, _source_map, warnings, _includes) = preprocess(source, &parser);
+        (output, warnings.into_iter().map(|w| w.warning).collect())
+    }
+
+    #[test]
+    fn huge_indent_is_clamped() {
+        // Without a cap, every indented line would allocate 2^62 spaces and
+        // abort the process on the failed allocation.
+        let (output, warnings) =
+            preprocess_with_a("include::a.adoc[indent=4611686018427387904]", "  x\n  y");
+
+        let padding = " ".repeat(MAX_INDENT_WIDTH);
+        assert_eq!(output, format!("{padding}x\n{padding}y\n"));
+
+        assert_eq!(
+            warnings,
+            vec![WarningType::IndentWidthClamped(
+                "indent".to_string(),
+                MAX_INDENT_WIDTH
+            )]
+        );
+    }
+
+    #[test]
+    fn indent_beyond_i64_is_clamped_not_zeroed() {
+        // A width too large even for `i64` saturates and is clamped like any
+        // other oversized width, rather than being read as `indent=0`.
+        let (output, warnings) =
+            preprocess_with_a("include::a.adoc[indent=99999999999999999999999]", "  x");
+
+        assert_eq!(output, format!("{}x\n", " ".repeat(MAX_INDENT_WIDTH)));
+
+        assert_eq!(
+            warnings,
+            vec![WarningType::IndentWidthClamped(
+                "indent".to_string(),
+                MAX_INDENT_WIDTH
+            )]
+        );
+
+        // Hugely negative still disables normalization, silently.
+        let (output, warnings) =
+            preprocess_with_a("include::a.adoc[indent=-99999999999999999999999]", "  x");
+
+        assert_eq!(output, "  x\n");
+        assert!(warnings.is_empty());
+    }
+
+    #[test]
+    fn non_numeric_indent_is_zero() {
+        // Like Ruby's `String#to_i`, a non-numeric width reads as 0.
+        let (output, warnings) = preprocess_with_a("include::a.adoc[indent=abc]", "  x");
+
+        assert_eq!(output, "x\n");
+        assert!(warnings.is_empty());
+    }
+
+    #[test]
+    fn indent_at_maximum_is_not_clamped() {
+        let (output, warnings) = preprocess_with_a("include::a.adoc[indent=256]", "  x");
+
+        assert_eq!(output, format!("{}x\n", " ".repeat(256)));
+        assert!(warnings.is_empty());
+    }
+
+    #[test]
+    fn huge_indent_on_flush_left_content_still_warns() {
+        // A flush-left line means `indent` is ignored anyway, but the clamp
+        // warning is raised regardless, because the attribute asked for an
+        // unsupported width.
+        let (output, warnings) =
+            preprocess_with_a("include::a.adoc[indent=4611686018427387904]", "x");
+
+        assert_eq!(output, "x\n");
+
+        assert_eq!(
+            warnings,
+            vec![WarningType::IndentWidthClamped(
+                "indent".to_string(),
+                MAX_INDENT_WIDTH
+            )]
+        );
+    }
+
+    #[test]
+    fn huge_tabsize_is_clamped() {
+        // Without a cap, each tab would expand to 2^62 spaces and abort the
+        // process on the failed allocation.
+        let (output, warnings) = preprocess_with_a(
+            ":tabsize: 4611686018427387904\ninclude::a.adoc[]",
+            "a\tb\n\tc",
+        );
+
+        let padding = " ".repeat(MAX_INDENT_WIDTH);
+
+        assert_eq!(
+            output,
+            format!(
+                ":tabsize: 4611686018427387904\na{}b\n{padding}c\n",
+                " ".repeat(MAX_INDENT_WIDTH - 1)
+            )
+        );
+
+        assert_eq!(
+            warnings,
+            vec![WarningType::IndentWidthClamped(
+                "tabsize".to_string(),
+                MAX_INDENT_WIDTH
+            )]
+        );
+    }
+
+    #[test]
+    fn huge_tabsize_without_tabs_does_not_warn() {
+        // No tab is expanded, so the oversized width is never used.
+        let (output, warnings) =
+            preprocess_with_a(":tabsize: 4611686018427387904\ninclude::a.adoc[]", "a b");
+
+        assert_eq!(output, ":tabsize: 4611686018427387904\na b\n");
+        assert!(warnings.is_empty());
+    }
+
+    #[test]
+    fn huge_tabsize_and_indent_both_warn() {
+        let (output, warnings) = preprocess_with_a(
+            ":tabsize: 4611686018427387904\ninclude::a.adoc[indent=4611686018427387904]",
+            "\tx",
+        );
+
+        assert_eq!(
+            output,
+            format!(
+                ":tabsize: 4611686018427387904\n{}x\n",
+                " ".repeat(MAX_INDENT_WIDTH)
+            )
+        );
+
+        assert_eq!(
+            warnings,
+            vec![
+                WarningType::IndentWidthClamped("tabsize".to_string(), MAX_INDENT_WIDTH),
+                WarningType::IndentWidthClamped("indent".to_string(), MAX_INDENT_WIDTH),
+            ]
+        );
+    }
+
+    #[test]
+    fn huge_indent_warning_reaches_document() {
+        let handler = InlineFileHandler::from_pairs([("a.adoc", "  x")]);
+        let doc = Parser::default()
+            .with_safe_mode(SafeMode::Server)
+            .with_primary_file_name("main.adoc")
+            .with_include_file_handler(handler)
+            .parse("....\ninclude::a.adoc[indent=4611686018427387904]\n....");
+
+        let warnings: Vec<_> = doc.warnings().map(|w| w.warning.clone()).collect();
+
+        assert_eq!(
+            warnings,
+            vec![WarningType::IndentWidthClamped(
+                "indent".to_string(),
+                MAX_INDENT_WIDTH
+            )]
+        );
     }
 
     #[test]

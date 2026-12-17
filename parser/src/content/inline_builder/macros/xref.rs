@@ -28,8 +28,9 @@ use crate::{
     },
     document::InterpretedValue,
     inlines::{InlineNode, Ref, RefVariant},
-    parser::{DerivedReference, XrefStyle},
+    parser::{DerivedReference, XrefStyle, has_dangerous_scheme},
     strings::CowStr,
+    warnings::WarningType,
 };
 
 /// Matches a cross-reference, in either the double-angle-bracket shorthand or
@@ -99,12 +100,24 @@ fn document_xrefstyle(parser: &Parser) -> Option<XrefStyle> {
 /// interpreted id for a same-document reference, the fragment for a
 /// same-document inclusion, or the raw target as written for a genuine
 /// inter-document reference.
+///
+/// Returns `None` — and records an
+/// [`UnsafeLinkSchemeRejected`](WarningType::UnsafeLinkSchemeRejected)
+/// warning against `root` — when the destination derived for another document
+/// would begin with a scheme that can execute script (see
+/// [`has_dangerous_scheme`]). The path is used verbatim, so a target such as
+/// `javascript:alert(1)//#x` — or a `relfileprefix` of the same shape — would
+/// otherwise compose a live `javascript:` `href`. The caller then leaves the
+/// cross reference as literal text, as the `link:` macro does for a rejected
+/// target. Ruby Asciidoctor performs no such check and emits the composed
+/// `href` as is; this is a deliberate divergence.
 fn xref_target_and_derived(
     raw_target: &str,
     macro_form: bool,
+    root: Span<'_>,
     parser: &Parser,
-) -> (String, Option<DerivedReference>) {
-    match interpret_xref_target(raw_target, macro_form) {
+) -> Option<(String, Option<DerivedReference>)> {
+    Some(match interpret_xref_target(raw_target, macro_form) {
         XrefTarget::SameDocument(id) if id.is_empty() => {
             (id, Some(this_document_reference(parser)))
         }
@@ -133,9 +146,22 @@ fn xref_target_and_derived(
             fragment,
         } => {
             let derived = other_document_reference(parser, &path, source, fragment.as_deref());
+
+            if has_dangerous_scheme(&derived.href) {
+                // Reported at the recognition site, as the `link:` macro's
+                // rejection is: the reference stays literal, so there is no
+                // `Ref` node to hang the diagnostic on afterward.
+                parser.record_builder_diagnostic(
+                    root,
+                    WarningType::UnsafeLinkSchemeRejected(derived.href),
+                );
+
+                return None;
+            }
+
             (raw_target.to_string(), Some(derived))
         }
-    }
+    })
 }
 
 /// Both the `xref:` macro form and the `<<id>>` shorthand (seen here as
@@ -469,16 +495,22 @@ fn find_xref_matches<'src>(
             continue;
         }
 
-        // Both builders claim every shape they are handed, so an admitted match
-        // always yields a node: what a cross-reference *defers* is decided by
-        // the gate above, not by the builders.
+        // Both builders claim every shape they are handed: what a
+        // cross-reference *defers* for its shape is decided by the gate above.
+        // A builder declines only a reference whose derived destination
+        // carries a dangerous scheme, which is then left literal.
         let node = match groups {
             XrefGroups::Shorthand { inner } => {
                 build_xref_shorthand_node(inner, &full, nodes, s, pieces, root, parser)
             }
+
             XrefGroups::Macro { target, text } => build_xref_node(
                 target, text, &full, nodes, s, pieces, root, parser, specials,
             ),
+        };
+
+        let Some(node) = node else {
+            continue;
         };
 
         matches.push(MacroMatch {
@@ -626,7 +658,11 @@ fn shorthand_id_range(s: &str, inner: &std::ops::Range<usize>) -> std::ops::Rang
 ///
 /// As in the builder generally, this performs *no* recognition side effect —
 /// notably it does **not** register the reference for resolution itself; that
-/// happens once per parse, at fold time, via `xref_segment_from_node`.
+/// happens once per parse, at fold time, via `xref_segment_from_node`. The one
+/// exception is a derived destination with a dangerous scheme: the reference is
+/// then declined (`None`) and its warning recorded here, since a literal
+/// reference leaves no node to replay it from (see
+/// [`xref_target_and_derived`]).
 #[allow(clippy::too_many_arguments)]
 fn build_xref_node<'src>(
     target: std::ops::Range<usize>,
@@ -638,7 +674,7 @@ fn build_xref_node<'src>(
     root: Span<'src>,
     parser: &Parser,
     specials: ComputedSpecials,
-) -> InlineNode<'src> {
+) -> Option<InlineNode<'src>> {
     // `target` and `text` are the `xref:` macro's own groups, derived from
     // the span by [`xref_groups`]: the caller routes a shorthand match to
     // [`build_xref_shorthand_node`] instead. (The empty-slice fallbacks
@@ -654,7 +690,7 @@ fn build_xref_node<'src>(
     // match deferred instead.
     let restored_target = restored_range(target_str, target, nodes, pieces, parser);
 
-    let (target, derived) = xref_target_and_derived(restored_target.as_ref(), true, parser);
+    let (target, derived) = xref_target_and_derived(restored_target.as_ref(), true, root, parser)?;
 
     let raw_text = s.get(text.clone()).unwrap_or_default();
     let (children, window, roles, xrefstyle) =
@@ -662,7 +698,7 @@ fn build_xref_node<'src>(
 
     let location = source_slice(pieces, full.clone(), root);
 
-    InlineNode::Ref(Box::new(Ref {
+    Some(InlineNode::Ref(Box::new(Ref {
         variant: RefVariant::Xref,
         link_form: None,
         target: CowStr::from(target),
@@ -680,7 +716,7 @@ fn build_xref_node<'src>(
         xrefstyle: xrefstyle.or_else(|| document_xrefstyle(parser)),
         attrs: Attrlist::empty(location.slice(0..0)),
         location,
-    }))
+    })))
 }
 
 /// Interprets the bracketed display text of an `xref:` macro, mirroring
@@ -887,7 +923,11 @@ fn plain_xref_text<'src>(
 ///
 /// As in the builder generally, this performs *no* recognition side effect —
 /// notably it does **not** register the reference for resolution itself; that
-/// happens once per parse, at fold time, via `xref_segment_from_node`.
+/// happens once per parse, at fold time, via `xref_segment_from_node`. The one
+/// exception is a derived destination with a dangerous scheme: the reference is
+/// then declined (`None`) and its warning recorded here, since a literal
+/// reference leaves no node to replay it from (see
+/// [`xref_target_and_derived`]).
 fn build_xref_shorthand_node<'src>(
     inner: std::ops::Range<usize>,
     full: &std::ops::Range<usize>,
@@ -896,7 +936,7 @@ fn build_xref_shorthand_node<'src>(
     pieces: &[Piece],
     root: Span<'src>,
     parser: &Parser,
-) -> InlineNode<'src> {
+) -> Option<InlineNode<'src>> {
     // The inner crosses no atomic piece (the caller checked), so the match
     // string carries its logical bytes exactly — which is what
     // Asciidoctor's own `inner.split_once(',')` sees. Reading them here rather
@@ -929,7 +969,7 @@ fn build_xref_shorthand_node<'src>(
     let id_range = inner.start..inner.start + raw_id.len();
     let restored_id = restored_range(raw_id, id_range, nodes, pieces, parser);
 
-    let (target, derived) = xref_target_and_derived(restored_id.trim(), false, parser);
+    let (target, derived) = xref_target_and_derived(restored_id.trim(), false, root, parser)?;
 
     let location = source_slice(pieces, full.clone(), root);
 
@@ -963,7 +1003,7 @@ fn build_xref_shorthand_node<'src>(
         }
     };
 
-    InlineNode::Ref(Box::new(Ref {
+    Some(InlineNode::Ref(Box::new(Ref {
         variant: RefVariant::Xref,
         link_form: None,
         target: CowStr::from(target),
@@ -979,7 +1019,7 @@ fn build_xref_shorthand_node<'src>(
         xrefstyle: document_xrefstyle(parser),
         attrs: Attrlist::empty(location.slice(0..0)),
         location,
-    }))
+    })))
 }
 
 #[cfg(test)]

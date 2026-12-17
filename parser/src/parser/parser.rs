@@ -32,8 +32,8 @@ use crate::{
         SafeMode, SourceLine, SourceMap, SvgFileHandler, XrefSignifier,
         built_in_attrs::{
             built_in_attr, built_in_default_values, derived_backend_value,
-            is_derived_backend_value, max_attribute_value_size_default, synthesized_attr,
-            user_home_default,
+            inactive_safe_mode_flag_lock, is_derived_backend_value,
+            max_attribute_value_size_default, synthesized_attr, user_home_default,
         },
         is_datetime_attribute,
         preprocessor::{IncludeBudget, preprocess},
@@ -1113,6 +1113,20 @@ impl Parser {
             return Some(av);
         }
         synthesized_attr(name, &self.attribute_values)
+    }
+
+    /// Returns the attribute definition that decides whether a document write
+    /// (an attribute entry, or a `{counter:…}` / `{counter2:…}` directive —
+    /// see [`attribute_is_locked`](Self::attribute_is_locked)) may change
+    /// `name`: the
+    /// [`effective_attribute`](Self::effective_attribute), or failing that
+    /// the write lock on an inactive `safe-mode-*` flag (see
+    /// [`inactive_safe_mode_flag_lock`]). That lock is kept out of
+    /// `effective_attribute` so the attribute readers continue to see the
+    /// inactive flags as absent.
+    fn effective_attribute_for_write(&self, name: &str) -> Option<&AttributeValue> {
+        self.effective_attribute(name)
+            .or_else(|| inactive_safe_mode_flag_lock(name, &self.attribute_values))
     }
 
     /// Reports whether `name` is `relfilesuffix` in its unset state, in which
@@ -2849,8 +2863,9 @@ impl Parser {
 
         // Verify that we have permission to overwrite any existing attribute
         // value, considering both a per-parser entry and the shared built-in
-        // default it would shadow (a built-in such as `sp` is `ApiOnly`).
-        if let Some(existing_attr) = self.effective_attribute(&attr_name)
+        // default it would shadow (a built-in such as `sp` is `ApiOnly`), and
+        // the lock on the inactive `safe-mode-*` flags.
+        if let Some(existing_attr) = self.effective_attribute_for_write(&attr_name)
             && (existing_attr.modification_context == ModificationContext::ApiOnly
                 || existing_attr.modification_context == ModificationContext::ApiOrDocumentBody)
         {
@@ -3052,8 +3067,9 @@ impl Parser {
 
         // Verify that we have permission to overwrite any existing attribute
         // value, considering both a per-parser entry and the shared built-in
-        // default it would shadow.
-        if let Some(existing_attr) = self.effective_attribute(&attr_name)
+        // default it would shadow, and the lock on the inactive `safe-mode-*`
+        // flags.
+        if let Some(existing_attr) = self.effective_attribute_for_write(&attr_name)
             && (existing_attr.modification_context != ModificationContext::Anywhere
                 && existing_attr.modification_context != ModificationContext::ApiOrDocumentBody)
         {
@@ -3333,7 +3349,11 @@ impl Parser {
     /// *locked* against modification by a counter: it has an effective value
     /// whose [`ModificationContext`] is
     /// [`ApiOnly`](ModificationContext::ApiOnly) — an API-set override or a
-    /// locked built-in such as `max-include-depth`.
+    /// locked built-in such as `max-include-depth` — or that is an inactive
+    /// `safe-mode-*` flag (see
+    /// [`effective_attribute_for_write`](Self::effective_attribute_for_write)),
+    /// so a `{counter:…}` / `{counter2:…}` directive cannot define one any more
+    /// than an attribute entry can.
     ///
     /// This mirrors Asciidoctor's `Document#attribute_locked?`, which is `true`
     /// exactly for an attribute supplied through the API (its
@@ -3345,7 +3365,7 @@ impl Parser {
     /// from the body, yet a counter *may* advance it (matching Asciidoctor,
     /// where `{counter:outfilesuffix}` moves it while it is not API-locked).
     fn attribute_is_locked(&self, name: &str) -> bool {
-        self.effective_attribute(name)
+        self.effective_attribute_for_write(name)
             .is_some_and(|a| a.modification_context == ModificationContext::ApiOnly)
     }
 

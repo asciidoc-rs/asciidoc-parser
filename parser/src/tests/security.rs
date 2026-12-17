@@ -11,9 +11,12 @@
 //!     `class`/`title`/`width`/`height` attributes, and the quoted-text `class`
 //!     (role) attribute escape the `"` delimiter, so a stray quote cannot close
 //!     the attribute and inject further markup; and
-//!   * the explicit `link:` macro rejects targets whose scheme could execute
-//!     script (`javascript:`, `data:`, `vbscript:`), rendering them as inert
-//!     source text rather than a live link.
+//!   * the explicit `link:` macro, the `image:`/`icon:` `link=` attribute, and
+//!     inter-document cross references reject destinations whose scheme could
+//!     execute script (`javascript:`, `data:`, `vbscript:`) — read as a browser
+//!     reads the `href`, so character references and embedded tabs or newlines
+//!     cannot hide the scheme — rendering them as inert source text (or, for an
+//!     image or icon, without the wrapping link) rather than a live link.
 //!
 //! The values reaching the renderer are already special-character-escaped
 //! (`< > &`) by the substitution pipeline, so the tests also confirm that the
@@ -556,4 +559,286 @@ fn allowed_link_records_no_warning() {
     let doc = parser.parse("link:https://example.com[x]");
 
     assert_eq!(doc.warnings().count(), 0);
+}
+
+// ---- Dangerous-scheme rejection reads the target as a browser does ---------
+//
+// A character reference in a target reaches the rendered `href` as written,
+// and the browser decodes it there; the URL parser then drops embedded tab and
+// newline characters. The scheme check has to see the same URL the browser
+// does, or these spellings of `javascript:` would pass it.
+
+/// Parses `src` as a document and returns its warnings.
+fn warnings_of(src: &str) -> Vec<WarningType> {
+    let mut parser = Parser::default();
+    let doc = parser.parse(src);
+    doc.warnings().map(|w| w.warning.clone()).collect()
+}
+
+#[test]
+fn link_macro_neutralizes_decimal_character_reference_scheme() {
+    assert_eq!(
+        render_paragraph("link:&#106;avascript:alert(1)[b]"),
+        "link:&#106;avascript:alert(1)[b]"
+    );
+
+    assert_eq!(
+        warnings_of("link:&#106;avascript:alert(1)[b]"),
+        [WarningType::UnsafeLinkSchemeRejected(
+            "&#106;avascript:alert(1)".to_string()
+        )]
+    );
+}
+
+#[test]
+fn link_macro_neutralizes_hex_character_reference_scheme() {
+    assert_eq!(
+        render_paragraph("link:&#x6A;avascript:alert(1)[e]"),
+        "link:&#x6A;avascript:alert(1)[e]"
+    );
+
+    assert_eq!(
+        warnings_of("link:&#x6A;avascript:alert(1)[e]"),
+        [WarningType::UnsafeLinkSchemeRejected(
+            "&#x6A;avascript:alert(1)".to_string()
+        )]
+    );
+}
+
+#[test]
+fn link_macro_neutralizes_named_character_reference_colon() {
+    assert_eq!(
+        render_paragraph("link:javascript&colon;alert(1)[c]"),
+        "link:javascript&colon;alert(1)[c]"
+    );
+
+    assert_eq!(
+        warnings_of("link:javascript&colon;alert(1)[c]"),
+        [WarningType::UnsafeLinkSchemeRejected(
+            "javascript&colon;alert(1)".to_string()
+        )]
+    );
+}
+
+#[test]
+fn link_macro_neutralizes_scheme_split_by_encoded_tab() {
+    assert_eq!(
+        render_paragraph("link:java&#09;script:alert(1)[d]"),
+        "link:java&#09;script:alert(1)[d]"
+    );
+
+    assert_eq!(
+        warnings_of("link:java&#09;script:alert(1)[d]"),
+        [WarningType::UnsafeLinkSchemeRejected(
+            "java&#09;script:alert(1)".to_string()
+        )]
+    );
+}
+
+#[test]
+fn link_macro_allows_double_encoded_character_reference() {
+    // `&amp;#106;` is the literal text `&#106;` to a browser, so this is a
+    // relative path, not a script URI.
+    assert_eq!(
+        render_paragraph("link:&amp;#106;avascript:alert(1)[ok]"),
+        r#"<a href="&amp;#106;avascript:alert(1)">ok</a>"#
+    );
+}
+
+#[test]
+fn image_link_with_character_reference_scheme_drops_the_wrapping_link() {
+    let src = r#"image:x.png[a,link="&#106;avascript:alert(1)"]"#;
+
+    assert_eq!(
+        render_paragraph(src),
+        r#"<span class="image"><img src="x.png" alt="a"></span>"#
+    );
+
+    assert_eq!(
+        warnings_of(src),
+        [WarningType::UnsafeLinkSchemeRejected(
+            "&#106;avascript:alert(1)".to_string()
+        )]
+    );
+}
+
+#[test]
+fn image_link_with_scheme_split_by_literal_tab_drops_the_wrapping_link() {
+    let src = "image:x.png[a,link=\"java\tscript:alert(1)\"]";
+
+    assert_eq!(
+        render_paragraph(src),
+        r#"<span class="image"><img src="x.png" alt="a"></span>"#
+    );
+
+    assert_eq!(
+        warnings_of(src),
+        [WarningType::UnsafeLinkSchemeRejected(
+            "java\tscript:alert(1)".to_string()
+        )]
+    );
+}
+
+#[test]
+fn font_icon_link_with_character_reference_scheme_drops_the_wrapping_link() {
+    let src = ":icons: font\n\nicon:x[link=&#106;avascript:x]";
+
+    assert_eq!(
+        render_paragraph(src),
+        r#"<span class="icon"><i class="fa fa-x"></i></span>"#
+    );
+
+    assert_eq!(
+        warnings_of(src),
+        [WarningType::UnsafeLinkSchemeRejected(
+            "&#106;avascript:x".to_string()
+        )]
+    );
+}
+
+#[test]
+fn secure_mode_include_with_character_reference_scheme_is_not_linked() {
+    // At `SafeMode::Secure` (the default) an include directive becomes a
+    // `link:` macro, which then rejects the encoded script URI.
+    let src = "include::&#106;avascript:alert(1)[]";
+
+    assert_eq!(
+        render_paragraph(src),
+        "link:&#106;avascript:alert(1)[role=include]"
+    );
+
+    assert_eq!(
+        warnings_of(src),
+        [WarningType::UnsafeLinkSchemeRejected(
+            "&#106;avascript:alert(1)".to_string()
+        )]
+    );
+}
+
+// ---- Dangerous-scheme rejection (cross references) -------------------------
+//
+// An inter-document cross reference composes its `href` from the target's path
+// verbatim. Ruby Asciidoctor emits whatever that composes to; this crate
+// rejects a composed `href` with a dangerous scheme and leaves the reference
+// literal, as it does for the `link:` macro.
+
+#[test]
+fn xref_macro_neutralizes_javascript_path() {
+    let src = "xref:javascript:alert(document.domain)//#x[t]";
+
+    assert_eq!(render_paragraph(src), src);
+
+    assert_eq!(
+        warnings_of(src),
+        [WarningType::UnsafeLinkSchemeRejected(
+            "javascript:alert(document.domain)//.html#x".to_string()
+        )]
+    );
+}
+
+#[test]
+fn xref_shorthand_neutralizes_javascript_path() {
+    let src = "<<javascript:alert(1)//#x,t>>";
+
+    assert_eq!(
+        render_paragraph(src),
+        "&lt;&lt;javascript:alert(1)//#x,t&gt;&gt;"
+    );
+
+    assert_eq!(
+        warnings_of(src),
+        [WarningType::UnsafeLinkSchemeRejected(
+            "javascript:alert(1)//.html#x".to_string()
+        )]
+    );
+}
+
+#[test]
+fn xref_macro_neutralizes_vbscript_path() {
+    let src = "xref:vbscript:x#y[t]";
+
+    assert_eq!(render_paragraph(src), src);
+
+    assert_eq!(
+        warnings_of(src),
+        [WarningType::UnsafeLinkSchemeRejected(
+            "vbscript:x.html#y".to_string()
+        )]
+    );
+}
+
+#[test]
+fn xref_macro_neutralizes_character_reference_path() {
+    // A `#` right after `&` belongs to a character reference, not a fragment,
+    // so this path names a document through its `.adoc` extension alone.
+    let src = "xref:&#106;avascript:alert(1)//x.adoc[t]";
+
+    assert_eq!(render_paragraph(src), src);
+
+    assert_eq!(
+        warnings_of(src),
+        [WarningType::UnsafeLinkSchemeRejected(
+            "&#106;avascript:alert(1)//x.html".to_string()
+        )]
+    );
+}
+
+#[test]
+fn xref_neutralizes_javascript_relfileprefix() {
+    // The scheme can come from the `relfileprefix` the path is composed with,
+    // not only from the target itself.
+    let src = ":relfileprefix: javascript:alert(1)//\n\nxref:doc#frag[t]";
+
+    assert_eq!(render_paragraph(src), "xref:doc#frag[t]");
+
+    assert_eq!(
+        warnings_of(src),
+        [WarningType::UnsafeLinkSchemeRejected(
+            "javascript:alert(1)//doc.html#frag".to_string()
+        )]
+    );
+}
+
+#[test]
+fn xref_to_another_document_remains_a_live_link() {
+    let src = ":relfileprefix: ../\n\nxref:other.adoc#frag[ok]";
+
+    assert_eq!(
+        render_paragraph(src),
+        r#"<a href="../other.html#frag">ok</a>"#
+    );
+
+    assert_eq!(warnings_of(src), []);
+}
+
+#[test]
+fn image_link_self_with_encoded_svg_data_uri_drops_the_wrapping_link() {
+    // The target is not URI-ish as written (it starts with `&`), so it is
+    // passed through as a plain path; the browser still reads the resulting
+    // `href` as an SVG data URI, whose script runs when the link is followed.
+    let src = "image:&#100;ata:image/svg+xml,%3Csvg%20onload=alert(1)%3E[alt,link=self]";
+
+    assert_eq!(
+        render_paragraph(src),
+        r#"<span class="image"><img src="&#100;ata:image/svg+xml,%3Csvg%20onload=alert(1)%3E" alt="alt"></span>"#
+    );
+
+    assert_eq!(
+        warnings_of(src),
+        [WarningType::UnsafeLinkSchemeRejected(
+            "&#100;ata:image/svg+xml,%3Csvg%20onload=alert(1)%3E".to_string()
+        )]
+    );
+}
+
+#[test]
+fn image_link_self_with_svg_data_uri_split_by_literal_tab_drops_the_wrapping_link() {
+    let src = "image:da\tta:image/svg+xml,%3Csvg%20onload=alert(1)%3E[alt,link=self]";
+
+    assert_eq!(
+        render_paragraph(src),
+        "<span class=\"image\"><img src=\"da\tta:image/svg+xml,%3Csvg%20onload=alert(1)%3E\" alt=\"alt\"></span>"
+    );
+
+    assert_eq!(warnings_of(src).len(), 1);
 }
