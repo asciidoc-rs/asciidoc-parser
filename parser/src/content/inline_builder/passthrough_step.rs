@@ -2140,18 +2140,15 @@ mod tests {
     #[test]
     fn an_x_dash_marker_with_a_leading_role_keeps_the_role() {
         // `[method x-]+save()+`: the trailing ` x-` is stripped, leaving
-        // `method` as the surviving attrlist body. `styled.roles` (from
-        // `Attrlist::roles`) does not itself capture a bare first positional
-        // attribute like `method` — the renderer's own
-        // `render_styled` treats it as a role via
-        // `nth_attribute(1).block_style()`, using `styled.attrs` (kept in
-        // full) rather than `styled.roles` — so this is asserted through the
-        // fold, which is what the differential corpus also pins.
+        // `method` as the surviving attrlist body. A bare first positional
+        // attribute is a role on quoted text, so it lands in `styled.roles`
+        // and in the rendered `class` alike.
         let nodes = build_src(Span::new("[method x-]+save()+"));
 
         match &nodes[0] {
             InlineNode::Styled(styled) => {
                 assert_eq!(styled.variant, StyleVariant::Code);
+                assert_eq!(styled.roles, vec![CowStr::from("method")]);
                 assert_ne!(
                     styled.attrs.attributes().len(),
                     0,
