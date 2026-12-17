@@ -597,11 +597,7 @@ impl Default for Parser {
             safe: SafeMode::default(),
             catalog: RefCell::new(Catalog::new()),
             last_section_number: SectionNumber::default(),
-            last_appendix_section_number: SectionNumber {
-                section_type: SectionType::Appendix,
-                components: vec![],
-                appendix_letter: None,
-            },
+            last_appendix_section_number: SectionNumber::new_appendix(),
             sectnumlevels: 3,
             topmost_section_type: SectionType::Normal,
             enclosing_special_section_numbered: None,

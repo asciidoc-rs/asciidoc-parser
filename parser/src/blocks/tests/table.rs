@@ -1060,6 +1060,118 @@ fn asciidoc_cell_may_set_sectnumlevels() {
     );
 }
 
+/// Collect `(title, section number)` for every section in `blocks`, in
+/// document order, descending into sections and into AsciiDoc table cells.
+fn collect_section_numbers<'a>(
+    blocks: impl Iterator<Item = &'a Block<'a>>,
+    out: &mut Vec<(String, Option<String>)>,
+) {
+    for block in blocks {
+        match block {
+            Block::Section(section) => {
+                out.push((
+                    section.section_title().to_string(),
+                    section.section_number().map(|n| n.to_string()),
+                ));
+
+                collect_section_numbers(section.child_blocks(), out);
+            }
+
+            Block::Table(table) => {
+                for row in table.body_rows() {
+                    for cell in row.cells() {
+                        if let TableCellContent::AsciiDoc(cell) = cell.content() {
+                            collect_section_numbers(cell.blocks().iter(), out);
+                        }
+                    }
+                }
+            }
+
+            _ => {}
+        }
+    }
+}
+
+/// Parse `source` and return `(title, section number)` for every section in
+/// it, including those inside AsciiDoc table cells.
+fn section_numbers(source: &str) -> Vec<(String, Option<String>)> {
+    let doc = Parser::default().parse(source);
+    let mut out = vec![];
+    collect_section_numbers(doc.child_blocks(), &mut out);
+    out
+}
+
+/// Build the expected `section_numbers` result for sections that are all
+/// numbered.
+fn numbered(pairs: &[(&str, &str)]) -> Vec<(String, Option<String>)> {
+    pairs
+        .iter()
+        .map(|(title, number)| (title.to_string(), Some(number.to_string())))
+        .collect()
+}
+
+#[test]
+fn asciidoc_cell_numbers_sections_independently_of_the_parent() {
+    // Regression test for #1492: an AsciiDoc cell is a nested document with
+    // its own section numbering. Its first section is numbered 1 regardless of
+    // the sections that precede the table, and it does not advance the
+    // enclosing document's counter, matching Asciidoctor.
+    assert_eq!(
+        section_numbers(
+            "= Title\n:sectnums:\n\n== Zero\n\n|===\na|\n== Alpha\n\nx\n|===\n\n== First\n"
+        ),
+        numbered(&[("Zero", "1"), ("Alpha", "1"), ("First", "2")])
+    );
+}
+
+#[test]
+fn asciidoc_cell_in_an_appendix_numbers_normal_sections() {
+    // Regression test for #1492: a cell inside an appendix numbers its own
+    // sections as normal sections, and leaving the cell restores the
+    // appendix numbering, so the appendix's next subsection continues at
+    // `A.2` rather than `1.2`. Matches Asciidoctor.
+    assert_eq!(
+        section_numbers(
+            "= T\n:sectnums:\n\n[appendix]\n== App\n\n=== Sub1\n\n|===\na|\n== Alpha\n\n=== Beta\n\nx\n|===\n\n=== Sub2\n"
+        ),
+        numbered(&[
+            ("App", "A"),
+            ("Sub1", "A.1"),
+            ("Alpha", "1"),
+            ("Beta", "1.1"),
+            ("Sub2", "A.2"),
+        ])
+    );
+}
+
+#[test]
+fn asciidoc_cell_does_not_advance_the_parent_subsection_counter() {
+    // Regression test for #1492: a subsection-level heading in a cell must not
+    // consume a number from the enclosing section's subsections (here in a
+    // normal section and in an appendix). Only the parent's sections are
+    // checked: the numbering of a cell that opens at level 2 is a separate
+    // question of out-of-sequence levels.
+    let numbers = section_numbers(
+        "= T\n:sectnums:\n\n== One\n\n=== OneOne\n\n|===\na|\n=== Deep\n\nx\n|===\n\n=== OneTwo\n\n[appendix]\n== App\n\n|===\na|\n=== Deep\n\nx\n|===\n\n=== AppOne\n",
+    );
+
+    let outer: Vec<_> = numbers
+        .into_iter()
+        .filter(|(title, _)| title != "Deep")
+        .collect();
+
+    assert_eq!(
+        outer,
+        numbered(&[
+            ("One", "1"),
+            ("OneOne", "1.1"),
+            ("OneTwo", "1.2"),
+            ("App", "A"),
+            ("AppOne", "A.1"),
+        ])
+    );
+}
+
 #[test]
 fn asciidoc_cell_may_modify_an_exempt_attribute() {
     // A handful of attributes are exempt from the cell lock; `compat-mode` is
