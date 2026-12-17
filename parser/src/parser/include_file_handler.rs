@@ -173,9 +173,14 @@ impl<'a> IncludeContext<'a> {
         self.parser.attribute_value(name)
     }
 
-    /// Reports whether the document attribute named `name` has a value (or is
-    /// set without one), exactly as [`Parser::has_attribute`] would answer at
-    /// the directive.
+    /// Reports whether the document attribute named `name` is present, exactly
+    /// as [`Parser::has_attribute`] would answer at the directive.
+    ///
+    /// This is `true` even for an attribute that is present but explicitly
+    /// [unset] (`:name!:`); use [`is_attribute_set`](Self::is_attribute_set)
+    /// to tell the two apart.
+    ///
+    /// [unset]: https://docs.asciidoctor.org/asciidoc/latest/attributes/unset-attributes/
     ///
     /// [`Parser::has_attribute`]: crate::Parser::has_attribute
     pub fn has_attribute<N: AsRef<str>>(&self, name: N) -> bool {
@@ -382,6 +387,7 @@ mod tests {
                     format!("after={:?}", context.attribute_value("after")),
                     format!("has_before={}", context.has_attribute("before")),
                     format!("has_after={}", context.has_attribute("after")),
+                    format!("has_unset={}", context.has_attribute("unset-me")),
                     format!("set_unset={}", context.is_attribute_set("unset-me")),
                     format!("set_before={}", context.is_attribute_set("before")),
                     format!("safe={:?}", context.safe_mode()),
@@ -411,6 +417,7 @@ mod tests {
                 "after=InterpretedValue::Unset",
                 "has_before=true",
                 "has_after=false",
+                "has_unset=true",
                 "set_unset=false",
                 "set_before=true",
                 "safe=Server",

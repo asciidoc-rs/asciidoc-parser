@@ -115,8 +115,14 @@ impl<'a> DocinfoContext<'a> {
         self.parser.attribute_value(name)
     }
 
-    /// Reports whether the document attribute named `name` has a value (or is
-    /// set without one), exactly as [`Parser::has_attribute`] would answer.
+    /// Reports whether the document attribute named `name` is present, exactly
+    /// as [`Parser::has_attribute`] would answer.
+    ///
+    /// This is `true` even for an attribute that is present but explicitly
+    /// [unset] (`:name!:`); use [`is_attribute_set`](Self::is_attribute_set)
+    /// to tell the two apart.
+    ///
+    /// [unset]: https://docs.asciidoctor.org/asciidoc/latest/attributes/unset-attributes/
     ///
     /// [`Parser::has_attribute`]: crate::Parser::has_attribute
     pub fn has_attribute<N: AsRef<str>>(&self, name: N) -> bool {
