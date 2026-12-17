@@ -2158,12 +2158,18 @@ fn parse_asciidoc_cell_body<'src>(
     let saved_topmost_section_type =
         std::mem::replace(&mut parser.topmost_section_type, SectionType::Normal);
 
+    // The cell's top-level sections have the cell document as their parent,
+    // not the section enclosing the table, so a `=== …` opening the cell is
+    // numbered `1`, not `1.1`.
+    let saved_section_number_depth = std::mem::take(&mut parser.enclosing_section_number_depth);
+
     let mut maw = parse_blocks_until(body, |_, _| false, parser);
 
     parser.enclosing_special_section_numbered = previous_special_section_numbered;
     parser.last_section_number = saved_last_section_number;
     parser.last_appendix_section_number = saved_last_appendix_section_number;
     parser.topmost_section_type = saved_topmost_section_type;
+    parser.enclosing_section_number_depth = saved_section_number_depth;
     parser.in_delimited_block = previously_in_delimited_block;
     parser.owned_subsource_depth -= 1;
     parser.nested_document_depth -= 1;

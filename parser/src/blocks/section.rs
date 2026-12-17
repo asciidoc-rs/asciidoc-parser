@@ -207,6 +207,19 @@ impl<'src> SectionBlock<'src> {
 
         let is_appendix_root = !discrete && level == 1 && section_type == SectionType::Appendix;
 
+        // How many components this section's number has. Asciidoctor builds a
+        // section number from the parent section's number plus the section's
+        // own ordinal among its siblings, and stops at a level-1 section or at
+        // the document. So an out-of-sequence section that skips heading levels
+        // (a `=== …` directly under the document, or a `==== …` directly under
+        // a `== …`) gets one component more than its parent, not one per
+        // heading level. A level-0 part contributes no component.
+        let number_depth = if level <= 1 {
+            level
+        } else {
+            parser.enclosing_section_number_depth + 1
+        };
+
         // A cross-reference builds `full`/`short` xrefstyle text from a
         // section's signifier and number, but only when the section has
         // a number *and* no explicit reftext (an explicit reftext is
@@ -267,7 +280,7 @@ impl<'src> SectionBlock<'src> {
             let section_number = if sectnums_active { Some(number) } else { None };
             (section_number, Some(caption), signifier)
         } else if sectnums_active {
-            let number = parser.assign_section_number(level);
+            let number = parser.assign_section_number(number_depth);
             let signifier = (!has_explicit_reftext).then(|| XrefSignifier {
                 label: join_signifier(
                     parser.attribute_value("section-refsig").as_maybe_str(),
@@ -389,8 +402,10 @@ impl<'src> SectionBlock<'src> {
         parser.parsing_bibliography_section_body = is_bibliography_section;
 
         let previous_special_section_numbered = parser.enclosing_special_section_numbered;
+        let previous_section_number_depth = parser.enclosing_section_number_depth;
         if !discrete {
             parser.enclosing_special_section_numbered = special_section_numbered_for_children;
+            parser.enclosing_section_number_depth = number_depth;
         }
 
         // A special section that does not support nested sections (a
@@ -442,6 +457,7 @@ impl<'src> SectionBlock<'src> {
 
         parser.parsing_bibliography_section_body = previously_in_bibliography_section;
         parser.enclosing_special_section_numbered = previous_special_section_numbered;
+        parser.enclosing_section_number_depth = previous_section_number_depth;
 
         let blocks = maw_blocks.item;
         let source = metadata.source.trim_remainder(blocks.after);
@@ -1459,18 +1475,21 @@ impl SectionNumber {
         }
     }
 
-    /// Generate the next section number for the specified level, based on this
+    /// Generate the next section number with `depth` components, based on this
     /// section number.
     ///
-    /// `level` should be between 1 and 5, though this is not enforced.
-    pub(crate) fn assign_next_number(&mut self, level: usize) {
-        // Drop any ID components beyond the desired level.
-        self.components.truncate(level);
+    /// `depth` is the number of components in the new number: one more than
+    /// the parent section's number, or one for a section whose parent is the
+    /// document. It equals the section level unless the section skips heading
+    /// levels.
+    pub(crate) fn assign_next_number(&mut self, depth: usize) {
+        // Drop any ID components beyond the desired depth.
+        self.components.truncate(depth);
 
-        if self.components.len() < level {
-            self.components.resize(level, 1);
-        } else if level > 0
-            && let Some(component) = self.components.get_mut(level - 1)
+        if self.components.len() < depth {
+            self.components.resize(depth, 1);
+        } else if depth > 0
+            && let Some(component) = self.components.get_mut(depth - 1)
         {
             *component += 1;
         }
@@ -4138,6 +4157,67 @@ mod tests {
                     ":sectnums: all\n\n[preface]\n== Preface\n\n:sectnums!:\n\n=== Scope\n\n:sectnums: all\n\n==== Deep\n"
                 ),
                 expected(&[Some("1"), None, None])
+            );
+        }
+
+        #[test]
+        fn out_of_sequence_top_level_section_issue_1494() {
+            // Regression test for #1494: a level-2 section whose parent is the
+            // document is numbered as a top-level section (as Asciidoctor
+            // does), not as though an implicit level-1 section `1` preceded it.
+            assert_eq!(
+                section_numbers("= T\n:sectnums:\n\n=== Deep\n\n=== Deep2\n"),
+                expected(&[Some("1"), Some("2")])
+            );
+
+            // A level-1 section that follows is the document's next child, and
+            // a subsection of the out-of-sequence section extends its number.
+            assert_eq!(
+                section_numbers(
+                    "= T\n:sectnums:\n\n=== Deep\n\n==== Deeper\n\n== One\n\n=== Sub\n"
+                ),
+                expected(&[Some("1"), Some("1.1"), Some("2"), Some("2.1")])
+            );
+        }
+
+        #[test]
+        fn out_of_sequence_subsection_issue_1494() {
+            // Regression test for #1494: a subsection that skips a heading
+            // level gets one component more than its parent, and counts among
+            // its siblings regardless of their heading levels.
+            assert_eq!(
+                section_numbers(
+                    "= T\n:sectnums:\n\n== One\n\n==== Deep\n\n=== Mid\n\n==== Deeper\n\n== Two\n\n==== Skip\n"
+                ),
+                expected(&[
+                    Some("1"),
+                    Some("1.1"),
+                    Some("1.2"),
+                    Some("1.2.1"),
+                    Some("2"),
+                    Some("2.1"),
+                ])
+            );
+        }
+
+        #[test]
+        fn out_of_sequence_appendix_subsection_issue_1494() {
+            // Same in an appendix: the subsection's number extends the
+            // appendix letter by one component.
+            assert_eq!(
+                section_numbers("= T\n:sectnums:\n\n[appendix]\n== App\n\n==== Deep\n"),
+                expected(&[Some("A"), Some("A.1")])
+            );
+        }
+
+        #[test]
+        fn out_of_sequence_section_respects_sectnumlevels_by_level() {
+            // `sectnumlevels` still compares the heading's level, not the
+            // number's length: a level-2 section is not numbered under
+            // `sectnumlevels: 1`, even directly under the document.
+            assert_eq!(
+                section_numbers("= T\n:sectnums:\n:sectnumlevels: 1\n\n=== Deep\n\n== One\n"),
+                expected(&[None, Some("1")])
             );
         }
     }
