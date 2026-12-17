@@ -1711,7 +1711,7 @@ pub(crate) fn find_matches(sub: &QuoteSub, s: &str) -> Vec<QuoteMatch> {
             let d = at + found;
 
             let mut starts = [0usize; 6];
-            let count = candidate_starts(haystack, d, &mut starts);
+            let count = candidate_starts(haystack, at, d, &mut starts);
 
             for &start in starts.get(..count).unwrap_or_default() {
                 if start < at {
@@ -2018,6 +2018,8 @@ fn derive_via_captures(sub: &QuoteSub, haystack: &str, start: usize) -> Option<D
         }),
     }
 }
+
+/// Writes into `starts` every position at or after `floor` that a match whose
 /// pattern contains its opening delimiter at `d` could start at, returning how
 /// many were written.
 ///
@@ -2041,9 +2043,21 @@ fn derive_via_captures(sub: &QuoteSub, haystack: &str, start: usize) -> Option<D
 /// A start the pattern cannot actually use (say, `[` with no construct after
 /// the list) just fails its anchored attempt; over-enumeration costs a few
 /// bytes of engine work, never a wrong match.
-fn candidate_starts(haystack: &str, d: usize, starts: &mut [usize; 6]) -> usize {
+///
+/// `floor` is where [`find_matches`]'s scan stands: it tries no start before
+/// it, so the backward `[` searches stop there. A `[` before `floor` could
+/// only yield starts before it, and an unbounded search would rescan the
+/// whole level behind every delimiter — quadratic in a level dense with
+/// constructs and short of brackets (issue #1462).
+fn candidate_starts(haystack: &str, floor: usize, d: usize, starts: &mut [usize; 6]) -> usize {
     let bytes = haystack.as_bytes();
     let mut count = 0usize;
+
+    // The backward search for an opening `[` before `end`, stopping at
+    // `floor`.
+    let open_before = |end: usize| {
+        memchr::memrchr(b'[', bytes.get(floor..end).unwrap_or_default()).map(|i| floor + i)
+    };
 
     let mut push = |position: usize, count: &mut usize| {
         if let Some(slot) = starts.get_mut(*count) {
@@ -2053,7 +2067,7 @@ fn candidate_starts(haystack: &str, d: usize, starts: &mut [usize; 6]) -> usize 
     };
 
     // Bracket interior: the nearest `[` before `d` with no `]` between.
-    if let Some(open) = memchr::memrchr(b'[', bytes.get(..d).unwrap_or_default())
+    if let Some(open) = open_before(d)
         && memchr::memrchr(b']', bytes.get(open + 1..d).unwrap_or_default()).is_none()
     {
         if let Some(before) = prev_char_start(haystack, open) {
@@ -2066,7 +2080,7 @@ fn candidate_starts(haystack: &str, d: usize, starts: &mut [usize; 6]) -> usize 
     // Closed attribute list: `d` directly follows `]`; find its `[`.
     if d > 0
         && bytes.get(d - 1) == Some(&b']')
-        && let Some(open) = memchr::memrchr(b'[', bytes.get(..d - 1).unwrap_or_default())
+        && let Some(open) = open_before(d - 1)
         && memchr::memrchr(b']', bytes.get(open + 1..d - 1).unwrap_or_default()).is_none()
     {
         if let Some(before) = prev_char_start(haystack, open) {
@@ -2219,6 +2233,13 @@ fn rebuild_level<'src>(
     let mut out = Vec::with_capacity(pieces.len() + 2 * matches.len());
     let mut cursor = 0usize;
 
+    // The matches ascend, and each one's construct (and the attribute list
+    // inside it) starts at or after the previous match's end, so their source
+    // spans ascend too: slicing them all through one forward-moving cursor
+    // over `root` scans it once, where slicing each from `root` itself
+    // rescanned its whole prefix per match (issue #1462).
+    let mut root = SpanCursor::new(root);
+
     for m in matches {
         match &m.kind {
             QuoteMatchKind::Unescape => {
@@ -2260,10 +2281,10 @@ fn rebuild_level<'src>(
                 let mut children = Vec::with_capacity(1);
                 emit_range_from(&mut supply, pieces, body.clone(), &mut children);
 
-                let location = source_slice(pieces, construct.clone(), root);
+                let location = source_slice_at(pieces, construct.clone(), &mut root);
 
                 let (id, roles, attrs) = match attrlist {
-                    Some(range) => quote_attributes(s, range.clone(), pieces, root, parser),
+                    Some(range) => quote_attributes(s, range.clone(), pieces, &mut root, parser),
 
                     None => (None, Vec::new(), Attrlist::empty(location.slice(0..0))),
                 };
@@ -2325,10 +2346,10 @@ fn quote_attributes<'src>(
     s: &str,
     range: std::ops::Range<usize>,
     pieces: &[Piece],
-    root: Span<'src>,
+    root: &mut SpanCursor<'src>,
     parser: &Parser,
 ) -> (Option<CowStr<'src>>, Vec<CowStr<'src>>, Attrlist<'src>) {
-    let source = source_slice(pieces, range.clone(), root);
+    let source = source_slice_at(pieces, range.clone(), root);
 
     if range_is_verbatim(pieces, &range) {
         return attributes_of(source, parser);
@@ -2455,23 +2476,41 @@ impl<'src> NodeSupply<'src> for &[InlineNode<'src>] {
     }
 }
 
-/// The owning [`NodeSupply`]: a level's nodes, each moved out at most once.
+/// Slices verbatim text runs through a [`SpanCursor`] kept over the run it
+/// last sliced.
 ///
-/// Its rebuilds also emit their ranges in ascending order, so it keeps a
-/// [`SpanCursor`] over the text run it last sliced: a level that is one long
-/// run with many matches in it is sliced once per gap, at ascending offsets,
-/// and [`Span::slice`] alone would rescan the run's whole prefix for each —
-/// quadratic in the number of matches.
+/// A rebuild emits its ranges in ascending order, so a level that is one long
+/// run with many matches in it is sliced once per gap and match, at ascending
+/// offsets — and [`Span::slice`] alone would rescan the run's whole prefix for
+/// each, quadratic in the number of matches. The cursor is keyed by the run's
+/// own span (see [`SpanCursor::is_over`]), not by its index in some level, so
+/// a slice is always exactly what `location.slice` would give, whichever
+/// nodes it is handed.
+#[derive(Default)]
+pub(super) struct TextCursor<'src>(Option<SpanCursor<'src>>);
+
+impl<'src> TextCursor<'src> {
+    /// Returns what `location.slice(range)` returns.
+    pub(super) fn slice(&mut self, location: Span<'src>, range: Range<usize>) -> Span<'src> {
+        match &mut self.0 {
+            Some(cursor) if cursor.is_over(location) => cursor.slice(range),
+            slot => slot.insert(SpanCursor::new(location)).slice(range),
+        }
+    }
+}
+
+/// The owning [`NodeSupply`]: a level's nodes, each moved out at most once,
+/// with its text runs sliced through a [`TextCursor`].
 pub(super) struct TakenNodes<'src> {
     nodes: Vec<Option<InlineNode<'src>>>,
-    text_cursor: Option<(usize, SpanCursor<'src>)>,
+    text: TextCursor<'src>,
 }
 
 impl<'src> TakenNodes<'src> {
     pub(super) fn new(nodes: Vec<InlineNode<'src>>) -> Self {
         Self {
             nodes: nodes.into_iter().map(Some).collect(),
-            text_cursor: None,
+            text: TextCursor::default(),
         }
     }
 }
@@ -2487,18 +2526,113 @@ impl<'src> NodeSupply<'src> for TakenNodes<'src> {
 
     fn slice_text(
         &mut self,
-        index: usize,
+        _index: usize,
         location: Span<'src>,
         range: Range<usize>,
     ) -> Span<'src> {
-        match &mut self.text_cursor {
-            Some((cursor_index, cursor)) if *cursor_index == index => cursor.slice(range),
+        self.text.slice(location, range)
+    }
+}
 
-            text_cursor => text_cursor
-                .insert((index, SpanCursor::new(location)))
-                .1
-                .slice(range),
+/// The borrowing [`NodeSupply`] with its text runs sliced through a
+/// [`TextCursor`] — what [`LevelSlicer`] hands [`emit_range_from`].
+struct CursoredNodes<'n, 'c, 'src> {
+    nodes: &'n [InlineNode<'src>],
+    text: &'c mut TextCursor<'src>,
+}
+
+impl<'src> NodeSupply<'src> for CursoredNodes<'_, '_, 'src> {
+    fn peek(&self, index: usize) -> Option<&InlineNode<'src>> {
+        self.nodes.get(index)
+    }
+
+    fn whole(&mut self, index: usize) -> Option<InlineNode<'src>> {
+        self.nodes.get(index).cloned()
+    }
+
+    fn slice_text(
+        &mut self,
+        _index: usize,
+        location: Span<'src>,
+        range: Range<usize>,
+    ) -> Span<'src> {
+        self.text.slice(location, range)
+    }
+}
+
+/// Forward-moving slicers for one level's pass over its matches: a
+/// [`SpanCursor`] over `root` for [`source_slice`] and a [`TextCursor`] for
+/// [`emit_range`] and [`text_slice`].
+///
+/// A pass that maps each of many ascending matches back to the source through
+/// those free functions pays for the whole prefix of `root` (or of the text
+/// run it lands in) at every match — quadratic in a level dense with them.
+/// Through a `LevelSlicer` each answer is the same, but the scans resume where
+/// the previous match's left off, so the pass scans the level once. A range
+/// that goes back is still answered exactly, merely without the saving (see
+/// [`SpanCursor`]), so a pass need only *mostly* ascend; and since a
+/// recursion into a nested level runs its own pass, it takes a fresh
+/// `LevelSlicer` over [`root`](Self::root) rather than this one.
+pub(super) struct LevelSlicer<'src> {
+    root: SpanCursor<'src>,
+    text: TextCursor<'src>,
+}
+
+impl<'src> LevelSlicer<'src> {
+    pub(super) fn new(root: Span<'src>) -> Self {
+        Self {
+            root: SpanCursor::new(root),
+            text: TextCursor::default(),
         }
+    }
+
+    /// The span [`source_slice`](Self::source_slice) slices.
+    pub(super) fn root(&self) -> Span<'src> {
+        self.root.base()
+    }
+
+    /// What [`source_slice`](fn@source_slice) gives for `range` over
+    /// [`root`](Self::root).
+    pub(super) fn source_slice(&mut self, pieces: &[Piece], range: Range<usize>) -> Span<'src> {
+        source_slice_at(pieces, range, &mut self.root)
+    }
+
+    /// What `location.slice(range)` gives, for a verbatim text run's
+    /// `location` — for a pass that walks a level's pieces itself rather
+    /// than through [`emit_range`](Self::emit_range).
+    pub(super) fn slice_text(&mut self, location: Span<'src>, range: Range<usize>) -> Span<'src> {
+        self.text.slice(location, range)
+    }
+
+    /// What [`emit_range`](fn@emit_range) emits for `range`.
+    pub(super) fn emit_range(
+        &mut self,
+        nodes: &[InlineNode<'src>],
+        pieces: &[Piece],
+        range: Range<usize>,
+        out: &mut Vec<InlineNode<'src>>,
+    ) {
+        let mut supply = CursoredNodes {
+            nodes,
+            text: &mut self.text,
+        };
+
+        emit_range_from(&mut supply, pieces, range, out);
+    }
+
+    /// What [`text_slice`](fn@text_slice) gives for `range`.
+    pub(super) fn text_slice(
+        &mut self,
+        nodes: &[InlineNode<'src>],
+        pieces: &[Piece],
+        range: Range<usize>,
+    ) -> Option<CowStr<'src>> {
+        let mut supply = CursoredNodes {
+            nodes,
+            text: &mut self.text,
+        };
+
+        text_slice_from(&mut supply, pieces, range)
     }
 }
 
@@ -2646,12 +2780,21 @@ pub(super) fn text_slice<'src>(
     pieces: &[Piece],
     range: std::ops::Range<usize>,
 ) -> Option<CowStr<'src>> {
+    text_slice_from(&mut &*nodes, pieces, range)
+}
+
+/// [`text_slice`] over any [`NodeSupply`].
+fn text_slice_from<'src, S: NodeSupply<'src>>(
+    supply: &mut S,
+    pieces: &[Piece],
+    range: std::ops::Range<usize>,
+) -> Option<CowStr<'src>> {
     if range.start >= range.end {
         return Some(CowStr::from(""));
     }
 
     let mut emitted = Vec::new();
-    emit_range(nodes, pieces, range, &mut emitted);
+    emit_range_from(supply, pieces, range, &mut emitted);
 
     let mut parts = emitted.into_iter();
 
@@ -2717,6 +2860,15 @@ pub(super) fn source_slice_at<'src>(
 
     let base = root.base().byte_offset();
     root.slice(start.saturating_sub(base)..end.saturating_sub(base))
+}
+
+/// The [`byte_offset`](Span::byte_offset) of what [`source_slice`] gives for
+/// a range starting at `x` — without slicing `root`, so without the scan of
+/// its prefix that finding a slice's line and column costs. For a caller that
+/// needs only the offset (a key, say), at many places in one level.
+pub(super) fn source_offset(pieces: &[Piece], x: usize, root: Span<'_>) -> usize {
+    let base = root.byte_offset();
+    s_to_src(pieces, x, Bias::Start).clamp(base, base + root.data().len())
 }
 
 /// Maps each of `ranges` back to its source [`Span`] as [`source_slice`]
@@ -5761,5 +5913,40 @@ mod tests {
 
         assert!(find_matches(&synthetic, "**y").is_empty());
         assert!(find_matches(&synthetic, "a**y b").is_empty());
+    }
+
+    /// A level dense with quoted text — the shape that made the rebuild's
+    /// per-construct source slicing, and the candidate scan's backward `[`
+    /// search, quadratic — still carries, on every node it rebuilds (and on
+    /// each span's attribute list), the line and column a direct slice of the
+    /// source gives: the rebuild now slices through one forward-moving cursor
+    /// (issue #1462).
+    #[test]
+    fn dense_level_rebuilds_locations_like_direct_slicing_issue_1462() {
+        use super::super::test_support::assert_locations_slice_directly;
+
+        let fixtures = [
+            "*a* ".repeat(200),
+            "x *bold* _em_ `mono` #mark# **u**__v__\n".repeat(40),
+            "[.r]#a# [#id.s]*b* __[.t]#c#__\n".repeat(40),
+            "é *ü* [x] _ö_ [ *y*\n".repeat(40),
+            "\\*a* *b* [.r]\\#c# ^d^ ~e~ ".repeat(40),
+        ];
+
+        for source in &fixtures {
+            let root = Span::new(source);
+            let nodes = build_through_quotes(root);
+
+            assert!(
+                nodes
+                    .iter()
+                    .filter(|node| matches!(node, InlineNode::Styled(_)))
+                    .count()
+                    >= 50,
+                "expected a dense level for {source:?}, got {nodes:?}"
+            );
+
+            assert_locations_slice_directly(&nodes, root, source);
+        }
     }
 }

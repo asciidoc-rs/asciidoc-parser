@@ -5,7 +5,7 @@ use std::{borrow::Cow, sync::LazyLock};
 use regex::Regex;
 
 use super::{
-    quotes::{Piece, build_match_string, emit_range, single_text_value, source_slice},
+    quotes::{LevelSlicer, Piece, build_match_string, single_text_value},
     special_chars::Masked,
 };
 use crate::{
@@ -210,7 +210,7 @@ pub(super) fn apply_callouts<'src>(
         return nodes;
     }
 
-    rebuild_callout_level(&nodes, &pieces, &s, &matches, root)
+    rebuild_callout_level(&nodes, &pieces, &s, &matches, &mut LevelSlicer::new(root))
 }
 
 /// One callout match at a level, in absolute match-string byte offsets.
@@ -322,7 +322,7 @@ fn rebuild_callout_level<'src>(
     pieces: &[Piece],
     s: &str,
     matches: &[CalloutMatch],
-    root: Span<'src>,
+    slicer: &mut LevelSlicer<'src>,
 ) -> Vec<InlineNode<'src>> {
     let mut out = Vec::new();
     let mut cursor = 0usize;
@@ -330,8 +330,8 @@ fn rebuild_callout_level<'src>(
     for m in matches {
         match &m.kind {
             CalloutMatchKind::Unescape { backslash } => {
-                emit_range(nodes, pieces, cursor..*backslash, &mut out);
-                emit_range(nodes, pieces, backslash + 1..m.full.end, &mut out);
+                slicer.emit_range(nodes, pieces, cursor..*backslash, &mut out);
+                slicer.emit_range(nodes, pieces, backslash + 1..m.full.end, &mut out);
                 cursor = m.full.end;
             }
 
@@ -340,11 +340,15 @@ fn rebuild_callout_level<'src>(
                 is_xml,
                 prefix,
             } => {
-                emit_range(nodes, pieces, cursor..m.full.start, &mut out);
+                slicer.emit_range(nodes, pieces, cursor..m.full.start, &mut out);
+
+                // The callout's own location first: slicing in ascending
+                // order keeps `slicer` moving forward.
+                let location = slicer.source_slice(pieces, m.full.clone());
 
                 let guard = match prefix {
                     Some(range) => {
-                        let prefix_span = source_slice(pieces, range.clone(), root);
+                        let prefix_span = slicer.source_slice(pieces, range.clone());
                         CalloutGuard::LineComment(CowStr::from(prefix_span.data()))
                     }
 
@@ -356,7 +360,7 @@ fn rebuild_callout_level<'src>(
                 out.push(InlineNode::Callout(Box::new(Callout {
                     number: CowStr::from(number.clone()),
                     guard,
-                    location: source_slice(pieces, m.full.clone(), root),
+                    location,
                 })));
 
                 cursor = m.full.end;
@@ -365,7 +369,7 @@ fn rebuild_callout_level<'src>(
     }
 
     if cursor < s.len() {
-        emit_range(nodes, pieces, cursor..s.len(), &mut out);
+        slicer.emit_range(nodes, pieces, cursor..s.len(), &mut out);
     }
 
     out
@@ -808,5 +812,28 @@ mod tests {
         let nodes = apply_callouts(seeded.clone(), source, &Parser::default(), None);
 
         assert_eq!(nodes, seeded);
+    }
+
+    /// A verbatim level dense with callouts still carries, on every node it
+    /// rebuilds, the line and column a direct slice of the source gives
+    /// (issue #1462).
+    #[test]
+    fn dense_callouts_rebuild_locations_like_direct_slicing_issue_1462() {
+        use super::super::test_support::assert_locations_slice_directly;
+
+        let source = "a <1>\nb // <2>\nc # <3> <4>\nd <!--5-->\n\\<6>\n".repeat(30);
+        let root = Span::new(&source);
+        let nodes = build_verbatim_src(root);
+
+        assert!(
+            nodes
+                .iter()
+                .filter(|node| matches!(node, InlineNode::Callout(_)))
+                .count()
+                >= 50,
+            "expected a dense level, got {nodes:?}"
+        );
+
+        assert_locations_slice_directly(&nodes, root, &source);
     }
 }

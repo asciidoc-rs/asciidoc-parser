@@ -170,6 +170,18 @@ fn candidate_scan_matches_the_unanchored_reference() {
         "'`a`''`b`'",
         // Dense soup.
         "*a* [b*c]*d* \\*e* [f]#g# `h`' **i**",
+        // Brackets the scan has already passed: `candidate_starts` stops
+        // its backward `[` searches at the scan's position, so an unclosed
+        // `[` (or a closed list) left behind an accepted match or a
+        // rejected candidate must change nothing (issue #1462).
+        "[a *b* c]*d*",
+        "[x *a* *b*",
+        "[*a*]*b*",
+        "[.r]#a#[.s]#b# [#c]#d#",
+        "[[x]*a* [y]*b*",
+        "a] [b *c* d]*e* f]*g*",
+        "[ *a* [ *b* [ *c*",
+        "*a* [b]*c* [d *e*",
     ];
 
     for sub in quote_subs() {
