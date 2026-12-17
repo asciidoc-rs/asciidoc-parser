@@ -1482,10 +1482,47 @@ fn huge_first_row_colspan_is_clamped_issue_1444() {
 }
 
 #[test]
+fn colspan_just_past_cols_limit_still_overruns() {
+    // Clamping a column span for the grid walk must not let a span wider than
+    // the table pass as one that fits: with 1,000 columns from `cols`, a
+    // `1001+` cell still overruns, so its row is dropped with a warning. The
+    // following row stays aligned to the grid.
+    let (table, warnings) =
+        parse_table_with_warnings("[cols=\"1000\"]\n|===\n1001+|a\n1000+|b\n|===");
+
+    assert!(warnings.iter().any(|w| matches!(
+        w.warning,
+        crate::warnings::WarningType::TableCellExceedsColumnCount
+    )));
+    assert!(column_clamp_sources(&warnings).is_empty());
+
+    let rows = table.body_rows();
+    assert_eq!(rows.len(), 1);
+    assert_eq!(rows[0].cells()[0].colspan(), 1_000);
+}
+
+#[test]
+fn huge_colspan_with_small_cols_still_overruns() {
+    // A span far wider than the table, which the grid walk clamps to bound its
+    // arithmetic, overruns a two-column table just as the literal span would.
+    let (table, warnings) =
+        parse_table_with_warnings("[cols=\"2*\"]\n|===\n88888881+|a\n|b |c\n|===");
+
+    assert!(warnings.iter().any(|w| matches!(
+        w.warning,
+        crate::warnings::WarningType::TableCellExceedsColumnCount
+    )));
+
+    let rows: Vec<_> = table.body_rows().iter().map(row_text).collect();
+    assert_eq!(rows, vec![vec!["b".to_string(), "c".to_string()]]);
+}
+
+#[test]
 fn first_row_column_count_does_not_overflow_issue_1444() {
     // Regression test for #1444: a span near `usize::MAX` alongside further
     // cells must not overflow the column count; it saturates and is clamped.
-    let (table, warnings) = parse_table_with_warnings("|===\n18446744073709551615+|a 2*|b\n|===");
+    let source = format!("|===\n{}+|a 2*|b\n|===", usize::MAX);
+    let (table, warnings) = parse_table_with_warnings(&source);
     assert_eq!(table.columns().len(), 1_000);
     assert_eq!(column_clamp_sources(&warnings).len(), 1);
 }

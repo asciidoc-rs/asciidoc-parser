@@ -1193,17 +1193,30 @@ fn build_psv_table<'src>(
         })
         .fold(0, usize::saturating_add);
 
+    let ncols_clamped = cols_attr.is_empty() && first_line_cells > MAX_COLUMNS;
+    if ncols_clamped {
+        warnings.push(Warning::new(
+            first_line,
+            WarningType::TableColumnCountClamped(MAX_COLUMNS),
+        ));
+    }
+
     let ncols = if cols_attr.is_empty() {
-        if first_line_cells > MAX_COLUMNS {
-            warnings.push(Warning::new(
-                first_line,
-                WarningType::TableColumnCountClamped(MAX_COLUMNS),
-            ));
-        }
         first_line_cells.min(MAX_COLUMNS)
     } else {
         cols_attr.len()
     };
+
+    // The column span used for the grid walk below is clamped to keep the slot
+    // arithmetic from overflowing. Normally the clamp is one past `ncols`, so
+    // a span wider than the table still overruns it exactly as the literal
+    // span would. When the column count itself was clamped, the spans that
+    // produced it are clamped to `ncols` instead, so they still fill the row
+    // they were counted from. (A cell's reported [`colspan`] keeps the literal
+    // parsed value, as its row span does.)
+    //
+    // [`colspan`]: TableCell::colspan
+    let max_colspan = if ncols_clamped { ncols } else { ncols + 1 };
 
     let columns = finalize_columns(cols_attr, ncols, autowidth);
 
@@ -1241,13 +1254,7 @@ fn build_psv_table<'src>(
         let mut current_row: Vec<RawCell<'src>> = vec![];
 
         for raw in raw_cells {
-            // A column span wider than `MAX_COLUMNS` overruns any table, so
-            // clamping it here changes no layout; it keeps the slot arithmetic
-            // below from overflowing. (The cell's reported [`colspan`] keeps
-            // the literal parsed value, as its row span does.)
-            //
-            // [`colspan`]: TableCell::colspan
-            let colspan = raw.spec.colspan.clamp(1, MAX_COLUMNS);
+            let colspan = raw.spec.colspan.clamp(1, max_colspan);
             let rowspan = raw.spec.rowspan.max(1).min(max_rowspan);
 
             // A cell that spans more than one row reserves `colspan` slots in
