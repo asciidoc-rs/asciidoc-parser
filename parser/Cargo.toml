@@ -4,6 +4,7 @@ categories = ["parser-implementations"]
 description = "Parser for AsciiDoc format"
 documentation = "https://docs.rs/asciidoc-parser"
 edition = "2024"
+homepage = "https://asciidoc-rs.org"
 keywords = ["asciidoc", "parser"]
 license = "MIT OR Apache-2.0"
 name = "asciidoc-parser"
