@@ -144,6 +144,9 @@ impl<'src> ListBlock<'src> {
             // The metadata's own warnings are held until the item is actually
             // committed below, since a rejected speculative parse must not leak
             // them.
+            let list_item_metadata_context =
+                MetadataContext::list_item(parent_list_markers.iter().chain(&first_marker), false);
+
             let (list_item_metadata, mut list_item_metadata_warnings) = if first_marker.is_none() {
                 (
                     BlockMetadata {
@@ -160,12 +163,8 @@ impl<'src> ListBlock<'src> {
                     vec![],
                 )
             } else {
-                let metadata_context = MetadataContext::list_item(
-                    parent_list_markers.iter().chain(&first_marker),
-                    false,
-                );
-
-                let maw = BlockMetadata::parse(next_item_source, metadata_context, parser);
+                let maw =
+                    BlockMetadata::parse(next_item_source, list_item_metadata_context, parser);
                 (maw.item, maw.warnings)
             };
 
@@ -230,6 +229,18 @@ impl<'src> ListBlock<'src> {
                             | ListItemMarker::Bullet(_)
                     ));
 
+            // The metadata above was only a look-ahead. Now that it belongs to
+            // this item, parse it again so that its title is substituted and
+            // evaluating it takes effect (once).
+            let checkpoint = parser.look_ahead_checkpoint();
+
+            let list_item_metadata = if list_item_metadata.is_empty() {
+                list_item_metadata
+            } else {
+                BlockMetadata::parse_to_keep(next_item_source, list_item_metadata_context, parser)
+                    .item
+            };
+
             let Some(list_item_mi) = ListItem::parse(
                 &list_item_metadata,
                 parent_list_markers,
@@ -237,6 +248,9 @@ impl<'src> ListBlock<'src> {
                 parser,
                 warnings,
             ) else {
+                // Nothing is kept, so neither is any change made in the
+                // attempt.
+                parser.roll_back_look_ahead(checkpoint);
                 break;
             };
 

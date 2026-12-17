@@ -22,7 +22,8 @@ use crate::{
     blocks::{SectionNumber, SectionType, metadata::DanglingMetadataRun},
     content::{OwnedTitle, SubstitutionGroup, XrefSegment, XrefTemplatePiece},
     document::{
-        Attribute, Catalog, DuplicateIdError, Footnote, InterpretedValue, RefType,
+        Attribute, Catalog, CatalogListLengths, DuplicateIdError, Footnote, InterpretedValue,
+        RefType,
         title_freeze::{Resolution, TitleFreezeState},
     },
     parser::{
@@ -554,6 +555,16 @@ pub(crate) struct DeferredWarning {
     ///
     /// [`Warning::origin`]: crate::warnings::Warning::origin
     pub(crate) origin: Option<SourceLine>,
+}
+
+/// Parser state recorded before a speculative look-ahead. See
+/// [`Parser::look_ahead_checkpoint`].
+#[derive(Debug)]
+pub(crate) struct LookAheadCheckpoint {
+    counter_values: Arc<HashMap<String, String>>,
+    locked_counter_values: HashMap<String, String>,
+    catalog_lists: CatalogListLengths,
+    substitution_warnings: usize,
 }
 
 /// A warning whose location is already resolved to an originating
@@ -2053,6 +2064,37 @@ impl Parser {
     /// inside the nested document).
     pub(crate) fn restore_footnotes(&self, footnotes: Vec<Footnote>) {
         self.catalog.borrow_mut().restore_footnotes(footnotes);
+    }
+
+    /// Records the parser state that evaluating block metadata or a
+    /// description list term can change, so that a speculative look-ahead can
+    /// [undo](Self::roll_back_look_ahead) those changes.
+    ///
+    /// Deciding where a list item or paragraph ends means parsing the lines
+    /// that follow it, which are parsed again (and kept) once they are reached.
+    /// Substituting a title, an attribute list, or a term can advance a
+    /// `{counter:…}`, register a footnote (which also advances the
+    /// `footnote-number` counter), an image, or a link, and record a warning.
+    /// Without the roll-back each of these happens once per look-ahead as well
+    /// as once for the kept parse.
+    pub(crate) fn look_ahead_checkpoint(&self) -> LookAheadCheckpoint {
+        LookAheadCheckpoint {
+            counter_values: Arc::clone(&self.counter_values.borrow()),
+            locked_counter_values: self.locked_counter_values.borrow().clone(),
+            catalog_lists: self.catalog.borrow().list_lengths(),
+            substitution_warnings: self.substitution_warnings_len(),
+        }
+    }
+
+    /// Undoes any change made since `checkpoint` was
+    /// [taken](Self::look_ahead_checkpoint).
+    pub(crate) fn roll_back_look_ahead(&self, checkpoint: LookAheadCheckpoint) {
+        *self.counter_values.borrow_mut() = checkpoint.counter_values;
+        *self.locked_counter_values.borrow_mut() = checkpoint.locked_counter_values;
+        self.catalog
+            .borrow_mut()
+            .roll_back_lists(checkpoint.catalog_lists);
+        self.truncate_substitution_warnings(checkpoint.substitution_warnings);
     }
 
     /// Records a warning produced while replacing attribute references.

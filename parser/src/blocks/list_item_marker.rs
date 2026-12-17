@@ -83,7 +83,32 @@ impl<'src> ListItemMarker<'src> {
             || (may_be_callout_marker(source.data()) && CALLOUT_LIST_MARKER.is_match(source.data()))
     }
 
+    /// Parse a list item marker at the start of `source`, if there is one,
+    /// without changing the parser's state.
+    ///
+    /// This is for a look-ahead: deciding whether a line starts a list item.
+    /// A description list term has its attribute references resolved so that
+    /// the marker can be recognized, and any `{counter:…}` (or warning) that
+    /// produces is undone again, since the term is evaluated for real when its
+    /// item is parsed with [`parse_for_item`](Self::parse_for_item).
     pub(crate) fn parse(source: Span<'src>, parser: &Parser) -> Option<MatchedItem<'src, Self>> {
+        Self::parse_impl(source, parser, false)
+    }
+
+    /// Parse the marker of a list item that is being kept, so that resolving
+    /// attribute references in a description list term takes effect.
+    pub(crate) fn parse_for_item(
+        source: Span<'src>,
+        parser: &Parser,
+    ) -> Option<MatchedItem<'src, Self>> {
+        Self::parse_impl(source, parser, true)
+    }
+
+    fn parse_impl(
+        source: Span<'src>,
+        parser: &Parser,
+        keep: bool,
+    ) -> Option<MatchedItem<'src, Self>> {
         let source = source.discard_whitespace();
 
         // A callout list marker (`<1>` or `<.>`) is not matched by
@@ -194,7 +219,13 @@ impl<'src> ListItemMarker<'src> {
         // references like `{blank}` are resolved before
         // determining if this is a valid definition list
         // marker.
-        apply_attributes(&mut term, parser, SplicedValueEscaping::Verbatim);
+        if keep {
+            apply_attributes(&mut term, parser, SplicedValueEscaping::Verbatim);
+        } else {
+            let checkpoint = parser.look_ahead_checkpoint();
+            apply_attributes(&mut term, parser, SplicedValueEscaping::Verbatim);
+            parser.roll_back_look_ahead(checkpoint);
+        }
 
         let marker = source.slice_from(term_len..);
 

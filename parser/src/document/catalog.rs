@@ -421,6 +421,34 @@ impl Catalog {
     pub(crate) fn restore_footnotes(&mut self, footnotes: Vec<Footnote>) {
         self.footnotes = footnotes;
     }
+
+    /// Records how many footnotes, images, and links have been registered so
+    /// far, so that a speculative parse can later discard anything it
+    /// registers (see [`roll_back_lists`](Self::roll_back_lists)).
+    pub(crate) fn list_lengths(&self) -> CatalogListLengths {
+        CatalogListLengths {
+            footnotes: self.footnotes.len(),
+            images: self.images.len(),
+            links: self.links.len(),
+        }
+    }
+
+    /// Discards any footnotes, images, and links registered since `lengths`
+    /// was [recorded](Self::list_lengths).
+    pub(crate) fn roll_back_lists(&mut self, lengths: CatalogListLengths) {
+        self.footnotes.truncate(lengths.footnotes);
+        self.images.truncate(lengths.images);
+        self.links.truncate(lengths.links);
+    }
+}
+
+/// The lengths of the [`Catalog`]'s append-only lists at some point in the
+/// parse. See [`Catalog::list_lengths`].
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct CatalogListLengths {
+    footnotes: usize,
+    images: usize,
+    links: usize,
 }
 
 /// A footnote registered while substituting the inline `footnote:[…]` macro.
