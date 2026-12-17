@@ -131,6 +131,7 @@ mod take;
 mod trim;
 
 pub(crate) use matched_item::MatchedItem;
+pub(crate) use r#slice::SpanCursor;
 
 /// Any syntactic element can describe its location
 /// within the source material using this trait.
