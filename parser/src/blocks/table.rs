@@ -2133,8 +2133,15 @@ fn parse_asciidoc_cell_body<'src>(
     let previously_in_delimited_block = parser.in_delimited_block;
     parser.in_delimited_block = false;
 
+    // Likewise, the cell's sections are not subsections of any special section
+    // (such as a `preface`) that encloses the table, so they are numbered on
+    // their own terms. Clear the enclosing special-section state for the cell
+    // parse and restore it afterward.
+    let previous_special_section_numbered = parser.enclosing_special_section_numbered.take();
+
     let mut maw = parse_blocks_until(body, |_, _| false, parser);
 
+    parser.enclosing_special_section_numbered = previous_special_section_numbered;
     parser.in_delimited_block = previously_in_delimited_block;
     parser.owned_subsource_depth -= 1;
     parser.nested_document_depth -= 1;

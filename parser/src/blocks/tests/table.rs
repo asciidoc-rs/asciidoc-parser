@@ -1023,10 +1023,10 @@ fn asciidoc_cell_may_set_sectnumlevels() {
     );
 
     // The other attributes the cell set are likewise honored (a bare
-    // `:sectnums:` resolves to its `all` default).
+    // `:sectnums:` is set without a value).
     assert_eq!(
         cell.attribute_value("sectnums"),
-        crate::document::InterpretedValue::Value("all".to_string())
+        crate::document::InterpretedValue::Set
     );
 
     // Section numbering within the cell honors the cell-local depth, not just
@@ -1655,4 +1655,46 @@ fn csv_trailing_separator_keeps_empty_cell() {
     assert_eq!(table.columns().len(), 3);
     assert_eq!(row_text(&table.body_rows()[0]), ["a", "b", ""]);
     assert_eq!(row_text(&table.body_rows()[1]), ["c", "d", "e"]);
+}
+
+#[test]
+fn asciidoc_cell_in_special_section_numbers_its_own_sections_issue_1488() {
+    // Regression test for #1488: an AsciiDoc cell is a nested document, not a
+    // subsection of the special section that holds its table, so with a bare
+    // `:sectnums:` its own sections are still numbered.
+    let doc = Parser::default()
+        .parse("= Title\n:sectnums:\n\n[preface]\n== Preface\n\n|===\na|\n== Alpha\n\nx\n|===\n");
+
+    let preface = doc
+        .child_blocks()
+        .find_map(|block| match block {
+            Block::Section(section) => Some(section),
+            _ => None,
+        })
+        .unwrap();
+
+    assert!(preface.section_number().is_none());
+
+    let table = preface
+        .child_blocks()
+        .find_map(|block| match block {
+            Block::Table(table) => Some(table),
+            _ => None,
+        })
+        .unwrap();
+
+    let TableCellContent::AsciiDoc(cell) = table.body_rows()[0].cells()[0].content() else {
+        panic!("expected AsciiDoc cell content");
+    };
+
+    let alpha = cell
+        .blocks()
+        .iter()
+        .find_map(|block| match block {
+            Block::Section(section) => Some(section),
+            _ => None,
+        })
+        .unwrap();
+
+    assert_eq!(alpha.section_number().unwrap().to_string(), "1");
 }
