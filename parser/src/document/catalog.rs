@@ -84,6 +84,11 @@ pub struct Catalog {
     /// the search there finds the same ID a search from `2` would. This is
     /// bookkeeping derived from `refs`, so it takes no part in equality.
     unique_id_next_suffix: HashMap<String, usize>,
+
+    /// Every ID added to [`refs`](Self::refs), in the order it was added, so
+    /// that [`roll_back`](Self::roll_back) can remove the ones a speculative
+    /// parse added. This is bookkeeping, so it takes no part in equality.
+    registered_ids: Vec<String>,
 }
 
 impl PartialEq for Catalog {
@@ -115,6 +120,7 @@ impl Catalog {
             links: Vec::new(),
             includes: HashMap::new(),
             unique_id_next_suffix: HashMap::new(),
+            registered_ids: Vec::new(),
         }
     }
 
@@ -146,6 +152,7 @@ impl Catalog {
         };
 
         self.refs.insert(id.to_string(), entry);
+        self.registered_ids.push(id.to_string());
 
         if let Some(reftext) = reftext {
             self.reftext_to_id
@@ -200,6 +207,7 @@ impl Catalog {
         };
 
         self.refs.insert(unique_id.clone(), entry);
+        self.registered_ids.push(unique_id.clone());
 
         if let Some(reftext) = reftext {
             self.reftext_to_id
@@ -421,6 +429,51 @@ impl Catalog {
     pub(crate) fn restore_footnotes(&mut self, footnotes: Vec<Footnote>) {
         self.footnotes = footnotes;
     }
+
+    /// Records how many IDs, footnotes, images, and links have been
+    /// registered so far, so that a speculative parse can later discard
+    /// anything it registers (see [`roll_back`](Self::roll_back)).
+    pub(crate) fn checkpoint(&self) -> CatalogCheckpoint {
+        CatalogCheckpoint {
+            registered_ids: self.registered_ids.len(),
+            footnotes: self.footnotes.len(),
+            images: self.images.len(),
+            links: self.links.len(),
+        }
+    }
+
+    /// Discards any IDs, footnotes, images, and links registered since
+    /// `checkpoint` was [taken](Self::checkpoint).
+    pub(crate) fn roll_back(&mut self, checkpoint: CatalogCheckpoint) {
+        if self.registered_ids.len() > checkpoint.registered_ids {
+            for id in self.registered_ids.split_off(checkpoint.registered_ids) {
+                if let Some(entry) = self.refs.remove(&id)
+                    && let Some(reftext) = entry.reftext
+                    && self.reftext_to_id.get(&reftext) == Some(&id)
+                {
+                    self.reftext_to_id.remove(&reftext);
+                }
+            }
+
+            // A suffix recorded as taken may be free again. The record is only
+            // a shortcut, so start each search over.
+            self.unique_id_next_suffix.clear();
+        }
+
+        self.footnotes.truncate(checkpoint.footnotes);
+        self.images.truncate(checkpoint.images);
+        self.links.truncate(checkpoint.links);
+    }
+}
+
+/// The lengths of the [`Catalog`]'s append-only records at some point in the
+/// parse. See [`Catalog::checkpoint`].
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct CatalogCheckpoint {
+    registered_ids: usize,
+    footnotes: usize,
+    images: usize,
+    links: usize,
 }
 
 /// A footnote registered while substituting the inline `footnote:[…]` macro.
@@ -605,7 +658,11 @@ impl std::fmt::Display for ImageReference {
 }
 
 /// Type of referenceable element in the document.
+///
+/// This enum is `non_exhaustive`: further reference types may be recognized as
+/// the parser grows, so a host matching on it needs a catch-all arm.
 #[derive(Clone, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum RefType {
     /// Standard anchor element (`[[id]]` or `[[id,reftext]]`).
     Anchor,
@@ -703,7 +760,7 @@ mod tests {
             }
         }
 
-        let renderer = HtmlInlineRenderer {};
+        let renderer = HtmlInlineRenderer::new();
         let source = Span::new("irrelevant");
 
         // The crate's own resolver over an empty catalog, rather than a stub:

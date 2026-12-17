@@ -85,8 +85,8 @@ pub use simple::{SimpleBlock, SimpleBlockStyle};
 
 mod table;
 pub use table::{
-    ColumnStyle, DataFormat, Frame, Grid, HorizontalAlignment, Stripes, TableBlock, TableCell,
-    TableCellContent, TableColumn, TableRow, VerticalAlignment,
+    AsciiDocCell, ColumnStyle, DataFormat, Frame, Grid, HorizontalAlignment, Stripes, TableBlock,
+    TableCell, TableCellContent, TableColumn, TableRow, VerticalAlignment,
 };
 
 mod toc;

@@ -2030,18 +2030,22 @@ fn process_content<'src>(
                 }
             }
 
-            AsciiDocCell::Owned(Arc::new(owned))
+            AsciiDocCell {
+                store: CellStore::Owned(Arc::new(owned)),
+            }
         } else {
             let (title, inline, toc, blocks, attributes, footnotes) =
                 parse_asciidoc_cell_body(trimmed, parser, warnings);
-            AsciiDocCell::Borrowed(Box::new(BorrowedCell {
-                title,
-                inline,
-                toc,
-                blocks,
-                attributes,
-                footnotes,
-            }))
+            AsciiDocCell {
+                store: CellStore::Borrowed(Box::new(BorrowedCell {
+                    title,
+                    inline,
+                    toc,
+                    blocks,
+                    attributes,
+                    footnotes,
+                })),
+            }
         };
 
         parser.locked_attribute_names = saved_locks;
@@ -2489,7 +2493,11 @@ impl<'src> HasSpan<'src> for TableCell<'src> {
 /// an [`AsciiDoc`](ColumnStyle::AsciiDoc) column produces
 /// [`AsciiDoc`](Self::AsciiDoc) content, and every other style produces
 /// [`Simple`](Self::Simple) inline content.
+///
+/// This enum is `non_exhaustive`: further cell content kinds may be recognized
+/// as the parser grows, so a host matching on it needs a catch-all arm.
 #[derive(Clone, Debug, Eq, Hash, PartialEq)]
+#[non_exhaustive]
 pub enum TableCellContent<'src> {
     /// Inline content: the cell's text after its substitutions (normal for most
     /// styles, verbatim for [`Literal`](ColumnStyle::Literal)) have been
@@ -2511,13 +2519,22 @@ pub enum TableCellContent<'src> {
 /// (and its rendered text), and whether the cell's `doctype` is `inline` (in
 /// which case a lone paragraph renders without the usual block wrapper).
 ///
+/// The cell's parsed content is reached only through the accessor methods
+/// below; how it is stored is an implementation detail.
+#[derive(Clone, Debug, Eq, Hash, PartialEq)]
+pub struct AsciiDocCell<'src> {
+    store: CellStore<'src>,
+}
+
+/// How an [`AsciiDocCell`]'s parsed content is stored.
+///
 /// A cell whose content has no preprocessor directives is parsed in place from
 /// the parent document's source ([`Borrowed`](Self::Borrowed)). A cell that
 /// expands an `include::` directive owns its preprocessed source
 /// ([`Owned`](Self::Owned)); the owned store is shared behind an [`Arc`] so the
 /// cell stays cheaply cloneable.
 #[derive(Clone, Debug, Eq, Hash, PartialEq)]
-pub enum AsciiDocCell<'src> {
+enum CellStore<'src> {
     /// Parsed in place from the parent document's source.
     ///
     /// Boxed to keep the two variants' sizes close (the [`Owned`](Self::Owned)
@@ -2535,9 +2552,9 @@ impl<'src> AsciiDocCell<'src> {
     /// (`= Title`) *and* the cell's effective `showtitle`/`notitle` state means
     /// that title is shown; otherwise it is `None`.
     pub fn title(&self) -> Option<&str> {
-        match self {
-            Self::Borrowed(cell) => cell.title.as_deref(),
-            Self::Owned(cell) => cell.borrow_dependent().title.as_deref(),
+        match &self.store {
+            CellStore::Borrowed(cell) => cell.title.as_deref(),
+            CellStore::Owned(cell) => cell.borrow_dependent().title.as_deref(),
         }
     }
 
@@ -2546,9 +2563,9 @@ impl<'src> AsciiDocCell<'src> {
     /// An `inline` document renders a lone paragraph as bare inline content,
     /// without the enclosing block wrapper.
     pub fn is_inline(&self) -> bool {
-        match self {
-            Self::Borrowed(cell) => cell.inline,
-            Self::Owned(cell) => cell.borrow_dependent().inline,
+        match &self.store {
+            CellStore::Borrowed(cell) => cell.inline,
+            CellStore::Owned(cell) => cell.borrow_dependent().inline,
         }
     }
 
@@ -2582,17 +2599,17 @@ impl<'src> AsciiDocCell<'src> {
 
     /// Returns the resolved table-of-contents configuration for the cell.
     pub(crate) fn toc(&self) -> &TocConfig {
-        match self {
-            Self::Borrowed(cell) => &cell.toc,
-            Self::Owned(cell) => &cell.borrow_dependent().toc,
+        match &self.store {
+            CellStore::Borrowed(cell) => &cell.toc,
+            CellStore::Owned(cell) => &cell.borrow_dependent().toc,
         }
     }
 
     /// Returns the blocks parsed from the cell's content.
     pub fn blocks(&self) -> &[Block<'_>] {
-        match self {
-            Self::Borrowed(cell) => &cell.blocks,
-            Self::Owned(cell) => &cell.borrow_dependent().blocks,
+        match &self.store {
+            CellStore::Borrowed(cell) => &cell.blocks,
+            CellStore::Owned(cell) => &cell.borrow_dependent().blocks,
         }
     }
 
@@ -2606,9 +2623,9 @@ impl<'src> AsciiDocCell<'src> {
     /// [`Catalog::footnotes`](crate::document::Catalog::footnotes), which
     /// exposes the top-level document's own footnotes.
     pub fn footnotes(&self) -> &[Footnote] {
-        match self {
-            Self::Borrowed(cell) => &cell.footnotes,
-            Self::Owned(cell) => &cell.borrow_dependent().footnotes,
+        match &self.store {
+            CellStore::Borrowed(cell) => &cell.footnotes,
+            CellStore::Owned(cell) => &cell.borrow_dependent().footnotes,
         }
     }
 
@@ -2656,15 +2673,15 @@ impl<'src> AsciiDocCell<'src> {
 
     /// Returns the snapshot of the cell's resolved attribute state.
     fn attributes(&self) -> &ResolvedAttributes {
-        match self {
-            Self::Borrowed(cell) => &cell.attributes,
-            Self::Owned(cell) => &cell.borrow_dependent().attributes,
+        match &self.store {
+            CellStore::Borrowed(cell) => &cell.attributes,
+            CellStore::Owned(cell) => &cell.borrow_dependent().attributes,
         }
     }
 
     /// Resolves any deferred cross-references in the cell's blocks and
     /// footnotes. `source` is the enclosing cell's span, used to anchor
-    /// warnings raised from an [owned](Self::Owned) cell's private source.
+    /// warnings raised from an [owned](CellStore::Owned) cell's private source.
     fn resolve_references(
         &mut self,
         resolver: &dyn ReferenceResolver,
@@ -2673,8 +2690,8 @@ impl<'src> AsciiDocCell<'src> {
         source: Span<'src>,
         parser: &Parser,
     ) {
-        match self {
-            Self::Borrowed(cell) => {
+        match &mut self.store {
+            CellStore::Borrowed(cell) => {
                 // This branch resolves into the *enclosing* accumulator, so the
                 // document's own folded footnote renderings are set aside first
                 // and restored afterwards. A cell keeps a footnote list of its
@@ -2704,7 +2721,7 @@ impl<'src> AsciiDocCell<'src> {
             // The owned store is shared behind an `Arc`, but references are
             // resolved immediately after parsing while the cell is still its
             // sole owner, so `get_mut` succeeds.
-            Self::Owned(cell) => {
+            CellStore::Owned(cell) => {
                 if let Some(cell) = Arc::get_mut(cell) {
                     cell.with_dependent_mut(|owned_source, dependent| {
                         // These blocks (and footnotes) borrow the cell's own
@@ -2758,7 +2775,7 @@ impl<'src> AsciiDocCell<'src> {
 /// An [`AsciiDoc`](TableCellContent::AsciiDoc) cell parsed in place from the
 /// parent document's source.
 #[derive(Clone, Debug, Eq, Hash, PartialEq)]
-pub struct BorrowedCell<'src> {
+struct BorrowedCell<'src> {
     title: Option<String>,
     inline: bool,
     toc: TocConfig,
@@ -2770,7 +2787,7 @@ pub struct BorrowedCell<'src> {
 self_cell! {
     /// An [`AsciiDoc`](TableCellContent::AsciiDoc) cell that owns its
     /// (include-expanded) source, with the parsed blocks borrowing from it.
-    pub struct OwnedCell {
+    struct OwnedCell {
         owner: String,
 
         #[covariant]
@@ -3450,7 +3467,7 @@ mod tests {
     use std::sync::Arc;
 
     use super::{
-        AsciiDocCell, OwnedCell, OwnedCellInner, ResolvedAttributes, TocConfig,
+        AsciiDocCell, CellStore, OwnedCell, OwnedCellInner, ResolvedAttributes, TocConfig,
         absolute_cell_directive_origin,
     };
     use crate::{
@@ -3534,7 +3551,7 @@ mod tests {
     /// re-resolved while the other stays stale).
     #[test]
     fn resolve_references_skips_shared_owned_cell() {
-        let mut cell = AsciiDocCell::Owned(Arc::new(OwnedCell::new(String::new(), |_source| {
+        let store = CellStore::Owned(Arc::new(OwnedCell::new(String::new(), |_source| {
             OwnedCellInner {
                 title: None,
                 inline: false,
@@ -3558,6 +3575,7 @@ mod tests {
                 }],
             }
         })));
+        let mut cell = AsciiDocCell { store };
 
         // Hold a second reference to the same store so `Arc::get_mut` fails.
         let shared = cell.clone();
@@ -3566,7 +3584,7 @@ mod tests {
 
         cell.resolve_references(
             &NoopResolver,
-            &HtmlInlineRenderer {},
+            &HtmlInlineRenderer::new(),
             &mut warnings,
             Span::new(""),
             &crate::Parser::default(),

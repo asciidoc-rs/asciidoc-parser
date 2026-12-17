@@ -1266,7 +1266,7 @@ mod tests {
             "a copyright (C) then <<x,a & b>>",
         ];
 
-        let renderer = HtmlInlineRenderer {};
+        let renderer = HtmlInlineRenderer::new();
 
         for fixture in fixtures {
             let folded = fold_html(&build_src(Span::new(fixture)), &renderer);
@@ -1309,7 +1309,7 @@ mod tests {
         assert!(reference.children.is_empty());
 
         assert_eq!(
-            fold_html(&nodes, &HtmlInlineRenderer {}),
+            fold_html(&nodes, &HtmlInlineRenderer::new()),
             golden_xref("xref:install[]")
         );
     }
@@ -1340,7 +1340,7 @@ mod tests {
         assert_eq!(link_text_of(reference), "Install");
 
         // The fold produces `href="#install"` exactly.
-        let folded = fold_html(&nodes, &HtmlInlineRenderer {});
+        let folded = fold_html(&nodes, &HtmlInlineRenderer::new());
         assert!(folded.contains(r##"href="#install""##), "folded: {folded}");
         assert_eq!(folded, golden_xref("xref:#install[Install]"));
     }
@@ -1373,7 +1373,7 @@ mod tests {
         );
 
         assert_eq!(
-            fold_html(&nodes, &HtmlInlineRenderer {}),
+            fold_html(&nodes, &HtmlInlineRenderer::new()),
             golden_xref(source)
         );
     }
@@ -1389,7 +1389,7 @@ mod tests {
         let source = "\\xref:sec[*bold*,role=hl]";
         let nodes = build_src(Span::new(source));
 
-        let folded = fold_html(&nodes, &HtmlInlineRenderer {});
+        let folded = fold_html(&nodes, &HtmlInlineRenderer::new());
         assert!(!folded.starts_with('\\'), "folded: {folded}");
         assert_eq!(folded, golden_xref(source));
     }
@@ -1429,7 +1429,7 @@ mod tests {
         assert!(reference.children.is_empty());
 
         assert_eq!(
-            fold_html(&nodes, &HtmlInlineRenderer {}),
+            fold_html(&nodes, &HtmlInlineRenderer::new()),
             golden_xref("<<install>>")
         );
     }
@@ -1479,7 +1479,7 @@ mod tests {
         );
 
         assert_eq!(
-            fold_html(&nodes, &HtmlInlineRenderer {}),
+            fold_html(&nodes, &HtmlInlineRenderer::new()),
             golden_xref(source)
         );
     }
@@ -1506,7 +1506,7 @@ mod tests {
         assert_eq!(derived.text, "other.html");
 
         assert_eq!(
-            fold_html(&nodes, &HtmlInlineRenderer {}),
+            fold_html(&nodes, &HtmlInlineRenderer::new()),
             golden_xref(source)
         );
     }
@@ -1533,7 +1533,7 @@ mod tests {
         assert_eq!(derived.href, "#");
 
         assert_eq!(
-            fold_html(&nodes, &HtmlInlineRenderer {}),
+            fold_html(&nodes, &HtmlInlineRenderer::new()),
             golden_xref(source)
         );
     }
@@ -1556,7 +1556,7 @@ mod tests {
         let golden = golden_xref(source);
         assert!(golden.contains(r##"href="#install">"##), "{golden}");
         assert!(!golden.contains("[install]"), "{golden}");
-        assert_eq!(fold_html(&nodes, &HtmlInlineRenderer {}), golden);
+        assert_eq!(fold_html(&nodes, &HtmlInlineRenderer::new()), golden);
     }
 
     #[test]
@@ -1574,7 +1574,7 @@ mod tests {
 
         assert!(golden_xref(source).contains("[install]"));
         assert_eq!(
-            fold_html(&nodes, &HtmlInlineRenderer {}),
+            fold_html(&nodes, &HtmlInlineRenderer::new()),
             golden_xref(source)
         );
     }
@@ -1609,7 +1609,7 @@ mod tests {
         assert_eq!(
             super::super::super::fold_html(
                 inlines,
-                &HtmlInlineRenderer {},
+                &HtmlInlineRenderer::new(),
                 &Parser::default().render_context()
             ),
             rendered,
@@ -1631,7 +1631,7 @@ mod tests {
         assert_text(&reference.children[0], "", 1, 14);
 
         assert_eq!(
-            fold_html(&nodes, &HtmlInlineRenderer {}),
+            fold_html(&nodes, &HtmlInlineRenderer::new()),
             golden_xref(source)
         );
     }
@@ -1664,7 +1664,7 @@ mod tests {
         assert_text(&reference.children[2], " b", 1, 13);
 
         assert_eq!(
-            fold_html(&nodes, &HtmlInlineRenderer {}),
+            fold_html(&nodes, &HtmlInlineRenderer::new()),
             golden_xref(source)
         );
     }
@@ -1693,7 +1693,7 @@ mod tests {
         assert_eq!(derived.href, "other.html#frag");
         assert_eq!(derived.text, "other.html");
 
-        let folded = fold_html(&nodes, &HtmlInlineRenderer {});
+        let folded = fold_html(&nodes, &HtmlInlineRenderer::new());
         assert!(
             folded.contains(r#"href="other.html#frag""#),
             "folded: {folded}"
@@ -1735,7 +1735,7 @@ mod tests {
         assert_text(&reference.children[2], "b", 1, 12);
 
         assert_eq!(
-            fold_html(&nodes, &HtmlInlineRenderer {}),
+            fold_html(&nodes, &HtmlInlineRenderer::new()),
             golden_xref(source)
         );
     }
@@ -1764,7 +1764,7 @@ mod tests {
         assert_text(&reference.children[2], " Jerry", 1, 18);
 
         assert_eq!(
-            fold_html(&nodes, &HtmlInlineRenderer {}),
+            fold_html(&nodes, &HtmlInlineRenderer::new()),
             golden_xref(source)
         );
     }
@@ -1786,7 +1786,7 @@ mod tests {
         assert_eq!(reference.roles[0].as_ref(), "hl");
 
         assert_eq!(
-            fold_html(&nodes, &HtmlInlineRenderer {}),
+            fold_html(&nodes, &HtmlInlineRenderer::new()),
             golden_xref(source)
         );
     }
@@ -1826,7 +1826,7 @@ mod tests {
             "\\xref:sec[Tom &copy; Jerry]",
         ];
 
-        let renderer = HtmlInlineRenderer {};
+        let renderer = HtmlInlineRenderer::new();
 
         for fixture in fixtures {
             let folded = fold_html(&build_src(Span::new(fixture)), &renderer);
@@ -1872,7 +1872,7 @@ mod tests {
             "\\xref:sec[Tom (C) Jerry]",
         ];
 
-        let renderer = HtmlInlineRenderer {};
+        let renderer = HtmlInlineRenderer::new();
 
         for fixture in fixtures {
             let folded = fold_html(&build_src(Span::new(fixture)), &renderer);
@@ -1950,7 +1950,7 @@ mod tests {
         }
 
         assert_eq!(
-            fold_html(&nodes, &HtmlInlineRenderer {}),
+            fold_html(&nodes, &HtmlInlineRenderer::new()),
             golden_xref(source)
         );
     }
@@ -1972,7 +1972,7 @@ mod tests {
         assert_eq!(link_text_of(reference), "Tom &copy; Jerry");
 
         assert_eq!(
-            fold_html(&nodes, &HtmlInlineRenderer {}),
+            fold_html(&nodes, &HtmlInlineRenderer::new()),
             golden_xref(source)
         );
     }
@@ -1996,7 +1996,7 @@ mod tests {
         assert_text(&reference.children[3], "]c", 1, 14);
 
         assert_eq!(
-            fold_html(&nodes, &HtmlInlineRenderer {}),
+            fold_html(&nodes, &HtmlInlineRenderer::new()),
             golden_xref(source)
         );
     }
@@ -2018,7 +2018,7 @@ mod tests {
             );
 
             assert_eq!(
-                fold_html(&nodes, &HtmlInlineRenderer {}),
+                fold_html(&nodes, &HtmlInlineRenderer::new()),
                 golden_xref(source),
                 "fold diverged for {source:?}"
             );
@@ -2080,7 +2080,7 @@ mod tests {
             "a copyright (C) then <<x,*bold*>>",
         ];
 
-        let renderer = HtmlInlineRenderer {};
+        let renderer = HtmlInlineRenderer::new();
 
         for fixture in fixtures {
             let folded = fold_html(&build_src(Span::new(fixture)), &renderer);
@@ -2144,7 +2144,7 @@ mod tests {
             "<<sec,*bold*>>",
         ] {
             assert_eq!(
-                fold_html(&build_src(Span::new(fixture)), &HtmlInlineRenderer {}),
+                fold_html(&build_src(Span::new(fixture)), &HtmlInlineRenderer::new()),
                 golden_xref(fixture),
                 "fold diverged from the frozen recording for {fixture:?}"
             );
@@ -2233,7 +2233,7 @@ mod tests {
             );
 
             assert_eq!(
-                fold_html(&nodes, &HtmlInlineRenderer {}),
+                fold_html(&nodes, &HtmlInlineRenderer::new()),
                 expected,
                 "for {source:?}"
             );
@@ -2250,7 +2250,7 @@ mod tests {
         // the split reads harmlessly).
         for source in ["xref:sec[a *b, c* d]", "xref:sec[[.r]#x# here,role=hl]"] {
             assert_eq!(
-                fold_html(&build_src(Span::new(source)), &HtmlInlineRenderer {}),
+                fold_html(&build_src(Span::new(source)), &HtmlInlineRenderer::new()),
                 golden_xref(source),
                 "fold diverged from the frozen recording for {source:?}"
             );
@@ -2289,7 +2289,7 @@ mod tests {
         // through to the slot unchanged.
         let source = "xref:sec[a,role=\u{96}0\u{97}hl]";
         assert_eq!(
-            fold_html(&build_src(Span::new(source)), &HtmlInlineRenderer {}),
+            fold_html(&build_src(Span::new(source)), &HtmlInlineRenderer::new()),
             golden_whole_pipeline(source)
         );
     }
@@ -2415,7 +2415,7 @@ mod tests {
             ),
         ] {
             assert_eq!(
-                fold_html(&build_src(Span::new(source)), &HtmlInlineRenderer {}),
+                fold_html(&build_src(Span::new(source)), &HtmlInlineRenderer::new()),
                 expected,
                 "the fold regressed for {source:?}"
             );
@@ -2429,7 +2429,7 @@ mod tests {
         // A value with nothing opaque in it is at parity, as it always was.
         let source = "xref:sec[a,role=hl]";
         assert_eq!(
-            fold_html(&build_src(Span::new(source)), &HtmlInlineRenderer {}),
+            fold_html(&build_src(Span::new(source)), &HtmlInlineRenderer::new()),
             golden_xref(source)
         );
     }
@@ -2463,7 +2463,7 @@ mod tests {
             let nodes = build_src(Span::new(source));
 
             assert_ne!(
-                fold_html(&nodes, &HtmlInlineRenderer {}),
+                fold_html(&nodes, &HtmlInlineRenderer::new()),
                 golden_xref(source),
                 "{source:?} now agrees with the frozen recording; fold it into the parity corpus"
             );
@@ -2503,7 +2503,10 @@ mod tests {
             "an xref target over a passthrough must stay literal: {nodes:?}"
         );
 
-        assert_eq!(fold_html(&nodes, &HtmlInlineRenderer {}), "xref:someid[]");
+        assert_eq!(
+            fold_html(&nodes, &HtmlInlineRenderer::new()),
+            "xref:someid[]"
+        );
     }
 
     #[test]
@@ -2531,7 +2534,7 @@ mod tests {
         assert_eq!(reference.xrefstyle, Some(XrefStyle::Full));
 
         assert_eq!(
-            fold_html(&nodes, &HtmlInlineRenderer {}),
+            fold_html(&nodes, &HtmlInlineRenderer::new()),
             golden_xref(source)
         );
     }
@@ -2558,7 +2561,7 @@ mod tests {
         );
 
         assert_eq!(
-            fold_html(&nodes, &HtmlInlineRenderer {}),
+            fold_html(&nodes, &HtmlInlineRenderer::new()),
             golden_xref(source)
         );
     }
@@ -2640,7 +2643,7 @@ mod tests {
         // catalog), which is the shape both sides agree on here; the resolved
         // shape, where `xrefstyle` actually changes the bytes, is pinned over
         // whole documents in `inline_builder_document_parity`.
-        let renderer = HtmlInlineRenderer {};
+        let renderer = HtmlInlineRenderer::new();
 
         for style in ["full", "short", "basic"] {
             let parser = parser_with_xrefstyle(style);
@@ -2684,7 +2687,7 @@ mod tests {
         assert_eq!(reference.xrefstyle, None);
 
         assert_eq!(
-            fold_html(&nodes, &HtmlInlineRenderer {}),
+            fold_html(&nodes, &HtmlInlineRenderer::new()),
             golden_xref(source)
         );
     }
@@ -2711,7 +2714,7 @@ mod tests {
         assert_eq!(derived.href, "#");
 
         assert_eq!(
-            fold_html(&nodes, &HtmlInlineRenderer {}),
+            fold_html(&nodes, &HtmlInlineRenderer::new()),
             golden_xref(source)
         );
     }
@@ -2735,7 +2738,7 @@ mod tests {
 
         let folded = super::super::super::fold_html(
             &nodes,
-            &HtmlInlineRenderer {},
+            &HtmlInlineRenderer::new(),
             &parser.render_context(),
         );
         assert!(folded.contains(r##"href="#install""##), "folded: {folded}");
@@ -2767,7 +2770,7 @@ mod tests {
 
         let folded = super::super::super::fold_html(
             &nodes,
-            &HtmlInlineRenderer {},
+            &HtmlInlineRenderer::new(),
             &parser.render_context(),
         );
         assert_eq!(folded, golden_xref_with(source, &parser));
@@ -2857,7 +2860,7 @@ mod tests {
             assert_eq!(
                 super::super::super::fold_html(
                     &nodes,
-                    &HtmlInlineRenderer {},
+                    &HtmlInlineRenderer::new(),
                     &parser.render_context()
                 ),
                 golden_normal(source, &parser),
@@ -2925,7 +2928,7 @@ mod tests {
         assert_eq!(
             super::super::super::fold_html(
                 &nodes,
-                &HtmlInlineRenderer {},
+                &HtmlInlineRenderer::new(),
                 &parser.render_context()
             ),
             golden_normal(source, &parser)
@@ -2947,7 +2950,7 @@ mod tests {
         // match deferred
         // (`a_deferred_xref_target_over_a_passthrough_is_a_documented_divergence`).
         //
-        let renderer = HtmlInlineRenderer {};
+        let renderer = HtmlInlineRenderer::new();
 
         for fixture in [
             "see xref:{cpp}[{cpp}].",
@@ -3000,7 +3003,7 @@ mod tests {
         assert_eq!(
             super::super::super::fold_html(
                 &nodes,
-                &HtmlInlineRenderer {},
+                &HtmlInlineRenderer::new(),
                 &parser.render_context()
             ),
             golden_normal(source, &parser)
@@ -3065,7 +3068,7 @@ mod tests {
         assert!(rendered.contains("Tom &amp; Jerry"), "rendered: {rendered}");
 
         assert_eq!(
-            fold_html(inlines, &HtmlInlineRenderer {}),
+            fold_html(inlines, &HtmlInlineRenderer::new()),
             rendered,
             "the block's tree must fold to its own rendered string"
         );
@@ -3106,7 +3109,7 @@ mod tests {
         );
 
         assert_eq!(
-            fold_html(inlines, &HtmlInlineRenderer {}),
+            fold_html(inlines, &HtmlInlineRenderer::new()),
             rendered,
             "the block's tree must fold to its own rendered string"
         );
@@ -3119,7 +3122,7 @@ mod tests {
             };
 
             assert_eq!(
-                fold_html(section.section_title_inlines(), &HtmlInlineRenderer {}),
+                fold_html(section.section_title_inlines(), &HtmlInlineRenderer::new()),
                 section.section_title(),
                 "fold diverged from the rendered section title"
             );

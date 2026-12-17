@@ -11,7 +11,7 @@ use crate::{
     internal::debug::DebugSliceReference,
     span::MatchedItem,
     strings::CowStr,
-    warnings::Warning,
+    warnings::{MatchAndWarnings, Warning},
 };
 
 /// A list item is a special kind of block that contains one or more blocks
@@ -52,7 +52,7 @@ impl<'src> ListItem<'src> {
     ) -> Option<MatchedItem<'src, Self>> {
         let source = metadata.block_start.discard_empty_lines();
 
-        let marker_mi = ListItemMarker::parse(source, parser)?;
+        let marker_mi = ListItemMarker::parse_for_item(source, parser)?;
         let mut marker = marker_mi.item;
 
         // Register any leading inline anchors in the description list term and
@@ -432,9 +432,20 @@ impl<'src> ListItem<'src> {
                 let mut nested_list_markers = parent_list_markers.to_owned();
                 nested_list_markers.push(marker.clone());
 
+                // The metadata above was only a look-ahead. Now that it
+                // decorates the nested list, parse it again so that its title
+                // is substituted and evaluating it takes effect (once).
+                let checkpoint = parser.look_ahead_checkpoint();
+
+                let nested_list_metadata = if metadata.item.is_empty() {
+                    metadata.item
+                } else {
+                    BlockMetadata::parse_to_keep(next, metadata_context, parser).item
+                };
+
                 parser.block_nesting_depth += 1;
                 let nested_list_result = ListBlock::parse_inside_list(
-                    &metadata.item,
+                    &nested_list_metadata,
                     &nested_list_markers,
                     parser,
                     warnings,
@@ -443,8 +454,9 @@ impl<'src> ListItem<'src> {
 
                 // A marker with no text after it (e.g. `. `) doesn't start a
                 // list. End this item before the marker, keeping the content
-                // that has already been parsed.
+                // that has already been parsed. Nothing of the attempt is kept.
                 let Some(nested_list_mi) = nested_list_result else {
+                    parser.roll_back_look_ahead(checkpoint);
                     break;
                 };
 
@@ -460,43 +472,13 @@ impl<'src> ListItem<'src> {
             // metadata past empty lines. This handles block attribute lines
             // (anchors, attrlists) separated by empty lines above nested lists.
             if !metadata.item.is_empty() {
-                let mut ext_block_start = metadata.item.block_start;
-                let mut ext_anchor = metadata.item.anchor;
-                let mut ext_anchor_reftext = metadata.item.anchor_reftext;
-                let mut ext_attrlist = metadata.item.attrlist.clone();
-                let mut ext_title_source = metadata.item.title_source;
-                let mut ext_title = metadata.item.title.clone();
-
-                // Try to consume additional metadata past empty lines.
-                loop {
-                    let gap = ext_block_start.discard_empty_lines();
-                    if gap == ext_block_start {
-                        break;
-                    }
-
-                    let more_maw = BlockMetadata::parse(gap, metadata_context, parser);
-                    if more_maw.item.is_empty() {
-                        ext_block_start = gap;
-                        break;
-                    }
-
-                    // Merge additional metadata.
-                    if ext_anchor.is_none() {
-                        ext_anchor = more_maw.item.anchor;
-                        ext_anchor_reftext = more_maw.item.anchor_reftext;
-                    }
-
-                    if ext_attrlist.is_none() {
-                        ext_attrlist = more_maw.item.attrlist;
-                    }
-
-                    if ext_title_source.is_none() {
-                        ext_title_source = more_maw.item.title_source;
-                        ext_title = more_maw.item.title;
-                    }
-
-                    ext_block_start = more_maw.item.block_start;
-                }
+                let ext_block_start = extend_metadata_past_empty_lines(
+                    &metadata.item,
+                    metadata_context,
+                    parser,
+                    BlockMetadata::parse,
+                )
+                .block_start;
 
                 if let Some(ext_marker_mi) = ListItemMarker::parse(ext_block_start, parser) {
                     let new_item_marker = ext_marker_mi.item;
@@ -516,17 +498,6 @@ impl<'src> ListItem<'src> {
 
                     // Found a nested list after metadata separated by empty
                     // lines.
-                    let ext_metadata = BlockMetadata {
-                        title_source: ext_title_source,
-                        title: ext_title,
-                        anchor: ext_anchor,
-                        anchor_reftext: ext_anchor_reftext,
-                        attrlist: ext_attrlist,
-                        source: metadata.item.source,
-                        block_start: ext_block_start,
-                        follows_marker: false,
-                        attribute_entries: vec![],
-                    };
 
                     // Bound native recursion before descending into a nested
                     // list (issue #885); see the matching guard above.
@@ -537,6 +508,17 @@ impl<'src> ListItem<'src> {
 
                     let mut nested_list_markers = parent_list_markers.to_owned();
                     nested_list_markers.push(marker.clone());
+
+                    // As above, parse the metadata again now that it is kept.
+                    let checkpoint = parser.look_ahead_checkpoint();
+                    let kept_metadata =
+                        BlockMetadata::parse_to_keep(next, metadata_context, parser).item;
+                    let ext_metadata = extend_metadata_past_empty_lines(
+                        &kept_metadata,
+                        metadata_context,
+                        parser,
+                        BlockMetadata::parse_to_keep,
+                    );
 
                     parser.block_nesting_depth += 1;
                     let nested_list_result = ListBlock::parse_inside_list(
@@ -549,6 +531,7 @@ impl<'src> ListItem<'src> {
 
                     // As above, a marker with no text doesn't start a list.
                     let Some(nested_list_mi) = nested_list_result else {
+                        parser.roll_back_look_ahead(checkpoint);
                         break;
                     };
 
@@ -754,6 +737,73 @@ impl<'src> ListItem<'src> {
 /// Asciidoctor reads attribute and anchor lines below a description-list item
 /// as part of that item when the line after them starts a list that is not a
 /// sibling of the item. A block title is not kept this way.
+/// Extends `metadata` with any further metadata that follows it past empty
+/// lines, which can sit above a nested list. Where both supply a title, an
+/// anchor, or an attribute list, the one in `metadata` (the first) is used.
+///
+/// `parse` reads each further run of metadata: [`BlockMetadata::parse`] for a
+/// look-ahead, or [`BlockMetadata::parse_to_keep`] once the result is kept.
+fn extend_metadata_past_empty_lines<'src>(
+    metadata: &BlockMetadata<'src>,
+    metadata_context: MetadataContext,
+    parser: &mut Parser,
+    parse: fn(
+        Span<'src>,
+        MetadataContext,
+        &mut Parser,
+    ) -> MatchAndWarnings<'src, BlockMetadata<'src>>,
+) -> BlockMetadata<'src> {
+    let mut ext_block_start = metadata.block_start;
+    let mut ext_anchor = metadata.anchor;
+    let mut ext_anchor_reftext = metadata.anchor_reftext;
+    let mut ext_attrlist = metadata.attrlist.clone();
+    let mut ext_title_source = metadata.title_source;
+    let mut ext_title = metadata.title.clone();
+
+    // Try to consume additional metadata past empty lines.
+    loop {
+        let gap = ext_block_start.discard_empty_lines();
+        if gap == ext_block_start {
+            break;
+        }
+
+        let more_maw = parse(gap, metadata_context, parser);
+        if more_maw.item.is_empty() {
+            ext_block_start = gap;
+            break;
+        }
+
+        // Merge additional metadata.
+        if ext_anchor.is_none() {
+            ext_anchor = more_maw.item.anchor;
+            ext_anchor_reftext = more_maw.item.anchor_reftext;
+        }
+
+        if ext_attrlist.is_none() {
+            ext_attrlist = more_maw.item.attrlist;
+        }
+
+        if ext_title_source.is_none() {
+            ext_title_source = more_maw.item.title_source;
+            ext_title = more_maw.item.title;
+        }
+
+        ext_block_start = more_maw.item.block_start;
+    }
+
+    BlockMetadata {
+        title_source: ext_title_source,
+        title: ext_title,
+        anchor: ext_anchor,
+        anchor_reftext: ext_anchor_reftext,
+        attrlist: ext_attrlist,
+        source: metadata.source,
+        block_start: ext_block_start,
+        follows_marker: false,
+        attribute_entries: vec![],
+    }
+}
+
 fn description_list_keeps_metadata<'src>(
     marker: &ListItemMarker<'src>,
     metadata: &BlockMetadata<'src>,

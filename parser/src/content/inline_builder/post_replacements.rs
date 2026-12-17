@@ -279,7 +279,7 @@ mod tests {
 
                 Some((
                     rendered.to_string(),
-                    fold_html(inlines, &HtmlInlineRenderer {}),
+                    fold_html(inlines, &HtmlInlineRenderer::new()),
                 ))
             })
             .collect();
@@ -329,7 +329,10 @@ mod tests {
 
         assert_text(&nodes[2], "\nbar", 1, 6);
 
-        assert_eq!(fold_html(&nodes, &HtmlInlineRenderer {}), "foo<br>\nbar");
+        assert_eq!(
+            fold_html(&nodes, &HtmlInlineRenderer::new()),
+            "foo<br>\nbar"
+        );
     }
 
     #[test]
@@ -351,7 +354,7 @@ mod tests {
             other => panic!("expected LineBreak, got {other:?}"),
         }
 
-        assert_eq!(fold_html(&nodes, &HtmlInlineRenderer {}), "only<br>");
+        assert_eq!(fold_html(&nodes, &HtmlInlineRenderer::new()), "only<br>");
     }
 
     #[test]
@@ -365,7 +368,7 @@ mod tests {
         assert!(matches!(nodes[1], InlineNode::LineBreak { .. }));
 
         assert_eq!(
-            fold_html(&nodes, &HtmlInlineRenderer {}),
+            fold_html(&nodes, &HtmlInlineRenderer::new()),
             "first\nsecond<br>"
         );
     }
@@ -380,7 +383,7 @@ mod tests {
             crate::content::inline_builder::snapshot::recorded("post_replacements", source);
 
         let nodes = super::super::build(Span::new(source), &parser, None);
-        let built = fold_html(&nodes, &HtmlInlineRenderer {});
+        let built = fold_html(&nodes, &HtmlInlineRenderer::new());
 
         assert_eq!(golden, built, "fold diverged for {source:?}");
     }
@@ -395,7 +398,7 @@ mod tests {
         let nodes = build_src(Span::new("*bold +*"));
 
         assert_eq!(
-            fold_html(&nodes, &HtmlInlineRenderer {}),
+            fold_html(&nodes, &HtmlInlineRenderer::new()),
             "<strong>bold +</strong>"
         );
 
@@ -491,7 +494,7 @@ mod tests {
         let golden = crate::content::inline_builder::snapshot::recorded(corpus, source);
 
         let nodes = super::super::build(Span::new(source), parser, attrlist.as_ref());
-        let built = fold_html(&nodes, &HtmlInlineRenderer {});
+        let built = fold_html(&nodes, &HtmlInlineRenderer::new());
 
         assert_eq!(golden, built, "hardbreaks fold diverged for {source:?}");
     }

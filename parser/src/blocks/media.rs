@@ -53,7 +53,11 @@ pub(crate) enum TargetResolution {
 }
 
 /// A media type may be one of three different types.
+///
+/// This enum is `non_exhaustive`: further media types may be recognized as the
+/// parser grows, so a host matching on it needs a catch-all arm.
 #[derive(Clone, Copy, Eq, Hash, PartialEq)]
+#[non_exhaustive]
 pub enum MediaType {
     /// Still image
     Image,

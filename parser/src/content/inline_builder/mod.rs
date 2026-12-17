@@ -958,7 +958,7 @@ mod tests {
     /// built-in HTML renderer.
     fn built(source: &str, parser: &Parser) -> String {
         let nodes = build(Span::new(source), parser, None);
-        fold_html(&nodes, &HtmlInlineRenderer {}, &parser.render_context())
+        fold_html(&nodes, &HtmlInlineRenderer::new(), &parser.render_context())
     }
 
     /// Asserts that the single-pass builder's fold of `source` matches the
@@ -2072,7 +2072,7 @@ mod tests {
             );
             let built = fold_html(
                 &nodes,
-                &HtmlInlineRenderer {},
+                &HtmlInlineRenderer::new(),
                 &built_parser.render_context(),
             );
 
@@ -2160,7 +2160,7 @@ mod tests {
             let nodes = build_group(group, source, &built_parser);
             let built = fold_html(
                 &nodes,
-                &HtmlInlineRenderer {},
+                &HtmlInlineRenderer::new(),
                 &built_parser.render_context(),
             );
 
@@ -2952,7 +2952,7 @@ mod tests {
                 let nodes = build_group(&group, source, &built_parser);
                 let built = fold_html(
                     &nodes,
-                    &HtmlInlineRenderer {},
+                    &HtmlInlineRenderer::new(),
                     &built_parser.render_context(),
                 );
 
@@ -3010,7 +3010,7 @@ mod tests {
             let nodes = build_group(&group, source, &built_parser);
             let built = fold_html(
                 &nodes,
-                &HtmlInlineRenderer {},
+                &HtmlInlineRenderer::new(),
                 &built_parser.render_context(),
             );
 
@@ -3056,7 +3056,7 @@ mod tests {
         );
         let built = fold_html(
             &nodes,
-            &HtmlInlineRenderer {},
+            &HtmlInlineRenderer::new(),
             &built_parser.render_context(),
         );
 

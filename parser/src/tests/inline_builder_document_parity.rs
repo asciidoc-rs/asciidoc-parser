@@ -179,7 +179,7 @@ fn check_document(source: &str) -> Vec<String> {
     let mut parser = parser();
     let doc = parser.parse(source);
 
-    let renderer = HtmlInlineRenderer {};
+    let renderer = HtmlInlineRenderer::new();
 
     // The fold's `&Parser` supplies document render context (an image's safe
     // mode, `data-uri`, `icons`); a default one matches these fixtures, none of
@@ -400,7 +400,7 @@ fn fold_matches_the_rendered_string_after_resolution() {
         .map(|l| {
             fold_html(
                 l.inlines,
-                &HtmlInlineRenderer {},
+                &HtmlInlineRenderer::new(),
                 &Parser::default().render_context(),
             )
         })
@@ -434,12 +434,12 @@ fn a_stateful_renderer_is_not_required_for_the_fold() {
     for location in locations(&doc) {
         let once = fold_html(
             location.inlines,
-            &HtmlInlineRenderer {},
+            &HtmlInlineRenderer::new(),
             &fold_parser.render_context(),
         );
         let twice = fold_html(
             location.inlines,
-            &HtmlInlineRenderer {},
+            &HtmlInlineRenderer::new(),
             &fold_parser.render_context(),
         );
 
@@ -449,7 +449,7 @@ fn a_stateful_renderer_is_not_required_for_the_fold() {
 
     // And through a renderer handed out as a shared `Rc`, which is how
     // `Parser::with_inline_renderer` installs one.
-    let shared: Rc<HtmlInlineRenderer> = Rc::new(HtmlInlineRenderer {});
+    let shared: Rc<HtmlInlineRenderer> = Rc::new(HtmlInlineRenderer::new());
 
     for location in locations(&doc) {
         assert_eq!(
@@ -622,7 +622,7 @@ fn resolution_renders_a_deferred_content_once() {
     impl InlineRenderer for CountingRenderer {
         fn render_xref(&self, params: &XrefRenderParams, dest: &mut String) {
             self.xrefs.set(self.xrefs.get() + 1);
-            HtmlInlineRenderer {}.render_xref(params, dest);
+            HtmlInlineRenderer::new().render_xref(params, dest);
         }
     }
 
@@ -732,7 +732,7 @@ fn the_title_pass_renders_each_title_once() {
     impl InlineRenderer for CountingRenderer {
         fn render_xref(&self, params: &XrefRenderParams, dest: &mut String) {
             self.xrefs.set(self.xrefs.get() + 1);
-            HtmlInlineRenderer {}.render_xref(params, dest);
+            HtmlInlineRenderer::new().render_xref(params, dest);
         }
     }
 
@@ -783,7 +783,7 @@ impl InlineRenderer for BracketStrong {
             return;
         }
 
-        HtmlInlineRenderer {}.render_styled(type_, scope, attrlist, id, body, dest);
+        HtmlInlineRenderer::new().render_styled(type_, scope, attrlist, id, body, dest);
     }
 }
 
@@ -801,7 +801,7 @@ fn render_with_reproduces_the_built_in_html_rendering() {
     assert_eq!(
         simple
             .content()
-            .render_with(&HtmlInlineRenderer {}, &parser),
+            .render_with(&HtmlInlineRenderer::new(), &parser),
         simple.content().rendered_html()
     );
 }
@@ -850,7 +850,7 @@ fn render_with_uses_the_attributes_the_content_was_parsed_under() {
 
     assert_eq!(paragraphs.len(), 2);
 
-    let render = |content: &Content<'_>| content.render_with(&HtmlInlineRenderer {}, &parser);
+    let render = |content: &Content<'_>| content.render_with(&HtmlInlineRenderer::new(), &parser);
 
     let first = render(paragraphs[0]);
     let second = render(paragraphs[1]);
@@ -900,7 +900,7 @@ fn render_with_takes_document_attributes_from_the_content() {
     // A different parser entirely, which never saw `:icons: font`.
     let other = crate::Parser::default();
 
-    let rendered = content.render_with(&HtmlInlineRenderer {}, &other);
+    let rendered = content.render_with(&HtmlInlineRenderer::new(), &other);
 
     // Still a font icon: the value in effect where the content was written
     // wins over anything the supplied parser knows.

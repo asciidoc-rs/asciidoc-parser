@@ -23,10 +23,10 @@ pub struct Image<'src> {
     /// than as path syntax, so that none of its bytes — a space `web_path`
     /// would percent-encode, a backslash it would posixify, a `/` or `.` its
     /// segment arithmetic would read — ever reaches the resolver. The
-    /// built-in renderer masks these ranges around its own `web_path` call —
-    /// see [`image_uri`](crate::parser::InlineRenderer::image_uri), which
-    /// receives them off this node.
-    pub restored_target_ranges: Vec<std::ops::Range<usize>>,
+    /// built-in HTML renderer masks these ranges around its own `web_path`
+    /// call. This is renderer plumbing, so it is crate-internal, like
+    /// `ElementAttribute`'s own `restored_value_ranges`.
+    pub(crate) restored_target_ranges: Vec<std::ops::Range<usize>>,
 
     /// The alt text, explicit or defaulted.
     pub alt: Option<CowStr<'src>>,

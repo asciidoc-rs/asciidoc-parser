@@ -1074,7 +1074,7 @@ mod tests {
             "unicode π < ω &",
         ];
 
-        let renderer = HtmlInlineRenderer {};
+        let renderer = HtmlInlineRenderer::new();
 
         for fixture in fixtures {
             let folded = fold_html(&build_through_special(Span::new(fixture)), &renderer);

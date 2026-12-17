@@ -754,7 +754,7 @@ fn probe_styled_boundaries_markup(styled: &Styled<'_>) -> (String, String) {
 
     let mut rendered = String::new();
 
-    HtmlInlineRenderer {}.render_styled(
+    HtmlInlineRenderer::new().render_styled(
         quote_type_of(styled.variant),
         scope,
         &styled.attrs,
@@ -3596,7 +3596,7 @@ mod tests {
                 golden_quotes(source),
                 fold_html(
                     &build_through_quotes(Span::new(source)),
-                    &HtmlInlineRenderer {}
+                    &HtmlInlineRenderer::new()
                 ),
                 "fold diverged from the golden recording for {source:?}"
             );
@@ -3650,7 +3650,7 @@ mod tests {
                 golden_quotes(source),
                 fold_html(
                     &build_through_quotes(Span::new(source)),
-                    &HtmlInlineRenderer {}
+                    &HtmlInlineRenderer::new()
                 ),
                 "fold diverged from the golden recording for {source:?}"
             );
@@ -3705,7 +3705,7 @@ mod tests {
                 golden_quotes(source),
                 fold_html(
                     &build_through_quotes(Span::new(source)),
-                    &HtmlInlineRenderer {}
+                    &HtmlInlineRenderer::new()
                 ),
                 "fold diverged from the golden recording for {source:?}"
             );
@@ -3730,7 +3730,7 @@ mod tests {
 
         let folded = fold_html(
             &build_through_quotes(Span::new(source)),
-            &HtmlInlineRenderer {},
+            &HtmlInlineRenderer::new(),
         );
 
         assert_ne!(
@@ -3974,7 +3974,7 @@ mod tests {
             assert_eq!(
                 super::super::fold_html(
                     inlines,
-                    &HtmlInlineRenderer {},
+                    &HtmlInlineRenderer::new(),
                     &Parser::default().render_context()
                 ),
                 rendered,
@@ -4021,7 +4021,7 @@ mod tests {
             assert_eq!(
                 super::super::fold_html(
                     inlines,
-                    &HtmlInlineRenderer {},
+                    &HtmlInlineRenderer::new(),
                     &Parser::default().render_context()
                 ),
                 rendered,
@@ -4069,7 +4069,7 @@ mod tests {
             assert_eq!(
                 super::super::fold_html(
                     inlines,
-                    &HtmlInlineRenderer {},
+                    &HtmlInlineRenderer::new(),
                     &Parser::default().render_context()
                 ),
                 rendered,
@@ -4113,7 +4113,7 @@ mod tests {
             let type_ = replacement_type_of(value).unwrap();
 
             let mut rendered = String::new();
-            HtmlInlineRenderer {}.render_character_replacement(type_, &mut rendered);
+            HtmlInlineRenderer::new().render_character_replacement(type_, &mut rendered);
 
             assert_eq!(
                 super::replacement_entity(value),
@@ -4247,7 +4247,7 @@ mod tests {
             "* not a list *",
         ];
 
-        let renderer = HtmlInlineRenderer {};
+        let renderer = HtmlInlineRenderer::new();
 
         for fixture in fixtures {
             let folded = fold_html(&build_through_quotes(Span::new(fixture)), &renderer);
@@ -5170,7 +5170,7 @@ mod tests {
 
         let folded = fold_html(
             &build_through_quotes(Span::new(source)),
-            &HtmlInlineRenderer {},
+            &HtmlInlineRenderer::new(),
         );
         let golden = golden_quotes(source);
 
@@ -5293,7 +5293,7 @@ mod tests {
 
         // The fold reproduces the literal text (also covered by the corpus).
         assert_eq!(
-            fold_html(&nodes, &HtmlInlineRenderer {}),
+            fold_html(&nodes, &HtmlInlineRenderer::new()),
             golden_quotes("\\*x*")
         );
     }
@@ -5313,7 +5313,7 @@ mod tests {
         );
 
         assert_eq!(
-            fold_html(&nodes, &HtmlInlineRenderer {}),
+            fold_html(&nodes, &HtmlInlineRenderer::new()),
             golden_quotes("a \\*x*")
         );
     }
@@ -5397,7 +5397,7 @@ mod tests {
         //
         // If that boundary is ever lifted, fold these fixtures into the
         // parity corpus above.
-        let renderer = HtmlInlineRenderer {};
+        let renderer = HtmlInlineRenderer::new();
 
         for (source, golden_html) in [
             ("[.a+++x+++b]#y#", "<span class=\"axb\">y</span>"),
@@ -5518,7 +5518,7 @@ mod tests {
             // parity.
             let folded = super::super::fold_html(
                 &super::super::build(Span::new(source), &parser, None),
-                &HtmlInlineRenderer {},
+                &HtmlInlineRenderer::new(),
                 &parser.render_context(),
             );
 
@@ -5569,7 +5569,7 @@ mod tests {
             // frozen in the fixture now that it is gone.
             let folded = super::super::fold_html(
                 &super::super::build(Span::new(source), &parser, None),
-                &HtmlInlineRenderer {},
+                &HtmlInlineRenderer::new(),
                 &parser.render_context(),
             );
 
