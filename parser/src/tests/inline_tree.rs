@@ -2232,6 +2232,11 @@ fn styled_roles_match_the_rendered_class_list_issue_1480() {
         ("[.x]#y#", &["x"][..], r#"<span class="x">y</span>"#),
         ("[x]#y#", &["x"][..], r#"<span class="x">y</span>"#),
         ("[x y]#y#", &["x", "y"][..], r#"<span class="x y">y</span>"#),
+        (
+            "[x\ty]#y#",
+            &["x", "y"][..],
+            "<span class=\"x\ty\">y</span>",
+        ),
         ("[x.y]#y#", &["x", "y"][..], r#"<span class="x y">y</span>"#),
         (
             "[x,role=r]#y#",

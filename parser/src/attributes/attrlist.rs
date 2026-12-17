@@ -749,6 +749,10 @@ impl<'src> Attrlist<'src> {
     ///    [`id`](Self::id), a quote-delimited first positional attribute
     ///    becomes the role verbatim, quotes included: `["q"]#y#` gives `"q"`.
     ///
+    /// Entries are split on any HTML whitespace (space, tab, line feed, form
+    /// feed, carriage return), as a browser splits the `class` attribute, so
+    /// `[x<TAB>y]#y#` gives `x` and `y` too.
+    ///
     /// This is what [`Styled::roles`](crate::inlines::Styled::roles) holds,
     /// and what the built-in HTML renderer writes as the span's `class`. It is
     /// meant for a custom [`InlineRenderer`](crate::parser::InlineRenderer),
@@ -758,9 +762,11 @@ impl<'src> Attrlist<'src> {
     /// Don't use it on a block's attribute list: there, a bare first
     /// positional attribute is the block's style, not a role.
     pub fn quoted_text_roles(&'src self) -> Vec<&'src str> {
+        // `split_ascii_whitespace` splits on exactly HTML's whitespace set,
+        // which is how a browser reads the rendered `class`.
         self.quoted_text_class_entries(self.id().is_some())
             .into_iter()
-            .flat_map(split_role_value)
+            .flat_map(str::split_ascii_whitespace)
             .collect()
     }
 
@@ -3445,6 +3451,15 @@ mod tests {
             // written for the HTML; the public list splits it into roles.
             assert_eq!(quoted_text_roles_of("x  y"), ["x", "y"]);
             assert_eq!(quoted_text_roles_of(".a,role=b  c"), ["a", "b", "c"]);
+        }
+
+        #[test]
+        fn quoted_text_roles_splits_on_any_html_whitespace() {
+            // A browser reads a tab in `class` as a separator, so the roles
+            // split there too, from a bare positional and a `role=` value
+            // alike.
+            assert_eq!(quoted_text_roles_of("x\ty"), ["x", "y"]);
+            assert_eq!(quoted_text_roles_of(".a,role=b\tc"), ["a", "b", "c"]);
         }
 
         #[test]
