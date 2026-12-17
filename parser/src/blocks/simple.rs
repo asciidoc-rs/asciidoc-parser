@@ -2,8 +2,8 @@ use crate::{
     HasSpan, Parser, Span,
     attributes::Attrlist,
     blocks::{
-        BreakType, ChildBlocks, CompoundDelimitedBlock, ContentModel, IsBlock, ListItemMarker,
-        RawDelimitedBlock, TableBlock,
+        BreakType, ChildBlocks, CommonMetadata, CompoundDelimitedBlock, ContentModel, IsBlock,
+        ListItemMarker, RawDelimitedBlock, TableBlock,
         caption::assign_block_caption,
         metadata::{BlockMetadata, block_title_text},
         quote::starts_unstyled_quote,
@@ -53,18 +53,29 @@ impl std::fmt::Debug for SimpleBlockStyle {
 
 /// A block that's treated as contiguous lines of paragraph text (and subject to
 /// normal substitutions) (e.g., a paragraph block).
-#[derive(Clone, Debug, Eq, Hash, PartialEq)]
+#[derive(Clone, Eq, Hash, PartialEq)]
 pub struct SimpleBlock<'src> {
     content: Content<'src>,
     source: Span<'src>,
     style: SimpleBlockStyle,
-    title_source: Option<Span<'src>>,
-    title: Option<Content<'src>>,
-    caption: Option<String>,
-    number: Option<usize>,
-    anchor: Option<Span<'src>>,
-    anchor_reftext: Option<Span<'src>>,
-    attrlist: Option<Attrlist<'src>>,
+    meta: CommonMetadata<'src>,
+}
+
+impl std::fmt::Debug for SimpleBlock<'_> {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("SimpleBlock")
+            .field("content", &self.content)
+            .field("source", &self.source)
+            .field("style", &self.style)
+            .field("title_source", &self.meta.title_source())
+            .field("title", &self.meta.title())
+            .field("caption", &self.meta.caption())
+            .field("number", &self.meta.number())
+            .field("anchor", &self.meta.anchor())
+            .field("anchor_reftext", &self.meta.anchor_reftext())
+            .field("attrlist", &self.meta.attrlist())
+            .finish()
+    }
 }
 
 impl<'src> SimpleBlock<'src> {
@@ -86,7 +97,7 @@ impl<'src> SimpleBlock<'src> {
     /// goes through the read-only [`IsBlock::title`]/[`IsBlock::title_content`]
     /// accessors.
     pub(crate) fn title_content_mut(&mut self) -> Option<&mut Content<'src>> {
-        self.title.as_mut()
+        self.meta.title_mut()
     }
 
     pub(crate) fn parse(
@@ -128,13 +139,7 @@ impl<'src> SimpleBlock<'src> {
                     .trim_remainder(after)
                     .trim_trailing_whitespace(),
                 style,
-                title_source: metadata.title_source,
-                title: metadata.title.clone(),
-                caption,
-                number,
-                anchor: metadata.anchor,
-                anchor_reftext: metadata.anchor_reftext,
-                attrlist: metadata.attrlist.clone(),
+                meta: CommonMetadata::from_metadata(metadata).with_caption(caption, number),
             },
             after: after.discard_empty_lines(),
         })
@@ -201,13 +206,7 @@ impl<'src> SimpleBlock<'src> {
                     .trim_remainder(after)
                     .trim_trailing_whitespace(),
                 style,
-                title_source: metadata.title_source,
-                title: metadata.title.clone(),
-                caption,
-                number,
-                anchor: metadata.anchor,
-                anchor_reftext: metadata.anchor_reftext,
-                attrlist: metadata.attrlist.clone(),
+                meta: CommonMetadata::from_metadata(metadata).with_caption(caption, number),
             },
             after,
         })
@@ -256,13 +255,7 @@ impl<'src> SimpleBlock<'src> {
                     .trim_remainder(after)
                     .trim_trailing_whitespace(),
                 style,
-                title_source: metadata.title_source,
-                title: metadata.title.clone(),
-                caption,
-                number,
-                anchor: metadata.anchor,
-                anchor_reftext: metadata.anchor_reftext,
-                attrlist: metadata.attrlist.clone(),
+                meta: CommonMetadata::from_metadata(metadata).with_caption(caption, number),
             },
             after,
         })
@@ -284,13 +277,7 @@ impl<'src> SimpleBlock<'src> {
                 content,
                 source,
                 style,
-                title_source: None,
-                title: None,
-                caption: None,
-                number: None,
-                anchor: None,
-                anchor_reftext: None,
-                attrlist: None,
+                meta: CommonMetadata::default(),
             },
             after: after.discard_empty_lines(),
         })
@@ -616,35 +603,35 @@ impl<'src> IsBlock<'src> for SimpleBlock<'src> {
     }
 
     fn title_source(&'src self) -> Option<Span<'src>> {
-        self.title_source
+        self.meta.title_source()
     }
 
     fn title(&self) -> Option<&str> {
-        self.title.as_ref().map(Content::rendered_str)
+        self.meta.title().map(Content::rendered_str)
     }
 
     fn title_content(&self) -> Option<&Content<'src>> {
-        self.title.as_ref()
+        self.meta.title()
     }
 
     fn caption(&self) -> Option<&str> {
-        self.caption.as_deref()
+        self.meta.caption()
     }
 
     fn number(&self) -> Option<usize> {
-        self.number
+        self.meta.number()
     }
 
     fn anchor(&'src self) -> Option<Span<'src>> {
-        self.anchor
+        self.meta.anchor()
     }
 
     fn anchor_reftext(&'src self) -> Option<Span<'src>> {
-        self.anchor_reftext
+        self.meta.anchor_reftext()
     }
 
     fn attrlist(&'src self) -> Option<&'src Attrlist<'src>> {
-        self.attrlist.as_ref()
+        self.meta.attrlist()
     }
 
     fn substitution_group(&'src self) -> SubstitutionGroup {
@@ -652,10 +639,10 @@ impl<'src> IsBlock<'src> for SimpleBlock<'src> {
         // `parse_lines`: a `[comment]` paragraph is raw (no substitutions),
         // otherwise the base group derived from the style, then any `subs`
         // override from the attribute list.
-        if is_comment_style(self.attrlist.as_ref()) {
+        if is_comment_style(self.meta.attrlist()) {
             SubstitutionGroup::None
         } else {
-            base_substitution_group(self.style).override_via_attrlist(self.attrlist.as_ref(), None)
+            base_substitution_group(self.style).override_via_attrlist(self.meta.attrlist(), None)
         }
     }
 }

@@ -6,7 +6,7 @@ use crate::{
     HasSpan, Parser, Span,
     attributes::Attrlist,
     blocks::{
-        Block, ChildBlocks, ContentModel, IsBlock, SectionNumber, SectionType,
+        Block, ChildBlocks, CommonMetadata, ContentModel, IsBlock, SectionNumber, SectionType,
         caption::assign_block_caption, metadata::BlockMetadata, parse_utils::parse_blocks_until,
     },
     content::{Content, SubstitutionGroup},
@@ -136,7 +136,7 @@ const ASCIIDOC_CELL_MODIFIABLE_ATTRIBUTES: &[&str] = &[
 /// nested table is opened with `!===` and separates its cells with `!`. The
 /// `separator` attribute overrides the default separator with an explicit
 /// character at any level.
-#[derive(Clone, Debug, Eq, Hash, PartialEq)]
+#[derive(Clone, Eq, Hash, PartialEq)]
 pub struct TableBlock<'src> {
     columns: Vec<TableColumn>,
     data_format: DataFormat,
@@ -144,16 +144,33 @@ pub struct TableBlock<'src> {
     body_rows: Vec<TableRow<'src>>,
     footer_row: Option<TableRow<'src>>,
     source: Span<'src>,
-    title_source: Option<Span<'src>>,
-    title: Option<Content<'src>>,
-    caption: Option<String>,
-    number: Option<usize>,
+    meta: CommonMetadata<'src>,
     frame: Frame,
     grid: Grid,
     stripes: Stripes,
-    anchor: Option<Span<'src>>,
-    anchor_reftext: Option<Span<'src>>,
-    attrlist: Option<Attrlist<'src>>,
+}
+
+impl std::fmt::Debug for TableBlock<'_> {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("TableBlock")
+            .field("columns", &self.columns)
+            .field("data_format", &self.data_format)
+            .field("header_row", &self.header_row)
+            .field("body_rows", &self.body_rows)
+            .field("footer_row", &self.footer_row)
+            .field("source", &self.source)
+            .field("title_source", &self.meta.title_source())
+            .field("title", &self.meta.title())
+            .field("caption", &self.meta.caption())
+            .field("number", &self.meta.number())
+            .field("frame", &self.frame)
+            .field("grid", &self.grid)
+            .field("stripes", &self.stripes)
+            .field("anchor", &self.meta.anchor())
+            .field("anchor_reftext", &self.meta.anchor_reftext())
+            .field("attrlist", &self.meta.attrlist())
+            .finish()
+    }
 }
 
 impl<'src> TableBlock<'src> {
@@ -177,7 +194,7 @@ impl<'src> TableBlock<'src> {
     /// goes through the read-only [`IsBlock::title`]/[`IsBlock::title_content`]
     /// accessors.
     pub(crate) fn title_content_mut(&mut self) -> Option<&mut Content<'src>> {
-        self.title.as_mut()
+        self.meta.title_mut()
     }
 
     /// Returns `true` if `line` is a table delimiter.
@@ -418,16 +435,10 @@ impl<'src> TableBlock<'src> {
                     body_rows,
                     footer_row,
                     source,
-                    title_source: metadata.title_source,
-                    title: metadata.title.clone(),
-                    caption,
-                    number,
+                    meta: CommonMetadata::from_metadata(metadata).with_caption(caption, number),
                     frame,
                     grid,
                     stripes,
-                    anchor: metadata.anchor,
-                    anchor_reftext: metadata.anchor_reftext,
-                    attrlist: metadata.attrlist.clone(),
                 },
                 after,
             }),
@@ -446,7 +457,7 @@ impl<'src> TableBlock<'src> {
     /// when the table has no title, when `table-caption` has been unset and no
     /// explicit `caption` is given, or when an empty `caption` was supplied.
     pub fn caption(&self) -> Option<&str> {
-        self.caption.as_deref()
+        self.meta.caption()
     }
 
     /// Returns the number assigned to this table, if any.
@@ -458,7 +469,7 @@ impl<'src> TableBlock<'src> {
     /// not captioned, or when its caption comes from an explicit
     /// (unnumbered) `caption` attribute.
     pub fn number(&self) -> Option<usize> {
-        self.number
+        self.meta.number()
     }
 
     /// Returns the columns of this table.
@@ -486,8 +497,8 @@ impl<'src> TableBlock<'src> {
     /// table spans the width of the content area and this returns `None`.
     pub fn width(&self) -> Option<usize> {
         let raw = self
-            .attrlist
-            .as_ref()
+            .meta
+            .attrlist()
             .and_then(|a| a.named_attribute("width"))?
             .value();
 
@@ -504,8 +515,8 @@ impl<'src> TableBlock<'src> {
     /// width of the content area, and each of its [columns](TableColumn) is
     /// likewise [autowidth](TableColumn::is_autowidth).
     pub fn is_autowidth(&self) -> bool {
-        self.attrlist
-            .as_ref()
+        self.meta
+            .attrlist()
             .is_some_and(|a| a.has_option("autowidth"))
     }
 
@@ -595,15 +606,15 @@ impl<'src> IsBlock<'src> for TableBlock<'src> {
     }
 
     fn title_source(&'src self) -> Option<Span<'src>> {
-        self.title_source
+        self.meta.title_source()
     }
 
     fn title(&self) -> Option<&str> {
-        self.title.as_ref().map(Content::rendered_str)
+        self.meta.title().map(Content::rendered_str)
     }
 
     fn title_content(&self) -> Option<&Content<'src>> {
-        self.title.as_ref()
+        self.meta.title()
     }
 
     // These forward to the inherent `caption()`/`number()` (the documented
@@ -611,23 +622,23 @@ impl<'src> IsBlock<'src> for TableBlock<'src> {
     // through the trait interface too — `dyn IsBlock` / generic `T: IsBlock`
     // consumers resolve to these rather than the inherent methods.
     fn caption(&self) -> Option<&str> {
-        self.caption.as_deref()
+        self.meta.caption()
     }
 
     fn number(&self) -> Option<usize> {
-        self.number
+        self.meta.number()
     }
 
     fn anchor(&'src self) -> Option<Span<'src>> {
-        self.anchor
+        self.meta.anchor()
     }
 
     fn anchor_reftext(&'src self) -> Option<Span<'src>> {
-        self.anchor_reftext
+        self.meta.anchor_reftext()
     }
 
     fn attrlist(&'src self) -> Option<&'src Attrlist<'src>> {
-        self.attrlist.as_ref()
+        self.meta.attrlist()
     }
 }
 

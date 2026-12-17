@@ -6,7 +6,7 @@ use crate::{
     HasSpan, Parser, Span,
     attributes::Attrlist,
     blocks::{
-        Block, ChildBlocks, ContentModel, IsBlock,
+        Block, ChildBlocks, CommonMetadata, ContentModel, IsBlock,
         metadata::{BlockMetadata, MetadataContext},
         parse_utils::parse_blocks_until,
     },
@@ -33,14 +33,9 @@ pub struct SectionBlock<'src> {
     section_title: Content<'src>,
     blocks: Vec<Block<'src>>,
     source: Span<'src>,
-    title_source: Option<Span<'src>>,
-    title: Option<Content<'src>>,
-    anchor: Option<Span<'src>>,
-    anchor_reftext: Option<Span<'src>>,
-    attrlist: Option<Attrlist<'src>>,
+    meta: CommonMetadata<'src>,
     section_type: SectionType,
     section_id: Option<String>,
-    caption: Option<String>,
     section_number: Option<SectionNumber>,
 }
 
@@ -620,22 +615,20 @@ impl<'src> SectionBlock<'src> {
 
                 // A non-discrete section never keeps a block title; it was
                 // stashed above for the next block parsed to claim.
-                title_source: if discrete {
-                    metadata.title_source
+                meta: if discrete {
+                    CommonMetadata::from_metadata(metadata)
                 } else {
-                    None
-                },
-                title: if discrete {
-                    metadata.title.clone()
-                } else {
-                    None
-                },
-                anchor: metadata.anchor,
-                anchor_reftext: metadata.anchor_reftext,
-                attrlist: metadata.attrlist.clone(),
+                    CommonMetadata::new(
+                        None,
+                        None,
+                        metadata.anchor,
+                        metadata.anchor_reftext,
+                        metadata.attrlist.clone(),
+                    )
+                }
+                .with_caption(caption, None),
                 section_type,
                 section_id,
-                caption,
                 section_number,
             },
             after: blocks.after,
@@ -758,7 +751,7 @@ impl<'src> SectionBlock<'src> {
     /// section *heading*, which that pass reaches through
     /// [`section_title_content`](Self::section_title_content).
     pub(crate) fn title_content_mut(&mut self) -> Option<&mut Content<'src>> {
-        self.title.as_mut()
+        self.meta.title_mut()
     }
 
     /// The document attributes in force where this heading was written, when
@@ -777,11 +770,11 @@ impl<'src> SectionBlock<'src> {
     /// without the `&'src self` borrow, so the document-order title
     /// resolution pass can key titles by ID while walking `&mut` blocks.
     pub(crate) fn reference_id(&self) -> Option<String> {
-        self.attrlist
-            .as_ref()
+        self.meta
+            .attrlist()
             .and_then(|attrlist| attrlist.id())
             .map(str::to_string)
-            .or_else(|| self.anchor.map(|a| a.data().to_string()))
+            .or_else(|| self.meta.anchor().map(|a| a.data().to_string()))
             .or_else(|| self.section_id.clone())
     }
 
@@ -791,11 +784,11 @@ impl<'src> SectionBlock<'src> {
     /// title's cross-references resolve, so the title resolution pass does not
     /// treat it as a recomputable target.
     pub(crate) fn has_explicit_reftext(&self) -> bool {
-        self.attrlist
-            .as_ref()
+        self.meta
+            .attrlist()
             .and_then(|attrlist| attrlist.named_attribute("reftext"))
             .is_some()
-            || self.anchor_reftext.is_some()
+            || self.meta.anchor_reftext().is_some()
     }
 }
 
@@ -885,31 +878,31 @@ impl<'src> IsBlock<'src> for SectionBlock<'src> {
     }
 
     fn title_source(&'src self) -> Option<Span<'src>> {
-        self.title_source
+        self.meta.title_source()
     }
 
     fn title(&self) -> Option<&str> {
-        self.title.as_ref().map(Content::rendered_str)
+        self.meta.title().map(Content::rendered_str)
     }
 
     fn title_content(&self) -> Option<&Content<'src>> {
-        self.title.as_ref()
+        self.meta.title()
     }
 
     fn anchor(&'src self) -> Option<Span<'src>> {
-        self.anchor
+        self.meta.anchor()
     }
 
     fn anchor_reftext(&'src self) -> Option<Span<'src>> {
-        self.anchor_reftext
+        self.meta.anchor_reftext()
     }
 
     fn attrlist(&'src self) -> Option<&'src Attrlist<'src>> {
-        self.attrlist.as_ref()
+        self.meta.attrlist()
     }
 
     fn caption(&self) -> Option<&str> {
-        self.caption.as_deref()
+        self.meta.caption()
     }
 
     fn id(&'src self) -> Option<&'src str> {
@@ -939,14 +932,14 @@ impl std::fmt::Debug for SectionBlock<'_> {
             .field("section_title", &self.section_title)
             .field("blocks", &DebugSliceReference(&self.blocks))
             .field("source", &self.source)
-            .field("title_source", &self.title_source)
-            .field("title", &self.title)
-            .field("anchor", &self.anchor)
-            .field("anchor_reftext", &self.anchor_reftext)
-            .field("attrlist", &self.attrlist)
+            .field("title_source", &self.meta.title_source())
+            .field("title", &self.meta.title())
+            .field("anchor", &self.meta.anchor())
+            .field("anchor_reftext", &self.meta.anchor_reftext())
+            .field("attrlist", &self.meta.attrlist())
             .field("section_type", &self.section_type)
             .field("section_id", &self.section_id)
-            .field("caption", &self.caption)
+            .field("caption", &self.meta.caption())
             .field("section_number", &self.section_number)
             .finish()
     }

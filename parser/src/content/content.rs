@@ -650,7 +650,13 @@ impl<'src> Content<'src> {
 
     /// Installs the inline AST built for this content by the single-pass
     /// builder (see [`inline_builder`](crate::content::inline_builder)).
-    pub(crate) fn set_inlines(&mut self, inlines: Vec<InlineNode<'src>>) {
+    ///
+    /// The builder grows the node list as it goes, so it can hold several
+    /// times as many nodes as it does (a paragraph of two nodes sits in room
+    /// for four); the slack is given back here, since the tree is retained
+    /// for the life of the document.
+    pub(crate) fn set_inlines(&mut self, mut inlines: Vec<InlineNode<'src>>) {
+        inlines.shrink_to_fit();
         self.inlines = inlines;
     }
 
@@ -1815,6 +1821,25 @@ fn defining_footnotes<'a, 'src>(
 #[cfg(test)]
 mod tests {
     #![allow(clippy::unwrap_used)]
+
+    mod set_inlines {
+        use crate::{
+            Parser,
+            blocks::{Block, FindBlocks},
+        };
+
+        #[test]
+        fn inline_tree_holds_no_spare_capacity() {
+            let doc = Parser::default().parse("[[a]]para\n");
+            let Some(Block::Simple(simple)) = doc.child_blocks().next() else {
+                unreachable!("expected a simple block");
+            };
+
+            let inlines = &simple.content().inlines;
+            assert_eq!(inlines.len(), 2);
+            assert_eq!(inlines.capacity(), inlines.len());
+        }
+    }
 
     mod is_empty {
         #[test]

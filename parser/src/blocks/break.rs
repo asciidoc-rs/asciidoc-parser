@@ -1,21 +1,31 @@
 use crate::{
     HasSpan, Parser, Span,
     attributes::Attrlist,
-    blocks::{ChildBlocks, ContentModel, IsBlock, metadata::BlockMetadata},
+    blocks::{ChildBlocks, CommonMetadata, ContentModel, IsBlock, metadata::BlockMetadata},
     content::Content,
     span::MatchedItem,
     strings::CowStr,
 };
 
 /// A break block is used to represent a thematic or page break macro.
-#[derive(Clone, Debug, Eq, Hash, PartialEq)]
+#[derive(Clone, Eq, Hash, PartialEq)]
 pub struct Break<'src> {
     type_: BreakType,
     source: Span<'src>,
-    title_source: Option<Span<'src>>,
-    title: Option<Content<'src>>,
-    anchor: Option<Span<'src>>,
-    attrlist: Option<Attrlist<'src>>,
+    meta: CommonMetadata<'src>,
+}
+
+impl std::fmt::Debug for Break<'_> {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Break")
+            .field("type_", &self.type_)
+            .field("source", &self.source)
+            .field("title_source", &self.meta.title_source())
+            .field("title", &self.meta.title())
+            .field("anchor", &self.meta.anchor())
+            .field("attrlist", &self.meta.attrlist())
+            .finish()
+    }
 }
 
 /// A break may be one of two different types.
@@ -91,7 +101,7 @@ impl<'src> Break<'src> {
     /// goes through the read-only [`IsBlock::title`]/[`IsBlock::title_content`]
     /// accessors.
     pub(crate) fn title_content_mut(&mut self) -> Option<&mut Content<'src>> {
-        self.title.as_mut()
+        self.meta.title_mut()
     }
 
     pub(crate) fn parse(
@@ -108,10 +118,13 @@ impl<'src> Break<'src> {
             item: Self {
                 type_,
                 source,
-                title_source: metadata.title_source,
-                title: metadata.title.clone(),
-                anchor: metadata.anchor,
-                attrlist: metadata.attrlist.clone(),
+                meta: CommonMetadata::new(
+                    metadata.title_source,
+                    metadata.title.clone(),
+                    metadata.anchor,
+                    None,
+                    metadata.attrlist.clone(),
+                ),
             },
 
             after: line.after.discard_empty_lines(),
@@ -138,19 +151,19 @@ impl<'src> IsBlock<'src> for Break<'src> {
     }
 
     fn title_source(&'src self) -> Option<Span<'src>> {
-        self.title_source
+        self.meta.title_source()
     }
 
     fn title(&self) -> Option<&str> {
-        self.title.as_ref().map(Content::rendered_str)
+        self.meta.title().map(Content::rendered_str)
     }
 
     fn title_content(&self) -> Option<&Content<'src>> {
-        self.title.as_ref()
+        self.meta.title()
     }
 
     fn anchor(&'src self) -> Option<Span<'src>> {
-        self.anchor
+        self.meta.anchor()
     }
 
     fn anchor_reftext(&'src self) -> Option<Span<'src>> {
@@ -158,7 +171,7 @@ impl<'src> IsBlock<'src> for Break<'src> {
     }
 
     fn attrlist(&'src self) -> Option<&'src Attrlist<'src>> {
-        self.attrlist.as_ref()
+        self.meta.attrlist()
     }
 }
 

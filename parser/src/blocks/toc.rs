@@ -1,7 +1,7 @@
 use crate::{
     HasSpan, Parser, Span,
     attributes::{Attrlist, AttrlistContext},
-    blocks::{ChildBlocks, ContentModel, IsBlock, metadata::BlockMetadata},
+    blocks::{ChildBlocks, CommonMetadata, ContentModel, IsBlock, metadata::BlockMetadata},
     content::Content,
     span::MatchedItem,
     strings::CowStr,
@@ -15,15 +15,25 @@ use crate::{
 /// The macro carries no target; its optional attribute list can override the
 /// per-macro settings Asciidoctor honors on the generated TOC (`id`, `levels`,
 /// and `role`), while a block title above the macro overrides `toc-title`.
-#[derive(Clone, Debug, Eq, Hash, PartialEq)]
+#[derive(Clone, Eq, Hash, PartialEq)]
 pub struct TocBlock<'src> {
     macro_attrlist: Attrlist<'src>,
     source: Span<'src>,
-    title_source: Option<Span<'src>>,
-    title: Option<Content<'src>>,
-    anchor: Option<Span<'src>>,
-    anchor_reftext: Option<Span<'src>>,
-    attrlist: Option<Attrlist<'src>>,
+    meta: CommonMetadata<'src>,
+}
+
+impl std::fmt::Debug for TocBlock<'_> {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("TocBlock")
+            .field("macro_attrlist", &self.macro_attrlist)
+            .field("source", &self.source)
+            .field("title_source", &self.meta.title_source())
+            .field("title", &self.meta.title())
+            .field("anchor", &self.meta.anchor())
+            .field("anchor_reftext", &self.meta.anchor_reftext())
+            .field("attrlist", &self.meta.attrlist())
+            .finish()
+    }
 }
 
 impl<'src> TocBlock<'src> {
@@ -45,7 +55,7 @@ impl<'src> TocBlock<'src> {
     /// goes through the read-only [`IsBlock::title`]/[`IsBlock::title_content`]
     /// accessors.
     pub(crate) fn title_content_mut(&mut self) -> Option<&mut Content<'src>> {
-        self.title.as_mut()
+        self.meta.title_mut()
     }
 
     pub(crate) fn parse(
@@ -108,11 +118,7 @@ impl<'src> TocBlock<'src> {
                 item: Self {
                     macro_attrlist: macro_attrlist.item.item,
                     source,
-                    title_source: metadata.title_source,
-                    title: metadata.title.clone(),
-                    anchor: metadata.anchor,
-                    anchor_reftext: metadata.anchor_reftext,
-                    attrlist: metadata.attrlist.clone(),
+                    meta: CommonMetadata::from_metadata(metadata),
                 },
 
                 after: line.after.discard_empty_lines(),
@@ -146,15 +152,15 @@ impl<'src> IsBlock<'src> for TocBlock<'src> {
     }
 
     fn title_source(&'src self) -> Option<Span<'src>> {
-        self.title_source
+        self.meta.title_source()
     }
 
     fn title(&self) -> Option<&str> {
-        self.title.as_ref().map(Content::rendered_str)
+        self.meta.title().map(Content::rendered_str)
     }
 
     fn title_content(&self) -> Option<&Content<'src>> {
-        self.title.as_ref()
+        self.meta.title()
     }
 
     fn id(&'src self) -> Option<&'src str> {
@@ -170,15 +176,15 @@ impl<'src> IsBlock<'src> for TocBlock<'src> {
     }
 
     fn anchor(&'src self) -> Option<Span<'src>> {
-        self.anchor
+        self.meta.anchor()
     }
 
     fn anchor_reftext(&'src self) -> Option<Span<'src>> {
-        self.anchor_reftext
+        self.meta.anchor_reftext()
     }
 
     fn attrlist(&'src self) -> Option<&'src Attrlist<'src>> {
-        self.attrlist.as_ref()
+        self.meta.attrlist()
     }
 }
 

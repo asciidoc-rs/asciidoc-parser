@@ -1,7 +1,9 @@
 use crate::{
     HasSpan, Parser, Span,
     attributes::{Attrlist, AttrlistContext},
-    blocks::{ChildBlocks, ContentModel, IsBlock, caption, metadata::BlockMetadata},
+    blocks::{
+        ChildBlocks, CommonMetadata, ContentModel, IsBlock, caption, metadata::BlockMetadata,
+    },
     content::{Content, substitute_attributes_in_macro_target},
     span::MatchedItem,
     strings::CowStr,
@@ -9,20 +11,33 @@ use crate::{
 };
 
 /// A media block is used to represent an image, video, or audio block macro.
-#[derive(Clone, Debug, Eq, Hash, PartialEq)]
+#[derive(Clone, Eq, Hash, PartialEq)]
 pub struct MediaBlock<'src> {
     type_: MediaType,
     target: Span<'src>,
     resolved_target: CowStr<'src>,
     macro_attrlist: Attrlist<'src>,
     source: Span<'src>,
-    title_source: Option<Span<'src>>,
-    title: Option<Content<'src>>,
-    caption: Option<String>,
-    number: Option<usize>,
-    anchor: Option<Span<'src>>,
-    anchor_reftext: Option<Span<'src>>,
-    attrlist: Option<Attrlist<'src>>,
+    meta: CommonMetadata<'src>,
+}
+
+impl std::fmt::Debug for MediaBlock<'_> {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("MediaBlock")
+            .field("type_", &self.type_)
+            .field("target", &self.target)
+            .field("resolved_target", &self.resolved_target)
+            .field("macro_attrlist", &self.macro_attrlist)
+            .field("source", &self.source)
+            .field("title_source", &self.meta.title_source())
+            .field("title", &self.meta.title())
+            .field("caption", &self.meta.caption())
+            .field("number", &self.meta.number())
+            .field("anchor", &self.meta.anchor())
+            .field("anchor_reftext", &self.meta.anchor_reftext())
+            .field("attrlist", &self.meta.attrlist())
+            .finish()
+    }
 }
 
 /// Outcome of resolving attribute references in a media block's target via
@@ -84,7 +99,7 @@ impl<'src> MediaBlock<'src> {
     /// goes through the read-only [`IsBlock::title`]/[`IsBlock::title_content`]
     /// accessors.
     pub(crate) fn title_content_mut(&mut self) -> Option<&mut Content<'src>> {
-        self.title.as_mut()
+        self.meta.title_mut()
     }
 
     pub(crate) fn parse(
@@ -189,8 +204,6 @@ impl<'src> MediaBlock<'src> {
                     resolved_target: target.item.data().into(),
                     macro_attrlist: macro_attrlist.item.item,
                     source,
-                    title_source: metadata.title_source,
-                    title: metadata.title.clone(),
 
                     // The caption (and its number) is assigned later, in
                     // `assign_caption`, which the caller invokes only once the
@@ -198,11 +211,7 @@ impl<'src> MediaBlock<'src> {
                     // consume the `figure-number` counter even for an image
                     // that is then dropped under `attribute-missing=drop-line`,
                     // leaving a gap in the figure numbering.
-                    caption: None,
-                    number: None,
-                    anchor: metadata.anchor,
-                    anchor_reftext: metadata.anchor_reftext,
-                    attrlist: metadata.attrlist.clone(),
+                    meta: CommonMetadata::from_metadata(metadata),
                 },
 
                 after: line.after.discard_empty_lines(),
@@ -297,8 +306,8 @@ impl<'src> MediaBlock<'src> {
             .macro_attrlist
             .named_attribute("caption")
             .or_else(|| {
-                self.attrlist
-                    .as_ref()
+                self.meta
+                    .attrlist()
                     .and_then(|attrlist| attrlist.named_attribute("caption"))
             })
             .map(|attr| attr.value().to_string());
@@ -306,11 +315,11 @@ impl<'src> MediaBlock<'src> {
         let caption = caption::assign_caption(
             parser,
             "figure",
-            self.title.is_some(),
+            self.meta.title().is_some(),
             explicit_caption.as_deref(),
         );
-        self.number = caption.as_ref().and_then(|c| c.number);
-        self.caption = caption.map(|c| c.prefix);
+        let number = caption.as_ref().and_then(|c| c.number);
+        self.meta.set_caption(caption.map(|c| c.prefix), number);
     }
 
     /// Return the macro's attribute list.
@@ -342,23 +351,23 @@ impl<'src> IsBlock<'src> for MediaBlock<'src> {
     }
 
     fn title_source(&'src self) -> Option<Span<'src>> {
-        self.title_source
+        self.meta.title_source()
     }
 
     fn title(&self) -> Option<&str> {
-        self.title.as_ref().map(Content::rendered_str)
+        self.meta.title().map(Content::rendered_str)
     }
 
     fn title_content(&self) -> Option<&Content<'src>> {
-        self.title.as_ref()
+        self.meta.title()
     }
 
     fn caption(&self) -> Option<&str> {
-        self.caption.as_deref()
+        self.meta.caption()
     }
 
     fn number(&self) -> Option<usize> {
-        self.number
+        self.meta.number()
     }
 
     fn id(&'src self) -> Option<&'src str> {
@@ -374,15 +383,15 @@ impl<'src> IsBlock<'src> for MediaBlock<'src> {
     }
 
     fn anchor(&'src self) -> Option<Span<'src>> {
-        self.anchor
+        self.meta.anchor()
     }
 
     fn anchor_reftext(&'src self) -> Option<Span<'src>> {
-        self.anchor_reftext
+        self.meta.anchor_reftext()
     }
 
     fn attrlist(&'src self) -> Option<&'src Attrlist<'src>> {
-        self.attrlist.as_ref()
+        self.meta.attrlist()
     }
 }
 

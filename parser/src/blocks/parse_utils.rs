@@ -112,6 +112,11 @@ where
 
     parser.block_nesting_depth -= 1;
 
+    // The blocks were pushed one at a time, so the vector can hold up to
+    // twice as many as it does (and a single block sits in room for four);
+    // give the slack back now that it is final.
+    blocks.shrink_to_fit();
+
     MatchAndWarnings {
         item: MatchedItem {
             item: blocks,
