@@ -96,7 +96,7 @@ impl Author {
     }
 
     fn parse_span(source: Span<'_>, parser: &Parser, names_only: bool) -> Option<Self> {
-        let source = trim_span(source);
+        let source = source.trim_surrounding_whitespace();
         let data = source.data();
         if data.is_empty() {
             return None;
@@ -857,14 +857,6 @@ static NAMES_ONLY_EMAIL: LazyLock<Regex> = LazyLock::new(|| {
 /// with the reconstructed, whitespace-condensed name (issue #758).
 pub(crate) fn matches_author_pattern(source: &str) -> bool {
     AUTHOR.is_match(source.trim())
-}
-
-fn trim_span(span: Span<'_>) -> Span<'_> {
-    let data = span.data();
-    let trimmed_start = data.trim_start();
-    let start = data.len() - trimmed_start.len();
-    let end = start + trimmed_start.trim_end().len();
-    span.slice(start..end)
 }
 
 /// Apply the header substitution group to an author-line fragment: special

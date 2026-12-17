@@ -1478,7 +1478,7 @@ fn make_csv_field<'src>(
     end: usize,
     warnings: &mut Vec<Warning<'src>>,
 ) -> DataField<'src> {
-    let trimmed = trim_surrounding_whitespace(region.slice(start..end));
+    let trimmed = region.slice(start..end).trim_surrounding_whitespace();
     let data = trimmed.data();
 
     let content = if data == "\"" {
@@ -1488,7 +1488,9 @@ fn make_csv_field<'src>(
         ));
         trimmed.slice(0..0)
     } else if data.len() >= 2 && data.starts_with('"') && data.ends_with('"') {
-        trim_surrounding_whitespace(trimmed.slice(1..data.len() - 1))
+        trimmed
+            .slice(1..data.len() - 1)
+            .trim_surrounding_whitespace()
     } else {
         trimmed
     };
@@ -1653,7 +1655,7 @@ fn make_dsv_field<'src>(
     escaped: &str,
     separator: &str,
 ) -> DataField<'src> {
-    let trimmed = trim_surrounding_whitespace(region.slice(start..end));
+    let trimmed = region.slice(start..end).trim_surrounding_whitespace();
     let replacement = if trimmed.data().contains(escaped) {
         Some(trimmed.data().replace(escaped, separator))
     } else {
@@ -3257,15 +3259,6 @@ fn parse_cell_spec(token: &str) -> Option<CellSpec> {
     }
 }
 
-/// Return the subspan of `s` with surrounding whitespace (including newlines)
-/// removed.
-fn trim_surrounding_whitespace(s: Span<'_>) -> Span<'_> {
-    let data = s.data();
-    let start = data.len() - data.trim_start().len();
-    let len = data.trim().len();
-    s.slice(start..start + len)
-}
-
 /// Trim a PSV cell's content according to its [style](ColumnStyle), matching
 /// Asciidoctor's `Table::Cell` initializer:
 ///
@@ -3305,7 +3298,7 @@ fn trim_cell_content(s: Span<'_>, style: ColumnStyle) -> Span<'_> {
             }
         }
 
-        _ => trim_surrounding_whitespace(s),
+        _ => s.trim_surrounding_whitespace(),
     }
 }
 

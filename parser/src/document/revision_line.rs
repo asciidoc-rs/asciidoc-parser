@@ -24,7 +24,7 @@ impl<'src> RevisionLine<'src> {
         let (left_of_colon, revremark) = if let Some(colon) = source.data().find(':') {
             (
                 source.slice_to(..colon),
-                Some(trim_span(source.slice_from(colon + 1..))),
+                Some(source.slice_from(colon + 1..).trim_surrounding_whitespace()),
             )
         } else {
             (source, None)
@@ -33,15 +33,23 @@ impl<'src> RevisionLine<'src> {
         let (revnumber, revdate) = if let Some(comma) = left_of_colon.data().find(',') {
             // When there's a comma, we have a revision number followed by a
             // date.
-            let rev_trimmed = trim_span(left_of_colon.slice_to(..comma));
+            let rev_trimmed = left_of_colon
+                .slice_to(..comma)
+                .trim_surrounding_whitespace();
+
             let cleaned_rev = strip_non_numeric_prefix(rev_trimmed);
+
             (
                 Some(cleaned_rev),
-                Some(trim_span(left_of_colon.slice_from(comma + 1..))),
+                Some(
+                    left_of_colon
+                        .slice_from(comma + 1..)
+                        .trim_surrounding_whitespace(),
+                ),
             )
         } else {
             // No comma: Check if this is a standalone revision number.
-            let trimmed = trim_span(left_of_colon);
+            let trimmed = left_of_colon.trim_surrounding_whitespace();
             if is_valid_standalone_revision(trimmed.data()) {
                 // This is a standalone revision number (like "v1.2.3").
                 let cleaned_rev = strip_non_numeric_prefix(trimmed);
@@ -131,14 +139,6 @@ fn apply_header_subs(source: Span<'_>, parser: &Parser) -> String {
     SubstitutionGroup::Header.apply(&mut content, parser, None);
 
     content.rendered_html().to_string()
-}
-
-fn trim_span(span: Span<'_>) -> Span<'_> {
-    let data = span.data();
-    let trimmed_start = data.trim_start();
-    let start = data.len() - trimmed_start.len();
-    let end = start + trimmed_start.trim_end().len();
-    span.slice(start..end)
 }
 
 fn is_valid_standalone_revision(s: &str) -> bool {
