@@ -36,7 +36,7 @@ use crate::{
             max_attribute_value_size_default, synthesized_attr, user_home_default,
         },
         is_datetime_attribute,
-        preprocessor::preprocess,
+        preprocessor::{IncludeBudget, preprocess},
         safe_mode::masked_doc_path,
     },
     warnings::{Warning, WarningType},
@@ -325,6 +325,16 @@ pub struct Parser {
     /// the two cannot be merged.
     pub(crate) owned_subsource_depth: usize,
 
+    /// How much of the document's total include budget (`max-include-count`
+    /// and `max-include-size`) has been spent so far. It lives on the parser,
+    /// not on a single preprocessor pass, because an AsciiDoc table cell is
+    /// preprocessed in a pass of its own and must draw on the same budget as
+    /// the rest of the document. Each pass runs on a clone of the parser, so
+    /// the budget is shared through an `Rc` rather than copied;
+    /// [`parse_deferred`](Self::parse_deferred) replaces it with a fresh one at
+    /// the start of each parse, which also detaches it from any clone.
+    pub(crate) include_budget: Rc<Cell<IncludeBudget>>,
+
     /// Number of nested block-parsing scopes currently open on the call stack.
     ///
     /// Every level of block nesting — a delimited block's body, a section body,
@@ -596,6 +606,7 @@ impl Default for Parser {
             locked_attribute_names: HashSet::new(),
             nested_document_depth: 0,
             owned_subsource_depth: 0,
+            include_budget: Rc::default(),
             block_nesting_depth: 0,
             block_nesting_limit: Self::DEFAULT_MAX_BLOCK_NESTING,
             source_map: None,
@@ -647,14 +658,14 @@ impl Parser {
 
     /// Parse a UTF-8 string as an AsciiDoc document.
     ///
-    /// The [`Document`] data structure returned by this call has a '`static`
-    /// lifetime; this is an implementation detail. It retains a copy of the
-    /// `source` string that was passed in, but it is not tied to the lifetime
-    /// of that string.
+    /// The [`Document`] data structure returned by this call owns its data: it
+    /// retains a copy of the `source` string that was passed in, so it is not
+    /// tied to the lifetime of that string and carries no lifetime parameter
+    /// of its own.
     ///
-    /// Nearly all of the data structures contained within the [`Document`]
-    /// structure are tied to the lifetime of the document and have a `'src`
-    /// lifetime to signal their dependency on the source document.
+    /// Nearly all of the data structures reachable from the [`Document`]
+    /// borrow from it and have a `'src` lifetime to signal their dependency on
+    /// the document's copy of the source.
     ///
     /// **IMPORTANT:** The AsciiDoc language documentation states that UTF-16
     /// encoding is allowed if a byte-order-mark (BOM) is present at the
@@ -693,7 +704,7 @@ impl Parser {
     /// [`warnings()`]: Document::warnings
     /// [`attribute_value()`]: Self::attribute_value
     #[must_use]
-    pub fn parse(&mut self, source: &str) -> Document<'static> {
+    pub fn parse(&mut self, source: &str) -> Document {
         let mut document = self.parse_deferred(source);
 
         // Resolve cross-references against this document's own catalog. For
@@ -721,7 +732,7 @@ impl Parser {
     /// [`parse()`]: Self::parse
     /// [`catalog()`]: Document::catalog
     #[must_use]
-    pub fn parse_deferred(&mut self, source: &str) -> Document<'static> {
+    pub fn parse_deferred(&mut self, source: &str) -> Document {
         // Restore the configured attribute baseline so a `Parser` reused across
         // documents does not carry one document's header/body assignments into
         // the next (which would make conditional-include, substitution, and
@@ -753,6 +764,9 @@ impl Parser {
         // source reaches the preprocessor or header parser.
         let stripped_source = self.skip_front_matter(source);
         let source = stripped_source.as_deref().unwrap_or(source);
+
+        // Start each parse with the whole include budget available.
+        self.include_budget = Rc::default();
 
         let (preprocessed_source, source_map, preprocessor_warnings, includes) =
             preprocess(source, self);

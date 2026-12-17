@@ -659,7 +659,7 @@ mod basic_styling {
 
     // The Ruby `setup` renders `@output` once for the whole context; each Rust
     // test reparses the same input.
-    fn output() -> crate::Document<'static> {
+    fn output() -> crate::Document {
         Parser::default().parse(
             "A *BOLD* word.  An _italic_ word.  A `mono` word.  ^superscript!^ and some ~subscript~.",
         )

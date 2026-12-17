@@ -46,7 +46,7 @@ fn conditional_warning_in_cell_included_content_keeps_its_origin() {
 
 /// The warnings of a parse that matches `kind`, with each one's origin.
 fn origins_of(
-    doc: &crate::Document<'_>,
+    doc: &crate::Document,
     kind: impl Fn(&WarningType) -> bool,
 ) -> Vec<Option<SourceLine>> {
     doc.warnings()

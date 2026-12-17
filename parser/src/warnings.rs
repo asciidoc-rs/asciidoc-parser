@@ -293,6 +293,12 @@ pub enum WarningType {
     #[error("dropping cells from incomplete row; detected end of table")]
     TableIncompleteRowAtEndOfTable,
 
+    /// A table asks for more columns than the parser allows — through its
+    /// `cols` attribute, or through the spans and duplication factors of its
+    /// first row — so the column count is clamped to the limit (1,000).
+    #[error("table column count exceeds the limit of {0}; clamping to the limit")]
+    TableColumnCountClamped(usize),
+
     /// An attribute reference (`{name}`) names an attribute that is not set,
     /// under `attribute-missing=warn`. The field is the attribute name.
     #[error("skipping reference to missing attribute: {0}")]
@@ -364,6 +370,34 @@ pub enum WarningType {
     /// matching the number Asciidoctor reports.
     #[error("maximum include depth of {0} exceeded")]
     MaxIncludeDepthExceeded(usize),
+
+    /// An include directive was not expanded because the document had already
+    /// resolved as many include directives as the `max-include-count`
+    /// attribute (default 10000, API-only) permits. The budget is shared by
+    /// the whole document, so it bounds the total number of calls to the
+    /// include file handler, however the includes nest. Once it is reached, no
+    /// further include directive is expanded and this warning is recorded only
+    /// once, at the first directive that was refused. The field is the limit
+    /// in effect.
+    #[error("maximum include count of {0} exceeded")]
+    MaxIncludeCountExceeded(usize),
+
+    /// An include directive was not expanded because merging its content would
+    /// have taken the total size of all included content past the
+    /// `max-include-size` attribute (default 64 MiB, API-only). As with
+    /// [`MaxIncludeCountExceeded`](Self::MaxIncludeCountExceeded), no further
+    /// include directive is expanded once the limit is reached, and this
+    /// warning is recorded only once. The field is the limit in bytes.
+    #[error("maximum include size of {0} bytes exceeded")]
+    MaxIncludeSizeExceeded(usize),
+
+    /// An AsciiDoc include directive was not expanded because the same target,
+    /// with the same attribute list, is already being included further up the
+    /// current include path, so expanding it would recurse until
+    /// `max-include-depth` stopped it. The directive line is left in place.
+    /// The field is the target as resolved against the including file.
+    #[error("recursive include skipped: {0}")]
+    RecursiveInclude(String),
 
     /// Block parsing reached the maximum nesting depth (the `max-block-nesting`
     /// attribute, default 32, API-only) before the innermost content was
@@ -631,6 +665,11 @@ impl std::fmt::Debug for WarningType {
                 write!(f, "WarningType::TableIncompleteRowAtEndOfTable")
             }
 
+            WarningType::TableColumnCountClamped(limit) => f
+                .debug_tuple("WarningType::TableColumnCountClamped")
+                .field(limit)
+                .finish(),
+
             WarningType::SkippingReferenceToMissingAttribute(name) => f
                 .debug_tuple("WarningType::SkippingReferenceToMissingAttribute")
                 .field(name)
@@ -684,6 +723,21 @@ impl std::fmt::Debug for WarningType {
             WarningType::MaxIncludeDepthExceeded(depth) => f
                 .debug_tuple("WarningType::MaxIncludeDepthExceeded")
                 .field(depth)
+                .finish(),
+
+            WarningType::MaxIncludeCountExceeded(count) => f
+                .debug_tuple("WarningType::MaxIncludeCountExceeded")
+                .field(count)
+                .finish(),
+
+            WarningType::MaxIncludeSizeExceeded(size) => f
+                .debug_tuple("WarningType::MaxIncludeSizeExceeded")
+                .field(size)
+                .finish(),
+
+            WarningType::RecursiveInclude(target) => f
+                .debug_tuple("WarningType::RecursiveInclude")
+                .field(target)
                 .finish(),
 
             WarningType::MaxBlockNestingExceeded(depth) => f
@@ -1096,6 +1150,13 @@ mod tests {
             }
 
             #[test]
+            fn table_column_count_clamped() {
+                let warning = WarningType::TableColumnCountClamped(1_000);
+                let debug_output = format!("{:?}", warning);
+                assert_eq!(debug_output, "WarningType::TableColumnCountClamped(1000)");
+            }
+
+            #[test]
             fn skipping_reference_to_missing_attribute() {
                 let warning = WarningType::SkippingReferenceToMissingAttribute("name".to_string());
                 let debug_output = format!("{:?}", warning);
@@ -1206,6 +1267,27 @@ mod tests {
                 let warning = WarningType::MaxIncludeDepthExceeded(64);
                 let debug_output = format!("{:?}", warning);
                 assert_eq!(debug_output, "WarningType::MaxIncludeDepthExceeded(64)");
+            }
+
+            #[test]
+            fn max_include_count_exceeded() {
+                let warning = WarningType::MaxIncludeCountExceeded(10000);
+                let debug_output = format!("{:?}", warning);
+                assert_eq!(debug_output, "WarningType::MaxIncludeCountExceeded(10000)");
+            }
+
+            #[test]
+            fn max_include_size_exceeded() {
+                let warning = WarningType::MaxIncludeSizeExceeded(64);
+                let debug_output = format!("{:?}", warning);
+                assert_eq!(debug_output, "WarningType::MaxIncludeSizeExceeded(64)");
+            }
+
+            #[test]
+            fn recursive_include() {
+                let warning = WarningType::RecursiveInclude("a.adoc".to_owned());
+                let debug_output = format!("{:?}", warning);
+                assert_eq!(debug_output, "WarningType::RecursiveInclude(\"a.adoc\")");
             }
 
             #[test]

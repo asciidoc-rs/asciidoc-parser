@@ -26,7 +26,7 @@ pub(crate) use crate::{
 /// This crate produces inline content at parse time but does not render whole
 /// blocks to HTML, so tests that need to inspect the inline rendering of a
 /// block (e.g. a bibliography anchor or a cross-reference) read it from here.
-pub(crate) fn rendered_paragraphs(doc: &crate::Document<'_>) -> Vec<String> {
+pub(crate) fn rendered_paragraphs(doc: &crate::Document) -> Vec<String> {
     fn walk(block: &crate::blocks::Block<'_>, out: &mut Vec<String>) {
         if let crate::blocks::Block::Simple(simple) = block {
             out.push(simple.content().rendered_html().to_string());
@@ -78,7 +78,7 @@ pub(crate) fn as_section<'src>(
 /// Returns the document's top-level blocks as a `Vec`, for indexed access in
 /// the style of Ruby Asciidoctor's `doc.blocks[n]`.
 pub(crate) fn top_blocks<'src>(
-    doc: &'src crate::Document<'src>,
+    doc: &'src crate::Document,
 ) -> Vec<&'src crate::blocks::Block<'src>> {
     doc.child_blocks().collect()
 }
@@ -89,7 +89,7 @@ pub(crate) fn top_blocks<'src>(
 ///
 /// [`SectionBlock`]: crate::blocks::SectionBlock
 pub(crate) fn first_section<'src>(
-    doc: &'src crate::Document<'src>,
+    doc: &'src crate::Document,
 ) -> &'src crate::blocks::SectionBlock<'src> {
     fn walk<'src>(
         mut blocks: impl Iterator<Item = &'src crate::blocks::Block<'src>>,
@@ -111,7 +111,7 @@ pub(crate) fn first_section<'src>(
 ///
 /// [`SectionBlock`]: crate::blocks::SectionBlock
 pub(crate) fn all_sections<'src>(
-    doc: &'src crate::Document<'src>,
+    doc: &'src crate::Document,
 ) -> Vec<&'src crate::blocks::SectionBlock<'src>> {
     fn walk<'src>(
         blocks: impl Iterator<Item = &'src crate::blocks::Block<'src>>,

@@ -63,7 +63,7 @@ fn all_six() -> TestDocinfo {
 
 /// Parses a minimal `mydoc.adoc` carrying the given header line, with a handler
 /// stocked with every docinfo file.
-fn parse_docinfo(header_line: &str) -> crate::Document<'static> {
+fn parse_docinfo(header_line: &str) -> crate::Document {
     let src = format!("= Doc\n{header_line}\n\nBody.");
     Parser::default()
         .with_safe_mode(SafeMode::Server)

@@ -58,7 +58,7 @@ mod options_for_svg_images {
         "<circle cx=\"250\" cy=\"250\" r=\"200\"/></svg>",
     );
 
-    fn rendered(doc: &crate::Document<'_>) -> String {
+    fn rendered(doc: &crate::Document) -> String {
         rendered_paragraphs(doc).join("\n")
     }
 

@@ -253,12 +253,29 @@ impl<'src> TableBlock<'src> {
         // The `cols` attribute, when present, fixes the number of columns and
         // carries the per-column formatting. When it is absent the column count
         // is implicit (resolved per format below).
-        let cols_attr: Vec<TableColumn> = metadata
+        //
+        // A column count above `MAX_COLUMNS` is clamped (with a warning) so a
+        // few bytes such as `cols="100000000"` can't request a multi-gigabyte
+        // allocation.
+        let mut warnings: Vec<Warning<'src>> = vec![];
+        let cols_attr: Vec<TableColumn> = match metadata
             .attrlist
             .as_ref()
-            .and_then(|a| a.named_attribute("cols"))
-            .map(|attr| parse_cols(attr.value()))
-            .unwrap_or_default();
+            .and_then(|a| a.named_attribute("cols").map(|attr| (a, attr)))
+        {
+            Some((attrlist, attr)) => {
+                let (columns, clamped) = parse_cols(attr.value());
+                if clamped {
+                    warnings.push(Warning::new(
+                        attrlist.span(),
+                        WarningType::TableColumnCountClamped(MAX_COLUMNS),
+                    ));
+                }
+                columns
+            }
+
+            None => vec![],
+        };
 
         // The `autowidth` option sizes the table to its content; the columns
         // inherit the setting, so every column becomes autowidth regardless of
@@ -357,7 +374,6 @@ impl<'src> TableBlock<'src> {
         // PSV walks a grid that honors cell spans and duplication; the data
         // formats (CSV/TSV/DSV) split on a separator with no per-cell spec and
         // flow the values into fixed-width rows.
-        let mut warnings: Vec<Warning<'src>> = vec![];
         let body = TableBody {
             inside,
             separator,
@@ -1162,19 +1178,45 @@ fn build_psv_table<'src>(
     // When the column count is implicit, it is the number of column slots in
     // the first non-empty line: a cell that spans columns (`<n>+`) counts
     // as `<n>` slots, not one, and a cell duplicated `<n>` times (`<n>*`)
-    // counts as `<n>` single-column slots (one per clone).
-    let first_line_cells: usize =
-        scan_cells(inside.discard_empty_lines().take_line().item, separator)
-            .0
-            .iter()
-            .map(|c| c.spec.colspan.max(1) * c.spec.repeat.min(MAX_DUPLICATION_FACTOR))
-            .sum();
+    // counts as `<n>` single-column slots (one per clone). Spans and
+    // duplication factors amplify a few source bytes into many columns, so the
+    // count is accumulated without overflow and clamped to `MAX_COLUMNS`.
+    let first_line = inside.discard_empty_lines().take_line().item;
+    let first_line_cells: usize = scan_cells(first_line, separator)
+        .0
+        .iter()
+        .map(|c| {
+            c.spec
+                .colspan
+                .max(1)
+                .saturating_mul(c.spec.repeat.min(MAX_DUPLICATION_FACTOR))
+        })
+        .fold(0, usize::saturating_add);
+
+    let ncols_clamped = cols_attr.is_empty() && first_line_cells > MAX_COLUMNS;
+    if ncols_clamped {
+        warnings.push(Warning::new(
+            first_line,
+            WarningType::TableColumnCountClamped(MAX_COLUMNS),
+        ));
+    }
 
     let ncols = if cols_attr.is_empty() {
-        first_line_cells
+        first_line_cells.min(MAX_COLUMNS)
     } else {
         cols_attr.len()
     };
+
+    // The column span used for the grid walk below is clamped to keep the slot
+    // arithmetic from overflowing. Normally the clamp is one past `ncols`, so
+    // a span wider than the table still overruns it exactly as the literal
+    // span would. When the column count itself was clamped, the spans that
+    // produced it are clamped to `ncols` instead, so they still fill the row
+    // they were counted from. (A cell's reported [`colspan`] keeps the literal
+    // parsed value, as its row span does.)
+    //
+    // [`colspan`]: TableCell::colspan
+    let max_colspan = if ncols_clamped { ncols } else { ncols + 1 };
 
     let columns = finalize_columns(cols_attr, ncols, autowidth);
 
@@ -1212,7 +1254,7 @@ fn build_psv_table<'src>(
         let mut current_row: Vec<RawCell<'src>> = vec![];
 
         for raw in raw_cells {
-            let colspan = raw.spec.colspan.max(1);
+            let colspan = raw.spec.colspan.clamp(1, max_colspan);
             let rowspan = raw.spec.rowspan.max(1).min(max_rowspan);
 
             // A cell that spans more than one row reserves `colspan` slots in
@@ -2715,7 +2757,10 @@ struct OwnedCellInner<'src> {
 /// specifier may be preceded by a multiplier (`<n>*`) that repeats the column
 /// `n` times. Each specifier's alignment operators, proportional width, and
 /// [style operator](parse_col_spec) are interpreted.
-fn parse_cols(value: &str) -> Vec<TableColumn> {
+///
+/// The total column count is clamped to [`MAX_COLUMNS`]; the returned flag is
+/// `true` when the value asked for more columns than that.
+fn parse_cols(value: &str) -> (Vec<TableColumn>, bool) {
     // Asciidoctor strips every space from the cols value before parsing, so
     // `cols=" 1, 1 "` is equivalent to `cols="1,1"`.
     let records: String = value.chars().filter(|c| !c.is_whitespace()).collect();
@@ -2723,13 +2768,16 @@ fn parse_cols(value: &str) -> Vec<TableColumn> {
     // A wholly blank cols value is ignored: the caller falls back to the column
     // count of the first row.
     if records.is_empty() {
-        return vec![];
+        return (vec![], false);
     }
 
     // Deprecated single-integer form: `cols=3` is equivalent to `cols="3*"` and
     // produces that many equally sized columns.
     if let Ok(count) = records.parse::<usize>() {
-        return vec![TableColumn::default(); count];
+        return (
+            vec![TableColumn::default(); count.min(MAX_COLUMNS)],
+            count > MAX_COLUMNS,
+        );
     }
 
     // Split on commas when present, otherwise on semicolons (Asciidoctor
@@ -2742,21 +2790,25 @@ fn parse_cols(value: &str) -> Vec<TableColumn> {
     };
 
     let mut columns: Vec<TableColumn> = vec![];
+    let mut requested = 0usize;
     for part in parts {
-        if part.is_empty() {
-            columns.push(TableColumn::default());
+        let (repeat, column) = if part.is_empty() {
+            (1, TableColumn::default())
         } else if let Some((count, spec)) = part.split_once('*') {
-            let repeat = count.parse::<usize>().unwrap_or(1).max(1);
-            let column = parse_col_spec(spec);
-            for _ in 0..repeat {
-                columns.push(column.clone());
-            }
+            (
+                count.parse::<usize>().unwrap_or(1).max(1),
+                parse_col_spec(spec),
+            )
         } else {
-            columns.push(parse_col_spec(part));
-        }
+            (1, parse_col_spec(part))
+        };
+
+        requested = requested.saturating_add(repeat);
+        let room = MAX_COLUMNS.saturating_sub(columns.len());
+        columns.extend(std::iter::repeat_n(column, repeat.min(room)));
     }
 
-    columns
+    (columns, requested > MAX_COLUMNS)
 }
 
 /// Parse a single column specifier, extracting its alignment, proportional
@@ -2916,6 +2968,18 @@ struct RawCell<'src> {
 /// — untouched. (This is the one point where the implementation diverges from
 /// Asciidoctor, which expands the literal factor however large.)
 const MAX_DUPLICATION_FACTOR: usize = 1_000;
+
+/// The largest number of columns a table is allowed to have.
+///
+/// Every column is materialized as a [`TableColumn`] before any row is read, so
+/// a column count is an amplification: `cols="100000000"`, a multiplier such
+/// as `cols="100000000*"`, or a first-row cell spanning `100000000+` columns
+/// would otherwise request a multi-gigabyte allocation from a few source bytes.
+/// A count above this limit is clamped, with a
+/// [`TableColumnCountClamped`](WarningType::TableColumnCountClamped) warning.
+/// No realistic table comes near it. (Asciidoctor, by contrast, expands the
+/// literal count however large.)
+const MAX_COLUMNS: usize = 1_000;
 
 /// Expand each duplicated cell into the `<n>` independent cells it represents.
 ///
