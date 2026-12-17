@@ -37,7 +37,7 @@ fn simple_text(cell: &crate::blocks::TableCell<'_>) -> String {
 
 /// Find the first table in `doc` and return the joined rendered text of the
 /// AsciiDoc blocks in its first body cell.
-fn asciidoc_cell_text(doc: &crate::Document<'_>) -> String {
+fn asciidoc_cell_text(doc: &crate::Document) -> String {
     let table = doc
         .child_blocks()
         .find_map(|b| match b {

@@ -27,7 +27,7 @@ fn uri_parser(safe: SafeMode) -> Parser {
         .with_include_file_handler(InlineFileHandler::from_pairs([(URI, REMOTE_CONTENT)]))
 }
 
-fn locked_warnings(doc: &crate::Document<'_>, name: &str) -> usize {
+fn locked_warnings(doc: &crate::Document, name: &str) -> usize {
     doc.warnings()
         .filter(|w| w.warning == WarningType::AttributeValueIsLocked(name.to_owned()))
         .count()

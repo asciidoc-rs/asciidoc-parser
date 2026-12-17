@@ -1342,7 +1342,7 @@ mod tests {
     }
 
     /// Returns the top-level blocks of `doc` as `(context, roles)` pairs.
-    fn top_level_contexts_and_roles(doc: &crate::Document<'_>) -> Vec<(String, Vec<String>)> {
+    fn top_level_contexts_and_roles(doc: &crate::Document) -> Vec<(String, Vec<String>)> {
         doc.child_blocks()
             .map(|b| {
                 (
@@ -1914,7 +1914,7 @@ mod tests {
         };
 
         /// Returns the child list items of the first (list) block in `doc`.
-        fn items<'a>(doc: &'a Document<'a>) -> Vec<&'a ListItem<'a>> {
+        fn items<'a>(doc: &'a Document) -> Vec<&'a ListItem<'a>> {
             let Some(Block::List(list)) = doc.child_blocks().next() else {
                 panic!("expected a list block");
             };

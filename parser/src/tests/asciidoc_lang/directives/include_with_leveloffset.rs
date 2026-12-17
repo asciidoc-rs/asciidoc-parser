@@ -8,7 +8,7 @@ track_file!("ref/asciidoc-lang/docs/modules/directives/pages/include-with-levelo
 /// Collects the effective level and rendered title of every section in the
 /// document, depth-first in document order. This is how these tests observe the
 /// heading-level shifting that `leveloffset` performs.
-fn section_levels(doc: &crate::Document<'_>) -> Vec<(usize, String)> {
+fn section_levels(doc: &crate::Document) -> Vec<(usize, String)> {
     fn walk(block: &Block<'_>, out: &mut Vec<(usize, String)>) {
         if let Block::Section(section) = block {
             out.push((section.level(), section.section_title().to_string()));
@@ -351,7 +351,7 @@ fn relative_offset_accumulation_near_i32_max_does_not_overflow() {
 }
 
 // Collects the `WarningType` of every warning a parse produced, in order.
-fn warning_types(doc: &crate::Document<'_>) -> Vec<crate::warnings::WarningType> {
+fn warning_types(doc: &crate::Document) -> Vec<crate::warnings::WarningType> {
     doc.warnings().map(|w| w.warning.clone()).collect()
 }
 

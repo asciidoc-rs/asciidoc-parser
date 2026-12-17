@@ -898,7 +898,7 @@ include::example$complex.adoc[tag=complex]
 "#
         );
 
-        let doc: crate::Document<'_> =
+        let doc: crate::Document =
             Parser::default().parse("* The header in AsciiDoc must start with a document title.\n+\n----\n= Document Title\n----\n+\nKeep in mind that the header is optional.\n\n* Optional author and revision information lines immediately follow the document title.\n+\n----\n= Document Title\nDoc Writer <doc.writer@asciidoc.org>\nv1.0, 2022-01-01\n----");
 
         assert_eq!(
@@ -1126,7 +1126,7 @@ That's because only a sibling list item can interrupt a paragraph.
 "#
         );
 
-        let doc: crate::Document<'_> =
+        let doc: crate::Document =
             Parser::default().parse("* The header in AsciiDoc must start with a document title.\n+\n----\n= Document Title\n----\n+\nKeep in mind that the header is optional.\n* Optional author and revision information lines immediately follow the document title.\n+\n----\n= Document Title\nDoc Writer <doc.writer@asciidoc.org>\nv1.0, 2022-01-01\n----");
 
         assert_eq!(
@@ -1354,7 +1354,7 @@ Otherwise, the nested list marker and text would have just become the next line 
 "#
         );
 
-        let doc: crate::Document<'_> =
+        let doc: crate::Document =
             Parser::default().parse("* The header in AsciiDoc must start with a document title.\n+\n----\n= Document Title\n----\n+\nKeep in mind that the header is optional.\n** Optional author and revision information lines immediately follow the document title.\n+\n----\n= Document Title\nDoc Writer <doc.writer@asciidoc.org>\nv1.0, 2022-01-01\n----");
 
         assert_eq!(
@@ -1564,7 +1564,7 @@ include::example$complex.adoc[tag=complex-o]
 "#
         );
 
-        let doc: crate::Document<'_> =
+        let doc: crate::Document =
             Parser::default().parse("* The header in AsciiDoc must start with a document title.\n+\n--\nHere's an example of a document title:\n\n----\n= Document Title\n----\n\nNOTE: The header is optional.\n--");
 
         assert_eq!(

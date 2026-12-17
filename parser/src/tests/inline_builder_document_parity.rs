@@ -42,7 +42,7 @@ struct Location<'a, 'src> {
 
 /// Collects every content-bearing location in `doc` that carries a tree, in a
 /// fixed document order.
-fn locations<'src>(doc: &'src Document<'src>) -> Vec<Location<'src, 'src>> {
+fn locations<'src>(doc: &'src Document) -> Vec<Location<'src, 'src>> {
     fn cells<'src>(row: &'src TableRow<'src>, out: &mut Vec<Location<'src, 'src>>) {
         for cell in row.cells() {
             // Only inline (`Simple`) cells carry a single `Content`; an
@@ -480,8 +480,8 @@ fn document_stays_send_and_sync() {
     fn assert_send<T: Send>() {}
     fn assert_sync<T: Sync>() {}
 
-    assert_send::<crate::Document<'static>>();
-    assert_sync::<crate::Document<'static>>();
+    assert_send::<crate::Document>();
+    assert_sync::<crate::Document>();
 }
 
 #[test]

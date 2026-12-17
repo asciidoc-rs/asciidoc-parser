@@ -79,7 +79,7 @@ pub(crate) fn assert_css(doc: &Document, selector: &str, expected_count: usize) 
 /// assert_output_contains(&doc, "item"); // will not panic
 /// assert_output_contains(&doc, "nonsense"); // will panic
 /// ```
-pub(crate) fn assert_output_contains<'src>(doc: &'src Document<'src>, text: &str) {
+pub(crate) fn assert_output_contains(doc: &Document, text: &str) {
     if !check_block_contains(doc, text) {
         panic!("Document should have contained {text}, but did not:\n\n{doc:#?}");
     }
@@ -112,7 +112,7 @@ fn check_block_contains<'src, B: IsBlock<'src> + FindBlocks<'src>>(
 /// refute_output_contains(&doc, "item"); // will panic
 /// refute_output_contains(&doc, "nonsense"); // will not panic
 /// ```
-pub(crate) fn refute_output_contains<'src>(doc: &'src Document<'src>, text: &str) {
+pub(crate) fn refute_output_contains(doc: &Document, text: &str) {
     refute_block_contains(doc, text);
 }
 

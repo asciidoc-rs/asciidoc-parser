@@ -20,7 +20,7 @@ use crate::{
 
 /// Returns the first `SimpleBlock` found in document order (recursing into
 /// nested blocks).
-fn first_simple<'a>(doc: &'a Document<'a>) -> &'a SimpleBlock<'a> {
+fn first_simple<'a>(doc: &'a Document) -> &'a SimpleBlock<'a> {
     fn walk<'a>(mut blocks: impl Iterator<Item = &'a Block<'a>>) -> Option<&'a SimpleBlock<'a>> {
         blocks.find_map(|block| {
             if let Block::Simple(simple) = block {
@@ -35,13 +35,13 @@ fn first_simple<'a>(doc: &'a Document<'a>) -> &'a SimpleBlock<'a> {
 }
 
 /// Returns the rendered text of the first paragraph in `doc`.
-fn first_paragraph<'a>(doc: &'a Document<'a>) -> &'a str {
+fn first_paragraph(doc: &Document) -> &str {
     first_simple(doc).content().rendered_html()
 }
 
 /// Returns the first `SectionBlock` found in document order (recursing into
 /// nested blocks).
-fn first_section<'a>(doc: &'a Document<'a>) -> &'a crate::blocks::SectionBlock<'a> {
+fn first_section<'a>(doc: &'a Document) -> &'a crate::blocks::SectionBlock<'a> {
     fn walk<'a>(
         mut blocks: impl Iterator<Item = &'a Block<'a>>,
     ) -> Option<&'a crate::blocks::SectionBlock<'a>> {
@@ -1022,7 +1022,7 @@ mod included_file_collapses_to_internal_anchor {
     /// separate `ch2-noid` region (for the fully-and-partially-included case).
     const OTHER_CHAPTERS: &str = "[#ch2]\n== Chapter 2\n\n// tag::ch2[]\nThe second chapter.\n// end::ch2[]\n\n// tag::ch2-noid[]\nAn extra note.\n// end::ch2-noid[]\n";
 
-    fn parse_book(body: &str) -> crate::Document<'static> {
+    fn parse_book(body: &str) -> crate::Document {
         let handler = InlineFileHandler::from_pairs([("other-chapters.adoc", OTHER_CHAPTERS)]);
         let source = format!("= Book Title\n:doctype: book\n\n{body}");
         Parser::default()
@@ -1207,7 +1207,7 @@ mod xrefs_in_titles {
 
     /// Collects `(context, title)` for every titled block in the document, in
     /// document order.
-    fn titled_blocks(doc: &crate::Document<'_>) -> Vec<(String, String)> {
+    fn titled_blocks(doc: &crate::Document) -> Vec<(String, String)> {
         fn walk(block: &crate::blocks::Block<'_>, out: &mut Vec<(String, String)>) {
             if let Some(title) = block.title() {
                 out.push((block.raw_context().to_string(), title.to_string()));
@@ -1629,7 +1629,7 @@ mod xrefs_in_titles {
         );
     }
 
-    fn sections<'a>(doc: &'a crate::Document<'a>) -> Vec<&'a crate::blocks::SectionBlock<'a>> {
+    fn sections<'a>(doc: &'a crate::Document) -> Vec<&'a crate::blocks::SectionBlock<'a>> {
         doc.child_blocks()
             .filter_map(|block| {
                 if let crate::blocks::Block::Section(section) = block {

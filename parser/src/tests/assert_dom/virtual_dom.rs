@@ -538,7 +538,7 @@ pub trait ToVirtualDom {
     fn to_virtual_dom(&self) -> VirtualNode;
 }
 
-impl ToVirtualDom for Document<'_> {
+impl ToVirtualDom for Document {
     fn to_virtual_dom(&self) -> VirtualNode {
         // Capture the document-wide icons mode so callout lists (built without
         // any document context) can render an icon table when appropriate.

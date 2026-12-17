@@ -171,7 +171,7 @@ pub trait FindBlocks<'a>: sealed::Sealed<'a> {
     }
 }
 
-impl<'a> FindBlocks<'a> for Document<'a> {}
+impl<'a> FindBlocks<'a> for Document {}
 impl<'a> FindBlocks<'a> for Block<'a> {}
 
 mod sealed {
@@ -184,7 +184,7 @@ mod sealed {
         fn seed_children(&'a self, traverse_documents: bool) -> ChildBlocksInner<'a>;
     }
 
-    impl<'a> Sealed<'a> for Document<'a> {
+    impl<'a> Sealed<'a> for Document {
         fn seed_children(&'a self, _traverse_documents: bool) -> ChildBlocksInner<'a> {
             // A document's direct children are never table cells, so the flag
             // does not affect the seed; any tables among the children are

@@ -13,9 +13,7 @@ track_file!("ref/asciidoc-lang/docs/modules/sections/pages/section-ref.adoc");
 
 /// Returns the first top-level section block in `doc`, panicking if there
 /// isn't one.
-fn first_section<'src>(
-    doc: &'src crate::Document<'src>,
-) -> &'src crate::blocks::SectionBlock<'src> {
+fn first_section<'src>(doc: &'src crate::Document) -> &'src crate::blocks::SectionBlock<'src> {
     doc.child_blocks()
         .find_map(|b| match b {
             crate::blocks::Block::Section(s) => Some(s),
@@ -276,7 +274,7 @@ fn sectnumlevels_attribute() {
 
 /// Walks every section in `doc` (depth first, document order) and reports
 /// whether each carries a section number.
-fn collect_section_numbering(doc: &crate::Document<'_>) -> Vec<bool> {
+fn collect_section_numbering(doc: &crate::Document) -> Vec<bool> {
     fn walk(block: &crate::blocks::Block<'_>, out: &mut Vec<bool>) {
         if let crate::blocks::Block::Section(section) = block {
             out.push(section.section_number().is_some());

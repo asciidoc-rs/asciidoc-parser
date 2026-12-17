@@ -34,19 +34,19 @@ impl fmt::Debug for Document {
     }
 }
 
-impl<'src> PartialEq<crate::Document<'src>> for Document {
-    fn eq(&self, other: &crate::Document<'src>) -> bool {
+impl PartialEq<crate::Document> for Document {
+    fn eq(&self, other: &crate::Document) -> bool {
         fixture_eq_observed(self, other)
     }
 }
 
-impl PartialEq<Document> for crate::Document<'_> {
+impl PartialEq<Document> for crate::Document {
     fn eq(&self, other: &Document) -> bool {
         fixture_eq_observed(other, self)
     }
 }
 
-impl PartialEq<Document> for &crate::Document<'_> {
+impl PartialEq<Document> for &crate::Document {
     fn eq(&self, other: &Document) -> bool {
         fixture_eq_observed(other, self)
     }

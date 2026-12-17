@@ -101,13 +101,11 @@ mod tests {
 
     use crate::{blocks::ContentModel, tests::prelude::*};
 
-    fn doc_fixture() -> crate::Document<'static> {
+    fn doc_fixture() -> crate::Document {
         Parser::default().parse("= Document Title\n\nSome early words go here.\n\n== First Section")
     }
 
-    fn fixture_preamble<'src>(
-        doc: &'src crate::Document<'src>,
-    ) -> &'src crate::blocks::Block<'src> {
+    fn fixture_preamble<'src>(doc: &'src crate::Document) -> &'src crate::blocks::Block<'src> {
         doc.child_blocks().next().unwrap()
     }
 

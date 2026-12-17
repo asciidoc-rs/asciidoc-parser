@@ -658,14 +658,14 @@ impl Parser {
 
     /// Parse a UTF-8 string as an AsciiDoc document.
     ///
-    /// The [`Document`] data structure returned by this call has a '`static`
-    /// lifetime; this is an implementation detail. It retains a copy of the
-    /// `source` string that was passed in, but it is not tied to the lifetime
-    /// of that string.
+    /// The [`Document`] data structure returned by this call owns its data: it
+    /// retains a copy of the `source` string that was passed in, so it is not
+    /// tied to the lifetime of that string and carries no lifetime parameter
+    /// of its own.
     ///
-    /// Nearly all of the data structures contained within the [`Document`]
-    /// structure are tied to the lifetime of the document and have a `'src`
-    /// lifetime to signal their dependency on the source document.
+    /// Nearly all of the data structures reachable from the [`Document`]
+    /// borrow from it and have a `'src` lifetime to signal their dependency on
+    /// the document's copy of the source.
     ///
     /// **IMPORTANT:** The AsciiDoc language documentation states that UTF-16
     /// encoding is allowed if a byte-order-mark (BOM) is present at the
@@ -704,7 +704,7 @@ impl Parser {
     /// [`warnings()`]: Document::warnings
     /// [`attribute_value()`]: Self::attribute_value
     #[must_use]
-    pub fn parse(&mut self, source: &str) -> Document<'static> {
+    pub fn parse(&mut self, source: &str) -> Document {
         let mut document = self.parse_deferred(source);
 
         // Resolve cross-references against this document's own catalog. For
@@ -732,7 +732,7 @@ impl Parser {
     /// [`parse()`]: Self::parse
     /// [`catalog()`]: Document::catalog
     #[must_use]
-    pub fn parse_deferred(&mut self, source: &str) -> Document<'static> {
+    pub fn parse_deferred(&mut self, source: &str) -> Document {
         // Restore the configured attribute baseline so a `Parser` reused across
         // documents does not carry one document's header/body assignments into
         // the next (which would make conditional-include, substitution, and

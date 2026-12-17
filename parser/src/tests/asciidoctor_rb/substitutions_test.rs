@@ -4453,7 +4453,7 @@ mod macros {
             r#"<circle cx="250" cy="250" r="200"/></svg></span>"#,
         );
 
-        fn rendered(doc: &crate::Document<'_>) -> String {
+        fn rendered(doc: &crate::Document) -> String {
             rendered_paragraphs(doc).join("\n")
         }
 
