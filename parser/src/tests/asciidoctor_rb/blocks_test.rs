@@ -2953,7 +2953,8 @@ mod preformatted_blocks {
     // NOTE: divergence from Asciidoctor. This crate does not apply the `nowrap`
     // option (nor the `prewrap` document attribute) as a `nowrap` class on the
     // `<pre>` element.
-    // TODO: honor the `nowrap` option / `prewrap` attribute on verbatim blocks.
+    // TODO: honor the `nowrap` option / `prewrap` attribute on verbatim blocks
+    // (#1504).
     #[ignore]
     #[test]
     fn literal_block_should_honor_nowrap_option() {
@@ -2982,7 +2983,7 @@ mod preformatted_blocks {
     // NOTE: divergence from Asciidoctor (see
     // `literal_block_should_honor_nowrap_option`): the `prewrap` document
     // attribute is not honored.
-    // TODO: honor the `prewrap` attribute on verbatim blocks.
+    // TODO: honor the `prewrap` attribute on verbatim blocks (#1504).
     #[ignore]
     #[test]
     fn literal_block_should_set_nowrap_class_if_prewrap_document_attribute_is_disabled() {
@@ -3294,7 +3295,7 @@ mod preformatted_blocks {
     // NOTE: divergence from Asciidoctor. This crate does not honor the
     // `listing-caption` attribute to prepend a numbered caption to a listing
     // block's title. Kept `#[ignore]`d with the Ruby-intended title.
-    // TODO: honor the `listing-caption` attribute.
+    // TODO: honor the `listing-caption` attribute (#1505).
     #[ignore]
     #[test]
     fn should_prepend_caption_specified_by_listing_caption_attribute_and_number_to_title_of_listing_block_with_title()
