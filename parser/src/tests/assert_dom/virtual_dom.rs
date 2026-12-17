@@ -45,6 +45,25 @@ enum IconsMode {
 
 thread_local! {
     static ICONS_MODE: Cell<IconsMode> = const { Cell::new(IconsMode::None) };
+
+    /// Whether the document-wide `prewrap` attribute is set (its default).
+    /// Captured once at the top of [`Document::to_virtual_dom`], since the
+    /// virtual DOM builder has no document context threaded through it, and
+    /// read by [`verbatim_pre`].
+    static PREWRAP: Cell<bool> = const { Cell::new(true) };
+}
+
+/// Creates the `<pre>` element for a verbatim (literal, listing, or source)
+/// block. Matching Asciidoctor, the element carries a `nowrap` class when the
+/// block has the `nowrap` option or the document's `prewrap` attribute is
+/// unset, so wide content scrolls instead of wrapping.
+fn verbatim_pre<'src, B: IsBlock<'src>>(block: &'src B) -> VirtualNode {
+    let pre = VirtualNode::new("pre");
+    if block.has_option("nowrap") || !PREWRAP.with(Cell::get) {
+        pre.with_class("nowrap")
+    } else {
+        pre
+    }
 }
 
 /// A fully resolved table of contents, ready to render: the prebuilt section
@@ -543,6 +562,7 @@ impl ToVirtualDom for Document {
         // Capture the document-wide icons mode so callout lists (built without
         // any document context) can render an icon table when appropriate.
         ICONS_MODE.with(|m| m.set(icons_mode_from_document(self)));
+        PREWRAP.with(|p| p.set(self.is_attribute_set("prewrap")));
 
         let mut node = VirtualNode::new("div").with_class("document");
 
@@ -767,14 +787,19 @@ impl ToVirtualDom for Block<'_> {
                 let mut node = simple_block_to_node(simple);
 
                 // For literal and verse blocks, add a <pre> element containing
-                // the content.
-                if simple.style() == SimpleBlockStyle::Literal
-                    || simple.declared_style() == Some("literal")
-                    || simple.declared_style() == Some("verse")
-                {
-                    let pre_node = VirtualNode::new("pre")
-                        .with_text(simple.content().rendered_html().to_string());
-                    node = node.with_child(pre_node);
+                // the content. Only a literal block's `<pre>` honors the
+                // `nowrap` option and `prewrap` attribute.
+                let is_literal = simple.style() == SimpleBlockStyle::Literal
+                    || simple.declared_style() == Some("literal");
+                if is_literal || simple.declared_style() == Some("verse") {
+                    let pre_node = if is_literal {
+                        verbatim_pre(simple)
+                    } else {
+                        VirtualNode::new("pre")
+                    };
+                    node = node.with_child(
+                        pre_node.with_text(simple.content().rendered_html().to_string()),
+                    );
                 }
                 node
             }
@@ -1632,10 +1657,10 @@ fn raw_delimited_to_node<'a>(raw: &'a RawDelimitedBlock<'a>) -> VirtualNode {
                 code = code.with_html_content(content);
             }
 
-            let pre = VirtualNode::new("pre").with_child(code);
+            let pre = verbatim_pre(raw).with_child(code);
             node.children.push(pre);
         } else {
-            let mut pre = VirtualNode::new("pre");
+            let mut pre = verbatim_pre(raw);
             if let Some(content) = raw.rendered_html_content() {
                 pre = pre.with_html_content(content);
             }
@@ -2911,6 +2936,38 @@ mod tests {
             dl.children[3].children[0].text.as_deref(),
             Some("definition2")
         );
+    }
+
+    mod nowrap {
+        use crate::tests::{assert_dom::assert_css, prelude::*};
+
+        #[test]
+        fn verbatim_pre_wraps_by_default() {
+            let doc = Parser::default().parse("----\nlisting\n----\n\n....\nliteral\n....\n");
+            assert_css(&doc, "pre", 2);
+            assert_css(&doc, "pre.nowrap", 0);
+        }
+
+        #[test]
+        fn literal_paragraph_honors_nowrap_option() {
+            let doc = Parser::default().parse("[%nowrap]\n  indented literal\n");
+            assert_css(&doc, ".literalblock pre.nowrap", 1);
+        }
+
+        #[test]
+        fn source_block_honors_nowrap_option() {
+            let doc = Parser::default().parse("[source,ruby,opts=nowrap]\n----\nputs 1\n----\n");
+            assert_css(&doc, "pre.nowrap > code", 1);
+        }
+
+        #[test]
+        fn prewrap_unset_applies_to_literal_paragraph_but_not_verse() {
+            let doc = Parser::default()
+                .parse(":prewrap!:\n\n  indented literal\n\n[verse]\nverse text\n");
+            assert_css(&doc, "pre", 2);
+            assert_css(&doc, ".literalblock pre.nowrap", 1);
+            assert_css(&doc, "pre.nowrap", 1);
+        }
     }
 
     mod toc {
