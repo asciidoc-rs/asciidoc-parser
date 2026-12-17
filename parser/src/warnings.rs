@@ -375,6 +375,17 @@ pub enum WarningType {
     #[error("maximum block nesting depth of {0} exceeded")]
     MaxBlockNestingExceeded(usize),
 
+    /// An include directive's `indent` attribute, or the `tabsize` attribute
+    /// applied to included content, named a width larger than the parser
+    /// allows. The value was clamped to that maximum so a crafted document
+    /// cannot force a runaway allocation (each indented line, or each expanded
+    /// tab, would otherwise allocate that many spaces). The first field is the
+    /// attribute name (`indent` or `tabsize`); the second is the maximum that
+    /// was used instead. This is a safety limit with no counterpart in Ruby
+    /// Asciidoctor, which honors any width.
+    #[error("{0} value exceeds the maximum of {1}; using {1}")]
+    IndentWidthClamped(String, usize),
+
     /// An include directive specified an `encoding` attribute whose value is
     /// not UTF-8. The parser only handles UTF-8 content, so the requested
     /// encoding cannot be honored.
@@ -678,6 +689,12 @@ impl std::fmt::Debug for WarningType {
             WarningType::MaxBlockNestingExceeded(depth) => f
                 .debug_tuple("WarningType::MaxBlockNestingExceeded")
                 .field(depth)
+                .finish(),
+
+            WarningType::IndentWidthClamped(name, max) => f
+                .debug_tuple("WarningType::IndentWidthClamped")
+                .field(name)
+                .field(max)
                 .finish(),
 
             WarningType::NonUtf8IncludeEncoding(encoding) => f
@@ -1196,6 +1213,17 @@ mod tests {
                 let warning = WarningType::MaxBlockNestingExceeded(64);
                 let debug_output = format!("{:?}", warning);
                 assert_eq!(debug_output, "WarningType::MaxBlockNestingExceeded(64)");
+            }
+
+            #[test]
+            fn indent_width_clamped() {
+                let warning = WarningType::IndentWidthClamped("tabsize".to_string(), 256);
+                let debug_output = format!("{:?}", warning);
+
+                assert_eq!(
+                    debug_output,
+                    "WarningType::IndentWidthClamped(\"tabsize\", 256)"
+                );
             }
 
             #[test]
