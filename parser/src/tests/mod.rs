@@ -20,6 +20,7 @@ mod inline_tree;
 mod origin;
 mod parse_termination;
 pub(crate) mod prelude;
+mod safe_mode_locks;
 pub(crate) mod sdd;
 mod security;
 mod sentinels;
