@@ -1,6 +1,6 @@
 //! Describes the top-level document structure.
 
-use std::rc::Rc;
+use std::sync::Arc;
 
 use self_cell::self_cell;
 
@@ -10,6 +10,7 @@ use crate::{
     blocks::{Block, ContentModel, IsBlock, Preamble, parse_utils::parse_blocks_until},
     document::{
         Author, Catalog, Docinfo, DocinfoLocation, Header, InterpretedValue, TocConfig, TocMode,
+        title_freeze::FrozenTitles,
     },
     internal::{debug::DebugSliceReference, opaque_iter::opaque_slice_iter},
     parser::{
@@ -53,6 +54,7 @@ struct InternalDependent<'src> {
     warnings: Vec<Warning<'src>>,
     source_map: SourceMap,
     catalog: Catalog,
+    frozen_titles: FrozenTitles,
     attributes: ResolvedAttributes,
     toc: TocConfig,
     docinfo: Docinfo,
@@ -83,8 +85,8 @@ impl Document {
         // report an unresolved `include::` directive inside such a cell against
         // the correct cursor. The document keeps its own copy of the map, so
         // clear the parser's reference once parsing completes.
-        let source_map = Rc::new(source_map);
-        parser.source_map = Some(Rc::clone(&source_map));
+        let source_map = Arc::new(source_map);
+        parser.source_map = Some(Arc::clone(&source_map));
 
         let internal = Internal::new(owned_source, |owned_src| {
             let source = Span::new(owned_src);
@@ -298,6 +300,7 @@ impl Document {
                 warnings,
                 source_map: (*source_map).clone(),
                 catalog: parser.take_catalog(),
+                frozen_titles: parser.take_frozen_titles(),
                 attributes,
                 toc,
                 docinfo,
@@ -598,16 +601,20 @@ impl Document {
     /// Pass the [`Parser`] that produced this document. Resolving a
     /// cross-reference changes what its content renders to, and re-rendering
     /// needs the parse-wide configuration a renderer reads — the path resolver
-    /// and the image/SVG file handlers. A [`Document`] cannot retain those
-    /// itself: they are `Rc`-held, and holding them would cost it `Send` and
-    /// `Sync`. The order-dependent half — the document attributes in force
+    /// and the image/SVG file handlers. A [`Document`] does not retain those
+    /// itself; they are the parser's configuration, not part of what the parse
+    /// produced. The order-dependent half — the document attributes in force
     /// where each block was written — *is* retained per content, so only the
     /// parse-wide half is supplied here.
     ///
     /// A parser configured differently from the one that parsed will therefore
     /// resolve targets identically but may render an affected block's images or
     /// paths differently. Multi-document pipelines that build one parser per
-    /// document should pass that document's own.
+    /// document should pass that document's own; a pipeline that clones one
+    /// configured parser per worker thread can pass any of those clones, since
+    /// they share the same configuration. Nothing else is read from `parser`:
+    /// what the parse itself decided (its catalog, and any section title whose
+    /// reference text was fixed while parsing) is kept on the document.
     pub fn resolve_references(
         &mut self,
         resolver: &dyn ReferenceResolver,
@@ -628,6 +635,7 @@ impl Document {
             crate::document::title_refs::resolve_title_references(
                 &mut dependent.blocks,
                 &dependent.catalog,
+                &dependent.frozen_titles,
                 resolver,
                 renderer,
                 &mut warnings,
@@ -686,6 +694,7 @@ impl Document {
             crate::document::title_refs::resolve_title_references(
                 &mut dependent.blocks,
                 &dependent.catalog,
+                &dependent.frozen_titles,
                 &resolver,
                 renderer,
                 &mut warnings,

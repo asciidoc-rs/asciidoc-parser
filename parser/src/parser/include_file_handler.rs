@@ -1,4 +1,4 @@
-use std::{fmt::Debug, rc::Rc};
+use std::{fmt::Debug, sync::Arc};
 
 use crate::{Parser, attributes::Attrlist};
 
@@ -9,7 +9,16 @@ use crate::{Parser, attributes::Attrlist};
 /// include file resolution is handled.
 ///
 /// [`Parser`]: crate::Parser
-pub trait IncludeFileHandler: Debug {
+///
+/// # Thread safety
+///
+/// Implementations must be [`Send`] and [`Sync`]. Clones of a
+/// [`Parser`] share one handler, and a multi-document pipeline
+/// may run those clones on several threads at once, so the handler can be
+/// called concurrently. Keep any mutable state behind a
+/// [`Mutex`](std::sync::Mutex) or atomics. See the "Threads" section of
+/// [`Parser`](crate::Parser#threads).
+pub trait IncludeFileHandler: Debug + Send + Sync {
     /// Provide the file content for an `include::` directive, if available.
     ///
     /// # Parameters
@@ -85,20 +94,20 @@ pub trait IncludeFileHandler: Debug {
     ) -> IncludeResolution;
 }
 
-/// An `Rc<T>` wrapping any `IncludeFileHandler` (including an unsized
-/// `Rc<dyn IncludeFileHandler>`) is itself an `IncludeFileHandler`, delegating
+/// An `Arc<T>` wrapping any `IncludeFileHandler` (including an unsized
+/// `Arc<dyn IncludeFileHandler>`) is itself an `IncludeFileHandler`, delegating
 /// to the wrapped handler.
 ///
-/// This lets a caller who already holds a handler behind an `Rc` — for example
+/// This lets a caller who already holds a handler behind an `Arc` — for example
 /// to share one handler across several [`Parser`]s, or to store it as a trait
-/// object alongside other state — hand that `Rc` straight to
+/// object alongside other state — hand that `Arc` straight to
 /// [`Parser::with_include_file_handler`] without writing a delegating newtype
 /// first, since [`Parser::with_include_file_handler`] requires a `Sized`
 /// argument and there is otherwise no way to satisfy that bound with a trait
 /// object.
 ///
 /// [`Parser::with_include_file_handler`]: crate::Parser::with_include_file_handler
-impl<T: IncludeFileHandler + ?Sized> IncludeFileHandler for Rc<T> {
+impl<T: IncludeFileHandler + ?Sized> IncludeFileHandler for Arc<T> {
     fn resolve_target<'src>(
         &self,
         source: Option<&str>,
@@ -231,7 +240,7 @@ impl From<&str> for IncludeContent {
 
 #[cfg(test)]
 mod tests {
-    use std::rc::Rc;
+    use std::sync::Arc;
 
     use super::{IncludeContent, IncludeFileHandler, IncludeResolution};
     use crate::{Parser, SafeMode, attributes::Attrlist, tests::prelude::rendered_paragraphs};
@@ -271,7 +280,7 @@ mod tests {
     }
 
     // The blanket `impl<T: IncludeFileHandler + ?Sized> IncludeFileHandler for
-    // Rc<T>` above lets `Rc<dyn IncludeFileHandler>` be handed straight to
+    // Arc<T>` above lets `Arc<dyn IncludeFileHandler>` be handed straight to
     // `Parser::with_include_file_handler` -- no delegating newtype required.
     #[test]
     fn rc_dyn_include_file_handler_resolves_through_the_parser() {
@@ -287,12 +296,12 @@ mod tests {
                 _parser: &Parser,
             ) -> IncludeResolution {
                 IncludeResolution::Found(IncludeContent::new(
-                    "Included via an Rc-wrapped trait object.",
+                    "Included via an Arc-wrapped trait object.",
                 ))
             }
         }
 
-        let handler: Rc<dyn IncludeFileHandler> = Rc::new(Fixed);
+        let handler: Arc<dyn IncludeFileHandler> = Arc::new(Fixed);
 
         let doc = Parser::default()
             .with_safe_mode(SafeMode::Unsafe)
@@ -301,7 +310,7 @@ mod tests {
 
         assert_eq!(
             rendered_paragraphs(&doc),
-            vec!["Included via an Rc-wrapped trait object.".to_string()]
+            vec!["Included via an Arc-wrapped trait object.".to_string()]
         );
     }
 }

@@ -21,7 +21,7 @@
 //! content location carries *both* its rendered string and its tree, so the two
 //! are compared directly rather than reconstructed from a second parse.
 
-use std::rc::Rc;
+use std::sync::Arc;
 
 use crate::{
     Document, Parser,
@@ -447,9 +447,9 @@ fn a_stateful_renderer_is_not_required_for_the_fold() {
         assert_eq!(once, location.rendered);
     }
 
-    // And through a renderer handed out as a shared `Rc`, which is how
+    // And through a renderer handed out as a shared `Arc`, which is how
     // `Parser::with_inline_renderer` installs one.
-    let shared: Rc<HtmlInlineRenderer> = Rc::new(HtmlInlineRenderer::new());
+    let shared: Arc<HtmlInlineRenderer> = Arc::new(HtmlInlineRenderer::new());
 
     for location in locations(&doc) {
         assert_eq!(
@@ -468,15 +468,12 @@ fn a_stateful_renderer_is_not_required_for_the_fold() {
 
 #[test]
 fn document_stays_send_and_sync() {
-    // Retaining anything from the parser's *configuration* — its renderer,
-    // path resolver, or file handlers, all `Rc<dyn …>` — would take this away,
-    // silently, since nothing else pins it. `Parser` itself is deliberately
-    // neither; a `Document` is both, and a consumer that parses on one thread
-    // and renders on another depends on that.
-    //
-    // This is why a content retains its `ResolvedAttributes` (the
-    // order-dependent half, `Arc`-shared and thread-safe) rather than a whole
-    // `RenderContext`.
+    // A consumer that parses on one thread and renders on another — or that
+    // parses many documents on worker threads and collects them to build a
+    // site-wide cross-reference index — depends on this. Nothing else pins
+    // it: any `Rc` or `Cell`-family field added under `Document` would take
+    // it away silently. (`Parser`, by contrast, is `Send` but deliberately not
+    // `Sync`; see its "Threads" docs and the assertions beside it.)
     fn assert_send<T: Send>() {}
     fn assert_sync<T: Sync>() {}
 
@@ -616,12 +613,13 @@ fn resolution_renders_a_deferred_content_once() {
     // running and then being overwritten by the other.
     #[derive(Debug, Default)]
     struct CountingRenderer {
-        xrefs: std::cell::Cell<usize>,
+        xrefs: std::sync::atomic::AtomicUsize,
     }
 
     impl InlineRenderer for CountingRenderer {
         fn render_xref(&self, params: &XrefRenderParams, dest: &mut String) {
-            self.xrefs.set(self.xrefs.get() + 1);
+            self.xrefs
+                .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
             HtmlInlineRenderer::new().render_xref(params, dest);
         }
     }
@@ -638,7 +636,7 @@ fn resolution_renders_a_deferred_content_once() {
     doc.resolve_references(&resolver, &counting, &parser);
 
     assert_eq!(
-        counting.xrefs.get(),
+        counting.xrefs.load(std::sync::atomic::Ordering::Relaxed),
         2,
         "resolution rendered this content's cross-references more than once"
     );
@@ -726,12 +724,13 @@ fn the_title_pass_renders_each_title_once() {
     // every deferred title would reach a host renderer twice.
     #[derive(Debug, Default)]
     struct CountingRenderer {
-        xrefs: std::cell::Cell<usize>,
+        xrefs: std::sync::atomic::AtomicUsize,
     }
 
     impl InlineRenderer for CountingRenderer {
         fn render_xref(&self, params: &XrefRenderParams, dest: &mut String) {
-            self.xrefs.set(self.xrefs.get() + 1);
+            self.xrefs
+                .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
             HtmlInlineRenderer::new().render_xref(params, dest);
         }
     }
@@ -755,7 +754,7 @@ fn the_title_pass_renders_each_title_once() {
     doc.resolve_references(&resolver, &counting, &parser);
 
     assert_eq!(
-        counting.xrefs.get(),
+        counting.xrefs.load(std::sync::atomic::Ordering::Relaxed),
         2,
         "the document-order title pass rendered a title more than once"
     );

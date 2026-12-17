@@ -28,7 +28,16 @@ use regex::Regex;
 /// [`ReferenceResolver`]: crate::parser::ReferenceResolver
 /// [`InlineRenderer`]: crate::parser::InlineRenderer
 /// [`Parser::with_path_resolver`]: crate::Parser::with_path_resolver
-pub trait PathResolver: Debug {
+///
+/// # Thread safety
+///
+/// Implementations must be [`Send`] and [`Sync`]. Clones of a
+/// [`Parser`](crate::Parser) share one resolver, and a multi-document pipeline
+/// may run those clones on several threads at once, so the resolver can be
+/// called concurrently. Keep any mutable state behind a
+/// [`Mutex`](std::sync::Mutex) or atomics. See the "Threads" section of
+/// [`Parser`](crate::Parser#threads).
+pub trait PathResolver: Debug + Send + Sync {
     /// Resolve a web path from the target and start paths.
     ///
     /// The main function of this operation is to resolve any parent references

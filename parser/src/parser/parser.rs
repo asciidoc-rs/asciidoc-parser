@@ -1,7 +1,6 @@
 use std::{
     borrow::Cow,
     cell::{Cell, RefCell},
-    rc::Rc,
     sync::{Arc, LazyLock},
 };
 
@@ -24,7 +23,7 @@ use crate::{
     document::{
         Attribute, Catalog, CatalogCheckpoint, DuplicateIdError, Footnote, InterpretedValue,
         RefType,
-        title_freeze::{Resolution, TitleFreezeState},
+        title_freeze::{FrozenTitles, TitleFreezeState},
     },
     parser::{
         AllowableValue, AttributeValue, DatetimeContext, DefaultPathResolver, DocinfoFileHandler,
@@ -37,7 +36,7 @@ use crate::{
             max_attribute_value_size_default, synthesized_attr, user_home_default,
         },
         is_datetime_attribute,
-        preprocessor::{IncludeBudget, preprocess},
+        preprocessor::{SharedIncludeBudget, preprocess},
         safe_mode::masked_doc_path,
     },
     warnings::{Warning, WarningType},
@@ -45,6 +44,71 @@ use crate::{
 
 /// The [`Parser`] struct and its related structs allow a caller to configure
 /// how AsciiDoc parsing occurs and then to initiate the parsing process.
+///
+/// # Threads
+///
+/// A `Parser` is [`Send`] but deliberately not [`Sync`].
+///
+/// **One document's parse is not re-entrant.** [`parse`](Self::parse) takes
+/// `&mut self`, and the state a parse builds up as it goes — the catalog,
+/// counters, callouts, deferred warnings — lives on the parser behind
+/// single-threaded interior mutability. Not being `Sync` keeps it that way: no
+/// two threads can hold a `&Parser` at once.
+///
+/// **Many documents can be parsed at once**, one parser per thread. A `Parser`
+/// can be moved to another thread, and cloning one shares (rather than copies)
+/// its attribute tables, inline renderer, path resolver, and file handlers, so
+/// a multi-document pipeline — an Antora-style site generator, say — can
+/// configure one parser and give each worker its own clone. This is why the
+/// handler traits ([`InlineRenderer`], [`PathResolver`],
+/// [`IncludeFileHandler`], [`DocinfoFileHandler`], [`SvgFileHandler`], and
+/// [`ImageFileHandler`]) require `Send + Sync`: the clones share each handler,
+/// and may call it from several threads at the same time. A handler that keeps
+/// mutable state (a cache, say) needs a [`Mutex`](std::sync::Mutex) or atomics
+/// rather than a [`RefCell`] or [`Cell`].
+///
+/// The [`Document`] a parse returns is both `Send` and `Sync`, so finished
+/// documents can be collected on one thread to build a cross-document index
+/// and then resolved in parallel with
+/// [`Document::resolve_references`] — each worker passing its own clone of the
+/// configured parser, which has the same configuration as the one that parsed.
+///
+/// ```
+/// use asciidoc_parser::{Parser, SafeMode};
+///
+/// let template = Parser::default().with_safe_mode(SafeMode::Server);
+/// let sources = ["= One\n\n== Intro", "= Two\n\n== Start"];
+///
+/// let docs: Vec<_> = std::thread::scope(|s| {
+///     let workers: Vec<_> = sources
+///         .iter()
+///         .map(|source| {
+///             let mut parser = template.clone();
+///             s.spawn(move || parser.parse_deferred(source))
+///         })
+///         .collect();
+///
+///     workers.into_iter().map(|w| w.join().unwrap()).collect()
+/// });
+///
+/// assert_eq!(docs.len(), 2);
+/// ```
+///
+/// A `Parser` cannot be shared between threads by reference:
+///
+/// ```compile_fail
+/// fn assert_sync<T: Sync>() {}
+/// assert_sync::<asciidoc_parser::Parser>();
+/// ```
+///
+/// [`InlineRenderer`]: crate::parser::InlineRenderer
+/// [`PathResolver`]: crate::parser::PathResolver
+/// [`IncludeFileHandler`]: crate::parser::IncludeFileHandler
+/// [`DocinfoFileHandler`]: crate::parser::DocinfoFileHandler
+/// [`SvgFileHandler`]: crate::parser::SvgFileHandler
+/// [`ImageFileHandler`]: crate::parser::ImageFileHandler
+/// [`Document`]: crate::Document
+/// [`Document::resolve_references`]: crate::Document::resolve_references
 #[derive(Clone, Debug)]
 pub struct Parser {
     /// Per-parser attribute values: **only** the attributes this parser has
@@ -92,7 +156,7 @@ pub struct Parser {
     ///
     /// Typically this is an [`HtmlInlineRenderer`] but clients may
     /// provide alternative implementations.
-    pub(crate) renderer: Rc<dyn InlineRenderer>,
+    pub(crate) renderer: Arc<dyn InlineRenderer>,
 
     /// Specifies the name of the primary file to be parsed.
     pub(crate) primary_file_name: Option<String>,
@@ -103,25 +167,25 @@ pub struct Parser {
     /// Defaults to [`DefaultPathResolver`]; a host can substitute custom
     /// path/URL rewriting via
     /// [`with_path_resolver`](Self::with_path_resolver).
-    pub(crate) path_resolver: Rc<dyn PathResolver>,
+    pub(crate) path_resolver: Arc<dyn PathResolver>,
 
     /// Handler for resolving include:: directives.
-    pub(crate) include_file_handler: Option<Rc<dyn IncludeFileHandler>>,
+    pub(crate) include_file_handler: Option<Arc<dyn IncludeFileHandler>>,
 
     /// Handler for resolving docinfo files. If absent, no docinfo content is
     /// resolved.
-    pub(crate) docinfo_file_handler: Option<Rc<dyn DocinfoFileHandler>>,
+    pub(crate) docinfo_file_handler: Option<Arc<dyn DocinfoFileHandler>>,
 
     /// Handler for reading the contents of an SVG file requested by an inline
     /// image with the `inline` option. If absent, inline SVG images fall back
     /// to rendering their alt text.
-    pub(crate) svg_file_handler: Option<Rc<dyn SvgFileHandler>>,
+    pub(crate) svg_file_handler: Option<Arc<dyn SvgFileHandler>>,
 
     /// Handler for reading the bytes of an image file that must be embedded as
     /// a `data:` URI (when the `data-uri` attribute is set below
     /// [`SafeMode::Secure`]). If absent, such images fall back to an ordinary
     /// web path.
-    pub(crate) image_file_handler: Option<Rc<dyn ImageFileHandler>>,
+    pub(crate) image_file_handler: Option<Arc<dyn ImageFileHandler>>,
 
     /// Whether referenced images are recorded in the document catalog as they
     /// are encountered (Asciidoctor's `catalog_assets` API option). When
@@ -350,10 +414,10 @@ pub struct Parser {
     /// not on a single preprocessor pass, because an AsciiDoc table cell is
     /// preprocessed in a pass of its own and must draw on the same budget as
     /// the rest of the document. Each pass runs on a clone of the parser, so
-    /// the budget is shared through an `Rc` rather than copied;
-    /// [`parse_deferred`](Self::parse_deferred) replaces it with a fresh one at
+    /// the budget is shared through a [`SharedIncludeBudget`] rather than
+    /// copied; [`parse_deferred`](Self::parse_deferred) replaces it with a fresh one at
     /// the start of each parse, which also detaches it from any clone.
-    pub(crate) include_budget: Rc<Cell<IncludeBudget>>,
+    pub(crate) include_budget: SharedIncludeBudget,
 
     /// Number of nested block-parsing scopes currently open on the call stack.
     ///
@@ -406,7 +470,7 @@ pub struct Parser {
     /// where a cell's span still refers to that source.
     ///
     /// [`Document::parse`]: crate::Document
-    pub(crate) source_map: Option<Rc<SourceMap>>,
+    pub(crate) source_map: Option<Arc<SourceMap>>,
 
     /// Stack of source maps for the include-expanded (owned) AsciiDoc table
     /// cells currently being parsed in the call stack (innermost last).
@@ -430,7 +494,7 @@ pub struct Parser {
     /// document, which the source-map lookup uses to decide which map to
     /// consult. It is pushed and popped around each owned-cell parse, so it
     /// nests correctly.
-    pub(crate) owned_cell_source_maps: Vec<Rc<SourceMap>>,
+    pub(crate) owned_cell_source_maps: Vec<Arc<SourceMap>>,
 
     /// Warnings raised by an `include::` directive buried inside an owned
     /// (include-expanded) AsciiDoc table cell, each already resolved to the
@@ -522,6 +586,17 @@ pub struct Parser {
     datetime_context: RefCell<Option<DatetimeContext>>,
 }
 
+// `Parser` is `Send` (see "Threads" in its docs). Pinned at compile time so a
+// field that is not — an `Rc`, or a handler trait object without `Send + Sync`
+// — fails the build here rather than in a downstream crate. That it is *not*
+// `Sync` is pinned by a `compile_fail` example in the same docs. (A bounded
+// struct rather than the usual `fn assert_send<T: Send>()`: a function that is
+// only ever evaluated at compile time shows up as uncovered.)
+const _: () = {
+    struct AssertSend<T: Send>(std::marker::PhantomData<T>);
+    let _ = AssertSend::<Parser>(std::marker::PhantomData);
+};
+
 /// A warning recorded in a form that does not borrow the source so it can live
 /// on the [`Parser`] (or be returned from preprocessing), to be reconstituted
 /// into a spanned [`Warning`] once the document's owned source is available.
@@ -607,9 +682,9 @@ impl Default for Parser {
             attribute_values: Arc::new(HashMap::new()),
             baseline_attribute_values: Arc::new(HashMap::new()),
             default_attribute_values: built_in_default_values(),
-            renderer: Rc::new(HtmlInlineRenderer::new()),
+            renderer: Arc::new(HtmlInlineRenderer::new()),
             primary_file_name: None,
-            path_resolver: Rc::new(DefaultPathResolver::default()),
+            path_resolver: Arc::new(DefaultPathResolver::default()),
             include_file_handler: None,
             docinfo_file_handler: None,
             svg_file_handler: None,
@@ -634,7 +709,7 @@ impl Default for Parser {
             locked_attribute_names: HashSet::new(),
             nested_document_depth: 0,
             owned_subsource_depth: 0,
-            include_budget: Rc::default(),
+            include_budget: SharedIncludeBudget::default(),
             block_nesting_depth: 0,
             block_nesting_limit: Self::DEFAULT_MAX_BLOCK_NESTING,
             source_map: None,
@@ -794,7 +869,7 @@ impl Parser {
         let source = stripped_source.as_deref().unwrap_or(source);
 
         // Start each parse with the whole include budget available.
-        self.include_budget = Rc::default();
+        self.include_budget = SharedIncludeBudget::default();
 
         let (preprocessed_source, source_map, preprocessor_warnings, includes) =
             preprocess(source, self);
@@ -1475,9 +1550,8 @@ impl Parser {
     ///   content was parsed under — retained on the content itself, see
     ///   `Content::render_attributes`;
     /// - the resolver and handlers are **parse-wide configuration** that cannot
-    ///   change mid-parse, so the parser supplies them at fold time. They are
-    ///   also `Rc<dyn …>`, which is why a content does not retain them: doing
-    ///   so would cost [`Document`] its `Send`/`Sync`.
+    ///   change mid-parse, so the parser supplies them at fold time rather than
+    ///   each content (and with it [`Document`]) retaining them.
     pub(crate) fn render_context_with(&self, attributes: ResolvedAttributes) -> RenderContext {
         RenderContext::from_parts(attributes, self)
     }
@@ -1882,12 +1956,16 @@ impl Parser {
         self.catalog.borrow_mut().set_reftext(id, reftext);
     }
 
-    /// Returns the frozen title resolution for `id`, if its reference text
-    /// was demanded — and so permanently fixed — during parsing rather than
-    /// left to the ordinary document-order pass. See
-    /// `document::title_freeze` (issue #1110).
-    pub(crate) fn frozen_title_resolution(&self, id: &str) -> Option<&Resolution> {
-        self.title_freeze.frozen_resolution(id)
+    /// Hands over the titles frozen during this parse — those whose reference
+    /// text was demanded, and so permanently fixed, before the parse was over —
+    /// to the [`Document`] the parse produced. See `document::title_freeze`
+    /// (issue #1110).
+    ///
+    /// Like [`take_catalog`](Self::take_catalog), this moves per-document
+    /// state off the parser, so resolving the document later does not depend
+    /// on which parser (or which clone of it) the caller supplies.
+    pub(crate) fn take_frozen_titles(&mut self) -> FrozenTitles {
+        self.title_freeze.take_frozen()
     }
 
     /// Returns the parser's parse-time, demand-driven title state — see
@@ -2221,7 +2299,7 @@ impl Parser {
 
     /// Pushes an owned cell's source map for the duration of its parse. Paired
     /// with [`pop_owned_cell_source_map`](Self::pop_owned_cell_source_map).
-    pub(crate) fn push_owned_cell_source_map(&mut self, source_map: Rc<SourceMap>) {
+    pub(crate) fn push_owned_cell_source_map(&mut self, source_map: Arc<SourceMap>) {
         self.owned_cell_source_maps.push(source_map);
     }
 
@@ -2595,7 +2673,7 @@ impl Parser {
     /// implementation and set it using this call before parsing.
     #[must_use]
     pub fn with_inline_renderer<ISR: InlineRenderer + 'static>(mut self, renderer: ISR) -> Self {
-        self.renderer = Rc::new(renderer);
+        self.renderer = Arc::new(renderer);
         self
     }
 
@@ -2627,7 +2705,7 @@ impl Parser {
         mut self,
         handler: IFH,
     ) -> Self {
-        self.include_file_handler = Some(Rc::new(handler));
+        self.include_file_handler = Some(Arc::new(handler));
         self
     }
 
@@ -2647,7 +2725,7 @@ impl Parser {
         mut self,
         handler: DFH,
     ) -> Self {
-        self.docinfo_file_handler = Some(Rc::new(handler));
+        self.docinfo_file_handler = Some(Arc::new(handler));
         self
     }
 
@@ -2661,7 +2739,7 @@ impl Parser {
     /// [`SvgFileHandler`]: crate::parser::SvgFileHandler
     #[must_use]
     pub fn with_svg_file_handler<SFH: SvgFileHandler + 'static>(mut self, handler: SFH) -> Self {
-        self.svg_file_handler = Some(Rc::new(handler));
+        self.svg_file_handler = Some(Arc::new(handler));
         self
     }
 
@@ -2680,7 +2758,7 @@ impl Parser {
         mut self,
         handler: IFH,
     ) -> Self {
-        self.image_file_handler = Some(Rc::new(handler));
+        self.image_file_handler = Some(Arc::new(handler));
         self
     }
 
@@ -2697,7 +2775,7 @@ impl Parser {
     /// [`DefaultPathResolver`]: crate::parser::DefaultPathResolver
     #[must_use]
     pub fn with_path_resolver<PR: PathResolver + 'static>(mut self, path_resolver: PR) -> Self {
-        self.path_resolver = Rc::new(path_resolver);
+        self.path_resolver = Arc::new(path_resolver);
         self
     }
 
@@ -4030,7 +4108,7 @@ mod tests {
 
     #[test]
     fn owned_cell_warning_is_recorded_only_inside_an_owned_cell_source() {
-        use std::rc::Rc;
+        use std::sync::Arc;
 
         use crate::{
             parser::{SourceLine, SourceMap},
@@ -4069,7 +4147,7 @@ mod tests {
         // cell).
         let mut sm = SourceMap::default();
         sm.append(1, Some("cell.adoc"), 2, crate::parser::Fidelity::Verbatim);
-        p.push_owned_cell_source_map(Rc::new(sm));
+        p.push_owned_cell_source_map(Arc::new(sm));
         assert!(p.is_in_owned_cell_source());
 
         // Now the same call resolves the line to its origin and queues the

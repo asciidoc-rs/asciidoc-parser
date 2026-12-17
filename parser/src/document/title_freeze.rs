@@ -23,13 +23,15 @@
 //! for eager conversion. [`resolve_now`] resolves and folds *that* section's
 //! own title against the catalog as it currently stands (which is also what
 //! its id gets built from), recursively [`demand`]-ing (and permanently
-//! freezing) any *earlier* title it depends on. Freezing installs a
-//! [`Resolution`] on the [`Parser`] so that:
+//! freezing) any *earlier* title it depends on. Freezing records a
+//! [`Resolution`] on the [`Parser`] for the rest of the parse, after which the
+//! [`Document`](crate::Document) the parse produced takes the whole set over
+//! as its [`FrozenTitles`], so that:
 //!
 //! - [`document::title_refs`](super::title_refs)'s post-parse pass, which
 //!   otherwise treats every title as freely recomputable, seeds its memo from
-//!   [`Parser::frozen_title_resolution`] first and skips recomputing whatever
-//!   it finds already frozen — installing the very same rendering (and resolved
+//!   the document's [`FrozenTitles`] first and skips recomputing whatever it
+//!   finds already frozen — installing the very same rendering (and resolved
 //!   destinations) this module computed, for both the frozen section's own
 //!   heading and anyone else's reference to it.
 //! - A plain (non-title) cross-reference — resolved separately, and never
@@ -104,7 +106,7 @@ use crate::{
 /// [`document::title_refs`](super::title_refs), which is the only reason it
 /// is [`Clone`]: a frozen resolution computed here is cloned into that pass's
 /// memo, once per document, rather than recomputed.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, Eq, PartialEq)]
 pub(crate) struct Resolution {
     /// The title's final rendered form, with cross-title references
     /// coordinated.
@@ -142,6 +144,28 @@ pub(crate) struct RecomputableTitle {
     pub(crate) template: Vec<XrefTemplatePiece>,
 }
 
+/// The titles frozen during one parse, keyed by section id — the
+/// [`Resolution`] each was permanently fixed to when something demanded its
+/// reference text before the parse was over. See the module docs.
+///
+/// Collected on the [`Parser`] while the parse runs, then handed to the
+/// [`Document`](crate::Document) that parse produced, which owns them from
+/// then on: they describe that document, not the parser's configuration.
+#[derive(Clone, Debug, Default, Eq, PartialEq)]
+pub(crate) struct FrozenTitles(HashMap<String, Resolution>);
+
+impl FrozenTitles {
+    /// Returns the frozen resolution for `id`, if it has one.
+    pub(crate) fn resolution(&self, id: &str) -> Option<&Resolution> {
+        self.0.get(id)
+    }
+
+    /// Whether `id` is frozen.
+    fn contains(&self, id: &str) -> bool {
+        self.0.contains_key(id)
+    }
+}
+
 /// Parse-time demand-driven title state, threaded on the [`Parser`] for the
 /// life of one parse. See the module docs.
 #[derive(Clone, Debug, Default)]
@@ -154,13 +178,26 @@ pub(crate) struct TitleFreezeState {
     /// The frozen resolution for an id that was demanded during parsing.
     /// Once set for an id, never overwritten — that permanence is the
     /// freeze.
-    frozen: HashMap<String, Resolution>,
+    frozen: FrozenTitles,
 }
 
 impl TitleFreezeState {
     /// Returns the frozen resolution for `id`, if it has one.
     pub(crate) fn frozen_resolution(&self, id: &str) -> Option<&Resolution> {
-        self.frozen.get(id)
+        self.frozen.resolution(id)
+    }
+
+    /// Hands over the titles frozen during this parse, leaving none behind.
+    ///
+    /// Called once the parse is complete, so the [`Document`] it produced owns
+    /// its frozen titles. A later `Document::resolve_references` sweep reads
+    /// them from there rather than from whatever parser the caller supplies,
+    /// which may be a clone taken before this parse or one that has since
+    /// parsed another document.
+    ///
+    /// [`Document`]: crate::Document
+    pub(crate) fn take_frozen(&mut self) -> FrozenTitles {
+        std::mem::take(&mut self.frozen)
     }
 
     /// Whether `id` is a *recomputable* demand target at all — frozen
@@ -174,7 +211,7 @@ impl TitleFreezeState {
     /// caller would wrongly read that as "no reference text", discarding a
     /// perfectly good one.
     fn is_recomputable(&self, id: &str) -> bool {
-        self.frozen.contains_key(id) || self.recomputable.contains_key(id)
+        self.frozen.contains(id) || self.recomputable.contains_key(id)
     }
 }
 
@@ -357,6 +394,7 @@ fn demand(
             parser
                 .title_freeze_state_mut()
                 .frozen
+                .0
                 .insert(target_id.to_string(), resolution);
         }
 

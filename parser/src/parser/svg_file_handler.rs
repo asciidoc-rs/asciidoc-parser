@@ -1,4 +1,4 @@
-use std::{fmt::Debug, rc::Rc};
+use std::{fmt::Debug, sync::Arc};
 
 use crate::parser::RenderContext;
 
@@ -18,7 +18,16 @@ use crate::parser::RenderContext;
 /// [`Parser`]: crate::Parser
 /// [`IncludeFileHandler`]: crate::parser::IncludeFileHandler
 /// [`DocinfoFileHandler`]: crate::parser::DocinfoFileHandler
-pub trait SvgFileHandler: Debug {
+///
+/// # Thread safety
+///
+/// Implementations must be [`Send`] and [`Sync`]. Clones of a
+/// [`Parser`](crate::Parser) share one handler, and a multi-document pipeline
+/// may run those clones on several threads at once, so the handler can be
+/// called concurrently. Keep any mutable state behind a
+/// [`Mutex`](std::sync::Mutex) or atomics. See the "Threads" section of
+/// [`Parser`](crate::Parser#threads).
+pub trait SvgFileHandler: Debug + Send + Sync {
     /// Provide the raw contents of an SVG file, if available.
     ///
     /// # Parameters
@@ -39,18 +48,18 @@ pub trait SvgFileHandler: Debug {
     fn resolve_svg(&self, target: &str, context: &RenderContext) -> Option<String>;
 }
 
-/// An `Rc<T>` wrapping any `SvgFileHandler` (including an unsized `Rc<dyn
+/// An `Arc<T>` wrapping any `SvgFileHandler` (including an unsized `Arc<dyn
 /// SvgFileHandler>`) is itself an `SvgFileHandler`, delegating to the wrapped
 /// handler.
 ///
 /// See the analogous impl on
 /// [`IncludeFileHandler`](crate::parser::IncludeFileHandler) for why this is
-/// useful: it lets a handler already held behind an `Rc` be passed straight to
+/// useful: it lets a handler already held behind an `Arc` be passed straight to
 /// [`Parser::with_svg_file_handler`], whose `Sized` bound a trait object
 /// cannot otherwise satisfy.
 ///
 /// [`Parser::with_svg_file_handler`]: crate::Parser::with_svg_file_handler
-impl<T: SvgFileHandler + ?Sized> SvgFileHandler for Rc<T> {
+impl<T: SvgFileHandler + ?Sized> SvgFileHandler for Arc<T> {
     fn resolve_svg(&self, target: &str, context: &RenderContext) -> Option<String> {
         (**self).resolve_svg(target, context)
     }
@@ -58,7 +67,7 @@ impl<T: SvgFileHandler + ?Sized> SvgFileHandler for Rc<T> {
 
 #[cfg(test)]
 mod tests {
-    use std::rc::Rc;
+    use std::sync::Arc;
 
     use super::SvgFileHandler;
     use crate::{Parser, SafeMode, parser::RenderContext, tests::prelude::rendered_paragraphs};
@@ -68,8 +77,8 @@ mod tests {
         "<circle cx=\"250\" cy=\"250\" r=\"200\"/></svg>",
     );
 
-    // The blanket `impl<T: SvgFileHandler + ?Sized> SvgFileHandler for Rc<T>`
-    // above lets `Rc<dyn SvgFileHandler>` be handed straight to
+    // The blanket `impl<T: SvgFileHandler + ?Sized> SvgFileHandler for Arc<T>`
+    // above lets `Arc<dyn SvgFileHandler>` be handed straight to
     // `Parser::with_svg_file_handler` -- no delegating newtype required.
     #[test]
     fn rc_dyn_svg_file_handler_resolves_through_the_parser() {
@@ -82,7 +91,7 @@ mod tests {
             }
         }
 
-        let handler: Rc<dyn SvgFileHandler> = Rc::new(Fixed);
+        let handler: Arc<dyn SvgFileHandler> = Arc::new(Fixed);
 
         let doc = Parser::default()
             .with_safe_mode(SafeMode::Server)

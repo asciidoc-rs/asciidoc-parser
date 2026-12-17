@@ -1690,18 +1690,21 @@ mod tests {
         // `passthrough_text` ran the real substitution pipeline here and this
         // counter reached 1.
         // The counter has to be *observable in the output*, since a renderer
-        // behind an `Rc<dyn …>` cannot be downcast to read a field: each call
+        // behind an `Arc<dyn …>` cannot be downcast to read a field: each call
         // emits its own ordinal, so probing afterwards reports how many calls
         // came before it.
         #[derive(Debug, Default)]
         struct OrdinalRenderer {
-            calls: std::cell::Cell<usize>,
+            calls: std::sync::atomic::AtomicUsize,
         }
 
         impl InlineRenderer for OrdinalRenderer {
             fn render_special_character(&self, _type_: SpecialCharacter, dest: &mut String) {
-                self.calls.set(self.calls.get() + 1);
-                dest.push_str(&format!("[{}]", self.calls.get()));
+                let call = self
+                    .calls
+                    .fetch_add(1, std::sync::atomic::Ordering::Relaxed)
+                    + 1;
+                dest.push_str(&format!("[{call}]"));
             }
         }
 
@@ -1729,19 +1732,22 @@ mod tests {
         // discriminant (`node_is_restorable`), not a second rendering.
         //
         // The counter has to be observable in the output, since a renderer
-        // behind an `Rc<dyn …>` cannot be downcast to read a field: each call
+        // behind an `Arc<dyn …>` cannot be downcast to read a field: each call
         // emits its own ordinal. Before the fix the detection pass rendered
         // the `$$…$$` node's `<` first, so the *second* answer (`[2]`) is what
         // landed in the value and the probe afterwards read `[3]`.
         #[derive(Debug, Default)]
         struct OrdinalRenderer {
-            calls: std::cell::Cell<usize>,
+            calls: std::sync::atomic::AtomicUsize,
         }
 
         impl InlineRenderer for OrdinalRenderer {
             fn render_special_character(&self, _type_: SpecialCharacter, dest: &mut String) {
-                self.calls.set(self.calls.get() + 1);
-                dest.push_str(&format!("[{}]", self.calls.get()));
+                let call = self
+                    .calls
+                    .fetch_add(1, std::sync::atomic::Ordering::Relaxed)
+                    + 1;
+                dest.push_str(&format!("[{call}]"));
             }
         }
 

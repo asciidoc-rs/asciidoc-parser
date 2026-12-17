@@ -1,4 +1,4 @@
-use std::rc::Rc;
+use std::sync::Arc;
 
 use crate::{
     document::InterpretedValue,
@@ -23,8 +23,8 @@ use crate::{
 /// on afterwards.
 ///
 /// Taking one costs a handful of reference-count bumps and no allocation — the
-/// attribute tables are shared from the parser by [`Arc`](std::sync::Arc) on
-/// copy-on-write terms, and the resolver and file handlers by [`Rc`] — so a
+/// attribute tables are shared from the parser by [`Arc`] on
+/// copy-on-write terms, and the resolver and file handlers by [`Arc`] — so a
 /// caller that needs one per element is free to take one per element.
 ///
 /// The lookups mirror the identically-named [`Parser`] methods exactly, so a
@@ -36,7 +36,7 @@ use crate::{
 /// A context is something a renderer or handler is *handed*, for the duration
 /// of one call. It is deliberately not clonable, so it cannot be retained
 /// past that — which is what keeps it from forming a reference cycle: a
-/// context holds an [`Rc`] to each file handler, so a handler that stored one
+/// context holds an [`Arc`] to each file handler, so a handler that stored one
 /// would own the thing that owns it, and neither would ever be freed. Taking
 /// one is cheap enough that a caller who wants a context later should take a
 /// fresh one instead of keeping this one.
@@ -49,15 +49,15 @@ pub struct RenderContext {
     attributes: ResolvedAttributes,
 
     /// The resolver that turns an image or icon target into a web path.
-    pub(crate) path_resolver: Rc<dyn PathResolver>,
+    pub(crate) path_resolver: Arc<dyn PathResolver>,
 
     /// The handler that reads an image's bytes for a `data-uri` embed, if the
     /// parser had one.
-    pub(crate) image_file_handler: Option<Rc<dyn ImageFileHandler>>,
+    pub(crate) image_file_handler: Option<Arc<dyn ImageFileHandler>>,
 
     /// The handler that reads an SVG's contents for an inline embed, if the
     /// parser had one.
-    pub(crate) svg_file_handler: Option<Rc<dyn SvgFileHandler>>,
+    pub(crate) svg_file_handler: Option<Arc<dyn SvgFileHandler>>,
 }
 
 impl RenderContext {
@@ -79,7 +79,7 @@ impl RenderContext {
 
         Self {
             attributes,
-            path_resolver: Rc::clone(&parser.path_resolver),
+            path_resolver: Arc::clone(&parser.path_resolver),
             image_file_handler: parser.image_file_handler.clone(),
             svg_file_handler: parser.svg_file_handler.clone(),
         }
@@ -93,7 +93,7 @@ impl RenderContext {
     pub(super) fn from_parts(attributes: ResolvedAttributes, parser: &Parser) -> Self {
         Self {
             attributes,
-            path_resolver: Rc::clone(&parser.path_resolver),
+            path_resolver: Arc::clone(&parser.path_resolver),
             image_file_handler: parser.image_file_handler.clone(),
             svg_file_handler: parser.svg_file_handler.clone(),
         }
@@ -185,7 +185,7 @@ static SOURCE_DATE_EPOCH_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
 
 #[cfg(test)]
 mod tests {
-    use std::rc::Rc;
+    use std::sync::Arc;
 
     use super::SOURCE_DATE_EPOCH_LOCK;
     use crate::{
@@ -332,13 +332,13 @@ mod tests {
 
     #[test]
     fn a_context_carries_the_parsers_resolver_and_handlers() {
-        // The three `Rc`s beyond the attribute tables: a renderer resolves web
+        // The three `Arc`s beyond the attribute tables: a renderer resolves web
         // paths and embeds file contents through them, so a context that
         // dropped them would silently change how every image renders.
         let parser = Parser::default();
         let context = parser.render_context();
 
-        assert!(Rc::ptr_eq(&context.path_resolver, &parser.path_resolver));
+        assert!(Arc::ptr_eq(&context.path_resolver, &parser.path_resolver));
         assert!(context.image_file_handler.is_none());
         assert!(context.svg_file_handler.is_none());
 

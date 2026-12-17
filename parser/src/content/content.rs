@@ -108,14 +108,11 @@ pub struct Content<'src> {
     ///
     /// A fold also needs the path resolver and the file handlers. Those are
     /// *parse-wide configuration* rather than document state — they cannot
-    /// change mid-parse — so nothing is lost by not freezing them, and freezing
-    /// them here would cost something real: they are `Rc<dyn …>`, so retaining
-    /// them would make [`Content`], and with it [`Document`](crate::Document),
-    /// no longer [`Send`]/[`Sync`]. A `Document` is both today
-    /// (`document_stays_send_and_sync` pins it), which is worth more than
-    /// saving the caller from supplying the parser it already holds. The fold
-    /// at resolution time assembles a `RenderContext` from this plus that
-    /// configuration.
+    /// change mid-parse — so nothing is lost by not freezing them. Retaining
+    /// them here would keep the parser's handlers alive for as long as the
+    /// [`Document`](crate::Document) does, which buys nothing over asking the
+    /// caller for the parser it already holds. The fold at resolution time
+    /// assembles a `RenderContext` from this plus that configuration.
     ///
     /// Boxed for the same reason [`deferred`](Self::deferred) is, and shared
     /// from the parser by [`Arc`](std::sync::Arc) internally, so retaining one
@@ -529,18 +526,18 @@ impl<'src> Content<'src> {
     /// everything after it — so they must be the ones *this content* was
     /// parsed under, and the content retains them for exactly that reason. The
     /// **path resolver and file handlers** are parse-wide configuration that
-    /// cannot change mid-parse, so they are not frozen per content: they are
-    /// `Rc<dyn …>`, and holding them here would cost [`Content`] — and with it
-    /// [`Document`](crate::Document) — its [`Send`]/[`Sync`]. Supplying the
-    /// parser the caller already holds is the cheaper half of that trade.
+    /// cannot change mid-parse, so they are not frozen per content; the caller
+    /// supplies them by supplying the parser it already holds.
     ///
     /// # Which parser to supply
     ///
-    /// The one that parsed this content. Nothing in the type system ties the
-    /// two together — a `Content` holds no reference to its parser, which is
-    /// what keeps it [`Send`]/[`Sync`] — so this is a contract rather than a
-    /// guarantee, and it is worth being precise about what a caller risks by
-    /// breaking it.
+    /// The one that parsed this content, or any clone of the same configured
+    /// parser — clones share their configuration, so a multi-threaded pipeline
+    /// can render each document with its worker's own clone (see [`Parser`]'s
+    /// "Threads" section). Nothing in the type system ties a content to its
+    /// parser — a `Content` holds no reference to it — so this is a contract
+    /// rather than a guarantee, and it is worth being precise about what a
+    /// caller risks by breaking it.
     ///
     /// The **document attributes always come from this content's own
     /// snapshot**, never from `parser`. Supplying a different parser therefore
