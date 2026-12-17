@@ -86,10 +86,17 @@ pub struct Content<'src> {
     /// [`inlines`](Self::inlines) needs, and the reason it can be folded
     /// **later than its parse**.
     ///
-    /// Retained only for content carrying a deferred cross-reference, which is
-    /// the only content whose rendering is rebuilt after the parse (see
-    /// [`resolve_references`](Self::resolve_references)); `None` for everything
-    /// else, which is nearly everything.
+    /// Retained for **every** content that has been through a substitution
+    /// pass ([`SubstitutionGroup::apply`](crate::content::SubstitutionGroup)),
+    /// not just the ones the crate itself re-renders after the parse (a
+    /// deferred cross-reference, see
+    /// [`resolve_references`](Self::resolve_references); a defined footnote).
+    /// [`render_with`](Self::render_with) is public and folds *any* content
+    /// through a caller's renderer, so retaining the snapshot only for some
+    /// content would make that API silently wrong. The full rationale is at the
+    /// `set_render_attributes` call in `SubstitutionGroup::apply_inner`
+    /// (`parser/src/content/substitution_group.rs`). `None` only for content
+    /// that never went through that pass.
     ///
     /// It must be taken *here* rather than read back at resolution time,
     /// because document attributes are mutable parse state: a `:imagesdir:` or
@@ -320,9 +327,10 @@ pub(crate) struct OwnedTitle {
 
     /// The document attributes the title's own content carried, so the rebuilt
     /// [`Content`] can still be folded later than its parse — see
-    /// [`Content::render_attributes`]. Travels with `deferred`, since the two
-    /// are populated together and a title carrying no deferred
-    /// cross-reference is never re-rendered.
+    /// [`Content::render_attributes`]. Carried whether or not the title has
+    /// any deferred cross-references, since every substituted content retains
+    /// them, so the rebuilt [`Content`] holds the same snapshot the original
+    /// did.
     render_attributes: Option<Box<ResolvedAttributes>>,
 }
 
@@ -375,7 +383,12 @@ impl<'src> Content<'src> {
     /// retained — see [`render_attributes`](Self::render_attributes) (the
     /// field).
     ///
-    /// `Some` exactly for content carrying a deferred cross-reference.
+    /// `Some` for every content that has been through a substitution pass,
+    /// whether or not it carries a deferred cross-reference, because
+    /// [`render_with`](Self::render_with) can fold any content later than its
+    /// parse. See the `set_render_attributes` call in
+    /// `SubstitutionGroup::apply_inner`
+    /// (`parser/src/content/substitution_group.rs`) for why.
     pub(crate) fn render_attributes(&self) -> Option<&ResolvedAttributes> {
         self.render_attributes.as_deref()
     }
@@ -406,11 +419,12 @@ impl<'src> Content<'src> {
     ///
     /// `parser` supplies the renderer; the fold runs under the title's own
     /// retained render attributes, the same pairing [`refold`](Self::refold)
-    /// uses. A deferring content always retains them
-    /// (`set_render_attributes` is called for exactly that content), so the
-    /// binding below always takes for a title with a tree; it is written as a
-    /// binding rather than an unwrap because the invariant lives in that
-    /// pairing, not in the field's type. The condition's other exit is real:
+    /// uses. A deferring content always retains them (every content that has
+    /// been through a substitution pass does — see
+    /// [`render_attributes`](Self::render_attributes)), so the binding below
+    /// always takes for a title with a tree; it is written as a binding rather
+    /// than an unwrap because the invariant lives in the substitution pass, not
+    /// in the field's type. The condition's other exit is real:
     /// a title **re-stashed** past an empty section body arrives here with its
     /// nodes already dropped and keeps the template the first hop synthesized.
     pub(crate) fn to_owned_title(&self, parser: &Parser) -> OwnedTitle {
