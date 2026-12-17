@@ -166,6 +166,16 @@ pub struct Parser {
     /// restored around each section body.
     pub(crate) enclosing_special_section_numbered: Option<bool>,
 
+    /// Number of components in the section number of the section whose body
+    /// is being parsed (`0` at the top of a document or nested document, and
+    /// inside a level-0 part).
+    ///
+    /// A section's number has one more component than its parent's, or just
+    /// one when it is a level-1 section or its parent is the document,
+    /// regardless of how many heading levels it skips (mirroring Asciidoctor's
+    /// `Section#sectnum`). Saved and restored around each section body.
+    pub(crate) enclosing_section_number_depth: usize,
+
     /// True while parsing the direct block children of a section that carries
     /// the `bibliography` style.
     ///
@@ -601,6 +611,7 @@ impl Default for Parser {
             sectnumlevels: 3,
             topmost_section_type: SectionType::Normal,
             enclosing_special_section_numbered: None,
+            enclosing_section_number_depth: 0,
             parsing_bibliography_section_body: false,
             in_delimited_block: false,
             in_bibliography_list_item: Cell::new(false),
@@ -3199,11 +3210,12 @@ impl Parser {
         }
     }
 
-    /// Assign the next section number for a given level.
-    pub(crate) fn assign_section_number(&mut self, level: usize) -> SectionNumber {
+    /// Assign the next section number with the given number of components
+    /// (`depth`).
+    pub(crate) fn assign_section_number(&mut self, depth: usize) -> SectionNumber {
         match self.topmost_section_type {
             SectionType::Appendix => {
-                self.last_appendix_section_number.assign_next_number(level);
+                self.last_appendix_section_number.assign_next_number(depth);
                 self.last_appendix_section_number.clone()
             }
 
@@ -3213,7 +3225,7 @@ impl Parser {
             // point, so it is folded in with `Normal` rather than carried as a
             // separate, untestable arm.
             SectionType::Normal | SectionType::Discrete => {
-                self.last_section_number.assign_next_number(level);
+                self.last_section_number.assign_next_number(depth);
                 self.last_section_number.clone()
             }
         }

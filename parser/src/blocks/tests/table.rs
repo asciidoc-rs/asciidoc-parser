@@ -1148,25 +1148,21 @@ fn asciidoc_cell_in_an_appendix_numbers_normal_sections() {
 fn asciidoc_cell_does_not_advance_the_parent_subsection_counter() {
     // Regression test for #1492: a subsection-level heading in a cell must not
     // consume a number from the enclosing section's subsections (here in a
-    // normal section and in an appendix). Only the parent's sections are
-    // checked: the numbering of a cell that opens at level 2 is a separate
-    // question of out-of-sequence levels.
-    let numbers = section_numbers(
-        "= T\n:sectnums:\n\n== One\n\n=== OneOne\n\n|===\na|\n=== Deep\n\nx\n|===\n\n=== OneTwo\n\n[appendix]\n== App\n\n|===\na|\n=== Deep\n\nx\n|===\n\n=== AppOne\n",
-    );
-
-    let outer: Vec<_> = numbers
-        .into_iter()
-        .filter(|(title, _)| title != "Deep")
-        .collect();
-
+    // normal section and in an appendix). The cell is a nested document, so
+    // its out-of-sequence `=== Deep` is a top-level section numbered `1`
+    // (#1494), as in Asciidoctor.
     assert_eq!(
-        outer,
+        section_numbers(
+            "= T\n:sectnums:\n\n== One\n\n=== OneOne\n\n|===\na|\n=== Deep\n\n=== Deep2\n\nx\n|===\n\n=== OneTwo\n\n[appendix]\n== App\n\n|===\na|\n=== Deep\n\nx\n|===\n\n=== AppOne\n",
+        ),
         numbered(&[
             ("One", "1"),
             ("OneOne", "1.1"),
+            ("Deep", "1"),
+            ("Deep2", "2"),
             ("OneTwo", "1.2"),
             ("App", "A"),
+            ("Deep", "1"),
             ("AppOne", "A.1"),
         ])
     );
