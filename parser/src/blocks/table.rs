@@ -6,8 +6,8 @@ use crate::{
     HasSpan, Parser, Span,
     attributes::Attrlist,
     blocks::{
-        Block, ChildBlocks, ContentModel, IsBlock, caption::assign_block_caption,
-        metadata::BlockMetadata, parse_utils::parse_blocks_until,
+        Block, ChildBlocks, ContentModel, IsBlock, SectionNumber, SectionType,
+        caption::assign_block_caption, metadata::BlockMetadata, parse_utils::parse_blocks_until,
     },
     content::{Content, SubstitutionGroup},
     document::{Footnote, InterpretedValue, TocConfig, TocMode},
@@ -2139,9 +2139,31 @@ fn parse_asciidoc_cell_body<'src>(
     // parse and restore it afterward.
     let previous_special_section_numbered = parser.enclosing_special_section_numbered.take();
 
+    // A nested document numbers its sections independently of the enclosing
+    // document: the cell's first `== …` is section 1 regardless of how many
+    // sections precede the table, and a cell inside an appendix numbers its
+    // sections as normal sections rather than continuing the appendix's
+    // numbering. Start the cell with fresh numbering state and restore the
+    // parent's afterward, so the cell's sections neither inherit from nor
+    // advance the enclosing document's counters. The `appendix-number`
+    // counter is a document attribute rather than part of this state, so it
+    // is (like `footnote-number`) shared with the cell, as in Asciidoctor.
+    let saved_last_section_number = std::mem::take(&mut parser.last_section_number);
+
+    let saved_last_appendix_section_number = std::mem::replace(
+        &mut parser.last_appendix_section_number,
+        SectionNumber::new_appendix(),
+    );
+
+    let saved_topmost_section_type =
+        std::mem::replace(&mut parser.topmost_section_type, SectionType::Normal);
+
     let mut maw = parse_blocks_until(body, |_, _| false, parser);
 
     parser.enclosing_special_section_numbered = previous_special_section_numbered;
+    parser.last_section_number = saved_last_section_number;
+    parser.last_appendix_section_number = saved_last_appendix_section_number;
+    parser.topmost_section_type = saved_topmost_section_type;
     parser.in_delimited_block = previously_in_delimited_block;
     parser.owned_subsource_depth -= 1;
     parser.nested_document_depth -= 1;

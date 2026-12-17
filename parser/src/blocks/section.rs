@@ -1449,6 +1449,16 @@ pub struct SectionNumber {
 }
 
 impl SectionNumber {
+    /// Return an empty appendix section number: the state before any appendix
+    /// has been numbered.
+    pub(crate) fn new_appendix() -> Self {
+        Self {
+            section_type: SectionType::Appendix,
+            components: vec![],
+            appendix_letter: None,
+        }
+    }
+
     /// Generate the next section number for the specified level, based on this
     /// section number.
     ///
