@@ -1540,10 +1540,8 @@ impl Parser {
     /// Use this rather than reading `notitle` or `showtitle` directly:
     /// re-deriving this precedence from a raw attribute read is easy to get
     /// subtly wrong, as the pair's mirroring can leave one spelling's stored
-    /// value looking inconsistent with the toggle's true, resolved state
-    /// (see issue asciidoc-rs/asciidoc-parser#1148, where a downstream
-    /// re-implementation of this exact logic repeatedly drifted out of sync
-    /// with this one). After parsing, prefer
+    /// value looking inconsistent with the toggle's true, resolved state.
+    /// After parsing, prefer
     /// [`Document::show_title`](crate::Document::show_title), which mirrors
     /// this method and needs no [`Parser`] in hand.
     pub fn resolve_show_title(&self, default_shown: bool) -> bool {
