@@ -151,9 +151,9 @@ struct PreprocessorState<'p> {
 
     /// The AsciiDoc includes currently being expanded, outermost first: each
     /// entry pairs the target (resolved against the including file) with the
-    /// directive's raw attribute list. An include directive that matches an
-    /// entry would only expand the same content again, so it is refused with a
-    /// [`RecursiveInclude`](WarningType::RecursiveInclude) warning. The
+    /// directive's attribute list, both after attribute substitution. An
+    /// include directive that matches an entry would only expand the same
+    /// content again, so it is refused with a [`RecursiveInclude`](WarningType::RecursiveInclude) warning. The
     /// attribute list is part of the key so that a file may still include a
     /// different tagged region (or line range) of itself.
     include_path: Vec<(String, String)>,
@@ -802,10 +802,12 @@ impl<'p> PreprocessorState<'p> {
         // same content again, once per level, until `max-include-depth`
         // stopped it. Refuse it here instead. A non-AsciiDoc include is merged
         // verbatim and so cannot recurse.
-        let include_key = is_asciidoc_file(&target).then(|| {
-            let attrlist_text = caps.get(2).map_or("", |m| m.as_str());
-            (nested_name.clone(), attrlist_text.to_owned())
-        });
+        //
+        // The key uses the attribute list *after* attribute substitution, as
+        // the include is resolved: `tag={part}` selects a different region
+        // once the included content changes `part`, so it is not a repeat.
+        let include_key = is_asciidoc_file(&target)
+            .then(|| (nested_name.clone(), attrlist.source_text().to_owned()));
 
         // Once the document's include budget is spent, no further include is
         // expanded. The warning was recorded when the limit was reached.
@@ -5753,6 +5755,28 @@ mod tests {
                 warnings[0].warning,
                 WarningType::RecursiveInclude("a.adoc".to_owned())
             );
+        }
+
+        #[test]
+        fn attribute_reference_selecting_a_new_region_is_not_recursive() {
+            // The recursion key uses the attribute list after attribute
+            // substitution. The included region changes `part`, so the same
+            // directive written again selects a different region and is not a
+            // repeat.
+            let handler = InlineFileHandler::from_pairs([(
+                "a.adoc",
+                "// tag::first[]\n:part: second\ninclude::a.adoc[tag={part}]\n// end::first[]\n// tag::second[]\nsecond region\n// end::second[]",
+            )]);
+
+            let parser = Parser::default()
+                .with_safe_mode(SafeMode::Server)
+                .with_include_file_handler(handler);
+
+            let (output, _source_map, warnings, _includes) =
+                preprocess(":part: first\n\ninclude::a.adoc[tag={part}]", &parser);
+
+            assert_eq!(output, ":part: first\n\n:part: second\nsecond region\n");
+            assert!(warnings.is_empty());
         }
 
         #[test]
