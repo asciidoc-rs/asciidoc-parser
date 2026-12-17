@@ -1017,15 +1017,18 @@ mod dangling_metadata {
 
         let tail = format!("++++\n{}\n++++\n", "x".repeat(16 * 1024 * 1024));
 
-        let time_to_parse = |source: &str| {
+        // Times one parse of `source`, checking that it produced at least
+        // `min_blocks` blocks so that a parse that dropped content cannot pass
+        // as a fast one.
+        let time_to_parse = |source: &str, min_blocks: usize| {
             let start = Instant::now();
             let doc = Parser::default().parse(source);
             let elapsed = start.elapsed();
-            assert!(doc.child_blocks().count() >= 1);
+            assert!(doc.child_blocks().count() >= min_blocks);
             elapsed
         };
 
-        let tail_alone = time_to_parse(&tail);
+        let tail_alone = time_to_parse(&tail, 1);
 
         // Each run exercises one comparison: metadata looked past from a
         // comment, comment lines looked past from metadata, and anchor lines
@@ -1039,7 +1042,7 @@ mod dangling_metadata {
             run.push_str(&line.repeat(lines));
             run.push_str("para\n\n");
 
-            let run_alone = time_to_parse(&run);
+            let run_alone = time_to_parse(&run, 1);
 
             // Linear time puts the combined parse close to `run_alone +
             // tail_alone`; the factor of 2 leaves room for noise between
@@ -1048,9 +1051,10 @@ mod dangling_metadata {
 
             // One slow parse on a loaded machine should not decide the result,
             // so the combined parse is measured twice and the faster time
-            // counts.
+            // counts. The combined input must keep both the paragraph and the
+            // passthrough block.
             let source = format!("{run}{tail}");
-            let together = time_to_parse(&source).min(time_to_parse(&source));
+            let together = time_to_parse(&source, 2).min(time_to_parse(&source, 2));
 
             assert!(
                 together < limit,
