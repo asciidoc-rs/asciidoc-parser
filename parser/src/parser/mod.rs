@@ -1,6 +1,9 @@
 //! The [`Parser`] struct and its related structs allow a caller to configure
 //! how AsciiDoc parsing occurs and then to initiate the parsing process.
 
+mod attr_map;
+pub(crate) use attr_map::AttrMap;
+
 mod attribute_value;
 pub(crate) use attribute_value::AttributeValue;
 pub use attribute_value::{AllowableValue, ModificationContext};

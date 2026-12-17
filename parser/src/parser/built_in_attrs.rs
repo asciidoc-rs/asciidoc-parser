@@ -8,7 +8,7 @@ use ahash::{HashMap, HashMapExt};
 use crate::{
     ASCIIDOCTOR_VERSION,
     document::InterpretedValue,
-    parser::{AllowableValue, AttributeValue, ModificationContext},
+    parser::{AllowableValue, AttrMap, AttributeValue, ModificationContext},
 };
 
 /// The built-in default value of the `iconsdir` attribute, used when neither
@@ -236,7 +236,7 @@ pub(crate) fn is_derived_backend_value(name: &str) -> bool {
 /// Reads the effective plain value of a *stored* attribute `key` (a per-parser
 /// entry layered over the shared built-in default), or `None` if it is absent,
 /// unset, or value-less.
-fn stored_value(key: &str, overrides: &HashMap<String, AttributeValue>) -> Option<String> {
+fn stored_value(key: &str, overrides: &AttrMap<AttributeValue>) -> Option<String> {
     overrides
         .get(key)
         .or_else(|| BUILT_IN_ATTRS.get(key))
@@ -259,7 +259,7 @@ fn stored_value(key: &str, overrides: &HashMap<String, AttributeValue>) -> Optio
 /// value.
 pub(crate) fn derived_backend_value(
     name: &str,
-    overrides: &HashMap<String, AttributeValue>,
+    overrides: &AttrMap<AttributeValue>,
 ) -> Option<InterpretedValue> {
     // Checked before touching `overrides` at all: every caller of this
     // function calls it for *any* attribute name (see `is_attribute_set`'s
@@ -302,7 +302,7 @@ pub(crate) fn derived_backend_value(
 /// Asciidoctor).
 pub(crate) fn synthesized_attr(
     name: &str,
-    overrides: &HashMap<String, AttributeValue>,
+    overrides: &AttrMap<AttributeValue>,
 ) -> Option<&'static AttributeValue> {
     // The derived backend-family flags are all empty-valued and defined only
     // for the *active* backend / basebackend / filetype / doctype. Rather
@@ -371,7 +371,7 @@ pub(crate) fn synthesized_attr(
 /// document assignment.
 pub(crate) fn inactive_safe_mode_flag_lock(
     name: &str,
-    overrides: &HashMap<String, AttributeValue>,
+    overrides: &AttrMap<AttributeValue>,
 ) -> Option<&'static AttributeValue> {
     let suffix = name.strip_prefix("safe-mode-")?;
 

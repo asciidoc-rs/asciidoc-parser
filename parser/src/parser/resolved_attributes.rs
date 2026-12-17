@@ -2,15 +2,15 @@ use std::{borrow::Cow, sync::Arc};
 
 // See the matching comment in `parser.rs` for why these tables use `ahash`
 // rather than `std`'s `HashMap` — they are the same tables, shared with the
-// parser by `Arc` (see the fields below).
+// parser (see the fields below).
 use ahash::HashMap;
 
 use crate::{
     SafeMode,
     document::{InterpretedValue, TocMode},
     parser::{
-        AllowableValue, AttributeValue, DatetimeContext, DatetimeInputs, ModificationContext,
-        ReferenceTime,
+        AllowableValue, AttrMap, AttributeValue, DatetimeContext, DatetimeInputs,
+        ModificationContext, ReferenceTime,
         built_in_attrs::{
             built_in_attr, derived_backend_value, max_attribute_value_size_default,
             synthesized_attr, user_home_default,
@@ -44,9 +44,11 @@ pub(crate) fn attribute_lookup_name(name: &str) -> Cow<'_, str> {
 /// at the end of parsing so it can be retained on a [`Document`] and queried
 /// without a [`Parser`] in hand.
 ///
-/// The attribute tables are shared from the parser by [`Arc`] rather than
-/// copied, so taking a snapshot is cheap (the large built-in attribute table is
-/// never deep-cloned). Only the small set of active counter values is copied.
+/// The attribute tables are shared from the parser rather than copied, so
+/// taking a snapshot is cheap (the large built-in attribute table is never
+/// deep-cloned). The attribute and counter tables are persistent [`AttrMap`]s,
+/// so the many snapshots a parse retains (one per content) share all but the
+/// entries that changed between them, rather than each holding a full copy.
 ///
 /// [`attribute_value`](Self::attribute_value),
 /// [`has_attribute`](Self::has_attribute), and
@@ -58,9 +60,9 @@ pub(crate) fn attribute_lookup_name(name: &str) -> Cow<'_, str> {
 /// [`Document`]: crate::Document
 #[derive(Clone, Debug, Default, Eq, PartialEq)]
 pub(crate) struct ResolvedAttributes {
-    /// Attribute values as of the end of parsing (shared with the parser via
-    /// [`Arc`]).
-    attribute_values: Arc<HashMap<String, AttributeValue>>,
+    /// Attribute values as of the end of parsing (shared structurally with the
+    /// parser; see [`AttrMap`]).
+    attribute_values: AttrMap<AttributeValue>,
 
     /// Default values applied to attributes that are "set" with an empty value
     /// (shared with the parser via [`Arc`]).
@@ -69,13 +71,14 @@ pub(crate) struct ResolvedAttributes {
     /// Current value of each counter as of the end of parsing. A counter value
     /// supersedes any like-named attribute.
     ///
-    /// Shared with the parser via [`Arc`], on the same copy-on-write terms as
-    /// the two tables above: every parser-side mutation goes through
-    /// [`Arc::make_mut`], so a snapshot taken here is frozen at the moment it
-    /// was taken and taking one allocates nothing. That matters because a
+    /// Shared structurally with the parser, on the same terms as
+    /// [`attribute_values`](Self::attribute_values): a parser-side mutation
+    /// path-copies the persistent [`AttrMap`] rather than modifying it in
+    /// place, so a snapshot taken here is frozen at the moment it was taken
+    /// and taking one allocates nothing. That matters because a
     /// snapshot is no longer only an end-of-parse artifact — it is taken often
     /// enough that a per-snapshot `HashMap` clone would show.
-    counter_values: Arc<HashMap<String, String>>,
+    counter_values: AttrMap<String>,
 
     /// The safe mode the parser ran under. It is not stored in any attribute
     /// table, so the snapshot captures it here to resolve the mode-aware
@@ -114,7 +117,7 @@ impl std::hash::Hash for ResolvedAttributes {
         // while distinguishing snapshots whose tables differ in their keys or
         // values — not merely in their entry count (hashing the count alone
         // would collide every cell in a document, since they typically share
-        // one `Arc`-backed, equal-length attribute table).
+        // one structurally-shared, equal-length attribute table).
         hash_table(self.attribute_values.iter(), state);
         hash_table(self.default_attribute_values.iter(), state);
         hash_table(self.counter_values.iter(), state);
@@ -156,9 +159,9 @@ where
 
 impl ResolvedAttributes {
     pub(crate) fn new(
-        attribute_values: Arc<HashMap<String, AttributeValue>>,
+        attribute_values: AttrMap<AttributeValue>,
         default_attribute_values: Arc<HashMap<String, String>>,
-        counter_values: Arc<HashMap<String, String>>,
+        counter_values: AttrMap<String>,
         safe: SafeMode,
         reference_time: Option<ReferenceTime>,
         input_mtime: Option<ReferenceTime>,
@@ -178,8 +181,8 @@ impl ResolvedAttributes {
     /// on this snapshot exactly as Asciidoctor exposes them (see the
     /// `verify toc attribute matrix` upstream test).
     ///
-    /// The values are written into *this snapshot's* attribute map (via
-    /// [`Arc::make_mut`], which detaches it from the parser's shared table),
+    /// The values are written into *this snapshot's* attribute map (a
+    /// persistent [`AttrMap`] insert, which leaves the parser's table intact),
     /// not into the parser — so a reused parser never carries a document's
     /// derived TOC state into the next parse, where it would otherwise
     /// perturb [`TocMode::from_parser`](crate::document::TocMode)'s reading
@@ -214,7 +217,7 @@ impl ResolvedAttributes {
             value: InterpretedValue::Value(value.to_string()),
         };
 
-        let attrs = Arc::make_mut(&mut self.attribute_values);
+        let attrs = &mut self.attribute_values;
         if let Some(placement) = placement {
             attrs.insert("toc-placement".to_string(), derived(placement));
         }
@@ -535,7 +538,9 @@ mod tests {
     use crate::{
         SafeMode,
         document::InterpretedValue,
-        parser::{AllowableValue, AttributeValue, ModificationContext, ResolvedAttributes},
+        parser::{
+            AllowableValue, AttrMap, AttributeValue, ModificationContext, ResolvedAttributes,
+        },
     };
 
     fn attr(value: InterpretedValue) -> AttributeValue {
@@ -552,7 +557,7 @@ mod tests {
     /// explicitly unset attribute — plus a counter that shadows a like-named
     /// attribute.
     fn sample() -> ResolvedAttributes {
-        let mut attribute_values: HashMap<String, AttributeValue> = HashMap::new();
+        let mut attribute_values: AttrMap<AttributeValue> = AttrMap::new();
         attribute_values.insert(
             "value".to_string(),
             attr(InterpretedValue::Value("v".to_string())),
@@ -568,14 +573,14 @@ mod tests {
         let mut default_attribute_values: HashMap<String, String> = HashMap::new();
         default_attribute_values.insert("set-with-default".to_string(), "d".to_string());
 
-        let mut counter_values: HashMap<String, String> = HashMap::new();
+        let mut counter_values: AttrMap<String> = AttrMap::new();
         counter_values.insert("count".to_string(), "3".to_string());
         counter_values.insert("shadowed".to_string(), "counter".to_string());
 
         ResolvedAttributes::new(
-            Arc::new(attribute_values),
+            attribute_values,
             Arc::new(default_attribute_values),
-            Arc::new(counter_values),
+            counter_values,
             SafeMode::Secure,
             None,
             None,
@@ -584,18 +589,18 @@ mod tests {
 
     #[test]
     fn a_snapshots_counters_are_frozen_against_the_parser() {
-        // The copy-on-write property the `Arc` exists for, and the reason the
-        // counter table is shared rather than copied: a snapshot must keep
-        // reading the values that were current when it was taken, however the
-        // parser advances afterwards.
+        // The structural-sharing property the persistent `AttrMap` exists
+        // for, and the reason the counter table is shared rather than copied: a
+        // snapshot must keep reading the values that were current when it was
+        // taken, however the parser advances afterwards.
         //
         // The two attribute tables have always been shared this way; the
         // counters were copied instead, which was affordable only while a
         // snapshot was an end-of-parse artifact taken once per document.
         //
         // Asserted through `Parser`, not by hand, because the property is a
-        // claim about `Arc::make_mut` at the parser's own mutation sites — a
-        // hand-built `Arc` would hold no matter what those sites did.
+        // claim about the parser's own mutation sites — a hand-built map would
+        // hold no matter what those sites did.
         let parser = crate::Parser::default();
 
         assert_eq!(parser.counter("chapter", None), "1");
@@ -627,18 +632,16 @@ mod tests {
         // frozen too. What is new is *how* — the snapshot shares the parser's
         // table rather than copying it, which is the whole point and the only
         // part a test can distinguish. `later` was taken with no mutation
-        // since, so it must still be the very same allocation the parser
-        // holds; `snapshot` must not be, the parser having detached from it
-        // through `Arc::make_mut` on the next advance.
-        assert!(Arc::ptr_eq(
-            &later.counter_values,
-            &parser.counter_values.borrow()
-        ));
+        // since, so it must still share the very same trie root the parser
+        // holds; `snapshot` must not, the parser having path-copied away from
+        // it on the next advance.
+        assert!(later.counter_values.ptr_eq(&parser.counter_values.borrow()));
 
-        assert!(!Arc::ptr_eq(
-            &snapshot.counter_values,
-            &parser.counter_values.borrow()
-        ));
+        assert!(
+            !snapshot
+                .counter_values
+                .ptr_eq(&parser.counter_values.borrow())
+        );
     }
 
     #[test]
@@ -710,7 +713,7 @@ mod tests {
         // A snapshot taken from a `SafeMode::Server` parser masks `docdir`
         // (blanked) and `docfile` (relativized) exactly as the parser does, so
         // `Document::attribute_value` never leaks the host path.
-        let mut attribute_values: HashMap<String, AttributeValue> = HashMap::new();
+        let mut attribute_values: AttrMap<AttributeValue> = AttrMap::new();
         attribute_values.insert(
             "docdir".to_string(),
             attr(InterpretedValue::Value("/some/dir".to_string())),
@@ -721,9 +724,9 @@ mod tests {
         );
 
         let attrs = ResolvedAttributes::new(
-            Arc::new(attribute_values),
+            attribute_values,
             Arc::new(HashMap::new()),
-            Arc::new(HashMap::new()),
+            AttrMap::new(),
             SafeMode::Server,
             None,
             None,
@@ -749,9 +752,9 @@ mod tests {
         // mask (`raw_set_value` short-circuits on the absent attribute)
         // and they stay missing — mirroring the parser.
         let attrs = ResolvedAttributes::new(
+            AttrMap::new(),
             Arc::new(HashMap::new()),
-            Arc::new(HashMap::new()),
-            Arc::new(HashMap::new()),
+            AttrMap::new(),
             SafeMode::Server,
             None,
             None,
@@ -768,14 +771,14 @@ mod tests {
         // A `docdir` / `docfile` present as a value-less `Set` flag carries no
         // path to relativize, so the masking leaves it untouched (mirroring
         // `Parser`).
-        let mut attribute_values: HashMap<String, AttributeValue> = HashMap::new();
+        let mut attribute_values: AttrMap<AttributeValue> = AttrMap::new();
         attribute_values.insert("docdir".to_string(), attr(InterpretedValue::Set));
         attribute_values.insert("docfile".to_string(), attr(InterpretedValue::Set));
 
         let attrs = ResolvedAttributes::new(
-            Arc::new(attribute_values),
+            attribute_values,
             Arc::new(HashMap::new()),
-            Arc::new(HashMap::new()),
+            AttrMap::new(),
             SafeMode::Server,
             None,
             None,
@@ -787,16 +790,16 @@ mod tests {
 
     #[test]
     fn does_not_mask_docdir_and_docfile_below_server_safe_mode() {
-        let mut attribute_values: HashMap<String, AttributeValue> = HashMap::new();
+        let mut attribute_values: AttrMap<AttributeValue> = AttrMap::new();
         attribute_values.insert(
             "docdir".to_string(),
             attr(InterpretedValue::Value("/some/dir".to_string())),
         );
 
         let attrs = ResolvedAttributes::new(
-            Arc::new(attribute_values),
+            attribute_values,
             Arc::new(HashMap::new()),
-            Arc::new(HashMap::new()),
+            AttrMap::new(),
             SafeMode::Safe,
             None,
             None,
@@ -816,11 +819,13 @@ mod tests {
         use crate::{
             SafeMode,
             document::InterpretedValue,
-            parser::{AllowableValue, AttributeValue, ModificationContext, ResolvedAttributes},
+            parser::{
+                AllowableValue, AttrMap, AttributeValue, ModificationContext, ResolvedAttributes,
+            },
         };
 
         fn attrs(entries: &[(&str, InterpretedValue)]) -> ResolvedAttributes {
-            let mut attribute_values: HashMap<String, AttributeValue> = HashMap::new();
+            let mut attribute_values: AttrMap<AttributeValue> = AttrMap::new();
             for (name, value) in entries {
                 attribute_values.insert(
                     name.to_string(),
@@ -834,9 +839,9 @@ mod tests {
             }
 
             ResolvedAttributes::new(
-                Arc::new(attribute_values),
+                attribute_values,
                 Arc::new(HashMap::new()),
-                Arc::new(HashMap::new()),
+                AttrMap::new(),
                 SafeMode::Secure,
                 None,
                 None,
