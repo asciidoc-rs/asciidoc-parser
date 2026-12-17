@@ -58,3 +58,51 @@ fn a_table_with_an_asciidoc_cell_is_hashable() {
 
     assert_eq!(blocks.len(), 1);
 }
+
+#[test]
+fn inline_variant_enums_are_hashable() {
+    use crate::{
+        document::RefType,
+        inlines::{LinkForm, RefVariant, SpanForm, StyleVariant},
+        parser::{CharacterReplacementType, QuoteScope},
+    };
+
+    fn distinct<T: std::hash::Hash + Eq>(items: impl IntoIterator<Item = T>) -> usize {
+        items.into_iter().collect::<HashSet<T>>().len()
+    }
+
+    assert_eq!(
+        distinct([
+            StyleVariant::Strong,
+            StyleVariant::Strong,
+            StyleVariant::Emphasis
+        ]),
+        2
+    );
+    assert_eq!(
+        distinct([SpanForm::Constrained, SpanForm::Unconstrained]),
+        2
+    );
+    assert_eq!(
+        distinct([LinkForm::Macro, LinkForm::Macro, LinkForm::Email]),
+        2
+    );
+    assert_eq!(distinct([RefVariant::Link, RefVariant::Xref]), 2);
+    assert_eq!(
+        distinct([QuoteScope::Constrained, QuoteScope::Unconstrained]),
+        2
+    );
+    assert_eq!(
+        distinct([
+            CharacterReplacementType::Copyright,
+            CharacterReplacementType::CharacterReference("amp".to_owned()),
+            CharacterReplacementType::CharacterReference("amp".to_owned()),
+        ]),
+        2
+    );
+
+    // `RefType` is also `Copy`: using `a` after moving it into the set
+    // compiles only because it is copied.
+    let a = RefType::Anchor;
+    assert_eq!(distinct([a, RefType::Section, RefType::Bibliography, a]), 3);
+}
