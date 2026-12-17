@@ -57,7 +57,7 @@ use crate::tests::prelude::*;
 track_file!("ref/asciidoctor/test/links_test.rb");
 
 /// Parses `src` with the given intrinsic attributes applied.
-fn doc_with(src: &str, attrs: &[(&str, &str)]) -> crate::Document<'static> {
+fn doc_with(src: &str, attrs: &[(&str, &str)]) -> crate::Document {
     let mut parser = Parser::default();
     for (name, value) in attrs {
         parser = parser.with_intrinsic_attribute(*name, *value, ModificationContext::Anywhere);
@@ -73,7 +73,7 @@ fn doc_with(src: &str, attrs: &[(&str, &str)]) -> crate::Document<'static> {
 fn doc_with_includes<const N: usize>(
     src: &str,
     files: [(&'static str, &'static str); N],
-) -> crate::Document<'static> {
+) -> crate::Document {
     Parser::default()
         .with_safe_mode(SafeMode::Server)
         .with_include_file_handler(inline_file_handler::InlineFileHandler::from_pairs(files))

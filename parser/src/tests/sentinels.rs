@@ -59,7 +59,7 @@ use crate::{
 /// Returns the rendered text of the last paragraph in `doc`, which is where
 /// each of these documents writes the text under test (an anchor the
 /// cross-references point at comes first).
-fn last_paragraph<'a>(doc: &'a Document<'a>) -> &'a str {
+fn last_paragraph(doc: &Document) -> &str {
     fn walk<'a>(blocks: impl Iterator<Item = &'a Block<'a>>, found: &mut Vec<&'a SimpleBlock<'a>>) {
         for block in blocks {
             if let Block::Simple(simple) = block {

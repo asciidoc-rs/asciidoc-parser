@@ -938,7 +938,7 @@ mod tests {
         // break, so the post_replacements step renders it as `<br>`
         // within the title itself (the raw `title_source` keeps the
         // literal ` +`).
-        let doc: crate::Document<'_> =
+        let doc: crate::Document =
             Parser::default().parse(".Title abc +\ndef\n****\nStuff > nonsense\n****");
 
         assert_eq!(

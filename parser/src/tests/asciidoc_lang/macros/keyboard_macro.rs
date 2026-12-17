@@ -24,7 +24,7 @@ mod keyboard_macro_syntax {
 
     /// Returns the rendered content of the first ("Shortcut") column of every
     /// body row of the first table in `doc`.
-    fn shortcut_cells(doc: &crate::Document<'_>) -> Vec<String> {
+    fn shortcut_cells(doc: &crate::Document) -> Vec<String> {
         use crate::blocks::{Block, TableCellContent};
 
         let mut out = vec![];

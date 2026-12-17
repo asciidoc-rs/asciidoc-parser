@@ -1,6 +1,6 @@
 //! Describes the top-level document structure.
 
-use std::{marker::PhantomData, rc::Rc};
+use std::rc::Rc;
 
 use self_cell::self_cell;
 
@@ -39,9 +39,8 @@ opaque_slice_iter! {
 /// The API functions on this struct can be used to understand the parse
 /// results.
 #[derive(Eq, PartialEq)]
-pub struct Document<'src> {
+pub struct Document {
     internal: Internal,
-    _phantom: PhantomData<&'src ()>,
 }
 
 /// Internal dependent struct containing the actual data members that reference
@@ -69,7 +68,7 @@ self_cell! {
     impl {Debug, Eq, PartialEq}
 }
 
-impl<'src> Document<'src> {
+impl Document {
     pub(crate) fn parse(
         source: &str,
         source_map: SourceMap,
@@ -308,10 +307,7 @@ impl<'src> Document<'src> {
         // The parse is complete; the document now owns its source map.
         parser.source_map = None;
 
-        Self {
-            internal,
-            _phantom: PhantomData,
-        }
+        Self { internal }
     }
 
     /// Return the document header.
@@ -519,7 +515,7 @@ impl<'src> Document<'src> {
     /// [`FindBlocks`](crate::blocks::FindBlocks) traversal; the public
     /// accessor is
     /// [`FindBlocks::child_blocks`](crate::blocks::FindBlocks::child_blocks).
-    pub(crate) fn top_level_blocks(&'src self) -> &'src [Block<'src>] {
+    pub(crate) fn top_level_blocks(&self) -> &[Block<'_>] {
         &self.internal.borrow_dependent().blocks
     }
 
@@ -763,7 +759,7 @@ fn sort_warnings(warnings: &mut [Warning<'_>]) {
     });
 }
 
-impl<'src> IsBlock<'src> for Document<'src> {
+impl<'src> IsBlock<'src> for Document {
     fn content_model(&self) -> ContentModel {
         ContentModel::Compound
     }
@@ -809,7 +805,7 @@ impl<'src> IsBlock<'src> for Document<'src> {
     }
 }
 
-impl std::fmt::Debug for Document<'_> {
+impl std::fmt::Debug for Document {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         let dependent = self.internal.borrow_dependent();
         f.debug_struct("Document")

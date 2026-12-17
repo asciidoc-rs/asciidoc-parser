@@ -15,7 +15,7 @@ List items can be marked complete using checklists.
 /// a list.
 ///
 /// [`ListBlock`]: crate::blocks::ListBlock
-fn first_list<'a>(doc: &'a crate::Document<'a>) -> &'a crate::blocks::ListBlock<'a> {
+fn first_list<'a>(doc: &'a crate::Document) -> &'a crate::blocks::ListBlock<'a> {
     match doc.child_blocks().next() {
         Some(Block::List(list)) => list,
         other => panic!("expected a list block, got {other:?}"),

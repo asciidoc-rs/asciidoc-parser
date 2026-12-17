@@ -34,8 +34,7 @@ If a term has an anchor, the anchor must be defined at the start of the same lin
 "#
     );
 
-    let doc: crate::Document<'_> =
-        Parser::default().parse("[[cpu]]CPU:: The brain of the computer.");
+    let doc: crate::Document = Parser::default().parse("[[cpu]]CPU:: The brain of the computer.");
 
     let list = top_list(&doc);
     assert_eq!(list.type_(), ListType::Description);
@@ -61,8 +60,7 @@ If a term has an anchor, the anchor must be defined at the start of the same lin
     // Conversely, an anchor that is not at the start of the term line — here it
     // follows the delimiter — belongs to the description rather than the term,
     // so the term itself carries no anchor.
-    let doc: crate::Document<'_> =
-        Parser::default().parse("CPU:: [[cpu]] The brain of the computer.");
+    let doc: crate::Document = Parser::default().parse("CPU:: [[cpu]] The brain of the computer.");
 
     let items: Vec<&crate::blocks::Block<'_>> = top_list(&doc).child_blocks().collect();
     assert_eq!(items.len(), 1);
@@ -79,7 +77,7 @@ The terms for the remaining entries at that level must use the same delimiter.
 "#
     );
 
-    let doc: crate::Document<'_> =
+    let doc: crate::Document =
         Parser::default().parse("Spring:: A season.\nSummer:: Another season.");
 
     let list = top_list(&doc);
@@ -104,7 +102,7 @@ The available term delimiters you can use for this purpose are as follows:
 "#
     );
 
-    let doc: crate::Document<'_> =
+    let doc: crate::Document =
         Parser::default().parse("Term:: A definition.\nNested;; A nested definition.");
 
     let list = top_list(&doc);
@@ -144,7 +142,7 @@ fn valid_term_delimiters() {
         ("Term:::: A definition.", "::::"),
         ("Term;; A definition.", ";;"),
     ] {
-        let doc: crate::Document<'_> = Parser::default().parse(src);
+        let doc: crate::Document = Parser::default().parse(src);
 
         let list = top_list(&doc);
         assert_eq!(list.type_(), ListType::Description);
@@ -171,7 +169,7 @@ It's customary to use the delimiters in the order shown above to provide a hint 
     // uses a two-character delimiter, so the deeper level has fewer delimiter
     // characters ... nesting depth is driven by the change of delimiter, not by
     // the count of delimiter characters.
-    let doc: crate::Document<'_> =
+    let doc: crate::Document =
         Parser::default().parse("Outer:::: A definition.\nInner:: A nested definition.");
 
     let list = top_list(&doc);
@@ -217,7 +215,7 @@ include::example$description.adoc[tag=base]
 "#
     );
 
-    let doc: crate::Document<'_> =
+    let doc: crate::Document =
             Parser::default().parse("CPU:: The brain of the computer.\nHard drive:: Permanent storage for operating system and/or user files.\nRAM:: Temporarily stores information the CPU uses during operation.\nKeyboard:: Used to enter text or control items on the screen.\nMouse:: Used to point to and select items on your computer screen.\nMonitor:: Displays information in visual form using text and graphics.");
 
     assert_eq!(
@@ -648,7 +646,7 @@ include::example$description.adoc[tag=base-mix]
 "#
     );
 
-    let doc: crate::Document<'_> =
+    let doc: crate::Document =
         Parser::default().parse("Dairy::\n* Milk\n* Eggs\nBakery::\n* Bread\nProduce::\n* Bananas");
 
     assert_eq!(
@@ -1027,7 +1025,7 @@ include::example$description.adoc[tag=base-mix-alt]
 "#
     );
 
-    let doc: crate::Document<'_> = Parser::default().parse(
+    let doc: crate::Document = Parser::default().parse(
         "Dairy::\n\n  * Milk\n  * Eggs\n\nBakery::\n\n  * Bread\n\nProduce::\n\n  * Bananas",
     );
 
@@ -1422,7 +1420,7 @@ You can include more xref:continuation.adoc[compound content in a list item] as 
 "#
     );
 
-    let doc: crate::Document<'_> =
+    let doc: crate::Document =
         Parser::default().parse("Operating Systems::\n  Linux:::\n    . Fedora\n      * Desktop\n    . Ubuntu\n      * Desktop\n      * Server\n  BSD:::\n    . FreeBSD\n    . NetBSD\n\nCloud Providers::\n  PaaS:::\n    . OpenShift\n    . CloudBees\n  IaaS:::\n    . Amazon EC2\n    . Rackspace");
 
     assert_eq!(
@@ -2472,7 +2470,7 @@ fn blank_separated_unindented_list_still_nests_under_empty_term() {
 
 /// Returns the document's first top-level block as a [`ListBlock`], panicking
 /// if it is absent or not a list.
-fn top_list<'d>(doc: &'d crate::Document<'d>) -> &'d crate::blocks::ListBlock<'d> {
+fn top_list<'d>(doc: &'d crate::Document) -> &'d crate::blocks::ListBlock<'d> {
     match doc.child_blocks().next() {
         Some(crate::blocks::Block::List(list)) => list,
         other => panic!("expected a top-level list block, got {other:#?}"),

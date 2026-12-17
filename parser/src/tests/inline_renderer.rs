@@ -36,7 +36,7 @@ const CIRCLE_SVG_BASE64: &str = concat!(
     "PSIyNTAiIHI9IjIwMCIvPjwvc3ZnPg==",
 );
 
-fn rendered(doc: &crate::Document<'_>) -> String {
+fn rendered(doc: &crate::Document) -> String {
     rendered_paragraphs(doc).join("\n")
 }
 

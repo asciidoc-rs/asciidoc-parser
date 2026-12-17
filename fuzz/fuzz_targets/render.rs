@@ -22,7 +22,7 @@ fuzz_target!(|data: &[u8]| {
     exercise_document(&doc, &parser);
 });
 
-fn exercise_document(doc: &Document<'_>, parser: &Parser) {
+fn exercise_document(doc: &Document, parser: &Parser) {
     let _ = doc.doctitle();
     let _ = doc.doctitle_sanitized();
     let _ = doc.subtitle();
