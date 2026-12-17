@@ -141,12 +141,46 @@ struct PreprocessorState<'p> {
     /// entirely. See [`MaxIncludeDepth`].
     max_include_depth: Option<MaxIncludeDepth>,
 
+    /// The `max-include-count` limit, or `None` when the attribute is unset
+    /// (no limit). See [`IncludeBudget`].
+    max_include_count: Option<usize>,
+
+    /// The `max-include-size` limit in bytes, or `None` when the attribute is
+    /// unset (no limit). See [`IncludeBudget`].
+    max_include_size: Option<usize>,
+
+    /// The AsciiDoc includes currently being expanded, outermost first: each
+    /// entry pairs the target (resolved against the including file) with the
+    /// directive's attribute list, both after attribute substitution. An
+    /// include directive that matches an entry would only expand the same
+    /// content again, so it is refused with a [`RecursiveInclude`](WarningType::RecursiveInclude) warning. The
+    /// attribute list is part of the key so that a file may still include a
+    /// different tagged region (or line range) of itself.
+    include_path: Vec<(String, String)>,
+
     /// Stack of open conditional preprocessor directives (`ifdef`, `ifndef`,
     /// `ifeval`). Each entry records whether the lines it encloses are
     /// currently being skipped. See [`process_conditional_directive`].
     ///
     /// [`process_conditional_directive`]: Self::process_conditional_directive
     conditional_stack: Vec<Conditional>,
+}
+
+/// How much of the document's total include budget has been spent. See
+/// [`Parser::include_budget`](crate::Parser) and the `max-include-count` and
+/// `max-include-size` attributes.
+#[derive(Clone, Copy, Debug, Default)]
+pub(crate) struct IncludeBudget {
+    /// The number of include directives handed to the include file handler.
+    count: usize,
+
+    /// The total size, in bytes, of the included content merged so far.
+    size: usize,
+
+    /// Set once either limit has been reached. From then on no include
+    /// directive is expanded, and no further budget warning is recorded: the
+    /// one recorded when the limit was reached already explains why.
+    exhausted: bool,
 }
 
 /// A single open block-form conditional preprocessor directive.
@@ -229,6 +263,12 @@ impl<'p> PreprocessorState<'p> {
             }
         });
 
+        // The document's total include budget. Both attributes are API-only,
+        // so, like `max-include-depth`, they are read once per pass. The
+        // amount already spent lives on the parser (see `IncludeBudget`).
+        let max_include_count = include_budget_limit(parser, "max-include-count");
+        let max_include_size = include_budget_limit(parser, "max-include-size");
+
         Self {
             parser,
             in_document_header: true,
@@ -241,6 +281,9 @@ impl<'p> PreprocessorState<'p> {
             warnings: vec![],
             includes: vec![],
             max_include_depth,
+            max_include_count,
+            max_include_size,
+            include_path: vec![],
             conditional_stack: vec![],
         }
     }
@@ -718,6 +761,109 @@ impl<'p> PreprocessorState<'p> {
             return;
         }
 
+        // The file name to record for the included content: the target
+        // combined with the directory of the file containing this
+        // directive, so a further-nested include inside it — and any
+        // diagnostic or `SourceMap` entry attached to its content —
+        // resolves against the right directory rather than just the
+        // target as written here. See `nested_file_name`.
+        //
+        // A directive written directly in the primary document is
+        // joined against `None` rather than `file_name`: there,
+        // `file_name` is the primary document's own name, which may
+        // carry a directory (or be a full filesystem path) that has
+        // nothing to do with how the target was written. Folding it
+        // in would record an absolute path in the `SourceMap` instead
+        // of the target as written/joined relative to the primary
+        // document, unlike Asciidoctor's own sourcemap. See
+        // `nested_file_name`'s doc comment: `container` is `None` for
+        // the primary document.
+        //
+        // This is *not* simply `include_depth == 1`: a table cell
+        // that itself came from an included file is preprocessed in
+        // its own top-level (depth 1) pass — see the `include::`
+        // handling in `blocks::table` — with that file's own
+        // (already directory-joined) name as `file_name`, and a
+        // directive directly in such a cell must still resolve
+        // against *that* directory, not `None`. Comparing against
+        // the parser's `primary_file_name` (rather than the depth
+        // counter, which resets to 0 for that inner pass) tells the
+        // two cases apart: it is only `Some(file_name) ==
+        // primary_file_name` when this call is processing the actual
+        // primary document text, at any depth-1 pass.
+        let nested_name = if file_name == self.parser.primary_file_name.as_deref() {
+            nested_file_name(None, &target)
+        } else {
+            nested_file_name(file_name, &target)
+        };
+
+        // An AsciiDoc include that is already being expanded further up the
+        // include path, with the same attribute list, would only expand the
+        // same content again, once per level, until `max-include-depth`
+        // stopped it. Refuse it here instead. A non-AsciiDoc include is merged
+        // verbatim and so cannot recurse.
+        //
+        // The key uses the attribute list *after* attribute substitution, as
+        // the include is resolved: `tag={part}` selects a different region
+        // once the included content changes `part`, so it is not a repeat.
+        let include_key = is_asciidoc_file(&target)
+            .then(|| (nested_name.clone(), attrlist.source_text().to_owned()));
+
+        // Once the document's include budget is spent, no further include is
+        // expanded. The warning was recorded when the limit was reached.
+        let mut budget = self.parser.include_budget.get();
+
+        if budget.exhausted {
+            self.refuse_include(
+                None,
+                line_data,
+                file_name,
+                source_line_number,
+                content_fidelity,
+                has_reported_file,
+            );
+
+            return;
+        }
+
+        if let Some(key) = &include_key
+            && self.include_path.contains(key)
+        {
+            self.refuse_include(
+                Some(WarningType::RecursiveInclude(nested_name)),
+                line_data,
+                file_name,
+                source_line_number,
+                content_fidelity,
+                has_reported_file,
+            );
+
+            return;
+        }
+
+        // Each call to the include file handler spends one unit of the
+        // document's `max-include-count` budget, whatever its outcome.
+        if let Some(max) = self.max_include_count
+            && budget.count >= max
+        {
+            budget.exhausted = true;
+            self.parser.include_budget.set(budget);
+
+            self.refuse_include(
+                Some(WarningType::MaxIncludeCountExceeded(max)),
+                line_data,
+                file_name,
+                source_line_number,
+                content_fidelity,
+                has_reported_file,
+            );
+
+            return;
+        }
+
+        budget.count += 1;
+        self.parser.include_budget.set(budget);
+
         // Ask the handler to resolve the target. With no handler
         // configured, the target is treated as not found. The failure
         // reason (`NotFound`, `NotReadable`, or `NotDecodable`) selects
@@ -760,6 +906,32 @@ impl<'p> PreprocessorState<'p> {
                 select_included_lines(include_content.content(), &attrlist);
             let (selected, nested_reindent, clamped_widths) =
                 reindent_included_lines(selected, &attrlist, self.parser);
+
+            // Merging this content must not take the document's included
+            // content past `max-include-size`.
+            let mut budget = self.parser.include_budget.get();
+            let size = budget.size.saturating_add(selected.len());
+
+            if let Some(max) = self.max_include_size
+                && size > max
+            {
+                budget.exhausted = true;
+                self.parser.include_budget.set(budget);
+
+                self.refuse_include(
+                    Some(WarningType::MaxIncludeSizeExceeded(max)),
+                    line_data,
+                    file_name,
+                    source_line_number,
+                    content_fidelity,
+                    has_reported_file,
+                );
+
+                return;
+            }
+
+            budget.size = size;
+            self.parser.include_budget.set(budget);
 
             // A malformed or unmatched tag directive (or a requested tag
             // that was never found) is reported against the include
@@ -839,43 +1011,7 @@ impl<'p> PreprocessorState<'p> {
 
             let content_start = self.output.len();
 
-            // The file name to record for the included content: the target
-            // combined with the directory of the file containing this
-            // directive, so a further-nested include inside it — and any
-            // diagnostic or `SourceMap` entry attached to its content —
-            // resolves against the right directory rather than just the
-            // target as written here. See `nested_file_name`.
-            //
-            // A directive written directly in the primary document is
-            // joined against `None` rather than `file_name`: there,
-            // `file_name` is the primary document's own name, which may
-            // carry a directory (or be a full filesystem path) that has
-            // nothing to do with how the target was written. Folding it
-            // in would record an absolute path in the `SourceMap` instead
-            // of the target as written/joined relative to the primary
-            // document, unlike Asciidoctor's own sourcemap. See
-            // `nested_file_name`'s doc comment: `container` is `None` for
-            // the primary document.
-            //
-            // This is *not* simply `include_depth == 1`: a table cell
-            // that itself came from an included file is preprocessed in
-            // its own top-level (depth 1) pass — see the `include::`
-            // handling in `blocks::table` — with that file's own
-            // (already directory-joined) name as `file_name`, and a
-            // directive directly in such a cell must still resolve
-            // against *that* directory, not `None`. Comparing against
-            // the parser's `primary_file_name` (rather than the depth
-            // counter, which resets to 0 for that inner pass) tells the
-            // two cases apart: it is only `Some(file_name) ==
-            // primary_file_name` when this call is processing the actual
-            // primary document text, at any depth-1 pass.
-            let nested_name = if file_name == self.parser.primary_file_name.as_deref() {
-                nested_file_name(None, &target)
-            } else {
-                nested_file_name(file_name, &target)
-            };
-
-            if is_asciidoc_file(&target) {
+            if let Some(include_key) = include_key {
                 // Register the included AsciiDoc file so an
                 // inter-document cross reference whose target names it
                 // can later collapse to a same-document reference (its
@@ -942,7 +1078,9 @@ impl<'p> PreprocessorState<'p> {
                 // AsciiDoc files are run through the preprocessor, so the
                 // include (and other) directives they contain are
                 // interpreted.
+                self.include_path.push(include_key);
                 self.process_adoc_include(&selected, Some(&nested_name), &nested_reindent);
+                self.include_path.pop();
 
                 self.max_include_depth = saved_max_depth;
             } else {
@@ -1023,6 +1161,35 @@ impl<'p> PreprocessorState<'p> {
     /// Asciidoctor treats files that are not recognized as AsciiDoc.
     ///
     /// [`process_adoc_include`]: Self::process_adoc_include
+    /// Leaves an include directive that will not be expanded in the output
+    /// verbatim, recording `warning` (if any) at the directive's own line.
+    fn refuse_include(
+        &mut self,
+        warning: Option<WarningType>,
+        line_data: &str,
+        file_name: Option<&str>,
+        source_line_number: usize,
+        content_fidelity: Fidelity,
+        has_reported_file: &mut bool,
+    ) {
+        if let Some(warning) = warning {
+            self.warnings.push(DeferredWarning {
+                offset: self.output.len(),
+                len: line_data.len(),
+                warning,
+                origin: None,
+            });
+        }
+
+        self.emit_line(
+            line_data,
+            file_name,
+            source_line_number,
+            content_fidelity,
+            has_reported_file,
+        );
+    }
+
     fn process_nonadoc_include(
         &mut self,
         source: &str,
@@ -1725,6 +1892,20 @@ fn coerce_unquoted(s: &str) -> Value {
 /// Ruby's integers are unbounded; a value beyond the range of `i64` saturates
 /// to `i64::MIN`/`i64::MAX` (by sign) so that a very large magnitude is not
 /// mistaken for 0.
+/// Reads one of the include budget attributes (`max-include-count` or
+/// `max-include-size`), coercing its value as Ruby's `to_i` would. A
+/// non-positive value permits no includes at all; an unset attribute means no
+/// limit.
+fn include_budget_limit(parser: &Parser, name: &str) -> Option<usize> {
+    match parser.attribute_value(name) {
+        InterpretedValue::Value(value) => {
+            Some(usize::try_from(ruby_to_i(&value).max(0)).unwrap_or(usize::MAX))
+        }
+        InterpretedValue::Set => Some(0),
+        InterpretedValue::Unset => None,
+    }
+}
+
 pub(super) fn ruby_to_i(s: &str) -> i64 {
     let mut digits = String::new();
 
@@ -5089,11 +5270,11 @@ mod tests {
     }
 
     #[test]
-    fn cyclic_include_is_bounded_by_max_include_depth() {
-        // A file that includes itself would recurse without limit if the
-        // include depth were not enforced. The default `max-include-depth` of
-        // 64 bounds the expansion: the directive at the 64th nesting level is
-        // left verbatim, with a "maximum include depth exceeded" error.
+    fn cyclic_include_is_refused_as_recursive() {
+        // A file that includes itself would recurse until the default
+        // `max-include-depth` of 64 stopped it. The second, identical include
+        // along the include path is refused instead: it is left verbatim, with
+        // a "recursive include" warning.
         let handler = InlineFileHandler::from_pairs([("loop.adoc", "include::loop.adoc[]")]);
 
         let parser = Parser::default()
@@ -5103,15 +5284,14 @@ mod tests {
         let (output, _source_map, warnings, _includes) =
             preprocess("include::loop.adoc[]", &parser);
 
-        // Each nesting level's only line is the directive itself, which
-        // expands to the next level (contributing no output of its own) until
-        // the limit is reached and the directive survives verbatim.
+        // The first include expands to `loop.adoc`, whose only line is the
+        // refused directive.
         assert_eq!(output, "include::loop.adoc[]\n");
 
         assert_eq!(warnings.len(), 1);
         assert_eq!(
             warnings[0].warning,
-            WarningType::MaxIncludeDepthExceeded(64)
+            WarningType::RecursiveInclude("loop.adoc".to_owned())
         );
     }
 
@@ -5571,6 +5751,288 @@ mod tests {
                 nested_file_name(Some(r"\\server\share"), "doc.adoc"),
                 "//server/share/doc.adoc"
             );
+        }
+    }
+
+    mod include_budget {
+        #![allow(clippy::indexing_slicing)]
+        #![allow(clippy::unwrap_used)]
+
+        use std::{cell::Cell, rc::Rc};
+
+        use crate::{
+            SafeMode,
+            attributes::Attrlist,
+            parser::{
+                IncludeContent, IncludeFileHandler, IncludeResolution, preprocessor::preprocess,
+            },
+            tests::{fixtures::inline_file_handler::InlineFileHandler, prelude::*},
+        };
+
+        /// Serves `body(target)` for every target and counts the calls.
+        #[derive(Debug)]
+        struct FanOutHandler {
+            calls: Rc<Cell<usize>>,
+            body: fn(&str) -> String,
+        }
+
+        impl IncludeFileHandler for FanOutHandler {
+            fn resolve_target<'src>(
+                &self,
+                _source: Option<&str>,
+                target: &str,
+                _attrlist: &Attrlist<'src>,
+                _parser: &Parser,
+            ) -> IncludeResolution {
+                self.calls.set(self.calls.get() + 1);
+                IncludeContent::new((self.body)(target)).into()
+            }
+        }
+
+        fn fan_out_parser(body: fn(&str) -> String) -> (Parser, Rc<Cell<usize>>) {
+            let calls = Rc::new(Cell::new(0));
+
+            let parser = Parser::default()
+                .with_safe_mode(SafeMode::Unsafe)
+                .with_include_file_handler(FanOutHandler {
+                    calls: Rc::clone(&calls),
+                    body,
+                });
+
+            (parser, calls)
+        }
+
+        #[test]
+        fn self_include_fan_out_is_refused_as_recursive_issue_1443() {
+            // Regression test for
+            // https://github.com/asciidoc-rs/asciidoc-parser/issues/1443: a
+            // file that includes itself twice used to expand to 2^64 copies
+            // before `max-include-depth` stopped it. The repeated include is
+            // now refused as soon as it recurs.
+            let (mut parser, calls) =
+                fan_out_parser(|_| "x\ninclude::a.adoc[]\ninclude::a.adoc[]\n".to_owned());
+
+            let doc = parser.parse("include::a.adoc[]\n");
+
+            assert_eq!(calls.get(), 1);
+
+            let warnings: Vec<_> = doc.warnings().map(|w| w.warning.clone()).collect();
+
+            assert_eq!(
+                warnings,
+                vec![
+                    WarningType::RecursiveInclude("a.adoc".to_owned()),
+                    WarningType::RecursiveInclude("a.adoc".to_owned()),
+                ]
+            );
+        }
+
+        #[test]
+        fn distinct_target_fan_out_is_bounded_by_max_include_count_issue_1443() {
+            // Regression test for
+            // https://github.com/asciidoc-rs/asciidoc-parser/issues/1443: each
+            // file includes two files with new names, so no include recurs and
+            // only the default `max-include-count` of 10000 bounds the
+            // expansion. (Along the way, every branch that reaches the default
+            // `max-include-depth` records its own depth warning.) The budget
+            // warning is recorded once, and every directive after it is left
+            // in place silently.
+            let (mut parser, calls) = fan_out_parser(|target| {
+                let stem = target.trim_end_matches(".adoc");
+                format!("x\ninclude::{stem}a.adoc[]\ninclude::{stem}b.adoc[]\n")
+            });
+
+            let doc = parser.parse("include::a.adoc[]\n");
+
+            assert_eq!(calls.get(), 10000);
+
+            let count_warnings = doc
+                .warnings()
+                .filter(|w| w.warning == WarningType::MaxIncludeCountExceeded(10000))
+                .count();
+
+            assert_eq!(count_warnings, 1);
+        }
+
+        #[test]
+        fn max_include_count_is_shared_with_table_cells() {
+            // An AsciiDoc table cell is preprocessed in a pass of its own, but
+            // it draws on the same budget as the rest of the document.
+            let handler = InlineFileHandler::from_pairs([("a.adoc", "content of a")]);
+
+            let mut parser = Parser::default()
+                .with_safe_mode(SafeMode::Server)
+                .with_intrinsic_attribute("max-include-count", "1", ModificationContext::ApiOnly)
+                .with_include_file_handler(handler);
+
+            let source = "include::a.adoc[]\n\n|===\na|include::a.adoc[]\n|===\n";
+
+            let doc = parser.parse(source);
+
+            let warnings: Vec<_> = doc.warnings().map(|w| w.warning.clone()).collect();
+            assert_eq!(warnings, vec![WarningType::MaxIncludeCountExceeded(1)]);
+
+            // A reused parser starts the next document with a fresh budget.
+            let doc = parser.parse("include::a.adoc[]\n");
+            assert_eq!(doc.warnings().count(), 0);
+        }
+
+        #[test]
+        fn max_include_count_of_zero_refuses_every_include() {
+            let handler = InlineFileHandler::from_pairs([("a.adoc", "content of a")]);
+
+            let parser = Parser::default()
+                .with_safe_mode(SafeMode::Server)
+                .with_intrinsic_attribute_bool(
+                    "max-include-count",
+                    true,
+                    ModificationContext::ApiOnly,
+                )
+                .with_include_file_handler(handler);
+
+            let (output, _source_map, warnings, _includes) =
+                preprocess("include::a.adoc[]\ninclude::a.adoc[]", &parser);
+
+            assert_eq!(output, "include::a.adoc[]\ninclude::a.adoc[]\n");
+            assert_eq!(warnings.len(), 1);
+            assert_eq!(warnings[0].warning, WarningType::MaxIncludeCountExceeded(0));
+        }
+
+        #[test]
+        fn max_include_size_stops_further_includes() {
+            // The second include would take the included content to 10 bytes,
+            // past the limit of 9, so it is refused; the third would still
+            // fit, but once the budget is exhausted nothing more is expanded.
+            let handler = InlineFileHandler::from_pairs([
+                ("a.adoc", "aaaaa"),
+                ("b.adoc", "bbbbb"),
+                ("c.adoc", "c"),
+            ]);
+
+            let parser = Parser::default()
+                .with_safe_mode(SafeMode::Server)
+                .with_intrinsic_attribute("max-include-size", "9", ModificationContext::ApiOnly)
+                .with_include_file_handler(handler);
+
+            let (output, _source_map, warnings, _includes) = preprocess(
+                "include::a.adoc[]\ninclude::b.adoc[]\ninclude::c.adoc[]",
+                &parser,
+            );
+
+            assert_eq!(output, "aaaaa\ninclude::b.adoc[]\ninclude::c.adoc[]\n");
+            assert_eq!(warnings.len(), 1);
+            assert_eq!(warnings[0].warning, WarningType::MaxIncludeSizeExceeded(9));
+        }
+
+        #[test]
+        fn unset_budget_attributes_remove_the_limits() {
+            let handler = InlineFileHandler::from_pairs([("a.adoc", "content of a")]);
+
+            let parser = Parser::default()
+                .with_safe_mode(SafeMode::Server)
+                .with_intrinsic_attribute_bool(
+                    "max-include-count",
+                    false,
+                    ModificationContext::ApiOnly,
+                )
+                .with_intrinsic_attribute_bool(
+                    "max-include-size",
+                    false,
+                    ModificationContext::ApiOnly,
+                )
+                .with_include_file_handler(handler);
+
+            let (output, _source_map, warnings, _includes) =
+                preprocess("include::a.adoc[]", &parser);
+
+            assert_eq!(output, "content of a\n");
+            assert!(warnings.is_empty());
+        }
+
+        #[test]
+        fn budget_attributes_cannot_be_raised_by_the_document() {
+            let handler = InlineFileHandler::from_pairs([("a.adoc", "content of a")]);
+
+            let mut parser = Parser::default()
+                .with_safe_mode(SafeMode::Server)
+                .with_intrinsic_attribute("max-include-count", "1", ModificationContext::ApiOnly)
+                .with_include_file_handler(handler);
+
+            let doc =
+                parser.parse(":max-include-count: 5\n\ninclude::a.adoc[]\n\ninclude::a.adoc[]\n");
+
+            assert!(
+                doc.warnings()
+                    .any(|w| w.warning == WarningType::MaxIncludeCountExceeded(1))
+            );
+        }
+
+        #[test]
+        fn file_may_include_a_different_region_of_itself() {
+            // The attribute list is part of the recursion key, so a file can
+            // include one of its own tagged regions; only a repeat of the very
+            // same directive along the include path is refused.
+            let handler = InlineFileHandler::from_pairs([(
+                "a.adoc",
+                "top\n// tag::part[]\npart\ninclude::a.adoc[tag=part]\n// end::part[]\ninclude::a.adoc[tag=part]",
+            )]);
+
+            let parser = Parser::default()
+                .with_safe_mode(SafeMode::Server)
+                .with_include_file_handler(handler);
+
+            let (output, _source_map, warnings, _includes) =
+                preprocess("include::a.adoc[]", &parser);
+
+            assert_eq!(
+                output,
+                "top\n// tag::part[]\npart\npart\ninclude::a.adoc[tag=part]\n// end::part[]\npart\ninclude::a.adoc[tag=part]\n"
+            );
+
+            assert_eq!(warnings.len(), 2);
+            assert_eq!(
+                warnings[0].warning,
+                WarningType::RecursiveInclude("a.adoc".to_owned())
+            );
+        }
+
+        #[test]
+        fn attribute_reference_selecting_a_new_region_is_not_recursive() {
+            // The recursion key uses the attribute list after attribute
+            // substitution. The included region changes `part`, so the same
+            // directive written again selects a different region and is not a
+            // repeat.
+            let handler = InlineFileHandler::from_pairs([(
+                "a.adoc",
+                "// tag::first[]\n:part: second\ninclude::a.adoc[tag={part}]\n// end::first[]\n// tag::second[]\nsecond region\n// end::second[]",
+            )]);
+
+            let parser = Parser::default()
+                .with_safe_mode(SafeMode::Server)
+                .with_include_file_handler(handler);
+
+            let (output, _source_map, warnings, _includes) =
+                preprocess(":part: first\n\ninclude::a.adoc[tag={part}]", &parser);
+
+            assert_eq!(output, ":part: first\n\n:part: second\nsecond region\n");
+            assert!(warnings.is_empty());
+        }
+
+        #[test]
+        fn non_asciidoc_self_include_is_not_refused() {
+            // A non-AsciiDoc include cannot recurse, so it is never refused as
+            // recursive, even when a file includes itself.
+            let handler = InlineFileHandler::from_pairs([("a.txt.rb", "include::a.txt.rb[]")]);
+
+            let parser = Parser::default()
+                .with_safe_mode(SafeMode::Server)
+                .with_include_file_handler(handler);
+
+            let (output, _source_map, warnings, _includes) =
+                preprocess("include::a.txt.rb[]", &parser);
+
+            assert_eq!(output, "include::a.txt.rb[]\n");
+            assert!(warnings.is_empty());
         }
     }
 }

@@ -692,7 +692,7 @@ impl<'src> Attrlist<'src> {
     /// [`into_owned`](Self::into_owned) from a temporary — whose `source` is a
     /// coarser *location tag* rather than the text — it is the
     /// owned copy that method kept.
-    fn source_text(&'src self) -> &'src str {
+    pub(crate) fn source_text(&'src self) -> &'src str {
         match &self.source_text {
             Some(text) => text.as_ref(),
             None => self.source.data(),
