@@ -84,11 +84,14 @@ impl Author {
     /// most three parts, so a name with four or more parts still assigns
     /// its trailing parts to `lastname` (see issue #758).
     pub(crate) fn parse(source: &str, parser: &Parser, names_only: bool) -> Option<Self> {
-        // Callers passing a raw `&str` (from `:author:` / `:authors:` /
-        // `:author_N:` attribute entries) have no document-relative `Span`, and
-        // `Attribute::parse` already emitted any `attribute-missing` diagnostic
-        // at the entry's real source location. Discard any duplicate
-        // unanchored warnings recorded while partitioning the value.
+        // A raw `&str` here is an `author`, `authors`, or `author_N` attribute
+        // value, which has no document-relative `Span` to anchor a warning on.
+        // Discard any `attribute-missing` warning recorded while partitioning
+        // it. A value set by a document attribute entry was already diagnosed
+        // at that entry by `Attribute::parse`, so a warning here would be a
+        // duplicate. A value supplied through the API is never diagnosed:
+        // Asciidoctor partitions an attribute-supplied author without
+        // substituting attribute references, so it raises no warning for one.
         let warnings_before = parser.substitution_warnings_len();
         let author = Self::parse_span(Span::new(source), parser, names_only);
         parser.truncate_substitution_warnings(warnings_before);
@@ -1378,6 +1381,33 @@ mod tests {
                         offset: expected_offset,
                     },
                     "source: {source:?}",
+                );
+            }
+        }
+
+        #[test]
+        fn api_supplied_author_values_do_not_warn() {
+            // Asciidoctor partitions an API-supplied `author` or `authors`
+            // value without substituting attribute references, so a missing
+            // reference in one raises no warning (verified against
+            // Asciidoctor 2.0.26 with `-a authors={missing}`).
+            for (name, value) in [
+                ("authors", "{missing}"),
+                ("authors", "Jane {missing}"),
+                ("author", "{missing}"),
+            ] {
+                let mut parser = Parser::default().with_intrinsic_attribute(
+                    name,
+                    value,
+                    ModificationContext::ApiOrHeader,
+                );
+
+                let doc = parser.parse("= Doc\n:attribute-missing: warn\n");
+                let warnings: Vec<_> = doc.warnings().collect();
+
+                assert!(
+                    warnings.is_empty(),
+                    "{name}={value:?}: expected no warnings, got {warnings:?}",
                 );
             }
         }
