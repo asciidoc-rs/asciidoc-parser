@@ -10,7 +10,7 @@ use crate::{
         caption::assign_block_caption, metadata::BlockMetadata, parse_utils::parse_blocks_until,
     },
     content::{Content, SubstitutionGroup},
-    document::{Footnote, InterpretedValue, TocConfig, TocMode},
+    document::{FootnoteEntry, InterpretedValue, TocConfig, TocMode},
     parser::{
         AttributeValue, InlineRenderer, ModificationContext, ReferenceResolver, ReferenceWarnings,
         ResolvedAttributes, SourceLine, built_in_attr, built_in_attrs_iter,
@@ -2095,7 +2095,7 @@ fn parse_asciidoc_cell_body<'src>(
     TocConfig,
     Vec<Block<'src>>,
     ResolvedAttributes,
-    Vec<Footnote>,
+    Vec<FootnoteEntry>,
 ) {
     let first_line = content.take_line();
     let (title_source, body) = if first_line.item.data().starts_with("= ") {
@@ -2620,7 +2620,7 @@ impl<'src> AsciiDocCell<'src> {
     /// document. It mirrors
     /// [`Catalog::footnotes`](crate::document::Catalog::footnotes), which
     /// exposes the top-level document's own footnotes.
-    pub fn footnotes(&self) -> &[Footnote] {
+    pub fn footnotes(&self) -> &[FootnoteEntry] {
         match &self.store {
             CellStore::Borrowed(cell) => &cell.footnotes,
             CellStore::Owned(cell) => &cell.borrow_dependent().footnotes,
@@ -2773,7 +2773,7 @@ struct BorrowedCell<'src> {
     toc: TocConfig,
     blocks: Vec<Block<'src>>,
     attributes: ResolvedAttributes,
-    footnotes: Vec<Footnote>,
+    footnotes: Vec<FootnoteEntry>,
 }
 
 self_cell! {
@@ -2797,7 +2797,7 @@ struct OwnedCellInner<'src> {
     toc: TocConfig,
     blocks: Vec<Block<'src>>,
     attributes: ResolvedAttributes,
-    footnotes: Vec<Footnote>,
+    footnotes: Vec<FootnoteEntry>,
 }
 
 /// Parse the value of the `cols` attribute into a list of columns, mirroring
@@ -3465,7 +3465,7 @@ mod tests {
     use crate::{
         Span,
         content::{FootnoteDeferred, XrefTemplatePiece},
-        document::Footnote,
+        document::FootnoteEntry,
         parser::{
             HtmlInlineRenderer, ReferenceResolver, ReferenceWarnings, ResolutionContext,
             ResolvedReference, SourceLine,
@@ -3555,7 +3555,7 @@ mod tests {
                 // resolving it would rebuild `text` from the template
                 // (`RESOLVED`), so the sentinel `text` below changes if — and
                 // only if — the shared cell is mistakenly resolved.
-                footnotes: vec![Footnote {
+                footnotes: vec![FootnoteEntry {
                     index: "1".to_string(),
                     id: None,
                     text: "UNRESOLVED".to_string(),

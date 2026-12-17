@@ -17,7 +17,7 @@ use crate::{
     blocks::{
         AdmonitionBlock, Block, Break, ColumnStyle, CompoundDelimitedBlock, ContentModel,
         FindBlocks, Frame, Grid, HorizontalAlignment, IsBlock, ListBlock, ListItem, ListItemMarker,
-        ListType, MediaBlock, MediaType, Preamble, QuoteBlock, QuoteType, RawDelimitedBlock,
+        ListType, MediaBlock, MediaType, Preamble, QuoteBlock, QuoteBlockType, RawDelimitedBlock,
         SectionBlock, SimpleBlock, SimpleBlockStyle, Stripes, TableBlock, TableCellContent,
         TableColumn, TableRow, VerticalAlignment,
     },
@@ -2135,7 +2135,7 @@ fn quote_to_node<'a>(quote: &'a QuoteBlock<'a>) -> VirtualNode {
 
     match quote.type_() {
         // A verse renders its content verbatim inside `<pre class="content">`.
-        QuoteType::Verse => {
+        QuoteBlockType::Verse => {
             let rendered = quote
                 .content()
                 .map(|c| c.rendered_html().to_string())
@@ -2151,7 +2151,7 @@ fn quote_to_node<'a>(quote: &'a QuoteBlock<'a>) -> VirtualNode {
         // (a delimited or markdown-style quote) holds nested blocks; simple
         // content (a styled or quoted paragraph) holds inline text rendered
         // directly, without a wrapping paragraph.
-        QuoteType::Quote => {
+        QuoteBlockType::Quote => {
             let mut blockquote = VirtualNode::new("blockquote");
 
             match quote.content_model() {
