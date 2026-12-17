@@ -21,7 +21,7 @@ use crate::{
     blocks::{SectionNumber, SectionType, metadata::DanglingMetadataRun},
     content::{OwnedTitle, SubstitutionGroup, XrefSegment, XrefTemplatePiece},
     document::{
-        Attribute, Catalog, CatalogCheckpoint, DuplicateIdError, Footnote, InterpretedValue,
+        Attribute, Catalog, CatalogCheckpoint, DuplicateIdError, FootnoteEntry, InterpretedValue,
         RefType,
         title_freeze::{FrozenTitles, TitleFreezeState},
     },
@@ -401,7 +401,7 @@ pub struct Parser {
     /// document-relative location for its cross-reference warning;
     /// `define_footnote` reads this counter to detect that case and leave
     /// the location unset (see
-    /// [`Footnote::location`](crate::document::Footnote)). It is incremented
+    /// [`FootnoteEntry::location`](crate::document::FootnoteEntry)). It is incremented
     /// and decremented around each owned sub-source parse, so it nests
     /// correctly.
     ///
@@ -2123,7 +2123,7 @@ impl Parser {
             None
         };
 
-        self.catalog.borrow_mut().register_footnote(Footnote {
+        self.catalog.borrow_mut().register_footnote(FootnoteEntry {
             index: index.clone(),
             id: id.map(|s| s.to_owned()),
             text,
@@ -2139,14 +2139,14 @@ impl Parser {
     /// cell) its own footnote registry; see [`restore_footnotes`].
     ///
     /// [`restore_footnotes`]: Self::restore_footnotes
-    pub(crate) fn take_footnotes(&self) -> Vec<Footnote> {
+    pub(crate) fn take_footnotes(&self) -> Vec<FootnoteEntry> {
         self.catalog.borrow_mut().take_footnotes()
     }
 
     /// Restores a previously-[taken](Self::take_footnotes) footnote list,
     /// discarding any footnotes registered in the meantime (i.e. those defined
     /// inside the nested document).
-    pub(crate) fn restore_footnotes(&self, footnotes: Vec<Footnote>) {
+    pub(crate) fn restore_footnotes(&self, footnotes: Vec<FootnoteEntry>) {
         self.catalog.borrow_mut().restore_footnotes(footnotes);
     }
 

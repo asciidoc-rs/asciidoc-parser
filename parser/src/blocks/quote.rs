@@ -44,7 +44,7 @@ struct OwnedQuoteBlocksInner<'src> {
 /// not preserve line breaks. Verses (e.g., poems or song lyrics) use the
 /// [`Verse`](Self::Verse) type, which preserves line breaks in the output.
 #[derive(Clone, Copy, Eq, Hash, PartialEq)]
-pub enum QuoteType {
+pub enum QuoteBlockType {
     /// A prose excerpt or quote. Line breaks are not preserved.
     Quote,
 
@@ -52,7 +52,7 @@ pub enum QuoteType {
     Verse,
 }
 
-impl QuoteType {
+impl QuoteBlockType {
     /// Returns the canonical lowercase name for this type (e.g., `quote`).
     ///
     /// This is the block's context and the basis for its CSS class
@@ -65,11 +65,11 @@ impl QuoteType {
     }
 }
 
-impl std::fmt::Debug for QuoteType {
+impl std::fmt::Debug for QuoteBlockType {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
-            Self::Quote => write!(f, "QuoteType::Quote"),
-            Self::Verse => write!(f, "QuoteType::Verse"),
+            Self::Quote => write!(f, "QuoteBlockType::Quote"),
+            Self::Verse => write!(f, "QuoteBlockType::Verse"),
         }
     }
 }
@@ -94,7 +94,7 @@ impl std::fmt::Debug for QuoteType {
 ///   `quote` block with the [`Simple`](ContentModel::Simple) content model.
 #[derive(Clone, Eq, Hash, PartialEq)]
 pub struct QuoteBlock<'src> {
-    type_: QuoteType,
+    type_: QuoteBlockType,
     content_model: ContentModel,
     content: Option<Content<'src>>,
     blocks: Vec<Block<'src>>,
@@ -146,8 +146,8 @@ impl<'src> QuoteBlock<'src> {
     ) -> Option<MatchAndWarnings<'src, Option<MatchedItem<'src, Self>>>> {
         let style = metadata.attrlist.as_ref().and_then(|a| a.block_style());
         let styled_type = match style {
-            Some("quote") => Some(QuoteType::Quote),
-            Some("verse") => Some(QuoteType::Verse),
+            Some("quote") => Some(QuoteBlockType::Quote),
+            Some("verse") => Some(QuoteBlockType::Verse),
             _ => None,
         };
 
@@ -194,7 +194,11 @@ impl<'src> QuoteBlock<'src> {
         // quote block. Any other style on it (e.g. an admonition label)
         // is ignored.
         if is_quote_delimiter {
-            return Some(Self::parse_delimited(metadata, parser, QuoteType::Quote));
+            return Some(Self::parse_delimited(
+                metadata,
+                parser,
+                QuoteBlockType::Quote,
+            ));
         }
 
         // A Markdown-style blockquote, introduced by a `>` marker.
@@ -211,7 +215,7 @@ impl<'src> QuoteBlock<'src> {
     fn parse_delimited(
         metadata: &BlockMetadata<'src>,
         parser: &mut Parser,
-        type_: QuoteType,
+        type_: QuoteBlockType,
     ) -> MatchAndWarnings<'src, Option<MatchedItem<'src, Self>>> {
         let delimiter = metadata.block_start.take_normalized_line();
 
@@ -234,7 +238,7 @@ impl<'src> QuoteBlock<'src> {
 
         let (content_model, content, blocks, mut warnings) = match type_ {
             // A quote block contains other blocks.
-            QuoteType::Quote => {
+            QuoteBlockType::Quote => {
                 // A `== …` line inside the quote block is literal content, not
                 // a section heading; suppress section
                 // recognition for the nested parse (saved and
@@ -255,7 +259,7 @@ impl<'src> QuoteBlock<'src> {
 
             // A verse block preserves its content verbatim (line breaks
             // included), with normal substitutions applied.
-            QuoteType::Verse => {
+            QuoteBlockType::Verse => {
                 let content = render_verbatim(inside_delimiters, parser);
                 (ContentModel::Simple, Some(content), vec![], vec![])
             }
@@ -296,7 +300,7 @@ impl<'src> QuoteBlock<'src> {
     fn parse_styled_paragraph(
         metadata: &BlockMetadata<'src>,
         parser: &mut Parser,
-        type_: QuoteType,
+        type_: QuoteBlockType,
         parent_list_markers: Option<&[ListItemMarker<'src>]>,
         is_continuation: bool,
     ) -> Option<MatchAndWarnings<'src, Option<MatchedItem<'src, Self>>>> {
@@ -382,7 +386,7 @@ impl<'src> QuoteBlock<'src> {
         Some(MatchAndWarnings {
             item: Some(MatchedItem {
                 item: Self {
-                    type_: QuoteType::Quote,
+                    type_: QuoteBlockType::Quote,
                     content_model: ContentModel::Simple,
                     content: Some(content),
                     blocks: vec![],
@@ -504,7 +508,7 @@ impl<'src> QuoteBlock<'src> {
         Some(MatchAndWarnings {
             item: Some(MatchedItem {
                 item: Self {
-                    type_: QuoteType::Quote,
+                    type_: QuoteBlockType::Quote,
                     content_model: ContentModel::Compound,
                     content: None,
                     blocks: vec![],
@@ -521,7 +525,7 @@ impl<'src> QuoteBlock<'src> {
     }
 
     /// Returns the blockquote type (quote or verse).
-    pub fn type_(&self) -> QuoteType {
+    pub fn type_(&self) -> QuoteBlockType {
         self.type_
     }
 
@@ -934,7 +938,7 @@ mod tests {
     use std::ops::Deref;
 
     use crate::{
-        blocks::{Block, ContentModel, IsBlock, QuoteBlock, QuoteType},
+        blocks::{Block, ContentModel, IsBlock, QuoteBlock, QuoteBlockType},
         tests::prelude::*,
     };
 
@@ -958,24 +962,30 @@ mod tests {
     }
 
     mod quote_type {
-        use crate::blocks::QuoteType;
+        use crate::blocks::QuoteBlockType;
 
         #[test]
         fn as_str() {
-            assert_eq!(QuoteType::Quote.as_str(), "quote");
-            assert_eq!(QuoteType::Verse.as_str(), "verse");
+            assert_eq!(QuoteBlockType::Quote.as_str(), "quote");
+            assert_eq!(QuoteBlockType::Verse.as_str(), "verse");
         }
 
         #[test]
         fn impl_debug() {
-            assert_eq!(format!("{:?}", QuoteType::Quote), "QuoteType::Quote");
-            assert_eq!(format!("{:?}", QuoteType::Verse), "QuoteType::Verse");
+            assert_eq!(
+                format!("{:?}", QuoteBlockType::Quote),
+                "QuoteBlockType::Quote"
+            );
+            assert_eq!(
+                format!("{:?}", QuoteBlockType::Verse),
+                "QuoteBlockType::Verse"
+            );
         }
 
         #[test]
         fn impl_clone() {
             // Silly test to mark the #[derive(...)] line as covered.
-            let v1 = QuoteType::Quote;
+            let v1 = QuoteBlockType::Quote;
             let v2 = v1;
             assert_eq!(v1, v2);
         }
@@ -986,7 +996,7 @@ mod tests {
         let block = parse_one("____\nA quote.\n\nWith two paragraphs.\n____");
         let quote = as_quote(&block);
 
-        assert_eq!(quote.type_(), QuoteType::Quote);
+        assert_eq!(quote.type_(), QuoteBlockType::Quote);
         assert_eq!(quote.content_model(), ContentModel::Compound);
         assert_eq!(quote.raw_context().deref(), "quote");
         assert!(quote.content().is_none());
@@ -1012,7 +1022,7 @@ mod tests {
         let block = parse_one("[quote,Albert Einstein]\nA person who never made a mistake.");
         let quote = as_quote(&block);
 
-        assert_eq!(quote.type_(), QuoteType::Quote);
+        assert_eq!(quote.type_(), QuoteBlockType::Quote);
         assert_eq!(quote.content_model(), ContentModel::Simple);
         assert_eq!(
             quote.content().unwrap().rendered_html(),
@@ -1031,7 +1041,7 @@ mod tests {
         let block = parse_one("[verse,Carl Sandburg,Fog]\nThe fog comes\non little cat feet.");
         let quote = as_quote(&block);
 
-        assert_eq!(quote.type_(), QuoteType::Verse);
+        assert_eq!(quote.type_(), QuoteBlockType::Verse);
         assert_eq!(quote.content_model(), ContentModel::Simple);
         assert_eq!(quote.raw_context().deref(), "verse");
         assert_eq!(
@@ -1047,7 +1057,7 @@ mod tests {
         let block = parse_one("[verse]\n____\nA verse\ndelimited block\n____");
         let quote = as_quote(&block);
 
-        assert_eq!(quote.type_(), QuoteType::Verse);
+        assert_eq!(quote.type_(), QuoteBlockType::Verse);
         assert_eq!(quote.content_model(), ContentModel::Simple);
         assert_eq!(
             quote.content().unwrap().rendered_html(),
@@ -1079,7 +1089,7 @@ mod tests {
         let block = parse_one("\"A little rebellion is good.\"\n-- Thomas Jefferson, Volume 11");
         let quote = as_quote(&block);
 
-        assert_eq!(quote.type_(), QuoteType::Quote);
+        assert_eq!(quote.type_(), QuoteBlockType::Quote);
         assert_eq!(quote.content_model(), ContentModel::Simple);
         assert_eq!(
             quote.content().unwrap().rendered_html(),
@@ -1228,7 +1238,7 @@ mod tests {
         let block = parse_one("> A markdown quote.");
         let quote = as_quote(&block);
 
-        assert_eq!(quote.type_(), QuoteType::Quote);
+        assert_eq!(quote.type_(), QuoteBlockType::Quote);
         assert_eq!(quote.content_model(), ContentModel::Compound);
         assert_eq!(quote.blocks().len(), 1);
 
@@ -1328,7 +1338,7 @@ mod tests {
         let quote = as_quote(&block);
         let debug = format!("{quote:?}");
         assert!(debug.starts_with("QuoteBlock {"));
-        assert!(debug.contains("type_: QuoteType::Quote"));
+        assert!(debug.contains("type_: QuoteBlockType::Quote"));
     }
 
     #[test]
@@ -1336,7 +1346,7 @@ mod tests {
         // Silly test to mark the #[derive(...)] line as covered.
         let block = parse_one("____\nclone me\n____");
         let quote = as_quote(&block).clone();
-        assert_eq!(quote.type_(), QuoteType::Quote);
+        assert_eq!(quote.type_(), QuoteBlockType::Quote);
     }
 
     #[test]

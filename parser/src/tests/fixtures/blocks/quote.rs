@@ -2,13 +2,13 @@ use std::fmt;
 
 use crate::{
     HasSpan,
-    blocks::{ContentModel, IsBlock, QuoteType},
+    blocks::{ContentModel, IsBlock, QuoteBlockType},
     tests::fixtures::{Span, attributes::Attrlist, blocks::Block, content::Content},
 };
 
 #[derive(Eq, PartialEq)]
 pub(crate) struct QuoteBlock {
-    pub type_: QuoteType,
+    pub type_: QuoteBlockType,
     pub content_model: ContentModel,
     pub content: Option<Content>,
     pub blocks: &'static [Block],
