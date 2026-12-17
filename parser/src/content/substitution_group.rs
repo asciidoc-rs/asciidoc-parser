@@ -441,7 +441,9 @@ impl SubstitutionGroup {
             // attributes this content was written under, which by then the
             // parse has moved on from (`:imagesdir:`, `:icons:` and
             // `:data-uri:` all rebind for everything after them). Retain them
-            // here, where "now" is still this point in the document.
+            // here, where "now" is still this point in the document, together
+            // with the parse's path resolver and file handlers, so the fold
+            // needs no parser.
             //
             // Retained for **every** content, not just the ones the crate
             // itself re-renders (a deferred cross-reference, via
@@ -453,7 +455,7 @@ impl SubstitutionGroup {
             // which is the least forgivable shape for a bug to take. The
             // snapshot is `Arc`-shared internally, so retaining one allocates
             // nothing beyond its box.
-            content.set_render_attributes(parser.snapshot_attributes());
+            content.set_render_snapshot(parser.render_snapshot());
         }
     }
 

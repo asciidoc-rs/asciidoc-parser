@@ -980,7 +980,7 @@ impl InlineRenderer for HtmlInlineRenderer {
         if context.safe_mode() < SafeMode::Secure
             && context.is_attribute_set("data-uri")
             && !is_uri_ish(target_image_path)
-            && let Some(handler) = context.image_file_handler.as_ref()
+            && let Some(handler) = context.config.image_file_handler.as_ref()
             && let Some(bytes) = handler.resolve_image(&normalized, context)
         {
             let mimetype = data_uri_mimetype(target_image_path);
@@ -1883,7 +1883,7 @@ fn normalize_web_path(
     if preserve_uri_target && is_uri_ish(target) {
         encode_spaces_in_uri(target)
     } else {
-        context.path_resolver.web_path(target, start)
+        context.config.path_resolver.web_path(target, start)
     }
 }
 
@@ -1972,7 +1972,7 @@ fn read_svg_contents(
     height: Option<&str>,
     context: &RenderContext,
 ) -> Option<String> {
-    let handler = context.svg_file_handler.as_ref()?;
+    let handler = context.config.svg_file_handler.as_ref()?;
     let mut svg = handler.resolve_svg(src, context)?;
 
     // Strip anything that precedes the opening `<svg>` tag (e.g. `<?xml … ?>`).

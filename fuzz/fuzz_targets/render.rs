@@ -17,12 +17,11 @@ fuzz_target!(|data: &[u8]| {
         return;
     };
 
-    let parser = Parser::default();
-    let doc = parser.clone().parse(source);
-    exercise_document(&doc, &parser);
+    let doc = Parser::default().parse(source);
+    exercise_document(&doc);
 });
 
-fn exercise_document(doc: &Document, parser: &Parser) {
+fn exercise_document(doc: &Document) {
     let _ = doc.doctitle();
     let _ = doc.doctitle_sanitized();
     let _ = doc.subtitle();
@@ -37,11 +36,11 @@ fn exercise_document(doc: &Document, parser: &Parser) {
 
     let selector = BlockSelector::new().traverse_documents(true);
     for block in doc.find_blocks(&selector) {
-        exercise_block(block, parser);
+        exercise_block(block);
     }
 }
 
-fn exercise_block(block: &Block<'_>, parser: &Parser) {
+fn exercise_block(block: &Block<'_>) {
     let _ = block.rendered_html_content();
     let _ = block.inlines();
     let _ = block.resolved_context();
@@ -54,22 +53,22 @@ fn exercise_block(block: &Block<'_>, parser: &Parser) {
     let _ = block.number();
 
     if let Some(title) = block.title_content() {
-        exercise_content(title, parser);
+        exercise_content(title);
     }
 
     match block {
-        Block::Simple(simple) => exercise_content(simple.content(), parser),
-        Block::RawDelimited(raw) => exercise_content(raw.content(), parser),
+        Block::Simple(simple) => exercise_content(simple.content()),
+        Block::RawDelimited(raw) => exercise_content(raw.content()),
 
         Block::Quote(quote) => {
             if let Some(content) = quote.content() {
-                exercise_content(content, parser);
+                exercise_content(content);
             }
         }
 
         Block::Admonition(admonition) => {
             if let Some(content) = admonition.content() {
-                exercise_content(content, parser);
+                exercise_content(content);
             }
         }
 
@@ -88,7 +87,7 @@ fn exercise_block(block: &Block<'_>, parser: &Parser) {
             for row in rows {
                 for cell in row.cells() {
                     if let TableCellContent::Simple(content) = cell.content() {
-                        exercise_content(content, parser);
+                        exercise_content(content);
                     }
                 }
             }
@@ -98,8 +97,8 @@ fn exercise_block(block: &Block<'_>, parser: &Parser) {
     }
 }
 
-fn exercise_content(content: &Content<'_>, parser: &Parser) {
+fn exercise_content(content: &Content<'_>) {
     let _ = content.rendered_html();
     let _ = content.inlines();
-    let _ = content.render_with(&HtmlInlineRenderer::new(), parser);
+    let _ = content.render_with(&HtmlInlineRenderer::new());
 }

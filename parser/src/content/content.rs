@@ -8,8 +8,8 @@ use crate::{
     content::Passthrough,
     inlines::{InlineNode, Ref, RefVariant},
     parser::{
-        InlineRenderer, ReferenceResolver, ReferenceWarnings, RenderContext, ResolutionContext,
-        ResolvedAttributes, ResolvedReference, XrefRenderParams,
+        InlineRenderer, ReferenceResolver, ReferenceWarnings, RenderContext, RenderSnapshot,
+        ResolutionContext, ResolvedReference, XrefRenderParams,
     },
     strings::CowStr,
 };
@@ -81,10 +81,10 @@ pub struct Content<'src> {
     /// regardless of their trees.
     inlines: Vec<InlineNode<'src>>,
 
-    /// The document attributes as of the point in the document this content
-    /// was parsed — the *order-dependent* half of what a fold of
-    /// [`inlines`](Self::inlines) needs, and the reason it can be folded
-    /// **later than its parse**.
+    /// What a fold of [`inlines`](Self::inlines) needs besides a renderer —
+    /// the document attributes as of the point in the document this content
+    /// was parsed, plus the parse's path resolver and file handlers — and the
+    /// reason it can be folded **later than its parse**, without the parser.
     ///
     /// Retained for **every** content that has been through a substitution
     /// pass ([`SubstitutionGroup::apply`](crate::content::SubstitutionGroup)),
@@ -94,25 +94,17 @@ pub struct Content<'src> {
     /// [`render_with`](Self::render_with) is public and folds *any* content
     /// through a caller's renderer, so retaining the snapshot only for some
     /// content would make that API silently wrong. The full rationale is at the
-    /// `set_render_attributes` call in `SubstitutionGroup::apply_inner`
+    /// `set_render_snapshot` call in `SubstitutionGroup::apply_inner`
     /// (`parser/src/content/substitution_group.rs`). `None` only for content
     /// that never went through that pass.
     ///
-    /// It must be taken *here* rather than read back at resolution time,
-    /// because document attributes are mutable parse state: a `:imagesdir:` or
-    /// `:icons:` line rebinds them for everything after it, so what is in
-    /// effect at the end of a document is not generally what was in effect
-    /// where this content was written.
-    ///
-    /// # Why the attributes and not a whole [`RenderContext`]
-    ///
-    /// A fold also needs the path resolver and the file handlers. Those are
-    /// *parse-wide configuration* rather than document state — they cannot
-    /// change mid-parse — so nothing is lost by not freezing them. Retaining
-    /// them here would keep the parser's handlers alive for as long as the
-    /// [`Document`](crate::Document) does, which buys nothing over asking the
-    /// caller for the parser it already holds. The fold at resolution time
-    /// assembles a `RenderContext` from this plus that configuration.
+    /// The attributes must be taken *here* rather than read back at resolution
+    /// time, because document attributes are mutable parse state: a
+    /// `:imagesdir:` or `:icons:` line rebinds them for everything after it,
+    /// so what is in effect at the end of a document is not generally what was
+    /// in effect where this content was written. The resolver and handlers
+    /// cannot change mid-parse; every content from one parse shares a single
+    /// bundle of them by [`Arc`](std::sync::Arc). See [`RenderSnapshot`].
     ///
     /// Boxed for the same reason [`deferred`](Self::deferred) is, and shared
     /// from the parser by [`Arc`](std::sync::Arc) internally, so retaining one
@@ -120,7 +112,7 @@ pub struct Content<'src> {
     ///
     /// Like [`inlines`](Self::inlines), it is derived rather than identifying,
     /// so it is excluded from [`PartialEq`]/[`Eq`]/[`Hash`] and from [`Debug`].
-    render_attributes: Option<Box<ResolvedAttributes>>,
+    render_snapshot: Option<Box<RenderSnapshot>>,
 }
 
 /// The deferred (cross-reference-bearing) portion of a [`Content`].
@@ -322,13 +314,13 @@ pub(crate) struct OwnedTitle {
     /// instead.
     deferred: Option<DeferredContent>,
 
-    /// The document attributes the title's own content carried, so the rebuilt
+    /// The render snapshot the title's own content carried, so the rebuilt
     /// [`Content`] can still be folded later than its parse — see
-    /// [`Content::render_attributes`]. Carried whether or not the title has
+    /// [`Content::render_snapshot`]. Carried whether or not the title has
     /// any deferred cross-references, since every substituted content retains
     /// them, so the rebuilt [`Content`] holds the same snapshot the original
     /// did.
-    render_attributes: Option<Box<ResolvedAttributes>>,
+    render_snapshot: Option<Box<RenderSnapshot>>,
 }
 
 impl OwnedTitle {
@@ -372,33 +364,32 @@ impl<'src> Content<'src> {
             deferred: None,
             passthroughs: Vec::new(),
             inlines: Vec::new(),
-            render_attributes: None,
+            render_snapshot: None,
         }
     }
 
-    /// The document attributes as of this content's own parse, when they were
-    /// retained — see [`render_attributes`](Self::render_attributes) (the
-    /// field).
+    /// The render snapshot taken at this content's own parse, when it was
+    /// retained — see [`render_snapshot`](Self::render_snapshot) (the field).
     ///
     /// `Some` for every content that has been through a substitution pass,
     /// whether or not it carries a deferred cross-reference, because
     /// [`render_with`](Self::render_with) can fold any content later than its
-    /// parse. See the `set_render_attributes` call in
+    /// parse. See the `set_render_snapshot` call in
     /// `SubstitutionGroup::apply_inner`
     /// (`parser/src/content/substitution_group.rs`) for why.
-    pub(crate) fn render_attributes(&self) -> Option<&ResolvedAttributes> {
-        self.render_attributes.as_deref()
+    pub(crate) fn render_snapshot(&self) -> Option<&RenderSnapshot> {
+        self.render_snapshot.as_deref()
     }
 
-    /// Retains `attributes` as this content's document-attribute state, for
-    /// the fold that will run after resolution.
+    /// Retains `snapshot` as this content's render state, for any fold that
+    /// runs after the parse.
     ///
     /// Called once, from
     /// [`SubstitutionGroup::apply`](crate::content::SubstitutionGroup),
     /// after the pipeline has run and the deferred cross-references (if any)
     /// are known.
-    pub(super) fn set_render_attributes(&mut self, attributes: ResolvedAttributes) {
-        self.render_attributes = Some(Box::new(attributes));
+    pub(super) fn set_render_snapshot(&mut self, snapshot: RenderSnapshot) {
+        self.render_snapshot = Some(Box::new(snapshot));
     }
 
     /// Returns a fully-owned snapshot of this content's rendered text and
@@ -418,7 +409,7 @@ impl<'src> Content<'src> {
     /// retained render attributes, the same pairing [`refold`](Self::refold)
     /// uses. A deferring content always retains them (every content that has
     /// been through a substitution pass does — see
-    /// [`render_attributes`](Self::render_attributes)), so the binding below
+    /// [`render_snapshot`](Self::render_snapshot)), so the binding below
     /// always takes for a title with a tree; it is written as a binding rather
     /// than an unwrap because the invariant lives in the substitution pass, not
     /// in the field's type. The condition's other exit is real:
@@ -429,9 +420,9 @@ impl<'src> Content<'src> {
             let mut d = (**d).clone();
 
             if !self.inlines.is_empty()
-                && let Some(attributes) = self.render_attributes.as_deref()
+                && let Some(snapshot) = self.render_snapshot.as_deref()
             {
-                let context = parser.render_context_with(attributes.clone());
+                let context = snapshot.context();
 
                 let (template, block) =
                     carried_title_template(&self.inlines, &*parser.renderer, &context);
@@ -446,7 +437,7 @@ impl<'src> Content<'src> {
         OwnedTitle {
             rendered: self.rendered.as_ref().to_string(),
             deferred,
-            render_attributes: self.render_attributes.clone(),
+            render_snapshot: self.render_snapshot.clone(),
         }
     }
 
@@ -460,7 +451,7 @@ impl<'src> Content<'src> {
             deferred: title.deferred.map(Box::new),
             passthroughs: Vec::new(),
             inlines: Vec::new(),
-            render_attributes: title.render_attributes,
+            render_snapshot: title.render_snapshot,
         }
     }
 
@@ -482,7 +473,7 @@ impl<'src> Content<'src> {
             deferred: None,
             passthroughs: Vec::new(),
             inlines: Vec::new(),
-            render_attributes: None,
+            render_snapshot: None,
         }
     }
 
@@ -518,36 +509,18 @@ impl<'src> Content<'src> {
     /// `(tree, renderer, context) → String` with no document traversal left to
     /// do.
     ///
-    /// # Why this takes `parser`
+    /// # What the fold reads
     ///
-    /// A fold needs a [`RenderContext`], which
-    /// pairs two things from different places. The **document attributes** are
+    /// A fold needs a [`RenderContext`], and this content retains everything
+    /// one is built from, so no parser is needed. The **document attributes**
+    /// are the ones in effect where this content was written: they are
     /// order-dependent — a `:imagesdir:` or `:icons:` line rebinds them for
-    /// everything after it — so they must be the ones *this content* was
-    /// parsed under, and the content retains them for exactly that reason. The
-    /// **path resolver and file handlers** are parse-wide configuration that
-    /// cannot change mid-parse, so they are not frozen per content; the caller
-    /// supplies them by supplying the parser it already holds.
-    ///
-    /// # Which parser to supply
-    ///
-    /// The one that parsed this content, or any clone of the same configured
-    /// parser — clones share their configuration, so a multi-threaded pipeline
-    /// can render each document with its worker's own clone (see [`Parser`]'s
-    /// "Threads" section). Nothing in the type system ties a content to its
-    /// parser — a `Content` holds no reference to it — so this is a contract
-    /// rather than a guarantee, and it is worth being precise about what a
-    /// caller risks by breaking it.
-    ///
-    /// The **document attributes always come from this content's own
-    /// snapshot**, never from `parser`. Supplying a different parser therefore
-    /// cannot change how a construct is rendered as a function of document
-    /// state: `icons`, `data-uri` and the safe mode are read from the values
-    /// in effect where this content was written, whichever parser is handed
-    /// in. What *does* follow `parser` is its parse-wide configuration —
-    /// the path resolver and the image/SVG file handlers — so a mismatched
-    /// parser resolves image paths and reads embedded files the way *it* was
-    /// configured to.
+    /// everything after it — so `icons`, `data-uri` and the safe mode are read
+    /// as they stood at that point. The **path resolver and image/SVG file
+    /// handlers** are the ones the parse was configured with, shared with the
+    /// parser by reference count. Reconfiguring or dropping the parser
+    /// afterwards does not change either, so a content renders the same way
+    /// on any thread and at any time.
     ///
     /// # Content with no tree
     ///
@@ -556,16 +529,12 @@ impl<'src> Content<'src> {
     /// not interpreted — carries no inline tree and no retained attributes.
     /// There is nothing to fold, so its literal text is returned unchanged,
     /// which is also what [`rendered_html`](Self::rendered_html) gives.
-    pub fn render_with(&self, renderer: &dyn InlineRenderer, parser: &Parser) -> String {
-        let Some(attributes) = self.render_attributes.as_deref() else {
+    pub fn render_with(&self, renderer: &dyn InlineRenderer) -> String {
+        let Some(snapshot) = self.render_snapshot.as_deref() else {
             return self.rendered.to_string();
         };
 
-        crate::content::inline_builder::fold_html(
-            &self.inlines,
-            renderer,
-            &parser.render_context_with(attributes.clone()),
-        )
+        crate::content::inline_builder::fold_html(&self.inlines, renderer, &snapshot.context())
     }
 
     /// Returns the final rendered text, borrowed for the duration of `&self`
@@ -768,7 +737,6 @@ impl<'src> Content<'src> {
         resolver: &dyn ReferenceResolver,
         renderer: &dyn InlineRenderer,
         warnings: &mut ReferenceWarnings<'src>,
-        parser: &Parser,
     ) {
         let source = self.original;
 
@@ -813,7 +781,7 @@ impl<'src> Content<'src> {
         // while its footnotes are exactly the ones needing a fresh rendering.
         // Gating the fold on this content's own deferral would therefore miss
         // the footnotes that most need it.
-        self.collect_own_folded_footnotes(renderer, parser, warnings);
+        self.collect_own_folded_footnotes(renderer, warnings);
 
         // A deferring content is re-rendered by folding its tree; a content
         // with nothing deferred keeps the rendering it has. The one content
@@ -825,17 +793,18 @@ impl<'src> Content<'src> {
         // template through `render_xref_template`.
         //
         // A content with deferred cross-references always has its tree
-        // installed and retains its own attributes (`set_render_attributes`
-        // is called for exactly that content — see
-        // `only_deferred_content_retains_its_render_attributes`), so the
-        // bindings below always take with `resolved_tree`; they are written
-        // as bindings rather than unwraps because the invariant lives in that
-        // pairing, not in the fields' types.
+        // installed and retains a render snapshot (every substituted content
+        // does — see `every_substituted_content_retains_its_render_snapshot`),
+        // so the bindings below always take with `resolved_tree`; they are
+        // written as bindings rather than unwraps because the invariant lives
+        // in the substitution pass, not in the fields' types. The snapshot is
+        // cloned (reference-count bumps only) because the re-fold writes to
+        // `self`.
         if resolved_tree
             && !self.inlines.is_empty()
-            && let Some(attributes) = self.render_attributes.as_deref().cloned()
+            && let Some(snapshot) = self.render_snapshot.as_deref().cloned()
         {
-            self.refold(attributes, renderer, parser);
+            self.refold(&snapshot, renderer);
         }
     }
 
@@ -911,19 +880,17 @@ impl<'src> Content<'src> {
     pub(crate) fn collect_own_folded_footnotes(
         &self,
         renderer: &dyn InlineRenderer,
-        parser: &Parser,
         warnings: &mut ReferenceWarnings<'src>,
     ) {
-        if let Some(attributes) = self.render_attributes.as_deref() {
-            self.collect_folded_footnotes(attributes, renderer, parser, warnings);
+        if let Some(snapshot) = self.render_snapshot.as_deref() {
+            self.collect_folded_footnotes(snapshot, renderer, warnings);
         }
     }
 
     fn collect_folded_footnotes(
         &self,
-        attributes: &ResolvedAttributes,
+        snapshot: &RenderSnapshot,
         renderer: &dyn InlineRenderer,
-        parser: &Parser,
         warnings: &mut ReferenceWarnings<'src>,
     ) {
         let mut found = vec![];
@@ -933,7 +900,7 @@ impl<'src> Content<'src> {
             return;
         }
 
-        let context = parser.render_context_with(attributes.clone());
+        let context = snapshot.context();
 
         for (index, children) in found {
             let rendered = crate::content::inline_builder::fold_html(children, renderer, &context);
@@ -944,13 +911,8 @@ impl<'src> Content<'src> {
         }
     }
 
-    fn refold(
-        &mut self,
-        attributes: ResolvedAttributes,
-        renderer: &dyn InlineRenderer,
-        parser: &Parser,
-    ) {
-        let context = parser.render_context_with(attributes);
+    fn refold(&mut self, snapshot: &RenderSnapshot, renderer: &dyn InlineRenderer) {
+        let context = snapshot.context();
         let folded = crate::content::inline_builder::fold_html(&self.inlines, renderer, &context);
 
         self.rendered = CowStr::from(folded);
@@ -1113,9 +1075,8 @@ impl<'src> Content<'src> {
 pub(crate) fn fold_resolved_title(
     inlines: &[InlineNode<'_>],
     block_ordered: &[Option<ResolvedReference>],
-    attributes: &ResolvedAttributes,
+    snapshot: &RenderSnapshot,
     renderer: &dyn InlineRenderer,
-    parser: &Parser,
 ) -> Option<String> {
     if inlines.is_empty() || count_tree_xrefs(inlines) != block_ordered.len() {
         return None;
@@ -1126,7 +1087,7 @@ pub(crate) fn fold_resolved_title(
     let mut next = 0;
     assign_tree_xrefs(&mut tree, block_ordered, &mut next);
 
-    let context = parser.render_context_with(attributes.clone());
+    let context = snapshot.context();
 
     Some(crate::content::inline_builder::fold_html(
         &tree, renderer, &context,
@@ -1743,7 +1704,7 @@ impl<'src> From<Span<'src>> for Content<'src> {
             deferred: None,
             passthroughs: Vec::new(),
             inlines: Vec::new(),
-            render_attributes: None,
+            render_snapshot: None,
         }
     }
 }

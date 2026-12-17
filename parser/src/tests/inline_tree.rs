@@ -1110,7 +1110,7 @@ fn inline_tree_same_target_refs_keep_per_reference_resolution() {
 
     let mut parser = Parser::default();
     let mut doc = parser.parse_deferred("See <<tgt,first>> and <<tgt,second>>.");
-    doc.resolve_references(&PerTextResolver, &HtmlInlineRenderer::new(), &parser);
+    doc.resolve_references(&PerTextResolver, &HtmlInlineRenderer::new());
 
     let hrefs: Vec<String> = collect_refs(&doc)
         .iter()
@@ -1422,17 +1422,13 @@ fn re_resolving_a_title_clears_a_now_unresolved_tree_destination() {
 
     // First pass: the resolver recognizes the target, so the heading's tree
     // xref carries its destination.
-    doc.resolve_references(
-        &FixedResolver(Some("#tgt")),
-        &HtmlInlineRenderer::new(),
-        &parser,
-    );
+    doc.resolve_references(&FixedResolver(Some("#tgt")), &HtmlInlineRenderer::new());
     assert_eq!(title_xref_href(&doc).as_deref(), Some("#tgt"));
 
     // Second pass: the resolver no longer recognizes the target, so the tree
     // xref must fall back to unresolved rather than keep the stale
     // destination.
-    doc.resolve_references(&FixedResolver(None), &HtmlInlineRenderer::new(), &parser);
+    doc.resolve_references(&FixedResolver(None), &HtmlInlineRenderer::new());
     assert_eq!(
         title_xref_href(&doc),
         None,
@@ -1780,14 +1776,10 @@ fn re_resolving_clears_a_now_unresolved_footnote_tree_destination() {
     let mut parser = Parser::default();
     let mut doc = parser.parse_deferred("A claim.footnote:[see <<tgt>>]");
 
-    doc.resolve_references(
-        &FixedResolver(Some("#tgt")),
-        &HtmlInlineRenderer::new(),
-        &parser,
-    );
+    doc.resolve_references(&FixedResolver(Some("#tgt")), &HtmlInlineRenderer::new());
     assert_eq!(footnote_xref_href(&doc).as_deref(), Some("#tgt"));
 
-    doc.resolve_references(&FixedResolver(None), &HtmlInlineRenderer::new(), &parser);
+    doc.resolve_references(&FixedResolver(None), &HtmlInlineRenderer::new());
     assert_eq!(
         footnote_xref_href(&doc),
         None,
@@ -1831,7 +1823,7 @@ fn a_footnotes_rendering_is_refolded_from_its_subtree_at_resolution() {
         .text
         .clone();
 
-    doc.resolve_references(&FixedResolver(Some("#tgt")), &*parser.renderer, &parser);
+    doc.resolve_references(&FixedResolver(Some("#tgt")), &*parser.renderer);
 
     let at_resolution = doc
         .catalog()
