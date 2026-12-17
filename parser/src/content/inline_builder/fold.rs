@@ -934,7 +934,7 @@ mod tests {
             ),
         ];
 
-        let renderer = HtmlInlineRenderer {};
+        let renderer = HtmlInlineRenderer::new();
 
         for (fixture, expected_reftext) in fixtures {
             // Two independent parsers, since a footnote's number is document
@@ -991,7 +991,7 @@ mod tests {
         };
 
         assert_eq!(
-            fold_html(&[raw], &HtmlInlineRenderer {}),
+            fold_html(&[raw], &HtmlInlineRenderer::new()),
             "<b>raw &amp;</b>"
         );
     }
@@ -1008,7 +1008,7 @@ mod tests {
             location,
         };
 
-        assert_eq!(fold_html(&[node], &HtmlInlineRenderer {}), "&#122;");
+        assert_eq!(fold_html(&[node], &HtmlInlineRenderer::new()), "&#122;");
     }
 
     #[test]
@@ -1036,7 +1036,7 @@ mod tests {
 
         // The macro-built equivalent (which carries an attribute list) is the
         // oracle: the two must fold identically.
-        let renderer = HtmlInlineRenderer {};
+        let renderer = HtmlInlineRenderer::new();
         let macro_built = fold_html(&build_src(location), &renderer);
 
         assert_eq!(fold_html(&[hand_built], &renderer), macro_built);
@@ -1062,7 +1062,7 @@ mod tests {
             location,
         }));
 
-        let renderer = HtmlInlineRenderer {};
+        let renderer = HtmlInlineRenderer::new();
 
         assert!(
             fold_html(&[hand_built], &renderer).contains(r#"src="sunset.jpg""#),
@@ -1111,7 +1111,7 @@ mod tests {
         // reference was written. Reading it at fold time would therefore
         // silently re-style a reference that was already styled correctly at
         // the point it was written.
-        let renderer = HtmlInlineRenderer {};
+        let renderer = HtmlInlineRenderer::new();
 
         // A parser whose document-wide `xrefstyle` says `full`, which the
         // fold must ignore in both directions.
@@ -1145,7 +1145,7 @@ mod tests {
     fn fold_xref_honors_each_style_the_node_can_carry() {
         // The complement of the test above: a node carrying `Short` folds as
         // `Short`, with the document-wide `full` again ignored.
-        let renderer = HtmlInlineRenderer {};
+        let renderer = HtmlInlineRenderer::new();
         let nodes = [resolved_xref_with_signifier(Some(XrefStyle::Short))];
 
         let parser = Parser::default().with_intrinsic_attribute(
@@ -1171,7 +1171,7 @@ mod tests {
         // them. The per-character loop is also what keeps `render_char`'s
         // ordinary-character arm exercised now that production callers hand
         // it only specials.
-        let renderer = HtmlInlineRenderer {};
+        let renderer = HtmlInlineRenderer::new();
 
         for text in [
             "",

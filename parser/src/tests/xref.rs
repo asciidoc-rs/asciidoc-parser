@@ -325,7 +325,7 @@ fn unresolved_reference_falls_back_and_warns() {
 
     let catalog = doc.catalog().clone();
     let resolver = CatalogResolver::new(&catalog);
-    let warnings = doc.resolve_references(&resolver, &HtmlInlineRenderer {}, &parser);
+    let warnings = doc.resolve_references(&resolver, &HtmlInlineRenderer::new(), &parser);
 
     assert_eq!(warnings.len(), 1);
     assert_eq!(warnings[0].target, "nope");
@@ -365,7 +365,7 @@ fn xrefstyle_survives_deferred_resolution() {
     // for the target.
     let catalog = doc.catalog().clone();
     let resolver = CatalogResolver::new(&catalog);
-    let warnings = doc.resolve_references(&resolver, &HtmlInlineRenderer {}, &parser);
+    let warnings = doc.resolve_references(&resolver, &HtmlInlineRenderer::new(), &parser);
     assert!(warnings.is_empty());
     assert_eq!(
         first_paragraph(&doc),
@@ -396,7 +396,7 @@ fn host_resolver_can_attach_signifier() {
         )]),
     };
 
-    let warnings = doc.resolve_references(&resolver, &HtmlInlineRenderer {}, &parser);
+    let warnings = doc.resolve_references(&resolver, &HtmlInlineRenderer::new(), &parser);
     assert!(warnings.is_empty());
     assert_eq!(
         first_paragraph(&doc),
@@ -419,7 +419,7 @@ fn reference_to_this_document_by_name_resolves_within_it() {
 
     let catalog = doc.catalog().clone();
     let resolver = CatalogResolver::new(&catalog);
-    let warnings = doc.resolve_references(&resolver, &HtmlInlineRenderer {}, &parser);
+    let warnings = doc.resolve_references(&resolver, &HtmlInlineRenderer::new(), &parser);
 
     assert!(warnings.is_empty());
 
@@ -448,7 +448,7 @@ fn reference_to_this_document_by_explicit_docname_attribute_resolves_within_it()
 
     let catalog = doc.catalog().clone();
     let resolver = CatalogResolver::new(&catalog);
-    let warnings = doc.resolve_references(&resolver, &HtmlInlineRenderer {}, &parser);
+    let warnings = doc.resolve_references(&resolver, &HtmlInlineRenderer::new(), &parser);
 
     assert!(warnings.is_empty());
 
@@ -546,7 +546,7 @@ fn host_resolver_can_override_a_derived_destination() {
     );
 
     let resolver = DerivedRewritingResolver;
-    let warnings = doc.resolve_references(&resolver, &HtmlInlineRenderer {}, &parser);
+    let warnings = doc.resolve_references(&resolver, &HtmlInlineRenderer::new(), &parser);
 
     assert!(warnings.is_empty());
 
@@ -566,7 +566,7 @@ fn derived_destination_stands_when_the_resolver_declines() {
 
     let catalog = doc.catalog().clone();
     let resolver = CatalogResolver::new(&catalog);
-    let warnings = doc.resolve_references(&resolver, &HtmlInlineRenderer {}, &parser);
+    let warnings = doc.resolve_references(&resolver, &HtmlInlineRenderer::new(), &parser);
 
     assert_eq!(warnings.len(), 1);
     assert_eq!(warnings[0].target, "nope");
@@ -623,7 +623,7 @@ fn cross_document_resolution() {
     // Document A still has the pending reference until we resolve it.
     assert!(first_simple(&doc_a).content().has_unresolved_refs());
 
-    let warnings = doc_a.resolve_references(&resolver, &HtmlInlineRenderer {}, &parser);
+    let warnings = doc_a.resolve_references(&resolver, &HtmlInlineRenderer::new(), &parser);
     assert!(warnings.is_empty());
 
     assert_eq!(
@@ -659,7 +659,7 @@ fn xrefstyle_carries_across_documents() {
     }
     let resolver = CrossDocResolver { index };
 
-    let warnings = doc_a.resolve_references(&resolver, &HtmlInlineRenderer {}, &parser);
+    let warnings = doc_a.resolve_references(&resolver, &HtmlInlineRenderer::new(), &parser);
     assert!(warnings.is_empty());
     assert_eq!(
         first_paragraph(&doc_a),
@@ -680,7 +680,7 @@ fn resolution_is_repeatable() {
             ResolvedReference::new("first.html#topic".to_string(), Some("First".to_string())),
         )]),
     };
-    doc.resolve_references(&first, &HtmlInlineRenderer {}, &parser);
+    doc.resolve_references(&first, &HtmlInlineRenderer::new(), &parser);
     assert_eq!(
         first_paragraph(&doc),
         "See <a href=\"first.html#topic\">First</a>."
@@ -692,7 +692,7 @@ fn resolution_is_repeatable() {
             ResolvedReference::new("second.html#topic".to_string(), Some("Second".to_string())),
         )]),
     };
-    doc.resolve_references(&second, &HtmlInlineRenderer {}, &parser);
+    doc.resolve_references(&second, &HtmlInlineRenderer::new(), &parser);
     assert_eq!(
         first_paragraph(&doc),
         "See <a href=\"second.html#topic\">Second</a>."
@@ -714,7 +714,7 @@ fn re_resolution_is_a_full_independent_sweep() {
             ResolvedReference::new("first.html#topic".to_string(), Some("Topic".to_string())),
         )]),
     };
-    let warnings = doc.resolve_references(&knows_topic, &HtmlInlineRenderer {}, &parser);
+    let warnings = doc.resolve_references(&knows_topic, &HtmlInlineRenderer::new(), &parser);
     assert!(warnings.is_empty());
     assert_eq!(
         first_paragraph(&doc),
@@ -726,7 +726,7 @@ fn re_resolution_is_a_full_independent_sweep() {
     let knows_nothing = CrossDocResolver {
         index: HashMap::new(),
     };
-    let warnings = doc.resolve_references(&knows_nothing, &HtmlInlineRenderer {}, &parser);
+    let warnings = doc.resolve_references(&knows_nothing, &HtmlInlineRenderer::new(), &parser);
     assert_eq!(warnings.len(), 1);
     assert_eq!(warnings[0].target, "topic");
     assert_eq!(first_paragraph(&doc), "See <a href=\"#topic\">[topic]</a>.");
@@ -746,7 +746,7 @@ fn footnote_cross_references_resolve_via_host_resolver() {
             ResolvedReference::new("other.html#topic".to_string(), Some("Topic".to_string())),
         )]),
     };
-    let warnings = doc.resolve_references(&resolver, &HtmlInlineRenderer {}, &parser);
+    let warnings = doc.resolve_references(&resolver, &HtmlInlineRenderer::new(), &parser);
 
     assert_eq!(
         doc.catalog().footnotes()[0].text,
@@ -1583,14 +1583,14 @@ mod xrefs_in_titles {
         {
             let catalog = doc.catalog().clone();
             let resolver = CatalogResolver::new(&catalog);
-            doc.resolve_references(&resolver, &HtmlInlineRenderer {}, &parser);
+            doc.resolve_references(&resolver, &HtmlInlineRenderer::new(), &parser);
         }
 
         // A *different*, later resolver sweep — exactly the repeatable-
         // resolution contract `Document::resolve_references` documents —
         // still changes `a`'s rendering. A frozen title could not do this.
         let resolver = DerivedRewritingResolver;
-        doc.resolve_references(&resolver, &HtmlInlineRenderer {}, &parser);
+        doc.resolve_references(&resolver, &HtmlInlineRenderer::new(), &parser);
 
         let sections: Vec<_> = sections(&doc);
         assert_eq!(
@@ -1822,7 +1822,7 @@ mod xrefs_in_titles {
 
         doc.resolve_references(
             &BespokeResolver,
-            &crate::parser::HtmlInlineRenderer {},
+            &crate::parser::HtmlInlineRenderer::new(),
             &Parser::default(),
         );
 
@@ -1866,7 +1866,7 @@ mod xrefs_in_titles {
 
         let warnings = doc.resolve_references(
             &KnowsNothing,
-            &crate::parser::HtmlInlineRenderer {},
+            &crate::parser::HtmlInlineRenderer::new(),
             &parser,
         );
 
@@ -1925,7 +1925,7 @@ mod xrefs_in_titles {
 
         doc.resolve_references(
             &ExternalResolver,
-            &crate::parser::HtmlInlineRenderer {},
+            &crate::parser::HtmlInlineRenderer::new(),
             &Parser::default(),
         );
 

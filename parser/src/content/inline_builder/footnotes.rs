@@ -1056,7 +1056,7 @@ mod tests {
         // The macro stays literal bytes: the level folds back to the source
         // (the unescaped `<`/`>` as `Raw` leaves, emitted as-is).
         assert_eq!(
-            fold_html(&macros_only, &HtmlInlineRenderer {}),
+            fold_html(&macros_only, &HtmlInlineRenderer::new()),
             "x footnote:[note]</a>"
         );
 
@@ -1176,7 +1176,7 @@ mod tests {
 
         let source = "The {product} is great, footnote:[x] right?";
         let nodes = build(Span::new(source), &configure(), None);
-        let folded = fold_html(&nodes, &HtmlInlineRenderer {});
+        let folded = fold_html(&nodes, &HtmlInlineRenderer::new());
 
         assert_eq!(
             folded,
@@ -1294,7 +1294,7 @@ mod tests {
             "\\footnote:[a \\] note]",
         ];
 
-        let renderer = HtmlInlineRenderer {};
+        let renderer = HtmlInlineRenderer::new();
 
         for fixture in fixtures {
             let folded = fold_html(&build_src(Span::new(fixture)), &renderer);
@@ -1318,7 +1318,7 @@ mod tests {
         // one sibling and before another — since that is the only arrangement
         // the two orders disagree about: a nested footnote before every
         // sibling, or after every sibling, numbers the same either way.
-        let renderer = HtmlInlineRenderer {};
+        let renderer = HtmlInlineRenderer::new();
 
         for fixture in [
             // Each container the walk descends into, with a plain sibling on
@@ -1358,7 +1358,7 @@ mod tests {
         // *consumes* that text rather than emitting it, so a `footnote:[…]`
         // written there is never recognized either — nothing is numbered,
         // and a real footnote beside it still takes number 1.
-        let renderer = HtmlInlineRenderer {};
+        let renderer = HtmlInlineRenderer::new();
 
         for fixture in [
             "[[a,see footnote:[note]]] end",
@@ -1517,7 +1517,7 @@ mod tests {
         // warning is raised directly too and does not affect the fold's
         // output bytes — see `build_footnoteref_node`'s doc comment).
         let source = "footnoteref:[disc,a discussion]";
-        let folded = fold_html(&build_src(Span::new(source)), &HtmlInlineRenderer {});
+        let folded = fold_html(&build_src(Span::new(source)), &HtmlInlineRenderer::new());
 
         assert_eq!(folded, golden_macros(source));
 
@@ -1536,7 +1536,7 @@ mod tests {
         // already-defined footnote — the same shape `footnote:id[]` produces,
         // just spelled the deprecated way.
         let source = "footnote:disc[a discussion] then footnoteref:[disc].";
-        let folded = fold_html(&build_src(Span::new(source)), &HtmlInlineRenderer {});
+        let folded = fold_html(&build_src(Span::new(source)), &HtmlInlineRenderer::new());
 
         assert_eq!(folded, golden_macros(source));
 
@@ -1555,7 +1555,7 @@ mod tests {
         // the same `InvalidFootnoteReference` diagnostic (see
         // `build_footnoteref_node`'s doc comment).
         let source = "footnoteref:[missing]";
-        let folded = fold_html(&build_src(Span::new(source)), &HtmlInlineRenderer {});
+        let folded = fold_html(&build_src(Span::new(source)), &HtmlInlineRenderer::new());
 
         assert_eq!(folded, golden_macros(source));
 
@@ -1573,7 +1573,7 @@ mod tests {
         // (present, not absent) — a defining occurrence with empty text,
         // unlike the no-comma-at-all `footnoteref:[id]` reference shape.
         let source = "footnoteref:[disc,]";
-        let folded = fold_html(&build_src(Span::new(source)), &HtmlInlineRenderer {});
+        let folded = fold_html(&build_src(Span::new(source)), &HtmlInlineRenderer::new());
 
         assert_eq!(folded, golden_macros(source));
 
@@ -1605,7 +1605,7 @@ mod tests {
         );
 
         assert_eq!(
-            fold_html(&nodes, &HtmlInlineRenderer {}),
+            fold_html(&nodes, &HtmlInlineRenderer::new()),
             golden_macros(source)
         );
     }
@@ -1617,7 +1617,7 @@ mod tests {
         // pins for `footnote:`, through `build_footnoteref_node`'s own
         // (identical) bracket group.
         let source = "footnoteref:[disc,a note ending in a\\]bracket]";
-        let folded = fold_html(&build_src(Span::new(source)), &HtmlInlineRenderer {});
+        let folded = fold_html(&build_src(Span::new(source)), &HtmlInlineRenderer::new());
 
         assert_eq!(folded, golden_macros(source));
 
@@ -1637,7 +1637,7 @@ mod tests {
         // backslash — and, with no comma at all, the whole bracket is that id
         // (an unresolved reference, rendered as written).
         let source = "footnoteref:[a note ending in a\\]bracket]";
-        let folded = fold_html(&build_src(Span::new(source)), &HtmlInlineRenderer {});
+        let folded = fold_html(&build_src(Span::new(source)), &HtmlInlineRenderer::new());
 
         assert_eq!(folded, golden_macros(source));
 
@@ -1661,7 +1661,7 @@ mod tests {
             ("footnote:[a note ending in a\\]bracket]", 11),
             ("footnote:disc[a note ending in a\\]bracket]", 15),
         ] {
-            let folded = fold_html(&build_src(Span::new(source)), &HtmlInlineRenderer {});
+            let folded = fold_html(&build_src(Span::new(source)), &HtmlInlineRenderer::new());
 
             assert_eq!(
                 folded,
@@ -1712,7 +1712,7 @@ mod tests {
         // fixes: numbering must follow true left-to-right source order, not
         // tree depth.
         let source = "footnote:[outer] *footnote:[inner]*";
-        let folded = fold_html(&build_src(Span::new(source)), &HtmlInlineRenderer {});
+        let folded = fold_html(&build_src(Span::new(source)), &HtmlInlineRenderer::new());
 
         assert_eq!(folded, golden_macros(source));
 
@@ -1739,7 +1739,7 @@ mod tests {
         // `a_footnote_nested_in_link_text_is_a_documented_divergence`
         // just below, which explains why that direction can never be clean).
         let source = "footnote:[outer] footnote:[see link:https://example.org[inner]]";
-        let folded = fold_html(&build_src(Span::new(source)), &HtmlInlineRenderer {});
+        let folded = fold_html(&build_src(Span::new(source)), &HtmlInlineRenderer::new());
 
         assert_eq!(folded, golden_macros(source));
 
@@ -1797,7 +1797,7 @@ mod tests {
         let link = assert_link(&nodes[0]);
         assert_text(&link.children[0], "footnote:[note", 1, 26);
 
-        let folded = fold_html(&nodes, &HtmlInlineRenderer {});
+        let folded = fold_html(&nodes, &HtmlInlineRenderer::new());
         assert_eq!(
             folded,
             "<a href=\"https://example.org\">footnote:[note</a>]"
@@ -1891,7 +1891,7 @@ mod tests {
             assert_eq!(
                 crate::content::inline_builder::fold_html(
                     &nodes,
-                    &HtmlInlineRenderer {},
+                    &HtmlInlineRenderer::new(),
                     &expanding_parser().render_context()
                 ),
                 golden_normal(source, &expanding_parser()),
@@ -1960,7 +1960,7 @@ and another.footnote:[note two]",
                 None,
             );
 
-            let folded = fold_html(&nodes, &HtmlInlineRenderer {});
+            let folded = fold_html(&nodes, &HtmlInlineRenderer::new());
 
             assert_eq!(
                 folded,
@@ -1995,7 +1995,7 @@ and another.footnote:[note two]",
         assert!(reference.is_reference);
 
         assert_eq!(
-            fold_html(&nodes, &HtmlInlineRenderer {}),
+            fold_html(&nodes, &HtmlInlineRenderer::new()),
             golden_macros(source)
         );
     }
@@ -2054,7 +2054,7 @@ and another.footnote:[note two]",
             assert_eq!(
                 crate::content::inline_builder::fold_html(
                     inlines,
-                    &HtmlInlineRenderer {},
+                    &HtmlInlineRenderer::new(),
                     &Parser::default().render_context()
                 ),
                 rendered,

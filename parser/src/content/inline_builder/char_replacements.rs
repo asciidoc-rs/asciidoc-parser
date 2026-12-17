@@ -792,7 +792,7 @@ mod tests {
         ] {
             assert_eq!(
                 golden_replacements(source),
-                fold_html(&build_src(Span::new(source)), &HtmlInlineRenderer {}),
+                fold_html(&build_src(Span::new(source)), &HtmlInlineRenderer::new()),
                 "fold diverged from golden for {source:?}"
             );
         }
@@ -824,7 +824,7 @@ mod tests {
         // level owns. If that lands, fold this fixture into the corpus above.
         let source = "*[width=10]#x --# --*";
 
-        let folded = fold_html(&build_src(Span::new(source)), &HtmlInlineRenderer {});
+        let folded = fold_html(&build_src(Span::new(source)), &HtmlInlineRenderer::new());
 
         assert_ne!(
             folded,
@@ -843,7 +843,7 @@ mod tests {
 
         assert_eq!(
             golden_replacements(source),
-            fold_html(&build_src(Span::new(source)), &HtmlInlineRenderer {}),
+            fold_html(&build_src(Span::new(source)), &HtmlInlineRenderer::new()),
         );
     }
 
@@ -976,7 +976,7 @@ mod tests {
             "a_b_c",
         ];
 
-        let renderer = HtmlInlineRenderer {};
+        let renderer = HtmlInlineRenderer::new();
 
         for fixture in fixtures {
             let folded = fold_html(&build_src(Span::new(fixture)), &renderer);
@@ -1014,7 +1014,7 @@ mod tests {
         // a numeric entity.
         assert_replacement(&nodes[0], "\u{a9}", "(C)");
 
-        assert_eq!(fold_html(&nodes, &HtmlInlineRenderer {}), "&#169;");
+        assert_eq!(fold_html(&nodes, &HtmlInlineRenderer::new()), "&#169;");
     }
 
     #[test]
@@ -1074,7 +1074,7 @@ mod tests {
 
         assert_text(&nodes[1], " 2026", 1, 7);
 
-        assert_eq!(fold_html(&nodes, &HtmlInlineRenderer {}), "&copy; 2026");
+        assert_eq!(fold_html(&nodes, &HtmlInlineRenderer::new()), "&copy; 2026");
     }
 
     #[test]
@@ -1091,7 +1091,7 @@ mod tests {
         );
 
         assert_eq!(
-            fold_html(&nodes, &HtmlInlineRenderer {}),
+            fold_html(&nodes, &HtmlInlineRenderer::new()),
             golden_replacements("\\(C)")
         );
     }
@@ -1209,7 +1209,7 @@ mod tests {
                     let nodes = build_src(Span::new(&source));
 
                     assert_eq!(
-                        fold_html(&nodes, &HtmlInlineRenderer {}),
+                        fold_html(&nodes, &HtmlInlineRenderer::new()),
                         golden_replacements(&source),
                         "fold diverged from golden for {source:?}"
                     );

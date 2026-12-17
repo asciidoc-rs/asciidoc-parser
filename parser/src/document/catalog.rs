@@ -703,7 +703,7 @@ mod tests {
             }
         }
 
-        let renderer = HtmlInlineRenderer {};
+        let renderer = HtmlInlineRenderer::new();
         let source = Span::new("irrelevant");
 
         // The crate's own resolver over an empty catalog, rather than a stub:

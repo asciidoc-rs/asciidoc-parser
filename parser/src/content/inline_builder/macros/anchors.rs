@@ -1688,7 +1688,7 @@ mod tests {
             "[[[id]]]",
         ];
 
-        let renderer = HtmlInlineRenderer {};
+        let renderer = HtmlInlineRenderer::new();
 
         for fixture in fixtures {
             let folded = fold_html(&build_src(Span::new(fixture)), &renderer);
@@ -1782,7 +1782,7 @@ mod tests {
         );
 
         assert_eq!(
-            fold_html(&nodes, &HtmlInlineRenderer {}),
+            fold_html(&nodes, &HtmlInlineRenderer::new()),
             golden_macros(source)
         );
     }
@@ -1839,7 +1839,7 @@ mod tests {
             );
 
             assert_eq!(
-                fold_html(&nodes, &HtmlInlineRenderer {}),
+                fold_html(&nodes, &HtmlInlineRenderer::new()),
                 golden_macros(source),
                 "fold diverged for {source:?}"
             );
@@ -1876,7 +1876,7 @@ mod tests {
             assert_eq!(
                 crate::content::inline_builder::fold_html(
                     inlines,
-                    &HtmlInlineRenderer {},
+                    &HtmlInlineRenderer::new(),
                     &crate::Parser::default().render_context()
                 ),
                 rendered,
@@ -1917,7 +1917,7 @@ mod tests {
             other => panic!("expected a reference text of the span itself, got {other:?}"),
         }
 
-        let folded = fold_html(&nodes, &HtmlInlineRenderer {});
+        let folded = fold_html(&nodes, &HtmlInlineRenderer::new());
         assert_eq!(folded, golden_macros(source));
 
         // The consumed span does not render into the flow.
@@ -1981,7 +1981,7 @@ mod tests {
 
         let folded = crate::content::inline_builder::fold_html(
             &nodes,
-            &HtmlInlineRenderer {},
+            &HtmlInlineRenderer::new(),
             &parser.render_context(),
         );
 
@@ -2027,7 +2027,7 @@ mod tests {
 
         let folded = crate::content::inline_builder::fold_html(
             &nodes,
-            &HtmlInlineRenderer {},
+            &HtmlInlineRenderer::new(),
             &parser.render_context(),
         );
         assert_eq!(folded, golden, "fold diverged from the real pipeline");
@@ -2075,7 +2075,7 @@ mod tests {
         let golden = golden_attributes_with(source, &parser);
         let folded = crate::content::inline_builder::fold_html(
             &nodes,
-            &HtmlInlineRenderer {},
+            &HtmlInlineRenderer::new(),
             &parser.render_context(),
         );
         assert_eq!(folded, golden, "fold diverged from the frozen recording");
@@ -2396,7 +2396,7 @@ mod tests {
         ];
 
         let parser = biblio_parser();
-        let renderer = HtmlInlineRenderer {};
+        let renderer = HtmlInlineRenderer::new();
 
         for fixture in fixtures {
             let folded = crate::content::inline_builder::fold_html(
@@ -2515,7 +2515,7 @@ mod tests {
 
         let folded = crate::content::inline_builder::fold_html(
             &nodes,
-            &HtmlInlineRenderer {},
+            &HtmlInlineRenderer::new(),
             &parser.render_context(),
         );
 
@@ -2547,7 +2547,7 @@ mod tests {
 
             let folded = crate::content::inline_builder::fold_html(
                 &nodes,
-                &HtmlInlineRenderer {},
+                &HtmlInlineRenderer::new(),
                 &parser.render_context(),
             );
 
@@ -2595,7 +2595,7 @@ mod tests {
 
             let folded = crate::content::inline_builder::fold_html(
                 &nodes,
-                &HtmlInlineRenderer {},
+                &HtmlInlineRenderer::new(),
                 &parser.render_context(),
             );
 
@@ -2800,7 +2800,7 @@ mod tests {
             assert_eq!(
                 crate::content::inline_builder::fold_html(
                     inlines,
-                    &HtmlInlineRenderer {},
+                    &HtmlInlineRenderer::new(),
                     &Parser::default().render_context(),
                 ),
                 rendered,

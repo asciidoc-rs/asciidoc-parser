@@ -596,7 +596,7 @@ impl Default for Parser {
             attribute_values: Arc::new(HashMap::new()),
             baseline_attribute_values: Arc::new(HashMap::new()),
             default_attribute_values: built_in_default_values(),
-            renderer: Rc::new(HtmlInlineRenderer {}),
+            renderer: Rc::new(HtmlInlineRenderer::new()),
             primary_file_name: None,
             path_resolver: Rc::new(DefaultPathResolver::default()),
             include_file_handler: None,

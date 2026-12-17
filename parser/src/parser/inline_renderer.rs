@@ -507,15 +507,27 @@ fn join_cow_strs(parts: &[CowStr<'_>], sep: &str) -> String {
 
 /// Implementation of [`InlineRenderer`] that renders substitutions
 /// for common HTML-based applications.
-#[derive(Debug)]
+///
+/// Construct one with [`HtmlInlineRenderer::new()`] or
+/// [`HtmlInlineRenderer::default()`]. The type is `#[non_exhaustive]`, so it
+/// cannot be built with a struct literal outside this crate; that leaves room
+/// to add configuration to it later without breaking downstream code.
+#[derive(Clone, Copy, Debug, Default)]
+#[non_exhaustive]
 pub struct HtmlInlineRenderer {}
 
 /// The shared HTML renderer to which [`InlineRenderer`]'s default
 /// method bodies delegate. It is stateless, so a single `const` instance serves
 /// every delegation.
-const DEFAULT_HTML_RENDERER: HtmlInlineRenderer = HtmlInlineRenderer {};
+const DEFAULT_HTML_RENDERER: HtmlInlineRenderer = HtmlInlineRenderer::new();
 
 impl HtmlInlineRenderer {
+    /// Creates a new HTML inline renderer.
+    #[must_use]
+    pub const fn new() -> Self {
+        Self {}
+    }
+
     /// Resolve an image target to a `src`/`data` reference, honoring a
     /// macro-level `imagesdir` attribute.
     ///
@@ -2132,6 +2144,38 @@ mod tests {
     use crate::{Span, attributes::Attrlist};
 
     #[test]
+    fn new_default_and_copies_render_alike() {
+        // `new()` and `Default` are the public ways to build the renderer (its
+        // struct literal is `#[non_exhaustive]`), and it is `Copy` while it
+        // stays stateless. All of them must yield the same renderer.
+        let from_new = HtmlInlineRenderer::new();
+        let from_default = HtmlInlineRenderer::default();
+        let copied = from_new;
+        #[allow(clippy::clone_on_copy)]
+        let cloned = from_default.clone();
+
+        let attrlist = Attrlist::empty(Span::new(""));
+        let render = |renderer: &HtmlInlineRenderer| {
+            let mut dest = String::new();
+            renderer.render_styled(
+                QuoteType::Strong,
+                QuoteScope::Constrained,
+                &attrlist,
+                None,
+                "text",
+                &mut dest,
+            );
+            dest
+        };
+
+        let expected = "<strong>text</strong>";
+        assert_eq!(render(&from_new), expected);
+        assert_eq!(render(&from_default), expected);
+        assert_eq!(render(&copied), expected);
+        assert_eq!(render(&cloned), expected);
+    }
+
+    #[test]
     fn a_mark_carrying_an_id_or_a_role_renders_as_a_span() {
         // Asciidoctor renders `#text#` as `<mark>`, but a *styled* one — given
         // an id or a role — as a `<span>` instead. The builder reaches the same
@@ -2142,7 +2186,7 @@ mod tests {
         // and a caller folding a node it built itself can present exactly that
         // combination — so the reference backend has to answer for it, and this
         // pins the answer.
-        let renderer = HtmlInlineRenderer {};
+        let renderer = HtmlInlineRenderer::new();
         let attrlist = Attrlist::empty(Span::new(""));
 
         let mut dest = String::new();
