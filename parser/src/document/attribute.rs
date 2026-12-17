@@ -279,7 +279,10 @@ impl InterpretedValue {
         let value = folded.as_deref().unwrap_or_else(|| raw_value.data());
 
         if let Some(captures) = ATTRIBUTE_ENTRY_PASS_MACRO.captures(value) {
-            let inner = captures.get(2).map_or("", |m| m.as_str());
+            // Group 2 (`(.*)`) always participates when the regex matches.
+            #[allow(clippy::unwrap_used)]
+            let inner_match = captures.get(2).unwrap();
+            let inner = inner_match.as_str();
 
             let rendered = match captures.get(1).map(|m| m.as_str()) {
                 // `pass:[…]` with no substitution list keeps its content
@@ -288,7 +291,13 @@ impl InterpretedValue {
 
                 Some(subs) => {
                     let (group, _invalid) = SubstitutionGroup::from_custom_string(None, subs);
-                    let mut inner_content = Content::from(Span::new(inner));
+                    let mut inner_content = if folded.is_none() {
+                        Content::from(raw_value.slice(inner_match.range()))
+                    } else {
+                        let mut content = Content::from(*raw_value);
+                        content.rendered = CowStr::Boxed(inner.to_owned().into_boxed_str());
+                        content
+                    };
                     group.apply(&mut inner_content, parser, None);
                     inner_content.rendered_html().to_string()
                 }
@@ -1554,5 +1563,63 @@ mod tests {
                 assert_eq!(debug_output, "InterpretedValue::Unset");
             }
         }
+    }
+
+    #[test]
+    fn pass_macro_attribute_entry_preserves_document_relative_warning_span() {
+        let mut parser = Parser::default().with_intrinsic_attribute(
+            "attribute-missing",
+            "warn",
+            ModificationContext::ApiOrDocumentBody,
+        );
+        let doc = parser.parse("= Café\n:foo: pass:a[abcde {x}]");
+        let warnings: Vec<_> = doc.warnings().collect();
+
+        let [warning] = warnings.as_slice() else {
+            panic!("expected 1 warning, got {warnings:?}");
+        };
+
+        assert_eq!(
+            warning.warning,
+            WarningType::SkippingReferenceToMissingAttribute("x".to_string()),
+        );
+        assert_eq!(
+            warning.source,
+            Span {
+                data: "{x}",
+                line: 2,
+                col: 20,
+                offset: 27,
+            },
+        );
+    }
+
+    #[test]
+    fn folded_pass_macro_attribute_entry_anchors_warning_on_raw_value() {
+        let mut parser = Parser::default().with_intrinsic_attribute(
+            "attribute-missing",
+            "warn",
+            ModificationContext::ApiOrDocumentBody,
+        );
+        let doc = parser.parse("= Café\n:foo: pass:a[abcde \\\n{x}]");
+        let warnings: Vec<_> = doc.warnings().collect();
+
+        let [warning] = warnings.as_slice() else {
+            panic!("expected 1 warning, got {warnings:?}");
+        };
+
+        assert_eq!(
+            warning.warning,
+            WarningType::SkippingReferenceToMissingAttribute("x".to_string()),
+        );
+        assert_eq!(
+            warning.source,
+            Span {
+                data: "pass:a[abcde \\\n{x}]",
+                line: 2,
+                col: 7,
+                offset: 14,
+            },
+        );
     }
 }

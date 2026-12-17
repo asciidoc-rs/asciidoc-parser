@@ -64,6 +64,15 @@ pub struct Author {
 }
 
 impl Author {
+    /// Parse a single author from an implicit author-line `source` span.
+    ///
+    /// Preserves `source`'s document-relative offsets so any
+    /// `attribute-missing` warning recorded during header substitution points
+    /// at the author line rather than resetting to byte offset 0.
+    pub(crate) fn parse_from_line(source: Span<'_>, parser: &Parser) -> Option<Self> {
+        Self::parse_span(source, parser, false)
+    }
+
     /// Parse a single author from `source`.
     ///
     /// `names_only` distinguishes the two contexts in which Asciidoctor parses
@@ -75,8 +84,24 @@ impl Author {
     /// most three parts, so a name with four or more parts still assigns
     /// its trailing parts to `lastname` (see issue #758).
     pub(crate) fn parse(source: &str, parser: &Parser, names_only: bool) -> Option<Self> {
-        let source = source.trim();
-        if source.is_empty() {
+        // A raw `&str` here is an `author`, `authors`, or `author_N` attribute
+        // value, which has no document-relative `Span` to anchor a warning on.
+        // Discard any `attribute-missing` warning recorded while partitioning
+        // it. A value set by a document attribute entry was already diagnosed
+        // at that entry by `Attribute::parse`, so a warning here would be a
+        // duplicate. A value supplied through the API is never diagnosed:
+        // Asciidoctor partitions an attribute-supplied author without
+        // substituting attribute references, so it raises no warning for one.
+        let warnings_before = parser.substitution_warnings_len();
+        let author = Self::parse_span(Span::new(source), parser, names_only);
+        parser.truncate_substitution_warnings(warnings_before);
+        author
+    }
+
+    fn parse_span(source: Span<'_>, parser: &Parser, names_only: bool) -> Option<Self> {
+        let source = source.trim_surrounding_whitespace();
+        let data = source.data();
+        if data.is_empty() {
             return None;
         }
 
@@ -84,9 +109,8 @@ impl Author {
         // substitution to individual components afterwards. Special case: If
         // the entire input is a single attribute reference, treat the
         // expanded result as a single name.
-        let is_single_attribute = source.trim().starts_with('{')
-            && source.trim().ends_with('}')
-            && source.matches('{').count() == 1;
+        let is_single_attribute =
+            data.starts_with('{') && data.ends_with('}') && data.matches('{').count() == 1;
 
         if is_single_attribute {
             // Entire input is a single attribute reference: Expand and treat as
@@ -97,7 +121,7 @@ impl Author {
             // characters. A single reference carries no literal special
             // characters of its own, so the raw and rendered expansions differ
             // only if the referenced attribute's own value was already escaped.
-            let raw_expanded = resolve_attribute_references(source, parser);
+            let raw_expanded = resolve_attribute_references(data, parser);
 
             if names_only {
                 // An attribute-entry value is partitioned *after* its
@@ -112,17 +136,20 @@ impl Author {
                     replace_underscores_with_spaces(raw_expanded),
                 ))
             }
-        } else if let Some(captures) = AUTHOR.captures(source) {
+        } else if let Some(captures) = AUTHOR.captures(data) {
             // Raw input matches author pattern: Extract each component and
             // apply substitutions to it. The rendered components
             // escape literal special characters
             // (`apply_author_subs`); the raw components resolve
             // attribute references only, leaving those characters as written.
-            let (name, firstname, middlename, lastname, email) =
-                matched_parts(&captures, |s| apply_author_subs(s, parser));
+            let (name, firstname, middlename, lastname, email) = matched_parts(&captures, |m| {
+                apply_author_subs(source.slice(m.range()), parser)
+            });
 
             let (raw_name, raw_firstname, raw_middlename, raw_lastname, raw_email) =
-                matched_parts(&captures, |s| resolve_attribute_references(s, parser));
+                matched_parts(&captures, |m| {
+                    resolve_attribute_references(m.as_str(), parser)
+                });
 
             Some(Self {
                 name,
@@ -136,18 +163,18 @@ impl Author {
                 raw_lastname,
                 raw_email,
             })
-        } else if source.contains('{') {
+        } else if data.contains('{') {
             // Input contains attributes that prevent regex match: Expand first,
             // then try parsing.
             let expanded_source = apply_author_subs(source, parser);
-            let raw_expanded = resolve_attribute_references(source, parser);
+            let raw_expanded = resolve_attribute_references(data, parser);
 
             if let Some(captures) = AUTHOR.captures(&expanded_source) {
                 // After expansion, it matches the pattern: Parse normally. The
                 // components are already substituted, so the transform is the
                 // identity here.
                 let (name, firstname, middlename, lastname, email) =
-                    matched_parts(&captures, str::to_string);
+                    matched_parts(&captures, |m| m.as_str().to_string());
 
                 // Derive the raw components from the raw expansion, but only
                 // when it matches the same pattern *and* agrees
@@ -159,7 +186,7 @@ impl Author {
                 let (raw_name, raw_firstname, raw_middlename, raw_lastname, raw_email) =
                     match AUTHOR.captures(&raw_expanded) {
                         Some(raw_captures) if raw_captures.get(4).is_some() == email.is_some() => {
-                            matched_parts(&raw_captures, str::to_string)
+                            matched_parts(&raw_captures, |m| m.as_str().to_string())
                         }
 
                         _ => (
@@ -212,7 +239,7 @@ impl Author {
             // assigning any trailing parts to `lastname`. This path applies no
             // special-characters substitution, so the raw and rendered values
             // are identical.
-            Some(partition_names_only(source, source))
+            Some(partition_names_only(data, data))
         } else {
             // Input doesn't contain attributes and doesn't match the author
             // pattern. Asciidoctor stores the whole line as the author,
@@ -225,7 +252,7 @@ impl Author {
             // any literal `<`, `>`, or `&` is escaped — matching
             // Asciidoctor's `apply_header_subs`. The raw value
             // keeps those characters as written.
-            let raw_name = condense_whitespace(source);
+            let raw_name = condense_whitespace(data);
             let name = apply_author_special_characters(&raw_name, parser);
             Some(single_name_author(name, raw_name))
         }
@@ -671,8 +698,8 @@ fn partition_parts(source: &str, email_split: EmailSplit) -> NameParts {
 /// promoting a lone middle name to the last name and reconstructing `name` from
 /// the parts so interior whitespace is condensed to a single space (matching
 /// Asciidoctor).
-fn matched_parts<F>(
-    captures: &regex::Captures,
+fn matched_parts<'a, F>(
+    captures: &regex::Captures<'a>,
     transform: F,
 ) -> (
     String,
@@ -682,19 +709,21 @@ fn matched_parts<F>(
     Option<String>,
 )
 where
-    F: Fn(&str) -> String,
+    F: Fn(regex::Match<'a>) -> String,
 {
-    let firstname = replace_underscores_with_spaces(transform(&captures[1]));
+    // Group 1 (first name) always participates when `AUTHOR` matches.
+    #[allow(clippy::unwrap_used)]
+    let firstname = replace_underscores_with_spaces(transform(captures.get(1).unwrap()));
 
     let mut middlename = captures
         .get(2)
-        .map(|m| replace_underscores_with_spaces(transform(m.as_str())));
+        .map(|m| replace_underscores_with_spaces(transform(m)));
 
     let mut lastname = captures
         .get(3)
-        .map(|m| replace_underscores_with_spaces(transform(m.as_str())));
+        .map(|m| replace_underscores_with_spaces(transform(m)));
 
-    let email = captures.get(4).map(|m| transform(m.as_str()));
+    let email = captures.get(4).map(transform);
 
     if middlename.is_some() && lastname.is_none() {
         lastname = middlename;
@@ -844,13 +873,16 @@ pub(crate) fn matches_author_pattern(source: &str) -> bool {
 /// second time — exactly as Asciidoctor's header subs behave. Numeric character
 /// references in the literal text are preserved (see
 /// [`apply_author_special_characters`]).
-fn apply_author_subs(source: &str, parser: &Parser) -> String {
-    use crate::{attributes::element_attribute::SplicedValueEscaping, content::apply_attributes};
+fn apply_author_subs(source: Span<'_>, parser: &Parser) -> String {
+    use crate::{
+        attributes::element_attribute::SplicedValueEscaping, content::apply_attributes,
+        strings::CowStr,
+    };
 
-    let with_special_characters = apply_author_special_characters(source, parser);
+    let with_special_characters = apply_author_special_characters(source.data(), parser);
 
-    let span = Span::new(&with_special_characters);
-    let mut content = Content::from(span);
+    let mut content = Content::from(source);
+    content.rendered = CowStr::from(with_special_characters);
 
     apply_attributes(&mut content, parser, SplicedValueEscaping::Verbatim);
 
@@ -1091,7 +1123,13 @@ mod tests {
             let doc =
                 parser.parse(":attribute-missing: warn\n= Doc\nJane {undefined} Smith\n\nbody\n");
 
-            assert_eq!(doc.warnings().count(), 1);
+            let warnings: Vec<_> = doc.warnings().collect();
+            assert_eq!(warnings.len(), 1);
+            let warning = warnings.first().unwrap();
+            assert_eq!(warning.source.data(), "Jane {undefined} Smith");
+            assert_eq!(warning.source.line(), 3);
+            assert_eq!(warning.source.col(), 1);
+            assert_eq!(warning.source.byte_offset(), 31);
         }
 
         #[test]
@@ -1255,6 +1293,123 @@ mod tests {
             // `pass:[]` resolves to an empty value, which describes no author.
             let parser = Parser::default();
             assert!(Author::parse_from_entry("pass:[]", Some(""), &parser).is_none());
+        }
+    }
+
+    mod missing_attribute_spans {
+        #![allow(clippy::panic)]
+
+        use crate::tests::prelude::*;
+
+        #[test]
+        fn author_line_warnings_preserve_document_relative_spans() {
+            let cases = [
+                ("= Café\nab {x}", "x", "ab {x}", 2, 1, 8),
+                ("= A\n<<< {x}", "x", "<<< {x}", 2, 1, 4),
+                ("= Café\nJane <abc{x}>", "x", "abc{x}", 2, 7, 14),
+                ("= Café\n{x}", "x", "{x}", 2, 1, 8),
+                (
+                    "= Café\nFirst Author; Second {x}",
+                    "x",
+                    "Second {x}",
+                    2,
+                    15,
+                    22,
+                ),
+            ];
+
+            for (source, attr_name, expected_data, line, col, offset) in cases {
+                let mut parser = Parser::default().with_intrinsic_attribute(
+                    "attribute-missing",
+                    "warn",
+                    ModificationContext::ApiOrDocumentBody,
+                );
+                let doc = parser.parse(source);
+                let warnings: Vec<_> = doc.warnings().collect();
+
+                let [warning] = warnings.as_slice() else {
+                    panic!("expected 1 warning for {source:?}, got {warnings:?}");
+                };
+
+                assert_eq!(
+                    warning.warning,
+                    WarningType::SkippingReferenceToMissingAttribute(attr_name.to_string()),
+                    "source: {source:?}",
+                );
+                assert_eq!(
+                    warning.source,
+                    Span {
+                        data: expected_data,
+                        line,
+                        col,
+                        offset,
+                    },
+                    "source: {source:?}",
+                );
+            }
+        }
+
+        #[test]
+        fn author_attribute_entries_warn_once_at_entry_span() {
+            for (source, expected_col, expected_offset) in [
+                ("= Café\n:author: ab {x}", 13, 20),
+                ("= Café\n:authors: ab {x}", 14, 21),
+            ] {
+                let mut parser = Parser::default().with_intrinsic_attribute(
+                    "attribute-missing",
+                    "warn",
+                    ModificationContext::ApiOrDocumentBody,
+                );
+                let doc = parser.parse(source);
+                let warnings: Vec<_> = doc.warnings().collect();
+
+                let [warning] = warnings.as_slice() else {
+                    panic!("expected 1 warning for {source:?}, got {warnings:?}");
+                };
+
+                assert_eq!(
+                    warning.warning,
+                    WarningType::SkippingReferenceToMissingAttribute("x".to_string()),
+                    "source: {source:?}",
+                );
+                assert_eq!(
+                    warning.source,
+                    Span {
+                        data: "{x}",
+                        line: 2,
+                        col: expected_col,
+                        offset: expected_offset,
+                    },
+                    "source: {source:?}",
+                );
+            }
+        }
+
+        #[test]
+        fn api_supplied_author_values_do_not_warn() {
+            // Asciidoctor partitions an API-supplied `author` or `authors`
+            // value without substituting attribute references, so a missing
+            // reference in one raises no warning (verified against
+            // Asciidoctor 2.0.26 with `-a authors={missing}`).
+            for (name, value) in [
+                ("authors", "{missing}"),
+                ("authors", "Jane {missing}"),
+                ("author", "{missing}"),
+            ] {
+                let mut parser = Parser::default().with_intrinsic_attribute(
+                    name,
+                    value,
+                    ModificationContext::ApiOrHeader,
+                );
+
+                let doc = parser.parse("= Doc\n:attribute-missing: warn\n");
+                let warnings: Vec<_> = doc.warnings().collect();
+
+                assert!(
+                    warnings.is_empty(),
+                    "{name}={value:?}: expected no warnings, got {warnings:?}",
+                );
+            }
         }
     }
 }
