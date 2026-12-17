@@ -4527,7 +4527,7 @@ mod tests {
         let doc = parser.parse(":sp: not a space!");
 
         assert_eq!(
-            doc.warnings().next().unwrap().warning,
+            doc.warnings().next().unwrap().kind,
             WarningType::AttributeValueIsLocked("sp".to_owned())
         );
 
@@ -4572,7 +4572,7 @@ mod tests {
         let doc = parser.parse(":asciidoc-parser-version: 99.99.99");
 
         assert_eq!(
-            doc.warnings().next().unwrap().warning,
+            doc.warnings().next().unwrap().kind,
             WarningType::AttributeValueIsLocked("asciidoc-parser-version".to_owned())
         );
 
@@ -4622,7 +4622,7 @@ mod tests {
         let doc = parser.parse(":asciidoctor-version: 99.99.99");
 
         assert_eq!(
-            doc.warnings().next().unwrap().warning,
+            doc.warnings().next().unwrap().kind,
             WarningType::AttributeValueIsLocked("asciidoctor-version".to_owned())
         );
 
@@ -4677,7 +4677,7 @@ mod tests {
         let doc = parser.parse(":asciidoctor: 99.99.99");
 
         assert_eq!(
-            doc.warnings().next().unwrap().warning,
+            doc.warnings().next().unwrap().kind,
             WarningType::AttributeValueIsLocked("asciidoctor".to_owned())
         );
 
@@ -4773,7 +4773,7 @@ mod tests {
         let doc = parser.parse(concat!("= Title\n", ":backend: docbook5\n"));
 
         assert_eq!(
-            doc.warnings().next().unwrap().warning,
+            doc.warnings().next().unwrap().kind,
             WarningType::AttributeValueIsLocked("backend".to_owned())
         );
         assert_eq!(
@@ -4804,7 +4804,7 @@ mod tests {
         assert!(!catalog.is_empty());
         assert!(catalog.contains_id("my-block"));
 
-        let entry = catalog.get_ref("my-block").unwrap();
+        let entry = catalog.entry("my-block").unwrap();
         assert_eq!(entry.id, "my-block");
         assert_eq!(entry.ref_type, crate::document::RefType::Anchor);
     }

@@ -570,13 +570,13 @@ fn with_block_anchor_trailing_comma() {
     assert_eq!(
         maw.warnings,
         [Warning {
-            source: Span {
+            location: Span {
                 data: "notice,",
                 line: 1,
                 col: 3,
                 offset: 2,
             },
-            warning: WarningType::InvalidBlockAnchorName,
+            kind: WarningType::InvalidBlockAnchorName,
         }]
     );
 
@@ -666,13 +666,13 @@ fn with_block_anchor_invalid_id_before_comma() {
     assert_eq!(
         maw.warnings,
         [Warning {
-            source: Span {
+            location: Span {
                 data: "1bad",
                 line: 1,
                 col: 3,
                 offset: 2,
             },
-            warning: WarningType::InvalidBlockAnchorName,
+            kind: WarningType::InvalidBlockAnchorName,
         }]
     );
 
@@ -804,13 +804,13 @@ fn err_empty_block_anchor() {
     assert_eq!(
         maw.warnings,
         vec![Warning {
-            source: Span {
+            location: Span {
                 data: "",
                 line: 1,
                 col: 3,
                 offset: 2,
             },
-            warning: WarningType::EmptyBlockAnchorName,
+            kind: WarningType::EmptyBlockAnchorName,
         },]
     );
 
@@ -930,13 +930,13 @@ fn err_invalid_block_anchor() {
     assert_eq!(
         maw.warnings,
         vec![Warning {
-            source: Span {
+            location: Span {
                 data: "3 blind mice",
                 line: 1,
                 col: 3,
                 offset: 2,
             },
-            warning: WarningType::InvalidBlockAnchorName,
+            kind: WarningType::InvalidBlockAnchorName,
         },]
     );
 
@@ -2226,7 +2226,7 @@ mod bracketed_line_below_paragraph_text {
 
         assert_eq!(
             doc.warnings()
-                .filter(|w| w.warning == WarningType::InvalidBlockAnchorName)
+                .filter(|w| w.kind == WarningType::InvalidBlockAnchorName)
                 .count(),
             1
         );

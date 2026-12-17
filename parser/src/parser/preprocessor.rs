@@ -5293,7 +5293,7 @@ mod tests {
             .with_include_file_handler(handler)
             .parse("....\ninclude::a.adoc[indent=4611686018427387904]\n....");
 
-        let warnings: Vec<_> = doc.warnings().map(|w| w.warning.clone()).collect();
+        let warnings: Vec<_> = doc.warnings().map(|w| w.kind.clone()).collect();
 
         assert_eq!(
             warnings,
@@ -5854,7 +5854,7 @@ mod tests {
 
             assert_eq!(calls.load(Ordering::Relaxed), 1);
 
-            let warnings: Vec<_> = doc.warnings().map(|w| w.warning.clone()).collect();
+            let warnings: Vec<_> = doc.warnings().map(|w| w.kind.clone()).collect();
 
             assert_eq!(
                 warnings,
@@ -5886,7 +5886,7 @@ mod tests {
 
             let count_warnings = doc
                 .warnings()
-                .filter(|w| w.warning == WarningType::MaxIncludeCountExceeded(10000))
+                .filter(|w| w.kind == WarningType::MaxIncludeCountExceeded(10000))
                 .count();
 
             assert_eq!(count_warnings, 1);
@@ -5907,7 +5907,7 @@ mod tests {
 
             let doc = parser.parse(source);
 
-            let warnings: Vec<_> = doc.warnings().map(|w| w.warning.clone()).collect();
+            let warnings: Vec<_> = doc.warnings().map(|w| w.kind.clone()).collect();
             assert_eq!(warnings, vec![WarningType::MaxIncludeCountExceeded(1)]);
 
             // A reused parser starts the next document with a fresh budget.
@@ -6001,7 +6001,7 @@ mod tests {
 
             assert!(
                 doc.warnings()
-                    .any(|w| w.warning == WarningType::MaxIncludeCountExceeded(1))
+                    .any(|w| w.kind == WarningType::MaxIncludeCountExceeded(1))
             );
         }
 

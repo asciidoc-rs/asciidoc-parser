@@ -1976,7 +1976,7 @@ fn process_content<'src>(
                 // pre-resolved origin (raised by a directive in a cell nested
                 // within) keeps it.
                 for w in owned_warnings {
-                    parser.record_owned_cell_warning(w.source.line(), w.warning, w.origin);
+                    parser.record_owned_cell_warning(w.location.line(), w.kind, w.origin);
                 }
 
                 let owned_root = Span::new(source);
@@ -3622,14 +3622,14 @@ mod tests {
             let warnings: Vec<_> = doc.warnings().collect();
             assert_eq!(warnings.len(), 1);
             assert_eq!(
-                warnings[0].warning,
+                warnings[0].kind,
                 WarningType::IncludeFileNotFound("does-not-exist.adoc".to_string())
             );
 
             // The directive is on line 2 of the primary document.
             assert_eq!(
                 doc.source_map()
-                    .original_file_and_line(warnings[0].source.line()),
+                    .original_file_and_line(warnings[0].location.line()),
                 Some(SourceLine(None, 2))
             );
         }
@@ -3651,14 +3651,14 @@ mod tests {
             let warnings: Vec<_> = doc.warnings().collect();
             assert_eq!(warnings.len(), 1);
             assert_eq!(
-                warnings[0].warning,
+                warnings[0].kind,
                 WarningType::IncludeFileNotFound("does-not-exist.adoc".to_string())
             );
 
             // The inner directive is on line 4 of the primary document.
             assert_eq!(
                 doc.source_map()
-                    .original_file_and_line(warnings[0].source.line()),
+                    .original_file_and_line(warnings[0].location.line()),
                 Some(SourceLine(None, 4))
             );
         }
@@ -3682,14 +3682,14 @@ mod tests {
             let warnings: Vec<_> = doc.warnings().collect();
             assert_eq!(warnings.len(), 1);
             assert_eq!(
-                warnings[0].warning,
+                warnings[0].kind,
                 WarningType::IncludeFileNotFound("does-not-exist.adoc".to_string())
             );
 
             // The inner directive is on line 4 of `outer.adoc`.
             assert_eq!(
                 doc.source_map()
-                    .original_file_and_line(warnings[0].source.line()),
+                    .original_file_and_line(warnings[0].location.line()),
                 Some(SourceLine(Some("outer.adoc".to_string()), 4))
             );
         }
@@ -3786,7 +3786,7 @@ mod tests {
             let warnings: Vec<_> = doc.warnings().collect();
             assert_eq!(warnings.len(), 1);
             assert_eq!(
-                warnings[0].warning,
+                warnings[0].kind,
                 WarningType::IncludeFileNotFound("does-not-exist.adoc".to_string())
             );
 
@@ -3803,7 +3803,7 @@ mod tests {
             // the root document) — so it still resolves to a real cursor.
             assert_eq!(
                 doc.source_map()
-                    .original_file_and_line(warnings[0].source.line()),
+                    .original_file_and_line(warnings[0].location.line()),
                 Some(SourceLine(None, 2))
             );
         }
@@ -3823,12 +3823,12 @@ mod tests {
             let warnings: Vec<_> = doc.warnings().collect();
             assert_eq!(warnings.len(), 1);
             assert_eq!(
-                warnings[0].warning,
+                warnings[0].kind,
                 WarningType::DuplicateId("in-use".to_string())
             );
             assert_eq!(
                 doc.source_map()
-                    .original_file_and_line(warnings[0].source.line()),
+                    .original_file_and_line(warnings[0].location.line()),
                 Some(SourceLine(None, 6))
             );
             assert!(warnings[0].origin.is_none());
@@ -3853,7 +3853,7 @@ mod tests {
             let warnings: Vec<_> = doc.warnings().collect();
             assert_eq!(warnings.len(), 1);
             assert_eq!(
-                warnings[0].warning,
+                warnings[0].kind,
                 WarningType::DuplicateId("in-use".to_string())
             );
             assert_eq!(
@@ -3862,7 +3862,7 @@ mod tests {
             );
             assert_eq!(
                 doc.source_map()
-                    .original_file_and_line(warnings[0].source.line()),
+                    .original_file_and_line(warnings[0].location.line()),
                 Some(SourceLine(None, 6))
             );
         }

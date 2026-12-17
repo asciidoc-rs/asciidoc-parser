@@ -1383,7 +1383,7 @@ mod tests {
         let warning1 = warnings.next().unwrap();
 
         assert_eq!(
-            &warning1.source,
+            &warning1.location,
             Span {
                 data: ":agreed: no",
                 line: 3,
@@ -1393,7 +1393,7 @@ mod tests {
         );
 
         assert_eq!(
-            warning1.warning,
+            warning1.kind,
             WarningType::AttributeValueIsLocked("agreed".to_owned(),)
         );
 
@@ -1580,11 +1580,11 @@ mod tests {
         };
 
         assert_eq!(
-            warning.warning,
+            warning.kind,
             WarningType::SkippingReferenceToMissingAttribute("x".to_string()),
         );
         assert_eq!(
-            warning.source,
+            warning.location,
             Span {
                 data: "{x}",
                 line: 2,
@@ -1609,11 +1609,11 @@ mod tests {
         };
 
         assert_eq!(
-            warning.warning,
+            warning.kind,
             WarningType::SkippingReferenceToMissingAttribute("x".to_string()),
         );
         assert_eq!(
-            warning.source,
+            warning.location,
             Span {
                 data: "pass:a[abcde \\\n{x}]",
                 line: 2,

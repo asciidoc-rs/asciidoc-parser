@@ -289,11 +289,6 @@ impl<'src> AdmonitionBlock<'src> {
         self.variant
     }
 
-    /// Returns the lowercase name for this admonition (e.g., `note`).
-    pub fn name(&self) -> &'static str {
-        self.variant.name()
-    }
-
     /// Returns the caption (label) text shown for this admonition (e.g.,
     /// `Note`).
     ///
@@ -334,7 +329,7 @@ fn is_example_or_open_delimiter(line: &Span<'_>) -> bool {
 /// Resolve the caption (label) text for an admonition variant from the current
 /// document attributes, falling back to the variant's default caption.
 fn resolve_caption(variant: AdmonitionVariant, parser: &Parser) -> String {
-    let key = format!("{}-caption", variant.name());
+    let key = format!("{}-caption", variant.as_str());
     match parser.attribute_value(key) {
         InterpretedValue::Value(value) => value,
         _ => variant.default_caption().to_string(),
@@ -508,12 +503,12 @@ mod tests {
         }
 
         #[test]
-        fn name() {
-            assert_eq!(AdmonitionVariant::Note.name(), "note");
-            assert_eq!(AdmonitionVariant::Tip.name(), "tip");
-            assert_eq!(AdmonitionVariant::Important.name(), "important");
-            assert_eq!(AdmonitionVariant::Caution.name(), "caution");
-            assert_eq!(AdmonitionVariant::Warning.name(), "warning");
+        fn as_str() {
+            assert_eq!(AdmonitionVariant::Note.as_str(), "note");
+            assert_eq!(AdmonitionVariant::Tip.as_str(), "tip");
+            assert_eq!(AdmonitionVariant::Important.as_str(), "important");
+            assert_eq!(AdmonitionVariant::Caution.as_str(), "caution");
+            assert_eq!(AdmonitionVariant::Warning.as_str(), "warning");
         }
 
         #[test]
@@ -593,7 +588,7 @@ mod tests {
         let admonition = as_admonition(&block);
 
         assert_eq!(admonition.variant(), AdmonitionVariant::Note);
-        assert_eq!(admonition.name(), "note");
+        assert_eq!(admonition.variant().as_str(), "note");
         assert_eq!(admonition.label(), "Note");
         assert!(!admonition.icons_font());
         assert_eq!(admonition.content_model(), ContentModel::Simple);
@@ -622,7 +617,7 @@ mod tests {
             let block = parse_one(input);
             let admonition = as_admonition(&block);
             assert_eq!(admonition.variant(), variant);
-            assert_eq!(admonition.name(), name);
+            assert_eq!(admonition.variant().as_str(), name);
         }
     }
 
@@ -696,7 +691,7 @@ mod tests {
         assert_eq!(block.raw_context().deref(), "admonition");
         assert_eq!(maw.warnings.len(), 1);
         assert_eq!(
-            maw.warnings.first().unwrap().warning,
+            maw.warnings.first().unwrap().kind,
             crate::warnings::WarningType::UnterminatedDelimitedBlock
         );
     }
@@ -787,7 +782,7 @@ mod tests {
         assert_eq!(block.raw_context().deref(), "paragraph");
         assert_eq!(maw.warnings.len(), 1);
         assert_eq!(
-            maw.warnings.first().unwrap().warning,
+            maw.warnings.first().unwrap().kind,
             crate::warnings::WarningType::MissingBlockAfterTitleOrAttributeList
         );
     }

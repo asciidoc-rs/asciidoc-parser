@@ -433,9 +433,7 @@ mod error_cases {
         assert_eq!(blocks.len(), 1);
         assert!(blocks[0].title().is_none());
         assert_eq!(
-            doc.warnings()
-                .map(|w| w.warning.clone())
-                .collect::<Vec<_>>(),
+            doc.warnings().map(|w| w.kind.clone()).collect::<Vec<_>>(),
             vec![WarningType::MissingBlockAfterTitleOrAttributeList]
         );
     }
@@ -631,13 +629,13 @@ mod error_cases {
         assert_eq!(
             warnings,
             vec![Warning {
-                source: Span {
+                location: Span {
                     data: "alt=\"Sunset\"width=300",
                     line: 1,
                     col: 2,
                     offset: 1,
                 },
-                warning: WarningType::MissingCommaAfterQuotedAttributeValue,
+                kind: WarningType::MissingCommaAfterQuotedAttributeValue,
             },]
         );
     }
@@ -732,13 +730,13 @@ mod error_cases {
         assert_eq!(
             warnings.next().unwrap(),
             Warning {
-                source: Span {
+                location: Span {
                     data: "[#this_one]\nAgain",
                     line: 4,
                     col: 1,
                     offset: 18,
                 },
-                warning: WarningType::DuplicateId("this_one".to_owned(),),
+                kind: WarningType::DuplicateId("this_one".to_owned(),),
             }
         );
 
@@ -759,13 +757,13 @@ mod error_cases {
         assert_eq!(
             warnings.next().unwrap(),
             Warning {
-                source: Span {
+                location: Span {
                     data: "[[dup]]term2",
                     line: 2,
                     col: 1,
                     offset: 20,
                 },
-                warning: WarningType::DuplicateId("dup".to_owned()),
+                kind: WarningType::DuplicateId("dup".to_owned()),
             }
         );
 
@@ -804,7 +802,7 @@ mod dangling_metadata {
 
         let warnings: Vec<_> = doc
             .warnings()
-            .map(|w| (w.warning.clone(), w.source.data()))
+            .map(|w| (w.kind.clone(), w.location.data()))
             .collect();
 
         assert_eq!(
@@ -834,7 +832,7 @@ mod dangling_metadata {
 
         assert_eq!(
             doc.warnings()
-                .filter(|w| w.warning == WarningType::EmptyShorthandName)
+                .filter(|w| w.kind == WarningType::EmptyShorthandName)
                 .count(),
             1
         );
@@ -881,7 +879,7 @@ mod dangling_metadata {
 
         assert_eq!(
             doc.warnings()
-                .filter(|w| w.warning == WarningType::MissingBlockAfterTitleOrAttributeList)
+                .filter(|w| w.kind == WarningType::MissingBlockAfterTitleOrAttributeList)
                 .count(),
             2
         );
@@ -902,7 +900,7 @@ mod dangling_metadata {
 
         assert_eq!(
             doc.warnings()
-                .filter(|w| w.warning == WarningType::MissingBlockAfterTitleOrAttributeList)
+                .filter(|w| w.kind == WarningType::MissingBlockAfterTitleOrAttributeList)
                 .count(),
             2
         );
@@ -1101,7 +1099,7 @@ mod many_warnings {
 
             let (doc, elapsed) = timed_parse(&source);
 
-            let lines: Vec<_> = doc.warnings().map(|w| w.source.line()).collect();
+            let lines: Vec<_> = doc.warnings().map(|w| w.location.line()).collect();
             assert_eq!(lines.len(), references);
             assert_eq!(lines.first(), Some(&3));
             assert_eq!(lines.last(), Some(&(references + 2)));

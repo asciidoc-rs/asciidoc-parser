@@ -316,11 +316,11 @@ include::example$source.adoc[tag=src-inc]
     let warnings: Vec<_> = doc.warnings().collect();
     assert_eq!(warnings.len(), 1);
     assert_eq!(
-        warnings[0].warning,
+        warnings[0].kind,
         WarningType::IncludeFileNotFound("app.rb".to_owned())
     );
     assert_eq!(
-        warnings[0].source.data(),
+        warnings[0].location.data(),
         "Unresolved directive in (root file) - include::app.rb[]"
     );
 }

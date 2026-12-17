@@ -473,22 +473,22 @@ include::example$section.adoc[tag=content]
             },
             warnings: &[
                 Warning {
-                    source: Span {
+                    location: Span {
                         data: "= Illegal Level 0 Section (violates rule #1)",
                         line: 3,
                         col: 1,
                         offset: 18,
                     },
-                    warning: WarningType::Level0SectionHeadingNotSupported,
+                    kind: WarningType::Level0SectionHeadingNotSupported,
                 },
                 Warning {
-                    source: Span {
+                    location: Span {
                         data: "==== Illegal Nested Section (violates rule #2)",
                         line: 7,
                         col: 1,
                         offset: 82,
                     },
-                    warning: WarningType::SectionHeadingLevelSkipped(1, 3,),
+                    kind: WarningType::SectionHeadingLevelSkipped(1, 3,),
                 },
             ],
             source_map: SourceMap(&[]),

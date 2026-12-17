@@ -218,8 +218,8 @@ impl Catalog {
         unique_id
     }
 
-    /// Returns a reference entry by ID, if it exists.
-    pub fn get_ref(&self, id: &str) -> Option<&RefEntry> {
+    /// Returns the reference entry registered under `id`, if any.
+    pub fn entry(&self, id: &str) -> Option<&RefEntry> {
         self.refs.get(id)
     }
 
@@ -229,8 +229,8 @@ impl Catalog {
     }
 
     /// Resolve reference text to an ID, if possible.
-    pub fn resolve_id(&self, reftext: &str) -> Option<String> {
-        self.reftext_to_id.get(reftext).cloned()
+    pub fn resolve_id(&self, reftext: &str) -> Option<&str> {
+        self.reftext_to_id.get(reftext).map(String::as_str)
     }
 
     /// Resolves `target` to a registered same-document ID: a direct ID match
@@ -245,7 +245,7 @@ impl Catalog {
         if self.contains_id(target) {
             Some(target.to_string())
         } else {
-            self.resolve_id(target)
+            self.resolve_id(target).map(str::to_owned)
         }
     }
 
@@ -842,10 +842,7 @@ mod tests {
         );
         assert_eq!(id1, "available");
         assert!(catalog.contains_id("available"));
-        assert_eq!(
-            catalog.resolve_id("Available Ref"),
-            Some("available".to_string())
-        );
+        assert_eq!(catalog.resolve_id("Available Ref"), Some("available"));
 
         // Test with taken IDs.
         catalog
@@ -933,12 +930,12 @@ mod tests {
         catalog.set_reftext("s1", "New Text".to_string());
 
         assert_eq!(
-            catalog.get_ref("s1").unwrap().reftext,
+            catalog.entry("s1").unwrap().reftext,
             Some("New Text".to_string())
         );
 
         // The reverse lookup follows the new text...
-        assert_eq!(catalog.resolve_id("New Text"), Some("s1".to_string()));
+        assert_eq!(catalog.resolve_id("New Text"), Some("s1"));
 
         // ...and the stale reverse entry for the old text is gone, since it
         // still pointed at this same id.
@@ -963,10 +960,10 @@ mod tests {
         catalog.set_reftext("s1", "New Text".to_string());
 
         assert_eq!(
-            catalog.get_ref("s1").unwrap().reftext,
+            catalog.entry("s1").unwrap().reftext,
             Some("New Text".to_string())
         );
-        assert_eq!(catalog.resolve_id("New Text"), Some("s1".to_string()));
+        assert_eq!(catalog.resolve_id("New Text"), Some("s1"));
     }
 
     #[test]
@@ -987,24 +984,24 @@ mod tests {
 
         catalog.set_reftext("first", "Unique".to_string());
 
-        assert_eq!(catalog.resolve_id("Shared"), Some("second".to_string()));
-        assert_eq!(catalog.resolve_id("Unique"), Some("first".to_string()));
+        assert_eq!(catalog.resolve_id("Shared"), Some("second"));
+        assert_eq!(catalog.resolve_id("Unique"), Some("first"));
     }
 
     #[test]
-    fn get_ref() {
+    fn entry() {
         let mut catalog = Catalog::new();
 
         catalog
             .register_ref("test-id", Some("Test Reference"), RefType::Bibliography)
             .unwrap();
 
-        let entry = catalog.get_ref("test-id").unwrap();
+        let entry = catalog.entry("test-id").unwrap();
         assert_eq!(entry.id, "test-id");
         assert_eq!(entry.reftext, Some("Test Reference".to_string()));
         assert_eq!(entry.ref_type, RefType::Bibliography);
 
-        assert!(catalog.get_ref("nonexistent").is_none());
+        assert!(catalog.entry("nonexistent").is_none());
     }
 
     #[test]
@@ -1067,14 +1064,8 @@ mod tests {
             .register_ref("anchor2", Some("Another Reference"), RefType::Section)
             .unwrap();
 
-        assert_eq!(
-            catalog.resolve_id("Reference Text"),
-            Some("anchor1".to_string())
-        );
-        assert_eq!(
-            catalog.resolve_id("Another Reference"),
-            Some("anchor2".to_string())
-        );
+        assert_eq!(catalog.resolve_id("Reference Text"), Some("anchor1"));
+        assert_eq!(catalog.resolve_id("Another Reference"), Some("anchor2"));
         assert_eq!(catalog.resolve_id("Nonexistent"), None);
     }
 
@@ -1091,7 +1082,7 @@ mod tests {
             .register_ref("second", Some("Same Text"), RefType::Section)
             .unwrap();
 
-        assert_eq!(catalog.resolve_id("Same Text"), Some("first".to_string()));
+        assert_eq!(catalog.resolve_id("Same Text"), Some("first"));
     }
 
     #[test]

@@ -54,13 +54,13 @@ All the language requires in this case is that the value be non-empty.
         assert_eq!(
             maw.warnings,
             vec![Warning {
-                source: Span {
+                location: Span {
                     data: "",
                     line: 1,
                     col: 3,
                     offset: 2,
                 },
-                warning: WarningType::EmptyBlockAnchorName,
+                kind: WarningType::EmptyBlockAnchorName,
             },]
         );
 
@@ -152,13 +152,13 @@ install the gem
         assert_eq!(
             maw.warnings,
             vec![Warning {
-                source: Span {
+                location: Span {
                     data: "3 blind mice",
                     line: 1,
                     col: 3,
                     offset: 2,
                 },
-                warning: WarningType::InvalidBlockAnchorName,
+                kind: WarningType::InvalidBlockAnchorName,
             },]
         );
 
@@ -1778,12 +1778,12 @@ include::example$id.adoc[tag=anchor-dlist-item]
         );
 
         assert_eq!(
-            doc.catalog().get_ref("cpu").unwrap().reftext.as_deref(),
+            doc.catalog().entry("cpu").unwrap().reftext.as_deref(),
             Some("CPU")
         );
         assert_eq!(
             doc.catalog()
-                .get_ref("hard-drive")
+                .entry("hard-drive")
                 .unwrap()
                 .reftext
                 .as_deref(),
@@ -1977,7 +1977,7 @@ include::example$id.adoc[tag=anchor-xreflabel]
 
         assert_eq!(
             doc.catalog()
-                .get_ref("tiger-image")
+                .entry("tiger-image")
                 .unwrap()
                 .reftext
                 .as_deref(),

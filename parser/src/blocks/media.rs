@@ -477,13 +477,13 @@ mod tests {
         assert_eq!(
             maw.warnings,
             vec![Warning {
-                source: Span {
+                location: Span {
                     data: ":bar[blah,blap]",
                     line: 1,
                     col: 6,
                     offset: 5,
                 },
-                warning: WarningType::MacroMissingSeparator,
+                kind: WarningType::MacroMissingSeparator,
             }]
         );
     }
@@ -501,13 +501,13 @@ mod tests {
         assert_eq!(
             maw.warnings,
             vec![Warning {
-                source: Span {
+                location: Span {
                     data: "",
                     line: 1,
                     col: 21,
                     offset: 20,
                 },
-                warning: WarningType::MacroMissingAttributeList,
+                kind: WarningType::MacroMissingAttributeList,
             }]
         );
     }
@@ -565,13 +565,13 @@ mod tests {
         assert_eq!(
             mi.warnings,
             vec![Warning {
-                source: Span {
+                location: Span {
                     data: "[]",
                     line: 1,
                     col: 8,
                     offset: 7,
                 },
-                warning: WarningType::MediaMacroMissingTarget,
+                kind: WarningType::MediaMacroMissingTarget,
             }]
         );
     }
@@ -901,13 +901,13 @@ mod tests {
         assert_eq!(
             maw.warnings,
             vec![Warning {
-                source: Span {
+                location: Span {
                     data: "blah,,blap",
                     line: 1,
                     col: 12,
                     offset: 11,
                 },
-                warning: WarningType::EmptyAttributeValue,
+                kind: WarningType::EmptyAttributeValue,
             }]
         );
     }
