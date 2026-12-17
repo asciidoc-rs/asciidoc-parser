@@ -101,5 +101,5 @@ fn exercise_block(block: &Block<'_>, parser: &Parser) {
 fn exercise_content(content: &Content<'_>, parser: &Parser) {
     let _ = content.rendered_html();
     let _ = content.inlines();
-    let _ = content.render_with(&HtmlInlineRenderer {}, parser);
+    let _ = content.render_with(&HtmlInlineRenderer::new(), parser);
 }

@@ -546,7 +546,7 @@ mod tests {
 
             let folded = fold_html(
                 &build_verbatim(Span::new(fixture), &parser, None),
-                &HtmlInlineRenderer {},
+                &HtmlInlineRenderer::new(),
             );
 
             assert_eq!(
@@ -582,7 +582,7 @@ mod tests {
 
             let folded = crate::content::inline_builder::fold_html(
                 &build_verbatim(Span::new(fixture), parser, None),
-                &HtmlInlineRenderer {},
+                &HtmlInlineRenderer::new(),
                 &parser.render_context(),
             );
 
@@ -710,7 +710,7 @@ mod tests {
         );
 
         assert_eq!(
-            fold_html(&nodes, &HtmlInlineRenderer {}),
+            fold_html(&nodes, &HtmlInlineRenderer::new()),
             golden_callouts("require 'x' # \\<1>")
         );
     }
@@ -737,7 +737,7 @@ mod tests {
         );
 
         assert_eq!(
-            fold_html(&nodes, &HtmlInlineRenderer {}),
+            fold_html(&nodes, &HtmlInlineRenderer::new()),
             golden_callouts_with(source, &Parser::default(), Some(&attrlist))
         );
     }
@@ -764,7 +764,7 @@ mod tests {
         assert_text(&nodes[0], "-- ", 1, 1);
 
         assert_eq!(
-            fold_html(&nodes, &HtmlInlineRenderer {}),
+            fold_html(&nodes, &HtmlInlineRenderer::new()),
             golden_callouts_with(source, &Parser::default(), Some(&attrlist))
         );
     }
@@ -792,7 +792,7 @@ mod tests {
         );
 
         assert_eq!(
-            fold_html(&nodes, &HtmlInlineRenderer {}),
+            fold_html(&nodes, &HtmlInlineRenderer::new()),
             golden_callouts_with(source, &parser, None)
         );
     }

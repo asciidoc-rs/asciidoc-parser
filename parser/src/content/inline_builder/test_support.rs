@@ -141,7 +141,7 @@ pub(super) fn assert_raw<'src>(node: &InlineNode<'src>, value: &str) -> Span<'sr
     match node {
         InlineNode::Raw { location, .. } => {
             assert_eq!(
-                fold_html(std::slice::from_ref(node), &HtmlInlineRenderer {}),
+                fold_html(std::slice::from_ref(node), &HtmlInlineRenderer::new()),
                 value
             );
 

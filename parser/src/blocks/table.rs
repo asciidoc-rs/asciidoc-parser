@@ -3559,7 +3559,7 @@ mod tests {
 
         cell.resolve_references(
             &NoopResolver,
-            &HtmlInlineRenderer {},
+            &HtmlInlineRenderer::new(),
             &mut warnings,
             Span::new(""),
             &crate::Parser::default(),

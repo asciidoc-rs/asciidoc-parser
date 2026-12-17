@@ -1463,7 +1463,7 @@ mod tests {
         let source = r"\+++text+++";
         let nodes = build_src(Span::new(source));
 
-        let folded = fold_html(&nodes, &HtmlInlineRenderer {});
+        let folded = fold_html(&nodes, &HtmlInlineRenderer::new());
         assert_eq!(folded, "++text++");
         assert_eq!(folded, golden_passthroughs(source));
     }
@@ -1479,7 +1479,7 @@ mod tests {
         let source = r"\++text++";
         let nodes = build_src(Span::new(source));
 
-        let folded = fold_html(&nodes, &HtmlInlineRenderer {});
+        let folded = fold_html(&nodes, &HtmlInlineRenderer::new());
         assert_eq!(folded, "+text+");
         assert_eq!(folded, golden_passthroughs(source));
     }
@@ -1493,7 +1493,7 @@ mod tests {
             "an escaped passthrough must not build a Raw node: {nodes:?}"
         );
 
-        assert_eq!(fold_html(&nodes, &HtmlInlineRenderer {}), "pass:[x]");
+        assert_eq!(fold_html(&nodes, &HtmlInlineRenderer::new()), "pass:[x]");
     }
 
     #[test]
@@ -1552,7 +1552,7 @@ mod tests {
         let nodes = build_src(Span::new("+a < b > c & d+"));
 
         assert_eq!(
-            super::super::fold_html(&nodes, &HtmlInlineRenderer {}, &parser.render_context()),
+            super::super::fold_html(&nodes, &HtmlInlineRenderer::new(), &parser.render_context()),
             "a &lt; b &gt; c &amp; d"
         );
 
@@ -1663,7 +1663,7 @@ mod tests {
         let nodes = build_src(Span::new("++a < b > c & d++"));
 
         assert_eq!(
-            super::super::fold_html(&nodes, &HtmlInlineRenderer {}, &parser.render_context()),
+            super::super::fold_html(&nodes, &HtmlInlineRenderer::new(), &parser.render_context()),
             "a &lt; b &gt; c &amp; d"
         );
 
@@ -1977,7 +1977,7 @@ mod tests {
 
         for source in fixtures {
             let nodes = build_src(Span::new(source));
-            let folded = fold_html(&nodes, &HtmlInlineRenderer {});
+            let folded = fold_html(&nodes, &HtmlInlineRenderer::new());
 
             assert_eq!(
                 folded,
@@ -2088,7 +2088,7 @@ mod tests {
         assert_raw(&children[0], "<b>");
 
         assert_eq!(
-            fold_html(&nodes, &HtmlInlineRenderer {}),
+            fold_html(&nodes, &HtmlInlineRenderer::new()),
             golden_passthroughs("[x-]++pass:[<b>]++")
         );
     }
@@ -2109,7 +2109,7 @@ mod tests {
         );
 
         assert_eq!(
-            fold_html(&nodes, &HtmlInlineRenderer {}),
+            fold_html(&nodes, &HtmlInlineRenderer::new()),
             golden_passthroughs("[x-]++stem:[x^2]++")
         );
     }
@@ -2132,7 +2132,7 @@ mod tests {
         );
 
         assert_eq!(
-            fold_html(&nodes, &HtmlInlineRenderer {}),
+            fold_html(&nodes, &HtmlInlineRenderer::new()),
             golden_passthroughs("[x-]++footnote:[note text]++")
         );
     }
@@ -2160,7 +2160,7 @@ mod tests {
         }
 
         assert_eq!(
-            fold_html(&nodes, &HtmlInlineRenderer {}),
+            fold_html(&nodes, &HtmlInlineRenderer::new()),
             r#"<code class="method">save()</code>"#
         );
     }
@@ -2183,7 +2183,7 @@ mod tests {
             }
 
             assert_eq!(
-                fold_html(&nodes, &HtmlInlineRenderer {}),
+                fold_html(&nodes, &HtmlInlineRenderer::new()),
                 r#"<span class="x-">text</span>"#,
                 "for {source:?}"
             );
@@ -2240,7 +2240,7 @@ mod tests {
         assert_raw(raws[0], "text");
 
         assert_eq!(
-            fold_html(&nodes, &HtmlInlineRenderer {}),
+            fold_html(&nodes, &HtmlInlineRenderer::new()),
             golden_passthroughs(source)
         );
     }
@@ -2274,7 +2274,7 @@ mod tests {
             assert_eq!(
                 crate::content::inline_builder::fold_html(
                     inlines,
-                    &HtmlInlineRenderer {},
+                    &HtmlInlineRenderer::new(),
                     &Parser::default().render_context()
                 ),
                 rendered,
@@ -2314,7 +2314,7 @@ mod tests {
         assert_raw(raws[0], "text");
 
         assert_eq!(
-            fold_html(&nodes, &HtmlInlineRenderer {}),
+            fold_html(&nodes, &HtmlInlineRenderer::new()),
             golden_passthroughs(source)
         );
     }
@@ -2337,7 +2337,7 @@ mod tests {
             );
 
             assert_eq!(
-                fold_html(&nodes, &HtmlInlineRenderer {}),
+                fold_html(&nodes, &HtmlInlineRenderer::new()),
                 golden_passthroughs(source),
                 "for {source:?}"
             );
@@ -2365,7 +2365,7 @@ mod tests {
         assert_eq!(raws.len(), 1, "expected exactly one Raw leaf: {nodes:?}");
         assert_raw(raws[0], "+text");
 
-        let folded = fold_html(&nodes, &HtmlInlineRenderer {});
+        let folded = fold_html(&nodes, &HtmlInlineRenderer::new());
 
         assert_eq!(folded, r"\[attrs]+text+");
         assert_eq!(folded, golden_passthroughs(source));
@@ -2421,7 +2421,7 @@ mod tests {
             assert_eq!(
                 crate::content::inline_builder::fold_html(
                     inlines,
-                    &HtmlInlineRenderer {},
+                    &HtmlInlineRenderer::new(),
                     &Parser::default().render_context()
                 ),
                 rendered,
@@ -2501,7 +2501,7 @@ mod tests {
             "a bare-attrlisted match crossing an embedded macro must be left unrecognized: {nodes:?}"
         );
 
-        let folded = fold_html(&nodes, &HtmlInlineRenderer {});
+        let folded = fold_html(&nodes, &HtmlInlineRenderer::new());
         let golden = golden_passthroughs(source);
 
         assert_ne!(folded, golden);
@@ -2525,7 +2525,7 @@ mod tests {
             "an escaped bare-attrlisted delimiter must not build a Styled node: {nodes:?}"
         );
 
-        let folded = fold_html(&nodes, &HtmlInlineRenderer {});
+        let folded = fold_html(&nodes, &HtmlInlineRenderer::new());
         assert_eq!(folded, "[attrs]+text+");
         assert_eq!(folded, golden_passthroughs(source));
     }
@@ -2545,7 +2545,7 @@ mod tests {
         assert_raw(&nodes[0], "&lt;b&gt;");
 
         assert_eq!(
-            fold_html(&nodes, &HtmlInlineRenderer {}),
+            fold_html(&nodes, &HtmlInlineRenderer::new()),
             golden_passthroughs(source)
         );
     }
@@ -2563,7 +2563,7 @@ mod tests {
         assert_raw(&nodes[0], "<strong>bold</strong>");
 
         assert_eq!(
-            fold_html(&nodes, &HtmlInlineRenderer {}),
+            fold_html(&nodes, &HtmlInlineRenderer::new()),
             golden_passthroughs(source)
         );
     }
@@ -2584,7 +2584,7 @@ mod tests {
         );
 
         assert_eq!(
-            fold_html(&nodes, &HtmlInlineRenderer {}),
+            fold_html(&nodes, &HtmlInlineRenderer::new()),
             golden_passthroughs(source)
         );
     }
@@ -2606,7 +2606,7 @@ mod tests {
         assert_raw(&nodes[0], "&lt;b&gt; &lt;strong&gt;bold&lt;/strong&gt;");
 
         assert_eq!(
-            fold_html(&nodes, &HtmlInlineRenderer {}),
+            fold_html(&nodes, &HtmlInlineRenderer::new()),
             golden_passthroughs("pass:q,c[<b> *bold*]")
         );
     }
@@ -2626,7 +2626,7 @@ mod tests {
         assert_raw(&nodes[0], "<b>");
 
         assert_eq!(
-            fold_html(&nodes, &HtmlInlineRenderer {}),
+            fold_html(&nodes, &HtmlInlineRenderer::new()),
             golden_passthroughs(source)
         );
     }
@@ -2657,7 +2657,7 @@ mod tests {
         );
 
         assert_eq!(
-            fold_html(&nodes, &HtmlInlineRenderer {}),
+            fold_html(&nodes, &HtmlInlineRenderer::new()),
             golden_passthroughs(source)
         );
     }
@@ -2733,7 +2733,7 @@ mod tests {
             "a +b\u{10}c\u{10}d+ e",
         ] {
             assert_eq!(
-                fold_html(&build_src(Span::new(fixture)), &HtmlInlineRenderer {}),
+                fold_html(&build_src(Span::new(fixture)), &HtmlInlineRenderer::new()),
                 golden_passthroughs(fixture),
                 "fold diverged from the golden recording for {fixture:?}"
             );
@@ -2760,7 +2760,7 @@ mod tests {
         let nodes = build_src(Span::new("a +text+ b"));
 
         assert_eq!(nodes.len(), 3);
-        assert_eq!(fold_html(&nodes, &HtmlInlineRenderer {}), "a text b");
+        assert_eq!(fold_html(&nodes, &HtmlInlineRenderer::new()), "a text b");
 
         match &nodes[1] {
             InlineNode::Raw {
@@ -2774,7 +2774,7 @@ mod tests {
         }
 
         assert_eq!(
-            fold_html(&nodes, &HtmlInlineRenderer {}),
+            fold_html(&nodes, &HtmlInlineRenderer::new()),
             golden_passthroughs("a +text+ b")
         );
     }
@@ -2817,7 +2817,7 @@ mod tests {
         );
 
         assert_eq!(
-            fold_html(&nodes, &HtmlInlineRenderer {}),
+            fold_html(&nodes, &HtmlInlineRenderer::new()),
             golden_passthroughs(source)
         );
     }
@@ -2840,7 +2840,7 @@ mod tests {
             );
 
             assert_eq!(
-                fold_html(&nodes, &HtmlInlineRenderer {}),
+                fold_html(&nodes, &HtmlInlineRenderer::new()),
                 golden_passthroughs(source),
                 "for {source:?}"
             );

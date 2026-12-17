@@ -1963,7 +1963,7 @@ mod tests {
             ];
 
             assert_eq!(
-                render_xref_template(&template, &[segment("a")], &HtmlInlineRenderer {}),
+                render_xref_template(&template, &[segment("a")], &HtmlInlineRenderer::new()),
                 r##"see <a href="#a">[a]</a> here"##
             );
         }
@@ -1980,7 +1980,7 @@ mod tests {
             ];
 
             assert_eq!(
-                render_xref_template(&template, &[segment("a")], &HtmlInlineRenderer {}),
+                render_xref_template(&template, &[segment("a")], &HtmlInlineRenderer::new()),
                 "x\u{e000}0\u{e001}y <a href=\"#a\">[a]</a>"
             );
         }
@@ -1997,7 +1997,7 @@ mod tests {
             ];
 
             assert_eq!(
-                render_xref_template(&template, &[segment("a")], &HtmlInlineRenderer {}),
+                render_xref_template(&template, &[segment("a")], &HtmlInlineRenderer::new()),
                 "ab"
             );
         }

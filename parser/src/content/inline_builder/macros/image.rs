@@ -1414,7 +1414,7 @@ mod tests {
             "_image:y.png[Y] in em_",
         ];
 
-        let renderer = HtmlInlineRenderer {};
+        let renderer = HtmlInlineRenderer::new();
 
         for fixture in fixtures {
             let folded = fold_html(&build_src(Span::new(fixture)), &renderer);
@@ -1449,7 +1449,7 @@ mod tests {
             "text with icon:star[] inline",
         ];
 
-        let renderer = HtmlInlineRenderer {};
+        let renderer = HtmlInlineRenderer::new();
 
         for fixture in fixtures {
             let folded = crate::content::inline_builder::fold_html(
@@ -1570,7 +1570,7 @@ mod tests {
         );
 
         assert_eq!(
-            fold_html(&nodes, &HtmlInlineRenderer {}),
+            fold_html(&nodes, &HtmlInlineRenderer::new()),
             golden_macros("\\image:sunset.jpg[Sunset]")
         );
     }
@@ -1591,7 +1591,7 @@ mod tests {
         );
 
         assert_eq!(
-            fold_html(&nodes, &HtmlInlineRenderer {}),
+            fold_html(&nodes, &HtmlInlineRenderer::new()),
             golden_macros(source)
         );
     }
@@ -1635,7 +1635,7 @@ mod tests {
             "image:sunset.jpg[]&amp;",
         ];
 
-        let renderer = HtmlInlineRenderer {};
+        let renderer = HtmlInlineRenderer::new();
 
         for fixture in fixtures {
             let folded = fold_html(&build_src(Span::new(fixture)), &renderer);
@@ -1702,7 +1702,7 @@ mod tests {
             "\\image:x.png[a < b]",
         ];
 
-        let renderer = HtmlInlineRenderer {};
+        let renderer = HtmlInlineRenderer::new();
 
         for fixture in fixtures {
             let folded = fold_html(&build_src(Span::new(fixture)), &renderer);
@@ -1781,7 +1781,7 @@ mod tests {
             "&copy;image:sunset.jpg[]&reg;",
         ];
 
-        let renderer = HtmlInlineRenderer {};
+        let renderer = HtmlInlineRenderer::new();
 
         for fixture in fixtures {
             let folded = fold_html(&build_src(Span::new(fixture)), &renderer);
@@ -1840,7 +1840,7 @@ mod tests {
             "\\image:x.png[Tom &amp; Jerry]",
         ];
 
-        let renderer = HtmlInlineRenderer {};
+        let renderer = HtmlInlineRenderer::new();
 
         for fixture in fixtures {
             let folded = fold_html(&build_src(Span::new(fixture)), &renderer);
@@ -1891,7 +1891,7 @@ mod tests {
             "(C)image:sunset.jpg[](R)",
         ];
 
-        let renderer = HtmlInlineRenderer {};
+        let renderer = HtmlInlineRenderer::new();
 
         for fixture in fixtures {
             let folded = fold_html(&build_src(Span::new(fixture)), &renderer);
@@ -1958,7 +1958,7 @@ mod tests {
             "image:x.png[alt,200,100]",
         ] {
             assert_eq!(
-                fold_html(&build_src(Span::new(source)), &HtmlInlineRenderer {}),
+                fold_html(&build_src(Span::new(source)), &HtmlInlineRenderer::new()),
                 golden_macros(source),
                 "fold diverged from golden for {source:?}"
             );
@@ -2049,7 +2049,7 @@ mod tests {
             "\\image:++sunset.jpg++[Alt]",
         ];
 
-        let renderer = HtmlInlineRenderer {};
+        let renderer = HtmlInlineRenderer::new();
 
         for fixture in fixtures {
             let folded = fold_html(&build_src(Span::new(fixture)), &renderer);
@@ -2124,7 +2124,7 @@ mod tests {
             "expected the documented divergence to still reproduce: {golden:?}"
         );
 
-        let folded = fold_html(&nodes, &HtmlInlineRenderer {});
+        let folded = fold_html(&nodes, &HtmlInlineRenderer::new());
 
         assert!(
             !folded.contains("href="),
@@ -2160,7 +2160,7 @@ mod tests {
             "expected the raw space in the golden src: {golden:?}"
         );
 
-        assert_eq!(fold_html(&nodes, &HtmlInlineRenderer {}), golden);
+        assert_eq!(fold_html(&nodes, &HtmlInlineRenderer::new()), golden);
     }
 
     #[test]
@@ -2224,7 +2224,7 @@ mod tests {
             "\\image:x.png[++alt++]",
         ];
 
-        let renderer = HtmlInlineRenderer {};
+        let renderer = HtmlInlineRenderer::new();
 
         for fixture in fixtures {
             let folded = fold_html(&build_src(Span::new(fixture)), &renderer);
@@ -2362,7 +2362,7 @@ mod tests {
             "expected the documented divergence to still reproduce: {golden:?}"
         );
 
-        let folded = fold_html(&nodes, &HtmlInlineRenderer {});
+        let folded = fold_html(&nodes, &HtmlInlineRenderer::new());
 
         assert!(
             !folded.contains("href="),
@@ -2396,7 +2396,7 @@ mod tests {
         );
 
         assert!(
-            fold_html(&nodes, &HtmlInlineRenderer {}).contains(r#"alt="a&quot;b""#),
+            fold_html(&nodes, &HtmlInlineRenderer::new()).contains(r#"alt="a&quot;b""#),
             "the fold must emit the encoded quote"
         );
     }
@@ -2441,7 +2441,7 @@ mod tests {
             "\\image:x.png[stem:[y]]",
         ];
 
-        let renderer = HtmlInlineRenderer {};
+        let renderer = HtmlInlineRenderer::new();
 
         for fixture in fixtures {
             let folded = fold_html(&build_src(Span::new(fixture)), &renderer);
@@ -2514,7 +2514,7 @@ mod tests {
             assert_eq!(
                 crate::content::inline_builder::fold_html(
                     inlines,
-                    &HtmlInlineRenderer {},
+                    &HtmlInlineRenderer::new(),
                     &Parser::default().render_context()
                 ),
                 rendered,
@@ -2570,7 +2570,7 @@ mod tests {
             "\\image:stem:[x].png[]",
         ];
 
-        let renderer = HtmlInlineRenderer {};
+        let renderer = HtmlInlineRenderer::new();
 
         for fixture in fixtures {
             let folded = fold_html(&build_src(Span::new(fixture)), &renderer);
@@ -2629,7 +2629,7 @@ mod tests {
             "image:x.svg[Alt,opts=interactive,fallback=++a b++.png]",
         ];
 
-        let renderer = HtmlInlineRenderer {};
+        let renderer = HtmlInlineRenderer::new();
 
         for fixture in fixtures {
             let parser = Parser::default().with_safe_mode(SafeMode::Unsafe);
@@ -2671,7 +2671,7 @@ mod tests {
                 file_separator: '\\',
             });
 
-            let renderer = HtmlInlineRenderer {};
+            let renderer = HtmlInlineRenderer::new();
 
             let fold_with = |parser: &Parser| {
                 crate::content::inline_builder::fold_html(
@@ -2695,7 +2695,7 @@ mod tests {
         // leave the placeholder in a computed value, and one that rejects a
         // piece whose body *can* be would keep a construct needlessly
         // literal. Pinned over one node of every kind the two decide between.
-        let renderer = HtmlInlineRenderer {};
+        let renderer = HtmlInlineRenderer::new();
         let root = Span::new("x");
 
         let restorable = [
@@ -3158,7 +3158,7 @@ mod tests {
             "\\image:{logo}[Logo]",
         ];
 
-        let renderer = HtmlInlineRenderer {};
+        let renderer = HtmlInlineRenderer::new();
 
         for fixture in fixtures {
             let folded = crate::content::inline_builder::fold_html(
@@ -3257,7 +3257,7 @@ mod tests {
             "\\image:sunset.jpg[{caption}]",
         ];
 
-        let renderer = HtmlInlineRenderer {};
+        let renderer = HtmlInlineRenderer::new();
 
         for fixture in fixtures {
             let folded = crate::content::inline_builder::fold_html(
