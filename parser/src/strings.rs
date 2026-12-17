@@ -30,11 +30,14 @@ use std::{
     str::from_utf8,
 };
 
+use thiserror::Error;
+
 pub(crate) const MAX_INLINE_STR_LEN: usize = 3 * std::mem::size_of::<isize>() - 2;
 
 /// Returned when trying to convert a `&str` into an [`InlineStr`] but it fails
 /// because it doesn't fit.
-#[derive(Debug)]
+#[derive(Clone, Copy, Debug, Eq, Error, Hash, PartialEq)]
+#[error("string is too long to be stored inline")]
 pub struct StringTooLongError;
 
 /// An inline string that can contain almost three words
@@ -303,6 +306,50 @@ mod tests {
         fn impl_debug() {
             let e = StringTooLongError;
             assert_eq!(format!("{e:#?}"), "StringTooLongError");
+        }
+
+        #[test]
+        fn impl_display() {
+            let e = StringTooLongError;
+            assert_eq!(e.to_string(), "string is too long to be stored inline");
+        }
+
+        #[test]
+        fn impl_error() {
+            let e: Box<dyn std::error::Error> = Box::new(StringTooLongError);
+            assert_eq!(e.to_string(), "string is too long to be stored inline");
+            assert!(e.source().is_none());
+        }
+
+        #[test]
+        fn impl_clone_copy_eq() {
+            let e = StringTooLongError;
+            let e2 = e;
+            #[allow(clippy::clone_on_copy)]
+            let e3 = e.clone();
+            assert_eq!(e, e2);
+            assert_eq!(e2, e3);
+        }
+
+        #[test]
+        fn impl_hash() {
+            use std::collections::HashSet;
+
+            let mut set = HashSet::new();
+            set.insert(StringTooLongError);
+            assert!(set.contains(&StringTooLongError));
+        }
+
+        #[test]
+        fn question_mark_into_box_dyn_error() {
+            use crate::strings::InlineStr;
+
+            fn convert(s: &str) -> Result<InlineStr, Box<dyn std::error::Error>> {
+                Ok(InlineStr::try_from(s)?)
+            }
+
+            let err = convert("this string is far too long to be stored inline").unwrap_err();
+            assert!(err.downcast_ref::<StringTooLongError>().is_some());
         }
     }
 
