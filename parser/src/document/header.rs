@@ -366,7 +366,7 @@ impl<'src> Header<'src> {
                     implicit_doctitle_str = Some(existing.clone());
                     title = Some(existing);
                 } else {
-                    let built = build_title(title_span.data(), parser);
+                    let built = build_title(title_span, parser);
                     let title_str = built.content.rendered_owned();
 
                     // Under `attribute-missing: warn`, a reference to an
@@ -484,7 +484,7 @@ impl<'src> Header<'src> {
                     .as_deref()
                     .is_some_and(|s| s.contains('{'))
             {
-                let built = build_title(raw.data(), parser);
+                let built = build_title(raw, parser);
                 let text = built.content.rendered_owned();
                 title_content = Some(commit_title_side_effects(built, parser));
                 Some(text)
@@ -1433,9 +1433,7 @@ struct BuiltTitle<'src> {
 ///
 /// [`SubstitutionGroup::apply`]: crate::content::SubstitutionGroup::apply
 /// [`SubstitutionStep::AttributeReferences`]: crate::content::SubstitutionStep::AttributeReferences
-fn build_title<'src>(source: &'src str, parser: &Parser) -> BuiltTitle<'src> {
-    let location = Span::new(source);
-
+fn build_title<'src>(location: Span<'src>, parser: &Parser) -> BuiltTitle<'src> {
     // Marks matching `SubstitutionGroup::apply`'s own: everything the build
     // records past these points is this build's alone.
     let warnings_before_build = parser.substitution_warnings_len();
@@ -1443,7 +1441,7 @@ fn build_title<'src>(source: &'src str, parser: &Parser) -> BuiltTitle<'src> {
 
     let tree = inline_builder::build_for_group(
         &SubstitutionGroup::Title,
-        CowStr::from(source),
+        CowStr::from(location.data()),
         location,
         parser,
         None,
@@ -3481,6 +3479,174 @@ mod tests {
 
             assert_eq!(section.level(), 1);
             assert_eq!(section.section_title(), "Section One");
+        }
+    }
+
+    mod title_diagnostic_spans {
+        use crate::{
+            inlines::{InlineNode, StyleVariant},
+            tests::prelude::*,
+        };
+
+        #[test]
+        fn missing_attribute_in_non_ascii_document_titles_issue_1479() {
+            // Regression test for issue #1479: `build_title` used to reset the
+            // title span with `Span::new(source)` at byte offset 0. When a
+            // document title contained non-ASCII text before an unresolved
+            // attribute reference under `attribute-missing=warn`, resolving the
+            // deferred warning against the full document panicked in
+            // `Span::slice` whenever the shifted range landed inside a
+            // multi-byte UTF-8 character, or pointed at the wrong slice.
+            let cases = [
+                ("= Café {version}", "version", "{version}", 1, 8, 8),
+                ("= 日本語 {x}", "x", "{x}", 1, 7, 12),
+                ("= Straße{x}", "x", "{x}", 1, 9, 9),
+                ("# Ɍp{5}", "5", "{5}", 1, 5, 5),
+                ("= Résumé for {name}", "name", "{name}", 1, 14, 15),
+                ("= Café{x}", "x", "{x}", 1, 7, 7),
+                ("= naïve {x}", "x", "{x}", 1, 9, 9),
+                ("# Café: {subtitle}", "subtitle", "{subtitle}", 1, 9, 9),
+            ];
+
+            for (source, attr_name, expected_data, line, col, offset) in cases {
+                let mut parser = Parser::default().with_intrinsic_attribute(
+                    "attribute-missing",
+                    "warn",
+                    ModificationContext::ApiOrDocumentBody,
+                );
+                let doc = parser.parse(source);
+                let warnings: Vec<_> = doc.warnings().collect();
+
+                assert_eq!(warnings.len(), 1, "source: {source:?}");
+                assert_eq!(
+                    warnings[0].warning,
+                    WarningType::SkippingReferenceToMissingAttribute(attr_name.to_string()),
+                    "source: {source:?}",
+                );
+                assert_eq!(
+                    warnings[0].source,
+                    Span {
+                        data: expected_data,
+                        line,
+                        col,
+                        offset,
+                    },
+                    "source: {source:?}",
+                );
+            }
+        }
+
+        #[test]
+        fn missing_attribute_after_leading_blank_lines_comments_and_attributes() {
+            let source = "\n// Café comment\n\n:attribute-missing: warn\n= Café: {subtitle}";
+            let doc = Parser::default().parse(source);
+            let warnings: Vec<_> = doc.warnings().collect();
+
+            assert_eq!(warnings.len(), 1);
+            assert_eq!(
+                warnings[0].warning,
+                WarningType::SkippingReferenceToMissingAttribute("subtitle".to_string()),
+            );
+            assert_eq!(
+                warnings[0].source,
+                Span {
+                    data: "{subtitle}",
+                    line: 5,
+                    col: 9,
+                    offset: 53,
+                },
+            );
+            assert_eq!(doc.header().main_title(), Some("Café"));
+            assert_eq!(doc.header().subtitle(), Some("{subtitle}"));
+        }
+
+        #[test]
+        fn drop_line_commits_eager_title_build_with_document_relative_span() {
+            // Under `attribute-missing=drop-line`, the eager `build_title`
+            // drops the line so the rendered string has no `{` and commits
+            // immediately without a lazy rebuild. Its warning must still carry
+            // the document-relative span of `{version}`.
+            let mut parser = Parser::default().with_intrinsic_attribute(
+                "attribute-missing",
+                "drop-line",
+                ModificationContext::ApiOrDocumentBody,
+            );
+            let doc = parser.parse("= Café {version}");
+            let warnings: Vec<_> = doc.warnings().collect();
+
+            assert_eq!(warnings.len(), 1);
+            assert_eq!(
+                warnings[0].warning,
+                WarningType::SkippingReferenceToMissingAttribute("version".to_string()),
+            );
+            assert_eq!(
+                warnings[0].source,
+                Span {
+                    data: "{version}",
+                    line: 1,
+                    col: 8,
+                    offset: 8,
+                },
+            );
+        }
+
+        #[test]
+        fn eager_title_build_unsafe_link_warning_uses_document_relative_span() {
+            let cases = [
+                (
+                    "= Café link:javascript:alert(1)[click]",
+                    "Café link:javascript:alert(1)[click]",
+                ),
+                (
+                    "= link:javascript:alert(1)[click] éa",
+                    "link:javascript:alert(1)[click] éa",
+                ),
+            ];
+
+            for (source, expected_data) in cases {
+                let doc = Parser::default().parse(source);
+                let warnings: Vec<_> = doc.warnings().collect();
+
+                assert_eq!(warnings.len(), 1, "source: {source:?}");
+                assert_eq!(
+                    warnings[0].warning,
+                    WarningType::UnsafeLinkSchemeRejected("javascript:alert(1)".to_string()),
+                    "source: {source:?}",
+                );
+                assert_eq!(
+                    warnings[0].source,
+                    Span {
+                        data: expected_data,
+                        line: 1,
+                        col: 3,
+                        offset: 2,
+                    },
+                    "source: {source:?}",
+                );
+            }
+        }
+
+        #[test]
+        fn title_inlines_carry_document_relative_spans() {
+            let doc = Parser::default().parse("= Café *bold*");
+            let tree = doc.header().title_inlines().unwrap();
+
+            assert_eq!(tree.len(), 2);
+
+            let InlineNode::Styled(styled) = &tree[1] else {
+                panic!("expected a styled node, got {:?}", tree[1]);
+            };
+
+            assert_eq!(styled.variant, StyleVariant::Strong);
+            assert_eq!(
+                styled.location,
+                Span {
+                    data: "*bold*",
+                    line: 1,
+                    col: 8,
+                    offset: 8,
+                },
+            );
         }
     }
 }
