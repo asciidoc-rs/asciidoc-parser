@@ -16,11 +16,16 @@ use crate::{
 /// and macros in text with the appropriate output for a given converter. When a
 /// document is processed, up to six substitution types may be carried out
 /// depending on the block or inline element’s assigned substitution group. The
-/// processor runs the substitutions in the order in which this enum's variants
-/// are declared.
+/// built-in substitution groups run their steps in the order in which this
+/// enum's variants are declared. A [`Custom`] group runs its steps in the order
+/// it lists them; see [`SubstitutionGroup::steps`] for the order a given group
+/// uses.
 ///
 /// This enum is `non_exhaustive`: further substitution steps may be recognized
 /// as the parser grows, so a host matching on it needs a catch-all arm.
+///
+/// [`Custom`]: crate::content::SubstitutionGroup::Custom
+/// [`SubstitutionGroup::steps`]: crate::content::SubstitutionGroup::steps
 #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
 #[non_exhaustive]
 pub enum SubstitutionStep {
