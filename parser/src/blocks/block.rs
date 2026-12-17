@@ -1674,10 +1674,7 @@ mod tests {
     #![allow(clippy::unwrap_used)]
 
     mod memory {
-        use crate::{
-            Parser, Span,
-            blocks::{Block, parse_utils::parse_blocks_until},
-        };
+        use crate::{Parser, Span, blocks::parse_utils::parse_blocks_until};
 
         /// `Block` is the element type of every child-block vector in the
         /// tree, so its size is paid once per block in a document. It is the
@@ -1686,7 +1683,7 @@ mod tests {
         #[test]
         #[cfg(target_pointer_width = "64")]
         fn block_stays_small() {
-            let size = std::mem::size_of::<Block>();
+            let size = std::mem::size_of::<crate::blocks::Block>();
             assert!(size <= 296, "Block is {size} bytes");
         }
 
