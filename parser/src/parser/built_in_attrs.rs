@@ -8,7 +8,7 @@ use ahash::{HashMap, HashMapExt};
 use crate::{
     ASCIIDOCTOR_VERSION,
     document::InterpretedValue,
-    parser::{AllowableValue, AttributeValue, ModificationContext},
+    parser::{AllowableValue, AttributeValue, ModificationContext, SafeMode},
 };
 
 /// The built-in default value of the `iconsdir` attribute, used when neither
@@ -93,11 +93,11 @@ static SAFE_MODE_INACTIVE_FLAG: LazyLock<AttributeValue> = LazyLock::new(|| Attr
     value: InterpretedValue::Unset,
 });
 
-/// The synthesized `max-attribute-value-size` default under `SafeMode::Secure`:
-/// a `4096`-byte cap on resolved attribute values. It is API/CLI-only
-/// (`ApiOnly`), so a document assignment to it is rejected (locked) in every
-/// mode.
-static MAX_ATTRIBUTE_VALUE_SIZE_SECURE_DEFAULT: LazyLock<AttributeValue> =
+/// The synthesized `max-attribute-value-size` default under every safe mode
+/// except `SafeMode::Unsafe`: a `4096`-byte cap on resolved attribute values.
+/// It is API/CLI-only (`ApiOnly`), so a document assignment to it is rejected
+/// (locked) in every mode.
+static MAX_ATTRIBUTE_VALUE_SIZE_CAPPED_DEFAULT: LazyLock<AttributeValue> =
     LazyLock::new(|| AttributeValue {
         allowable_value: AllowableValue::Any,
         modification_context: ModificationContext::ApiOnly,
@@ -105,11 +105,11 @@ static MAX_ATTRIBUTE_VALUE_SIZE_SECURE_DEFAULT: LazyLock<AttributeValue> =
         value: InterpretedValue::Value("4096".to_owned()),
     });
 
-/// The synthesized `max-attribute-value-size` default for any *relaxed* safe
-/// mode: an explicit unset (no limit). It stays `ApiOnly` so the attribute
-/// remains locked against document assignment even when it carries no default
-/// value.
-static MAX_ATTRIBUTE_VALUE_SIZE_RELAXED_DEFAULT: LazyLock<AttributeValue> =
+/// The synthesized `max-attribute-value-size` default under
+/// `SafeMode::Unsafe`: an explicit unset (no limit). It stays `ApiOnly` so the
+/// attribute remains locked against document assignment even when it carries
+/// no default value.
+static MAX_ATTRIBUTE_VALUE_SIZE_UNSAFE_DEFAULT: LazyLock<AttributeValue> =
     LazyLock::new(|| AttributeValue {
         allowable_value: AllowableValue::Any,
         modification_context: ModificationContext::ApiOnly,
@@ -118,8 +118,17 @@ static MAX_ATTRIBUTE_VALUE_SIZE_RELAXED_DEFAULT: LazyLock<AttributeValue> =
     });
 
 /// Returns the mode-aware built-in default for `max-attribute-value-size`: the
-/// `4096` cap under `SafeMode::Secure`, or an explicit unset (no limit) for any
-/// relaxed mode.
+/// `4096` cap under every safe mode except `SafeMode::Unsafe`, where it is an
+/// explicit unset (no limit).
+///
+/// Ruby Asciidoctor assigns the `4096` default only under `SafeMode::Secure`.
+/// This crate deliberately extends it to `Safe` and `Server` too: without a
+/// cap, a few hundred bytes of nested attribute entries that each reference
+/// the previous one several times (`:a1: {a0}{a0}{a0}{a0}`, `:a2:
+/// {a1}{a1}{a1}{a1}`, …) expand exponentially and can exhaust memory, and
+/// `Server` is the usual mode for a web service that parses untrusted input.
+/// Only `Unsafe`, which is meant for fully trusted documents, keeps
+/// Asciidoctor's unlimited default.
 ///
 /// This is consulted by [`Parser::effective_attribute`] *after* the per-parser
 /// attribute map, so a caller-supplied value (which is API-only and therefore
@@ -127,11 +136,11 @@ static MAX_ATTRIBUTE_VALUE_SIZE_RELAXED_DEFAULT: LazyLock<AttributeValue> =
 /// explicit limit, and a `with_safe_mode` call never rewrites one.
 ///
 /// [`Parser::effective_attribute`]: crate::Parser
-pub(crate) fn max_attribute_value_size_default(is_secure: bool) -> &'static AttributeValue {
-    if is_secure {
-        &MAX_ATTRIBUTE_VALUE_SIZE_SECURE_DEFAULT
+pub(crate) fn max_attribute_value_size_default(safe: SafeMode) -> &'static AttributeValue {
+    if safe > SafeMode::Unsafe {
+        &MAX_ATTRIBUTE_VALUE_SIZE_CAPPED_DEFAULT
     } else {
-        &MAX_ATTRIBUTE_VALUE_SIZE_RELAXED_DEFAULT
+        &MAX_ATTRIBUTE_VALUE_SIZE_UNSAFE_DEFAULT
     }
 }
 
@@ -633,7 +642,8 @@ fn build_built_in_attrs() -> HashMap<String, AttributeValue> {
     attrs.insert("max-block-nesting".to_owned(), set(ApiOnly, "32"));
 
     // NOTE: `max-attribute-value-size` is *not* registered here. Its `4096`
-    // default is only in effect under `SafeMode::Secure`, so it is resolved as
+    // default is in effect under every safe mode except `SafeMode::Unsafe`,
+    // so it is resolved as
     // a mode-aware synthesized attribute instead (see
     // [`max_attribute_value_size_default`] and `Parser::effective_attribute`).
     // Keeping it out of this mode-agnostic table is what lets a caller-supplied
