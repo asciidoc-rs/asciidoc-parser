@@ -325,7 +325,7 @@ fn unresolved_reference_falls_back_and_warns() {
 
     let catalog = doc.catalog().clone();
     let resolver = CatalogResolver::new(&catalog);
-    let warnings = doc.resolve_references(&resolver, &HtmlInlineRenderer::new(), &parser);
+    let warnings = doc.resolve_references(&resolver, &HtmlInlineRenderer::new());
 
     assert_eq!(warnings.len(), 1);
     assert_eq!(warnings[0].target, "nope");
@@ -365,7 +365,7 @@ fn xrefstyle_survives_deferred_resolution() {
     // for the target.
     let catalog = doc.catalog().clone();
     let resolver = CatalogResolver::new(&catalog);
-    let warnings = doc.resolve_references(&resolver, &HtmlInlineRenderer::new(), &parser);
+    let warnings = doc.resolve_references(&resolver, &HtmlInlineRenderer::new());
     assert!(warnings.is_empty());
     assert_eq!(
         first_paragraph(&doc),
@@ -396,7 +396,7 @@ fn host_resolver_can_attach_signifier() {
         )]),
     };
 
-    let warnings = doc.resolve_references(&resolver, &HtmlInlineRenderer::new(), &parser);
+    let warnings = doc.resolve_references(&resolver, &HtmlInlineRenderer::new());
     assert!(warnings.is_empty());
     assert_eq!(
         first_paragraph(&doc),
@@ -419,7 +419,7 @@ fn reference_to_this_document_by_name_resolves_within_it() {
 
     let catalog = doc.catalog().clone();
     let resolver = CatalogResolver::new(&catalog);
-    let warnings = doc.resolve_references(&resolver, &HtmlInlineRenderer::new(), &parser);
+    let warnings = doc.resolve_references(&resolver, &HtmlInlineRenderer::new());
 
     assert!(warnings.is_empty());
 
@@ -448,7 +448,7 @@ fn reference_to_this_document_by_explicit_docname_attribute_resolves_within_it()
 
     let catalog = doc.catalog().clone();
     let resolver = CatalogResolver::new(&catalog);
-    let warnings = doc.resolve_references(&resolver, &HtmlInlineRenderer::new(), &parser);
+    let warnings = doc.resolve_references(&resolver, &HtmlInlineRenderer::new());
 
     assert!(warnings.is_empty());
 
@@ -546,7 +546,7 @@ fn host_resolver_can_override_a_derived_destination() {
     );
 
     let resolver = DerivedRewritingResolver;
-    let warnings = doc.resolve_references(&resolver, &HtmlInlineRenderer::new(), &parser);
+    let warnings = doc.resolve_references(&resolver, &HtmlInlineRenderer::new());
 
     assert!(warnings.is_empty());
 
@@ -566,7 +566,7 @@ fn derived_destination_stands_when_the_resolver_declines() {
 
     let catalog = doc.catalog().clone();
     let resolver = CatalogResolver::new(&catalog);
-    let warnings = doc.resolve_references(&resolver, &HtmlInlineRenderer::new(), &parser);
+    let warnings = doc.resolve_references(&resolver, &HtmlInlineRenderer::new());
 
     assert_eq!(warnings.len(), 1);
     assert_eq!(warnings[0].target, "nope");
@@ -623,7 +623,7 @@ fn cross_document_resolution() {
     // Document A still has the pending reference until we resolve it.
     assert!(first_simple(&doc_a).content().has_unresolved_refs());
 
-    let warnings = doc_a.resolve_references(&resolver, &HtmlInlineRenderer::new(), &parser);
+    let warnings = doc_a.resolve_references(&resolver, &HtmlInlineRenderer::new());
     assert!(warnings.is_empty());
 
     assert_eq!(
@@ -659,7 +659,7 @@ fn xrefstyle_carries_across_documents() {
     }
     let resolver = CrossDocResolver { index };
 
-    let warnings = doc_a.resolve_references(&resolver, &HtmlInlineRenderer::new(), &parser);
+    let warnings = doc_a.resolve_references(&resolver, &HtmlInlineRenderer::new());
     assert!(warnings.is_empty());
     assert_eq!(
         first_paragraph(&doc_a),
@@ -680,7 +680,7 @@ fn resolution_is_repeatable() {
             ResolvedReference::new("first.html#topic".to_string(), Some("First".to_string())),
         )]),
     };
-    doc.resolve_references(&first, &HtmlInlineRenderer::new(), &parser);
+    doc.resolve_references(&first, &HtmlInlineRenderer::new());
     assert_eq!(
         first_paragraph(&doc),
         "See <a href=\"first.html#topic\">First</a>."
@@ -692,7 +692,7 @@ fn resolution_is_repeatable() {
             ResolvedReference::new("second.html#topic".to_string(), Some("Second".to_string())),
         )]),
     };
-    doc.resolve_references(&second, &HtmlInlineRenderer::new(), &parser);
+    doc.resolve_references(&second, &HtmlInlineRenderer::new());
     assert_eq!(
         first_paragraph(&doc),
         "See <a href=\"second.html#topic\">Second</a>."
@@ -714,7 +714,7 @@ fn re_resolution_is_a_full_independent_sweep() {
             ResolvedReference::new("first.html#topic".to_string(), Some("Topic".to_string())),
         )]),
     };
-    let warnings = doc.resolve_references(&knows_topic, &HtmlInlineRenderer::new(), &parser);
+    let warnings = doc.resolve_references(&knows_topic, &HtmlInlineRenderer::new());
     assert!(warnings.is_empty());
     assert_eq!(
         first_paragraph(&doc),
@@ -726,7 +726,7 @@ fn re_resolution_is_a_full_independent_sweep() {
     let knows_nothing = CrossDocResolver {
         index: HashMap::new(),
     };
-    let warnings = doc.resolve_references(&knows_nothing, &HtmlInlineRenderer::new(), &parser);
+    let warnings = doc.resolve_references(&knows_nothing, &HtmlInlineRenderer::new());
     assert_eq!(warnings.len(), 1);
     assert_eq!(warnings[0].target, "topic");
     assert_eq!(first_paragraph(&doc), "See <a href=\"#topic\">[topic]</a>.");
@@ -746,7 +746,7 @@ fn footnote_cross_references_resolve_via_host_resolver() {
             ResolvedReference::new("other.html#topic".to_string(), Some("Topic".to_string())),
         )]),
     };
-    let warnings = doc.resolve_references(&resolver, &HtmlInlineRenderer::new(), &parser);
+    let warnings = doc.resolve_references(&resolver, &HtmlInlineRenderer::new());
 
     assert_eq!(
         doc.catalog().footnotes()[0].text,
@@ -1583,14 +1583,14 @@ mod xrefs_in_titles {
         {
             let catalog = doc.catalog().clone();
             let resolver = CatalogResolver::new(&catalog);
-            doc.resolve_references(&resolver, &HtmlInlineRenderer::new(), &parser);
+            doc.resolve_references(&resolver, &HtmlInlineRenderer::new());
         }
 
         // A *different*, later resolver sweep — exactly the repeatable-
         // resolution contract `Document::resolve_references` documents —
         // still changes `a`'s rendering. A frozen title could not do this.
         let resolver = DerivedRewritingResolver;
-        doc.resolve_references(&resolver, &HtmlInlineRenderer::new(), &parser);
+        doc.resolve_references(&resolver, &HtmlInlineRenderer::new());
 
         let sections: Vec<_> = sections(&doc);
         assert_eq!(
@@ -1629,20 +1629,19 @@ mod xrefs_in_titles {
         );
     }
 
-    /// Resolves `doc` against its own catalog with `parser`, the way a
-    /// multi-document pipeline resolves each document after parsing them all.
-    fn resolve_with(doc: &mut crate::Document, parser: &Parser) {
+    /// Resolves `doc` against its own catalog, the way a multi-document
+    /// pipeline resolves each document after parsing them all.
+    fn resolve_against_own_catalog(doc: &mut crate::Document) {
         let catalog = doc.catalog().clone();
         let resolver = crate::parser::CatalogResolver::new(&catalog);
-        doc.resolve_references(&resolver, &crate::parser::HtmlInlineRenderer::new(), parser);
+        doc.resolve_references(&resolver, &crate::parser::HtmlInlineRenderer::new());
     }
 
     /// The titles frozen during a parse belong to the document, not to the
-    /// parser: resolving with a clone of the configured parser taken *before*
-    /// the parse — what each worker of a multi-threaded pipeline holds —
-    /// keeps them, exactly as resolving with the parser that parsed would.
+    /// parser: a document parsed on a worker thread keeps them when it is
+    /// resolved after that worker, and its parser, are gone.
     #[test]
-    fn a_frozen_title_survives_resolution_with_a_clone_taken_before_the_parse() {
+    fn a_frozen_title_survives_resolution_after_its_parser_is_gone() {
         let template = Parser::default();
 
         let mut doc = std::thread::scope(|s| {
@@ -1655,7 +1654,7 @@ mod xrefs_in_titles {
             .unwrap()
         });
 
-        resolve_with(&mut doc, &template.clone());
+        resolve_against_own_catalog(&mut doc);
 
         let sections: Vec<_> = sections(&doc);
         assert_eq!(
@@ -1670,7 +1669,8 @@ mod xrefs_in_titles {
     }
 
     /// Nor does a parser that has since parsed another document lend that
-    /// document's frozen titles to this one, even under the same id.
+    /// document's frozen titles to this one, even under the same id: a
+    /// document resolves from what it retained, never from its parser.
     #[test]
     fn a_reused_parser_does_not_lend_its_frozen_titles_to_an_earlier_document() {
         let mut parser = Parser::default();
@@ -1681,7 +1681,7 @@ mod xrefs_in_titles {
         // Freezes `s1` again, this time as `[other]`.
         let _doc2 = parser.parse("[#s1]\n== <<other>>\n\n== <<s1>>\n\n[#other]\n== Other");
 
-        resolve_with(&mut doc1, &parser);
+        resolve_against_own_catalog(&mut doc1);
 
         let sections: Vec<_> = sections(&doc1);
         assert_eq!(
@@ -1885,11 +1885,7 @@ mod xrefs_in_titles {
 
         let mut doc = parser.parse_deferred("== See <<b>>\n\n[#b]\n== B <<missing>>");
 
-        doc.resolve_references(
-            &BespokeResolver,
-            &crate::parser::HtmlInlineRenderer::new(),
-            &Parser::default(),
-        );
+        doc.resolve_references(&BespokeResolver, &crate::parser::HtmlInlineRenderer::new());
 
         let sections: Vec<_> = doc
             .child_blocks()
@@ -1929,11 +1925,8 @@ mod xrefs_in_titles {
 
         let mut doc = parser.parse_deferred("== See <<b>>\n\n[#b]\n== B <<c>>");
 
-        let warnings = doc.resolve_references(
-            &KnowsNothing,
-            &crate::parser::HtmlInlineRenderer::new(),
-            &parser,
-        );
+        let warnings =
+            doc.resolve_references(&KnowsNothing, &crate::parser::HtmlInlineRenderer::new());
 
         let sections: Vec<_> = doc
             .child_blocks()
@@ -1988,11 +1981,7 @@ mod xrefs_in_titles {
         let mut doc =
             Parser::default().parse_deferred("== See <<b>>\n\n[#b]\n== B <<c>>\n\n[#c]\n== C");
 
-        doc.resolve_references(
-            &ExternalResolver,
-            &crate::parser::HtmlInlineRenderer::new(),
-            &Parser::default(),
-        );
+        doc.resolve_references(&ExternalResolver, &crate::parser::HtmlInlineRenderer::new());
 
         let sections: Vec<_> = doc
             .child_blocks()

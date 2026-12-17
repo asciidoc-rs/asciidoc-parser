@@ -567,7 +567,6 @@ impl<'src> QuoteBlock<'src> {
         resolver: &dyn ReferenceResolver,
         renderer: &dyn InlineRenderer,
         warnings: &mut ReferenceWarnings<'src>,
-        parser: &Parser,
     ) {
         let source = self.source;
 
@@ -584,7 +583,7 @@ impl<'src> QuoteBlock<'src> {
                 let mut owned_warnings = ReferenceWarnings::default();
 
                 for block in &mut dependent.blocks {
-                    block.resolve_references(resolver, renderer, &mut owned_warnings, parser);
+                    block.resolve_references(resolver, renderer, &mut owned_warnings);
                 }
 
                 // A Markdown-style blockquote's blocks register their

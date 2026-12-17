@@ -48,23 +48,15 @@ pub struct RenderContext {
     /// context was taken.
     attributes: ResolvedAttributes,
 
-    /// The resolver that turns an image or icon target into a web path.
-    pub(crate) path_resolver: Arc<dyn PathResolver>,
-
-    /// The handler that reads an image's bytes for a `data-uri` embed, if the
-    /// parser had one.
-    pub(crate) image_file_handler: Option<Arc<dyn ImageFileHandler>>,
-
-    /// The handler that reads an SVG's contents for an inline embed, if the
-    /// parser had one.
-    pub(crate) svg_file_handler: Option<Arc<dyn SvgFileHandler>>,
+    /// The path resolver and file handlers the parse was configured with.
+    pub(crate) config: Arc<RenderConfig>,
 }
 
 impl RenderContext {
     /// Takes a context from `parser`'s current state.
     ///
     /// Visible only within [`parser`](crate::parser), so that
-    /// [`Parser::render_context`] is the single way a context is built —
+    /// [`Parser::render_context`] is the single way a live context is built —
     /// see its docs for why that is crate-private.
     pub(super) fn new(parser: &Parser) -> Self {
         let mut attributes = parser.snapshot_attributes();
@@ -79,23 +71,7 @@ impl RenderContext {
 
         Self {
             attributes,
-            path_resolver: Arc::clone(&parser.path_resolver),
-            image_file_handler: parser.image_file_handler.clone(),
-            svg_file_handler: parser.svg_file_handler.clone(),
-        }
-    }
-
-    /// Builds a context pairing `attributes` — a snapshot taken at some
-    /// earlier point in the parse — with `parser`'s configuration.
-    ///
-    /// See [`Parser::render_context_with`](crate::Parser), which is how this is
-    /// reached, for why the two halves come from different places.
-    pub(super) fn from_parts(attributes: ResolvedAttributes, parser: &Parser) -> Self {
-        Self {
-            attributes,
-            path_resolver: Arc::clone(&parser.path_resolver),
-            image_file_handler: parser.image_file_handler.clone(),
-            svg_file_handler: parser.svg_file_handler.clone(),
+            config: Arc::clone(&parser.render_config),
         }
     }
 
@@ -134,7 +110,7 @@ impl RenderContext {
     ///
     /// [`InlineRenderer`]: crate::parser::InlineRenderer
     pub fn path_resolver(&self) -> &dyn PathResolver {
-        self.path_resolver.as_ref()
+        self.config.path_resolver.as_ref()
     }
 
     /// Returns the [`ImageFileHandler`] the parse was configured with, if any.
@@ -154,7 +130,7 @@ impl RenderContext {
     ///
     /// [`InlineRenderer`]: crate::parser::InlineRenderer
     pub fn image_file_handler(&self) -> Option<&dyn ImageFileHandler> {
-        self.image_file_handler.as_deref()
+        self.config.image_file_handler.as_deref()
     }
 
     /// Returns the [`SvgFileHandler`] the parse was configured with, if any.
@@ -174,7 +150,82 @@ impl RenderContext {
     ///
     /// [`InlineRenderer`]: crate::parser::InlineRenderer
     pub fn svg_file_handler(&self) -> Option<&dyn SvgFileHandler> {
-        self.svg_file_handler.as_deref()
+        self.config.svg_file_handler.as_deref()
+    }
+}
+
+/// The parse-wide half of what a render reads: the path resolver and the
+/// image/SVG file handlers a [`Parser`] was configured with.
+///
+/// Unlike the document attributes, none of this can change mid-parse, so one
+/// bundle serves every content a parse produces. The parser holds it behind an
+/// [`Arc`] and each [`RenderSnapshot`] shares that same allocation.
+#[derive(Clone, Debug)]
+pub(crate) struct RenderConfig {
+    /// The resolver that turns an image or icon target into a web path.
+    pub(crate) path_resolver: Arc<dyn PathResolver>,
+
+    /// The handler that reads an image's bytes for a `data-uri` embed, if the
+    /// parser had one.
+    pub(crate) image_file_handler: Option<Arc<dyn ImageFileHandler>>,
+
+    /// The handler that reads an SVG's contents for an inline embed, if the
+    /// parser had one.
+    pub(crate) svg_file_handler: Option<Arc<dyn SvgFileHandler>>,
+}
+
+/// Everything a content needs to be rendered **later than its parse**, without
+/// the [`Parser`] that parsed it.
+///
+/// Taken by [`Parser::render_snapshot`] at the point the content was written.
+/// It holds both halves of a [`RenderContext`]:
+///
+/// - the document attributes in effect **there**. They are order-dependent (a
+///   `:imagesdir:` or `:icons:` line rebinds them for everything after it), so
+///   what is in effect at the end of a document is not generally what was in
+///   effect where a given content was written;
+/// - the parse-wide [`RenderConfig`], shared with the parser and with every
+///   other snapshot from the same parse by [`Arc`].
+///
+/// Retaining one costs an `Arc` bump for the configuration and the attribute
+/// tables' own copy-on-write sharing (see [`ResolvedAttributes`]); nothing is
+/// deep-copied.
+///
+/// # Reference cycles
+///
+/// A snapshot keeps the parser's handlers alive for as long as the content
+/// holding it — and so the [`Document`](crate::Document) — lives. A handler
+/// that itself stored a `Document` parsed with it would therefore form a cycle
+/// and never be freed. [`RenderContext`] is deliberately not `Clone` so that a
+/// handler cannot retain the context it is handed; a snapshot is crate-private,
+/// so a handler cannot reach one either.
+#[derive(Clone, Debug)]
+pub(crate) struct RenderSnapshot {
+    attributes: ResolvedAttributes,
+    config: Arc<RenderConfig>,
+}
+
+impl RenderSnapshot {
+    /// Pairs `attributes` with `config`. See [`Parser::render_snapshot`].
+    pub(super) fn new(attributes: ResolvedAttributes, config: Arc<RenderConfig>) -> Self {
+        Self { attributes, config }
+    }
+
+    /// The document attributes in effect where the content was written.
+    #[cfg(test)]
+    pub(crate) fn attributes(&self) -> &ResolvedAttributes {
+        &self.attributes
+    }
+
+    /// Builds a [`RenderContext`] from this snapshot, for one fold.
+    ///
+    /// A context is not `Clone` (see its docs), so each fold takes a fresh
+    /// one; doing so costs reference-count bumps and no allocation.
+    pub(crate) fn context(&self) -> RenderContext {
+        RenderContext {
+            attributes: self.attributes.clone(),
+            config: Arc::clone(&self.config),
+        }
     }
 }
 
@@ -338,9 +389,9 @@ mod tests {
         let parser = Parser::default();
         let context = parser.render_context();
 
-        assert!(Arc::ptr_eq(&context.path_resolver, &parser.path_resolver));
-        assert!(context.image_file_handler.is_none());
-        assert!(context.svg_file_handler.is_none());
+        assert!(Arc::ptr_eq(&context.config, &parser.render_config));
+        assert!(context.image_file_handler().is_none());
+        assert!(context.svg_file_handler().is_none());
 
         // The default resolver is always present, and reaching it through the
         // accessor resolves a path the same way — an accessor wired to the

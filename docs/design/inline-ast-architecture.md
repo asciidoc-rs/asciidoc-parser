@@ -318,7 +318,7 @@ targets).
 `inlines()` through the crate's built-in `HtmlInlineRenderer`, computed once during parsing and
 stored eagerly, not computed lazily on first read. A content carrying a deferred
 cross-reference is folded again after each resolution pass, so the stored output picks up the
-newly resolved destinations. `Content::render_with(renderer, parser)` independently folds the
+newly resolved destinations. `Content::render_with(renderer)` independently folds the
 same tree through any other `InlineRenderer` implementation, returning an owned `String` that
 the crate does not cache (a caller with a custom renderer is responsible for caching its own
 output if it needs to).

@@ -482,16 +482,17 @@ fn document_stays_send_and_sync() {
 }
 
 #[test]
-fn every_substituted_content_retains_its_render_attributes() {
+fn every_substituted_content_retains_its_render_snapshot() {
     use crate::blocks::Block;
 
     // Retention is unconditional: `Content::render_with` folds *any* content
     // through a caller's renderer, later than the parse, and the fold consults
     // the document attributes that were in effect where the content was
-    // written. Narrowing this to the contents the crate itself re-renders
-    // would make that public API silently wrong for exactly the documents that
-    // rebind an attribute mid-flight. The snapshot is `Arc`-shared internally,
-    // so each one allocates nothing beyond its box.
+    // written, and the path resolver and file handlers the parse was
+    // configured with. Narrowing this to the contents the crate itself
+    // re-renders would make that public API silently wrong for exactly the
+    // documents that rebind an attribute mid-flight. The snapshot is
+    // `Arc`-shared internally, so each one allocates nothing beyond its box.
     let mut parser = crate::Parser::default();
 
     let doc = parser.parse("[[tgt]]Plain paragraph.\n\nSee <<tgt>> and <<missing>>.");
@@ -499,7 +500,7 @@ fn every_substituted_content_retains_its_render_attributes() {
     let retained: Vec<bool> = doc
         .child_blocks()
         .filter_map(|block| match block {
-            Block::Simple(simple) => Some(simple.content().render_attributes().is_some()),
+            Block::Simple(simple) => Some(simple.content().render_snapshot().is_some()),
             _ => None,
         })
         .collect();
@@ -514,7 +515,7 @@ fn every_substituted_content_retains_its_render_attributes() {
         panic!("expected a simple block");
     };
 
-    assert!(simple.content().render_attributes().is_some());
+    assert!(simple.content().render_snapshot().is_some());
 }
 
 #[test]
@@ -543,11 +544,12 @@ fn each_content_retains_the_attributes_of_its_own_point_in_the_document() {
     let dirs: Vec<String> = doc
         .child_blocks()
         .filter_map(|block| match block {
-            Block::Simple(simple) => simple.content().render_attributes(),
+            Block::Simple(simple) => simple.content().render_snapshot(),
             _ => None,
         })
-        .map(|attributes| {
-            attributes
+        .map(|snapshot| {
+            snapshot
+                .attributes()
                 .attribute_value("imagesdir")
                 .as_maybe_str()
                 .unwrap_or("<unset>")
@@ -633,7 +635,7 @@ fn resolution_renders_a_deferred_content_once() {
     let resolver = CatalogResolver::new(&catalog);
     let counting = CountingRenderer::default();
 
-    doc.resolve_references(&resolver, &counting, &parser);
+    doc.resolve_references(&resolver, &counting);
 
     assert_eq!(
         counting.xrefs.load(std::sync::atomic::Ordering::Relaxed),
@@ -751,7 +753,7 @@ fn the_title_pass_renders_each_title_once() {
     let resolver = CatalogResolver::new(&catalog);
     let counting = CountingRenderer::default();
 
-    doc.resolve_references(&resolver, &counting, &parser);
+    doc.resolve_references(&resolver, &counting);
 
     assert_eq!(
         counting.xrefs.load(std::sync::atomic::Ordering::Relaxed),
@@ -798,9 +800,7 @@ fn render_with_reproduces_the_built_in_html_rendering() {
     };
 
     assert_eq!(
-        simple
-            .content()
-            .render_with(&HtmlInlineRenderer::new(), &parser),
+        simple.content().render_with(&HtmlInlineRenderer::new()),
         simple.content().rendered_html()
     );
 }
@@ -818,7 +818,7 @@ fn render_with_drives_a_caller_supplied_backend() {
     };
 
     assert_eq!(
-        simple.content().render_with(&BracketStrong, &parser),
+        simple.content().render_with(&BracketStrong),
         "A **bold** word."
     );
 
@@ -849,7 +849,7 @@ fn render_with_uses_the_attributes_the_content_was_parsed_under() {
 
     assert_eq!(paragraphs.len(), 2);
 
-    let render = |content: &Content<'_>| content.render_with(&HtmlInlineRenderer::new(), &parser);
+    let render = |content: &Content<'_>| content.render_with(&HtmlInlineRenderer::new());
 
     let first = render(paragraphs[0]);
     let second = render(paragraphs[1]);
@@ -867,27 +867,39 @@ fn render_with_returns_the_literal_text_of_a_content_with_no_tree() {
     // A `Content` built straight from a span — the public `From<Span>` impl —
     // has never been substituted: there is no tree to fold, and no retained
     // attributes to fold it under. Its literal text is the honest answer.
-    let parser = crate::Parser::default();
     let content = crate::content::Content::from(crate::Span::new("Not interpreted *at all*."));
 
     assert!(content.inlines().is_empty());
 
     assert_eq!(
-        content.render_with(&BracketStrong, &parser),
+        content.render_with(&BracketStrong),
         "Not interpreted *at all*."
     );
 }
 
 #[test]
-fn render_with_takes_document_attributes_from_the_content() {
-    // `render_with` takes a parser, and nothing in the type system ties that
-    // parser to the one that produced the content. This bounds what a
-    // mismatched parser can do: the *document attributes* always come from the
-    // content's own snapshot, so how a construct renders as a function of
-    // document state is unaffected. Only the parse-wide configuration — the
-    // path resolver and file handlers — follows the parser handed in.
-    let mut parser = crate::Parser::default();
-    let doc = parser.parse(":icons: font\n\nicon:home[]\n");
+fn render_with_uses_the_configuration_the_content_was_parsed_under() {
+    // `render_with` takes no parser: a content retains the parse's path
+    // resolver and file handlers alongside its document attributes. Reshaping
+    // the parser after the parse, or dropping it, therefore cannot change how
+    // the content renders.
+    #[derive(Debug)]
+    struct CdnPathResolver;
+
+    impl crate::parser::PathResolver for CdnPathResolver {
+        fn web_path(&self, target: &str, _start: Option<&str>) -> String {
+            format!("https://cdn.example.com/{target}")
+        }
+    }
+
+    let mut parser = crate::Parser::default().with_path_resolver(CdnPathResolver);
+    let doc = parser.parse("image:tiger.png[tiger]");
+
+    // Reconfiguring copies the parser's configuration on write, so the
+    // content's retained resolver is untouched; dropping the parser then
+    // leaves the content holding the only reference to it.
+    let parser = parser.with_path_resolver(crate::parser::DefaultPathResolver::default());
+    drop(parser);
 
     let Some(content) = doc.child_blocks().find_map(|block| match block {
         crate::blocks::Block::Simple(simple) => Some(simple.content()),
@@ -896,13 +908,10 @@ fn render_with_takes_document_attributes_from_the_content() {
         panic!("expected a simple block");
     };
 
-    // A different parser entirely, which never saw `:icons: font`.
-    let other = crate::Parser::default();
+    let rendered = content.render_with(&HtmlInlineRenderer::new());
 
-    let rendered = content.render_with(&HtmlInlineRenderer::new(), &other);
-
-    // Still a font icon: the value in effect where the content was written
-    // wins over anything the supplied parser knows.
-    assert!(rendered.contains("fa-home"), "{rendered}");
-    assert!(!rendered.contains("<img"), "{rendered}");
+    assert!(
+        rendered.contains(r#"src="https://cdn.example.com/tiger.png""#),
+        "{rendered}"
+    );
 }

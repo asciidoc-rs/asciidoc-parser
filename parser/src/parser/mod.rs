@@ -41,6 +41,7 @@ pub(crate) mod preprocessor;
 
 mod render_context;
 pub use render_context::RenderContext;
+pub(crate) use render_context::{RenderConfig, RenderSnapshot};
 
 mod resolved_attributes;
 pub(crate) use resolved_attributes::{ResolvedAttributes, attribute_lookup_name};
