@@ -674,15 +674,6 @@ impl InlineRenderer for HtmlInlineRenderer {
         body: &str,
         dest: &mut String,
     ) {
-        let mut roles: Vec<&str> = attrlist.roles();
-
-        if let Some(block_style) = attrlist
-            .nth_attribute(1)
-            .and_then(|attr1| attr1.block_style())
-        {
-            roles.insert(0, block_style);
-        }
-
         if id.is_none() {
             id = attrlist
                 .nth_attribute(1)
@@ -690,17 +681,7 @@ impl InlineRenderer for HtmlInlineRenderer {
                 .map(|id| id.to_owned())
         }
 
-        // A quote-delimited first positional attribute (e.g. `['role']`)
-        // carries no shorthand role or block style, so the derivation
-        // above leaves it out. Asciidoctor treats such a value as a
-        // verbatim role — quotes included — so recover it here rather
-        // than dropping the role.
-        if roles.is_empty()
-            && id.is_none()
-            && let Some(role) = attrlist.quoted_text_fallback_role()
-        {
-            roles.push(role);
-        }
+        let roles: Vec<&str> = attrlist.quoted_text_class_entries(id.is_some());
 
         match type_ {
             QuoteType::Strong => {

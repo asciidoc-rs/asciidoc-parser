@@ -732,6 +732,73 @@ impl<'src> Attrlist<'src> {
         Some(raw.split_once(',').map_or(raw, |(first, _)| first).trim())
     }
 
+    /// Returns the roles this list assigns when it prefixes a quoted-text span
+    /// (`[x]#text#`, `[.x]*text*`, `[x]++text++`, …), one role per entry, in
+    /// the order an HTML `class` attribute lists them.
+    ///
+    /// Quoted text reads its attribute list differently from a block, so this
+    /// is a superset of [`roles`](Self::roles). Following Asciidoctor, the
+    /// roles come from three places:
+    ///
+    /// 1. A bare first positional attribute is a role, not a style: `[x]#y#`
+    ///    gives `x`, and `[x y]#y#` gives `x` and `y`.
+    /// 2. Then the shorthand (`.role`) and `role=` roles, as
+    ///    [`roles`](Self::roles) returns them: `[x.y,role=z]#y#` gives `x`,
+    ///    `y`, and `z`.
+    /// 3. When neither of those gives a role and the list assigns no
+    ///    [`id`](Self::id), a quote-delimited first positional attribute
+    ///    becomes the role verbatim, quotes included: `["q"]#y#` gives `"q"`.
+    ///
+    /// Entries are split on any HTML whitespace (space, tab, line feed, form
+    /// feed, carriage return), as a browser splits the `class` attribute, so
+    /// `[x<TAB>y]#y#` gives `x` and `y` too.
+    ///
+    /// This is what [`Styled::roles`](crate::inlines::Styled::roles) holds,
+    /// and what the built-in HTML renderer writes as the span's `class`. It is
+    /// meant for a custom [`InlineRenderer`](crate::parser::InlineRenderer),
+    /// whose `render_styled` receives the attribute list but not the
+    /// [`Styled`](crate::inlines::Styled) node.
+    ///
+    /// Don't use it on a block's attribute list: there, a bare first
+    /// positional attribute is the block's style, not a role.
+    pub fn quoted_text_roles(&'src self) -> Vec<&'src str> {
+        // `split_ascii_whitespace` splits on exactly HTML's whitespace set,
+        // which is how a browser reads the rendered `class`.
+        self.quoted_text_class_entries(self.id().is_some())
+            .into_iter()
+            .flat_map(str::split_ascii_whitespace)
+            .collect()
+    }
+
+    /// The entries of a quoted-text span's `class` attribute, each kept as
+    /// written — [`quoted_text_roles`](Self::quoted_text_roles) before it
+    /// splits them — so a bare `[x  y]` stays the one entry `x  y`, exactly as
+    /// Asciidoctor writes it.
+    ///
+    /// `has_id` says whether the span has an id, which suppresses the
+    /// quote-delimited fallback role. It is a parameter because
+    /// `render_styled` receives the id separately from the list.
+    pub(crate) fn quoted_text_class_entries(&'src self, has_id: bool) -> Vec<&'src str> {
+        let mut roles = self.roles();
+
+        if let Some(block_style) = self.nth_attribute(1).and_then(|attr1| attr1.block_style()) {
+            roles.insert(0, block_style);
+        }
+
+        // A quote-delimited first positional attribute (e.g. `['role']`)
+        // carries no shorthand role or block style, so the derivation above
+        // leaves it out. Asciidoctor treats such a value as a verbatim role —
+        // quotes included — so recover it here rather than dropping the role.
+        if roles.is_empty()
+            && !has_id
+            && let Some(role) = self.quoted_text_fallback_role()
+        {
+            roles.push(role);
+        }
+
+        roles
+    }
+
     /// Returns any option attributes that were found.
     ///
     /// The `options` attribute (often abbreviated as `opts`) is a versatile
@@ -3351,6 +3418,59 @@ mod tests {
             .unwrap_if_no_warnings();
 
             assert_eq!(mi.item.quoted_text_fallback_role().unwrap(), "'{missing}'");
+        }
+
+        fn quoted_text_roles_of(source: &str) -> Vec<String> {
+            let p = Parser::default();
+
+            let mi = crate::attributes::Attrlist::parse(
+                crate::Span::new(source),
+                &p,
+                AttrlistContext::Inline,
+            )
+            .unwrap_if_no_warnings();
+
+            mi.item
+                .quoted_text_roles()
+                .into_iter()
+                .map(str::to_owned)
+                .collect()
+        }
+
+        #[test]
+        fn quoted_text_roles_reads_a_bare_first_positional_as_a_role() {
+            assert_eq!(quoted_text_roles_of("x"), ["x"]);
+            assert_eq!(quoted_text_roles_of("x.y"), ["x", "y"]);
+            assert_eq!(quoted_text_roles_of("x,role=r"), ["x", "r"]);
+            assert_eq!(quoted_text_roles_of("x#a"), ["x"]);
+        }
+
+        #[test]
+        fn quoted_text_roles_splits_one_role_per_entry() {
+            // A bare `x  y` is one block style and one `class` entry, kept as
+            // written for the HTML; the public list splits it into roles.
+            assert_eq!(quoted_text_roles_of("x  y"), ["x", "y"]);
+            assert_eq!(quoted_text_roles_of(".a,role=b  c"), ["a", "b", "c"]);
+        }
+
+        #[test]
+        fn quoted_text_roles_splits_on_any_html_whitespace() {
+            // A browser reads a tab in `class` as a separator, so the roles
+            // split there too, from a bare positional and a `role=` value
+            // alike.
+            assert_eq!(quoted_text_roles_of("x\ty"), ["x", "y"]);
+            assert_eq!(quoted_text_roles_of(".a,role=b\tc"), ["a", "b", "c"]);
+        }
+
+        #[test]
+        fn quoted_text_roles_falls_back_to_a_quoted_first_positional() {
+            assert_eq!(quoted_text_roles_of("\"q\""), ["\"q\""]);
+        }
+
+        #[test]
+        fn quoted_text_roles_has_no_fallback_when_the_list_assigns_an_id() {
+            assert!(quoted_text_roles_of("#a").is_empty());
+            assert!(quoted_text_roles_of("\"q\",id=a").is_empty());
         }
     }
 

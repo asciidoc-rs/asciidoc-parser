@@ -2378,8 +2378,11 @@ fn attributes_of_attrlist<'src>(
     // `macros::anchors`) rather than here.
     let id = attrlist.id().map(|id| CowStr::from(id.to_string()));
 
+    // The same roles the HTML renderer writes into `class`, so a consumer
+    // walking the tree sees a bare `[x]` or a quote-delimited `["q"]` as a
+    // role too.
     let roles = attrlist
-        .roles()
+        .quoted_text_roles()
         .into_iter()
         .map(|role| CowStr::from(role.to_string()))
         .collect();
