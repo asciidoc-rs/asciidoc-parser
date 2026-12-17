@@ -74,6 +74,40 @@ family's own side effect from the finished tree in the crate's usual family-pass
 recognition and registration separate is what lets every family's tests build and inspect a tree
 without a full `Parser`/`Content` round trip.
 
+## Nesting depth
+
+The `InlineNode` tree is recursive (`Styled`, `Ref`, `Footnote`, `IndexTerm` and `Stem` nodes
+hold children; an `Anchor` can hold a reftext tree). Almost everything that touches it walks it
+recursively: the steps here as they descend into earlier steps' spans, the fold, the side-effect
+replay, cross-reference assignment, and the derived `Drop`/`PartialEq`/`Debug` impls. Unlike
+block parsing, which needs the `max-block-nesting` cap, there is **no inline nesting cap**. None
+is needed, because the tree's depth is bounded by a constant (roughly one level per quote sub
+plus a few macro-family levels), however deeply the source nests its markup. Three properties of
+this module guarantee that:
+
+1. **A construct ends at its first closing delimiter.** Every quote sub and macro family
+   recognizes its construct with a lazy, non-overlapping match. None balances its delimiters, so
+   no construct can enclose a complete instance of itself. `**a **b** c**` is two sibling
+   spans, and `xref:a[xref:b[c]]` is one `xref` whose text is `xref:b[c`. This is also
+   Asciidoctor's behavior.
+2. **Each sub and family matches once per level and never re-scans a node it created.**
+   `apply_quote_sub` and `apply_macro_families` descend into the spans *earlier* subs or families
+   produced, then match at the current level. A span created at that level is not revisited by
+   the sub that made it.
+3. **A nested build is never spliced back into the tree.** A passthrough body built under its own
+   substitution group (`passthrough_text`) is folded to a string and kept as one opaque `Raw`
+   leaf. An attribute value is substituted once, where it is defined, and referenced as text.
+
+Depth can grow with the input only if one of these breaks. For example, matching macro brackets
+in a balanced (or greedy) way would break (1), and a family re-scanning its own `Ref`'s children
+would break (2). Together those two changes turn `xref:x[` repeated *n* times into an *n*-deep
+tree. With such a change, a crafted line could overflow the stack and abort the process, so a
+change to any of these properties must either keep the depth bounded or add an explicit cap
+like the block one. `parser/src/tests/inline_nesting_depth.rs` pins the bound: it nests each
+child-bearing construct, and then all of them mixed together, thousands of levels deep, and
+asserts that the resulting tree stays shallow. The `render` fuzz target (`fuzz/`) backs that up
+with less targeted inputs.
+
 ## Testing
 
 Per-step differential corpora (`golden_*` helpers) pin each transducer against the frozen
