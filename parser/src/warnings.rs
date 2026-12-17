@@ -293,6 +293,12 @@ pub enum WarningType {
     #[error("dropping cells from incomplete row; detected end of table")]
     TableIncompleteRowAtEndOfTable,
 
+    /// A table asks for more columns than the parser allows — through its
+    /// `cols` attribute, or through the spans and duplication factors of its
+    /// first row — so the column count is clamped to the limit (1,000).
+    #[error("table column count exceeds the limit of {0}; clamping to the limit")]
+    TableColumnCountClamped(usize),
+
     /// An attribute reference (`{name}`) names an attribute that is not set,
     /// under `attribute-missing=warn`. The field is the attribute name.
     #[error("skipping reference to missing attribute: {0}")]
@@ -658,6 +664,11 @@ impl std::fmt::Debug for WarningType {
             WarningType::TableIncompleteRowAtEndOfTable => {
                 write!(f, "WarningType::TableIncompleteRowAtEndOfTable")
             }
+
+            WarningType::TableColumnCountClamped(limit) => f
+                .debug_tuple("WarningType::TableColumnCountClamped")
+                .field(limit)
+                .finish(),
 
             WarningType::SkippingReferenceToMissingAttribute(name) => f
                 .debug_tuple("WarningType::SkippingReferenceToMissingAttribute")
@@ -1136,6 +1147,13 @@ mod tests {
                 let warning = WarningType::TableIncompleteRowAtEndOfTable;
                 let debug_output = format!("{:?}", warning);
                 assert_eq!(debug_output, "WarningType::TableIncompleteRowAtEndOfTable");
+            }
+
+            #[test]
+            fn table_column_count_clamped() {
+                let warning = WarningType::TableColumnCountClamped(1_000);
+                let debug_output = format!("{:?}", warning);
+                assert_eq!(debug_output, "WarningType::TableColumnCountClamped(1000)");
             }
 
             #[test]
