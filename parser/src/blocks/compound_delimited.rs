@@ -208,8 +208,10 @@ impl<'src> CompoundDelimitedBlock<'src> {
     }
 }
 
-impl<'src> IsBlockSealed<'src> for CompoundDelimitedBlock<'src> {
-    fn child_blocks_mut(&mut self) -> &mut [Block<'src>] {
+impl<'src> IsBlockSealed<'src> for CompoundDelimitedBlock<'src> {}
+
+impl<'src> CompoundDelimitedBlock<'src> {
+    pub(crate) fn child_blocks_mut(&mut self) -> &mut [Block<'src>] {
         &mut self.blocks
     }
 }

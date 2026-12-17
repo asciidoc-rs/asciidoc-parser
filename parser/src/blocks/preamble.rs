@@ -45,8 +45,10 @@ impl<'src> Preamble<'src> {
     }
 }
 
-impl<'src> IsBlockSealed<'src> for Preamble<'src> {
-    fn child_blocks_mut(&mut self) -> &mut [Block<'src>] {
+impl<'src> IsBlockSealed<'src> for Preamble<'src> {}
+
+impl<'src> Preamble<'src> {
+    pub(crate) fn child_blocks_mut(&mut self) -> &mut [Block<'src>] {
         &mut self.blocks
     }
 }

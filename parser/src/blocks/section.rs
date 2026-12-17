@@ -847,8 +847,10 @@ fn is_book_doctype(parser: &Parser) -> bool {
     )
 }
 
-impl<'src> IsBlockSealed<'src> for SectionBlock<'src> {
-    fn child_blocks_mut(&mut self) -> &mut [Block<'src>] {
+impl<'src> IsBlockSealed<'src> for SectionBlock<'src> {}
+
+impl<'src> SectionBlock<'src> {
+    pub(crate) fn child_blocks_mut(&mut self) -> &mut [Block<'src>] {
         &mut self.blocks
     }
 }

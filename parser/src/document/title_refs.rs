@@ -24,7 +24,7 @@ use std::collections::HashMap;
 
 use crate::{
     HasSpan, Span,
-    blocks::{Block, IsBlockSealed},
+    blocks::Block,
     content::{
         XrefSegment, XrefTemplatePiece, fold_resolved_title, render_xref_template,
         resolved_destinations,

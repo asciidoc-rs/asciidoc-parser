@@ -815,13 +815,15 @@ fn description_list_keeps_metadata<'src>(
             .is_some_and(|new_item_marker| !marker.is_match_for(&new_item_marker.item))
 }
 
-impl<'src> IsBlockSealed<'src> for ListItem<'src> {
-    fn content_mut(&mut self) -> Option<&mut Content<'src>> {
+impl<'src> IsBlockSealed<'src> for ListItem<'src> {}
+
+impl<'src> ListItem<'src> {
+    pub(crate) fn content_mut(&mut self) -> Option<&mut Content<'src>> {
         // A description-list item's resolvable content is its term.
         self.marker.term_mut()
     }
 
-    fn child_blocks_mut(&mut self) -> &mut [Block<'src>] {
+    pub(crate) fn child_blocks_mut(&mut self) -> &mut [Block<'src>] {
         &mut self.blocks
     }
 }

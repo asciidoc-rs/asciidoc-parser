@@ -409,8 +409,10 @@ fn pass_or_stem_block_type(
     }
 }
 
-impl<'src> IsBlockSealed<'src> for RawDelimitedBlock<'src> {
-    fn content_mut(&mut self) -> Option<&mut Content<'src>> {
+impl<'src> IsBlockSealed<'src> for RawDelimitedBlock<'src> {}
+
+impl<'src> RawDelimitedBlock<'src> {
+    pub(crate) fn content_mut(&mut self) -> Option<&mut Content<'src>> {
         Some(&mut self.content)
     }
 }

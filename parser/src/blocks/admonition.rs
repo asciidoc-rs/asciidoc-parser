@@ -382,12 +382,14 @@ pub(crate) fn starts_with_admonition_label(line: Span<'_>) -> bool {
     admonition_paragraph_prefix(line).is_some()
 }
 
-impl<'src> IsBlockSealed<'src> for AdmonitionBlock<'src> {
-    fn child_blocks_mut(&mut self) -> &mut [Block<'src>] {
+impl<'src> IsBlockSealed<'src> for AdmonitionBlock<'src> {}
+
+impl<'src> AdmonitionBlock<'src> {
+    pub(crate) fn child_blocks_mut(&mut self) -> &mut [Block<'src>] {
         &mut self.blocks
     }
 
-    fn content_mut(&mut self) -> Option<&mut Content<'src>> {
+    pub(crate) fn content_mut(&mut self) -> Option<&mut Content<'src>> {
         self.content.as_mut()
     }
 }

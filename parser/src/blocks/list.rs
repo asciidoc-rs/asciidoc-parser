@@ -458,8 +458,10 @@ impl<'src> ListBlock<'src> {
     }
 }
 
-impl<'src> IsBlockSealed<'src> for ListBlock<'src> {
-    fn child_blocks_mut(&mut self) -> &mut [Block<'src>] {
+impl<'src> IsBlockSealed<'src> for ListBlock<'src> {}
+
+impl<'src> ListBlock<'src> {
+    pub(crate) fn child_blocks_mut(&mut self) -> &mut [Block<'src>] {
         &mut self.items
     }
 }

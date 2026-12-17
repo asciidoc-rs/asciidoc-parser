@@ -397,33 +397,48 @@ pub trait IsBlock<'src>: Debug + Eq + PartialEq + sealed::Sealed<'src> {
 }
 
 pub(crate) mod sealed {
-    use crate::{blocks::Block, content::Content};
-
-    /// Seals [`IsBlock`](super::IsBlock) and carries the crate-internal
-    /// mutable accessors used by in-place passes over the block tree (such as
-    /// cross-reference resolution).
-    pub trait Sealed<'src> {
-        /// Returns a mutable slice of the child blocks contained within this
-        /// block.
-        ///
-        /// The default returns an empty slice; container blocks override it to
-        /// expose their children for in-place passes such as cross-reference
-        /// resolution.
-        fn child_blocks_mut(&mut self) -> &mut [Block<'src>] {
-            &mut []
-        }
-
-        /// Returns a mutable reference to this block's own resolvable content
-        /// — its body or description-list term — if any.
-        ///
-        /// The default returns `None`; content-bearing blocks override it. This
-        /// is used by in-place passes such as cross-reference resolution. A
-        /// section keeps the default: its heading is resolved by the
-        /// document-order title pass, not the per-content pass.
-        fn content_mut(&mut self) -> Option<&mut Content<'src>> {
-            None
-        }
-    }
+    /// Seals [`IsBlock`](super::IsBlock): it is nameable only inside this
+    /// crate, so no other crate can implement it (or `IsBlock`).
+    ///
+    /// It deliberately carries no methods: a supertrait's methods are
+    /// callable through a generic `T: IsBlock` bound from any crate, even
+    /// where the supertrait itself cannot be named. The crate-internal
+    /// mutable accessors used by in-place passes are inherent `pub(crate)`
+    /// methods on [`Block`](crate::blocks::Block) instead, and none of them
+    /// is reachable from outside the crate:
+    ///
+    /// ```compile_fail
+    /// use asciidoc_parser::blocks::IsBlock;
+    ///
+    /// fn reverse_children<'src, B: IsBlock<'src>>(block: &mut B) {
+    ///     block.child_blocks_mut().reverse();
+    /// }
+    /// ```
+    ///
+    /// ```compile_fail
+    /// use asciidoc_parser::blocks::IsBlock;
+    ///
+    /// fn has_content<'src, B: IsBlock<'src>>(block: &mut B) -> bool {
+    ///     block.content_mut().is_some()
+    /// }
+    /// ```
+    ///
+    /// ```compile_fail
+    /// use asciidoc_parser::blocks::Block;
+    ///
+    /// fn reverse_children(block: &mut Block<'_>) {
+    ///     block.child_blocks_mut().reverse();
+    /// }
+    /// ```
+    ///
+    /// ```compile_fail
+    /// use asciidoc_parser::blocks::Block;
+    ///
+    /// fn has_content(block: &mut Block<'_>) -> bool {
+    ///     block.content_mut().is_some()
+    /// }
+    /// ```
+    pub trait Sealed<'src> {}
 }
 
 /// The content model of a block determines what kind of content the block can

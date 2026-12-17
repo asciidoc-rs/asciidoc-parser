@@ -582,8 +582,10 @@ fn is_comment_style(attrlist: Option<&Attrlist<'_>>) -> bool {
     attrlist.and_then(|attrlist| attrlist.block_style()) == Some("comment")
 }
 
-impl<'src> IsBlockSealed<'src> for SimpleBlock<'src> {
-    fn content_mut(&mut self) -> Option<&mut Content<'src>> {
+impl<'src> IsBlockSealed<'src> for SimpleBlock<'src> {}
+
+impl<'src> SimpleBlock<'src> {
+    pub(crate) fn content_mut(&mut self) -> Option<&mut Content<'src>> {
         Some(&mut self.content)
     }
 }
