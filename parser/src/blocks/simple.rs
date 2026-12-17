@@ -12,6 +12,7 @@ use crate::{
     content::{Content, SubstitutionGroup},
     document::Attribute,
     inlines::InlineNode,
+    internal::chars::is_word_char,
     span::MatchedItem,
     strings::CowStr,
 };
@@ -653,13 +654,71 @@ impl<'src> HasSpan<'src> for SimpleBlock<'src> {
     }
 }
 
-/// Reports whether `line` ends the paragraph directly above it: a bracketed
-/// line (a block attribute line or anchor) or a block delimiter.
+/// Reports whether `line` ends the paragraph directly above it: a block
+/// attribute line or anchor, or a block delimiter.
 pub(crate) fn interrupts_paragraph(line: &Span<'_>) -> bool {
-    (line.starts_with('[') && line.ends_with(']'))
+    is_block_attribute_line(line.data())
         || (line.starts_with(['/', '-', '.', '+', '=', '*', '_', '`'])
             && (RawDelimitedBlock::is_valid_delimiter(line)
                 || CompoundDelimitedBlock::is_valid_delimiter(line)))
+}
+
+/// Reports whether `line` is shaped like a block attribute list or a block
+/// anchor, as Asciidoctor's `BlockAttributeLineRx` decides when it ends a
+/// paragraph:
+///
+/// ```text
+/// ^\[(?:|[#{CC_WORD}.#%{,"']#{CC_ANY}*|\[(?:|[#{CC_ALPHA}_:][#{CC_WORD}\-:.]*(?:, *#{CC_ANY}+)?)\])\]$
+/// ```
+///
+/// Any other bracketed line, such as `[[1bad]]` (an anchor whose ID cannot
+/// start with a digit) or `[ x]`, is paragraph text, so a run of such lines
+/// stays one paragraph rather than becoming a paragraph per line.
+fn is_block_attribute_line(line: &str) -> bool {
+    let Some(inner) = line
+        .strip_prefix('[')
+        .and_then(|rest| rest.strip_suffix(']'))
+    else {
+        return false;
+    };
+
+    let mut chars = inner.chars();
+
+    match chars.next() {
+        // `[]`
+        None => true,
+
+        // `[[]]`, `[[id]]`, or `[[id, reftext]]`
+        Some('[') => chars
+            .as_str()
+            .strip_suffix(']')
+            .is_some_and(is_block_anchor_body),
+
+        // An attribute list
+        Some(c) => is_word_char(c) || matches!(c, '.' | '#' | '%' | '{' | ',' | '"' | '\''),
+    }
+}
+
+/// Reports whether `body`, the text between `[[` and `]]`, is empty or an ID
+/// optionally followed by a comma and reference text, per the anchor branch of
+/// Asciidoctor's `BlockAttributeLineRx`.
+fn is_block_anchor_body(body: &str) -> bool {
+    if body.is_empty() {
+        return true;
+    }
+
+    let (id, reftext) = match body.split_once(',') {
+        Some((id, reftext)) => (id, Some(reftext)),
+        None => (body, None),
+    };
+
+    let mut id_chars = id.chars();
+
+    id_chars
+        .next()
+        .is_some_and(|c| c.is_alphabetic() || c == '_' || c == ':')
+        && id_chars.all(|c| is_word_char(c) || matches!(c, '-' | ':' | '.'))
+        && reftext.is_none_or(|r| !r.is_empty())
 }
 
 /// Reports whether the first line of `source` begins something other than an
@@ -686,8 +745,10 @@ fn starts_new_block(
     let line = source.take_normalized_line().item;
 
     // Block metadata and delimiters are block boundaries whatever the style.
-    // Any bracketed line is taken as such, whether or not it is valid metadata.
-    // This matches the treatment of such a line directly below paragraph text.
+    // Any bracketed line is taken as such, whether or not it is valid metadata;
+    // as above, reporting a line that turns out to be paragraph text is
+    // harmless here. (Directly below paragraph text, only a line shaped like
+    // block metadata is a boundary; see `interrupts_paragraph`.)
     if block_title_text(line).is_some()
         || (line.starts_with('[') && line.ends_with(']'))
         || RawDelimitedBlock::is_valid_delimiter(&line)

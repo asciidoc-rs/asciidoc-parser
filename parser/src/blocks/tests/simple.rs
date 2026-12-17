@@ -1485,11 +1485,11 @@ mod comment_directly_above_metadata {
     fn bracketed_line_after_comment_is_a_block_boundary() {
         // A bracketed line that is not valid block metadata (a leading space is
         // rejected by attribute-line parsing) is still treated as a block
-        // boundary, exactly as it is when it directly follows ordinary
-        // paragraph text. The comment is retained as its own block and the
-        // bracketed line renders as its own paragraph — the same rendered
-        // output the pre-existing merged form produced, just as a distinct
-        // block.
+        // boundary when it directly follows a comment, although it would not
+        // end ordinary paragraph text. The comment is retained as its own
+        // block and the bracketed line renders as its own paragraph — the same
+        // rendered output the pre-existing merged form produced, just as a
+        // distinct block.
         let doc = Parser::default().parse("= T\n\nfirst\n\n// note\n[ foo]\n");
         let blocks = top_blocks(&doc);
 
@@ -2127,5 +2127,118 @@ mod metadata_above_comment {
             "* a\n+\n.Ti\n// c\n+\nx",
             "list(list_item(paragraph:a line_comment.Ti paragraph:x))",
         );
+    }
+}
+
+/// A bracketed line ends the paragraph above it only when it has the shape of
+/// a block attribute list or anchor, as Asciidoctor's `BlockAttributeLineRx`
+/// decides. Any other bracketed line is paragraph text.
+mod bracketed_line_below_paragraph_text {
+    use crate::{blocks::IsBlock, tests::prelude::*};
+
+    /// Returns the rendered content of each top-level block, with the ID of
+    /// any block that has one.
+    fn paragraphs(input: &str) -> Vec<(Option<String>, String)> {
+        let doc = Parser::default().parse(input);
+
+        doc.child_blocks()
+            .map(|block| {
+                (
+                    block.id().map(str::to_owned),
+                    block.rendered_html_content().unwrap_or_default().to_owned(),
+                )
+            })
+            .collect()
+    }
+
+    #[test]
+    fn other_bracketed_lines_continue_the_paragraph() {
+        for (line, rendered) in [
+            // An anchor whose ID is not a valid name.
+            ("[[1bad]]", "[[1bad]]"),
+            ("[[1bad,ref]]", "[[1bad,ref]]"),
+            ("[[a b]]", "[[a b]]"),
+            // An anchor with a comma but no reference text.
+            ("[[x,]]", "[[x,]]"),
+            // An attribute list that starts with a character an attribute
+            // list cannot start with.
+            ("[ foo]", "[ foo]"),
+            ("[-x]", "[-x]"),
+            ("[<x>]", "[&lt;x&gt;]"),
+        ] {
+            assert_eq!(
+                paragraphs(&format!("a\n{line}\nb\n")),
+                vec![(None, format!("a\n{rendered}\nb"))],
+                "line: {line:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn block_attribute_lines_end_the_paragraph() {
+        for line in [
+            "[]", "[[]]", "[.r]", "[%o]", "[{x}]", "[,x]", "[\"x\"]", "['x']", "[é]",
+        ] {
+            assert_eq!(
+                paragraphs(&format!("a\n{line}\nb\n"))
+                    .into_iter()
+                    .map(|(_, content)| content)
+                    .collect::<Vec<_>>(),
+                vec!["a", "b"],
+                "line: {line:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn block_anchors_end_the_paragraph() {
+        for (line, id) in [
+            ("[[ok]]", "ok"),
+            ("[[ok, r]]", "ok"),
+            ("[[_x]]", "_x"),
+            ("[[:x]]", ":x"),
+            ("[[é-x.y:z]]", "é-x.y:z"),
+            ("[#i]", "i"),
+        ] {
+            assert_eq!(
+                paragraphs(&format!("a\n{line}\nb\n")),
+                vec![
+                    (None, "a".to_owned()),
+                    (Some(id.to_owned()), "b".to_owned())
+                ],
+                "line: {line:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn run_of_invalid_anchors_is_one_paragraph() {
+        // Each line used to become a paragraph of its own, reporting the
+        // invalid anchor again for every line.
+        let doc = Parser::default().parse("[[1bad]]\n[[1bad]]\n[[1bad]]\npara\n");
+
+        let content: Vec<_> = doc
+            .child_blocks()
+            .map(|b| b.rendered_html_content().unwrap())
+            .collect();
+
+        assert_eq!(content, vec!["[[1bad]]\n[[1bad]]\n[[1bad]]\npara"]);
+
+        assert_eq!(
+            doc.warnings()
+                .filter(|w| w.warning == WarningType::InvalidBlockAnchorName)
+                .count(),
+            1
+        );
+    }
+
+    #[test]
+    fn quoted_paragraph_continues_past_an_invalid_anchor() {
+        let doc = Parser::default().parse("\"a\n[[1bad]]\nb\"\n-- me\n");
+
+        let block = doc.child_blocks().next().unwrap();
+        assert_eq!(block.raw_context().as_ref(), "quote");
+        assert_eq!(block.rendered_html_content(), Some("a\n[[1bad]]\nb"));
+        assert_eq!(doc.child_blocks().count(), 1);
     }
 }

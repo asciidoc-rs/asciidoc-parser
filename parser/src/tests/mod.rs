@@ -17,6 +17,7 @@ mod inline_builder_side_effect_parity;
 mod inline_builder_trigger_scan;
 mod inline_renderer;
 mod inline_tree;
+pub(crate) mod linear_time;
 mod origin;
 mod parse_termination;
 pub(crate) mod prelude;
