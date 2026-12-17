@@ -2221,3 +2221,62 @@ fn a_passthrough_body_renders_under_every_order_its_own_list_can_name() {
         assert_eq!(content.rendered_str(), expected, "for {source:?}");
     }
 }
+
+/// `Styled::roles` holds every role the HTML renderer writes into the span's
+/// `class`, one role per entry — including a bare first positional attribute
+/// and a quote-delimited one, which the shorthand-only derivation used to
+/// leave out (#1480).
+#[test]
+fn styled_roles_match_the_rendered_class_list_issue_1480() {
+    for (span, expected_roles, expected_html) in [
+        ("[.x]#y#", &["x"][..], r#"<span class="x">y</span>"#),
+        ("[x]#y#", &["x"][..], r#"<span class="x">y</span>"#),
+        ("[x y]#y#", &["x", "y"][..], r#"<span class="x y">y</span>"#),
+        (
+            "[x\ty]#y#",
+            &["x", "y"][..],
+            "<span class=\"x\ty\">y</span>",
+        ),
+        ("[x.y]#y#", &["x", "y"][..], r#"<span class="x y">y</span>"#),
+        (
+            "[x,role=r]#y#",
+            &["x", "r"][..],
+            r#"<span class="x r">y</span>"#,
+        ),
+        (
+            r#"["q"]#y#"#,
+            &[r#""q""#][..],
+            r#"<span class="&quot;q&quot;">y</span>"#,
+        ),
+        ("[x]+y+", &["x"][..], r#"<span class="x">y</span>"#),
+        ("[x]++y++", &["x"][..], r#"<span class="x">y</span>"#),
+        ("[#a]#y#", &[][..], r#"<span id="a">y</span>"#),
+        ("[x]*y*", &["x"][..], r#"<strong class="x">y</strong>"#),
+    ] {
+        let source = format!("Lead {span} end.");
+        let doc = Parser::default().parse(&source);
+
+        let Some(Block::Simple(simple)) = doc.child_blocks().next() else {
+            panic!("expected a simple block for {span:?}");
+        };
+
+        let styled = simple
+            .content()
+            .inlines()
+            .iter()
+            .find_map(|node| match node {
+                InlineNode::Styled(styled) => Some(styled),
+                _ => None,
+            })
+            .unwrap_or_else(|| panic!("expected a styled span for {span:?}"));
+
+        let roles: Vec<&str> = styled.roles.iter().map(|role| role.as_ref()).collect();
+        assert_eq!(roles, expected_roles, "roles for {span:?}");
+
+        assert_eq!(
+            simple.content().rendered_html(),
+            format!("Lead {expected_html} end."),
+            "HTML for {span:?}"
+        );
+    }
+}

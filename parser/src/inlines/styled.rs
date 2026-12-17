@@ -19,7 +19,13 @@ pub struct Styled<'src> {
     /// The span's ID, if one was assigned via a shorthand or attribute.
     pub id: Option<CowStr<'src>>,
 
-    /// The roles (CSS classes) assigned to the span.
+    /// The roles (CSS classes) assigned to the span, one role per entry.
+    ///
+    /// These are the classes the HTML renderer writes for the span: a bare
+    /// first positional attribute (`[x]#y#`, read as a role on quoted text),
+    /// shorthand `.role`s, a `role=` attribute, and — when none of those is
+    /// present and the span has no id — a quote-delimited first positional
+    /// attribute taken verbatim (`["q"]#y#` gives `"q"`).
     pub roles: Vec<CowStr<'src>>,
 
     /// The span's full attribute list —
