@@ -15,6 +15,7 @@ mod inline_builder_passthrough_record_parity;
 mod inline_builder_quotes_candidate_scan;
 mod inline_builder_side_effect_parity;
 mod inline_builder_trigger_scan;
+mod inline_nesting_depth;
 mod inline_renderer;
 mod inline_tree;
 pub(crate) mod linear_time;

@@ -169,6 +169,64 @@ impl<'src> Span<'src> {
     }
 }
 
+/// Slices one span at a sequence of ranges, each answered exactly as
+/// [`Span::slice`] would answer it, in time proportional to the span's length
+/// overall rather than per slice — provided the ranges mostly arrive in
+/// ascending start order.
+///
+/// [`Span::slice`] finds a slice's line and column by scanning everything
+/// before it, so a rebuild slicing one long span at each of many ascending
+/// offsets pays for the whole prefix every time. This keeps the last slice's
+/// start as a position that only moves forward, and scans from there. A range
+/// starting before that position (or one `slice` itself would reject) falls
+/// back to slicing the whole span — correct, merely not faster. This is the
+/// incremental form of [`Span::slice_many`], for callers that discover their
+/// ranges one at a time.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct SpanCursor<'src> {
+    base: Span<'src>,
+    at: Span<'src>,
+    at_offset: usize,
+}
+
+impl<'src> SpanCursor<'src> {
+    /// A cursor over `base`, positioned at its start.
+    pub(crate) fn new(base: Span<'src>) -> Self {
+        Self {
+            base,
+            at: base,
+            at_offset: 0,
+        }
+    }
+
+    /// The span this cursor slices.
+    pub(crate) fn base(&self) -> Span<'src> {
+        self.base
+    }
+
+    /// Reports whether this cursor slices exactly `span`: the same bytes at
+    /// the same position (compared by address, not content, so the check is
+    /// constant-time), with the same line, column, and offset — so that
+    /// [`slice`](Self::slice) answers what `span.slice` itself would.
+    pub(crate) fn is_over(&self, span: Span<'src>) -> bool {
+        std::ptr::eq(self.base.data, span.data)
+            && self.base.line == span.line
+            && self.base.col == span.col
+            && self.base.offset == span.offset
+    }
+
+    /// Returns what `self.base().slice(range)` returns.
+    pub(crate) fn slice(&mut self, range: Range<usize>) -> Span<'src> {
+        if range.start < self.at_offset || self.base.data.get(range.clone()).is_none() {
+            return self.base.slice(range);
+        }
+
+        self.at = self.at.slice_from(range.start - self.at_offset..);
+        self.at_offset = range.start;
+        self.at.slice_to(..range.len())
+    }
+}
+
 fn offset(first: &str, second: &str) -> usize {
     let p1 = first.as_ptr();
     let p2 = second.as_ptr();
@@ -249,6 +307,54 @@ mod tests {
         fn empty() {
             let s = crate::Span::new("abc");
             assert!(s.slice_many(&[]).is_empty());
+        }
+    }
+
+    mod span_cursor {
+        use crate::span::SpanCursor;
+
+        /// Every slice equals slicing the base directly, whether the ranges
+        /// ascend (the cursor moves forward), go back (the fallback), repeat,
+        /// or are empty, across lines and multi-byte characters (issue #1462).
+        #[test]
+        fn matches_slicing_the_base_issue_1462() {
+            let root = crate::Span::new("zz\nab\ncdé\n\nfgh\nij");
+            let base = root.slice_from(3..);
+
+            let ranges = [
+                0..2,
+                3..5,
+                4..7,
+                4..7,
+                8..8,
+                9..12,
+                1..4,
+                12..14,
+                14..15,
+                0..15,
+                15..15,
+            ];
+
+            let mut cursor = SpanCursor::new(base);
+            assert_eq!(cursor.base(), base);
+
+            for range in ranges {
+                assert_eq!(
+                    cursor.slice(range.clone()),
+                    base.slice(range.clone()),
+                    "range {range:?}"
+                );
+            }
+        }
+
+        /// A range [`Span::slice`] itself rejects is handed to it unchanged,
+        /// so it fails the same way.
+        #[test]
+        #[cfg(debug_assertions)]
+        #[should_panic(expected = "slice: range 4..8 is out of bounds for data of length 6")]
+        fn out_of_bounds_panics() {
+            let mut cursor = SpanCursor::new(crate::Span::new("abcdef"));
+            let _ = cursor.slice(4..8);
         }
     }
 

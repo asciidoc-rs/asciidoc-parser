@@ -1,6 +1,9 @@
 //! The [`Parser`] struct and its related structs allow a caller to configure
 //! how AsciiDoc parsing occurs and then to initiate the parsing process.
 
+mod attr_map;
+pub(crate) use attr_map::AttrMap;
+
 mod attribute_value;
 pub(crate) use attribute_value::AttributeValue;
 pub use attribute_value::{AllowableValue, ModificationContext};
@@ -21,8 +24,8 @@ pub use include_file_handler::{
 
 mod inline_renderer;
 pub use inline_renderer::{
-    CharacterReplacementType, HtmlInlineRenderer, InlineRenderer, QuoteScope, QuoteType,
-    SpecialCharacter, XrefRenderParams,
+    CharacterReplacementType, HtmlInlineRenderer, InlineRenderer, SpecialCharacter,
+    XrefRenderParams,
 };
 pub(crate) use inline_renderer::{has_dangerous_scheme, has_dangerous_self_href, is_uri_ish};
 

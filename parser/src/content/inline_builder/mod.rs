@@ -568,6 +568,17 @@ pub(crate) fn build_from_value<'src>(
     )
 }
 
+/// Reports whether [`build_for_group`] runs the passthrough-extraction step
+/// (and inline STEM, extracted alongside it) for `group`.
+///
+/// That step is the only place a build starts another, nested build — a
+/// passthrough body with its own substitution list (see
+/// [`passthrough_text`](passthrough_step::passthrough_text)) — so this is also
+/// exactly the set of groups whose builds can recurse.
+pub(super) fn extracts_passthroughs(group: &SubstitutionGroup) -> bool {
+    group.steps().contains(&SubstitutionStep::Macros) || group == &SubstitutionGroup::Header
+}
+
 /// Builds the inline tree from an already-computed content **value** under the
 /// substitution group that governs the content — the group-aware counterpart
 /// of [`build_from_value`], selecting steps by the content's own
@@ -658,7 +669,7 @@ pub(crate) fn build_for_group<'src>(
     // Passthroughs are extracted before every other step (mirroring
     // `Passthroughs::extract_from`'s own gate), so their content is
     // never touched by specialcharacters, quotes, replacements, or macros.
-    if steps.contains(&SubstitutionStep::Macros) || group == &SubstitutionGroup::Header {
+    if extracts_passthroughs(group) {
         if sniff.may(&nodes, trigger_scan::PASSTHROUGH_TRIGGERS) {
             nodes = apply_passthroughs(nodes, location, parser);
             sniff.invalidate();
@@ -3061,5 +3072,45 @@ mod tests {
         );
 
         assert_eq!(built, golden);
+    }
+
+    /// A level dense with each family's constructs — the shape that made the
+    /// families' per-match source slicing and gap emission quadratic — still
+    /// carries, on every node at every depth, the line and column a direct
+    /// slice of the source gives: each family's pass now slices through one
+    /// forward-moving [`LevelSlicer`](super::quotes::LevelSlicer) (issue
+    /// #1462).
+    #[test]
+    fn dense_families_rebuild_locations_like_direct_slicing_issue_1462() {
+        use super::test_support::assert_locations_slice_directly;
+
+        let fixtures = [
+            "https://a.b[x] <https://c.d> link:e[f,role=g] mailto:h@i.j[k] <l@m.n>\n",
+            "https://o.p[q,role=r] https://s.t[\"u, v\",window=_blank] ",
+            "xref:a[b] <<c,d>> xref:e[] <<f>> ",
+            "footnote:[x] footnote:a[y *z*] footnote:a[] ",
+            "image:a.png[] icon:b[] image:c.png[d,10,20] ",
+            "[[a]] [[b,c]] anchor:d[e] anchor:f[g\\]h] ",
+            "((a)) (((b, c))) indexterm:[d] indexterm2:[e\nf] ",
+            "+a+ [x]+b+ pass:[c] pass:q[*d*] `+e+` ",
+            "stem:[a] latexmath:[b] asciimath:[c] ",
+            "a +\nb +\n",
+            "{counter:n} {empty} \\{x} {counter2:n} ",
+            "é *x footnote:[ü *y*]* _image:z.png[]_ ((ö))\n",
+        ];
+
+        let parser = Parser::default();
+
+        for unit in fixtures {
+            let source = unit.repeat(30);
+            let root = Span::new(&source);
+            let nodes = build(root, &parser, None);
+
+            // A level no family recognized anything in stays one `Text`
+            // node; each recognized match splits it at least once more.
+            assert!(nodes.len() >= 50, "only {} nodes for {unit:?}", nodes.len());
+
+            assert_locations_slice_directly(&nodes, root, &source);
+        }
     }
 }

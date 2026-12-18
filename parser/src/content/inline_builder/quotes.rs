@@ -12,12 +12,13 @@ use crate::{
     HasSpan, Parser, Span,
     attributes::{Attrlist, AttrlistContext},
     inlines::{CharRef, InlineNode, RawForm, RawOrigin, SpanForm, StyleVariant, Styled},
-    parser::{HtmlInlineRenderer, InlineRenderer, QuoteScope, QuoteType},
+    parser::{HtmlInlineRenderer, InlineRenderer},
+    span::SpanCursor,
     strings::CowStr,
 };
 
-/// One quoted-text recognition rule: a [`QuoteType`]/[`QuoteScope`] pairing and
-/// the pattern that recognizes it.
+/// One quoted-text recognition rule: a [`StyleVariant`]/[`SpanForm`] pairing
+/// and the pattern that recognizes it.
 ///
 /// The pattern is compiled through `regex-automata`'s meta engine rather than
 /// the `regex` crate's own wrapper of it, because the recognition sink's
@@ -29,8 +30,8 @@ use crate::{
 /// compile the reference `regex::Regex` these matchers replaced and compare
 /// the two match-for-match.
 pub(crate) struct QuoteSub {
-    pub(crate) type_: QuoteType,
-    pub(crate) scope: QuoteScope,
+    pub(crate) variant: StyleVariant,
+    pub(crate) form: SpanForm,
     pub(crate) pattern: regex_automata::meta::Regex,
     /// Read only by the differential pin in this module's own tests; the
     /// production matcher is [`pattern`](Self::pattern).
@@ -43,7 +44,7 @@ pub(crate) struct QuoteSub {
 /// (The superscript and subscript patterns were built without the flag, but
 /// neither contains a `.` metacharacter, so the flag is inert for them and
 /// one shared configuration serves all twelve.)
-fn quote_sub(type_: QuoteType, scope: QuoteScope, source: &'static str) -> QuoteSub {
+fn quote_sub(variant: StyleVariant, form: SpanForm, source: &'static str) -> QuoteSub {
     #[allow(clippy::unwrap_used)]
     let pattern = regex_automata::meta::Regex::builder()
         .syntax(regex_automata::util::syntax::Config::new().dot_matches_new_line(true))
@@ -51,8 +52,8 @@ fn quote_sub(type_: QuoteType, scope: QuoteScope, source: &'static str) -> Quote
         .unwrap();
 
     QuoteSub {
-        type_,
-        scope,
+        variant,
+        form,
         pattern,
         source,
     }
@@ -88,32 +89,32 @@ static QUOTE_SUBS: LazyLock<Vec<QuoteSub>> = LazyLock::new(|| {
     vec![
         // **strong**
         quote_sub(
-            QuoteType::Strong,
-            QuoteScope::Unconstrained,
+            StyleVariant::Strong,
+            SpanForm::Unconstrained,
             r#"\\?(?:\[([^\[\]]+)\])?\*\*(.+?)\*\*"#,
         ),
         // *strong*
         quote_sub(
-            QuoteType::Strong,
-            QuoteScope::Constrained,
+            StyleVariant::Strong,
+            SpanForm::Constrained,
             r#"(^|[^\w&;:}])(?:\[([^\[\]]+)\])?\*(\S|\S.*?\S)\*\b{end-half}"#,
         ),
         // "`double-quoted`"
         quote_sub(
-            QuoteType::DoubleQuote,
-            QuoteScope::Constrained,
+            StyleVariant::DoubleQuote,
+            SpanForm::Constrained,
             r#"(^|[^\w&;:}])(?:\[([^\[\]]+)\])?"`(\S|\S.*?\S)`"\b{end-half}"#,
         ),
         // '`single-quoted`'
         quote_sub(
-            QuoteType::SingleQuote,
-            QuoteScope::Constrained,
+            StyleVariant::SingleQuote,
+            SpanForm::Constrained,
             r#"(^|[^\w&;:}])(?:\[([^\[\]]+)\])?'`(\S|\S.*?\S)`'\b{end-half}"#,
         ),
         // ``monospaced``
         quote_sub(
-            QuoteType::Monospaced,
-            QuoteScope::Unconstrained,
+            StyleVariant::Code,
+            SpanForm::Unconstrained,
             r#"\\?(?:\[([^\[\]]+)\])?``(.+?)``"#,
         ),
         // `monospaced`
@@ -122,44 +123,44 @@ static QUOTE_SUBS: LazyLock<Vec<QuoteSub>> = LazyLock::new(|| {
         // edge cases because Ruby's version matches `(?![#{CC_WORD}"'`])`
         // which is slightly more detailed than our `\b{end-half}`.
         quote_sub(
-            QuoteType::Monospaced,
-            QuoteScope::Constrained,
+            StyleVariant::Code,
+            SpanForm::Constrained,
             r#"(^|[^\w&;:"'`}])(?:\[([^\[\]]+)\])?`(\S|\S.*?\S)`\b{end-half}"#,
         ),
         // __emphasis__
         quote_sub(
-            QuoteType::Emphasis,
-            QuoteScope::Unconstrained,
+            StyleVariant::Emphasis,
+            SpanForm::Unconstrained,
             r#"\\?(?:\[([^\[\]]+)\])?__(.+?)__"#,
         ),
         // _emphasis_
         quote_sub(
-            QuoteType::Emphasis,
-            QuoteScope::Constrained,
+            StyleVariant::Emphasis,
+            SpanForm::Constrained,
             r#"(^|[^\w&;:}])(?:\[([^\[\]]+)\])?_(\S|\S.*?\S)_\b{end-half}"#,
         ),
         // ##mark##
         quote_sub(
-            QuoteType::Mark,
-            QuoteScope::Unconstrained,
+            StyleVariant::Mark,
+            SpanForm::Unconstrained,
             r#"\\?(?:\[([^\[\]]+)\])?##(.+?)##"#,
         ),
         // #mark#
         quote_sub(
-            QuoteType::Mark,
-            QuoteScope::Constrained,
+            StyleVariant::Mark,
+            SpanForm::Constrained,
             r#"(^|[^\w&;:}])(?:\[([^\[\]]+)\])?#(\S|\S.*?\S)#\b{end-half}"#,
         ),
         // ^superscript^
         quote_sub(
-            QuoteType::Superscript,
-            QuoteScope::Unconstrained,
+            StyleVariant::Superscript,
+            SpanForm::Unconstrained,
             r#"\\?(?:\[([^\[\]]+)\])?\^(\S+?)\^"#,
         ),
         // ~subscript~
         quote_sub(
-            QuoteType::Subscript,
-            QuoteScope::Unconstrained,
+            StyleVariant::Subscript,
+            SpanForm::Unconstrained,
             r#"\\?(?:\[([^\[\]]+)\])?~(\S+?)~"#,
         ),
     ]
@@ -747,21 +748,9 @@ fn probe_styled_boundaries_markup(styled: &Styled<'_>) -> (String, String) {
     // unambiguous.
     const PROBE: &str = "\u{0}";
 
-    let scope = match styled.form {
-        SpanForm::Constrained => QuoteScope::Constrained,
-        SpanForm::Unconstrained => QuoteScope::Unconstrained,
-    };
-
     let mut rendered = String::new();
 
-    HtmlInlineRenderer::new().render_styled(
-        quote_type_of(styled.variant),
-        scope,
-        &styled.attrs,
-        styled.id.as_ref().map(|id| id.to_string()),
-        PROBE,
-        &mut rendered,
-    );
+    HtmlInlineRenderer::new().render_styled(styled, PROBE, &mut rendered);
 
     // The renderer always emits the body, so the probe is always there; the
     // `unwrap_or_default` spells that lookup without a branch no input reaches,
@@ -821,7 +810,7 @@ pub(super) fn apply_quotes<'src>(
             // off the mask. A sub ruled out here matches nothing and has
             // nothing to descend into, so its whole turn is skipped, and the
             // level (and with it the cached match string) is untouched.
-            if !sub_markers(sub.type_)
+            if !sub_markers(sub.variant)
                 .iter()
                 .all(|&marker| mask & marker_bit(marker) != 0)
             {
@@ -1134,38 +1123,36 @@ fn level_may_contain(nodes: &[InlineNode<'_>], predicate: impl Fn(&str) -> bool)
     })
 }
 
-/// The character(s) a [`QuoteSub`] of the given [`QuoteType`] requires
+/// The character(s) a [`QuoteSub`] of the given [`StyleVariant`] requires
 /// *somewhere* in its match to have any chance of matching — [`Strong`]'s
-/// `*`, [`Monospaced`]'s `` ` ``, and so on — read straight off `QUOTE_SUBS`'s
+/// `*`, [`Code`]'s `` ` ``, and so on — read straight off `QUOTE_SUBS`'s
 /// own patterns. [`DoubleQuote`] and [`SingleQuote`] need *two*: their quote
 /// character and the backtick immediately beside it.
 ///
-/// [`Strong`]: QuoteType::Strong
-/// [`Monospaced`]: QuoteType::Monospaced
-/// [`DoubleQuote`]: QuoteType::DoubleQuote
-/// [`SingleQuote`]: QuoteType::SingleQuote
-fn sub_markers(type_: QuoteType) -> &'static [char] {
-    match type_ {
-        QuoteType::Strong => &['*'],
-        QuoteType::DoubleQuote => &['"', '`'],
-        QuoteType::SingleQuote => &['\'', '`'],
-        QuoteType::Monospaced => &['`'],
-        QuoteType::Emphasis => &['_'],
-        QuoteType::Mark => &['#'],
-        QuoteType::Superscript => &['^'],
-        QuoteType::Subscript => &['~'],
+/// [`Strong`]: StyleVariant::Strong
+/// [`Code`]: StyleVariant::Code
+/// [`DoubleQuote`]: StyleVariant::DoubleQuote
+/// [`SingleQuote`]: StyleVariant::SingleQuote
+fn sub_markers(variant: StyleVariant) -> &'static [char] {
+    match variant {
+        StyleVariant::Strong => &['*'],
+        StyleVariant::DoubleQuote => &['"', '`'],
+        StyleVariant::SingleQuote => &['\'', '`'],
+        StyleVariant::Code => &['`'],
+        StyleVariant::Emphasis => &['_'],
+        StyleVariant::Mark => &['#'],
+        StyleVariant::Superscript => &['^'],
+        StyleVariant::Subscript => &['~'],
 
-        // None of these three is ever a `QuoteSub`'s own `type_` — `Unquoted`
-        // is a rendering *variant* [`style_variant`] maps `Mark` to, never a
-        // recognition rule of its own, and the two math types are recognized
-        // by [`apply_stem`](super::stem_step::apply_stem) instead of by any
-        // sub in [`quote_subs`]. An empty marker list is a safe (if
+        // `Unquoted` is never a `QuoteSub`'s own `variant`: it is a rendering
+        // variant [`style_variant`] maps an attributed `Mark` to, never a
+        // recognition rule of its own. An empty marker list is a safe (if
         // unhelpful) answer for a caller that somehow asked anyway — spelled
-        // out per variant, rather than behind a wildcard, so each one stays a
-        // choice a future match-exhaustiveness error surfaces rather than a
-        // case silently falling through; see
+        // out, rather than behind a wildcard, so a new variant stays a choice
+        // a future match-exhaustiveness error surfaces rather than a case
+        // silently falling through; see
         // `every_quote_sub_has_specific_markers`.
-        QuoteType::Unquoted | QuoteType::AsciiMath | QuoteType::LatexMath => &[],
+        StyleVariant::Unquoted => &[],
     }
 }
 
@@ -1185,7 +1172,7 @@ fn sub_markers(type_: QuoteType) -> &'static [char] {
 /// a couple of quote families skip the build for every sub that could never
 /// have matched there in the first place.
 fn level_may_match_sub(nodes: &[InlineNode<'_>], sub: &QuoteSub) -> bool {
-    sub_markers(sub.type_)
+    sub_markers(sub.variant)
         .iter()
         .all(|&marker| level_may_contain(nodes, |s| s.contains(marker)))
 }
@@ -1679,12 +1666,24 @@ pub(crate) fn find_matches(sub: &QuoteSub, s: &str) -> Vec<QuoteMatch> {
     // Absolute offset of the current (possibly sliced) haystack within `s`.
     let mut base = 0usize;
 
-    let delim = candidate_needle(sub.type_, sub.scope);
+    let delim = candidate_needle(sub.variant, sub.form);
+    let close = closing_needle(sub.variant, sub.form);
 
     'retry: loop {
         let haystack = &s[base..];
         let bytes = haystack.as_bytes();
         let mut at = 0usize;
+
+        // The last position known to hold a closing delimiter a match could
+        // end on ([`next_closer`]). Candidates are visited in ascending
+        // order, so the closer search only ever moves forward, and the whole
+        // scan costs one pass over the haystack however many candidates
+        // consult it.
+        let mut closer: Option<usize> = None;
+
+        // The bracket positions [`candidate_starts`] reads, maintained
+        // incrementally for the same reason.
+        let mut brackets = BracketTracker::default();
 
         // The candidate scan. Every match of a quote pattern contains its
         // whole opening delimiter — so instead of handing the whole haystack
@@ -1709,8 +1708,26 @@ pub(crate) fn find_matches(sub: &QuoteSub, s: &str) -> Vec<QuoteMatch> {
 
             let d = at + found;
 
+            // Every match reachable from this candidate opens at `d` or
+            // later and has a non-empty body, so it closes on a delimiter at
+            // or beyond `min`. With no such delimiter left, neither this
+            // candidate nor any later one can match — and without this
+            // check each of them would hand the engine an attempt that
+            // sweeps the lazy body to the end of the haystack before
+            // failing, which is quadratic over a run of unclosed openers
+            // (`*a *a *a …`).
+            let min = d + delim.len() + 1;
+
+            if closer.is_none_or(|c| c < min) {
+                closer = next_closer(sub, haystack, close, min);
+
+                if closer.is_none() {
+                    break;
+                }
+            }
+
             let mut starts = [0usize; 6];
-            let count = candidate_starts(haystack, d, &mut starts);
+            let count = candidate_starts(haystack, d, &mut starts, &mut brackets);
 
             for &start in starts.get(..count).unwrap_or_default() {
                 if start < at {
@@ -1734,8 +1751,8 @@ pub(crate) fn find_matches(sub: &QuoteSub, s: &str) -> Vec<QuoteMatch> {
                 // The monospace-constrained-before-quote look-ahead: reject
                 // and resume a few bytes in, so the following quote can be
                 // recognized.
-                if sub.type_ == QuoteType::Monospaced
-                    && sub.scope == QuoteScope::Constrained
+                if sub.variant == StyleVariant::Code
+                    && sub.form == SpanForm::Constrained
                     && after.starts_with(['"', '\'', '`'])
                 {
                     let matched = &haystack[whole.clone()];
@@ -1801,25 +1818,25 @@ pub(crate) fn find_matches(sub: &QuoteSub, s: &str) -> Vec<QuoteMatch> {
 /// construct — exactly the discrimination the retired unanchored engine's own
 /// literal prefilter had.
 ///
-/// The three types no [`QuoteSub`] carries answer an empty needle (the same
-/// shape as [`sub_markers`]'s empty answer for them;
+/// The one variant no [`QuoteSub`] carries (`Unquoted`) answers an empty
+/// needle (the same shape as [`sub_markers`]'s empty answer for it;
 /// `every_quote_sub_has_a_candidate_needle` pins that no real sub does).
-pub(crate) fn candidate_needle(type_: QuoteType, scope: QuoteScope) -> &'static [u8] {
-    match (type_, scope) {
-        (QuoteType::Strong, QuoteScope::Unconstrained) => b"**",
-        (QuoteType::Strong, QuoteScope::Constrained) => b"*",
-        (QuoteType::DoubleQuote, _) => b"\"`",
-        (QuoteType::SingleQuote, _) => b"'`",
-        (QuoteType::Monospaced, QuoteScope::Unconstrained) => b"``",
-        (QuoteType::Monospaced, QuoteScope::Constrained) => b"`",
-        (QuoteType::Emphasis, QuoteScope::Unconstrained) => b"__",
-        (QuoteType::Emphasis, QuoteScope::Constrained) => b"_",
-        (QuoteType::Mark, QuoteScope::Unconstrained) => b"##",
-        (QuoteType::Mark, QuoteScope::Constrained) => b"#",
-        (QuoteType::Superscript, _) => b"^",
-        (QuoteType::Subscript, _) => b"~",
+pub(crate) fn candidate_needle(variant: StyleVariant, form: SpanForm) -> &'static [u8] {
+    match (variant, form) {
+        (StyleVariant::Strong, SpanForm::Unconstrained) => b"**",
+        (StyleVariant::Strong, SpanForm::Constrained) => b"*",
+        (StyleVariant::DoubleQuote, _) => b"\"`",
+        (StyleVariant::SingleQuote, _) => b"'`",
+        (StyleVariant::Code, SpanForm::Unconstrained) => b"``",
+        (StyleVariant::Code, SpanForm::Constrained) => b"`",
+        (StyleVariant::Emphasis, SpanForm::Unconstrained) => b"__",
+        (StyleVariant::Emphasis, SpanForm::Constrained) => b"_",
+        (StyleVariant::Mark, SpanForm::Unconstrained) => b"##",
+        (StyleVariant::Mark, SpanForm::Constrained) => b"#",
+        (StyleVariant::Superscript, _) => b"^",
+        (StyleVariant::Subscript, _) => b"~",
 
-        (QuoteType::Unquoted | QuoteType::AsciiMath | QuoteType::LatexMath, _) => b"",
+        (StyleVariant::Unquoted, _) => b"",
     }
 }
 
@@ -1828,12 +1845,12 @@ pub(crate) fn candidate_needle(type_: QuoteType, scope: QuoteScope) -> &'static 
 /// subs (`"` + backtick closes as backtick + `"`).
 /// `every_quote_sub_has_a_candidate_needle` pins this against each pattern's
 /// own trailing literal, alongside the opening needle.
-pub(crate) fn closing_needle(type_: QuoteType, scope: QuoteScope) -> &'static [u8] {
-    match (type_, scope) {
-        (QuoteType::DoubleQuote, _) => b"`\"",
-        (QuoteType::SingleQuote, _) => b"`'",
+pub(crate) fn closing_needle(variant: StyleVariant, form: SpanForm) -> &'static [u8] {
+    match (variant, form) {
+        (StyleVariant::DoubleQuote, _) => b"`\"",
+        (StyleVariant::SingleQuote, _) => b"`'",
 
-        _ => candidate_needle(type_, scope),
+        _ => candidate_needle(variant, form),
     }
 }
 
@@ -1880,12 +1897,12 @@ fn derive_groups(
     haystack: &str,
     whole: std::ops::Range<usize>,
 ) -> Option<DerivedGroups> {
-    let open = candidate_needle(sub.type_, sub.scope);
-    let close = closing_needle(sub.type_, sub.scope);
+    let open = candidate_needle(sub.variant, sub.form);
+    let close = closing_needle(sub.variant, sub.form);
     let m = haystack.get(whole.clone())?;
 
-    match sub.scope {
-        QuoteScope::Unconstrained => {
+    match sub.form {
+        SpanForm::Unconstrained => {
             // `\\?` — the optional escape is its own token here, not a prefix
             // class character.
             let after_escape = if m.as_bytes().first() == Some(&b'\\') {
@@ -1903,7 +1920,7 @@ fn derive_groups(
             })
         }
 
-        QuoteScope::Constrained => {
+        SpanForm::Constrained => {
             // At the haystack's beginning the engine prefers the zero-width
             // `^` alternative; everywhere else only the class alternative
             // can have consumed a character.
@@ -2003,22 +2020,100 @@ fn derive_via_captures(sub: &QuoteSub, haystack: &str, start: usize) -> Option<D
     let whole = caps.get_match()?;
     let group = |i: usize| caps.get_group(i).map(|span| span.start..span.end);
 
-    match sub.scope {
-        QuoteScope::Constrained => Some(DerivedGroups {
+    match sub.form {
+        SpanForm::Constrained => Some(DerivedGroups {
             prefix_end: group(1).map_or(whole.start(), |r| r.end),
             attrlist: group(2),
             body: group(3)?,
         }),
 
-        QuoteScope::Unconstrained => Some(DerivedGroups {
+        SpanForm::Unconstrained => Some(DerivedGroups {
             prefix_end: whole.start(),
             attrlist: group(1),
             body: group(2)?,
         }),
     }
 }
-/// pattern contains its opening delimiter at `d` could start at, returning how
-/// many were written.
+
+/// The first position at or after `min` where `close` (`sub`'s closing
+/// delimiter) sits such that a match of `sub` could end on it, or `None` if
+/// there is none.
+///
+/// This is a *necessary* condition only, so it may admit a position the
+/// pattern would still reject, but never rejects one it would accept: every
+/// sub's match ends with its closing delimiter, and a constrained sub's body
+/// ends in `\S` and its delimiter is followed by `\b{end-half}`, both of which
+/// are checked here with the engine's own definitions (`char::is_whitespace`
+/// is the same `White_Space` property `\s` reads). Unconstrained bodies have
+/// no edge classes, so for them any occurrence counts.
+fn next_closer(sub: &QuoteSub, haystack: &str, close: &[u8], min: usize) -> Option<usize> {
+    let bytes = haystack.as_bytes();
+    let look = regex_automata::util::look::LookMatcher::new();
+    let mut from = min;
+
+    while let Some(found) = memchr::memmem::find(bytes.get(from..).unwrap_or_default(), close) {
+        let p = from + found;
+
+        if sub.form == SpanForm::Unconstrained
+            || (haystack
+                .get(..p)
+                .and_then(|before| before.chars().next_back())
+                .is_some_and(|ch| !ch.is_whitespace())
+                && look
+                    .is_word_end_half_unicode(bytes, p + close.len())
+                    .unwrap_or(true))
+        {
+            return Some(p);
+        }
+
+        from = p + 1;
+    }
+
+    None
+}
+
+/// The nearest `[` and `]` before a position, maintained incrementally for
+/// [`candidate_starts`] as [`find_matches`] visits candidates in ascending
+/// order, so that locating them costs one pass over the haystack in total
+/// rather than a backward scan to its start per candidate.
+#[derive(Default)]
+struct BracketTracker {
+    /// Everything before this position has been scanned.
+    pos: usize,
+
+    /// The last `[` before `pos`.
+    open: Option<usize>,
+
+    /// The last `]` before `pos`.
+    close: Option<usize>,
+}
+
+impl BracketTracker {
+    /// The last `[` before `to` with no `]` after it (and before `to`): the
+    /// opening bracket of an attribute list that is still unclosed at `to`.
+    ///
+    /// Queries must not move backward; `find_matches` only ever asks about
+    /// positions at or beyond the previous candidate's.
+    fn unclosed_open_before(&mut self, bytes: &[u8], to: usize) -> Option<usize> {
+        let gap = bytes.get(self.pos..to).unwrap_or_default();
+
+        if let Some(i) = memchr::memrchr(b'[', gap) {
+            self.open = Some(self.pos + i);
+        }
+
+        if let Some(i) = memchr::memrchr(b']', gap) {
+            self.close = Some(self.pos + i);
+        }
+
+        self.pos = self.pos.max(to);
+
+        self.open
+            .filter(|&open| self.close.is_none_or(|close| close < open))
+    }
+}
+
+/// Writes into `starts` every position a match whose pattern contains its
+/// opening delimiter at `d` could start at, returning how many were written.
 ///
 /// A quote pattern's text before its opening delimiter is at most: an
 /// optional escaping backslash *or* one boundary-prefix character (the `^`
@@ -2040,7 +2135,15 @@ fn derive_via_captures(sub: &QuoteSub, haystack: &str, start: usize) -> Option<D
 /// A start the pattern cannot actually use (say, `[` with no construct after
 /// the list) just fails its anchored attempt; over-enumeration costs a few
 /// bytes of engine work, never a wrong match.
-fn candidate_starts(haystack: &str, d: usize, starts: &mut [usize; 6]) -> usize {
+///
+/// `brackets` locates the `[` either list shape needs; it must have been
+/// asked about no position past `d - 1`.
+fn candidate_starts(
+    haystack: &str,
+    d: usize,
+    starts: &mut [usize; 6],
+    brackets: &mut BracketTracker,
+) -> usize {
     let bytes = haystack.as_bytes();
     let mut count = 0usize;
 
@@ -2051,9 +2154,11 @@ fn candidate_starts(haystack: &str, d: usize, starts: &mut [usize; 6]) -> usize 
         }
     };
 
-    // Bracket interior: the nearest `[` before `d` with no `]` between.
-    if let Some(open) = memchr::memrchr(b'[', bytes.get(..d).unwrap_or_default())
-        && memchr::memrchr(b']', bytes.get(open + 1..d).unwrap_or_default()).is_none()
+    // Closed attribute list: `d` directly follows `]`; find its `[`. (Asked
+    // before the bracket interior below, which queries the later position.)
+    if d > 0
+        && bytes.get(d - 1) == Some(&b']')
+        && let Some(open) = brackets.unclosed_open_before(bytes, d - 1)
     {
         if let Some(before) = prev_char_start(haystack, open) {
             push(before, &mut count);
@@ -2062,12 +2167,8 @@ fn candidate_starts(haystack: &str, d: usize, starts: &mut [usize; 6]) -> usize 
         push(open, &mut count);
     }
 
-    // Closed attribute list: `d` directly follows `]`; find its `[`.
-    if d > 0
-        && bytes.get(d - 1) == Some(&b']')
-        && let Some(open) = memchr::memrchr(b'[', bytes.get(..d - 1).unwrap_or_default())
-        && memchr::memrchr(b']', bytes.get(open + 1..d - 1).unwrap_or_default()).is_none()
-    {
+    // Bracket interior: the nearest `[` before `d` with no `]` between.
+    if let Some(open) = brackets.unclosed_open_before(bytes, d) {
         if let Some(before) = prev_char_start(haystack, open) {
             push(before, &mut count);
         }
@@ -2132,8 +2233,8 @@ fn classify_match(
     // test and a `starts_with('\\')` over the matched text agree.
     let escaped = h.as_bytes().get(whole.start) == Some(&b'\\');
 
-    match sub.scope {
-        QuoteScope::Constrained => {
+    match sub.form {
+        SpanForm::Constrained => {
             let prefix_end = base + groups.prefix_end;
             let attrlist = groups.attrlist.clone().map(&abs);
             let body = abs(groups.body.clone());
@@ -2150,7 +2251,7 @@ fn classify_match(
                     body,
                     construct: (attrlist.end + 1)..(base + whole.end),
                     attrlist: None,
-                    variant: style_variant(sub.type_, false),
+                    variant: style_variant(sub.variant, false),
                     form: SpanForm::Constrained,
                 });
             }
@@ -2166,12 +2267,12 @@ fn classify_match(
                 construct: prefix_end..(base + whole.end),
                 body,
                 attrlist,
-                variant: style_variant(sub.type_, has_attrs),
+                variant: style_variant(sub.variant, has_attrs),
                 form: SpanForm::Constrained,
             })
         }
 
-        QuoteScope::Unconstrained => {
+        SpanForm::Unconstrained => {
             // An escaped unconstrained construct always wraps nothing (the
             // attribute-list group is never treated as attrs here).
             if escaped {
@@ -2187,7 +2288,7 @@ fn classify_match(
                 construct: (base + whole.start)..(base + whole.end),
                 body,
                 attrlist,
-                variant: style_variant(sub.type_, has_attrs),
+                variant: style_variant(sub.variant, has_attrs),
                 form: SpanForm::Unconstrained,
             })
         }
@@ -2217,6 +2318,13 @@ fn rebuild_level<'src>(
     // the one-at-a-time growth of the common case.
     let mut out = Vec::with_capacity(pieces.len() + 2 * matches.len());
     let mut cursor = 0usize;
+
+    // The matches ascend, and each one's construct (and the attribute list
+    // inside it) starts at or after the previous match's end, so their source
+    // spans ascend too: slicing them all through one forward-moving cursor
+    // over `root` scans it once, where slicing each from `root` itself
+    // rescanned its whole prefix per match (issue #1462).
+    let mut root = SpanCursor::new(root);
 
     for m in matches {
         match &m.kind {
@@ -2259,10 +2367,10 @@ fn rebuild_level<'src>(
                 let mut children = Vec::with_capacity(1);
                 emit_range_from(&mut supply, pieces, body.clone(), &mut children);
 
-                let location = source_slice(pieces, construct.clone(), root);
+                let location = source_slice_at(pieces, construct.clone(), &mut root);
 
                 let (id, roles, attrs) = match attrlist {
-                    Some(range) => quote_attributes(s, range.clone(), pieces, root, parser),
+                    Some(range) => quote_attributes(s, range.clone(), pieces, &mut root, parser),
 
                     None => (None, Vec::new(), Attrlist::empty(location.slice(0..0))),
                 };
@@ -2324,10 +2432,10 @@ fn quote_attributes<'src>(
     s: &str,
     range: std::ops::Range<usize>,
     pieces: &[Piece],
-    root: Span<'src>,
+    root: &mut SpanCursor<'src>,
     parser: &Parser,
 ) -> (Option<CowStr<'src>>, Vec<CowStr<'src>>, Attrlist<'src>) {
-    let source = source_slice(pieces, range.clone(), root);
+    let source = source_slice_at(pieces, range.clone(), root);
 
     if range_is_verbatim(pieces, &range) {
         return attributes_of(source, parser);
@@ -2428,6 +2536,20 @@ pub(super) trait NodeSupply<'src> {
     /// wholly inside one of them can be wholly inside no other — each node
     /// is asked for whole at most once.
     fn whole(&mut self, index: usize) -> Option<InlineNode<'src>>;
+
+    /// `location.slice(range)`, where `location` is the
+    /// [`location`](InlineNode::Text) of the verbatim text run at `index` —
+    /// a hook an owning supply uses to slice one long run at ascending
+    /// offsets without rescanning its prefix each time.
+    fn slice_text(
+        &mut self,
+        index: usize,
+        location: Span<'src>,
+        range: Range<usize>,
+    ) -> Span<'src> {
+        let _ = index;
+        location.slice(range)
+    }
 }
 
 impl<'src> NodeSupply<'src> for &[InlineNode<'src>] {
@@ -2440,22 +2562,163 @@ impl<'src> NodeSupply<'src> for &[InlineNode<'src>] {
     }
 }
 
-/// The owning [`NodeSupply`]: a level's nodes, each moved out at most once.
-pub(super) struct TakenNodes<'src>(Vec<Option<InlineNode<'src>>>);
+/// Slices verbatim text runs through a [`SpanCursor`] kept over the run it
+/// last sliced.
+///
+/// A rebuild emits its ranges in ascending order, so a level that is one long
+/// run with many matches in it is sliced once per gap and match, at ascending
+/// offsets — and [`Span::slice`] alone would rescan the run's whole prefix for
+/// each, quadratic in the number of matches. The cursor is keyed by the run's
+/// own span (see [`SpanCursor::is_over`]), not by its index in some level, so
+/// a slice is always exactly what `location.slice` would give, whichever
+/// nodes it is handed.
+#[derive(Default)]
+pub(super) struct TextCursor<'src>(Option<SpanCursor<'src>>);
+
+impl<'src> TextCursor<'src> {
+    /// Returns what `location.slice(range)` returns.
+    pub(super) fn slice(&mut self, location: Span<'src>, range: Range<usize>) -> Span<'src> {
+        match &mut self.0 {
+            Some(cursor) if cursor.is_over(location) => cursor.slice(range),
+            slot => slot.insert(SpanCursor::new(location)).slice(range),
+        }
+    }
+}
+
+/// The owning [`NodeSupply`]: a level's nodes, each moved out at most once,
+/// with its text runs sliced through a [`TextCursor`].
+pub(super) struct TakenNodes<'src> {
+    nodes: Vec<Option<InlineNode<'src>>>,
+    text: TextCursor<'src>,
+}
 
 impl<'src> TakenNodes<'src> {
     pub(super) fn new(nodes: Vec<InlineNode<'src>>) -> Self {
-        Self(nodes.into_iter().map(Some).collect())
+        Self {
+            nodes: nodes.into_iter().map(Some).collect(),
+            text: TextCursor::default(),
+        }
     }
 }
 
 impl<'src> NodeSupply<'src> for TakenNodes<'src> {
     fn peek(&self, index: usize) -> Option<&InlineNode<'src>> {
-        self.0.get(index).and_then(Option::as_ref)
+        self.nodes.get(index).and_then(Option::as_ref)
     }
 
     fn whole(&mut self, index: usize) -> Option<InlineNode<'src>> {
-        self.0.get_mut(index).and_then(Option::take)
+        self.nodes.get_mut(index).and_then(Option::take)
+    }
+
+    fn slice_text(
+        &mut self,
+        _index: usize,
+        location: Span<'src>,
+        range: Range<usize>,
+    ) -> Span<'src> {
+        self.text.slice(location, range)
+    }
+}
+
+/// The borrowing [`NodeSupply`] with its text runs sliced through a
+/// [`TextCursor`] — what [`LevelSlicer`] hands [`emit_range_from`].
+struct CursoredNodes<'n, 'c, 'src> {
+    nodes: &'n [InlineNode<'src>],
+    text: &'c mut TextCursor<'src>,
+}
+
+impl<'src> NodeSupply<'src> for CursoredNodes<'_, '_, 'src> {
+    fn peek(&self, index: usize) -> Option<&InlineNode<'src>> {
+        self.nodes.get(index)
+    }
+
+    fn whole(&mut self, index: usize) -> Option<InlineNode<'src>> {
+        self.nodes.get(index).cloned()
+    }
+
+    fn slice_text(
+        &mut self,
+        _index: usize,
+        location: Span<'src>,
+        range: Range<usize>,
+    ) -> Span<'src> {
+        self.text.slice(location, range)
+    }
+}
+
+/// Forward-moving slicers for one level's pass over its matches: a
+/// [`SpanCursor`] over `root` for [`source_slice`] and a [`TextCursor`] for
+/// [`emit_range`] and [`text_slice`].
+///
+/// A pass that maps each of many ascending matches back to the source through
+/// those free functions pays for the whole prefix of `root` (or of the text
+/// run it lands in) at every match — quadratic in a level dense with them.
+/// Through a `LevelSlicer` each answer is the same, but the scans resume where
+/// the previous match's left off, so the pass scans the level once. A range
+/// that goes back is still answered exactly, merely without the saving (see
+/// [`SpanCursor`]), so a pass need only *mostly* ascend; and since a
+/// recursion into a nested level runs its own pass, it takes a fresh
+/// `LevelSlicer` over [`root`](Self::root) rather than this one.
+pub(super) struct LevelSlicer<'src> {
+    root: SpanCursor<'src>,
+    text: TextCursor<'src>,
+}
+
+impl<'src> LevelSlicer<'src> {
+    pub(super) fn new(root: Span<'src>) -> Self {
+        Self {
+            root: SpanCursor::new(root),
+            text: TextCursor::default(),
+        }
+    }
+
+    /// The span [`source_slice`](Self::source_slice) slices.
+    pub(super) fn root(&self) -> Span<'src> {
+        self.root.base()
+    }
+
+    /// What [`source_slice`](fn@source_slice) gives for `range` over
+    /// [`root`](Self::root).
+    pub(super) fn source_slice(&mut self, pieces: &[Piece], range: Range<usize>) -> Span<'src> {
+        source_slice_at(pieces, range, &mut self.root)
+    }
+
+    /// What `location.slice(range)` gives, for a verbatim text run's
+    /// `location` — for a pass that walks a level's pieces itself rather
+    /// than through [`emit_range`](Self::emit_range).
+    pub(super) fn slice_text(&mut self, location: Span<'src>, range: Range<usize>) -> Span<'src> {
+        self.text.slice(location, range)
+    }
+
+    /// What [`emit_range`](fn@emit_range) emits for `range`.
+    pub(super) fn emit_range(
+        &mut self,
+        nodes: &[InlineNode<'src>],
+        pieces: &[Piece],
+        range: Range<usize>,
+        out: &mut Vec<InlineNode<'src>>,
+    ) {
+        let mut supply = CursoredNodes {
+            nodes,
+            text: &mut self.text,
+        };
+
+        emit_range_from(&mut supply, pieces, range, out);
+    }
+
+    /// What [`text_slice`](fn@text_slice) gives for `range`.
+    pub(super) fn text_slice(
+        &mut self,
+        nodes: &[InlineNode<'src>],
+        pieces: &[Piece],
+        range: Range<usize>,
+    ) -> Option<CowStr<'src>> {
+        let mut supply = CursoredNodes {
+            nodes,
+            text: &mut self.text,
+        };
+
+        text_slice_from(&mut supply, pieces, range)
     }
 }
 
@@ -2474,13 +2737,23 @@ pub(super) fn emit_range_from<'src, S: NodeSupply<'src>>(
         return;
     }
 
-    for piece in pieces {
+    // Start at the first piece ending past `range.start` — found by binary
+    // search, since [`build_match_string`] lays pieces down in match-string
+    // order without overlap, so their ends ascend too — rather than scanning
+    // the level from its first piece: a rebuild emits one range per gap and
+    // match, so a linear scan per range made a level dense with matches
+    // quadratic.
+    let first = pieces.partition_point(|piece| piece.s_start + piece.s_len <= range.start);
+
+    for piece in pieces.get(first..).unwrap_or_default() {
         let p_start = piece.s_start;
         let p_end = piece.s_start + piece.s_len;
 
-        // Skip pieces that do not overlap the requested range.
-        if p_end <= range.start || p_start >= range.end {
-            continue;
+        // Every piece from `first` on ends past `range.start`, so the only
+        // way one can miss the range is to start at or past its end — and
+        // then, pieces being in match-string order, so does every later one.
+        if p_start >= range.end {
+            break;
         }
 
         if piece.atomic {
@@ -2544,29 +2817,31 @@ pub(super) fn emit_range_from<'src, S: NodeSupply<'src>>(
         let lo = range.start.max(p_start) - p_start;
         let hi = range.end.min(p_end) - p_start;
 
-        if let Some(InlineNode::Text { value, location }) = supply.peek(piece.node_index) {
-            if piece.synthesized {
-                // No `'src` slice exists for these bytes: slice the node's
-                // *value* instead, keeping the whole original `location` as
-                // the coarse fallback span — the same policy
-                // `split_attribute_value` already applies to every fragment
-                // of an expanded value.
-                let Some(sliced) = value.get(lo..hi) else {
-                    continue;
-                };
+        let Some(InlineNode::Text { value, location }) = supply.peek(piece.node_index) else {
+            continue;
+        };
 
-                out.push(InlineNode::Text {
-                    value: CowStr::from(sliced.to_string()),
-                    location: *location,
-                });
-            } else {
-                let sliced = location.slice(lo..hi);
+        if piece.synthesized {
+            // No `'src` slice exists for these bytes: slice the node's
+            // *value* instead, keeping the whole original `location` as the
+            // coarse fallback span — the same policy `split_attribute_value`
+            // already applies to every fragment of an expanded value.
+            let Some(sliced) = value.get(lo..hi) else {
+                continue;
+            };
 
-                out.push(InlineNode::Text {
-                    value: CowStr::from(sliced.data()),
-                    location: sliced,
-                });
-            }
+            out.push(InlineNode::Text {
+                value: CowStr::from(sliced.to_string()),
+                location: *location,
+            });
+        } else {
+            let location = *location;
+            let sliced = supply.slice_text(piece.node_index, location, lo..hi);
+
+            out.push(InlineNode::Text {
+                value: CowStr::from(sliced.data()),
+                location: sliced,
+            });
         }
     }
 }
@@ -2591,12 +2866,21 @@ pub(super) fn text_slice<'src>(
     pieces: &[Piece],
     range: std::ops::Range<usize>,
 ) -> Option<CowStr<'src>> {
+    text_slice_from(&mut &*nodes, pieces, range)
+}
+
+/// [`text_slice`] over any [`NodeSupply`].
+fn text_slice_from<'src, S: NodeSupply<'src>>(
+    supply: &mut S,
+    pieces: &[Piece],
+    range: std::ops::Range<usize>,
+) -> Option<CowStr<'src>> {
     if range.start >= range.end {
         return Some(CowStr::from(""));
     }
 
     let mut emitted = Vec::new();
-    emit_range(nodes, pieces, range, &mut emitted);
+    emit_range_from(supply, pieces, range, &mut emitted);
 
     let mut parts = emitted.into_iter();
 
@@ -2646,11 +2930,31 @@ pub(super) fn source_slice<'src>(
     range: std::ops::Range<usize>,
     root: Span<'src>,
 ) -> Span<'src> {
+    source_slice_at(pieces, range, &mut SpanCursor::new(root))
+}
+
+/// [`source_slice`] through a [`SpanCursor`] over `root`, for a rebuild that
+/// maps many ascending ranges: each slice then scans `root` only from where
+/// the previous one started, rather than from `root`'s own start.
+pub(super) fn source_slice_at<'src>(
+    pieces: &[Piece],
+    range: std::ops::Range<usize>,
+    root: &mut SpanCursor<'src>,
+) -> Span<'src> {
     let start = s_to_src(pieces, range.start, Bias::Start);
     let end = s_to_src(pieces, range.end, Bias::End);
 
-    let base = root.byte_offset();
+    let base = root.base().byte_offset();
     root.slice(start.saturating_sub(base)..end.saturating_sub(base))
+}
+
+/// The [`byte_offset`](Span::byte_offset) of what [`source_slice`] gives for
+/// a range starting at `x` — without slicing `root`, so without the scan of
+/// its prefix that finding a slice's line and column costs. For a caller that
+/// needs only the offset (a key, say), at many places in one level.
+pub(super) fn source_offset(pieces: &[Piece], x: usize, root: Span<'_>) -> usize {
+    let base = root.byte_offset();
+    s_to_src(pieces, x, Bias::Start).clamp(base, base + root.data().len())
 }
 
 /// Maps each of `ranges` back to its source [`Span`] as [`source_slice`]
@@ -2688,7 +2992,13 @@ enum Bias {
 /// offset. `bias` only matters for a boundary landing inside a `synthesized`
 /// piece; an atomic piece's own interior nearer-edge snap ignores it too.
 fn s_to_src(pieces: &[Piece], x: usize, bias: Bias) -> usize {
-    for piece in pieces {
+    // Every piece ending before `x` falls through both tests below untouched
+    // (`x` is neither before its start nor within it), so the scan can start
+    // at the first piece ending at or past `x` — found by binary search rather
+    // than by walking the level from its first piece for every offset mapped.
+    let first = pieces.partition_point(|piece| piece.s_start + piece.s_len < x);
+
+    for piece in pieces.get(first..).unwrap_or_default() {
         let p_start = piece.s_start;
         let p_end = piece.s_start + piece.s_len;
 
@@ -2723,34 +3033,34 @@ fn s_to_src(pieces: &[Piece], x: usize, bias: Bias) -> usize {
             continue;
         }
 
-        if x <= p_end {
-            if piece.atomic {
-                // Snap to the nearer edge. `p_end` is already resolved above
-                // (the defer-to-next-piece branch), so only `p_start` (where
-                // the tie always favors this piece's own start, `x - p_start`
-                // being zero) and a defensive, never-expected interior `x`
-                // reach this snap.
-                return if x - p_start <= p_end - x {
-                    piece.src_offset
-                } else {
-                    piece.src_offset + piece.src_len
-                };
-            }
-
-            // A boundary strictly *inside* a synthesized piece (not on its
-            // `p_start` edge — already excluded `p_end` above, and `p_start`
-            // is exact via the plain mapping just like a verbatim piece) has
-            // no honest source position, so it falls back to the edge `bias`
-            // names (its coarse fallback).
-            if piece.synthesized && x > p_start {
-                return match bias {
-                    Bias::Start => piece.src_offset,
-                    Bias::End => piece.src_offset + piece.src_len,
-                };
-            }
-
-            return piece.src_offset + (x - p_start);
+        // Every piece from `first` on ends at or past `x`, so `x` falls
+        // within this one (`p_start <= x <= p_end`) from here on.
+        if piece.atomic {
+            // Snap to the nearer edge. `p_end` is already resolved above
+            // (the defer-to-next-piece branch), so only `p_start` (where
+            // the tie always favors this piece's own start, `x - p_start`
+            // being zero) and a defensive, never-expected interior `x`
+            // reach this snap.
+            return if x - p_start <= p_end - x {
+                piece.src_offset
+            } else {
+                piece.src_offset + piece.src_len
+            };
         }
+
+        // A boundary strictly *inside* a synthesized piece (not on its
+        // `p_start` edge — already excluded `p_end` above, and `p_start`
+        // is exact via the plain mapping just like a verbatim piece) has
+        // no honest source position, so it falls back to the edge `bias`
+        // names (its coarse fallback).
+        if piece.synthesized && x > p_start {
+            return match bias {
+                Bias::Start => piece.src_offset,
+                Bias::End => piece.src_offset + piece.src_len,
+            };
+        }
+
+        return piece.src_offset + (x - p_start);
     }
 
     // Past the last piece: the end of the source the pieces cover, or the
@@ -2760,39 +3070,14 @@ fn s_to_src(pieces: &[Piece], x: usize, bias: Bias) -> usize {
         .map_or(0, |last| last.src_offset + last.src_len)
 }
 
-/// Maps a [`QuoteType`] to its [`Styled`] variant, downgrading an attributed
-/// `mark` to an unquoted span, matching Asciidoctor's own behavior.
-fn style_variant(type_: QuoteType, has_attrlist: bool) -> StyleVariant {
-    match type_ {
-        QuoteType::Strong => StyleVariant::Strong,
-        QuoteType::Emphasis => StyleVariant::Emphasis,
-        QuoteType::Monospaced => StyleVariant::Code,
-        QuoteType::Mark if has_attrlist => StyleVariant::Unquoted,
-        QuoteType::Mark => StyleVariant::Mark,
-        QuoteType::Superscript => StyleVariant::Superscript,
-        QuoteType::Subscript => StyleVariant::Subscript,
-        QuoteType::DoubleQuote => StyleVariant::DoubleQuote,
-        QuoteType::SingleQuote => StyleVariant::SingleQuote,
-
-        // AsciiMath/LatexMath/Unquoted are not produced by `quote_subs`; map
-        // any residue to the unquoted span.
-        _ => StyleVariant::Unquoted,
-    }
-}
-
-/// The inverse of [`style_variant`]: the [`QuoteType`] the fold renders a
-/// [`Styled`] variant with.
-pub(super) fn quote_type_of(variant: StyleVariant) -> QuoteType {
-    match variant {
-        StyleVariant::Strong => QuoteType::Strong,
-        StyleVariant::Emphasis => QuoteType::Emphasis,
-        StyleVariant::Code => QuoteType::Monospaced,
-        StyleVariant::Mark => QuoteType::Mark,
-        StyleVariant::Superscript => QuoteType::Superscript,
-        StyleVariant::Subscript => QuoteType::Subscript,
-        StyleVariant::DoubleQuote => QuoteType::DoubleQuote,
-        StyleVariant::SingleQuote => QuoteType::SingleQuote,
-        StyleVariant::Unquoted => QuoteType::Unquoted,
+/// The [`Styled`] variant a span recognized by a [`QuoteSub`] of `variant`
+/// builds: the sub's own variant, except that an attributed `mark` is
+/// downgraded to an unquoted span, matching Asciidoctor's own behavior.
+fn style_variant(variant: StyleVariant, has_attrlist: bool) -> StyleVariant {
+    if variant == StyleVariant::Mark && has_attrlist {
+        StyleVariant::Unquoted
+    } else {
+        variant
     }
 }
 
@@ -2823,8 +3108,8 @@ pub(crate) fn reference_find_matches(sub: &QuoteSub, s: &str) -> Vec<QuoteMatch>
         let whole = caps.get(0).unwrap();
         let escaped = whole.as_str().starts_with('\\');
 
-        match sub.scope {
-            QuoteScope::Constrained => {
+        match sub.form {
+            SpanForm::Constrained => {
                 let prefix_end = caps.get(1).map_or(base, |m| base + m.end());
                 let attrlist = caps.get(2).map(|m| abs(m.range()));
                 let body = caps.get(3).map(|m| abs(m.range()))?;
@@ -2837,7 +3122,7 @@ pub(crate) fn reference_find_matches(sub: &QuoteSub, s: &str) -> Vec<QuoteMatch>
                         body,
                         construct: (attrlist.end + 1)..(base + whole.end()),
                         attrlist: None,
-                        variant: style_variant(sub.type_, false),
+                        variant: style_variant(sub.variant, false),
                         form: crate::inlines::SpanForm::Constrained,
                     });
                 }
@@ -2849,12 +3134,12 @@ pub(crate) fn reference_find_matches(sub: &QuoteSub, s: &str) -> Vec<QuoteMatch>
                     construct: prefix_end..(base + whole.end()),
                     body,
                     attrlist,
-                    variant: style_variant(sub.type_, has_attrs),
+                    variant: style_variant(sub.variant, has_attrs),
                     form: crate::inlines::SpanForm::Constrained,
                 })
             }
 
-            QuoteScope::Unconstrained => {
+            SpanForm::Unconstrained => {
                 if escaped {
                     return None;
                 }
@@ -2868,7 +3153,7 @@ pub(crate) fn reference_find_matches(sub: &QuoteSub, s: &str) -> Vec<QuoteMatch>
                     construct: (base + whole.start())..(base + whole.end()),
                     body,
                     attrlist,
-                    variant: style_variant(sub.type_, has_attrs),
+                    variant: style_variant(sub.variant, has_attrs),
                     form: crate::inlines::SpanForm::Unconstrained,
                 })
             }
@@ -2887,8 +3172,8 @@ pub(crate) fn reference_find_matches(sub: &QuoteSub, s: &str) -> Vec<QuoteMatch>
             let full = (base + whole.start())..(base + whole.end());
             let after = &haystack[whole.end()..];
 
-            if sub.type_ == QuoteType::Monospaced
-                && sub.scope == QuoteScope::Constrained
+            if sub.variant == StyleVariant::Code
+                && sub.form == SpanForm::Constrained
                 && after.starts_with(['"', '\'', '`'])
             {
                 let skip = if whole.as_str().starts_with('\\') {
@@ -2965,35 +3250,27 @@ mod tests {
 
     #[test]
     fn every_quote_sub_has_specific_markers() {
-        // Every `QuoteType` a real `QuoteSub` carries has its own non-empty
-        // marker list — the three that never appear in `quote_subs` at all
-        // (`Unquoted`, `AsciiMath`, `LatexMath`) are the only ones
-        // `sub_markers` answers "no markers" for, which
-        // `sub_markers_answers_empty_for_every_type_no_quote_sub_carries`
+        // Every `StyleVariant` a real `QuoteSub` carries has its own non-empty
+        // marker list — the one that never appears in `quote_subs` at all
+        // (`Unquoted`) is the only one `sub_markers` answers "no markers" for,
+        // which `sub_markers_answers_empty_for_the_variant_no_quote_sub_carries`
         // pins directly.
         use super::{quote_subs, sub_markers};
 
         for sub in quote_subs() {
             assert!(
-                !sub_markers(sub.type_).is_empty(),
+                !sub_markers(sub.variant).is_empty(),
                 "{:?} has no specific markers",
-                sub.type_
+                sub.variant
             );
         }
     }
 
     #[test]
-    fn sub_markers_answers_empty_for_every_type_no_quote_sub_carries() {
+    fn sub_markers_answers_empty_for_the_variant_no_quote_sub_carries() {
         use super::sub_markers;
-        use crate::parser::QuoteType;
 
-        for type_ in [
-            QuoteType::Unquoted,
-            QuoteType::AsciiMath,
-            QuoteType::LatexMath,
-        ] {
-            assert!(sub_markers(type_).is_empty(), "{type_:?}");
-        }
+        assert!(sub_markers(StyleVariant::Unquoted).is_empty());
     }
 
     #[test]
@@ -3006,12 +3283,12 @@ mod tests {
         use super::{marker_bit, quote_subs, sub_markers};
 
         for sub in quote_subs() {
-            for &marker in sub_markers(sub.type_) {
+            for &marker in sub_markers(sub.variant) {
                 assert_ne!(
                     marker_bit(marker),
                     0,
                     "{:?}'s marker {marker:?} has no mask bit",
-                    sub.type_
+                    sub.variant
                 );
             }
         }
@@ -3063,7 +3340,7 @@ mod tests {
             assert!(
                 !level_may_match_sub(&nodes, sub),
                 "{:?} should not match plain prose",
-                sub.type_
+                sub.variant
             );
         }
 
@@ -3075,9 +3352,9 @@ mod tests {
         for sub in quote_subs() {
             assert_eq!(
                 level_may_match_sub(&starred, sub),
-                sub.type_ == crate::parser::QuoteType::Strong,
+                sub.variant == StyleVariant::Strong,
                 "{:?} disagreed on `*bold*`",
-                sub.type_
+                sub.variant
             );
         }
     }
@@ -4753,6 +5030,27 @@ mod tests {
     }
 
     #[test]
+    fn emit_range_skips_a_stale_text_piece_index() {
+        use super::{Piece, emit_range};
+
+        // The same defensive skip for a splittable (text-run) piece, which
+        // takes the slicing branch rather than the atomic one.
+        let piece = Piece {
+            node_index: 9,
+            s_start: 0,
+            s_len: 2,
+            src_offset: 0,
+            src_len: 2,
+            atomic: false,
+            synthesized: false,
+        };
+
+        let mut out = Vec::new();
+        emit_range(&[], std::slice::from_ref(&piece), 0..1, &mut out);
+        assert!(out.is_empty());
+    }
+
+    #[test]
     fn emit_range_skips_a_synthesized_piece_whose_declared_length_overruns_its_value() {
         use super::{Piece, emit_range};
         use crate::{Span, inlines::InlineNode, strings::CowStr};
@@ -5095,21 +5393,17 @@ mod tests {
     }
 
     #[test]
-    fn style_variant_maps_non_quote_types_to_unquoted() {
+    fn style_variant_downgrades_only_an_attributed_mark() {
         use super::style_variant;
 
-        // `quote_subs` never yields these, so the residue arm is defensive.
         assert_eq!(
-            style_variant(crate::parser::QuoteType::AsciiMath, false),
+            style_variant(StyleVariant::Mark, true),
             StyleVariant::Unquoted
         );
+        assert_eq!(style_variant(StyleVariant::Mark, false), StyleVariant::Mark);
         assert_eq!(
-            style_variant(crate::parser::QuoteType::LatexMath, true),
-            StyleVariant::Unquoted
-        );
-        assert_eq!(
-            style_variant(crate::parser::QuoteType::Unquoted, false),
-            StyleVariant::Unquoted
+            style_variant(StyleVariant::Strong, true),
+            StyleVariant::Strong
         );
     }
 
@@ -5627,8 +5921,8 @@ mod tests {
                         derive_groups(sub, fixture, found.range()),
                         derive_via_captures(sub, fixture, start),
                         "derivation diverged for {:?}/{:?} on {fixture:?} at {start}",
-                        sub.type_,
-                        sub.scope,
+                        sub.variant,
+                        sub.form,
                     );
                 }
             }
@@ -5682,12 +5976,117 @@ mod tests {
         // where neither can, and the answer is to skip the match rather than
         // mis-shape it. A synthetic sub whose body group is optional pins
         // that skip path (and, with it, the fallback's own miss arm).
+        //
+        // The synthetic pattern can also match an empty body, which no real
+        // one can, so each haystack carries a later `**` as well: the
+        // candidate scan only attempts a match once a closing delimiter past
+        // a non-empty body exists.
         use super::{find_matches, quote_sub};
-        use crate::parser::{QuoteScope, QuoteType};
+        let synthetic = quote_sub(
+            StyleVariant::Strong,
+            SpanForm::Unconstrained,
+            r"\*\*(x)?\*\*",
+        );
 
-        let synthetic = quote_sub(QuoteType::Strong, QuoteScope::Unconstrained, r"\*\*(x)?y");
+        assert!(find_matches(&synthetic, "**** **").is_empty());
+        assert!(find_matches(&synthetic, "a**** b**").is_empty());
+    }
 
-        assert!(find_matches(&synthetic, "**y").is_empty());
-        assert!(find_matches(&synthetic, "a**y b").is_empty());
+    #[test]
+    fn next_closer_finds_only_a_delimiter_a_match_could_end_on() {
+        use super::{BracketTracker, next_closer, quote_subs};
+
+        let sub = |variant, form| {
+            quote_subs()
+                .iter()
+                .find(|sub| sub.variant == variant && sub.form == form)
+                .unwrap()
+        };
+
+        let constrained = sub(StyleVariant::Strong, SpanForm::Constrained);
+        let unconstrained = sub(StyleVariant::Strong, SpanForm::Unconstrained);
+
+        // A constrained closer needs a non-space character before it and no
+        // word character after it; `min` bounds the search from below.
+        assert_eq!(next_closer(constrained, "*a *b* c", b"*", 2), Some(5));
+        assert_eq!(next_closer(constrained, "*a *a *a ", b"*", 2), None);
+        assert_eq!(next_closer(constrained, "*a*a*a", b"*", 2), None);
+        assert_eq!(next_closer(constrained, "*a*a*", b"*", 2), Some(4));
+        assert_eq!(next_closer(constrained, "*a*é *a*→", b"*", 2), Some(8));
+        assert_eq!(next_closer(constrained, "*ab*", b"*", 9), None);
+
+        // An unconstrained closer has no edge classes: any occurrence counts.
+        assert_eq!(next_closer(unconstrained, "**a ** b", b"**", 3), Some(4));
+        assert_eq!(next_closer(unconstrained, "**a b", b"**", 3), None);
+
+        // The bracket tracker answers the last `[` still unclosed before a
+        // position, carrying what it has scanned forward between queries.
+        let bytes = b"[a] [b *c";
+        let mut brackets = BracketTracker::default();
+
+        assert_eq!(brackets.unclosed_open_before(bytes, 0), None);
+        assert_eq!(brackets.unclosed_open_before(bytes, 2), Some(0));
+        assert_eq!(brackets.unclosed_open_before(bytes, 4), None);
+        assert_eq!(brackets.unclosed_open_before(bytes, 7), Some(4));
+        assert_eq!(brackets.unclosed_open_before(bytes, 9), Some(4));
+    }
+
+    #[test]
+    fn a_run_of_unclosed_openers_is_scanned_in_linear_time() {
+        // Each unclosed opener used to hand the engine an anchored attempt
+        // that swept its lazy body to the end of the haystack before failing
+        // (#1461), so a run of them took quadratic time: 100,000 took tens of
+        // seconds. The scan now stops at the first candidate with no closer
+        // left.
+        use super::{find_matches, quote_subs};
+        use crate::tests::linear_time::assert_roughly_linear;
+
+        for unit in [
+            "*a ", "_a ", "`a ", "#a ", "\"`a ", "*a b\n", "*a*a ", "[*a ",
+        ] {
+            assert_roughly_linear(&format!("runs of {unit:?}"), 10_000, |n| {
+                let text = unit.repeat(n);
+                let started = std::time::Instant::now();
+
+                for sub in quote_subs() {
+                    assert!(find_matches(sub, &text).is_empty(), "{unit:?}");
+                }
+
+                started.elapsed()
+            });
+        }
+    }
+
+    /// A level dense with quoted text — the shape that made the rebuild's
+    /// per-construct source slicing, and the candidate scan's backward `[`
+    /// search, quadratic — still carries, on every node it rebuilds (and on
+    /// each span's attribute list), the line and column a direct slice of the
+    /// source gives: the rebuild now slices through one forward-moving cursor
+    /// (issue #1462).
+    #[test]
+    fn dense_level_rebuilds_locations_like_direct_slicing_issue_1462() {
+        use super::super::test_support::assert_locations_slice_directly;
+
+        let fixtures = [
+            "*a* ".repeat(200),
+            "x *bold* _em_ `mono` #mark# **u**__v__\n".repeat(40),
+            "[.r]#a# [#id.s]*b* __[.t]#c#__\n".repeat(40),
+            "é *ü* [x] _ö_ [ *y*\n".repeat(40),
+            "\\*a* *b* [.r]\\#c# ^d^ ~e~ ".repeat(40),
+        ];
+
+        for source in &fixtures {
+            let root = Span::new(source);
+            let nodes = build_through_quotes(root);
+
+            let spans = nodes
+                .iter()
+                .filter(|node| matches!(node, InlineNode::Styled(_)))
+                .count();
+
+            assert!(spans >= 50, "only {spans} spans for {source:?}");
+
+            assert_locations_slice_directly(&nodes, root, source);
+        }
     }
 }

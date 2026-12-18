@@ -386,10 +386,7 @@ fn host_resolver_can_attach_signifier() {
                 "guide.html#install".to_string(),
                 Some("Installation".to_string()),
             )
-            .with_signifier(XrefSignifier {
-                label: "Section 2.3".to_string(),
-                emphasize: false,
-            }),
+            .with_signifier(XrefSignifier::new("Section 2.3".to_string(), false)),
         )]),
     };
 

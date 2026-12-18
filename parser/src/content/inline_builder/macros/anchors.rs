@@ -15,7 +15,7 @@ use crate::{
     content::inline_builder::{
         fold_html,
         quotes::{
-            LevelContext, Piece, SPAN_PLACEHOLDER, build_match_string, emit_range,
+            LevelContext, LevelSlicer, Piece, SPAN_PLACEHOLDER, build_match_string, emit_range,
             range_overlaps_synthesized, single_text_value, source_slice, text_slice,
         },
         special_chars::Masked,
@@ -131,14 +131,14 @@ static INLINE_ANCHOR: LazyLock<Regex> = LazyLock::new(|| {
 ///
 /// # The bracketed label stays in the flow
 ///
-/// The anchor renders from its id alone (`render_anchor(id,
-/// None)`), and the bracketed label (`[label]`, or `[xreftext]` when
-/// one was supplied) is pushed into the output as ordinary text — text every
-/// *later* step then scans. So the label is emitted here as the sibling nodes
-/// that follow the anchor node (sliced from the match's own outer brackets and
-/// its label range with [`emit_range`], so each keeps its exact `'src`
-/// provenance), rather than as the anchor's own children: that is what lets
-/// every family after this one see the label as ordinary flow text (an
+/// The anchor renders from its id alone (`render_anchor` receives no
+/// reference text for it), and the bracketed label (`[label]`, or `[xreftext]`
+/// when one was supplied) is pushed into the output as ordinary text — text
+/// every *later* step then scans. So the label is emitted here as the sibling
+/// nodes that follow the anchor node (sliced from the match's own outer
+/// brackets and its label range with [`emit_range`], so each keeps its exact
+/// `'src` provenance), rather than as the anchor's own children: that is what
+/// lets every family after this one see the label as ordinary flow text (an
 /// auto-link written in an xreftext is linked),
 /// with no container to descend into.
 ///
@@ -308,7 +308,7 @@ pub(super) fn anchor_macros_level<'src>(
         return nodes;
     }
 
-    let matches = find_anchor_matches(&nodes, s, pieces, root);
+    let matches = find_anchor_matches(&nodes, s, pieces, &mut LevelSlicer::new(root));
 
     if matches.is_empty() {
         return nodes;
@@ -345,7 +345,7 @@ pub(super) fn find_anchor_matches<'src>(
     nodes: &[InlineNode<'src>],
     s: &str,
     pieces: &[Piece],
-    root: Span<'src>,
+    slicer: &mut LevelSlicer<'src>,
 ) -> Vec<MacroMatch<'src>> {
     let mut matches = Vec::new();
 
@@ -375,7 +375,7 @@ pub(super) fn find_anchor_matches<'src>(
             continue;
         }
 
-        let node = match build_anchor_node(&caps, &full, pieces, root, nodes) {
+        let node = match build_anchor_node(&caps, &full, pieces, slicer, nodes) {
             Some(node) => node,
 
             // The id itself crosses an atomic piece (an escaped special or a
@@ -442,10 +442,10 @@ fn build_anchor_node<'src>(
     caps: &regex::Captures<'_>,
     full: &std::ops::Range<usize>,
     pieces: &[Piece],
-    root: Span<'src>,
+    slicer: &mut LevelSlicer<'src>,
     nodes: &[InlineNode<'src>],
 ) -> Option<InlineNode<'src>> {
-    let location = source_slice(pieces, full.clone(), root);
+    let location = slicer.source_slice(pieces, full.clone());
 
     // Exactly one id group matches: group 2 for the `[[…]]` shorthand (with its
     // reference text in group 3), else group 4 for the `anchor:…[…]` macro
@@ -465,14 +465,14 @@ fn build_anchor_node<'src>(
         return None;
     }
 
-    let id = text_slice(nodes, pieces, id_range)?;
+    let id = slicer.text_slice(nodes, pieces, id_range)?;
 
     let reftext = reftext_match.and_then(|m| {
         build_anchor_reftext(
             m.as_str(),
             m.start()..m.end(),
             pieces,
-            root,
+            slicer,
             nodes,
             is_shorthand,
         )
@@ -509,17 +509,17 @@ fn build_anchor_reftext<'src>(
     raw_text: &str,
     range: std::ops::Range<usize>,
     pieces: &[Piece],
-    root: Span<'src>,
+    slicer: &mut LevelSlicer<'src>,
     nodes: &[InlineNode<'src>],
     shorthand: bool,
 ) -> Option<Vec<InlineNode<'src>>> {
     if !range_is_verbatim_or_synthesized(pieces, &range) {
-        return structural_anchor_reftext(raw_text, range, pieces, nodes, shorthand);
+        return structural_anchor_reftext(raw_text, range, pieces, nodes, slicer, shorthand);
     }
 
     let synthesized = range_overlaps_synthesized(pieces, &range);
-    let location = source_slice(pieces, range.clone(), root);
-    let text = text_slice(nodes, pieces, range)?;
+    let location = slicer.source_slice(pieces, range.clone());
+    let text = slicer.text_slice(nodes, pieces, range)?;
 
     let child = if shorthand {
         let trimmed = text.trim_end();
@@ -586,6 +586,7 @@ fn structural_anchor_reftext<'src>(
     range: std::ops::Range<usize>,
     pieces: &[Piece],
     nodes: &[InlineNode<'src>],
+    slicer: &mut LevelSlicer<'src>,
     shorthand: bool,
 ) -> Option<Vec<InlineNode<'src>>> {
     let mut out = Vec::new();
@@ -600,14 +601,14 @@ fn structural_anchor_reftext<'src>(
         // it anyway without a branch of its own.
         let trimmed = raw_text.trim_end();
 
-        emit_range(
+        slicer.emit_range(
             nodes,
             pieces,
             range.start..(range.start + trimmed.len()),
             &mut out,
         );
     } else {
-        emit_range_unescaping_brackets(raw_text, range, nodes, pieces, &mut out);
+        emit_range_unescaping_brackets(raw_text, range, nodes, pieces, slicer, &mut out);
     }
 
     (!out.is_empty()).then_some(out)

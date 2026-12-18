@@ -23,9 +23,9 @@ use crate::{
 /// on afterwards.
 ///
 /// Taking one costs a handful of reference-count bumps and no allocation — the
-/// attribute tables are shared from the parser by [`Arc`] on
-/// copy-on-write terms, and the resolver and file handlers by [`Arc`] — so a
-/// caller that needs one per element is free to take one per element.
+/// attribute tables are shared structurally from the parser, and the resolver
+/// and file handlers by [`Arc`] — so a caller that needs one per element is
+/// free to take one per element.
 ///
 /// The lookups mirror the identically-named [`Parser`] methods exactly, so a
 /// query here answers as the parser would have at the moment the context was
@@ -194,7 +194,7 @@ pub(crate) struct RenderConfig {
 ///   other snapshot from the same parse by [`Arc`].
 ///
 /// Retaining one costs an `Arc` bump for the configuration and the attribute
-/// tables' own copy-on-write sharing (see [`ResolvedAttributes`]); nothing is
+/// tables' own structural sharing (see [`ResolvedAttributes`]); nothing is
 /// deep-copied.
 ///
 /// # Reference cycles

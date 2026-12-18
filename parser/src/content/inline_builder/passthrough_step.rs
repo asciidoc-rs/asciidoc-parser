@@ -1,22 +1,25 @@
 //! The passthrough-extraction substitution step.
 
+use std::cell::Cell;
+
 use super::{
     macros::{
         MacroMatch, MacroMatchKind,
         image::{node_is_restorable, range_is_restorable, range_is_verbatim, restorable_body},
         rebuild_macro_level,
     },
-    quotes::{Piece, attributes_of, build_match_string, single_text_value, source_slice},
+    quotes::{LevelSlicer, Piece, attributes_of, build_match_string, single_text_value},
     special_chars::Masked,
 };
 use crate::{
     Parser, Span,
-    content::{INLINE_PASS, INLINE_PASS_MACRO, SubstitutionGroup},
+    content::{INLINE_PASS, INLINE_PASS_MACRO, SubstitutionGroup, SubstitutionStep},
     inlines::{
         InlineNode, PassthroughOrigin, PassthroughWrapper, RawForm, RawOrigin, SpanForm,
         StyleVariant, Styled,
     },
     strings::CowStr,
+    warnings::WarningType,
 };
 
 /// The passthrough-extraction step, as a node transducer: replaces each
@@ -216,7 +219,7 @@ fn apply_pass_macro_level<'src>(
         return nodes;
     }
 
-    let matches = find_passthrough_matches(&s, &pieces, root, parser);
+    let matches = find_passthrough_matches(&s, &pieces, &mut LevelSlicer::new(root), parser);
 
     if matches.is_empty() {
         return nodes;
@@ -255,7 +258,8 @@ fn apply_bare_attrlisted_pass_level<'src>(
         return nodes;
     }
 
-    let matches = find_bare_attrlisted_matches(&s, &nodes, &pieces, root, parser);
+    let matches =
+        find_bare_attrlisted_matches(&s, &nodes, &pieces, &mut LevelSlicer::new(root), parser);
 
     if matches.is_empty() {
         return nodes;
@@ -278,7 +282,7 @@ fn apply_bare_attrlisted_pass_level<'src>(
 fn find_passthrough_matches<'src>(
     s: &str,
     pieces: &[Piece],
-    root: Span<'src>,
+    slicer: &mut LevelSlicer<'src>,
     parser: &Parser,
 ) -> Vec<MacroMatch<'src>> {
     let mut matches = Vec::new();
@@ -366,7 +370,7 @@ fn find_passthrough_matches<'src>(
                     full: full.start..delimited.start,
                 });
 
-                let node = build_passthrough_node(&caps, &delimited, pieces, root, parser);
+                let node = build_passthrough_node(&caps, &delimited, pieces, slicer, parser);
 
                 matches.push(MacroMatch {
                     kind: MacroMatchKind::Node {
@@ -380,7 +384,7 @@ fn find_passthrough_matches<'src>(
             }
 
             let node =
-                build_attrlisted_passthrough_node(&caps, &full, attrlist, pieces, root, parser);
+                build_attrlisted_passthrough_node(&caps, &full, attrlist, pieces, slicer, parser);
 
             matches.push(MacroMatch {
                 kind: MacroMatchKind::Node {
@@ -404,7 +408,7 @@ fn find_passthrough_matches<'src>(
             continue;
         }
 
-        let node = build_passthrough_node(&caps, &full, pieces, root, parser);
+        let node = build_passthrough_node(&caps, &full, pieces, slicer, parser);
 
         matches.push(MacroMatch {
             kind: MacroMatchKind::Node {
@@ -430,12 +434,12 @@ fn find_bare_attrlisted_matches<'src>(
     s: &str,
     nodes: &[InlineNode<'src>],
     pieces: &[Piece],
-    root: Span<'src>,
+    slicer: &mut LevelSlicer<'src>,
     parser: &Parser,
 ) -> Vec<MacroMatch<'src>> {
     let mut matches = Vec::new();
 
-    collect_bare_pass_matches(s, 0..s.len(), nodes, pieces, root, parser, &mut matches);
+    collect_bare_pass_matches(s, 0..s.len(), nodes, pieces, slicer, parser, &mut matches);
 
     matches
 }
@@ -482,7 +486,7 @@ fn collect_bare_pass_matches<'src>(
     region: std::ops::Range<usize>,
     nodes: &[InlineNode<'src>],
     pieces: &[Piece],
-    root: Span<'src>,
+    slicer: &mut LevelSlicer<'src>,
     parser: &Parser,
     matches: &mut Vec<MacroMatch<'src>>,
 ) {
@@ -507,7 +511,7 @@ fn collect_bare_pass_matches<'src>(
         if !is_backtick && !is_plus_attrlisted {
             // Option 3: the bare unconstrained form (no attribute list).
             if let Some(m) =
-                build_bare_unconstrained_match(&caps, &full, offset, nodes, pieces, root, parser)
+                build_bare_unconstrained_match(&caps, &full, offset, nodes, pieces, slicer, parser)
             {
                 matches.push(m);
             }
@@ -537,7 +541,7 @@ fn collect_bare_pass_matches<'src>(
                 (full.start + 1)..full.end,
                 nodes,
                 pieces,
-                root,
+                slicer,
                 parser,
                 matches,
             );
@@ -578,7 +582,7 @@ fn collect_bare_pass_matches<'src>(
             offset,
             is_backtick,
             pieces,
-            root,
+            slicer,
             parser,
         );
 
@@ -654,7 +658,7 @@ fn build_bare_unconstrained_match<'src>(
     offset: usize,
     nodes: &[InlineNode<'src>],
     pieces: &[Piece],
-    root: Span<'src>,
+    slicer: &mut LevelSlicer<'src>,
     parser: &Parser,
 ) -> Option<MacroMatch<'src>> {
     if !range_is_restorable(nodes, pieces, full) {
@@ -678,7 +682,7 @@ fn build_bare_unconstrained_match<'src>(
     }
 
     let consumed = delim_start..full.end;
-    let location = source_slice(pieces, consumed.clone(), root);
+    let location = slicer.source_slice(pieces, consumed.clone());
 
     let (value, form) = substitute_and_restore(body_m.as_str(), &body, nodes, pieces, parser);
 
@@ -825,15 +829,15 @@ fn build_passthrough_node<'src>(
     caps: &regex::Captures<'_>,
     full: &std::ops::Range<usize>,
     pieces: &[Piece],
-    root: Span<'src>,
+    slicer: &mut LevelSlicer<'src>,
     parser: &Parser,
 ) -> InlineNode<'src> {
-    let location = source_slice(pieces, full.clone(), root);
+    let location = slicer.source_slice(pieces, full.clone());
 
     if let Some(m) = caps.get(5) {
         // `+++text+++`: `SubstitutionGroup::None` applies nothing, so the
         // content is genuinely raw and borrows `'src` directly.
-        let content = source_slice(pieces, m.start()..m.end(), root);
+        let content = slicer.source_slice(pieces, m.start()..m.end());
 
         return InlineNode::Raw {
             value: CowStr::from(content.data()),
@@ -854,7 +858,7 @@ fn build_passthrough_node<'src>(
         // against whichever renderer the parse carried, which is a different
         // renderer from the one a later `render_with` fold is handed, and
         // would invoke that renderer a second time for a value nothing reads.
-        let content = source_slice(pieces, m.start()..m.end(), root);
+        let content = slicer.source_slice(pieces, m.start()..m.end());
 
         return InlineNode::Raw {
             value: CowStr::from(content.data()),
@@ -877,7 +881,7 @@ fn build_passthrough_node<'src>(
     // every other macro family's bracket content gets.
     #[allow(clippy::unwrap_used)]
     let m = caps.get(15).unwrap();
-    let content = source_slice(pieces, m.start()..m.end(), root);
+    let content = slicer.source_slice(pieces, m.start()..m.end());
     let raw = content.data();
     let unescaped = raw.contains("\\]").then(|| raw.replace("\\]", "]"));
 
@@ -932,7 +936,7 @@ fn build_passthrough_node<'src>(
         // indistinguishable from a valid list's.
         if !invalid.is_empty() {
             parser.record_builder_diagnostic(
-                root,
+                slicer.root(),
                 crate::warnings::WarningType::InvalidSubstitutionTypeForPassthroughMacro(
                     invalid.join(", "),
                 ),
@@ -989,11 +993,11 @@ fn build_attrlisted_passthrough_node<'src>(
     full: &std::ops::Range<usize>,
     attrlist: regex::Match<'_>,
     pieces: &[Piece],
-    root: Span<'src>,
+    slicer: &mut LevelSlicer<'src>,
     parser: &Parser,
 ) -> InlineNode<'src> {
-    let location = source_slice(pieces, full.clone(), root);
-    let attrlist_span = source_slice(pieces, attrlist.start()..attrlist.end(), root);
+    let location = slicer.source_slice(pieces, full.clone());
+    let attrlist_span = slicer.source_slice(pieces, attrlist.start()..attrlist.end());
 
     let boundary = caps
         .get(4)
@@ -1011,7 +1015,7 @@ fn build_attrlisted_passthrough_node<'src>(
         .or_else(|| caps.get(8))
         .or_else(|| caps.get(11))
         .unwrap();
-    let body_span = source_slice(pieces, body_m.start()..body_m.end(), root);
+    let body_span = slicer.source_slice(pieces, body_m.start()..body_m.end());
 
     let (attrlist_span, old_behavior) = if boundary == "++" {
         split_old_behavior_attrlist(attrlist_span)
@@ -1104,10 +1108,10 @@ fn build_bare_attrlisted_passthrough_node<'src>(
     offset: usize,
     is_backtick: bool,
     pieces: &[Piece],
-    root: Span<'src>,
+    slicer: &mut LevelSlicer<'src>,
     parser: &Parser,
 ) -> InlineNode<'src> {
-    let location = source_slice(pieces, full.clone(), root);
+    let location = slicer.source_slice(pieces, full.clone());
 
     let (attrlist, body) = if is_backtick {
         (caps.get(1), caps.get(2))
@@ -1121,10 +1125,9 @@ fn build_bare_attrlisted_passthrough_node<'src>(
     // `is_backtick` or `is_plus_attrlisted` (`caps.get(3).is_some()`) to hold.
     #[allow(clippy::unwrap_used)]
     let attrlist_m = attrlist.unwrap();
-    let attrlist_span = source_slice(
+    let attrlist_span = slicer.source_slice(
         pieces,
         (offset + attrlist_m.start())..(offset + attrlist_m.end()),
-        root,
     );
 
     // Both the backtick body (group 2, requiring at least one non-space
@@ -1132,11 +1135,7 @@ fn build_bare_attrlisted_passthrough_node<'src>(
     // whichever alternative matched — never a genuinely absent one.
     #[allow(clippy::unwrap_used)]
     let body_m = body.unwrap();
-    let body_span = source_slice(
-        pieces,
-        (offset + body_m.start())..(offset + body_m.end()),
-        root,
-    );
+    let body_span = slicer.source_slice(pieces, (offset + body_m.start())..(offset + body_m.end()));
 
     let (attrlist_span, old_behavior) = split_old_behavior_attrlist(attrlist_span);
 
@@ -1226,8 +1225,100 @@ fn split_old_behavior_attrlist(attrlist: Span<'_>) -> (Span<'_>, bool) {
 /// cover them; `build` only splits that recognition into its own step for
 /// numbering-order reasons) — so this
 /// delegates to it directly rather than re-deriving a subset.
+///
+/// Like a passthrough body with its own list, this is a nested build that
+/// extracts passthroughs again, so it is subject to the same depth cap (see
+/// [`enter_nested_build`]).
 fn apply_normal_subs<'src>(text: Span<'src>, parser: &Parser) -> Vec<InlineNode<'src>> {
-    super::build(text, parser, None)
+    match enter_nested_build(&SubstitutionGroup::Normal, text, parser) {
+        NestedBuild::AsAsked(_scope) => super::build(text, parser, None),
+        NestedBuild::WithoutMacros(group) => {
+            super::build_for_group(&group, CowStr::from(text.data()), text, parser, None)
+        }
+    }
+}
+
+/// How [`enter_nested_build`] says a nested build should go ahead.
+enum NestedBuild<'p> {
+    /// Under the group the body asked for. Holds the depth scope (if the
+    /// group is counted at all); keep it alive for the length of the build.
+    AsAsked(Option<RestoreDepth<'p>>),
+
+    /// Under this group instead: the one asked for minus
+    /// [`Macros`](SubstitutionStep::Macros), because the depth cap was reached.
+    WithoutMacros(SubstitutionGroup),
+}
+
+/// Enters a passthrough body's **nested** build under `group`: one started
+/// from inside another build's passthrough-extraction step.
+///
+/// A nested build under a group that [extracts
+/// passthroughs](super::extracts_passthroughs) can find another passthrough in
+/// its body and start a nested build of its own. The first closing `]` ends a
+/// passthrough macro's body, but an escaped one (`\]`) does not, and the body
+/// is unescaped before it is built — so `pass:m[pass:m[x\]]` builds
+/// `pass:m[x]`, and one more backslash per level nests these builds as deeply
+/// as the input likes. Each is a chain of native stack frames that returns
+/// only once its body is folded to a [`Raw`](InlineNode::Raw) leaf, so the
+/// tree stays shallow while the *stack* does not, and a long enough chain
+/// aborts the process (issue #1500).
+///
+/// So the depth of such builds is counted on the parser
+/// ([`passthrough_nesting_depth`](Parser::passthrough_nesting_depth)). Below
+/// [`MAX_PASSTHROUGH_NESTING`](Parser::MAX_PASSTHROUGH_NESTING) this raises the
+/// count for the life of the returned scope. At the cap it records a
+/// [`MaxPassthroughNestingExceeded`](WarningType::MaxPassthroughNestingExceeded)
+/// warning against `location` and asks for the body to be built with every
+/// step `group` asked for **except** `Macros`, so nothing inside it is
+/// extracted and the recursion stops. A group that extracts no passthroughs
+/// cannot recurse and is built as asked, uncounted.
+fn enter_nested_build<'p>(
+    group: &SubstitutionGroup,
+    location: Span<'_>,
+    parser: &'p Parser,
+) -> NestedBuild<'p> {
+    if !super::extracts_passthroughs(group) {
+        return NestedBuild::AsAsked(None);
+    }
+
+    let depth = &parser.passthrough_nesting_depth;
+    let outer = depth.get();
+
+    if outer >= Parser::MAX_PASSTHROUGH_NESTING {
+        parser.record_builder_diagnostic(
+            location,
+            WarningType::MaxPassthroughNestingExceeded(Parser::MAX_PASSTHROUGH_NESTING),
+        );
+
+        return NestedBuild::WithoutMacros(SubstitutionGroup::Custom(
+            group
+                .steps()
+                .iter()
+                .filter(|step| **step != SubstitutionStep::Macros)
+                .copied()
+                .collect(),
+        ));
+    }
+
+    depth.set(outer + 1);
+
+    // Restored when the scope drops rather than after the build returns, so
+    // a panic unwinding out of the build (which a host may catch) cannot
+    // leave the count raised for the parser's next document.
+    NestedBuild::AsAsked(Some(RestoreDepth { depth, outer }))
+}
+
+/// Restores [`Parser::passthrough_nesting_depth`] to the value it held before
+/// [`enter_nested_build`] raised it.
+struct RestoreDepth<'p> {
+    depth: &'p Cell<usize>,
+    outer: usize,
+}
+
+impl Drop for RestoreDepth<'_> {
+    fn drop(&mut self) {
+        self.depth.set(self.outer);
+    }
 }
 
 /// Renders `text` under `subs` **through the tree**, returning the resulting
@@ -1283,7 +1374,14 @@ pub(super) fn passthrough_text(
     subs: &SubstitutionGroup,
     parser: &Parser,
 ) -> String {
-    let nodes = super::build_for_group(subs, CowStr::from(text.data()), text, parser, None);
+    let nodes = match enter_nested_build(subs, text, parser) {
+        NestedBuild::AsAsked(_scope) => {
+            super::build_for_group(subs, CowStr::from(text.data()), text, parser, None)
+        }
+        NestedBuild::WithoutMacros(group) => {
+            super::build_for_group(&group, CowStr::from(text.data()), text, parser, None)
+        }
+    };
 
     super::fold::fold_html(&nodes, &*parser.renderer, &parser.render_context())
 }

@@ -4,6 +4,7 @@ use crate::{HasSpan, Span, inlines::InlineNode, strings::CowStr};
 /// the bibliography anchor (`[[[label]]]`, `[[[label,xreftext]]]`) that
 /// prefixes a bibliography list item.
 #[derive(Clone, Debug, Eq, PartialEq)]
+#[non_exhaustive]
 pub struct Anchor<'src> {
     /// The anchor's ID.
     pub id: CowStr<'src>,

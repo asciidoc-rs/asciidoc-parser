@@ -484,6 +484,7 @@ pub(crate) struct CatalogCheckpoint {
 /// occurrence and repeating that ID (with empty text) afterward; only the
 /// defining occurrence produces a `FootnoteEntry`.
 #[derive(Clone, Eq, Hash, PartialEq)]
+#[non_exhaustive]
 pub struct FootnoteEntry {
     /// The footnote's number, assigned in document order via the
     /// `footnote-number` counter. Normally a consecutive integer (`1`, `2`, …),
@@ -639,6 +640,7 @@ impl std::fmt::Debug for Catalog {
 /// [`target`](Self::target) with the value of the `imagesdir` attribute in
 /// effect where the image was referenced.
 #[derive(Clone, Debug, Eq, PartialEq)]
+#[non_exhaustive]
 pub struct ImageReference {
     /// The image target as written in the macro, after attribute references in
     /// the target have been substituted (e.g. `fixtures/dot.gif`).
@@ -686,6 +688,7 @@ impl std::fmt::Debug for RefType {
 
 /// Entry in the document catalog representing a referenceable element.
 #[derive(Clone, Debug, Eq, PartialEq)]
+#[non_exhaustive]
 pub struct RefEntry {
     /// The unique identifier for this element.
     pub id: String,

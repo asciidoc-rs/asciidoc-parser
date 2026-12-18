@@ -1013,6 +1013,9 @@ fn err_invalid_block_anchor() {
 
 #[test]
 fn unterminated_block_anchor() {
+    // A line that starts with `[[` is block metadata only if it is a whole
+    // block anchor (Asciidoctor's `BlockAnchorRx`), and `[` cannot start an
+    // attribute list, so `[[notice]` is paragraph text.
     let mut parser = Parser::default();
 
     let mi = crate::blocks::Block::parse(
@@ -1027,12 +1030,12 @@ fn unterminated_block_anchor() {
         Block::Simple(SimpleBlock {
             content: Content {
                 original: Span {
-                    data: "This paragraph gets a lot of attention.",
-                    line: 2,
+                    data: "[[notice]\nThis paragraph gets a lot of attention.",
+                    line: 1,
                     col: 1,
-                    offset: 10,
+                    offset: 0,
                 },
-                rendered: "This paragraph gets a lot of attention.",
+                rendered: "[[notice]\nThis paragraph gets a lot of attention.",
             },
             source: Span {
                 data: "[[notice]\nThis paragraph gets a lot of attention.",
@@ -1047,69 +1050,16 @@ fn unterminated_block_anchor() {
             number: None,
             anchor: None,
             anchor_reftext: None,
-            attrlist: Some(Attrlist {
-                attributes: &[ElementAttribute {
-                    name: None,
-                    shorthand_items: &["[notice",],
-                    value: "[notice"
-                },],
-                anchor: None,
-                source: Span {
-                    data: "[notice",
-                    line: 1,
-                    col: 2,
-                    offset: 1,
-                },
-            },),
+            attrlist: None,
         })
     );
 
-    assert_eq!(
-        mi.item.span(),
-        Span {
-            data: "[[notice]\nThis paragraph gets a lot of attention.",
-            line: 1,
-            col: 1,
-            offset: 0,
-        }
-    );
-
     assert_eq!(mi.item.content_model(), ContentModel::Simple);
-    assert_eq!(
-        mi.item.rendered_html_content(),
-        Some("This paragraph gets a lot of attention.")
-    );
     assert_eq!(mi.item.raw_context().deref(), "paragraph");
     assert_eq!(mi.item.resolved_context().deref(), "paragraph");
-    assert_eq!(mi.item.declared_style().unwrap(), "[notice");
-    assert_eq!(mi.item.child_blocks().next(), None);
-
+    assert!(mi.item.declared_style().is_none());
     assert!(mi.item.id().is_none());
-    assert!(mi.item.roles().is_empty());
-    assert!(mi.item.options().is_empty());
-    assert!(mi.item.title_source().is_none());
-    assert!(mi.item.title().is_none());
-    assert!(mi.item.anchor().is_none());
-    assert!(mi.item.anchor_reftext().is_none());
-    assert_eq!(mi.item.substitution_group(), SubstitutionGroup::Normal);
-
-    assert_eq!(
-        mi.item.attrlist().unwrap(),
-        Attrlist {
-            attributes: &[ElementAttribute {
-                name: None,
-                shorthand_items: &["[notice"],
-                value: "[notice"
-            },],
-            anchor: None,
-            source: Span {
-                data: "[notice",
-                line: 1,
-                col: 2,
-                offset: 1,
-            },
-        },
-    );
+    assert!(mi.item.attrlist().is_none());
 
     assert_eq!(
         mi.after,
@@ -2240,5 +2190,72 @@ mod bracketed_line_below_paragraph_text {
         assert_eq!(block.raw_context().as_ref(), "quote");
         assert_eq!(block.rendered_html_content(), Some("a\n[[1bad]]\nb"));
         assert_eq!(doc.child_blocks().count(), 1);
+    }
+}
+
+/// A line that starts with an inline anchor (`[[id]]`) and ends with `]` is
+/// not block metadata. Asciidoctor's `parse_block_metadata_line` takes a line
+/// that starts with `[[` as metadata only if it matches `BlockAnchorRx` (the
+/// whole line is the anchor), and `BlockAttributeLineRx` cannot match it
+/// because `[` cannot start an attribute list. So it is paragraph text.
+mod inline_anchor_at_start_of_paragraph {
+    use crate::{blocks::IsBlock, tests::prelude::*};
+
+    /// Returns the context and rendered content of each top-level block.
+    fn blocks(doc: &crate::Document) -> Vec<(String, String)> {
+        doc.child_blocks()
+            .map(|block| {
+                (
+                    block.raw_context().as_ref().to_owned(),
+                    block.rendered_html_content().unwrap_or_default().to_owned(),
+                )
+            })
+            .collect()
+    }
+
+    #[test]
+    fn ends_with_bracket() {
+        let doc = Parser::default().parse("[[a1]]x y[a]");
+
+        assert_eq!(
+            blocks(&doc),
+            vec![("paragraph".to_owned(), "<a id=\"a1\"></a>x y[a]".to_owned())]
+        );
+
+        assert!(doc.warnings().next().is_none());
+    }
+
+    #[test]
+    fn with_reftext_and_inline_macro_above_list() {
+        let doc = Parser::default().parse("[[a1,Ref Text]]x stem:[a]\n\n* item\n");
+
+        let blocks = blocks(&doc);
+        assert_eq!(blocks.len(), 2, "blocks: {blocks:?}");
+        assert_eq!(blocks[0].0, "paragraph");
+        assert!(
+            blocks[0].1.starts_with("<a id=\"a1\"></a>x "),
+            "paragraph: {:?}",
+            blocks[0].1
+        );
+        assert_eq!(blocks[1].0, "list");
+
+        // The list is not decorated by the paragraph line.
+        let list = doc.child_blocks().nth(1).unwrap();
+        assert!(list.id().is_none());
+        assert!(list.attrlist().is_none());
+
+        assert!(doc.warnings().next().is_none());
+    }
+
+    #[test]
+    fn without_trailing_bracket() {
+        let doc = Parser::default().parse("[[a1]]x y");
+
+        assert_eq!(
+            blocks(&doc),
+            vec![("paragraph".to_owned(), "<a id=\"a1\"></a>x y".to_owned())]
+        );
+
+        assert!(doc.warnings().next().is_none());
     }
 }
