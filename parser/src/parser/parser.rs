@@ -26,11 +26,11 @@ use crate::{
         title_freeze::{FrozenTitles, TitleFreezeState},
     },
     parser::{
-        AllowableValue, AttributeValue, DatetimeContext, DefaultPathResolver, DocinfoFileHandler,
-        HtmlInlineRenderer, ImageFileHandler, IncludeFileHandler, InlineRenderer,
-        ModificationContext, PathResolver, ReferenceTime, RenderConfig, RenderContext,
-        RenderSnapshot, ResolvedAttributes, SafeMode, SourceLine, SourceMap, SvgFileHandler,
-        XrefSignifier,
+        AllowableValue, AttrMap, AttributeValue, DatetimeContext, DefaultPathResolver,
+        DocinfoFileHandler, HtmlInlineRenderer, ImageFileHandler, IncludeFileHandler,
+        InlineRenderer, ModificationContext, PathResolver, ReferenceTime, RenderConfig,
+        RenderContext, RenderSnapshot, ResolvedAttributes, SafeMode, SourceLine, SourceMap,
+        SvgFileHandler, XrefSignifier,
         built_in_attrs::{
             built_in_attr, built_in_default_values, derived_backend_value,
             inactive_safe_mode_flag_lock, is_derived_backend_value,
@@ -120,14 +120,14 @@ pub struct Parser {
     ///
     /// A per-parser entry always shadows the built-in default of the same name,
     /// including an [`Unset`](InterpretedValue::Unset) tombstone that records a
-    /// built-in having been unset. The map is wrapped in an [`Arc`] so a parser
-    /// clone (e.g. for a nested AsciiDoc table cell) shares it copy-on-write
-    /// and only copies these (few) entries when it next modifies an
-    /// attribute.
+    /// built-in having been unset. The map is a persistent [`AttrMap`], so a
+    /// parser clone (e.g. for a nested AsciiDoc table cell) or an attribute
+    /// snapshot shares it structurally, and a later modification copies only
+    /// the trie path to the changed entry rather than the whole table.
     ///
     /// [`attribute_value`]: Self::attribute_value
     /// [`built_in_attrs`]: super::built_in_attrs
-    pub(crate) attribute_values: Arc<HashMap<String, AttributeValue>>,
+    pub(crate) attribute_values: AttrMap<AttributeValue>,
 
     /// The configured baseline of [`attribute_values`](Self::attribute_values):
     /// a snapshot of the API-established attributes as of the last builder
@@ -141,12 +141,12 @@ pub struct Parser {
     /// header assignments into the next. It is refreshed (by
     /// [`capture_attribute_baseline`](Self::capture_attribute_baseline)) after
     /// each attribute-configuring builder call, so reconfiguring a `Parser`
-    /// between parses is honored. Shared via [`Arc`] copy-on-write for the same
-    /// reason as [`attribute_values`](Self::attribute_values), so tracking it
-    /// costs only an `Arc` clone.
+    /// between parses is honored. Shared structurally for the same reason as
+    /// [`attribute_values`](Self::attribute_values), so tracking it costs only
+    /// an `O(1)` [`AttrMap`] clone.
     ///
     /// [`attribute_values`]: Self::attribute_values
-    pub(crate) baseline_attribute_values: Arc<HashMap<String, AttributeValue>>,
+    pub(crate) baseline_attribute_values: AttrMap<AttributeValue>,
 
     /// Default values for attributes if "set." Immutable after construction and
     /// shared via [`Arc`] (never copied per parser).
@@ -327,7 +327,7 @@ pub struct Parser {
     ///
     /// [counter]: https://docs.asciidoctor.org/asciidoc/latest/attributes/counters/
     /// [`attribute_value()`]: Self::attribute_value
-    pub(crate) counter_values: RefCell<Arc<HashMap<String, String>>>,
+    pub(crate) counter_values: RefCell<AttrMap<String>>,
 
     /// Running state for inline `{counter:…}` / `{counter2:…}` counters whose
     /// target attribute is *locked* (API-set or a locked built-in).
@@ -658,7 +658,7 @@ pub(crate) struct DeferredWarning {
 /// [`Parser::look_ahead_checkpoint`].
 #[derive(Debug)]
 pub(crate) struct LookAheadCheckpoint {
-    counter_values: Arc<HashMap<String, String>>,
+    counter_values: AttrMap<String>,
     locked_counter_values: HashMap<String, String>,
     catalog: CatalogCheckpoint,
     substitution_warnings: usize,
@@ -701,8 +701,8 @@ impl Default for Parser {
         Self {
             // Starts empty: built-in defaults are resolved on the fly via the
             // shared table (see `attribute_value`), not copied in per parser.
-            attribute_values: Arc::new(HashMap::new()),
-            baseline_attribute_values: Arc::new(HashMap::new()),
+            attribute_values: AttrMap::new(),
+            baseline_attribute_values: AttrMap::new(),
             default_attribute_values: built_in_default_values(),
             renderer: Arc::new(HtmlInlineRenderer::new()),
             primary_file_name: None,
@@ -728,7 +728,7 @@ impl Default for Parser {
             pending_block_title: None,
             dangling_metadata_run: None,
             title_freeze: TitleFreezeState::default(),
-            counter_values: RefCell::new(Arc::new(HashMap::new())),
+            counter_values: RefCell::new(AttrMap::new()),
             locked_counter_values: RefCell::new(HashMap::new()),
             locked_attribute_names: HashSet::new(),
             nested_document_depth: 0,
@@ -875,7 +875,7 @@ impl Parser {
         // section-numbering behavior order-dependent). This must precede front-
         // matter handling and preprocessing below, both of which read document
         // attributes. See `baseline_attribute_values`.
-        self.attribute_values = Arc::clone(&self.baseline_attribute_values);
+        self.attribute_values = self.baseline_attribute_values.clone();
 
         // The time-dependent document attributes (docdate, doctime,
         // docdatetime, docyear, and their local* siblings) are resolved
@@ -948,7 +948,7 @@ impl Parser {
         self.title_freeze = TitleFreezeState::default();
 
         // Reset counter (and captioned-block) numbering for each new document.
-        Arc::make_mut(&mut self.counter_values.borrow_mut()).clear();
+        self.counter_values.borrow_mut().clear();
         self.locked_counter_values.borrow_mut().clear();
 
         // Start each parse at the outermost block-nesting level. The counter is
@@ -1612,11 +1612,12 @@ impl Parser {
     /// [`attribute_value`]/[`has_attribute`]/[`is_attribute_set`] without a
     /// parser in hand (the embed path a renderer uses for `convert_document`).
     ///
-    /// This shares the parser's attribute tables by [`Arc`] rather than copying
-    /// them, so it is cheap to take on every parse (the large built-in table is
-    /// never deep-cloned). The time-dependent attributes are not materialized;
-    /// the snapshot carries the reference-time configuration so it can resolve
-    /// them on demand exactly as the parser does. See [`ResolvedAttributes`].
+    /// This shares the parser's attribute tables (persistent [`AttrMap`]s, and
+    /// an [`Arc`] for the defaults) rather than copying them, so it is cheap to
+    /// take on every parse (the large built-in table is never deep-cloned). The
+    /// time-dependent attributes are not materialized; the snapshot carries the
+    /// reference-time configuration so it can resolve them on demand exactly as
+    /// the parser does. See [`ResolvedAttributes`].
     ///
     /// [`Document`]: crate::Document
     /// [`attribute_value`]: Self::attribute_value
@@ -1624,9 +1625,9 @@ impl Parser {
     /// [`is_attribute_set`]: Self::is_attribute_set
     pub(crate) fn snapshot_attributes(&self) -> ResolvedAttributes {
         ResolvedAttributes::new(
-            Arc::clone(&self.attribute_values),
+            self.attribute_values.clone(),
             Arc::clone(&self.default_attribute_values),
-            Arc::clone(&self.counter_values.borrow()),
+            self.counter_values.borrow().clone(),
             self.safe,
             self.reference_time.clone(),
             self.input_mtime.clone(),
@@ -1761,7 +1762,7 @@ impl Parser {
 
         // Either way the partner supersedes (and resets) any counter of the
         // same name, mirroring a direct assignment.
-        Arc::make_mut(&mut self.counter_values.borrow_mut()).remove(partner);
+        self.counter_values.borrow_mut().remove(partner);
 
         if let InterpretedValue::Unset = value {
             // The toggle is off, so the partner turns on. This mirroring
@@ -1791,7 +1792,7 @@ impl Parser {
                     modification_context
                 };
 
-            Arc::make_mut(&mut self.attribute_values).insert(
+            self.attribute_values.insert(
                 partner.to_string(),
                 AttributeValue {
                     allowable_value: AllowableValue::Any,
@@ -1804,7 +1805,7 @@ impl Parser {
             // The toggle is on, so the partner turns off — and, matching
             // Asciidoctor, "off" means absent. (Guarded so the common case of
             // no prior partner entry does not clone the shared map.)
-            Arc::make_mut(&mut self.attribute_values).remove(partner);
+            self.attribute_values.remove(partner);
         }
 
         true
@@ -1822,7 +1823,7 @@ impl Parser {
     /// `doctype` currently resolves to (see
     /// [`attribute_value`](Self::attribute_value)).
     pub(crate) fn force_doctype(&mut self, value: &str) {
-        Arc::make_mut(&mut self.attribute_values).insert(
+        self.attribute_values.insert(
             "doctype".to_string(),
             AttributeValue {
                 allowable_value: AllowableValue::Any,
@@ -1839,11 +1840,11 @@ impl Parser {
     /// Called at the end of every attribute-configuring builder method, once
     /// all of that call's effects (including any
     /// [title-visibility](Self::apply_title_visibility_linkage) partner or
-    /// safe-mode attributes) have been applied. The snapshot is an [`Arc`]
-    /// clone, so it captures exactly the post-call state and stays cheap; see
-    /// [`baseline_attribute_values`](Self::baseline_attribute_values).
+    /// safe-mode attributes) have been applied. The snapshot is an `O(1)`
+    /// [`AttrMap`] clone, so it captures exactly the post-call state and stays
+    /// cheap; see [`baseline_attribute_values`](Self::baseline_attribute_values).
     fn capture_attribute_baseline(&mut self) {
-        self.baseline_attribute_values = Arc::clone(&self.attribute_values);
+        self.baseline_attribute_values = self.attribute_values.clone();
     }
 
     /// Sets the value of an [intrinsic attribute].
@@ -1893,7 +1894,7 @@ impl Parser {
             value: value.clone(),
         };
 
-        Arc::make_mut(&mut self.attribute_values).insert(name.clone(), attribute_value);
+        self.attribute_values.insert(name.clone(), attribute_value);
 
         self.apply_title_visibility_linkage(&name, &value, modification_context, false, None);
 
@@ -1947,7 +1948,7 @@ impl Parser {
             value: value.clone(),
         };
 
-        Arc::make_mut(&mut self.attribute_values).insert(name.clone(), attribute_value);
+        self.attribute_values.insert(name.clone(), attribute_value);
 
         self.apply_title_visibility_linkage(&name, &value, modification_context, true, None);
 
@@ -2191,7 +2192,7 @@ impl Parser {
     /// as once for the kept parse.
     pub(crate) fn look_ahead_checkpoint(&self) -> LookAheadCheckpoint {
         LookAheadCheckpoint {
-            counter_values: Arc::clone(&self.counter_values.borrow()),
+            counter_values: self.counter_values.borrow().clone(),
             locked_counter_values: self.locked_counter_values.borrow().clone(),
             catalog: self.catalog.borrow().checkpoint(),
             substitution_warnings: self.substitution_warnings_len(),
@@ -2539,7 +2540,7 @@ impl Parser {
             value: value.clone(),
         };
 
-        Arc::make_mut(&mut self.attribute_values).insert(name.clone(), attribute_value);
+        self.attribute_values.insert(name.clone(), attribute_value);
 
         self.apply_title_visibility_linkage(&name, &value, modification_context, false, None);
 
@@ -2589,7 +2590,7 @@ impl Parser {
             value: value.clone(),
         };
 
-        Arc::make_mut(&mut self.attribute_values).insert(name.clone(), attribute_value);
+        self.attribute_values.insert(name.clone(), attribute_value);
 
         self.apply_title_visibility_linkage(&name, &value, modification_context, true, None);
 
@@ -2884,7 +2885,7 @@ impl Parser {
             value,
         };
 
-        let attrs = Arc::make_mut(&mut self.attribute_values);
+        let attrs = &mut self.attribute_values;
         attrs.insert(
             "safe-mode-level".to_string(),
             intrinsic(InterpretedValue::Value(self.safe.level().to_string())),
@@ -3184,11 +3185,11 @@ impl Parser {
 
         // An explicit assignment supersedes (and resets) any counter of the
         // same name.
-        Arc::make_mut(&mut self.counter_values.borrow_mut()).remove(&attr_name);
+        self.counter_values.borrow_mut().remove(&attr_name);
 
         // The derived `backend-html5-doctype-*` attribute tracks `doctype`
         // automatically (it is synthesized on lookup), so no refresh is needed.
-        Arc::make_mut(&mut self.attribute_values).insert(attr_name, attribute_value);
+        self.attribute_values.insert(attr_name, attribute_value);
     }
 
     /// Called from [`Header::parse()`] for a value that is derived from parsing
@@ -3209,8 +3210,8 @@ impl Parser {
             value: InterpretedValue::Value(value.as_ref().to_owned()),
         };
 
-        Arc::make_mut(&mut self.counter_values.borrow_mut()).remove(&attr_name);
-        Arc::make_mut(&mut self.attribute_values).insert(attr_name, attribute_value);
+        self.counter_values.borrow_mut().remove(&attr_name);
+        self.attribute_values.insert(attr_name, attribute_value);
     }
 
     /// Called from [`Header::parse()`] for a value that is derived from a
@@ -3396,11 +3397,11 @@ impl Parser {
 
         // An explicit assignment supersedes (and resets) any counter of the
         // same name. This is what lets `:!name:` reset a counter.
-        Arc::make_mut(&mut self.counter_values.borrow_mut()).remove(&attr_name);
+        self.counter_values.borrow_mut().remove(&attr_name);
 
         // The derived `backend-html5-doctype-*` attribute tracks `doctype`
         // automatically (it is synthesized on lookup), so no refresh is needed.
-        Arc::make_mut(&mut self.attribute_values).insert(attr_name, attribute_value);
+        self.attribute_values.insert(attr_name, attribute_value);
 
         if refresh_cell_sectnumlevels {
             self.sectnumlevels = self
@@ -3446,7 +3447,7 @@ impl Parser {
                     ..existing.clone()
                 };
 
-                Arc::make_mut(&mut self.attribute_values).insert(name.to_string(), unlocked);
+                self.attribute_values.insert(name.to_string(), unlocked);
             }
         }
     }
@@ -3597,7 +3598,8 @@ impl Parser {
                 .borrow_mut()
                 .insert(name.to_string(), next.clone());
         } else {
-            Arc::make_mut(&mut self.counter_values.borrow_mut())
+            self.counter_values
+                .borrow_mut()
                 .insert(name.to_string(), next.clone());
         }
 
@@ -5634,7 +5636,7 @@ mod tests {
             // Shadow the built-in `doctype` default with an explicit unset
             // tombstone. With `doctype` no longer resolving to a `Value`, no
             // derived attribute is synthesized for any doctype.
-            std::sync::Arc::make_mut(&mut parser.attribute_values).insert(
+            parser.attribute_values.insert(
                 "doctype".to_string(),
                 AttributeValue {
                     allowable_value: AllowableValue::Any,

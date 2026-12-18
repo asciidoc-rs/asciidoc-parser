@@ -1819,9 +1819,9 @@ fn process_content<'src>(
         // `toc` otherwise lives only in the shared table) with a relaxed
         // context for the duration of the cell so a body assignment is
         // honored; the snapshot restore reverts it afterward.
-        let attrs = Arc::make_mut(&mut parser.attribute_values);
+        let attrs = &mut parser.attribute_values;
         for name in ASCIIDOC_CELL_MODIFIABLE_ATTRIBUTES {
-            if let Some(mut attr) = attrs.get(*name).or_else(|| built_in_attr(name)).cloned() {
+            if let Some(mut attr) = attrs.get(name).or_else(|| built_in_attr(name)).cloned() {
                 attr.modification_context = ModificationContext::Anywhere;
                 attrs.insert((*name).to_owned(), attr);
             }
@@ -1838,7 +1838,7 @@ fn process_content<'src>(
         // enable its own. Reset the value to unset; the relax loop
         // above already made `toc` modifiable inside the cell, so a
         // cell-body `:toc:` is still honored.
-        if let Some(toc) = Arc::make_mut(&mut parser.attribute_values).get_mut("toc") {
+        if let Some(toc) = parser.attribute_values.get_mut("toc") {
             toc.value = InterpretedValue::Unset;
         }
 
@@ -2229,10 +2229,10 @@ fn parse_asciidoc_cell_body<'src>(
 
     // Snapshot the cell's resolved attribute state while the parser still holds
     // it (the caller restores the parent's snapshot immediately after this
-    // returns). The snapshot shares the parser's attribute tables by `Arc`, so
-    // it is cheap. It lets a caller introspect the nested cell document —
-    // including the attributes it inherited from the parent — the same way the
-    // top-level `Document` exposes its own.
+    // returns). The snapshot shares the parser's attribute tables
+    // structurally, so it is cheap. It lets a caller introspect the nested cell
+    // document — including the attributes it inherited from the parent — the
+    // same way the top-level `Document` exposes its own.
     let mut attributes = parser.snapshot_attributes();
 
     // Materialize the cell's derived `toc-position` / `toc-placement` /
