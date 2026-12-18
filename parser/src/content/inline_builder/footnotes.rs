@@ -7,9 +7,7 @@ use regex::Regex;
 use super::{
     fold_deferring_xrefs,
     macros::{emit_range_unescaping_brackets, image::range_has_no_opaque_piece},
-    quotes::{
-        LevelStrings, Piece, build_match_string, single_text_value, source_slice, text_slice,
-    },
+    quotes::{LevelSlicer, LevelStrings, Piece, build_match_string, single_text_value},
     special_chars::Masked,
 };
 use crate::{
@@ -135,7 +133,14 @@ pub(super) fn apply_footnotes<'src>(
         Vec::new()
     };
 
-    rebuild_footnote_level(&nodes, &pieces, &s, matches, root, parser)
+    rebuild_footnote_level(
+        &nodes,
+        &pieces,
+        &s,
+        matches,
+        &mut LevelSlicer::new(root),
+        parser,
+    )
 }
 
 /// Reports whether `nodes`, or any
@@ -214,7 +219,7 @@ fn rebuild_footnote_level<'src>(
     pieces: &[Piece],
     s: &str,
     matches: Vec<FootnoteMatch>,
-    root: Span<'src>,
+    slicer: &mut LevelSlicer<'src>,
     parser: &Parser,
 ) -> Vec<InlineNode<'src>> {
     let mut out = Vec::new();
@@ -227,7 +232,7 @@ fn rebuild_footnote_level<'src>(
                     nodes,
                     pieces,
                     cursor..backslash,
-                    root,
+                    slicer,
                     parser,
                     &mut out,
                 );
@@ -235,7 +240,7 @@ fn rebuild_footnote_level<'src>(
                     nodes,
                     pieces,
                     (backslash + 1)..full.end,
-                    root,
+                    slicer,
                     parser,
                     &mut out,
                 );
@@ -248,7 +253,7 @@ fn rebuild_footnote_level<'src>(
                     nodes,
                     pieces,
                     cursor..full.start,
-                    root,
+                    slicer,
                     parser,
                     &mut out,
                 );
@@ -256,7 +261,7 @@ fn rebuild_footnote_level<'src>(
                 cursor = full.start;
 
                 if let Some(node) =
-                    build_candidate_node(&groups, &full, s, pieces, nodes, root, parser)
+                    build_candidate_node(&groups, &full, s, pieces, nodes, slicer, parser)
                 {
                     out.push(node);
                     cursor = full.end;
@@ -266,7 +271,7 @@ fn rebuild_footnote_level<'src>(
     }
 
     if cursor < s.len() {
-        emit_range_recursing_footnotes(nodes, pieces, cursor..s.len(), root, parser, &mut out);
+        emit_range_recursing_footnotes(nodes, pieces, cursor..s.len(), slicer, parser, &mut out);
     }
 
     out
@@ -284,7 +289,7 @@ fn emit_range_recursing_footnotes<'src>(
     nodes: &[InlineNode<'src>],
     pieces: &[Piece],
     range: std::ops::Range<usize>,
-    root: Span<'src>,
+    slicer: &mut LevelSlicer<'src>,
     parser: &Parser,
     out: &mut Vec<InlineNode<'src>>,
 ) {
@@ -292,13 +297,19 @@ fn emit_range_recursing_footnotes<'src>(
         return;
     }
 
-    for piece in pieces {
+    // Start at the first piece ending past `range.start` and stop at the
+    // first starting at or past `range.end`, exactly as
+    // [`emit_range`](super::quotes::emit_range) does (pieces are laid down in
+    // match-string order without overlap): a linear scan from the level's
+    // first piece for every range made a level dense with matches quadratic.
+    let first = pieces.partition_point(|piece| piece.s_start + piece.s_len <= range.start);
+
+    for piece in pieces.get(first..).unwrap_or_default() {
         let p_start = piece.s_start;
         let p_end = piece.s_start + piece.s_len;
 
-        // Skip pieces that do not overlap the requested range.
-        if p_end <= range.start || p_start >= range.end {
-            continue;
+        if p_start >= range.end {
+            break;
         }
 
         let Some(node) = nodes.get(piece.node_index) else {
@@ -308,13 +319,14 @@ fn emit_range_recursing_footnotes<'src>(
         if piece.atomic {
             match node.clone() {
                 InlineNode::Styled(mut styled) => {
-                    styled.children = apply_footnotes(styled.children, root, parser, &mut None);
+                    styled.children =
+                        apply_footnotes(styled.children, slicer.root(), parser, &mut None);
                     out.push(InlineNode::Styled(styled));
                 }
 
                 InlineNode::Ref(mut reference) => {
                     reference.children =
-                        apply_footnotes(reference.children, root, parser, &mut None);
+                        apply_footnotes(reference.children, slicer.root(), parser, &mut None);
                     out.push(InlineNode::Ref(reference));
                 }
 
@@ -330,7 +342,7 @@ fn emit_range_recursing_footnotes<'src>(
                 // footnote pass either.
                 InlineNode::IndexTerm(mut index_term) => {
                     index_term.children =
-                        apply_footnotes(index_term.children, root, parser, &mut None);
+                        apply_footnotes(index_term.children, slicer.root(), parser, &mut None);
                     out.push(InlineNode::IndexTerm(index_term));
                 }
 
@@ -356,7 +368,7 @@ fn emit_range_recursing_footnotes<'src>(
                     location: *location,
                 });
             } else {
-                let sliced = location.slice(lo..hi);
+                let sliced = slicer.slice_text(*location, lo..hi);
 
                 out.push(InlineNode::Text {
                     value: CowStr::from(sliced.data()),
@@ -511,7 +523,7 @@ fn build_candidate_node<'src>(
     s: &str,
     pieces: &[Piece],
     nodes: &[InlineNode<'src>],
-    root: Span<'src>,
+    slicer: &mut LevelSlicer<'src>,
     parser: &Parser,
 ) -> Option<InlineNode<'src>> {
     // The deprecated `footnoteref:[id,text]` / `footnoteref:[id]` form
@@ -524,10 +536,10 @@ fn build_candidate_node<'src>(
         // Asciidoctor's behavior for this form.
         let raw = groups.text.clone()?;
 
-        return build_footnoteref_node(raw, full, s, pieces, nodes, root, parser);
+        return build_footnoteref_node(raw, full, s, pieces, nodes, slicer, parser);
     }
 
-    build_footnote_node(groups, full, s, pieces, nodes, root, parser)
+    build_footnote_node(groups, full, s, pieces, nodes, slicer, parser)
 }
 
 /// Builds one [`Footnote`](InlineNode::Footnote) node from a `footnote:` match,
@@ -574,10 +586,10 @@ fn build_footnote_node<'src>(
     s: &str,
     pieces: &[Piece],
     nodes: &[InlineNode<'src>],
-    root: Span<'src>,
+    slicer: &mut LevelSlicer<'src>,
     parser: &Parser,
 ) -> Option<InlineNode<'src>> {
-    let location = source_slice(pieces, full.clone(), root);
+    let location = slicer.source_slice(pieces, full.clone());
 
     // The id (`[\w-]+`) admits neither a special character (an entity's own
     // `&`/`;` fits no character class it has) nor the `SPAN_PLACEHOLDER` an
@@ -591,7 +603,7 @@ fn build_footnote_node<'src>(
     let id: Option<CowStr<'src>> = groups
         .id
         .clone()
-        .map(|range| footnote_id_text(range, s, pieces, nodes));
+        .map(|range| footnote_id_text(range, s, pieces, nodes, slicer));
 
     let content_match = groups.text.clone();
 
@@ -610,8 +622,9 @@ fn build_footnote_node<'src>(
         return match content_match {
             Some(content) => {
                 // A defining occurrence that also carries an id.
-                let children = footnote_children(content, s, pieces, nodes);
-                let number = register_footnote_number(parser, Some(id.as_ref()), &children, root);
+                let children = footnote_children(content, s, pieces, nodes, slicer);
+                let number =
+                    register_footnote_number(parser, Some(id.as_ref()), &children, slicer.root());
 
                 Some(InlineNode::Footnote(Box::new(Footnote {
                     id: Some(id),
@@ -629,7 +642,7 @@ fn build_footnote_node<'src>(
             // cannot tell the two apart after the fact.
             None => {
                 parser.record_builder_diagnostic(
-                    root,
+                    slicer.root(),
                     crate::warnings::WarningType::InvalidFootnoteReference(id.to_string()),
                 );
 
@@ -647,8 +660,8 @@ fn build_footnote_node<'src>(
     // An anonymous defining occurrence.
     let content = content_match?;
 
-    let children = footnote_children(content, s, pieces, nodes);
-    let number = register_footnote_number(parser, None, &children, root);
+    let children = footnote_children(content, s, pieces, nodes, slicer);
+    let number = register_footnote_number(parser, None, &children, slicer.root());
 
     Some(InlineNode::Footnote(Box::new(Footnote {
         id: None,
@@ -691,10 +704,10 @@ fn build_footnoteref_node<'src>(
     s: &str,
     pieces: &[Piece],
     nodes: &[InlineNode<'src>],
-    root: Span<'src>,
+    slicer: &mut LevelSlicer<'src>,
     parser: &Parser,
 ) -> Option<InlineNode<'src>> {
-    let location = source_slice(pieces, full.clone(), root);
+    let location = slicer.source_slice(pieces, full.clone());
 
     // The `footnoteref:` macro is deprecated outside compatibility mode.
     // Recorded rather than replayed because the node this builds is an
@@ -705,7 +718,7 @@ fn build_footnoteref_node<'src>(
         && let Some(matched) = s.get(full.clone())
     {
         parser.record_builder_diagnostic(
-            root,
+            slicer.root(),
             crate::warnings::WarningType::DeprecatedFootnoterefMacro(matched.to_string()),
         );
     }
@@ -733,7 +746,7 @@ fn build_footnoteref_node<'src>(
         return None;
     }
 
-    let id = footnote_id_text(id_range, s, pieces, nodes);
+    let id = footnote_id_text(id_range, s, pieces, nodes, slicer);
 
     if let Some(number) = parser.footnote_index_for_id(id.as_ref()) {
         // A reference to an already-defined footnote: reuse its number.
@@ -749,8 +762,9 @@ fn build_footnoteref_node<'src>(
     match content_range {
         Some(content_range) => {
             // A defining occurrence that also carries an id.
-            let children = footnote_children(content_range, s, pieces, nodes);
-            let number = register_footnote_number(parser, Some(id.as_ref()), &children, root);
+            let children = footnote_children(content_range, s, pieces, nodes, slicer);
+            let number =
+                register_footnote_number(parser, Some(id.as_ref()), &children, slicer.root());
 
             Some(InlineNode::Footnote(Box::new(Footnote {
                 id: Some(id),
@@ -766,7 +780,7 @@ fn build_footnoteref_node<'src>(
         // replayed.
         None => {
             parser.record_builder_diagnostic(
-                root,
+                slicer.root(),
                 crate::warnings::WarningType::InvalidFootnoteReference(id.to_string()),
             );
 
@@ -805,13 +819,18 @@ fn build_footnoteref_node<'src>(
 /// parsing reads from its escaped haystack. Only an **opaque** piece
 /// cannot be recovered this way, and its one reachable call site rejects such a
 /// range before calling here.
+///
+/// [`text_slice`]: crate::content::inline_builder::quotes::text_slice
 fn footnote_id_text<'src>(
     range: std::ops::Range<usize>,
     s: &str,
     pieces: &[Piece],
     nodes: &[InlineNode<'src>],
+    slicer: &mut LevelSlicer<'src>,
 ) -> CowStr<'src> {
-    text_slice(nodes, pieces, range.clone()).unwrap_or_else(|| CowStr::from(s[range].to_string()))
+    slicer
+        .text_slice(nodes, pieces, range.clone())
+        .unwrap_or_else(|| CowStr::from(s[range].to_string()))
 }
 
 /// Builds a footnote's `children` from its bracket content's match-string
@@ -854,10 +873,18 @@ fn footnote_children<'src>(
     s: &str,
     pieces: &[Piece],
     nodes: &[InlineNode<'src>],
+    slicer: &mut LevelSlicer<'src>,
 ) -> Vec<InlineNode<'src>> {
     let mut children = Vec::new();
 
-    emit_range_unescaping_brackets(&s[range.clone()], range, nodes, pieces, &mut children);
+    emit_range_unescaping_brackets(
+        &s[range.clone()],
+        range,
+        nodes,
+        pieces,
+        slicer,
+        &mut children,
+    );
 
     children
 }
@@ -1079,7 +1106,7 @@ mod tests {
         // `emit_range_recursing_footnotes`'s own doc comment for why it
         // duplicates `emit_range` rather than calling it): a piece whose
         // `node_index` no longer resolves is skipped rather than panicking.
-        use super::{Piece, emit_range_recursing_footnotes};
+        use super::{LevelSlicer, Piece, emit_range_recursing_footnotes};
         use crate::Parser;
 
         let root = Span::new("x");
@@ -1099,7 +1126,7 @@ mod tests {
             &[],
             std::slice::from_ref(&piece),
             0..1,
-            root,
+            &mut LevelSlicer::new(root),
             &Parser::default(),
             &mut out,
         );
@@ -1115,7 +1142,7 @@ mod tests {
         // synthesized-slicing branch (see `emit_range_recursing_footnotes`'s
         // own doc comment for why it duplicates `emit_range` rather than
         // calling it).
-        use super::{Piece, emit_range_recursing_footnotes};
+        use super::{LevelSlicer, Piece, emit_range_recursing_footnotes};
         use crate::Parser;
 
         let location = Span::new("{x}");
@@ -1140,7 +1167,7 @@ mod tests {
             std::slice::from_ref(&node),
             std::slice::from_ref(&piece),
             0..5,
-            location,
+            &mut LevelSlicer::new(location),
             &Parser::default(),
             &mut out,
         );

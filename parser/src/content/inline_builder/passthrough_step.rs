@@ -8,7 +8,7 @@ use super::{
         image::{node_is_restorable, range_is_restorable, range_is_verbatim, restorable_body},
         rebuild_macro_level,
     },
-    quotes::{Piece, attributes_of, build_match_string, single_text_value, source_slice},
+    quotes::{LevelSlicer, Piece, attributes_of, build_match_string, single_text_value},
     special_chars::Masked,
 };
 use crate::{
@@ -219,7 +219,7 @@ fn apply_pass_macro_level<'src>(
         return nodes;
     }
 
-    let matches = find_passthrough_matches(&s, &pieces, root, parser);
+    let matches = find_passthrough_matches(&s, &pieces, &mut LevelSlicer::new(root), parser);
 
     if matches.is_empty() {
         return nodes;
@@ -258,7 +258,8 @@ fn apply_bare_attrlisted_pass_level<'src>(
         return nodes;
     }
 
-    let matches = find_bare_attrlisted_matches(&s, &nodes, &pieces, root, parser);
+    let matches =
+        find_bare_attrlisted_matches(&s, &nodes, &pieces, &mut LevelSlicer::new(root), parser);
 
     if matches.is_empty() {
         return nodes;
@@ -281,7 +282,7 @@ fn apply_bare_attrlisted_pass_level<'src>(
 fn find_passthrough_matches<'src>(
     s: &str,
     pieces: &[Piece],
-    root: Span<'src>,
+    slicer: &mut LevelSlicer<'src>,
     parser: &Parser,
 ) -> Vec<MacroMatch<'src>> {
     let mut matches = Vec::new();
@@ -369,7 +370,7 @@ fn find_passthrough_matches<'src>(
                     full: full.start..delimited.start,
                 });
 
-                let node = build_passthrough_node(&caps, &delimited, pieces, root, parser);
+                let node = build_passthrough_node(&caps, &delimited, pieces, slicer, parser);
 
                 matches.push(MacroMatch {
                     kind: MacroMatchKind::Node {
@@ -383,7 +384,7 @@ fn find_passthrough_matches<'src>(
             }
 
             let node =
-                build_attrlisted_passthrough_node(&caps, &full, attrlist, pieces, root, parser);
+                build_attrlisted_passthrough_node(&caps, &full, attrlist, pieces, slicer, parser);
 
             matches.push(MacroMatch {
                 kind: MacroMatchKind::Node {
@@ -407,7 +408,7 @@ fn find_passthrough_matches<'src>(
             continue;
         }
 
-        let node = build_passthrough_node(&caps, &full, pieces, root, parser);
+        let node = build_passthrough_node(&caps, &full, pieces, slicer, parser);
 
         matches.push(MacroMatch {
             kind: MacroMatchKind::Node {
@@ -433,12 +434,12 @@ fn find_bare_attrlisted_matches<'src>(
     s: &str,
     nodes: &[InlineNode<'src>],
     pieces: &[Piece],
-    root: Span<'src>,
+    slicer: &mut LevelSlicer<'src>,
     parser: &Parser,
 ) -> Vec<MacroMatch<'src>> {
     let mut matches = Vec::new();
 
-    collect_bare_pass_matches(s, 0..s.len(), nodes, pieces, root, parser, &mut matches);
+    collect_bare_pass_matches(s, 0..s.len(), nodes, pieces, slicer, parser, &mut matches);
 
     matches
 }
@@ -485,7 +486,7 @@ fn collect_bare_pass_matches<'src>(
     region: std::ops::Range<usize>,
     nodes: &[InlineNode<'src>],
     pieces: &[Piece],
-    root: Span<'src>,
+    slicer: &mut LevelSlicer<'src>,
     parser: &Parser,
     matches: &mut Vec<MacroMatch<'src>>,
 ) {
@@ -510,7 +511,7 @@ fn collect_bare_pass_matches<'src>(
         if !is_backtick && !is_plus_attrlisted {
             // Option 3: the bare unconstrained form (no attribute list).
             if let Some(m) =
-                build_bare_unconstrained_match(&caps, &full, offset, nodes, pieces, root, parser)
+                build_bare_unconstrained_match(&caps, &full, offset, nodes, pieces, slicer, parser)
             {
                 matches.push(m);
             }
@@ -540,7 +541,7 @@ fn collect_bare_pass_matches<'src>(
                 (full.start + 1)..full.end,
                 nodes,
                 pieces,
-                root,
+                slicer,
                 parser,
                 matches,
             );
@@ -581,7 +582,7 @@ fn collect_bare_pass_matches<'src>(
             offset,
             is_backtick,
             pieces,
-            root,
+            slicer,
             parser,
         );
 
@@ -657,7 +658,7 @@ fn build_bare_unconstrained_match<'src>(
     offset: usize,
     nodes: &[InlineNode<'src>],
     pieces: &[Piece],
-    root: Span<'src>,
+    slicer: &mut LevelSlicer<'src>,
     parser: &Parser,
 ) -> Option<MacroMatch<'src>> {
     if !range_is_restorable(nodes, pieces, full) {
@@ -681,7 +682,7 @@ fn build_bare_unconstrained_match<'src>(
     }
 
     let consumed = delim_start..full.end;
-    let location = source_slice(pieces, consumed.clone(), root);
+    let location = slicer.source_slice(pieces, consumed.clone());
 
     let (value, form) = substitute_and_restore(body_m.as_str(), &body, nodes, pieces, parser);
 
@@ -828,15 +829,15 @@ fn build_passthrough_node<'src>(
     caps: &regex::Captures<'_>,
     full: &std::ops::Range<usize>,
     pieces: &[Piece],
-    root: Span<'src>,
+    slicer: &mut LevelSlicer<'src>,
     parser: &Parser,
 ) -> InlineNode<'src> {
-    let location = source_slice(pieces, full.clone(), root);
+    let location = slicer.source_slice(pieces, full.clone());
 
     if let Some(m) = caps.get(5) {
         // `+++text+++`: `SubstitutionGroup::None` applies nothing, so the
         // content is genuinely raw and borrows `'src` directly.
-        let content = source_slice(pieces, m.start()..m.end(), root);
+        let content = slicer.source_slice(pieces, m.start()..m.end());
 
         return InlineNode::Raw {
             value: CowStr::from(content.data()),
@@ -857,7 +858,7 @@ fn build_passthrough_node<'src>(
         // against whichever renderer the parse carried, which is a different
         // renderer from the one a later `render_with` fold is handed, and
         // would invoke that renderer a second time for a value nothing reads.
-        let content = source_slice(pieces, m.start()..m.end(), root);
+        let content = slicer.source_slice(pieces, m.start()..m.end());
 
         return InlineNode::Raw {
             value: CowStr::from(content.data()),
@@ -880,7 +881,7 @@ fn build_passthrough_node<'src>(
     // every other macro family's bracket content gets.
     #[allow(clippy::unwrap_used)]
     let m = caps.get(15).unwrap();
-    let content = source_slice(pieces, m.start()..m.end(), root);
+    let content = slicer.source_slice(pieces, m.start()..m.end());
     let raw = content.data();
     let unescaped = raw.contains("\\]").then(|| raw.replace("\\]", "]"));
 
@@ -935,7 +936,7 @@ fn build_passthrough_node<'src>(
         // indistinguishable from a valid list's.
         if !invalid.is_empty() {
             parser.record_builder_diagnostic(
-                root,
+                slicer.root(),
                 crate::warnings::WarningType::InvalidSubstitutionTypeForPassthroughMacro(
                     invalid.join(", "),
                 ),
@@ -992,11 +993,11 @@ fn build_attrlisted_passthrough_node<'src>(
     full: &std::ops::Range<usize>,
     attrlist: regex::Match<'_>,
     pieces: &[Piece],
-    root: Span<'src>,
+    slicer: &mut LevelSlicer<'src>,
     parser: &Parser,
 ) -> InlineNode<'src> {
-    let location = source_slice(pieces, full.clone(), root);
-    let attrlist_span = source_slice(pieces, attrlist.start()..attrlist.end(), root);
+    let location = slicer.source_slice(pieces, full.clone());
+    let attrlist_span = slicer.source_slice(pieces, attrlist.start()..attrlist.end());
 
     let boundary = caps
         .get(4)
@@ -1014,7 +1015,7 @@ fn build_attrlisted_passthrough_node<'src>(
         .or_else(|| caps.get(8))
         .or_else(|| caps.get(11))
         .unwrap();
-    let body_span = source_slice(pieces, body_m.start()..body_m.end(), root);
+    let body_span = slicer.source_slice(pieces, body_m.start()..body_m.end());
 
     let (attrlist_span, old_behavior) = if boundary == "++" {
         split_old_behavior_attrlist(attrlist_span)
@@ -1107,10 +1108,10 @@ fn build_bare_attrlisted_passthrough_node<'src>(
     offset: usize,
     is_backtick: bool,
     pieces: &[Piece],
-    root: Span<'src>,
+    slicer: &mut LevelSlicer<'src>,
     parser: &Parser,
 ) -> InlineNode<'src> {
-    let location = source_slice(pieces, full.clone(), root);
+    let location = slicer.source_slice(pieces, full.clone());
 
     let (attrlist, body) = if is_backtick {
         (caps.get(1), caps.get(2))
@@ -1124,10 +1125,9 @@ fn build_bare_attrlisted_passthrough_node<'src>(
     // `is_backtick` or `is_plus_attrlisted` (`caps.get(3).is_some()`) to hold.
     #[allow(clippy::unwrap_used)]
     let attrlist_m = attrlist.unwrap();
-    let attrlist_span = source_slice(
+    let attrlist_span = slicer.source_slice(
         pieces,
         (offset + attrlist_m.start())..(offset + attrlist_m.end()),
-        root,
     );
 
     // Both the backtick body (group 2, requiring at least one non-space
@@ -1135,11 +1135,7 @@ fn build_bare_attrlisted_passthrough_node<'src>(
     // whichever alternative matched — never a genuinely absent one.
     #[allow(clippy::unwrap_used)]
     let body_m = body.unwrap();
-    let body_span = source_slice(
-        pieces,
-        (offset + body_m.start())..(offset + body_m.end()),
-        root,
-    );
+    let body_span = slicer.source_slice(pieces, (offset + body_m.start())..(offset + body_m.end()));
 
     let (attrlist_span, old_behavior) = split_old_behavior_attrlist(attrlist_span);
 

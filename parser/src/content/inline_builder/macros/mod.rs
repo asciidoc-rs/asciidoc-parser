@@ -21,8 +21,8 @@ use xref::xref_macros_level;
 use super::{
     ENTITY_NAME,
     quotes::{
-        LevelContext, Piece, TakenNodes, build_match_string, charref_entity, emit_range,
-        emit_range_from, single_text_value, source_slice, special_entity, text_slice,
+        LevelContext, LevelSlicer, Piece, TakenNodes, build_match_string, charref_entity,
+        emit_range_from, single_text_value, special_entity,
     },
     special_chars::{Masked, unescaped_value_children},
 };
@@ -816,15 +816,18 @@ pub(super) fn rebuild_macro_level<'src>(
 /// the callers whose gate is still
 /// [`range_has_no_opaque_piece`](image::range_has_no_opaque_piece) throughout
 /// never hand one in.
+///
+/// [`emit_range`]: crate::content::inline_builder::quotes::emit_range
+/// [`text_slice`]: crate::content::inline_builder::quotes::text_slice
 pub(super) fn macro_text_children<'src>(
     raw_text: &str,
     text_range: std::ops::Range<usize>,
     unescape_bracket: bool,
     nodes: &[InlineNode<'src>],
     pieces: &[Piece],
-    root: Span<'src>,
+    slicer: &mut LevelSlicer<'src>,
 ) -> Vec<InlineNode<'src>> {
-    let text_location = source_slice(pieces, text_range.clone(), root);
+    let text_location = slicer.source_slice(pieces, text_range.clone());
 
     // The one-`Text` value, when this range has one: `None` selects the
     // structured rebuild below.
@@ -833,7 +836,7 @@ pub(super) fn macro_text_children<'src>(
     } else if unescape_bracket && raw_text.contains("\\]") {
         Some(CowStr::from(raw_text.replace("\\]", "]")))
     } else {
-        text_slice(nodes, pieces, text_range.clone())
+        slicer.text_slice(nodes, pieces, text_range.clone())
     };
 
     match value {
@@ -850,9 +853,16 @@ pub(super) fn macro_text_children<'src>(
             let mut children = Vec::new();
 
             if unescape_bracket {
-                emit_range_unescaping_brackets(raw_text, text_range, nodes, pieces, &mut children);
+                emit_range_unescaping_brackets(
+                    raw_text,
+                    text_range,
+                    nodes,
+                    pieces,
+                    slicer,
+                    &mut children,
+                );
             } else {
-                emit_range(nodes, pieces, text_range, &mut children);
+                slicer.emit_range(nodes, pieces, text_range, &mut children);
             }
 
             children
@@ -884,22 +894,25 @@ pub(super) fn macro_text_children<'src>(
 /// Shared with the footnote family — whose content is *always* structured
 /// children, so it has no one-`Text` fast path to take the unescape through —
 /// so the two cannot drift on it.
+///
+/// [`emit_range`]: crate::content::inline_builder::quotes::emit_range
 pub(in crate::content::inline_builder) fn emit_range_unescaping_brackets<'src>(
     raw_text: &str,
     range: std::ops::Range<usize>,
     nodes: &[InlineNode<'src>],
     pieces: &[Piece],
+    slicer: &mut LevelSlicer<'src>,
     out: &mut Vec<InlineNode<'src>>,
 ) {
     let mut cursor = range.start;
 
     for (offset, _) in raw_text.match_indices("\\]") {
         let backslash = range.start + offset;
-        emit_range(nodes, pieces, cursor..backslash, out);
+        slicer.emit_range(nodes, pieces, cursor..backslash, out);
         cursor = backslash + 1;
     }
 
-    emit_range(nodes, pieces, cursor..range.end, out);
+    slicer.emit_range(nodes, pieces, cursor..range.end, out);
 }
 
 /// Rewrites the **opaque** pieces inside one computed text's own match-string

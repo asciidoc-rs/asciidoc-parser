@@ -164,6 +164,17 @@ fn candidate_scan_matches_the_unanchored_reference() {
         "'`a`''`b`'",
         // Dense soup.
         "*a* [b*c]*d* \\*e* [f]#g# `h`' **i**",
+        // Brackets the scan has already passed, behind an accepted match or
+        // a rejected candidate: an unclosed `[` or a closed list there must
+        // be located exactly as the unanchored sweep would (issue #1462).
+        "[a *b* c]*d*",
+        "[x *a* *b*",
+        "[*a*]*b*",
+        "[.r]#a#[.s]#b# [#c]#d#",
+        "[[x]*a* [y]*b*",
+        "a] [b *c* d]*e* f]*g*",
+        "[ *a* [ *b* [ *c*",
+        "*a* [b]*c* [d *e*",
         // Runs of unclosed openers, which the closer check ends early, and
         // the closer shapes it must still accept or reject exactly as the
         // pattern does: a delimiter after whitespace, one before a word

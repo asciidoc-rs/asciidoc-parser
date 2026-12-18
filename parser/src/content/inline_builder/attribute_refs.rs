@@ -5,7 +5,7 @@ use std::collections::HashMap;
 use super::{
     passthrough_step::is_special,
     quotes::{
-        Piece, build_match_string, emit_range, single_text_value, source_slice, source_slices,
+        LevelSlicer, Piece, build_match_string, single_text_value, source_offset, source_slices,
     },
     special_chars::Masked,
 };
@@ -505,7 +505,7 @@ fn resolve_counters<'nodes, 'src>(
         match event {
             Event::Counter { start, name, seed } => {
                 let value = parser.counter(&name, seed.as_deref());
-                let offset = source_slice(&pieces, start..start, root).byte_offset();
+                let offset = source_offset(&pieces, start, root);
                 out.insert(offset, value);
             }
 
@@ -646,7 +646,15 @@ fn attribute_references_level<'src>(
     // a mistyped `(0..n).collect()`.)
     let lines = lines.unwrap_or_else(|| std::iter::once(0..s.len()).collect());
 
-    rebuild_attribute_level(&nodes, &pieces, &matches, root, counters, &lines, specials)
+    rebuild_attribute_level(
+        &nodes,
+        &pieces,
+        &matches,
+        &mut LevelSlicer::new(root),
+        counters,
+        &lines,
+        specials,
+    )
 }
 
 /// The indices into `nodes` of every [`Styled`](crate::inlines::Styled) span
@@ -891,7 +899,7 @@ fn counter_value<'c>(
     root: Span<'_>,
     counters: &'c HashMap<usize, String>,
 ) -> &'c str {
-    let offset = source_slice(pieces, full.clone(), root).byte_offset();
+    let offset = source_offset(pieces, full.start, root);
 
     counters
         .get(&offset)
@@ -1056,7 +1064,7 @@ fn rebuild_attribute_level<'src>(
     nodes: &[InlineNode<'src>],
     pieces: &[Piece],
     matches: &[AttributeMatch],
-    root: Span<'src>,
+    slicer: &mut LevelSlicer<'src>,
     counters: &HashMap<usize, String>,
     lines: &[std::ops::Range<usize>],
     specials: SplicedSpecials,
@@ -1073,7 +1081,7 @@ fn rebuild_attribute_level<'src>(
         // dropped in between makes no difference; exactly one separator
         // belongs here either way.
         if let Some(end) = previous_end {
-            emit_range(nodes, pieces, end..end + 1, &mut out);
+            slicer.emit_range(nodes, pieces, end..end + 1, &mut out);
         }
 
         previous_end = Some(line.end);
@@ -1091,29 +1099,29 @@ fn rebuild_attribute_level<'src>(
                     let mut piece_cursor = cursor;
 
                     for &backslash in backslashes {
-                        emit_range(nodes, pieces, piece_cursor..backslash, &mut out);
+                        slicer.emit_range(nodes, pieces, piece_cursor..backslash, &mut out);
                         piece_cursor = backslash + 1;
                     }
 
-                    emit_range(nodes, pieces, piece_cursor..m.full.end, &mut out);
+                    slicer.emit_range(nodes, pieces, piece_cursor..m.full.end, &mut out);
                 }
 
                 AttributeMatchKind::Expand { value } => {
-                    emit_range(nodes, pieces, cursor..m.full.start, &mut out);
+                    slicer.emit_range(nodes, pieces, cursor..m.full.start, &mut out);
 
-                    let location = source_slice(pieces, m.full.clone(), root);
+                    let location = slicer.source_slice(pieces, m.full.clone());
                     split_attribute_value(value, location, specials, &mut out);
                 }
 
                 AttributeMatchKind::Counter { display } => {
-                    emit_range(nodes, pieces, cursor..m.full.start, &mut out);
+                    slicer.emit_range(nodes, pieces, cursor..m.full.start, &mut out);
 
                     // `counter2` advances silently: the match is consumed but
                     // splices no node, mirroring `AttributeReplacer`'s own
                     // directive-name check.
                     if *display {
-                        let location = source_slice(pieces, m.full.clone(), root);
-                        let value = counter_value(pieces, &m.full, root, counters);
+                        let location = slicer.source_slice(pieces, m.full.clone());
+                        let value = counter_value(pieces, &m.full, slicer.root(), counters);
                         split_attribute_value(value, location, specials, &mut out);
                     }
                 }
@@ -1124,7 +1132,7 @@ fn rebuild_attribute_level<'src>(
                 // behavior; under `DropLine` a line carrying one is never a
                 // survivor in the first place).
                 AttributeMatchKind::DropMissing => {
-                    emit_range(nodes, pieces, cursor..m.full.start, &mut out);
+                    slicer.emit_range(nodes, pieces, cursor..m.full.start, &mut out);
                 }
             }
 
@@ -1132,7 +1140,7 @@ fn rebuild_attribute_level<'src>(
         }
 
         if cursor < line.end {
-            emit_range(nodes, pieces, cursor..line.end, &mut out);
+            slicer.emit_range(nodes, pieces, cursor..line.end, &mut out);
         }
     }
 

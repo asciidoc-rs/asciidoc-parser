@@ -204,6 +204,17 @@ impl<'src> SpanCursor<'src> {
         self.base
     }
 
+    /// Reports whether this cursor slices exactly `span`: the same bytes at
+    /// the same position (compared by address, not content, so the check is
+    /// constant-time), with the same line, column, and offset — so that
+    /// [`slice`](Self::slice) answers what `span.slice` itself would.
+    pub(crate) fn is_over(&self, span: Span<'src>) -> bool {
+        std::ptr::eq(self.base.data, span.data)
+            && self.base.line == span.line
+            && self.base.col == span.col
+            && self.base.offset == span.offset
+    }
+
     /// Returns what `self.base().slice(range)` returns.
     pub(crate) fn slice(&mut self, range: Range<usize>) -> Span<'src> {
         if range.start < self.at_offset || self.base.data.get(range.clone()).is_none() {
