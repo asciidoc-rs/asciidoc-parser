@@ -160,6 +160,17 @@ Typically, the syntax highlighter will parse the prompt (e.g., `$`) at the start
 
 Often times, a basic console command is represented using a literal paragraph since there isn't much to be gained from syntax highlighting in this case.
 
+"##
+);
+
+// The line numbering itself is added by the syntax highlighter, which this
+// crate does not model. What the parser resolves is the source block's
+// `linenums` attribute, from either the `linenums` option or the third
+// positional attribute, which a downstream highlighter reads.
+#[test]
+fn enable_line_numbering() {
+    verifies!(
+        r#"
 == Enable line numbering
 
 Provided the feature is supported by the source highlighter, you can enable line numbering on a source block by setting the `linenums` option on the block.
@@ -190,6 +201,37 @@ The result of both <<ex-linenums-option>> and <<ex-linenums-posattr>> is display
 include::example$source.adoc[tag=linenums-option]
 ////
 
+"#
+    );
+
+    // `linenums-option` example.
+    let doc = Parser::default().parse("[%linenums,ruby]\n----\nputs 1\nputs 2\nputs 3\n----\n");
+    let block = doc.child_blocks().next().unwrap();
+    assert_eq!(block.declared_style(), Some("source"));
+    let attrlist = block.attrlist().unwrap();
+    assert_eq!(
+        attrlist.named_attribute("language").unwrap().value(),
+        "ruby"
+    );
+    assert_eq!(attrlist.named_attribute("linenums").unwrap().value(), "");
+
+    // `linenums-posattr` example.
+    let doc = Parser::default().parse("[,ruby,linenums]\n----\nputs 1\nputs 2\nputs 3\n----\n");
+    let block = doc.child_blocks().next().unwrap();
+    assert_eq!(block.declared_style(), Some("source"));
+    let attrlist = block.attrlist().unwrap();
+    assert_eq!(
+        attrlist.named_attribute("language").unwrap().value(),
+        "ruby"
+    );
+    assert_eq!(
+        attrlist.named_attribute("linenums").unwrap().value(),
+        "linenums"
+    );
+}
+
+non_normative!(
+    r##"
 == Disable source highlighting
 
 To disable source highlighting for a given source block, specify the language as `text` or remove the `source` style.

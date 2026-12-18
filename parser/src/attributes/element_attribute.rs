@@ -599,6 +599,22 @@ impl<'src> ElementAttribute<'src> {
         }
     }
 
+    /// Synthesize a named `linenums` attribute: the line-numbering flag a
+    /// source block acquires from its third positional attribute, its
+    /// `linenums` option, or the `source-linenums-option` document attribute
+    /// rather than from a named `linenums` entry of its own.
+    pub(crate) fn synthesized_linenums(value: CowStr<'src>) -> Self {
+        Self {
+            name: Some(CowStr::from("linenums")),
+            value,
+            shorthand_item_indices: vec![],
+            positional_index: None,
+            value_is_quoted: false,
+            value_content: None,
+            restored_value_ranges: vec![],
+        }
+    }
+
     /// Synthesize a named `role` attribute whose value is the space-separated
     /// list of resolved roles. Used while merging block attribute lines to
     /// record the roles resolved under Asciidoctor's running model (a formal

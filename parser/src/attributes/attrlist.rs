@@ -460,6 +460,10 @@ impl<'src> Attrlist<'src> {
         }
     }
 
+    /// The language is recorded both as the second positional attribute and as
+    /// the named `language` attribute, which is where every source block
+    /// records its resolved language.
+    ///
     /// The `source` span is set to the language span, since that is the only
     /// portion of the synthesized list that appears in the document source.
     pub(crate) fn source_with_language(language: Span<'src>) -> Self {
@@ -467,6 +471,7 @@ impl<'src> Attrlist<'src> {
             attributes: vec![
                 ElementAttribute::synthesized_source_style(),
                 ElementAttribute::positional_from_span(language),
+                ElementAttribute::synthesized_language(CowStr::from(language.data())),
             ],
             anchor: None,
             source: language,
@@ -508,6 +513,17 @@ impl<'src> Attrlist<'src> {
             .retain(|attr| attr.name_str() != Some("language"));
         self.attributes
             .push(ElementAttribute::synthesized_language(language));
+        self
+    }
+
+    /// Return this list with its `linenums` set to `linenums`: any named
+    /// `linenums` attribute is replaced by one carrying the new value, as
+    /// Asciidoctor assigns `attributes['linenums']`.
+    pub(crate) fn with_linenums(mut self, linenums: CowStr<'src>) -> Self {
+        self.attributes
+            .retain(|attr| attr.name_str() != Some("linenums"));
+        self.attributes
+            .push(ElementAttribute::synthesized_linenums(linenums));
         self
     }
 

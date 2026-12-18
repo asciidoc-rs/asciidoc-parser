@@ -4,7 +4,8 @@ use crate::{
     blocks::{
         ChildBlocks, CommonMetadata, ContentModel, IsBlock, IsBlockSealed,
         adjust_verbatim_indentation, caption::assign_block_caption, fenced_code_attrlist,
-        metadata::BlockMetadata, promoted_listing_attrlist, source_block_attrlist,
+        fenced_code_linenums, metadata::BlockMetadata, promoted_listing_attrlist,
+        source_block_attrlist,
     },
     content::{Content, SubstitutionGroup},
     inlines::InlineNode,
@@ -235,6 +236,8 @@ impl<'src> RawDelimitedBlock<'src> {
         // * a fenced code block is always a source block, whose language is the
         //   one on its opening fence or else the `source-language` document
         //   attribute;
+        // * every source block records its resolved `language` and `linenums`
+        //   as named attributes (see `blocks::source_language`);
         // * a `source`-styled listing block with no language of its own takes
         //   the `source-language` document attribute; and
         // * a listing block with *no* explicit style is promoted to a source
@@ -252,7 +255,7 @@ impl<'src> RawDelimitedBlock<'src> {
                 empty_source,
                 parser,
             );
-            (Some(attrlist), true)
+            (Some(fenced_code_linenums(attrlist, parser)), true)
         } else if style == Some("source") && (context == "listing" || context == "literal") {
             // A `source` style makes a source block of a listing block, of an
             // open block (parsed as a listing block above), and of a literal

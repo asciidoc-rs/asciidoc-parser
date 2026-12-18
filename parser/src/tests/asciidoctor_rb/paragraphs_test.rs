@@ -2565,6 +2565,11 @@ mod literal {
                                 value: "perl",
                                 shorthand_items: &[],
                             },
+                            ElementAttribute {
+                                name: Some("language"),
+                                value: "perl",
+                                shorthand_items: &[],
+                            },
                         ],
                         anchor: None,
                         source: Span {

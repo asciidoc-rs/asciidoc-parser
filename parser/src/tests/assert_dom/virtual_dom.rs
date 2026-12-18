@@ -1646,12 +1646,15 @@ fn raw_delimited_to_node<'a>(raw: &'a RawDelimitedBlock<'a>) -> VirtualNode {
             // For source blocks, create pre > code structure.
             let mut code = VirtualNode::new("code");
 
-            // The language is the `language` attribute, which Asciidoctor maps
-            // from the second positional attribute. It yields both a
-            // `language-<lang>` class and a `data-lang` attribute.
+            // The language is the named `language` attribute, in which the
+            // parser records the language it resolved for every source block
+            // (from the second positional attribute of a `[source]` block, the
+            // opening fence of a fenced code block, or the `source-language`
+            // document attribute). It yields both a `language-<lang>` class and
+            // a `data-lang` attribute.
             if let Some(lang_attr) = raw
                 .attrlist()
-                .and_then(|attrlist| attrlist.named_or_positional_attribute("language", 2))
+                .and_then(|attrlist| attrlist.named_attribute("language"))
             {
                 code = code
                     .with_class(format!("language-{}", lang_attr.value()))
@@ -3043,6 +3046,31 @@ mod tests {
         fn language_named_attribute() {
             let doc = Parser::default().parse("[source,language=ruby]\n----\nputs 1\n----\n");
             assert_css(&doc, "pre > code.language-ruby[data-lang=\"ruby\"]", 1);
+        }
+
+        #[test]
+        fn second_positional_overrides_named_language() {
+            // Asciidoctor rekeys a `[source]` block's second positional
+            // attribute as `language`, overwriting a named `language=` entry.
+            let doc = Parser::default().parse("[source,py,language=rb]\n----\nputs 1\n----\n");
+            assert_css(&doc, "pre > code.language-py[data-lang=\"py\"]", 1);
+        }
+
+        #[test]
+        fn named_language_before_positional_is_kept() {
+            // The named entry takes position 2, so `py` lands in position 3
+            // (the `linenums` slot) and the language stays `rb`.
+            let doc = Parser::default().parse("[source,language=rb,py]\n----\nputs 1\n----\n");
+            assert_css(&doc, "pre > code.language-rb[data-lang=\"rb\"]", 1);
+        }
+
+        #[test]
+        fn fence_ignores_second_positional_language() {
+            // A fenced code block takes its language only from the fence line
+            // or the `source-language` document attribute.
+            let doc = Parser::default().parse("[,py]\n```\nputs 1\n```\n");
+            assert_css(&doc, "pre > code", 1);
+            assert_css(&doc, "code[data-lang]", 0);
         }
 
         #[test]
