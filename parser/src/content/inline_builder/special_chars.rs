@@ -428,11 +428,19 @@ fn as_pre_escape<'src>(node: InlineNode<'src>) -> InlineNode<'src> {
 /// [`classify_unescaped_specials`] runs only for an order with no such step),
 /// and a [`Stem`](crate::inlines::Stem) node has no other origin at all.
 pub(super) fn masked_locations(nodes: &[InlineNode<'_>]) -> Vec<(usize, usize)> {
-    nodes
+    let mut locations: Vec<(usize, usize)> = nodes
         .iter()
         .filter(|node| matches!(node, InlineNode::Styled(_)))
         .map(|node| identity(node))
-        .collect()
+        .collect();
+
+    // Sorted, so every lookup ([`Masked::covers`], [`covers_masked`]) is a
+    // binary search. A linear `contains` made each lookup cost the number of
+    // wrappers in the content, and recognition asks once per styled node per
+    // level it builds, so a paragraph dense with attributed passthroughs
+    // (`[x]+a+ `, repeated) was quadratic.
+    locations.sort_unstable();
+    locations
 }
 
 /// What a caller can say about which [`Styled`](crate::inlines::Styled) nodes
@@ -465,6 +473,9 @@ impl<'a> Masked<'a> {
 
     /// The identity of every extraction-pass wrapper in this content, as
     /// [`masked_locations`] collected it.
+    ///
+    /// `locations` must be sorted, as [`masked_locations`] returns it: lookups
+    /// binary-search it.
     pub(super) fn known(locations: &'a [(usize, usize)]) -> Self {
         Self(Some(locations))
     }
@@ -474,7 +485,7 @@ impl<'a> Masked<'a> {
     /// unknown identity names nothing.
     pub(super) fn covers(self, location: Span<'_>) -> bool {
         self.0
-            .is_some_and(|masked| masked.contains(&span_identity(location)))
+            .is_some_and(|masked| masked.binary_search(&span_identity(location)).is_ok())
     }
 
     /// Reports whether what a sibling reads beside the node at `location` is
@@ -495,11 +506,13 @@ impl<'a> Masked<'a> {
 /// the macros step records as an `XrefSegment` rather than as markup and
 /// [`Content::finalize_deferred`](crate::content::Content) renders once every
 /// step has run. No escaping step ever acts on any of their tags.
+///
+/// `masked` is sorted, as [`masked_locations`] returns it.
 fn covers_masked(node: &InlineNode<'_>, masked: &[(usize, usize)]) -> bool {
     let hidden = match node {
         InlineNode::Raw { .. } | InlineNode::Stem(_) => true,
         InlineNode::Ref(reference) => reference.variant == RefVariant::Xref,
-        _ => masked.contains(&identity(node)),
+        _ => masked.binary_search(&identity(node)).is_ok(),
     };
 
     if hidden {

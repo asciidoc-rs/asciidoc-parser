@@ -3113,4 +3113,54 @@ mod tests {
             assert_locations_slice_directly(&nodes, root, &source);
         }
     }
+
+    /// A paragraph dense with attribute-list-prefixed passthroughs builds
+    /// exactly the tree its units build one at a time. Each unit is built from
+    /// its own slice of the same source, so every location is absolute and
+    /// the comparison is plain equality. Each such passthrough is an
+    /// extraction-pass wrapper, and every styled node recognition meets is
+    /// looked up in the content's list of wrappers
+    /// ([`masked_locations`](special_chars::masked_locations)). That lookup was
+    /// a linear scan, so a level of *n* wrappers cost O(*n*²): 160,000
+    /// `[x]+a+ ` took about 12 s in a release build. The fixtures mix wrappers
+    /// with rendered spans and with constructs whose recognition reads a
+    /// wrapper's neighbours (a URL after one, a transparent span beside one).
+    #[test]
+    fn a_dense_level_of_wrapped_passthroughs_builds_the_same_tree_as_its_units() {
+        let units = [
+            "[x]+a+ ",
+            "[x]++a++ [y]+++b+++ ",
+            "[.r]#a# [x]+b+ *c* ",
+            "[x]++a++https://example.org ",
+            "[width=10]##a ##[x]+b+ ",
+            "[x-]`a` [x]+*b*+ ",
+        ];
+
+        let parser = Parser::default();
+
+        for unit in units {
+            let repeats = 200;
+            let source = unit.repeat(repeats);
+            let root = Span::new(&source);
+
+            let dense = build(root, &parser, None);
+
+            let alone: Vec<InlineNode<'_>> = (0..repeats)
+                .flat_map(|i| {
+                    let slice = root.slice(i * unit.len()..(i + 1) * unit.len());
+                    build(slice, &parser, None)
+                })
+                .collect();
+
+            assert_eq!(dense, alone, "dense level diverged for {unit:?}");
+
+            // Not a vacuous match: every unit contributes at least one span.
+            let spans = dense
+                .iter()
+                .filter(|node| matches!(node, InlineNode::Styled(_)))
+                .count();
+
+            assert!(spans >= repeats, "expected a span per unit for {unit:?}");
+        }
+    }
 }
