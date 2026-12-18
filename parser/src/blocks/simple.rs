@@ -3,7 +3,7 @@ use crate::{
     attributes::Attrlist,
     blocks::{
         BreakType, ChildBlocks, CommonMetadata, CompoundDelimitedBlock, ContentModel, IsBlock,
-        IsBlockSealed, ListItemMarker, RawDelimitedBlock, TableBlock,
+        IsBlockSealed, ListItemMarker, RawDelimitedBlock, TableBlock, adjust_verbatim_indentation,
         caption::assign_block_caption,
         metadata::{BlockMetadata, block_title_text, is_block_attrlist_body},
         quote::starts_unstyled_quote,
@@ -352,6 +352,14 @@ fn parse_lines<'src>(
 
     // Block style can override the interpretation of literal from reading
     // indentation.
+    //
+    // A paragraph styled `literal`, `listing`, or `source` is a verbatim
+    // block, not an indented literal paragraph. Asciidoctor reads its lines
+    // as they are (`build_block` with the `:verbatim` content model), so its
+    // indentation is kept unless the `indent` attribute (or `source-indent`)
+    // says otherwise.
+    let mut explicit_verbatim_style = false;
+
     if let Some(attrlist) = attrlist {
         match attrlist.block_style() {
             Some("normal") => {
@@ -361,18 +369,21 @@ fn parse_lines<'src>(
             Some("literal") => {
                 stop_for_list_items = false;
                 indented_literal_mode = false;
+                explicit_verbatim_style = true;
                 style = SimpleBlockStyle::Literal;
             }
 
             Some("listing") => {
                 stop_for_list_items = false;
                 indented_literal_mode = false;
+                explicit_verbatim_style = true;
                 style = SimpleBlockStyle::Listing;
             }
 
             Some("source") => {
                 stop_for_list_items = false;
                 indented_literal_mode = false;
+                explicit_verbatim_style = true;
                 style = SimpleBlockStyle::Source;
             }
 
@@ -524,8 +535,10 @@ fn parse_lines<'src>(
             continue;
         }
 
-        // Strip at most the calculated indentation amount.
-        let should_strip_indent = strip_indent > 0;
+        // Strip at most the calculated indentation amount. A paragraph with an
+        // explicit verbatim style strips nothing here; any indent adjustment
+        // comes from `adjust_verbatim_indentation` once all lines are read.
+        let should_strip_indent = strip_indent > 0 && !explicit_verbatim_style;
 
         if should_strip_indent && let Some(n) = line.position(|c| c != ' ' && c != '\t') {
             line = line.into_parse_result(n.min(strip_indent)).after;
@@ -540,7 +553,11 @@ fn parse_lines<'src>(
         return None;
     }
 
-    let mut content: Content<'src> = Content::from_filtered_lines(source, &filtered_lines);
+    let mut content = if explicit_verbatim_style {
+        verbatim_content(source, &filtered_lines, attrlist.as_ref(), style, parser)
+    } else {
+        Content::from_filtered_lines(source, &filtered_lines)
+    };
 
     // A `[comment]`-styled paragraph is the single-paragraph form of a comment
     // block. Its content is retained in the parsed model (this parser does not
@@ -558,6 +575,43 @@ fn parse_lines<'src>(
         item: (content, style),
         after: next,
     })
+}
+
+/// Build the content of a paragraph with an explicit verbatim style (`literal`,
+/// `listing`, or `source`), applying the block's `indent` and `tabsize`
+/// attributes as a delimited verbatim block does.
+///
+/// Only a `source` paragraph falls back to the `source-indent` document
+/// attribute. An [`IndentWidthClamped`] warning for a width that exceeded the
+/// cap is reported on the paragraph's first line.
+///
+/// [`IndentWidthClamped`]: crate::warnings::WarningType::IndentWidthClamped
+fn verbatim_content<'src>(
+    source: Span<'src>,
+    filtered_lines: &[&'src str],
+    attrlist: Option<&Attrlist<'src>>,
+    style: SimpleBlockStyle,
+    parser: &Parser,
+) -> Content<'src> {
+    // Join the lines once: the joined text is the content as it stands when
+    // no adjustment applies.
+    let text = Content::join_filtered_lines(filtered_lines);
+
+    let Some((adjusted, clamped)) = adjust_verbatim_indentation(
+        text.as_ref(),
+        attrlist,
+        style == SimpleBlockStyle::Source,
+        parser,
+    ) else {
+        return Content::from_filtered_text(source, text);
+    };
+
+    let first_line = source.take_line().item;
+    for warning in clamped {
+        parser.record_substitution_warning(first_line, warning);
+    }
+
+    Content::from_filtered_text(source, adjusted.into())
 }
 
 /// The base substitution group for a simple block of the given style, before
