@@ -8,7 +8,10 @@ use super::{
         image::{node_is_restorable, range_is_restorable, range_is_verbatim, restorable_body},
         rebuild_macro_level,
     },
-    quotes::{LevelSlicer, Piece, attributes_of, build_match_string, single_text_value},
+    quotes::{
+        LevelSlicer, Piece, attributes_of, build_match_string, overlapping_pieces,
+        single_text_value,
+    },
     special_chars::Masked,
 };
 use crate::{
@@ -757,11 +760,10 @@ fn substitute_and_restore(
     // restoration loop below then renders for real, which a stateful renderer
     // reports (its second answer is what lands in the value) and a renderer
     // with side effects performs twice.
-    if !pieces.iter().any(|piece| {
-        piece.s_start + piece.s_len > range.start
-            && piece.s_start < range.end
-            && nodes.get(piece.node_index).is_some_and(node_is_restorable)
-    }) {
+    if !overlapping_pieces(pieces, range)
+        .iter()
+        .any(|piece| nodes.get(piece.node_index).is_some_and(node_is_restorable))
+    {
         return (body_text.to_string(), RawForm::Escaped);
     }
 
@@ -773,12 +775,8 @@ fn substitute_and_restore(
     let mut out = String::new();
     let mut cursor = range.start;
 
-    for piece in pieces {
+    for piece in overlapping_pieces(pieces, range) {
         let p_end = piece.s_start + piece.s_len;
-
-        if p_end <= range.start || piece.s_start >= range.end {
-            continue;
-        }
 
         let Some(body) = nodes
             .get(piece.node_index)

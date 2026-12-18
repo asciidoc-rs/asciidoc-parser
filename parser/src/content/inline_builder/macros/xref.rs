@@ -3141,4 +3141,63 @@ mod tests {
 
         assert_eq!(folded_titles, 1, "expected the heading to carry a tree");
     }
+
+    /// A paragraph dense with cross-references builds exactly the tree its
+    /// units build one at a time. Each unit is built from its own slice of the
+    /// same source, so every location is absolute and the comparison is plain
+    /// equality, nodes and spans included. Before the per-match gates and
+    /// `restore_masked_passthroughs` looked up only the pieces overlapping
+    /// their match, each match walked every piece of the level. Each `<<id>>`
+    /// adds four `CharRef` pieces, so the parse was quadratic in the number of
+    /// shorthands (about 54 s for 40,000 `<<a>>` in a release build). The
+    /// fixtures cover the shorthand with and without text, the macro form, an
+    /// id the restore splices substitution-produced bytes into (`{cpp}`), a
+    /// shorthand left literal for its rendered markup, and an escaped one.
+    #[test]
+    fn a_dense_level_builds_the_same_tree_as_its_units_built_alone() {
+        use crate::parser::ModificationContext;
+
+        let parser = Parser::default().with_intrinsic_attribute(
+            "markup",
+            "<b>x</b>",
+            ModificationContext::Anywhere,
+        );
+
+        let units = [
+            "<<a>> ",
+            "<<a,b>> ",
+            "xref:a[b] ",
+            "<<{cpp}>> <<{cpp},the {cpp} page>> ",
+            "<<a>> <<{markup}>> \\<<b>> xref:c[d] ",
+        ];
+
+        for unit in units {
+            let repeats = 200;
+            let source = unit.repeat(repeats);
+            let root = Span::new(&source);
+
+            let dense = build(root, &parser, None);
+
+            let alone: Vec<InlineNode<'_>> = (0..repeats)
+                .flat_map(|i| {
+                    let slice = root.slice(i * unit.len()..(i + 1) * unit.len());
+                    build(slice, &parser, None)
+                })
+                .collect();
+
+            assert_eq!(dense, alone, "dense level diverged for {unit:?}");
+
+            // Not a vacuous match: every unit contributes at least one
+            // recognized cross-reference.
+            let refs = dense
+                .iter()
+                .filter(|node| matches!(node, InlineNode::Ref(_)))
+                .count();
+
+            assert!(
+                refs >= repeats,
+                "expected a recognized xref per unit for {unit:?}"
+            );
+        }
+    }
 }

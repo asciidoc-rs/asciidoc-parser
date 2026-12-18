@@ -22,7 +22,7 @@ use super::{
     ENTITY_NAME,
     quotes::{
         LevelContext, LevelSlicer, Piece, TakenNodes, build_match_string, charref_entity,
-        emit_range_from, single_text_value, special_entity,
+        emit_range_from, overlapping_pieces, single_text_value, special_entity,
     },
     special_chars::{Masked, unescaped_value_children},
 };
@@ -955,14 +955,9 @@ pub(super) fn tokened_text<'src>(
     // and `>` of a tag), which exist for *recognition* and stand for markup
     // this token already carries whole. Copying them would splice a stray `<`
     // and `>` into the value beside the node.
-    for piece in pieces {
+    for piece in overlapping_pieces(pieces, range) {
         let p_start = piece.s_start;
         let p_end = piece.s_start + piece.s_len;
-
-        // Skip pieces that do not overlap the range.
-        if p_end <= range.start || p_start >= range.end {
-            continue;
-        }
 
         let lo = p_start.max(range.start);
         let hi = p_end.min(range.end);

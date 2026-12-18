@@ -18,7 +18,10 @@ use crate::{
         element_attribute::{MASKED_PIECE_PLACEHOLDER, SplicedValueEscaping},
     },
     content::inline_builder::{
-        quotes::{LevelContext, LevelSlicer, Piece, SPAN_PLACEHOLDER, single_text_value},
+        quotes::{
+            LevelContext, LevelSlicer, Piece, SPAN_PLACEHOLDER, overlapping_pieces,
+            single_text_value,
+        },
         special_chars::Masked,
     },
     inlines::{InlineNode, LinkForm, Ref, RefVariant},
@@ -1538,14 +1541,9 @@ pub(super) fn restore_masked_passthroughs(
     // `range.start`.
     let mut cursor = range.start;
 
-    for piece in pieces {
+    for piece in overlapping_pieces(pieces, range) {
         let p_start = piece.s_start;
         let p_end = piece.s_start + piece.s_len;
-
-        // Skip pieces that do not overlap the range.
-        if p_end <= range.start || p_start >= range.end {
-            continue;
-        }
 
         let Some(value) = nodes
             .get(piece.node_index)
