@@ -2715,3 +2715,336 @@ mod source_language {
         assert_eq!(block.rendered_html_content(), Some(" a"));
     }
 }
+
+mod verbatim_paragraph_block_starts {
+    //! A paragraph styled `literal`, `listing`, or `source` reads its lines as
+    //! verbatim text up to the next blank line, so a first line that looks like
+    //! the start of a list, a break, an admonition, a block macro, or a
+    //! Markdown blockquote is just text. A section title still wins, as does a
+    //! delimiter line. Expected values were checked against Asciidoctor 2.0.26.
+
+    use pretty_assertions_sorted::assert_eq;
+
+    use crate::{
+        Parser,
+        blocks::{Block, FindBlocks, IsBlock, SimpleBlockStyle},
+        tests::assert_dom::{ToVirtualDom, query_xpath},
+    };
+
+    /// The style and rendered content of the document's only block, which must
+    /// be a simple block, after checking that the parse recorded no warnings.
+    fn verbatim(source: &str) -> (SimpleBlockStyle, String) {
+        let doc = Parser::default().parse(source);
+        assert_eq!(doc.warnings().count(), 0, "warnings for {source:?}");
+
+        let blocks: Vec<_> = doc.child_blocks().collect();
+        assert_eq!(blocks.len(), 1, "blocks for {source:?}");
+
+        match blocks[0] {
+            Block::Simple(simple) => (simple.style(), simple.content().rendered_html().to_string()),
+            other => panic!("expected a simple block for {source:?}, got {other:?}"),
+        }
+    }
+
+    #[test]
+    fn indented_list_under_source_with_indent() {
+        assert_eq!(
+            verbatim("[source,indent=0]\n  * a\n    * b"),
+            (SimpleBlockStyle::Source, "* a\n  * b".to_string())
+        );
+    }
+
+    #[test]
+    fn list_lines_in_html() {
+        let doc = Parser::default().parse("[literal]\n* a\n  * b");
+        let vd = doc.to_virtual_dom();
+        let pres = query_xpath(&vd, "//pre");
+        assert_eq!(pres.len(), 1);
+        assert_eq!(pres[0].text.as_deref(), Some("* a\n  * b"));
+        assert!(query_xpath(&vd, "//ul").is_empty());
+    }
+
+    #[test]
+    fn list_lines() {
+        assert_eq!(
+            verbatim("[literal]\n* a\n* b"),
+            (SimpleBlockStyle::Literal, "* a\n* b".to_string())
+        );
+        assert_eq!(
+            verbatim("[listing]\n* a\n* b"),
+            (SimpleBlockStyle::Listing, "* a\n* b".to_string())
+        );
+        assert_eq!(
+            verbatim("[source]\n* a\n* b"),
+            (SimpleBlockStyle::Source, "* a\n* b".to_string())
+        );
+        assert_eq!(
+            verbatim("[source]\n. a\n. b"),
+            (SimpleBlockStyle::Source, ". a\n. b".to_string())
+        );
+        assert_eq!(
+            verbatim("[source]\nterm:: def"),
+            (SimpleBlockStyle::Source, "term:: def".to_string())
+        );
+        assert_eq!(
+            verbatim("[source]\nterm;; def"),
+            (SimpleBlockStyle::Source, "term;; def".to_string())
+        );
+        assert_eq!(
+            verbatim("[source]\n<1> x"),
+            (SimpleBlockStyle::Source, "&lt;1&gt; x".to_string())
+        );
+    }
+
+    #[test]
+    fn break_lines() {
+        assert_eq!(
+            verbatim("[source]\n'''"),
+            (SimpleBlockStyle::Source, "'''".to_string())
+        );
+        assert_eq!(
+            verbatim("[source]\n***"),
+            (SimpleBlockStyle::Source, "***".to_string())
+        );
+        assert_eq!(
+            verbatim("[listing]\n<<<"),
+            (SimpleBlockStyle::Listing, "&lt;&lt;&lt;".to_string())
+        );
+    }
+
+    #[test]
+    fn admonition_macro_and_quote_lines() {
+        assert_eq!(
+            verbatim("[source]\nNOTE: hi"),
+            (SimpleBlockStyle::Source, "NOTE: hi".to_string())
+        );
+        assert_eq!(
+            verbatim("[source]\nimage::a.png[]"),
+            (SimpleBlockStyle::Source, "image::a.png[]".to_string())
+        );
+        assert_eq!(
+            verbatim("[listing]\ntoc::[]"),
+            (SimpleBlockStyle::Listing, "toc::[]".to_string())
+        );
+        assert_eq!(
+            verbatim("[source]\n> quoted"),
+            (SimpleBlockStyle::Source, "&gt; quoted".to_string())
+        );
+        assert_eq!(
+            verbatim("[source]\n\"quoted\"\n-- someone"),
+            (
+                SimpleBlockStyle::Source,
+                "\"quoted\"\n-- someone".to_string()
+            )
+        );
+    }
+
+    #[test]
+    fn after_other_metadata_lines() {
+        // A comment line, a blank line, a block title, or an attribute entry
+        // between the style and the list-like line does not change the result.
+        assert_eq!(
+            verbatim("[source]\n// c\n* a"),
+            (SimpleBlockStyle::Source, "* a".to_string())
+        );
+        assert_eq!(
+            verbatim("[source]\n\n* a"),
+            (SimpleBlockStyle::Source, "* a".to_string())
+        );
+        assert_eq!(
+            verbatim("[source]\n.Title\n* a"),
+            (SimpleBlockStyle::Source, "* a".to_string())
+        );
+
+        let doc = Parser::default().parse("[source]\n:foo: bar\n* a");
+        assert_eq!(doc.warnings().count(), 0);
+        let blocks: Vec<_> = doc.child_blocks().collect();
+        assert_eq!(blocks.len(), 2);
+        assert!(matches!(blocks[0], Block::DocumentAttribute(_)));
+        let Block::Simple(simple) = blocks[1] else {
+            panic!("expected a simple block, got {:?}", blocks[1]);
+        };
+        assert_eq!(simple.style(), SimpleBlockStyle::Source);
+        assert_eq!(simple.content().rendered_html(), "* a");
+    }
+
+    #[test]
+    fn ends_at_blank_line() {
+        let doc = Parser::default().parse("[source]\n* a\nb\n\nafter");
+        let blocks: Vec<_> = doc.child_blocks().collect();
+        assert_eq!(blocks.len(), 2);
+
+        let Block::Simple(listing) = blocks[0] else {
+            panic!("expected a simple block, got {:?}", blocks[0]);
+        };
+        assert_eq!(listing.style(), SimpleBlockStyle::Source);
+        assert_eq!(listing.content().rendered_html(), "* a\nb");
+
+        let Block::Simple(after) = blocks[1] else {
+            panic!("expected a simple block, got {:?}", blocks[1]);
+        };
+        assert_eq!(after.style(), SimpleBlockStyle::Paragraph);
+        assert_eq!(after.content().rendered_html(), "after");
+    }
+
+    #[test]
+    fn section_title_still_wins() {
+        for source in [
+            "intro\n\n[literal]\n== Not a section\nmore",
+            "intro\n\n[listing]\n== Not a section\nmore",
+            "intro\n\n[source]\n== Not a section\nmore",
+        ] {
+            let doc = Parser::default().parse(source);
+            let blocks: Vec<_> = doc.child_blocks().collect();
+            assert_eq!(blocks.len(), 2, "blocks for {source:?}");
+
+            let Block::Section(section) = blocks[1] else {
+                panic!("expected a section for {source:?}, got {:?}", blocks[1]);
+            };
+            assert_eq!(section.section_title(), "Not a section");
+
+            let children: Vec<_> = section.child_blocks().collect();
+            assert_eq!(children.len(), 1);
+            let Block::Simple(more) = children[0] else {
+                panic!("expected a simple block, got {:?}", children[0]);
+            };
+            assert_eq!(more.style(), SimpleBlockStyle::Paragraph);
+            assert_eq!(more.content().rendered_html(), "more");
+        }
+    }
+
+    #[test]
+    fn delimiter_line_still_wins() {
+        // The style masquerades over the delimited block below it.
+        for source in ["[source]\n----\ncode\n----", "[source]\n--\ncode\n--"] {
+            let doc = Parser::default().parse(source);
+            let blocks: Vec<_> = doc.child_blocks().collect();
+            assert_eq!(blocks.len(), 1, "blocks for {source:?}");
+            assert!(
+                matches!(
+                    blocks[0],
+                    Block::RawDelimited(_) | Block::CompoundDelimited(_)
+                ),
+                "expected a delimited block for {source:?}, got {:?}",
+                blocks[0]
+            );
+            assert_eq!(
+                blocks[0].resolved_context().as_ref(),
+                "listing",
+                "for {source:?}"
+            );
+        }
+
+        let doc = Parser::default().parse("[source]\n|===\n|a\n|===");
+        let blocks: Vec<_> = doc.child_blocks().collect();
+        assert_eq!(blocks.len(), 1);
+        assert!(matches!(blocks[0], Block::Table(_)));
+    }
+
+    #[test]
+    fn later_block_lines_stay_verbatim() {
+        // Past the first line, a delimiter, an attribute list, an anchor, a
+        // block title, a comment, or an attribute entry is text too: the
+        // paragraph runs to the next blank line. (The first lines are long
+        // enough that a delimiter below them can't be a setext section
+        // underline, which Asciidoctor would try first.)
+        assert_eq!(
+            verbatim("[source]\n* a long line\n----\ncode\n----"),
+            (
+                SimpleBlockStyle::Source,
+                "* a long line\n----\ncode\n----".to_string()
+            )
+        );
+        assert_eq!(
+            verbatim("[listing]\na long line\n====\nb\n===="),
+            (
+                SimpleBlockStyle::Listing,
+                "a long line\n====\nb\n====".to_string()
+            )
+        );
+        assert_eq!(
+            verbatim("[listing]\na long line\n--\nb"),
+            (SimpleBlockStyle::Listing, "a long line\n--\nb".to_string())
+        );
+        assert_eq!(
+            verbatim("[literal]\na\n....\nb\n...."),
+            (SimpleBlockStyle::Literal, "a\n....\nb\n....".to_string())
+        );
+        assert_eq!(
+            verbatim("[source]\na\n|===\n|x\n|==="),
+            (SimpleBlockStyle::Source, "a\n|===\n|x\n|===".to_string())
+        );
+        assert_eq!(
+            verbatim("[source]\na\n[foo]\nb"),
+            (SimpleBlockStyle::Source, "a\n[foo]\nb".to_string())
+        );
+        assert_eq!(
+            verbatim("[source]\na\n[[id]]\nb"),
+            (SimpleBlockStyle::Source, "a\n[[id]]\nb".to_string())
+        );
+        assert_eq!(
+            verbatim("[source]\na\n.Title\nb"),
+            (SimpleBlockStyle::Source, "a\n.Title\nb".to_string())
+        );
+        assert_eq!(
+            verbatim("[source]\na\n// c\nb"),
+            (SimpleBlockStyle::Source, "a\n// c\nb".to_string())
+        );
+        assert_eq!(
+            verbatim("[source]\na\n:foo: bar\nb"),
+            (SimpleBlockStyle::Source, "a\n:foo: bar\nb".to_string())
+        );
+    }
+
+    #[test]
+    fn list_continuation_line_still_ends_it() {
+        let doc = Parser::default().parse("[source]\na long line\n+\nb");
+        let blocks: Vec<_> = doc.child_blocks().collect();
+        assert_eq!(blocks.len(), 2);
+
+        let Block::Simple(listing) = blocks[0] else {
+            panic!("expected a simple block, got {:?}", blocks[0]);
+        };
+        assert_eq!(listing.style(), SimpleBlockStyle::Source);
+        assert_eq!(listing.content().rendered_html(), "a long line");
+
+        let Block::Simple(after) = blocks[1] else {
+            panic!("expected a simple block, got {:?}", blocks[1]);
+        };
+        assert_eq!(after.style(), SimpleBlockStyle::Paragraph);
+        assert_eq!(after.content().rendered_html(), "+\nb");
+    }
+
+    #[test]
+    fn attached_to_list_item() {
+        let doc = Parser::default().parse("* item\n+\n[source]\nNOTE: x\n- y");
+        assert_eq!(doc.warnings().count(), 0);
+
+        let blocks: Vec<_> = doc.child_blocks().collect();
+        assert_eq!(blocks.len(), 1);
+        let Block::List(list) = blocks[0] else {
+            panic!("expected a list, got {:?}", blocks[0]);
+        };
+
+        let items: Vec<_> = list.child_blocks().collect();
+        assert_eq!(items.len(), 1);
+
+        let item_blocks: Vec<_> = items[0].child_blocks().collect();
+        assert_eq!(item_blocks.len(), 2);
+        let Block::Simple(listing) = item_blocks[1] else {
+            panic!("expected a simple block, got {:?}", item_blocks[1]);
+        };
+        assert_eq!(listing.style(), SimpleBlockStyle::Source);
+        assert_eq!(listing.content().rendered_html(), "NOTE: x\n- y");
+    }
+
+    #[test]
+    fn language_without_style_is_not_verbatim() {
+        // `[,ruby]` promotes only a delimited listing block, so a list below
+        // it is still a list.
+        let doc = Parser::default().parse("[,ruby]\n* a");
+        let blocks: Vec<_> = doc.child_blocks().collect();
+        assert_eq!(blocks.len(), 1);
+        assert!(matches!(blocks[0], Block::List(_)));
+    }
+}
