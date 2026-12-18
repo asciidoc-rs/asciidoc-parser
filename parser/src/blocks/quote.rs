@@ -14,7 +14,7 @@ use crate::{
     inlines::InlineNode,
     internal::debug::DebugSliceReference,
     parser::{InlineRenderer, ReferenceResolver, ReferenceWarnings},
-    span::MatchedItem,
+    span::{MatchedItem, SpanCursor},
     strings::CowStr,
     warnings::{MatchAndWarnings, Warning, WarningType},
 };
@@ -472,12 +472,17 @@ impl<'src> QuoteBlock<'src> {
         // Each line is kept as a span of the document source (a stripped marker
         // only shortens it from the front), so an attribution line's tree can
         // carry document-relative spans.
+        //
+        // The lines are sliced in order through a forward-only cursor: slicing
+        // each from the start of `chunk` would rescan every line before it,
+        // making a long blockquote quadratic to parse.
+        let mut cursor = SpanCursor::new(chunk);
         let mut line_start = 0;
         let mut lines: Vec<Span<'src>> = chunk
             .data()
             .split('\n')
             .map(|line| {
-                let line_span = chunk.slice(line_start..line_start + line.len());
+                let line_span = cursor.slice(line_start..line_start + line.len());
                 line_start += line.len() + 1;
 
                 if line == ">" {
@@ -1513,6 +1518,17 @@ mod tests {
                 timed_parse(&format!("Text\n\n* z\n{}", unit.repeat(units))).1
             });
         }
+    }
+
+    #[test]
+    fn long_markdown_blockquote_parses_in_roughly_linear_time() {
+        use crate::tests::linear_time::{assert_roughly_linear, timed_parse};
+
+        // Each `>` line is located in the document source; locating each one
+        // from the start of the blockquote would make this quadratic.
+        assert_roughly_linear("repeated \"> text\\n\"", 5_000, |units| {
+            timed_parse(&format!("{}> -- Somebody\n", "> text\n".repeat(units))).1
+        });
     }
 
     #[test]
