@@ -93,6 +93,11 @@ pub use table::{
 mod toc;
 pub use toc::TocBlock;
 
+mod source_language;
+pub(crate) use source_language::{
+    fenced_code_attrlist, promoted_listing_attrlist, source_block_attrlist,
+};
+
 mod verbatim_indent;
 pub(crate) use verbatim_indent::adjust_verbatim_indentation;
 

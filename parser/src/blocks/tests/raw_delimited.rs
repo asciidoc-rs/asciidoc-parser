@@ -791,7 +791,23 @@ mod fenced {
                 number: None,
                 anchor: None,
                 anchor_reftext: None,
-                attrlist: None,
+                // A fenced code block is always a source block (as in
+                // Asciidoctor), so a `source` style is synthesized for it,
+                // anchored to the end of the opening fence.
+                attrlist: Some(Attrlist {
+                    attributes: &[ElementAttribute {
+                        name: None,
+                        value: "source",
+                        shorthand_items: &["source"],
+                    }],
+                    anchor: None,
+                    source: Span {
+                        data: "",
+                        line: 1,
+                        col: 4,
+                        offset: 3,
+                    },
+                },),
                 substitution_group: SubstitutionGroup::Verbatim,
             })
         );
@@ -802,7 +818,7 @@ mod fenced {
         assert_eq!(mi.item.rendered_html_content(), Some(""));
         assert_eq!(mi.item.raw_context().as_ref(), "listing");
         assert_eq!(mi.item.resolved_context().as_ref(), "listing");
-        assert!(mi.item.declared_style().is_none());
+        assert_eq!(mi.item.declared_style(), Some("source"));
         assert_eq!(mi.item.substitution_group(), SubstitutionGroup::Verbatim);
     }
 
@@ -841,7 +857,23 @@ mod fenced {
                 number: None,
                 anchor: None,
                 anchor_reftext: None,
-                attrlist: None,
+                // A fenced code block is always a source block (as in
+                // Asciidoctor), so a `source` style is synthesized for it,
+                // anchored to the end of the opening fence.
+                attrlist: Some(Attrlist {
+                    attributes: &[ElementAttribute {
+                        name: None,
+                        value: "source",
+                        shorthand_items: &["source"],
+                    }],
+                    anchor: None,
+                    source: Span {
+                        data: "",
+                        line: 1,
+                        col: 4,
+                        offset: 3,
+                    },
+                },),
                 substitution_group: SubstitutionGroup::Verbatim,
             })
         );
@@ -1551,6 +1583,256 @@ mod verbatim_indent {
                 WarningType::UnterminatedDelimitedBlock,
                 WarningType::IndentWidthClamped("indent".to_string(), 256),
             ]
+        );
+    }
+}
+
+mod source_language {
+    //! The `source-language` document attribute, which promotes a listing
+    //! block with no explicit style to a source block and supplies the
+    //! language of a source or fenced code block that has none of its own
+    //! (Asciidoctor's `Parser.next_block`, `:listing`/`:source` and
+    //! `:fenced_code` arms). Expected values were checked against
+    //! Asciidoctor 2.0.26.
+
+    use pretty_assertions_sorted::assert_eq;
+
+    use crate::{
+        Parser,
+        blocks::{Block, FindBlocks, IsBlock},
+        tests::assert_dom::assert_css,
+    };
+
+    /// The resolved facts of the document's first listing block: its declared
+    /// style, its language, and its rendered content.
+    fn facts(source: &str) -> (Option<String>, Option<String>, String) {
+        let doc = Parser::default().parse(source);
+        let block = doc
+            .descendant_blocks()
+            .find(|b| b.raw_context().as_ref() == "listing")
+            .unwrap();
+        (
+            block.declared_style().map(str::to_string),
+            language(block),
+            block.rendered_html_content().unwrap().to_string(),
+        )
+    }
+
+    fn language(block: &Block<'_>) -> Option<String> {
+        block
+            .attrlist()
+            .and_then(|a| a.named_or_positional_attribute("language", 2))
+            .map(|a| a.value().to_string())
+    }
+
+    fn some(s: &str) -> Option<String> {
+        Some(s.to_string())
+    }
+
+    #[test]
+    fn promotes_unstyled_listing_block() {
+        assert_eq!(
+            facts(":source-language: ruby\n\n----\nx\n----\n"),
+            (some("source"), some("ruby"), "x".to_string())
+        );
+    }
+
+    #[test]
+    fn promotes_listing_block_in_nested_context() {
+        assert_eq!(
+            facts(":source-language: ruby\n\n====\n----\nx\n----\n====\n"),
+            (some("source"), some("ruby"), "x".to_string())
+        );
+    }
+
+    #[test]
+    fn no_promotion_without_source_language() {
+        assert_eq!(facts("----\nx\n----\n"), (None, None, "x".to_string()));
+
+        // Unsetting the attribute undoes it.
+        assert_eq!(
+            facts(":source-language: ruby\n:source-language!:\n\n----\nx\n----\n"),
+            (None, None, "x".to_string())
+        );
+    }
+
+    #[test]
+    fn empty_source_language_still_promotes() {
+        // An empty value is truthy in Ruby, so Asciidoctor promotes the block
+        // with an empty language (`class="language-"`).
+        assert_eq!(
+            facts(":source-language:\n\n----\nx\n----\n"),
+            (some("source"), some(""), "x".to_string())
+        );
+    }
+
+    #[test]
+    fn source_language_value_has_attribute_references_expanded() {
+        assert_eq!(
+            facts(":lang: go\n:source-language: {lang}\n\n----\nx\n----\n"),
+            (some("source"), some("go"), "x".to_string())
+        );
+    }
+
+    #[test]
+    fn explicit_listing_style_is_not_promoted() {
+        assert_eq!(
+            facts(":source-language: ruby\n\n[listing]\n----\nx\n----\n"),
+            (some("listing"), None, "x".to_string())
+        );
+        assert_eq!(
+            facts(":source-language: ruby\n\n[listing]\n--\nx\n--\n"),
+            (some("listing"), None, "x".to_string())
+        );
+    }
+
+    #[test]
+    fn second_positional_language_promotes_and_wins() {
+        assert_eq!(
+            facts("[,python]\n----\nx\n----\n"),
+            (some("source"), some("python"), "x".to_string())
+        );
+        assert_eq!(
+            facts(":source-language: ruby\n\n[,python]\n----\nx\n----\n"),
+            (some("source"), some("python"), "x".to_string())
+        );
+    }
+
+    #[test]
+    fn promotion_replaces_named_language() {
+        // Asciidoctor assigns `attributes['language']` on promotion, so the
+        // document's language replaces a named `language` on the block.
+        assert_eq!(
+            facts(":source-language: ruby\n\n[language=python]\n----\nx\n----\n"),
+            (some("source"), some("ruby"), "x".to_string())
+        );
+    }
+
+    #[test]
+    fn promotion_keeps_shorthand_and_named_attributes() {
+        let doc = Parser::default()
+            .parse(":source-language: ruby\n\n[#foo.bar%nowrap,subs=+quotes]\n----\n*x*\n----\n");
+        let block = doc.child_blocks().next().unwrap();
+        assert_eq!(block.declared_style(), Some("source"));
+        assert_eq!(language(block), some("ruby"));
+        assert_eq!(block.id(), Some("foo"));
+        assert_eq!(block.roles(), vec!["bar"]);
+        assert_eq!(block.options(), vec!["nowrap"]);
+        assert_eq!(block.rendered_html_content(), Some("<strong>x</strong>"));
+        assert_css(
+            &doc,
+            "#foo.listingblock.bar pre.nowrap > code.language-ruby[data-lang=\"ruby\"]",
+            1,
+        );
+    }
+
+    #[test]
+    fn source_block_without_language_takes_source_language() {
+        assert_eq!(
+            facts(":source-language: ruby\n\n[source]\n----\nx\n----\n"),
+            (some("source"), some("ruby"), "x".to_string())
+        );
+        assert_eq!(
+            facts(":source-language: ruby\n\n[source]\n--\nx\n--\n"),
+            (some("source"), some("ruby"), "x".to_string())
+        );
+        assert_eq!(
+            facts("[source]\n----\nx\n----\n"),
+            (some("source"), None, "x".to_string())
+        );
+    }
+
+    #[test]
+    fn source_block_keeps_its_own_language() {
+        assert_eq!(
+            facts(":source-language: ruby\n\n[source,py]\n----\nx\n----\n"),
+            (some("source"), some("py"), "x".to_string())
+        );
+        assert_eq!(
+            facts(":source-language: ruby\n\n[source,language=py]\n----\nx\n----\n"),
+            (some("source"), some("py"), "x".to_string())
+        );
+    }
+
+    #[test]
+    fn fenced_code_block_takes_source_language() {
+        assert_eq!(
+            facts(":source-language: ruby\n\n```\nx\n```\n"),
+            (some("source"), some("ruby"), "x".to_string())
+        );
+        assert_eq!(
+            facts(":source-language: ruby\n\n```py\nx\n```\n"),
+            (some("source"), some("py"), "x".to_string())
+        );
+        assert_eq!(
+            facts("```\nx\n```\n"),
+            (some("source"), None, "x".to_string())
+        );
+    }
+
+    #[test]
+    fn fenced_code_block_with_attrlist_is_a_source_block() {
+        let doc = Parser::default().parse(":source-language: ruby\n\n[#a]\n```\nx\n```\n");
+        let block = doc.child_blocks().next().unwrap();
+        assert_eq!(block.declared_style(), Some("source"));
+        assert_eq!(block.id(), Some("a"));
+        assert_eq!(language(block), some("ruby"));
+
+        // The fence's own language wins over the document's.
+        assert_eq!(
+            facts(":source-language: ruby\n\n[#a]\n```py\nx\n```\n"),
+            (some("source"), some("py"), "x".to_string())
+        );
+        assert_eq!(
+            facts("[#a]\n```\nx\n```\n"),
+            (some("source"), None, "x".to_string())
+        );
+    }
+
+    #[test]
+    fn renders_language_like_asciidoctor() {
+        let doc = Parser::default().parse(":source-language: ruby\n\n----\nx\n----\n");
+        assert_css(
+            &doc,
+            ".listingblock pre > code.language-ruby[data-lang=\"ruby\"]",
+            1,
+        );
+    }
+
+    #[test]
+    fn source_indent_applies_to_promoted_listing_block() {
+        assert_eq!(
+            facts(":source-language: ruby\n:source-indent: 1\n\n----\n    a\n----\n").2,
+            " a"
+        );
+        assert_eq!(
+            facts(":source-indent: 1\n\n[,py]\n----\n    a\n----\n").2,
+            " a"
+        );
+    }
+
+    #[test]
+    fn source_indent_yields_to_block_indent() {
+        assert_eq!(
+            facts(":source-language: ruby\n:source-indent: 1\n\n[indent=0]\n----\n    a\n----\n").2,
+            "a"
+        );
+    }
+
+    #[test]
+    fn source_indent_does_not_apply_to_unpromoted_listing_block() {
+        assert_eq!(facts(":source-indent: 1\n\n----\n    a\n----\n").2, "    a");
+        assert_eq!(
+            facts(":source-language: ruby\n:source-indent: 1\n\n[listing]\n----\n    a\n----\n").2,
+            "    a"
+        );
+    }
+
+    #[test]
+    fn source_indent_applies_to_fenced_code_block_under_source_language() {
+        assert_eq!(
+            facts(":source-language: ruby\n:source-indent: 1\n\n```\n    a\n```\n").2,
+            " a"
         );
     }
 }

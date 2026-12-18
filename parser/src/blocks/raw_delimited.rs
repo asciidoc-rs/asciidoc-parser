@@ -3,7 +3,8 @@ use crate::{
     attributes::Attrlist,
     blocks::{
         ChildBlocks, CommonMetadata, ContentModel, IsBlock, IsBlockSealed,
-        adjust_verbatim_indentation, caption::assign_block_caption, metadata::BlockMetadata,
+        adjust_verbatim_indentation, caption::assign_block_caption, fenced_code_attrlist,
+        metadata::BlockMetadata, promoted_listing_attrlist, source_block_attrlist,
     },
     content::{Content, SubstitutionGroup},
     inlines::InlineNode,
@@ -29,12 +30,24 @@ use crate::{
 /// listing block. Like the open-block delimiter, it has a fixed length; four
 /// or more backticks are not a fence.
 ///
-/// A language may be declared on the opening fence (`` ```ruby ``). This is a
-/// shorthand for a source block — equivalent to `[source,ruby]` over a listing
-/// block — so the synthesized attribute list carries the `source` block style
-/// and the language, and the closing fence is a bare `` ``` ``. This parser
-/// records the language for a downstream renderer but performs no syntax
-/// highlighting itself.
+/// A fenced code block is a shorthand for a source block, so its attribute
+/// list always carries the `source` block style (synthesized when the author
+/// gave none). A language may be declared on the opening fence
+/// (`` ```ruby ``) — equivalent to `[source,ruby]` over a listing block —
+/// and the closing fence is then a bare `` ``` ``. This parser records the
+/// language for a downstream renderer but performs no syntax highlighting
+/// itself.
+///
+/// The `source-language` document attribute supplies the language of a
+/// fenced code block or `[source]` block that has none of its own, and it
+/// promotes a `----` listing block with no explicit style to a source block
+/// (as a second positional attribute, `[,ruby]`, also does): its style
+/// becomes `source`. A source block's language is read from its named
+/// `language` attribute or, failing that, its second positional attribute;
+/// a language this parser resolves for the block is recorded in one of the
+/// two. An explicit
+/// `[listing]` style is never promoted. A source block reached any of these
+/// ways honors the `source-indent` document attribute.
 ///
 /// In addition, an open-block delimiter (`--`) is recognized here when it
 /// carries a verbatim masquerade style: `source` or `listing` (parsed as a
@@ -142,10 +155,9 @@ impl<'src> RawDelimitedBlock<'src> {
         // (```ruby), whose closing fence is a bare ``` — set below.
         let mut close_delimiter = delimiter_data;
 
-        // The attribute list synthesized for a language-aware fenced code
-        // block. For every other block the author's own attribute list
-        // (if any) is used.
-        let mut fenced_attrlist: Option<Attrlist<'src>> = None;
+        // The language declared on the opening fence of a language-aware
+        // fenced code block (```ruby).
+        let mut fence_language: Option<Span<'src>> = None;
 
         // A `--` open-block delimiter normally forms a compound (open) block,
         // but a verbatim masquerade style (`source`, `listing`, or
@@ -171,14 +183,11 @@ impl<'src> RawDelimitedBlock<'src> {
             // A fenced code block whose opening fence carries a language
             // (```ruby) is shorthand for a source block: `[source,<language>]`
             // over a listing block. The closing fence is a bare ``` (the
-            // language appears only on the opening fence). When the author has
-            // not supplied their own attribute list, synthesize the equivalent
-            // `[source,<language>]` so a downstream renderer can resolve the
-            // source language; an explicit attribute list takes precedence.
+            // language appears only on the opening fence). The language is
+            // recorded on the block's attribute list below so a downstream
+            // renderer can resolve it.
             close_delimiter = "```";
-            if metadata.attrlist.is_none() {
-                fenced_attrlist = Some(Attrlist::source_with_language(language));
-            }
+            fence_language = Some(language);
             (
                 ContentModel::Verbatim,
                 "listing",
@@ -220,9 +229,51 @@ impl<'src> RawDelimitedBlock<'src> {
             block_type
         };
 
-        // The block's effective attribute list: the one synthesized for a
-        // language-aware fenced code block, or otherwise the author's own list.
-        let attrlist = fenced_attrlist.or_else(|| metadata.attrlist.clone());
+        // The block's effective attribute list, and whether it is a source
+        // block. As in Asciidoctor's `Parser.next_block`:
+        //
+        // * a fenced code block is always a source block, whose language is the
+        //   one on its opening fence or else the `source-language` document
+        //   attribute;
+        // * a `source`-styled listing block with no language of its own takes
+        //   the `source-language` document attribute; and
+        // * a listing block with *no* explicit style is promoted to a source
+        //   block when it has a language: its second positional attribute
+        //   (`[,ruby]`) or else the `source-language` document attribute. An
+        //   explicit style (`[listing]`) is never promoted.
+        //
+        // Every other block keeps the author's own attribute list.
+        let empty_source = delimiter.item.discard_all();
+        let (attrlist, is_source) = if context != "listing" {
+            (metadata.attrlist.clone(), false)
+        } else if delimiter_data.starts_with("```") {
+            let attrlist = fenced_code_attrlist(
+                metadata.attrlist.as_ref(),
+                fence_language,
+                empty_source,
+                parser,
+            );
+            (Some(attrlist), true)
+        } else {
+            match metadata.attrlist.as_ref().and_then(|a| a.block_style()) {
+                Some("source") => (
+                    metadata
+                        .attrlist
+                        .clone()
+                        .map(|a| source_block_attrlist(a, parser)),
+                    true,
+                ),
+                Some(_) => (metadata.attrlist.clone(), false),
+                None => match promoted_listing_attrlist(
+                    metadata.attrlist.as_ref(),
+                    empty_source,
+                    parser,
+                ) {
+                    Some(attrlist) => (Some(attrlist), true),
+                    None => (metadata.attrlist.clone(), false),
+                },
+            }
+        };
 
         // Assign the caption (and its number) from the block's context. Among
         // the raw delimited contexts only `listing` is captionable (a `source`
@@ -235,12 +286,8 @@ impl<'src> RawDelimitedBlock<'src> {
         let number = caption.as_ref().and_then(|c| c.number);
         let caption = caption.map(|c| c.prefix);
 
-        // A source block (a `source`-styled listing, or any fenced code block)
-        // falls back to the `source-indent` document attribute when it has no
-        // `indent` attribute of its own.
-        let is_source = context == "listing"
-            && (delimiter_data.starts_with("```")
-                || attrlist.as_ref().and_then(|a| a.block_style()) == Some("source"));
+        // A source block (resolved above) falls back to the `source-indent`
+        // document attribute when it has no `indent` attribute of its own.
 
         // Build the block's content from its source span, applying the
         // verbatim `indent`/`tabsize` adjustments (and recording a warning for

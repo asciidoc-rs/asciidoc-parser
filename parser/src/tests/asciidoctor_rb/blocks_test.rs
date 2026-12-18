@@ -3333,11 +3333,6 @@ mod preformatted_blocks {
         );
     }
 
-    // NOTE: divergence from Asciidoctor. This crate does not promote a listing
-    // block with an implicit style and a language positional argument to a
-    // source block. Kept `#[ignore]`d with the Ruby-intended assertions.
-    // TODO: promote `[,lang]` listing blocks to source blocks.
-    #[ignore]
     #[test]
     fn listing_block_without_an_explicit_style_and_with_a_second_positional_argument_should_be_promoted_to_a_source_block()
      {
@@ -3370,10 +3365,6 @@ mod preformatted_blocks {
         );
     }
 
-    // NOTE: divergence from Asciidoctor (see the `[,lang]` promotion case): a
-    // listing block is not promoted to source when `source-language` is set.
-    // TODO: promote listing blocks to source when `source-language` is set.
-    #[ignore]
     #[test]
     fn listing_block_without_an_explicit_style_should_be_promoted_to_a_source_block_if_source_language_is_set()
      {
@@ -3397,11 +3388,20 @@ mod preformatted_blocks {
 
         let doc =
             Parser::default().parse(":source-language: ruby\n\n----\nputs 'Hello, Ruby!'\n----\n");
-        let block = doc
+        let matches: Vec<_> = doc
             .child_blocks()
-            .find(|b| b.raw_context().as_ref() == "listing")
-            .unwrap();
-        assert_eq!(block.declared_style(), Some("source"));
+            .filter(|b| {
+                b.raw_context().as_ref() == "listing" && b.resolved_style() == Some("source")
+            })
+            .collect();
+        assert_eq!(matches.len(), 1);
+        assert_eq!(
+            matches[0]
+                .attrlist()
+                .and_then(|a| a.named_or_positional_attribute("language", 2))
+                .map(|v| v.value().to_string()),
+            Some("ruby".to_string())
+        );
     }
 
     #[test]
@@ -7261,12 +7261,6 @@ mod source_code {
 "#
     );
 
-    // NOTE: divergence from Asciidoctor. A fenced code block with no language
-    // is not given the `source` style by this crate (its `declared_style()`
-    // is `None`), so no `<code>` element is rendered. Kept `#[ignore]`d
-    // with the Ruby-intended assertions.
-    // TODO: assign the `source` style to a language-less fenced code block.
-    #[ignore]
     #[test]
     fn should_support_fenced_code_block_using_backticks() {
         verifies!(
@@ -7293,6 +7287,15 @@ mod source_code {
         );
 
         let doc = Parser::default().parse("```\nputs \"Hello, World!\"\n```\n");
+        let block = doc.child_blocks().next().unwrap();
+        assert_eq!(block.raw_context().as_ref(), "listing");
+        assert_eq!(block.declared_style(), Some("source"));
+        assert_eq!(
+            block
+                .attrlist()
+                .and_then(|a| a.named_or_positional_attribute("language", 2)),
+            None
+        );
         assert_css(&doc, ".listingblock", 1);
         assert_css(&doc, ".listingblock pre code", 1);
         assert_css(&doc, ".listingblock pre code:not([class])", 1);
