@@ -359,15 +359,28 @@ impl LevelContext {
         enclosing: Self,
         masked: Masked<'_>,
     ) -> Vec<Self> {
-        let mut has_transparent = false;
+        // Which nodes are transparent spans, recorded as the first pass meets
+        // them so that each span is probed ([`styled_boundaries`] renders an
+        // unquoted one) once rather than once per question.
+        let mut transparent = vec![false; nodes.len()];
 
         let mut contexts: Vec<Self> = nodes
             .iter()
-            .map(|node| match node {
-                InlineNode::Styled(styled) => {
-                    has_transparent |= styled_boundaries(styled).is_none();
-                    Self::inside_styled(styled, enclosing)
-                }
+            .zip(&mut transparent)
+            .map(|(node, transparent)| match node {
+                InlineNode::Styled(styled) => match styled_boundaries(styled) {
+                    Some((before, after)) => Self {
+                        before: Some(before),
+                        after: Some(after),
+                    },
+
+                    // What [`inside_styled`](Self::inside_styled) answers for
+                    // a span with no markup of its own.
+                    None => {
+                        *transparent = true;
+                        enclosing
+                    }
+                },
 
                 InlineNode::Ref(_) => Self::INSIDE_REF,
 
@@ -375,22 +388,20 @@ impl LevelContext {
             })
             .collect();
 
-        if !has_transparent {
+        if !transparent.contains(&true) {
             return contexts;
         }
 
         let (s, pieces) = build_match_string(nodes, masked);
 
         // `build_match_string` contributes exactly one [`Piece`] per node, in
-        // order, so the three sequences line up and no lookup is needed.
-        for ((context, piece), node) in contexts.iter_mut().zip(&pieces).zip(nodes) {
-            let InlineNode::Styled(styled) = node else {
+        // order, so the four sequences line up and no lookup is needed.
+        for (((context, piece), node), transparent) in
+            contexts.iter_mut().zip(&pieces).zip(nodes).zip(transparent)
+        {
+            let (InlineNode::Styled(styled), true) = (node, transparent) else {
                 continue;
             };
-
-            if styled_boundaries(styled).is_some() {
-                continue;
-            }
 
             // Read from before the span's **own** opening character. A
             // transparent span presents its body's first character to whatever
@@ -904,16 +915,27 @@ fn apply_quote_sub<'src>(
     // never touched. This loop runs once per sub, so what it avoids is
     // moving every node of every span-bearing level once per sub in
     // `quote_subs`'s list.
+    //
+    // A span whose children this sub cannot change is not descended into at
+    // all ([`sub_may_change_span`]), and a level holding no other kind of span
+    // skips the context derivation too. That derivation renders every span
+    // through the built-in backend ([`styled_boundaries`]), once per sub, so a
+    // level dense with spans whose bodies hold none of this sub's markers
+    // (`[x]+a+ ` repeated, whose bodies are masked placeholders) would
+    // otherwise pay a render per span per sub for descents that each return
+    // at once.
     let mut changed = false;
 
     if nodes
         .iter()
-        .any(|node| matches!(node, InlineNode::Styled(_)))
+        .any(|node| matches!(node, InlineNode::Styled(styled) if sub_may_change_span(styled, sub)))
     {
         let contexts = LevelContext::child_contexts(nodes, ctx, Masked::UNKNOWN);
 
         for (node, inner) in nodes.iter_mut().zip(contexts) {
-            if let InlineNode::Styled(styled) = node {
+            if let InlineNode::Styled(styled) = node
+                && sub_may_change_span(styled, sub)
+            {
                 let mut child_level = None;
                 changed |= apply_quote_sub(
                     sub,
@@ -932,6 +954,24 @@ fn apply_quote_sub<'src>(
     }
 
     changed | match_level(sub, nodes, root, parser, ctx, level)
+}
+
+/// Reports whether [`apply_quote_sub`] descending into `styled` with `sub`
+/// could change anything — `false` only where that descent provably returns
+/// at once, unchanged, so skipping it is exact rather than a heuristic.
+///
+/// A child level holding a span of its own is always descended into (that
+/// span's children are a further level this answer does not look at). One
+/// holding none has nothing to descend into, so its whole visit is
+/// [`match_level`], whose first act is the [`level_may_match_sub`] gate tested
+/// here: the children's own context — the one input this skips computing —
+/// is never read before it.
+fn sub_may_change_span(styled: &Styled<'_>, sub: &QuoteSub) -> bool {
+    styled
+        .children
+        .iter()
+        .any(|child| matches!(child, InlineNode::Styled(_)))
+        || level_may_match_sub(&styled.children, sub)
 }
 
 /// One leaf/opaque node's placement in a level's reconstructed match string.

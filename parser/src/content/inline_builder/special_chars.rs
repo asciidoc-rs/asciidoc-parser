@@ -427,12 +427,30 @@ fn as_pre_escape<'src>(node: InlineNode<'src>) -> InlineNode<'src> {
 /// [`SplicedSpecials`](super::attribute_refs::SplicedSpecials) — and
 /// [`classify_unescaped_specials`] runs only for an order with no such step),
 /// and a [`Stem`](crate::inlines::Stem) node has no other origin at all.
+///
+/// The list comes back **sorted**, so a lookup is a binary search
+/// ([`is_masked`]) rather than a scan: every node of a level asks about
+/// itself, and a level dense with wrappers (`[x]+a+ ` repeated) would
+/// otherwise pay for one scan of every wrapper per wrapper.
 pub(super) fn masked_locations(nodes: &[InlineNode<'_>]) -> Vec<(usize, usize)> {
-    nodes
+    let mut masked: Vec<(usize, usize)> = nodes
         .iter()
         .filter(|node| matches!(node, InlineNode::Styled(_)))
         .map(|node| identity(node))
-        .collect()
+        .collect();
+
+    // The nodes are already in source order, so this normally finds the list
+    // sorted and costs one pass; it is here so the binary search never depends
+    // on that.
+    masked.sort_unstable();
+
+    masked
+}
+
+/// Reports whether `identity` is in `masked`, a list [`masked_locations`]
+/// sorted.
+fn is_masked(masked: &[(usize, usize)], identity: (usize, usize)) -> bool {
+    masked.binary_search(&identity).is_ok()
 }
 
 /// What a caller can say about which [`Styled`](crate::inlines::Styled) nodes
@@ -464,8 +482,10 @@ impl<'a> Masked<'a> {
     pub(super) const UNKNOWN: Self = Self(None);
 
     /// The identity of every extraction-pass wrapper in this content, as
-    /// [`masked_locations`] collected it.
+    /// [`masked_locations`] collected it — sorted, which the lookup relies on.
     pub(super) fn known(locations: &'a [(usize, usize)]) -> Self {
+        debug_assert!(locations.is_sorted(), "a masked list must be sorted");
+
         Self(Some(locations))
     }
 
@@ -474,7 +494,7 @@ impl<'a> Masked<'a> {
     /// unknown identity names nothing.
     pub(super) fn covers(self, location: Span<'_>) -> bool {
         self.0
-            .is_some_and(|masked| masked.contains(&span_identity(location)))
+            .is_some_and(|masked| is_masked(masked, span_identity(location)))
     }
 
     /// Reports whether what a sibling reads beside the node at `location` is
@@ -499,7 +519,7 @@ fn covers_masked(node: &InlineNode<'_>, masked: &[(usize, usize)]) -> bool {
     let hidden = match node {
         InlineNode::Raw { .. } | InlineNode::Stem(_) => true,
         InlineNode::Ref(reference) => reference.variant == RefVariant::Xref,
-        _ => masked.contains(&identity(node)),
+        _ => is_masked(masked, identity(node)),
     };
 
     if hidden {
