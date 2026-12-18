@@ -3838,13 +3838,9 @@ mod tests {
     #![allow(clippy::unwrap_used)]
 
     use crate::{
-        attributes::Attrlist,
         blocks::Block,
-        inlines::{Callout, Footnote, Image, IndexTerm, Ref},
-        parser::{
-            CharacterReplacementType, InlineRenderer, QuoteScope, QuoteType, SpecialCharacter,
-            XrefRenderParams,
-        },
+        inlines::{Anchor, Callout, Footnote, Image, IndexTerm, Ref, Stem, Styled},
+        parser::{CharacterReplacementType, InlineRenderer, SpecialCharacter, XrefRenderParams},
         strings::CowStr,
         tests::prelude::*,
     };
@@ -4906,16 +4902,12 @@ mod tests {
             }
         }
 
-        fn render_styled(
-            &self,
-            _type_: QuoteType,
-            _scope: QuoteScope,
-            _attrlist: &Attrlist<'_>,
-            _id: Option<String>,
-            body: &str,
-            dest: &mut String,
-        ) {
+        fn render_styled(&self, _styled: &Styled<'_>, body: &str, dest: &mut String) {
             dest.push_str(body);
+        }
+
+        fn render_stem(&self, stem: &Stem<'_>, dest: &mut String) {
+            dest.push_str(&stem.value);
         }
 
         fn render_character_replacement(
@@ -4951,8 +4943,8 @@ mod tests {
             dest.push_str("[LINK]");
         }
 
-        fn render_anchor(&self, id: &str, _reftext: Option<String>, dest: &mut String) {
-            dest.push_str(&format!("[ANCHOR:{}]", id));
+        fn render_anchor(&self, anchor: &Anchor<'_>, _reftext: Option<&str>, dest: &mut String) {
+            dest.push_str(&format!("[ANCHOR:{}]", anchor.id));
         }
 
         fn render_xref(&self, params: &XrefRenderParams, dest: &mut String) {

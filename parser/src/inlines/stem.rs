@@ -14,7 +14,7 @@ pub struct Stem<'src> {
     /// rather than the untouched source slice: STEM is an implicit
     /// passthrough (extracted before every other step), so nothing further
     /// acts on this text before the fold wraps it via
-    /// `render_styled`.
+    /// [`InlineRenderer::render_stem`](crate::parser::InlineRenderer::render_stem).
     ///
     /// [`SubstitutionGroup::Stem`]: crate::content::SubstitutionGroup::Stem
     pub value: CowStr<'src>,

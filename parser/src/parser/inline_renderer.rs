@@ -4,7 +4,10 @@ use regex::Regex;
 
 use crate::{
     attributes::Attrlist,
-    inlines::{Callout, CalloutGuard, Footnote, Image, IndexTerm, Ref},
+    inlines::{
+        Anchor, Callout, CalloutGuard, Footnote, Image, IndexTerm, Ref, Stem, StemNotation,
+        StyleVariant, Styled,
+    },
     parser::{
         DerivedReference, RenderContext, ResolvedReference, SafeMode, XrefSignifier, XrefStyle,
     },
@@ -74,20 +77,32 @@ pub trait InlineRenderer: Debug + Send + Sync {
     /// Renders a formatted span — a [`Styled`] node, which is what the
     /// [quotes substitution] recognizes.
     ///
+    /// The node says what kind of span this is
+    /// ([`variant`](Styled::variant), [`form`](Styled::form)) and carries its
+    /// [`id`](Styled::id), [`roles`](Styled::roles), and full attribute list
+    /// ([`attrs`](Styled::attrs)). `body` is the span's content *rendered* —
+    /// the fold of [`Styled::children`] — which is why it arrives alongside
+    /// the node rather than on it.
+    ///
     /// The renderer should write the appropriate rendering to `dest`.
     ///
-    /// [`Styled`]: crate::inlines::Styled
     /// [quotes substitution]: https://docs.asciidoctor.org/asciidoc/latest/subs/quotes/
-    fn render_styled(
-        &self,
-        type_: QuoteType,
-        scope: QuoteScope,
-        attrlist: &Attrlist<'_>,
-        id: Option<String>,
-        body: &str,
-        dest: &mut String,
-    ) {
-        DEFAULT_HTML_RENDERER.render_styled(type_, scope, attrlist, id, body, dest);
+    fn render_styled(&self, styled: &Styled<'_>, body: &str, dest: &mut String) {
+        DEFAULT_HTML_RENDERER.render_styled(styled, body, dest);
+    }
+
+    /// Renders an inline [STEM] expression (`stem:[…]`, `asciimath:[…]`,
+    /// `latexmath:[…]`).
+    ///
+    /// The expression to emit is the node's [`value`](Stem::value), which
+    /// already has the macro's substitutions applied; its
+    /// [`notation`](Stem::notation) says which math delimiters to wrap it in.
+    ///
+    /// The renderer should write the appropriate rendering to `dest`.
+    ///
+    /// [STEM]: https://docs.asciidoctor.org/asciidoc/latest/stem/
+    fn render_stem(&self, stem: &Stem<'_>, dest: &mut String) {
+        DEFAULT_HTML_RENDERER.render_stem(stem, dest);
     }
 
     /// Renders the content of a [character replacement].
@@ -203,12 +218,19 @@ pub trait InlineRenderer: Debug + Send + Sync {
         DEFAULT_HTML_RENDERER.render_link(link, link_text, dest);
     }
 
-    /// Renders an anchor.
+    /// Renders an [`Anchor`].
     ///
-    /// The rendered should write an appropriate rendering of the specified
-    /// anchor with ID and possible ref text (only used by some renderers).
-    fn render_anchor(&self, id: &str, reftext: Option<String>, dest: &mut String) {
-        DEFAULT_HTML_RENDERER.render_anchor(id, reftext, dest);
+    /// The renderer should write an appropriate rendering of the anchor, with
+    /// its [`id`](Anchor::id), to `dest`.
+    ///
+    /// `reftext` is the anchor's reference text *rendered* — the fold of
+    /// [`Anchor::reftext`] — which is why it arrives alongside the node rather
+    /// than on it. Only some renderers use it (the built-in HTML one does not).
+    /// It is `None` when the node carries no reference text, and always `None`
+    /// for a [bibliography](Anchor::is_bibliography) anchor, whose label is
+    /// rendered into the flow as the sibling nodes that follow this one.
+    fn render_anchor(&self, anchor: &Anchor<'_>, reftext: Option<&str>, dest: &mut String) {
+        DEFAULT_HTML_RENDERER.render_anchor(anchor, reftext, dest);
     }
 
     /// Renders a cross-reference.
@@ -367,60 +389,6 @@ pub enum SpecialCharacter {
 
     /// Replace `&` character.
     Ampersand,
-}
-
-/// Specifies which [quote type] is being rendered.
-///
-/// [quote type]: https://docs.asciidoctor.org/asciidoc/latest/subs/quotes/
-///
-/// This enum is `non_exhaustive`: further quote types may be recognized as the
-/// parser grows, so a host matching on it needs a catch-all arm.
-#[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
-#[non_exhaustive]
-pub enum QuoteType {
-    /// Strong (often bold) formatting.
-    Strong,
-
-    /// Word(s) surrounded by smart double quotes.
-    DoubleQuote,
-
-    /// Word(s) surrounded by smart single quotes.
-    SingleQuote,
-
-    /// Monospace (code) formatting.
-    Monospaced,
-
-    /// Emphasis (often italic) formatting.
-    Emphasis,
-
-    /// Text range (span) formatted with zero or more styles.
-    Mark,
-
-    /// Superscript formatting.
-    Superscript,
-
-    /// Subscript formatting.
-    Subscript,
-
-    /// Surrounds a block of text that may need a `<span>` or similar tag.
-    Unquoted,
-
-    /// Inline AsciiMath expression, surrounded by AsciiMath math delimiters.
-    AsciiMath,
-
-    /// Inline LaTeX math expression, surrounded by LaTeX inline math
-    /// delimiters.
-    LatexMath,
-}
-
-/// Specifies whether the block is aligned to word boundaries or not.
-#[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
-pub enum QuoteScope {
-    /// The quoted section was aligned to word boundaries.
-    Constrained,
-
-    /// The quoted section may not have been aligned to word boundaries.
-    Unconstrained,
 }
 
 /// Specifies which [character replacement] is being rendered.
@@ -695,50 +663,42 @@ impl InlineRenderer for HtmlInlineRenderer {
         }
     }
 
-    fn render_styled(
-        &self,
-        type_: QuoteType,
-        _scope: QuoteScope,
-        attrlist: &Attrlist<'_>,
-        mut id: Option<String>,
-        body: &str,
-        dest: &mut String,
-    ) {
-        if id.is_none() {
-            id = attrlist
-                .nth_attribute(1)
-                .and_then(|attr1| attr1.id())
-                .map(|id| id.to_owned())
-        }
+    fn render_styled(&self, styled: &Styled<'_>, body: &str, dest: &mut String) {
+        let attrlist = &styled.attrs;
+
+        let id: Option<&str> = styled
+            .id
+            .as_deref()
+            .or_else(|| attrlist.nth_attribute(1).and_then(|attr1| attr1.id()));
 
         let roles: Vec<&str> = attrlist.quoted_text_class_entries(id.is_some());
 
-        match type_ {
-            QuoteType::Strong => {
+        match styled.variant {
+            StyleVariant::Strong => {
                 wrap_body_in_html_tag("strong", id, roles, body, dest);
             }
 
-            QuoteType::DoubleQuote => {
+            StyleVariant::DoubleQuote => {
                 dest.push_str("&#8220;");
                 dest.push_str(body);
                 dest.push_str("&#8221;");
             }
 
-            QuoteType::SingleQuote => {
+            StyleVariant::SingleQuote => {
                 dest.push_str("&#8216;");
                 dest.push_str(body);
                 dest.push_str("&#8217;");
             }
 
-            QuoteType::Monospaced => {
+            StyleVariant::Code => {
                 wrap_body_in_html_tag("code", id, roles, body, dest);
             }
 
-            QuoteType::Emphasis => {
+            StyleVariant::Emphasis => {
                 wrap_body_in_html_tag("em", id, roles, body, dest);
             }
 
-            QuoteType::Mark => {
+            StyleVariant::Mark => {
                 if roles.is_empty() && id.is_none() {
                     wrap_body_in_html_tag("mark", id, roles, body, dest);
                 } else {
@@ -746,34 +706,33 @@ impl InlineRenderer for HtmlInlineRenderer {
                 }
             }
 
-            QuoteType::Superscript => {
+            StyleVariant::Superscript => {
                 wrap_body_in_html_tag("sup", id, roles, body, dest);
             }
 
-            QuoteType::Subscript => {
+            StyleVariant::Subscript => {
                 wrap_body_in_html_tag("sub", id, roles, body, dest);
             }
 
-            QuoteType::Unquoted => {
+            StyleVariant::Unquoted => {
                 if roles.is_empty() && id.is_none() {
                     dest.push_str(body);
                 } else {
                     wrap_body_in_html_tag("span", id, roles, body, dest);
                 }
             }
-
-            QuoteType::AsciiMath => {
-                dest.push_str(r"\$");
-                dest.push_str(body);
-                dest.push_str(r"\$");
-            }
-
-            QuoteType::LatexMath => {
-                dest.push_str(r"\(");
-                dest.push_str(body);
-                dest.push_str(r"\)");
-            }
         }
+    }
+
+    fn render_stem(&self, stem: &Stem<'_>, dest: &mut String) {
+        let (open, close) = match stem.notation {
+            StemNotation::AsciiMath => (r"\$", r"\$"),
+            StemNotation::LatexMath => (r"\(", r"\)"),
+        };
+
+        dest.push_str(open);
+        dest.push_str(&stem.value);
+        dest.push_str(close);
     }
 
     fn render_character_replacement(&self, type_: CharacterReplacementType, dest: &mut String) {
@@ -1189,8 +1148,10 @@ impl InlineRenderer for HtmlInlineRenderer {
         dest.push_str(&link);
     }
 
-    fn render_anchor(&self, id: &str, _reftext: Option<String>, dest: &mut String) {
-        dest.push_str(&format!("<a id=\"{id}\"></a>"));
+    fn render_anchor(&self, anchor: &Anchor<'_>, _reftext: Option<&str>, dest: &mut String) {
+        dest.push_str("<a id=\"");
+        dest.push_str(&anchor.id);
+        dest.push_str("\"></a>");
     }
 
     fn render_xref(&self, params: &XrefRenderParams, dest: &mut String) {
@@ -1457,7 +1418,7 @@ fn push_attribute_value(dest: &mut String, value: &str) {
 
 fn wrap_body_in_html_tag(
     tag: &'static str,
-    id: Option<String>,
+    id: Option<&str>,
     roles: Vec<&str>,
     body: &str,
     dest: &mut String,
@@ -1465,7 +1426,7 @@ fn wrap_body_in_html_tag(
     dest.push('<');
     dest.push_str(tag);
 
-    if let Some(id) = id.as_ref() {
+    if let Some(id) = id {
         dest.push_str(" id=\"");
         push_attribute_value(dest, id);
         dest.push('"');
@@ -2155,11 +2116,33 @@ fn link_constraint_attrs(attrlist: &Attrlist<'_>, window: Option<&str>) -> Strin
 #[cfg(test)]
 mod tests {
     use super::{
-        HtmlInlineRenderer, InlineRenderer, QuoteScope, QuoteType, data_uri_mimetype,
-        decode_character_references, drop_anchor_tags, encode_html_attribute, extname,
-        has_dangerous_scheme, has_dangerous_self_href, has_extname, href_as_browser_reads_it,
+        HtmlInlineRenderer, InlineRenderer, data_uri_mimetype, decode_character_references,
+        drop_anchor_tags, encode_html_attribute, extname, has_dangerous_scheme,
+        has_dangerous_self_href, has_extname, href_as_browser_reads_it,
     };
-    use crate::{Span, attributes::Attrlist};
+    use crate::{
+        Span,
+        attributes::Attrlist,
+        inlines::{SpanForm, StyleVariant, Styled},
+        strings::CowStr,
+    };
+
+    /// A bare [`Styled`] node of `variant`, with no attributes or children,
+    /// carrying `id` when given one.
+    fn styled(variant: StyleVariant, id: Option<&'static str>) -> Styled<'static> {
+        let location = Span::new("");
+
+        Styled {
+            variant,
+            form: SpanForm::Constrained,
+            id: id.map(CowStr::from),
+            roles: Vec::new(),
+            attrs: Attrlist::empty(location),
+            children: Vec::new(),
+            passthrough: None,
+            location,
+        }
+    }
 
     #[test]
     fn new_default_and_copies_render_alike() {
@@ -2172,17 +2155,10 @@ mod tests {
         #[allow(clippy::clone_on_copy)]
         let cloned = from_default.clone();
 
-        let attrlist = Attrlist::empty(Span::new(""));
+        let strong = styled(StyleVariant::Strong, None);
         let render = |renderer: &HtmlInlineRenderer| {
             let mut dest = String::new();
-            renderer.render_styled(
-                QuoteType::Strong,
-                QuoteScope::Constrained,
-                &attrlist,
-                None,
-                "text",
-                &mut dest,
-            );
+            renderer.render_styled(&strong, "text", &mut dest);
             dest
         };
 
@@ -2199,20 +2175,16 @@ mod tests {
         // an id or a role — as a `<span>` instead. The builder reaches the same
         // outcome one step earlier, by classifying a `#…#` that carries an
         // attribute list as `Unquoted` rather than `Mark` (see
-        // `style_variant_of`), so no parse ever hands this method a `Mark` with
+        // `style_variant`), so no parse ever hands this method a `Mark` with
         // either. That does not make the rule dead: `render_styled` is public,
         // and a caller folding a node it built itself can present exactly that
         // combination — so the reference backend has to answer for it, and this
         // pins the answer.
         let renderer = HtmlInlineRenderer::new();
-        let attrlist = Attrlist::empty(Span::new(""));
 
         let mut dest = String::new();
         renderer.render_styled(
-            QuoteType::Mark,
-            QuoteScope::Constrained,
-            &attrlist,
-            Some("anchor".to_owned()),
+            &styled(StyleVariant::Mark, Some("anchor")),
             "text",
             &mut dest,
         );
@@ -2221,14 +2193,7 @@ mod tests {
         // With neither an id nor a role it is a plain `<mark>`, which is the
         // branch every parsed `#text#` takes.
         let mut dest = String::new();
-        renderer.render_styled(
-            QuoteType::Mark,
-            QuoteScope::Constrained,
-            &attrlist,
-            None,
-            "text",
-            &mut dest,
-        );
+        renderer.render_styled(&styled(StyleVariant::Mark, None), "text", &mut dest);
         assert_eq!(dest, "<mark>text</mark>");
     }
 

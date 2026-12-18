@@ -12,7 +12,6 @@ use crate::{
     Parser, Span,
     content::{INLINE_STEM_MACRO, SubstitutionGroup, SubstitutionStep, stem_notation},
     inlines::{InlineNode, Stem, StemNotation},
-    parser::QuoteType,
     strings::CowStr,
 };
 
@@ -248,10 +247,7 @@ fn build_stem_node<'src>(
 
         // `stem`: the notation is resolved from the `stem` document
         // attribute (defaulting to AsciiMath).
-        _ => match stem_notation(parser) {
-            QuoteType::LatexMath => StemNotation::LatexMath,
-            _ => StemNotation::AsciiMath,
-        },
+        _ => stem_notation(parser),
     };
 
     // Group 4 (the expression body) is a mandatory capture in
