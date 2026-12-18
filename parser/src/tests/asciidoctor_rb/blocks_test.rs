@@ -3398,7 +3398,7 @@ mod preformatted_blocks {
         assert_eq!(
             matches[0]
                 .attrlist()
-                .and_then(|a| a.named_or_positional_attribute("language", 2))
+                .and_then(|a| a.named_attribute("language"))
                 .map(|v| v.value().to_string()),
             Some("ruby".to_string())
         );
@@ -7291,9 +7291,7 @@ mod source_code {
         assert_eq!(block.raw_context().as_ref(), "listing");
         assert_eq!(block.declared_style(), Some("source"));
         assert_eq!(
-            block
-                .attrlist()
-                .and_then(|a| a.named_or_positional_attribute("language", 2)),
+            block.attrlist().and_then(|a| a.named_attribute("language")),
             None
         );
         assert_css(&doc, ".listingblock", 1);

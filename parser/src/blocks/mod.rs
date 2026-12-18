@@ -95,7 +95,7 @@ pub use toc::TocBlock;
 
 mod source_language;
 pub(crate) use source_language::{
-    fenced_code_attrlist, promoted_listing_attrlist, source_block_attrlist,
+    fenced_code_attrlist, fenced_code_linenums, promoted_listing_attrlist, source_block_attrlist,
 };
 
 mod verbatim_indent;
