@@ -28,8 +28,13 @@ use crate::{
 /// placed in the block tree in any case, and sealing leaves room to add
 /// methods to the trait without a breaking change.)
 ///
+/// The trait is dyn-compatible, so a heterogeneous collection of blocks can be
+/// handled as `&dyn IsBlock`. Equality is therefore not a supertrait: compare
+/// two blocks of the same type with that type's own `PartialEq`/`Eq`
+/// implementation (every implementing type has one).
+///
 /// [`Block`]: crate::blocks::Block
-pub trait IsBlock<'src>: Debug + Eq + PartialEq + sealed::Sealed<'src> {
+pub trait IsBlock<'src>: Debug + sealed::Sealed<'src> {
     /// Returns the [`ContentModel`] for this block.
     fn content_model(&self) -> ContentModel;
 
@@ -325,10 +330,7 @@ pub trait IsBlock<'src>: Debug + Eq + PartialEq + sealed::Sealed<'src> {
     /// See [`options()`] for a description of option syntax.
     ///
     /// [`options()`]: Self::options
-    fn has_option<'a, N: AsRef<str>>(&'a self, name: N) -> bool
-    where
-        'src: 'a,
-    {
+    fn has_option(&self, name: &str) -> bool {
         self.attrlist()
             .is_some_and(|attrlist| attrlist.has_option(name))
     }
@@ -395,6 +397,11 @@ pub trait IsBlock<'src>: Debug + Eq + PartialEq + sealed::Sealed<'src> {
         SubstitutionGroup::Normal
     }
 }
+
+// Compile-time check that `IsBlock` stays dyn-compatible: this fails to build
+// if a generic method or a `Self`-typed supertrait (such as `PartialEq`) is
+// added to the trait.
+const _: Option<&dyn IsBlock<'static>> = None;
 
 pub(crate) mod sealed {
     /// Seals [`IsBlock`](super::IsBlock): it is nameable only inside this
