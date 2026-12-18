@@ -4924,12 +4924,6 @@ mod metadata {
         );
     }
 
-    // NOTE: divergence from Asciidoctor. This crate does not render a macro
-    // link inside a block title (nor were the referenced attributes supplied),
-    // so `.title a[href]` is absent. Kept `#[ignore]`d with the Ruby-intended
-    // assertions.
-    // TODO: apply the normal substitutions (including macros) to a block title.
-    #[ignore]
     #[test]
     fn should_apply_substitutions_to_a_block_title_in_normal_order() {
         verifies!(
@@ -4968,6 +4962,11 @@ mod metadata {
             .parse(".{link-url}[{link-text}]{tm}\nThe one and only!\n");
         assert_css(&doc, ".title", 1);
         assert_css(&doc, ".title a[href=\"https://acme.com\"]", 1);
+        assert_xpath(
+            &doc,
+            "//*[@class=\"title\"][contains(text(),\"\u{2122}\")]",
+            1,
+        );
     }
 
     #[test]
