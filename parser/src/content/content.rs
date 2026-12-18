@@ -519,15 +519,26 @@ impl<'src> Content<'src> {
     /// Constructs a `Content` from a source `Span` and the per-line filtered
     /// view of that source.
     pub(crate) fn from_filtered_lines(span: Span<'src>, filtered_lines: &[&'src str]) -> Self {
+        Self::from_filtered_text(span, Self::join_filtered_lines(filtered_lines))
+    }
+
+    /// Joins the per-line filtered view of a source into one text, as
+    /// [`from_filtered_lines`](Self::from_filtered_lines) does.
+    pub(crate) fn join_filtered_lines(filtered_lines: &[&'src str]) -> CowStr<'src> {
         // A single surviving line needs no join: it is already a contiguous
         // `'src` slice, so borrow it rather than allocating an owned copy. This
         // is the common plain-prose paragraph case; only a genuinely multi-line
         // block pays for the `join`.
-        let rendered = match filtered_lines {
+        match filtered_lines {
             [only] => CowStr::from(*only),
             _ => filtered_lines.join("\n").into(),
-        };
+        }
+    }
 
+    /// Constructs a `Content` from a source `Span` and the filtered text
+    /// already built from it, taking ownership of that text rather than
+    /// copying it.
+    pub(crate) fn from_filtered_text(span: Span<'src>, rendered: CowStr<'src>) -> Self {
         Self {
             original: span,
             rendered,

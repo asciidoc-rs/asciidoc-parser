@@ -593,12 +593,17 @@ fn verbatim_content<'src>(
     style: SimpleBlockStyle,
     parser: &Parser,
 ) -> Content<'src> {
-    let text = filtered_lines.join("\n");
+    // Join the lines once: the joined text is the content as it stands when
+    // no adjustment applies.
+    let text = Content::join_filtered_lines(filtered_lines);
 
-    let Some((text, clamped)) =
-        adjust_verbatim_indentation(&text, attrlist, style == SimpleBlockStyle::Source, parser)
-    else {
-        return Content::from_filtered_lines(source, filtered_lines);
+    let Some((adjusted, clamped)) = adjust_verbatim_indentation(
+        text.as_ref(),
+        attrlist,
+        style == SimpleBlockStyle::Source,
+        parser,
+    ) else {
+        return Content::from_filtered_text(source, text);
     };
 
     let first_line = source.take_line().item;
@@ -606,7 +611,7 @@ fn verbatim_content<'src>(
         parser.record_substitution_warning(first_line, warning);
     }
 
-    Content::from_filtered(source, text)
+    Content::from_filtered_text(source, adjusted.into())
 }
 
 /// The base substitution group for a simple block of the given style, before
