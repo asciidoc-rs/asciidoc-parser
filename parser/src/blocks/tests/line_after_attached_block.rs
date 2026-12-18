@@ -5,16 +5,32 @@
 //!
 //! The expected results match the output of Asciidoctor 2.0.26.
 
-use crate::tests::prelude::*;
+use crate::{
+    blocks::{Block, SimpleBlockStyle},
+    tests::prelude::*,
+};
 
 /// Describes each block as its context plus its rendered content, if any, with
 /// nested blocks in parentheses.
-fn outline<'a>(blocks: impl Iterator<Item = &'a crate::blocks::Block<'a>>) -> String {
+///
+/// A simple block is named by its style instead, since its raw context is
+/// `paragraph` whatever the style: an indented (literal) paragraph shows as
+/// `literal(…)`.
+fn outline<'a>(blocks: impl Iterator<Item = &'a Block<'a>>) -> String {
     blocks
         .map(|block| {
+            let context = match block {
+                Block::Simple(simple) => match simple.style() {
+                    SimpleBlockStyle::Paragraph => "paragraph".into(),
+                    SimpleBlockStyle::Literal => "literal".into(),
+                    SimpleBlockStyle::Listing => "listing".into(),
+                    SimpleBlockStyle::Source => "source".into(),
+                },
+                _ => block.raw_context(),
+            };
+
             format!(
                 "{context}({content}{children})",
-                context = block.raw_context(),
                 content = block.rendered_html_content().unwrap_or_default(),
                 children = outline(block.child_blocks())
             )
@@ -366,6 +382,115 @@ mod still_ends_the_item {
         check(
             "* item\n+\n----\nx\n----\n\nmore",
             "list(list_item(paragraph(item) listing(x))) paragraph(more)",
+        );
+    }
+}
+
+mod indented_line {
+    //! An indented line directly below an attached block is a literal
+    //! paragraph in the same list item, except in a description list, where
+    //! its indentation is stripped and it is an ordinary paragraph.
+
+    use super::check;
+
+    #[test]
+    fn after_listing_block() {
+        check(
+            "* item\n+\n----\nx\n----\n indented",
+            "list(list_item(paragraph(item) listing(x) literal(indented)))",
+        );
+    }
+
+    #[test]
+    fn several_lines() {
+        check(
+            "* item\n+\n----\nx\n----\n  two\n  lines",
+            "list(list_item(paragraph(item) listing(x) literal(two\nlines)))",
+        );
+    }
+
+    #[test]
+    fn then_unindented_line() {
+        // The unindented line is part of the literal paragraph, which keeps
+        // the indent of its first line.
+        check(
+            "* item\n+\n----\nx\n----\n indented\nmore",
+            "list(list_item(paragraph(item) listing(x) literal( indented\nmore)))",
+        );
+    }
+
+    #[test]
+    fn after_block_image() {
+        check(
+            "* item\n+\nimage::a.png[]\n indented",
+            "list(list_item(paragraph(item) image() literal(indented)))",
+        );
+    }
+
+    #[test]
+    fn after_discrete_heading() {
+        check(
+            "* item\n+\n[float]\n=== V\n indented",
+            "list(list_item(paragraph(item) floating_title() literal(indented)))",
+        );
+    }
+
+    #[test]
+    fn then_sibling_item() {
+        check(
+            "* item\n+\n----\nx\n----\n indented\n* next",
+            "list(list_item(paragraph(item) listing(x) literal(indented)) list_item(paragraph(next)))",
+        );
+
+        check(
+            ". a\n+\n----\nx\n----\n  indented\n. b",
+            "list(list_item(paragraph(a) listing(x) literal(indented)) list_item(paragraph(b)))",
+        );
+    }
+
+    #[test]
+    fn nested_list_item() {
+        check(
+            "* a\n** b\n+\n----\nx\n----\n indented",
+            "list(list_item(paragraph(a) list(list_item(paragraph(b) listing(x) literal(indented)))))",
+        );
+    }
+
+    #[test]
+    fn description_list() {
+        check(
+            "a:: b\n+\n----\nx\n----\n indented",
+            "list(list_item(paragraph(b) listing(x) paragraph(indented)))",
+        );
+    }
+
+    #[test]
+    fn below_blank_line() {
+        check(
+            "* item\n+\n----\nx\n----\n\n indented",
+            "list(list_item(paragraph(item) listing(x) literal(indented)))",
+        );
+    }
+
+    #[test]
+    fn below_comment_line() {
+        check(
+            "* item\n+\n----\nx\n----\n// c\n indented",
+            "list(list_item(paragraph(item) listing(x) literal(indented)))",
+        );
+    }
+
+    #[test]
+    fn inside_following_paragraph() {
+        // An indented line that continues a paragraph is part of its text.
+        check(
+            "* item\n+\n----\nx\n----\nmore\n indented",
+            "list(list_item(paragraph(item) listing(x) paragraph(more\n indented)))",
+        );
+
+        check(
+            "* item\n+\npara\n indented",
+            "list(list_item(paragraph(item) paragraph(para\n indented)))",
         );
     }
 }
