@@ -10,7 +10,7 @@ use crate::{
     Parser, Span,
     attributes::{Attrlist, AttrlistContext},
     content::inline_builder::{
-        quotes::{LevelContext, Piece, SPAN_PLACEHOLDER, emit_range, source_slice},
+        quotes::{LevelContext, LevelSlicer, Piece, SPAN_PLACEHOLDER},
         special_chars::Masked,
     },
     inlines::{IndexTerm, InlineNode},
@@ -75,7 +75,7 @@ pub(super) fn indexterm_macros_level<'src>(
         return nodes;
     }
 
-    let matches = find_indexterm_matches(s, &nodes, pieces, root, parser);
+    let matches = find_indexterm_matches(s, &nodes, pieces, &mut LevelSlicer::new(root), parser);
 
     if matches.is_empty() {
         return nodes;
@@ -160,7 +160,7 @@ fn find_indexterm_matches<'src>(
     s: &str,
     nodes: &[InlineNode<'src>],
     pieces: &[Piece],
-    root: Span<'src>,
+    slicer: &mut LevelSlicer<'src>,
     parser: &Parser,
 ) -> Vec<RecognizedIndexterm<'src>> {
     let mut matches = Vec::new();
@@ -185,7 +185,7 @@ fn find_indexterm_matches<'src>(
             let arg = caps.get(2).unwrap().range();
 
             if let Some(m) = build_indexterm_macro_match(
-                is_visible, s, arg, full, escaped, nodes, pieces, root, parser,
+                is_visible, s, arg, full, escaped, nodes, pieces, slicer, parser,
             ) {
                 matches.push(m);
             }
@@ -228,7 +228,7 @@ fn find_indexterm_matches<'src>(
             escaped,
             nodes,
             pieces,
-            root,
+            slicer,
             &mut matches,
         );
     }
@@ -379,6 +379,8 @@ fn shown_term_range(text: &str, strip_see: bool) -> std::ops::Range<usize> {
 /// performs for the reference-bearing families. Neither rewrite can straddle
 /// the two ranges of a [`TermSource`]: its `tail` is a run of `)` and holds
 /// neither byte.
+///
+/// [`emit_range`]: crate::content::inline_builder::quotes::emit_range
 fn shown_term<'src>(
     s: &str,
     source: &TermSource,
@@ -386,7 +388,7 @@ fn shown_term<'src>(
     unescape_brackets: bool,
     nodes: &[InlineNode<'src>],
     pieces: &[Piece],
-    root: Span<'src>,
+    slicer: &mut LevelSlicer<'src>,
 ) -> ShownTerm<'src> {
     let text = source.text(s);
     let range = shown_term_range(&text, strip_see);
@@ -409,7 +411,7 @@ fn shown_term<'src>(
             unescape_brackets,
             nodes,
             pieces,
-            root,
+            slicer,
             &mut children,
         );
     }
@@ -429,7 +431,7 @@ fn emit_shown_term_range<'src>(
     unescape_brackets: bool,
     nodes: &[InlineNode<'src>],
     pieces: &[Piece],
-    root: Span<'src>,
+    slicer: &mut LevelSlicer<'src>,
     out: &mut Vec<InlineNode<'src>>,
 ) {
     let mut cursor = range.start;
@@ -440,17 +442,17 @@ fn emit_shown_term_range<'src>(
         let rest = &s[offset..range.end];
 
         if rest.starts_with('\n') {
-            emit_range(nodes, pieces, cursor..offset, out);
+            slicer.emit_range(nodes, pieces, cursor..offset, out);
 
             out.push(InlineNode::Text {
                 value: CowStr::from(" "),
-                location: source_slice(pieces, offset..(offset + 1), root),
+                location: slicer.source_slice(pieces, offset..(offset + 1)),
             });
 
             offset += 1;
             cursor = offset;
         } else if unescape_brackets && rest.starts_with("\\]") {
-            emit_range(nodes, pieces, cursor..offset, out);
+            slicer.emit_range(nodes, pieces, cursor..offset, out);
 
             // The backslash alone is skipped; the `]` it escaped is kept, so
             // the next emitted range opens on it.
@@ -467,7 +469,7 @@ fn emit_shown_term_range<'src>(
         }
     }
 
-    emit_range(nodes, pieces, cursor..range.end, out);
+    slicer.emit_range(nodes, pieces, cursor..range.end, out);
 }
 
 /// Builds the [`MacroMatch`] for an index-term **macro** (`indexterm:[…]` /
@@ -503,7 +505,7 @@ fn build_indexterm_macro_match<'src>(
     escaped: bool,
     nodes: &[InlineNode<'src>],
     pieces: &[Piece],
-    root: Span<'src>,
+    slicer: &mut LevelSlicer<'src>,
     parser: &Parser,
 ) -> Option<RecognizedIndexterm<'src>> {
     // An escape (`\indexterm:…`) drops the backslash and keeps the rest
@@ -519,7 +521,7 @@ fn build_indexterm_macro_match<'src>(
         });
     }
 
-    let location = source_slice(pieces, full.clone(), root);
+    let location = slicer.source_slice(pieces, full.clone());
 
     let node = if is_visible {
         let source = TermSource {
@@ -527,7 +529,7 @@ fn build_indexterm_macro_match<'src>(
             tail: 0..0,
         };
 
-        let shown = shown_term(s, &source, false, true, nodes, pieces, root);
+        let shown = shown_term(s, &source, false, true, nodes, pieces, slicer);
 
         let (terms, children) = match shown.computed {
             Some(term) => {
@@ -696,7 +698,7 @@ fn push_indexterm_shorthand_matches<'src>(
     escaped: bool,
     nodes: &[InlineNode<'src>],
     pieces: &[Piece],
-    root: Span<'src>,
+    slicer: &mut LevelSlicer<'src>,
     matches: &mut Vec<RecognizedIndexterm<'src>>,
 ) {
     // `encl_text` = the enclosed text plus any absorbed trailing parens,
@@ -742,7 +744,11 @@ fn push_indexterm_shorthand_matches<'src>(
         let term_full = (full.start + 1)..full.end;
         let consumed = (term_full.start + 1)..(term_full.end - 1);
 
-        let shown = shown_term(s, &encl.narrow(&nested), true, false, nodes, pieces, root);
+        // The term's own location first: the shown text lies inside it, and
+        // slicing in ascending order keeps `slicer` moving forward.
+        let location = slicer.source_slice(pieces, term_full.clone());
+
+        let shown = shown_term(s, &encl.narrow(&nested), true, false, nodes, pieces, slicer);
 
         let terms: Vec<CowStr<'src>> = shown
             .computed
@@ -752,7 +758,7 @@ fn push_indexterm_shorthand_matches<'src>(
             terms,
             children: shown.children,
             visible: true,
-            location: source_slice(pieces, term_full.clone(), root),
+            location,
         }));
 
         matches.push(RecognizedIndexterm {
@@ -787,10 +793,18 @@ fn push_indexterm_shorthand_matches<'src>(
             (0..len, true, false, false) // `((visible))`
         };
 
-    let location = source_slice(pieces, full.clone(), root);
+    let location = slicer.source_slice(pieces, full.clone());
 
     let node = if visible {
-        let shown = shown_term(s, &encl.narrow(&term_sub), true, false, nodes, pieces, root);
+        let shown = shown_term(
+            s,
+            &encl.narrow(&term_sub),
+            true,
+            false,
+            nodes,
+            pieces,
+            slicer,
+        );
 
         let terms: Vec<CowStr<'src>> = shown
             .computed

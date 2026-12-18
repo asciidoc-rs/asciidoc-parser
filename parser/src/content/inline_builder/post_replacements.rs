@@ -5,9 +5,7 @@ use std::sync::LazyLock;
 use regex::Regex;
 
 use super::{
-    quotes::{
-        LevelStrings, Piece, build_match_string, emit_range, single_text_value, source_slice,
-    },
+    quotes::{LevelSlicer, LevelStrings, Piece, build_match_string, single_text_value},
     special_chars::Masked,
 };
 use crate::{Parser, Span, attributes::Attrlist, inlines::InlineNode};
@@ -163,7 +161,7 @@ fn apply_level<'src>(
         return nodes;
     }
 
-    emit_breaks(&nodes, &pieces, &s, &breaks, root)
+    emit_breaks(&nodes, &pieces, &s, &breaks, &mut LevelSlicer::new(root))
 }
 
 /// The `hardbreaks` form of the post-replacement substitution: every line
@@ -194,7 +192,7 @@ fn apply_hardbreaks<'src>(nodes: Vec<InlineNode<'src>>, root: Span<'src>) -> Vec
         })
         .collect();
 
-    emit_breaks(&nodes, &pieces, &s, &breaks, root)
+    emit_breaks(&nodes, &pieces, &s, &breaks, &mut LevelSlicer::new(root))
 }
 
 /// Shared tail of both post-replacement forms: replaces each `breaks` range
@@ -206,23 +204,23 @@ fn emit_breaks<'src>(
     pieces: &[Piece],
     s: &str,
     breaks: &[std::ops::Range<usize>],
-    root: Span<'src>,
+    slicer: &mut LevelSlicer<'src>,
 ) -> Vec<InlineNode<'src>> {
     let mut out = Vec::new();
     let mut cursor = 0usize;
 
     for br in breaks {
-        emit_range(nodes, pieces, cursor..br.start, &mut out);
+        slicer.emit_range(nodes, pieces, cursor..br.start, &mut out);
 
         out.push(InlineNode::LineBreak {
-            location: source_slice(pieces, br.clone(), root),
+            location: slicer.source_slice(pieces, br.clone()),
         });
 
         cursor = br.end;
     }
 
     if cursor < s.len() {
-        emit_range(nodes, pieces, cursor..s.len(), &mut out);
+        slicer.emit_range(nodes, pieces, cursor..s.len(), &mut out);
     }
 
     out

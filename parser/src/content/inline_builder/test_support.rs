@@ -289,3 +289,50 @@ pub(super) fn golden_passthroughs_in(corpus: &str, source: &str, _parser: &Parse
 pub(super) fn golden_passthroughs(source: &str) -> String {
     golden_passthroughs_with(source, &Parser::default())
 }
+
+/// Asserts that every node in `nodes`, at every depth, carries exactly the
+/// location a direct [`slice`](Span::slice) of `root` gives for its bytes —
+/// line, column, and offset included — returning how many it checked.
+///
+/// A rebuild slices its locations through forward-moving cursors
+/// ([`LevelSlicer`](super::quotes::LevelSlicer)) rather than from `root` each
+/// time, so this is the check that the cursors answer what `root.slice` would
+/// (issue #1462).
+pub(super) fn assert_locations_slice_directly<'src>(
+    nodes: &[InlineNode<'src>],
+    root: Span<'src>,
+    context: &str,
+) -> usize {
+    let assert_direct = |span: Span<'src>, what: &dyn std::fmt::Debug| {
+        let start = span.byte_offset() - root.byte_offset();
+        assert_eq!(
+            span,
+            root.slice(start..start + span.data().len()),
+            "location of {what:?} in {context:?}"
+        );
+    };
+
+    let mut checked = 0;
+
+    for node in nodes {
+        assert_direct(node.span(), node);
+        checked += 1;
+
+        let children: &[InlineNode<'src>] = match node {
+            InlineNode::Styled(styled) => {
+                assert_direct(styled.attrs.span(), &styled.attrs);
+                &styled.children
+            }
+            InlineNode::Ref(reference) => &reference.children,
+            InlineNode::Footnote(footnote) => &footnote.children,
+            InlineNode::IndexTerm(term) => &term.children,
+            InlineNode::Stem(stem) => &stem.children,
+            InlineNode::Anchor(anchor) => anchor.reftext.as_deref().unwrap_or_default(),
+            _ => &[],
+        };
+
+        checked += assert_locations_slice_directly(children, root, context);
+    }
+
+    checked
+}
