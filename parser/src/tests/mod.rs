@@ -8,6 +8,7 @@ mod asciidoctor_rb;
 pub(crate) mod assert_dom;
 mod attribute_expansion_limit;
 mod block_nesting_depth;
+mod dyn_is_block;
 pub(crate) mod fixtures;
 mod hash;
 mod inline_builder_document_parity;
