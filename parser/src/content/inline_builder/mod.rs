@@ -568,6 +568,17 @@ pub(crate) fn build_from_value<'src>(
     )
 }
 
+/// Reports whether [`build_for_group`] runs the passthrough-extraction step
+/// (and inline STEM, extracted alongside it) for `group`.
+///
+/// That step is the only place a build starts another, nested build — a
+/// passthrough body with its own substitution list (see
+/// [`passthrough_text`](passthrough_step::passthrough_text)) — so this is also
+/// exactly the set of groups whose builds can recurse.
+pub(super) fn extracts_passthroughs(group: &SubstitutionGroup) -> bool {
+    group.steps().contains(&SubstitutionStep::Macros) || group == &SubstitutionGroup::Header
+}
+
 /// Builds the inline tree from an already-computed content **value** under the
 /// substitution group that governs the content — the group-aware counterpart
 /// of [`build_from_value`], selecting steps by the content's own
@@ -658,7 +669,7 @@ pub(crate) fn build_for_group<'src>(
     // Passthroughs are extracted before every other step (mirroring
     // `Passthroughs::extract_from`'s own gate), so their content is
     // never touched by specialcharacters, quotes, replacements, or macros.
-    if steps.contains(&SubstitutionStep::Macros) || group == &SubstitutionGroup::Header {
+    if extracts_passthroughs(group) {
         if sniff.may(&nodes, trigger_scan::PASSTHROUGH_TRIGGERS) {
             nodes = apply_passthroughs(nodes, location, parser);
             sniff.invalidate();

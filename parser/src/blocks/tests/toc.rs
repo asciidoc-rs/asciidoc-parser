@@ -96,13 +96,13 @@ fn macro_attrlist_warning_is_surfaced() {
     assert_eq!(
         warnings,
         vec![Warning {
-            source: Span {
+            location: Span {
                 data: "blah,,blap",
                 line: 1,
                 col: 7,
                 offset: 6,
             },
-            warning: WarningType::EmptyAttributeValue,
+            kind: WarningType::EmptyAttributeValue,
         }]
     );
 }

@@ -317,11 +317,12 @@ impl AdmonitionVariant {
         }
     }
 
-    /// Returns the lowercase name for this variant (e.g., `note`).
+    /// Returns the canonical lowercase name for this variant (e.g., `note`).
     ///
     /// This is the name used for the block's CSS class and for the
-    /// `<type>-caption` document attribute that controls the label text.
-    pub fn name(self) -> &'static str {
+    /// `<type>-caption` document attribute that controls the label text. (For
+    /// the uppercase label, see [`style`](Self::style).)
+    pub fn as_str(self) -> &'static str {
         match self {
             Self::Note => "note",
             Self::Tip => "tip",

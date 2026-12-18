@@ -58,14 +58,14 @@ impl std::fmt::Debug for WarningSeverity {
 #[non_exhaustive]
 pub struct Warning<'src> {
     /// Location where the warning was detected.
-    pub source: Span<'src>,
+    pub location: Span<'src>,
 
     /// Type of warning detected.
-    pub warning: WarningType,
+    pub kind: WarningType,
 
     /// Severity of this warning.
     ///
-    /// This is derived from [`warning`](Self::warning) — each [`WarningType`]
+    /// This is derived from [`kind`](Self::kind) — each [`WarningType`]
     /// has a fixed severity — so a host can filter the
     /// [`Document::warnings`](crate::Document::warnings) stream by
     /// importance without matching on every individual type. Most diagnostics
@@ -78,16 +78,16 @@ pub struct Warning<'src> {
     /// of the document source map.
     ///
     /// This is `None` for the overwhelming majority of warnings: their
-    /// [`source`](Self::source) span indexes the (preprocessed) document
+    /// [`location`](Self::location) span indexes the (preprocessed) document
     /// source, so the originating file and line are recovered by resolving
-    /// `source.line()` through [`Document::source_map`].
+    /// `location.line()` through [`Document::source_map`].
     ///
     /// It is `Some` only when the warning arises from content that was expanded
     /// *privately* and never appears in the document source — an `include::`
     /// directive buried inside an owned (include-expanded) AsciiDoc table cell.
     /// No document span maps to such a directive, so its true `(file, line)` is
     /// resolved when the warning is raised (against the owning cell's own
-    /// source map) and carried here directly. In that case `source` still
+    /// source map) and carried here directly. In that case `location` still
     /// points at the enclosing cell's directive line in the document (a
     /// best-effort anchor), but `origin` names where the failing directive
     /// actually lives.
@@ -97,37 +97,37 @@ pub struct Warning<'src> {
 }
 
 impl<'src> Warning<'src> {
-    /// Build a warning anchored at `source`, taking its severity from
-    /// `warning`'s [`WarningType::severity`] and leaving
+    /// Build a warning anchored at `location`, taking its severity from
+    /// `kind`'s [`WarningType::severity`] and leaving
     /// [`origin`](Self::origin) unset. This is the constructor used for the
     /// overwhelming majority of warnings, whose location is recovered from the
     /// document source map.
-    pub(crate) fn new(source: Span<'src>, warning: WarningType) -> Self {
-        let severity = warning.severity();
+    pub(crate) fn new(location: Span<'src>, kind: WarningType) -> Self {
+        let severity = kind.severity();
 
         Self {
-            source,
-            warning,
+            location,
+            kind,
             severity,
             origin: None,
         }
     }
 
-    /// Build a warning anchored at `source` and carrying a pre-resolved
-    /// [`origin`](Self::origin), taking its severity from `warning`'s
+    /// Build a warning anchored at `location` and carrying a pre-resolved
+    /// [`origin`](Self::origin), taking its severity from `kind`'s
     /// [`WarningType::severity`]. This is used for the rare warnings that arise
     /// from privately-expanded content with no document span of its own (see
     /// [`origin`](Self::origin)).
     pub(crate) fn with_origin(
-        source: Span<'src>,
-        warning: WarningType,
+        location: Span<'src>,
+        kind: WarningType,
         origin: Option<SourceLine>,
     ) -> Self {
-        let severity = warning.severity();
+        let severity = kind.severity();
 
         Self {
-            source,
-            warning,
+            location,
+            kind,
             severity,
             origin,
         }
@@ -408,6 +408,17 @@ pub enum WarningType {
     /// The field is the limit in effect.
     #[error("maximum block nesting depth of {0} exceeded")]
     MaxBlockNestingExceeded(usize),
+
+    /// A passthrough body asked for the `macros` substitution, and so would be
+    /// built again by its own nested build, while that many passthrough bodies
+    /// were already being built one inside another. Each such build recurses
+    /// on the native stack, and escaping the closing `]` (`pass:m[pass:m[x\]]`)
+    /// lets a crafted document nest them without bound, so past this depth the
+    /// body is substituted with every step it asked for *except* `macros` (so
+    /// no passthrough inside it is extracted) instead of being descended into.
+    /// The field is the limit in effect.
+    #[error("maximum passthrough nesting depth of {0} exceeded")]
+    MaxPassthroughNestingExceeded(usize),
 
     /// An include directive's `indent` attribute, or the `tabsize` attribute
     /// applied to included content, named a width larger than the parser
@@ -742,6 +753,11 @@ impl std::fmt::Debug for WarningType {
 
             WarningType::MaxBlockNestingExceeded(depth) => f
                 .debug_tuple("WarningType::MaxBlockNestingExceeded")
+                .field(depth)
+                .finish(),
+
+            WarningType::MaxPassthroughNestingExceeded(depth) => f
+                .debug_tuple("WarningType::MaxPassthroughNestingExceeded")
                 .field(depth)
                 .finish(),
 
@@ -1295,6 +1311,16 @@ mod tests {
                 let warning = WarningType::MaxBlockNestingExceeded(64);
                 let debug_output = format!("{:?}", warning);
                 assert_eq!(debug_output, "WarningType::MaxBlockNestingExceeded(64)");
+            }
+
+            #[test]
+            fn max_passthrough_nesting_exceeded() {
+                let warning = WarningType::MaxPassthroughNestingExceeded(32);
+                let debug_output = format!("{:?}", warning);
+                assert_eq!(
+                    debug_output,
+                    "WarningType::MaxPassthroughNestingExceeded(32)"
+                );
             }
 
             #[test]

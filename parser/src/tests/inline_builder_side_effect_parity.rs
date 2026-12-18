@@ -89,7 +89,7 @@ struct SideEffects {
 
 /// One footnote catalog entry as this corpus compares it.
 ///
-/// Field-by-field rather than through [`Footnote`](crate::document::Footnote)'s
+/// Field-by-field rather than through [`FootnoteEntry`](crate::document::FootnoteEntry)'s
 /// own `Debug`, which omits `location` — and `location` is one of the five
 /// facts this corpus exists to compare. Reaching for the whole-struct spelling
 /// the way [`warnings`](SideEffects::warnings) does would have silently dropped
@@ -142,13 +142,7 @@ fn snapshot(parser: &Parser) -> SideEffects {
             catalog.links().to_vec(),
             catalog
                 .entries()
-                .map(|(id, entry)| {
-                    (
-                        id.to_string(),
-                        entry.reftext.clone(),
-                        entry.ref_type.clone(),
-                    )
-                })
+                .map(|(id, entry)| (id.to_string(), entry.reftext.clone(), entry.ref_type))
                 .collect(),
             catalog
                 .footnotes()
@@ -1257,7 +1251,7 @@ fn a_duplicate_id_warns_once_through_a_real_parse() {
 
     let duplicates: Vec<_> = doc
         .warnings()
-        .filter(|w| matches!(w.warning, WarningType::DuplicateId(_)))
+        .filter(|w| matches!(w.kind, WarningType::DuplicateId(_)))
         .collect();
 
     assert_eq!(
@@ -1332,7 +1326,7 @@ fn a_callout_list_validates_against_tree_registered_callouts() {
 
     let callout_warnings: Vec<_> = doc
         .warnings()
-        .filter(|w| matches!(w.warning, WarningType::NoCalloutFound(_)))
+        .filter(|w| matches!(w.kind, WarningType::NoCalloutFound(_)))
         .collect();
 
     assert!(
@@ -1353,7 +1347,7 @@ fn a_callout_list_validates_against_tree_registered_callouts() {
 
     let missing: Vec<_> = doc
         .warnings()
-        .filter(|w| matches!(w.warning, WarningType::NoCalloutFound(2)))
+        .filter(|w| matches!(w.kind, WarningType::NoCalloutFound(2)))
         .collect();
 
     assert_eq!(
@@ -1382,7 +1376,7 @@ fn an_auto_numbered_callout_registers_its_resolved_number() {
 
     let callout_warnings: Vec<_> = doc
         .warnings()
-        .filter(|w| matches!(w.warning, WarningType::NoCalloutFound(_)))
+        .filter(|w| matches!(w.kind, WarningType::NoCalloutFound(_)))
         .collect();
 
     assert!(

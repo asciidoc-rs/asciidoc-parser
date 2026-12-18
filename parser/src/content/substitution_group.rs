@@ -1344,7 +1344,7 @@ mod tests {
             let warnings: Vec<_> = doc.warnings().collect();
             assert_eq!(warnings.len(), 1);
             assert_eq!(
-                warnings.first().unwrap().warning,
+                warnings.first().unwrap().kind,
                 crate::warnings::WarningType::InvalidSubstitutionTypeForBlock("bogus".to_owned())
             );
         }

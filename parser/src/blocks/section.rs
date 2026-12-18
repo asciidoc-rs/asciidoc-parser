@@ -6,7 +6,7 @@ use crate::{
     HasSpan, Parser, Span,
     attributes::Attrlist,
     blocks::{
-        Block, ChildBlocks, CommonMetadata, ContentModel, IsBlock,
+        Block, ChildBlocks, CommonMetadata, ContentModel, IsBlock, IsBlockSealed,
         metadata::{BlockMetadata, MetadataContext},
         parse_utils::parse_blocks_until,
     },
@@ -847,6 +847,14 @@ fn is_book_doctype(parser: &Parser) -> bool {
     )
 }
 
+impl<'src> IsBlockSealed<'src> for SectionBlock<'src> {}
+
+impl<'src> SectionBlock<'src> {
+    pub(crate) fn child_blocks_mut(&mut self) -> &mut [Block<'src>] {
+        &mut self.blocks
+    }
+}
+
 impl<'src> IsBlock<'src> for SectionBlock<'src> {
     fn content_model(&self) -> ContentModel {
         ContentModel::Compound
@@ -869,10 +877,6 @@ impl<'src> IsBlock<'src> for SectionBlock<'src> {
         } else {
             "section".into()
         }
-    }
-
-    fn child_blocks_mut(&mut self) -> &mut [Block<'src>] {
-        &mut self.blocks
     }
 
     fn title_source(&self) -> Option<Span<'src>> {
@@ -2034,13 +2038,13 @@ mod tests {
             assert_eq!(
                 warnings,
                 vec![Warning {
-                    source: Span {
+                    location: Span {
                         data: "alt=Sunset,width=300,,height=400",
                         line: 3,
                         col: 12,
                         offset: 29,
                     },
-                    warning: WarningType::EmptyAttributeValue,
+                    kind: WarningType::EmptyAttributeValue,
                 }]
             );
         }
@@ -2492,13 +2496,13 @@ mod tests {
             assert_eq!(
                 warnings,
                 vec![Warning {
-                    source: Span {
+                    location: Span {
                         data: "= Document Title",
                         line: 1,
                         col: 1,
                         offset: 0,
                     },
-                    warning: WarningType::Level0SectionHeadingNotSupported,
+                    kind: WarningType::Level0SectionHeadingNotSupported,
                 }]
             );
         }
@@ -2519,13 +2523,13 @@ mod tests {
             assert_eq!(
                 warnings,
                 vec![Warning {
-                    source: Span {
+                    location: Span {
                         data: "======= Level 6 Section",
                         line: 1,
                         col: 1,
                         offset: 0,
                     },
-                    warning: WarningType::SectionHeadingLevelExceedsMaximum(6),
+                    kind: WarningType::SectionHeadingLevelExceedsMaximum(6),
                 }]
             );
         }
@@ -2571,13 +2575,13 @@ mod tests {
             assert_eq!(
                 warnings,
                 vec![Warning {
-                    source: Span {
+                    location: Span {
                         data: "==== Level 3 (skipped level 2)",
                         line: 3,
                         col: 1,
                         offset: 12,
                     },
-                    warning: WarningType::SectionHeadingLevelSkipped(1, 3),
+                    kind: WarningType::SectionHeadingLevelSkipped(1, 3),
                 }]
             );
         }
@@ -3006,13 +3010,13 @@ mod tests {
             assert_eq!(
                 warnings,
                 vec![Warning {
-                    source: Span {
+                    location: Span {
                         data: "alt=Sunset,width=300,,height=400",
                         line: 3,
                         col: 12,
                         offset: 29,
                     },
-                    warning: WarningType::EmptyAttributeValue,
+                    kind: WarningType::EmptyAttributeValue,
                 }]
             );
         }
@@ -3433,13 +3437,13 @@ mod tests {
             assert_eq!(
                 warnings,
                 vec![Warning {
-                    source: Span {
+                    location: Span {
                         data: "# Document Title",
                         line: 1,
                         col: 1,
                         offset: 0,
                     },
-                    warning: WarningType::Level0SectionHeadingNotSupported,
+                    kind: WarningType::Level0SectionHeadingNotSupported,
                 }]
             );
         }
@@ -3460,13 +3464,13 @@ mod tests {
             assert_eq!(
                 warnings,
                 vec![Warning {
-                    source: Span {
+                    location: Span {
                         data: "####### Level 6 Section",
                         line: 1,
                         col: 1,
                         offset: 0,
                     },
-                    warning: WarningType::SectionHeadingLevelExceedsMaximum(6),
+                    kind: WarningType::SectionHeadingLevelExceedsMaximum(6),
                 }]
             );
         }
@@ -3512,13 +3516,13 @@ mod tests {
             assert_eq!(
                 warnings,
                 vec![Warning {
-                    source: Span {
+                    location: Span {
                         data: "#### Level 3 (skipped level 2)",
                         line: 3,
                         col: 1,
                         offset: 12,
                     },
-                    warning: WarningType::SectionHeadingLevelSkipped(1, 3),
+                    kind: WarningType::SectionHeadingLevelSkipped(1, 3),
                 }]
             );
         }
@@ -3545,13 +3549,13 @@ mod tests {
         assert_eq!(
             warnings,
             vec![Warning {
-                source: Span {
+                location: Span {
                     data: "===== Level 4 (skipped levels 2 and 3)",
                     line: 3,
                     col: 1,
                     offset: 12,
                 },
-                warning: WarningType::SectionHeadingLevelSkipped(1, 4),
+                kind: WarningType::SectionHeadingLevelSkipped(1, 4),
             }]
         );
     }
@@ -3718,13 +3722,13 @@ mod tests {
         assert_eq!(
             warnings.next().unwrap(),
             Warning {
-                source: Span {
+                location: Span {
                     data: "[#my_id]\n== Second Section",
                     line: 4,
                     col: 1,
                     offset: 27,
                 },
-                warning: WarningType::DuplicateId("my_id".to_owned()),
+                kind: WarningType::DuplicateId("my_id".to_owned()),
             }
         );
 
@@ -3744,7 +3748,7 @@ mod tests {
         }
 
         let catalog = document.catalog();
-        let entry = catalog.get_ref("_section_title");
+        let entry = catalog.entry("_section_title");
         assert!(entry.is_some());
         assert_eq!(
             entry.unwrap().reftext,
@@ -3765,7 +3769,7 @@ mod tests {
         }
 
         let catalog = document.catalog();
-        let entry = catalog.get_ref("_section_title");
+        let entry = catalog.entry("_section_title");
         assert!(entry.is_some());
         assert_eq!(entry.unwrap().reftext, Some("Section Title".to_string()));
     }

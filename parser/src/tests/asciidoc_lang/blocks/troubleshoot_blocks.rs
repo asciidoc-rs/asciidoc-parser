@@ -216,22 +216,22 @@ If you want the processor to recognize a closing delimiter, it must be the same 
             },
             warnings: &[
                 Warning {
-                    source: Span {
+                    location: Span {
                         data: "********",
                         line: 1,
                         col: 1,
                         offset: 0,
                     },
-                    warning: WarningType::UnterminatedDelimitedBlock,
+                    kind: WarningType::UnterminatedDelimitedBlock,
                 },
                 Warning {
-                    source: Span {
+                    location: Span {
                         data: "****",
                         line: 3,
                         col: 1,
                         offset: 93,
                     },
-                    warning: WarningType::UnterminatedDelimitedBlock,
+                    kind: WarningType::UnterminatedDelimitedBlock,
                 },
             ],
             source_map: SourceMap(&[]),

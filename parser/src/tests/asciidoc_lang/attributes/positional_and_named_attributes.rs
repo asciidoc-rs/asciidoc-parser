@@ -1682,13 +1682,13 @@ Any space or tab characters at the boundaries of the value are ignored.
                     offset: 0,
                 },
                 warnings: &[Warning {
-                    source: Span {
+                    location: Span {
                         data: "foo = \"bar, zip , target=url",
                         line: 1,
                         col: 2,
                         offset: 1,
                     },
-                    warning: WarningType::AttributeValueMissingTerminatingQuote,
+                    kind: WarningType::AttributeValueMissingTerminatingQuote,
                 },],
                 source_map: SourceMap(&[]),
                 catalog: Catalog::default(),
@@ -1874,13 +1874,13 @@ If there is a closing double quote, the enclosing double quote characters are re
                     offset: 0,
                 },
                 warnings: &[Warning {
-                    source: Span {
+                    location: Span {
                         data: "foo = 'bar, zip , target=url",
                         line: 1,
                         col: 2,
                         offset: 1,
                     },
-                    warning: WarningType::AttributeValueMissingTerminatingQuote,
+                    kind: WarningType::AttributeValueMissingTerminatingQuote,
                 },],
                 source_map: SourceMap(&[]),
                 catalog: Catalog::default(),
@@ -2011,7 +2011,7 @@ If there is a closing single quote, and the first character is not an escaped si
                     },
                 },
                 blocks: &[Block::Quote(QuoteBlock {
-                    type_: QuoteType::Quote,
+                    type_: QuoteBlockType::Quote,
                     content_model: ContentModel::Compound,
                     content: None,
                     blocks: &[Block::Simple(SimpleBlock {
@@ -2123,7 +2123,7 @@ That's because the parser already knows to look for the closing square bracket a
                     },
                 },
                 blocks: &[Block::Quote(QuoteBlock {
-                    type_: QuoteType::Quote,
+                    type_: QuoteBlockType::Quote,
                     content_model: ContentModel::Compound,
                     content: None,
                     blocks: &[Block::Simple(SimpleBlock {

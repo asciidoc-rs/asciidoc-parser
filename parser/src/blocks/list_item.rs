@@ -3,7 +3,7 @@ use crate::{
     attributes::Attrlist,
     blocks::{
         Block, ChildBlocks, CommonMetadata, CompoundDelimitedBlock, ContentModel, IsBlock,
-        ListBlock, ListItemMarker, RawDelimitedBlock, SimpleBlock,
+        IsBlockSealed, ListBlock, ListItemMarker, RawDelimitedBlock, SimpleBlock,
         block::BlockParseOutcome,
         metadata::{BlockMetadata, MetadataContext},
     },
@@ -815,18 +815,22 @@ fn description_list_keeps_metadata<'src>(
             .is_some_and(|new_item_marker| !marker.is_match_for(&new_item_marker.item))
 }
 
-impl<'src> IsBlock<'src> for ListItem<'src> {
-    fn content_model(&self) -> ContentModel {
-        ContentModel::Compound
-    }
+impl<'src> IsBlockSealed<'src> for ListItem<'src> {}
 
-    fn content_mut(&mut self) -> Option<&mut Content<'src>> {
+impl<'src> ListItem<'src> {
+    pub(crate) fn content_mut(&mut self) -> Option<&mut Content<'src>> {
         // A description-list item's resolvable content is its term.
         self.marker.term_mut()
     }
 
-    fn child_blocks_mut(&mut self) -> &mut [Block<'src>] {
+    pub(crate) fn child_blocks_mut(&mut self) -> &mut [Block<'src>] {
         &mut self.blocks
+    }
+}
+
+impl<'src> IsBlock<'src> for ListItem<'src> {
+    fn content_model(&self) -> ContentModel {
+        ContentModel::Compound
     }
 
     fn raw_context(&self) -> CowStr<'src> {

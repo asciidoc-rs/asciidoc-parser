@@ -27,6 +27,14 @@ This behavior is faithful to Ruby Asciidoctor and is not a defect in this crate;
 
 Note that the [safe mode](https://docs.asciidoctor.org/asciidoc/latest/safe-modes/) (see [`SafeMode`](https://docs.rs/asciidoc-parser/latest/asciidoc_parser/parser/enum.SafeMode.html)) does **not** address this. Safe mode governs how far a document may reach outside of itself (file-system access, includes, and certain macros); it does not escape or sanitize the rendered HTML output.
 
+### Resource limits
+
+Attribute references can amplify a small document into a much larger output. To bound this, every safe mode except `SafeMode::Unsafe` caps each resolved attribute value at 4096 bytes by default (the `max-attribute-value-size` attribute). Ruby Asciidoctor applies that default only in `Secure` mode; this crate also applies it in `Safe` and `Server`, because without it a few hundred bytes of nested attribute entries (`:a1: {a0}{a0}{a0}{a0}`, `:a2: {a1}{a1}{a1}{a1}`, …) expand exponentially and can exhaust memory.
+
+**Under `SafeMode::Unsafe` there is no cap**, so only use `Unsafe` for trusted input, or set an explicit limit with `Parser::with_intrinsic_attribute("max-attribute-value-size", …, ModificationContext::ApiOnly)`.
+
+Even with the cap, amplification is still *linear*: each reference to a capped attribute can emit up to 4096 bytes, so a document consisting of many references to one large attribute produces output several hundred times the size of its input. A service that parses untrusted AsciiDoc should also limit the size of the input it accepts (and, if needed, lower `max-attribute-value-size`).
+
 ## Why do this?
 
 Most of all this is a fun project that exercises different architectural and project design skills from my [day job](https://opensource.contentauthenticity.org). As part of that work, I write [technical standards for the Creator Assertions Working Group](https://cawg.io/specs/) in Asciidoc and [Antora](https://antora.org).

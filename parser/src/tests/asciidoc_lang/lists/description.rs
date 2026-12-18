@@ -51,7 +51,7 @@ If a term has an anchor, the anchor must be defined at the start of the same lin
     // document catalog, keyed to the term it introduces.
     let entry = doc
         .catalog()
-        .get_ref("cpu")
+        .entry("cpu")
         .expect("anchor `cpu` should be registered");
 
     assert_eq!(entry.reftext.as_deref(), Some("CPU"));

@@ -1510,7 +1510,7 @@ fn find_link_macro_matches<'src>(
 /// [`Raw`](InlineNode::Raw) node's `value` **is** the substituted text
 /// (`build_passthrough_node` runs the body's own subs at build time), and a
 /// [`Stem`](InlineNode::Stem) node's is its fold — the same
-/// `render_styled` call `PassthroughRestoreReplacer` makes for a
+/// `render_stem` call `PassthroughRestoreReplacer` makes for a
 /// STEM entry — so substituting either for the placeholder here finishes the
 /// value into exactly the restored string's bytes. Every other byte is kept
 /// as matched — only the masked placeholders change, nothing else.

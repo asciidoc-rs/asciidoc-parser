@@ -1,5 +1,7 @@
 //! The passthrough-extraction substitution step.
 
+use std::cell::Cell;
+
 use super::{
     macros::{
         MacroMatch, MacroMatchKind,
@@ -11,12 +13,13 @@ use super::{
 };
 use crate::{
     Parser, Span,
-    content::{INLINE_PASS, INLINE_PASS_MACRO, SubstitutionGroup},
+    content::{INLINE_PASS, INLINE_PASS_MACRO, SubstitutionGroup, SubstitutionStep},
     inlines::{
         InlineNode, PassthroughOrigin, PassthroughWrapper, RawForm, RawOrigin, SpanForm,
         StyleVariant, Styled,
     },
     strings::CowStr,
+    warnings::WarningType,
 };
 
 /// The passthrough-extraction step, as a node transducer: replaces each
@@ -1222,8 +1225,100 @@ fn split_old_behavior_attrlist(attrlist: Span<'_>) -> (Span<'_>, bool) {
 /// cover them; `build` only splits that recognition into its own step for
 /// numbering-order reasons) — so this
 /// delegates to it directly rather than re-deriving a subset.
+///
+/// Like a passthrough body with its own list, this is a nested build that
+/// extracts passthroughs again, so it is subject to the same depth cap (see
+/// [`enter_nested_build`]).
 fn apply_normal_subs<'src>(text: Span<'src>, parser: &Parser) -> Vec<InlineNode<'src>> {
-    super::build(text, parser, None)
+    match enter_nested_build(&SubstitutionGroup::Normal, text, parser) {
+        NestedBuild::AsAsked(_scope) => super::build(text, parser, None),
+        NestedBuild::WithoutMacros(group) => {
+            super::build_for_group(&group, CowStr::from(text.data()), text, parser, None)
+        }
+    }
+}
+
+/// How [`enter_nested_build`] says a nested build should go ahead.
+enum NestedBuild<'p> {
+    /// Under the group the body asked for. Holds the depth scope (if the
+    /// group is counted at all); keep it alive for the length of the build.
+    AsAsked(Option<RestoreDepth<'p>>),
+
+    /// Under this group instead: the one asked for minus
+    /// [`Macros`](SubstitutionStep::Macros), because the depth cap was reached.
+    WithoutMacros(SubstitutionGroup),
+}
+
+/// Enters a passthrough body's **nested** build under `group`: one started
+/// from inside another build's passthrough-extraction step.
+///
+/// A nested build under a group that [extracts
+/// passthroughs](super::extracts_passthroughs) can find another passthrough in
+/// its body and start a nested build of its own. The first closing `]` ends a
+/// passthrough macro's body, but an escaped one (`\]`) does not, and the body
+/// is unescaped before it is built — so `pass:m[pass:m[x\]]` builds
+/// `pass:m[x]`, and one more backslash per level nests these builds as deeply
+/// as the input likes. Each is a chain of native stack frames that returns
+/// only once its body is folded to a [`Raw`](InlineNode::Raw) leaf, so the
+/// tree stays shallow while the *stack* does not, and a long enough chain
+/// aborts the process (issue #1500).
+///
+/// So the depth of such builds is counted on the parser
+/// ([`passthrough_nesting_depth`](Parser::passthrough_nesting_depth)). Below
+/// [`MAX_PASSTHROUGH_NESTING`](Parser::MAX_PASSTHROUGH_NESTING) this raises the
+/// count for the life of the returned scope. At the cap it records a
+/// [`MaxPassthroughNestingExceeded`](WarningType::MaxPassthroughNestingExceeded)
+/// warning against `location` and asks for the body to be built with every
+/// step `group` asked for **except** `Macros`, so nothing inside it is
+/// extracted and the recursion stops. A group that extracts no passthroughs
+/// cannot recurse and is built as asked, uncounted.
+fn enter_nested_build<'p>(
+    group: &SubstitutionGroup,
+    location: Span<'_>,
+    parser: &'p Parser,
+) -> NestedBuild<'p> {
+    if !super::extracts_passthroughs(group) {
+        return NestedBuild::AsAsked(None);
+    }
+
+    let depth = &parser.passthrough_nesting_depth;
+    let outer = depth.get();
+
+    if outer >= Parser::MAX_PASSTHROUGH_NESTING {
+        parser.record_builder_diagnostic(
+            location,
+            WarningType::MaxPassthroughNestingExceeded(Parser::MAX_PASSTHROUGH_NESTING),
+        );
+
+        return NestedBuild::WithoutMacros(SubstitutionGroup::Custom(
+            group
+                .steps()
+                .iter()
+                .filter(|step| **step != SubstitutionStep::Macros)
+                .copied()
+                .collect(),
+        ));
+    }
+
+    depth.set(outer + 1);
+
+    // Restored when the scope drops rather than after the build returns, so
+    // a panic unwinding out of the build (which a host may catch) cannot
+    // leave the count raised for the parser's next document.
+    NestedBuild::AsAsked(Some(RestoreDepth { depth, outer }))
+}
+
+/// Restores [`Parser::passthrough_nesting_depth`] to the value it held before
+/// [`enter_nested_build`] raised it.
+struct RestoreDepth<'p> {
+    depth: &'p Cell<usize>,
+    outer: usize,
+}
+
+impl Drop for RestoreDepth<'_> {
+    fn drop(&mut self) {
+        self.depth.set(self.outer);
+    }
 }
 
 /// Renders `text` under `subs` **through the tree**, returning the resulting
@@ -1279,7 +1374,14 @@ pub(super) fn passthrough_text(
     subs: &SubstitutionGroup,
     parser: &Parser,
 ) -> String {
-    let nodes = super::build_for_group(subs, CowStr::from(text.data()), text, parser, None);
+    let nodes = match enter_nested_build(subs, text, parser) {
+        NestedBuild::AsAsked(_scope) => {
+            super::build_for_group(subs, CowStr::from(text.data()), text, parser, None)
+        }
+        NestedBuild::WithoutMacros(group) => {
+            super::build_for_group(&group, CowStr::from(text.data()), text, parser, None)
+        }
+    };
 
     super::fold::fold_html(&nodes, &*parser.renderer, &parser.render_context())
 }

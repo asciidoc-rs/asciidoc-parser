@@ -502,7 +502,7 @@ By starting the contents of the AsciiDoc table cell on the line after the cell s
     let doc = Parser::default().parse("|===\na|ifdef::showit[]\nvisible\nendif::[]\n|===");
     assert_eq!(asciidoc_cell_text(&doc), "ifdef::showit[]\nvisible");
     assert!(doc.warnings().any(|w| matches!(
-        &w.warning,
+        &w.kind,
         WarningType::UnmatchedConditionalDirective(d) if d == "endif::[]"
     )));
 

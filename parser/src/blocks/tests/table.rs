@@ -237,7 +237,7 @@ fn unterminated_table_warns() {
     let maw = Block::parse(Span::new("|===\n|a |b"), &mut parser);
 
     assert!(maw.warnings.iter().any(|w| matches!(
-        w.warning,
+        w.kind,
         crate::warnings::WarningType::UnterminatedDelimitedBlock
     )));
 }
@@ -1270,7 +1270,7 @@ fn cell_span_exceeding_columns_drops_overrunning_row() {
     );
 
     assert!(maw.warnings.iter().any(|w| matches!(
-        w.warning,
+        w.kind,
         crate::warnings::WarningType::TableCellExceedsColumnCount
     )));
 
@@ -1302,7 +1302,7 @@ fn row_fully_covered_by_rowspans_drops_following_cell() {
         maw.warnings
             .iter()
             .filter(|w| matches!(
-                w.warning,
+                w.kind,
                 crate::warnings::WarningType::TableCellExceedsColumnCount
             ))
             .count(),
@@ -1312,7 +1312,7 @@ fn row_fully_covered_by_rowspans_drops_following_cell() {
         maw.warnings
             .iter()
             .filter(|w| matches!(
-                w.warning,
+                w.kind,
                 crate::warnings::WarningType::TableIncompleteRowAtEndOfTable
             ))
             .count(),
@@ -1352,7 +1352,7 @@ fn dropped_overrunning_cell_keeps_its_rowspan_carryover() {
         maw.warnings
             .iter()
             .filter(|w| matches!(
-                w.warning,
+                w.kind,
                 crate::warnings::WarningType::TableCellExceedsColumnCount
             ))
             .count(),
@@ -1379,7 +1379,7 @@ fn huge_row_span_factor_does_not_overallocate() {
     let maw = Block::parse(Span::new("|===\n.1000000000+|a\n|b\n|==="), &mut parser);
 
     assert!(maw.warnings.iter().any(|w| matches!(
-        w.warning,
+        w.kind,
         crate::warnings::WarningType::TableCellExceedsColumnCount
     )));
 
@@ -1490,10 +1490,10 @@ fn parse_table_with_warnings(source: &str) -> (TableBlock<'_>, Vec<crate::warnin
 fn column_clamp_sources<'src>(warnings: &[crate::warnings::Warning<'src>]) -> Vec<&'src str> {
     warnings
         .iter()
-        .filter_map(|w| match w.warning {
+        .filter_map(|w| match w.kind {
             crate::warnings::WarningType::TableColumnCountClamped(limit) => {
                 assert_eq!(limit, 1_000);
-                Some(w.source.data())
+                Some(w.location.data())
             }
 
             _ => None,
@@ -1599,7 +1599,7 @@ fn colspan_just_past_cols_limit_still_overruns() {
         parse_table_with_warnings("[cols=\"1000\"]\n|===\n1001+|a\n1000+|b\n|===");
 
     assert!(warnings.iter().any(|w| matches!(
-        w.warning,
+        w.kind,
         crate::warnings::WarningType::TableCellExceedsColumnCount
     )));
     assert!(column_clamp_sources(&warnings).is_empty());
@@ -1617,7 +1617,7 @@ fn huge_colspan_with_small_cols_still_overruns() {
         parse_table_with_warnings("[cols=\"2*\"]\n|===\n88888881+|a\n|b |c\n|===");
 
     assert!(warnings.iter().any(|w| matches!(
-        w.warning,
+        w.kind,
         crate::warnings::WarningType::TableCellExceedsColumnCount
     )));
 
@@ -1655,7 +1655,7 @@ fn huge_cols_count_on_nested_table_is_clamped_issue_1444() {
     );
 
     assert!(doc.warnings().any(|w| matches!(
-        w.warning,
+        w.kind,
         crate::warnings::WarningType::TableColumnCountClamped(1_000)
     )));
 }
@@ -1717,7 +1717,7 @@ fn csv_lone_quote_is_unclosed_and_empty_with_warning() {
     let maw = Block::parse(Span::new("[format=csv]\n|===\n\"\n|==="), &mut parser);
 
     assert!(maw.warnings.iter().any(|w| matches!(
-        w.warning,
+        w.kind,
         crate::warnings::WarningType::TableCsvDataHasUnclosedQuote
     )));
 
