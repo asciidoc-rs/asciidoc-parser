@@ -124,32 +124,45 @@ pub(crate) fn promoted_listing_attrlist<'src>(
 /// always a source block. Its language is the one declared on the opening
 /// fence or, failing that, the `source-language` document attribute.
 ///
+/// `fence_linenums` is whether the fence's info string requests line numbers
+/// (`` ```ruby,numbered ``); the list then gets an empty named `linenums`
+/// attribute, as Asciidoctor assigns `attributes['linenums'] = ''`.
+///
 /// `empty_source` is the (zero-length) span a list synthesized for a fence
 /// with no attribute list of its own is anchored to.
 pub(crate) fn fenced_code_attrlist<'src>(
     attrlist: Option<&Attrlist<'src>>,
     fence_language: Option<Span<'src>>,
+    fence_linenums: bool,
     empty_source: Span<'src>,
     parser: &Parser,
 ) -> Attrlist<'src> {
-    // A fence with a language and no attribute list keeps the simple
-    // `[source,<language>]` shape it has always had.
-    if let (None, Some(language)) = (attrlist, fence_language) {
-        return Attrlist::source_with_language(language);
-    }
+    let attrlist = match (attrlist, fence_language) {
+        // A fence with a language and no attribute list keeps the simple
+        // `[source,<language>]` shape it has always had.
+        (None, Some(language)) => Attrlist::source_with_language(language),
 
-    let attrlist = attrlist
-        .cloned()
-        .unwrap_or_else(|| Attrlist::empty(empty_source))
-        .with_source_style();
+        (attrlist, fence_language) => {
+            let attrlist = attrlist
+                .cloned()
+                .unwrap_or_else(|| Attrlist::empty(empty_source))
+                .with_source_style();
 
-    let language = fence_language
-        .map(|language| CowStr::from(language.data()))
-        .or_else(|| document_source_language(parser).map(CowStr::from));
+            let language = fence_language
+                .map(|language| CowStr::from(language.data()))
+                .or_else(|| document_source_language(parser).map(CowStr::from));
 
-    match language {
-        Some(language) => attrlist.with_language(language),
-        None => attrlist,
+            match language {
+                Some(language) => attrlist.with_language(language),
+                None => attrlist,
+            }
+        }
+    };
+
+    if fence_linenums {
+        attrlist.with_linenums(CowStr::from(""))
+    } else {
+        attrlist
     }
 }
 

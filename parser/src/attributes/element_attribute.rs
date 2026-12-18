@@ -588,24 +588,16 @@ impl<'src> ElementAttribute<'src> {
     /// block acquires from its fence or from the `source-language` document
     /// attribute rather than from its own attribute list.
     pub(crate) fn synthesized_language(value: CowStr<'src>) -> Self {
-        Self {
-            name: Some(CowStr::from("language")),
-            value,
-            shorthand_item_indices: vec![],
-            positional_index: None,
-            value_is_quoted: false,
-            value_content: None,
-            restored_value_ranges: vec![],
-        }
+        Self::synthesized_named("language", value)
     }
 
-    /// Synthesize a named `linenums` attribute: the line-numbering flag a
-    /// source block acquires from its third positional attribute, its
-    /// `linenums` option, or the `source-linenums-option` document attribute
-    /// rather than from a named `linenums` entry of its own.
-    pub(crate) fn synthesized_linenums(value: CowStr<'src>) -> Self {
+    /// Synthesize a named attribute `name` with value `value`, appearing
+    /// nowhere in the document's own attribute list. Used for the `linenums`
+    /// attribute a source block resolves (see
+    /// [`Attrlist::with_linenums`](crate::attributes::Attrlist::with_linenums)).
+    pub(crate) fn synthesized_named(name: &'static str, value: CowStr<'src>) -> Self {
         Self {
-            name: Some(CowStr::from("linenums")),
+            name: Some(CowStr::from(name)),
             value,
             shorthand_item_indices: vec![],
             positional_index: None,

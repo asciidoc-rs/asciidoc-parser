@@ -518,12 +518,15 @@ impl<'src> Attrlist<'src> {
 
     /// Return this list with its `linenums` set to `linenums`: any named
     /// `linenums` attribute is replaced by one carrying the new value, as
-    /// Asciidoctor assigns `attributes['linenums']`.
+    /// Asciidoctor assigns `attributes['linenums']` (from a source block's
+    /// third positional attribute, its `linenums` option, the
+    /// `source-linenums-option` document attribute, or a fenced code block's
+    /// info string, as in `` ```ruby,numbered ``).
     pub(crate) fn with_linenums(mut self, linenums: CowStr<'src>) -> Self {
         self.attributes
             .retain(|attr| attr.name_str() != Some("linenums"));
         self.attributes
-            .push(ElementAttribute::synthesized_linenums(linenums));
+            .push(ElementAttribute::synthesized_named("linenums", linenums));
         self
     }
 
