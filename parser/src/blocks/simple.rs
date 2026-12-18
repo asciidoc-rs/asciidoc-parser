@@ -405,41 +405,6 @@ fn parse_lines<'src>(
     // the offending reference (see `Content::from_filtered_lines`).
     let mut skipped_comment_line = false;
 
-    // Determine how much indentation to strip from literal paragraphs.
-    // In definition list continuations, use minimum indentation across all
-    // lines to preserve relative indent. In outline list continuations and
-    // non-continuation contexts, strip based on the first line's indent.
-    let in_definition_list = parent_list_markers
-        .iter()
-        .any(|m| matches!(m, ListItemMarker::DefinedTerm { .. }));
-
-    let strip_indent =
-        if preserve_literal_indent && style == SimpleBlockStyle::Literal && in_definition_list {
-            // Two-pass approach: find minimum indentation across all lines.
-            let mut scan = source;
-            let mut min_indent = first_line_indent;
-            let mut line_count = 0;
-
-            while let Some(line_mi) = scan.take_non_empty_line() {
-                let line = line_mi.item;
-
-                // Apply same stop conditions as the main loop.
-                if line_count > 0 && line.data() == "+" {
-                    break;
-                }
-
-                if let Some(n) = line.position(|c| c != ' ' && c != '\t') {
-                    min_indent = min_indent.min(n);
-                }
-
-                line_count += 1;
-                scan = line_mi.after;
-            }
-            min_indent
-        } else {
-            first_line_indent
-        };
-
     while let Some(line_mi) = next.take_non_empty_line() {
         let mut line = line_mi.item;
 
@@ -539,17 +504,27 @@ fn parse_lines<'src>(
             continue;
         }
 
-        // Strip at most the calculated indentation amount. A paragraph with an
-        // explicit verbatim style strips nothing here; any indent adjustment
-        // comes from `adjust_verbatim_indentation` once all lines are read.
-        let should_strip_indent = strip_indent > 0 && !explicit_verbatim_style;
+        // Text that follows a marker strips at most the marker's width from
+        // each line, a hanging indent. A paragraph with an explicit verbatim
+        // style strips nothing here; any indent adjustment comes from
+        // `adjust_verbatim_indentation` once all lines are read.
+        if follows_marker
+            && !explicit_verbatim_style
+            && let Some(n) = line.position(|c| c != ' ' && c != '\t')
+        {
+            line = line.into_parse_result(n.min(first_line_indent)).after;
+        }
 
-        if should_strip_indent && let Some(n) = line.position(|c| c != ' ' && c != '\t') {
-            line = line.into_parse_result(n.min(strip_indent)).after;
-        };
+        filtered_lines.push(line.trim_trailing_whitespace().data());
+    }
 
-        let line = line.trim_trailing_whitespace();
-        filtered_lines.push(line.data());
+    // An indented paragraph (a literal paragraph, or the paragraph text of a
+    // description list item) loses the indentation its lines share, as
+    // Asciidoctor's `adjust_indentation!` removes the *minimum* indent across
+    // all lines: `"  a\n b"` reads as `" a\nb"`, and an unindented line
+    // anywhere in the block leaves every line as written.
+    if !follows_marker && first_line_indent > 0 && !explicit_verbatim_style {
+        strip_common_indent(&mut filtered_lines);
     }
 
     let source = source.trim_remainder(next).trim_trailing_whitespace();
@@ -579,6 +554,25 @@ fn parse_lines<'src>(
         item: (content, style),
         after: next,
     })
+}
+
+/// Remove the indentation (spaces and tabs) that every line in `lines` shares.
+///
+/// This mirrors Asciidoctor's `Parser.adjust_indentation!` with no `indent`
+/// target: it measures each line's leading whitespace, takes the minimum, and
+/// strips that many characters from every line. If any line is unindented,
+/// nothing changes. `lines` holds no blank lines (a blank line ends the
+/// paragraph), so every line counts toward the minimum.
+fn strip_common_indent(lines: &mut [&str]) {
+    let indent_of = |line: &str| line.len() - line.trim_start_matches([' ', '\t']).len();
+
+    let min_indent = lines.iter().map(|line| indent_of(line)).min().unwrap_or(0);
+
+    if min_indent > 0 {
+        for line in lines.iter_mut() {
+            *line = line.get(min_indent..).unwrap_or(line);
+        }
+    }
 }
 
 /// Take a simple block's metadata from the metadata lines parsed ahead of it.
@@ -1216,6 +1210,131 @@ mod tests {
             // Seven markers exceed the level-5 maximum, so this is not a
             // heading.
             assert!(!is_section_header("======= Too deep", 0));
+        }
+    }
+
+    /// An indented paragraph loses the *minimum* indent across its lines, as
+    /// Asciidoctor's `Parser.adjust_indentation!` does. Each expected value is
+    /// what Asciidoctor 2.0.26 gives for the same source
+    /// (`Asciidoctor.load(src, safe: :safe)`, then the block's `lines` or the
+    /// item's text).
+    mod indented_paragraph_strips_min_indent {
+        use crate::{
+            Parser,
+            blocks::{FindBlocks, IsBlock},
+            tests::assert_dom::assert_xpath,
+        };
+
+        #[test]
+        fn literal_keeps_indent_relative_to_least_indented_line() {
+            // Asciidoctor: literal `[" a", "b"]`.
+            let doc = Parser::default().parse("  a\n b\n");
+            assert_xpath(
+                &doc,
+                r#"//div[@class="literalblock"]//pre[text() = " a\nb"]"#,
+                1,
+            );
+        }
+
+        #[test]
+        fn unindented_line_leaves_every_line_as_written() {
+            // Asciidoctor: literal `[" indented", "plain"]`.
+            let doc = Parser::default().parse(" indented\nplain\n");
+
+            assert_xpath(
+                &doc,
+                r#"//div[@class="literalblock"]//pre[text() = " indented\nplain"]"#,
+                1,
+            );
+        }
+
+        #[test]
+        fn tab_counts_as_one_indent_character() {
+            // Asciidoctor: literal `["a", "b"]`; a tab is one character of
+            // indent, as `line.lstrip` measures it.
+            let doc = Parser::default().parse("\t a\n  b\n");
+            assert_xpath(
+                &doc,
+                r#"//div[@class="literalblock"]//pre[text() = "a\nb"]"#,
+                1,
+            );
+        }
+
+        #[test]
+        fn literal_after_attached_block_in_list_item() {
+            // Asciidoctor: literal `[" indented", "* next"]`.
+            let doc = Parser::default().parse("* item\n+\n----\nx\n----\n\n indented\n* next\n");
+
+            assert_xpath(&doc, "//ul/li", 1);
+
+            assert_xpath(
+                &doc,
+                r#"//ul/li/div[@class="literalblock"]//pre[text() = " indented\n* next"]"#,
+                1,
+            );
+        }
+
+        #[test]
+        fn literal_attached_to_outline_list_item() {
+            // Asciidoctor: literal `[" a", "b"]`.
+            let doc = Parser::default().parse("* foo\n+\n  a\n b\n");
+
+            assert_xpath(
+                &doc,
+                r#"//ul/li/div[@class="literalblock"]//pre[text() = " a\nb"]"#,
+                1,
+            );
+        }
+
+        #[test]
+        fn literal_attached_to_description_list_item() {
+            // Asciidoctor: literal `[" a", "b"]`.
+            let doc = Parser::default().parse("term:: foo\n+\n  a\n b\n");
+
+            assert_xpath(
+                &doc,
+                r#"//dd/div[@class="literalblock"]//pre[text() = " a\nb"]"#,
+                1,
+            );
+        }
+
+        #[test]
+        fn description_list_principal_text() {
+            // Asciidoctor: the item's text is `" a\nb"`.
+            let doc = Parser::default().parse("term::\n  a\n b\n");
+            assert_xpath(&doc, "//dd/p[text() = \" a\nb\"]", 1);
+        }
+
+        #[test]
+        fn description_list_paragraph_after_attached_block() {
+            // Asciidoctor: paragraph `[" a", "b"]`. (This parser reads the
+            // block as a literal rather than a paragraph; only the text is
+            // checked here.)
+            let doc = Parser::default().parse("term::\n+\n----\nx\n----\n  a\n b\n");
+
+            let list = doc.child_blocks().next().unwrap();
+            let item = list.child_blocks().next().unwrap();
+            let block = item.child_blocks().nth(1).unwrap();
+
+            assert_eq!(block.rendered_html_content().unwrap(), " a\nb");
+        }
+
+        #[test]
+        fn normal_style_over_indented_paragraph() {
+            // Asciidoctor: paragraph `[" a", "b"]`.
+            let doc = Parser::default().parse("[normal]\n  a\n b\n");
+            let block = doc.child_blocks().next().unwrap();
+
+            assert_eq!(block.resolved_context().as_ref(), "paragraph");
+            assert_eq!(block.rendered_html_content().unwrap(), " a\nb");
+        }
+
+        #[test]
+        fn wrapped_list_item_text_keeps_hanging_indent_strip() {
+            // Asciidoctor: the item's text is `"Foo\nwrapped"`. Text after a
+            // marker is not an indented paragraph, so it is not min-stripped.
+            let doc = Parser::default().parse("- Foo\n wrapped\n");
+            assert_xpath(&doc, "//ul/li/p[text() = \"Foo\nwrapped\"]", 1);
         }
     }
 }

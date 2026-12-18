@@ -1224,7 +1224,7 @@ mod bulleted_lists {
 
             assert_xpath(
                 &doc,
-                "((//ul/li)[1]/*[@class=\"literalblock\"])[1]//pre[text() = \"literal\n. still literal\"]",
+                "((//ul/li)[1]/*[@class=\"literalblock\"])[1]//pre[text() = \"  literal\n. still literal\"]",
                 1,
             );
 
@@ -1345,7 +1345,7 @@ mod bulleted_lists {
 
             assert_xpath(
                 &doc,
-                "((//ul/li)[1]/*[@class=\"literalblock\"])[1]//pre[text() = \"literal\\n- Boo\\n- Blech\"]",
+                "((//ul/li)[1]/*[@class=\"literalblock\"])[1]//pre[text() = \"  literal\\n- Boo\\n- Blech\"]",
                 1,
             );
         }
