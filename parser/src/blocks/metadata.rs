@@ -14,6 +14,22 @@ use crate::{
 /// `BlockMetadata` represents the common elements that can precede any block
 /// type (such as title and attribute list). It is used internally to track
 /// those values before the specific block type is fully formed.
+/// What a block's first line directly follows on its source line (see
+/// [`BlockMetadata::follows_marker`]).
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) enum FollowsMarker {
+    /// Nothing: the block begins a source line (or a table cell).
+    Nothing,
+
+    /// A list item marker. Lines after the first are the item's wrapped text,
+    /// which loses the indent those lines share.
+    ListMarker,
+
+    /// An admonition label (`NOTE:` and the like). The paragraph's later lines
+    /// keep their indent, as Asciidoctor reads them unchanged.
+    AdmonitionLabel,
+}
+
 #[derive(Debug)]
 pub(crate) struct BlockMetadata<'src> {
     /// The block's raw title, if any.
@@ -45,14 +61,15 @@ pub(crate) struct BlockMetadata<'src> {
     /// This is the beginning of content for the specific block type.
     pub(crate) block_start: Span<'src>,
 
-    /// `true` if `block_start` directly follows a list marker or admonition
-    /// label on the same source line.
+    /// What, if anything, `block_start` directly follows on the same source
+    /// line.
     ///
-    /// Text in that position is never a comment line, even if it begins with
-    /// `//`. The column of `block_start` can't be used to detect this because
-    /// the content of an AsciiDoc table cell can also start partway through a
-    /// source line, and `//` does introduce a comment line there.
-    pub(crate) follows_marker: bool,
+    /// Text that follows a list marker or admonition label is never a comment
+    /// line, even if it begins with `//`. The column of `block_start` can't be
+    /// used to detect this because the content of an AsciiDoc table cell can
+    /// also start partway through a source line, and `//` does introduce a
+    /// comment line there.
+    pub(crate) follows_marker: FollowsMarker,
 
     /// Attribute entries (`:name: value`) found between the metadata lines and
     /// the block they decorate, in source order.
@@ -453,7 +470,7 @@ impl<'src> BlockMetadata<'src> {
                 attrlist,
                 source,
                 block_start,
-                follows_marker: false,
+                follows_marker: FollowsMarker::Nothing,
                 attribute_entries,
             },
             warnings,

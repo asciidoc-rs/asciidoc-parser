@@ -4,7 +4,8 @@ use crate::{
     blocks::{
         AdmonitionVariant, Block, ChildBlocks, CommonMetadata, CompoundDelimitedBlock,
         ContentModel, IsBlock, IsBlockSealed, ListItemMarker, RawDelimitedBlock, SimpleBlock,
-        TableBlock, metadata::BlockMetadata,
+        TableBlock,
+        metadata::{BlockMetadata, FollowsMarker},
     },
     content::Content,
     document::InterpretedValue,
@@ -212,7 +213,7 @@ impl<'src> AdmonitionBlock<'src> {
             attrlist: None,
             source: content_start,
             block_start: content_start,
-            follows_marker: true,
+            follows_marker: FollowsMarker::AdmonitionLabel,
             attribute_entries: vec![],
         };
 

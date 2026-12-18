@@ -6,7 +6,7 @@ use crate::{
         ListBlock, ListItem, ListItemMarker, MediaBlock, Preamble, QuoteBlock, RawDelimitedBlock,
         SectionBlock, SimpleBlock, TableBlock, TocBlock, is_built_in_context,
         media::TargetResolution,
-        metadata::{BlockMetadata, DanglingMetadataRun, MetadataContext},
+        metadata::{BlockMetadata, DanglingMetadataRun, FollowsMarker, MetadataContext},
         starts_with_admonition_label,
     },
     content::{Content, SubstitutionGroup, substitute_attributes_in_reftext},
@@ -965,7 +965,7 @@ impl<'src> Block<'src> {
             attrlist: None,
             source,
             block_start: source,
-            follows_marker: false,
+            follows_marker: FollowsMarker::Nothing,
             attribute_entries: vec![],
         };
 
