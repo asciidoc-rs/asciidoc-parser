@@ -5483,12 +5483,6 @@ mod images {
         assert_eq!(block.declared_style(), None);
     }
 
-    // NOTE: divergence from Asciidoctor. This crate does not apply the
-    // specialcharacters and replacement substitutions to image alt text, so the
-    // alt attribute retains the raw characters. Kept `#[ignore]`d with the
-    // Ruby-intended (substituted) alt text.
-    // TODO: apply specialchars/replacement subs to image alt text.
-    #[ignore]
     #[test]
     fn should_apply_specialcharacters_and_replacement_substitutions_to_alt_text() {
         verifies!(

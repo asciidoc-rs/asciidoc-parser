@@ -1423,7 +1423,12 @@ fn media_to_node<'a>(media: &'a MediaBlock<'a>) -> VirtualNode {
 
         let mut img = VirtualNode::new("img")
             .with_attribute("src", encode_uri_spaces(media.resolved_target()))
-            .with_attribute("alt", image_alt_text(media));
+            // Like Asciidoctor's HTML5 converter, escape the double quotes
+            // the parser leaves in the (already substituted) alt text.
+            .with_attribute(
+                "alt",
+                media.alt().unwrap_or_default().replace('"', "&quot;"),
+            );
 
         if let Some(width) = macro_attrlist
             .named_or_positional_attribute("width", 2)
@@ -1579,34 +1584,6 @@ fn media_src_with_time_range(media: &MediaBlock<'_>) -> String {
         (None, None) => {}
     }
     src
-}
-
-/// Resolves the alt text for an image: the macro's `alt` (named or first
-/// positional) wins, then a positional alt on the block attribute list above
-/// the macro, and finally an alt auto-generated from the target's base name.
-fn image_alt_text(media: &MediaBlock<'_>) -> String {
-    if let Some(alt) = media
-        .macro_attrlist()
-        .named_or_positional_attribute("alt", 1)
-        .map(|a| a.value())
-        .filter(|v| !v.is_empty())
-    {
-        return alt.to_string();
-    }
-
-    if let Some(alt) = media
-        .attrlist()
-        .and_then(|a| a.nth_attribute(1))
-        .map(|a| a.value())
-        .filter(|v| !v.is_empty())
-    {
-        return alt.to_string();
-    }
-
-    let target = media.resolved_target();
-    let base = target.rsplit('/').next().unwrap_or(target);
-    let stem = base.rsplit_once('.').map(|(name, _)| name).unwrap_or(base);
-    stem.replace(['-', '_'], " ")
 }
 
 fn raw_delimited_to_node<'a>(raw: &'a RawDelimitedBlock<'a>) -> VirtualNode {
