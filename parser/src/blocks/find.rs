@@ -678,6 +678,22 @@ mod tests {
     }
 
     #[test]
+    fn find_blocks_by_each_role_of_a_tab_separated_role_value() {
+        // A tab separates roles in a formal `role=` value, as Asciidoctor's
+        // `roles` (Ruby's `String#split`) and a browser reading the `class`
+        // both treat it (#1496), so each role finds the block on its own.
+        let doc = Parser::default().parse("[role=\"a\tb\"]\npara\n\nOrdinary.\n");
+
+        let block = doc.child_blocks().next().unwrap();
+        assert_eq!(block.roles(), vec!["a", "b"]);
+
+        for role in ["a", "b"] {
+            let matched: Vec<_> = doc.find_blocks(&BlockSelector::new().role(role)).collect();
+            assert_eq!(matched.len(), 1, "role {role:?} should find the block");
+        }
+    }
+
+    #[test]
     fn find_block_by_id_hit_and_miss() {
         let doc = Parser::default().parse("[#intro]\nHello.\n\nWorld.\n");
 

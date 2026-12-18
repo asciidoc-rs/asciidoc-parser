@@ -1277,6 +1277,26 @@ mod tests {
         }
 
         #[test]
+        fn formal_role_values_split_on_any_html_whitespace_when_folded() {
+            // A tab separates roles in a formal `role=` value just as a space
+            // does, both when it is the first line that starts the fold and
+            // when a later line's value replaces the running list
+            // (Asciidoctor's `roles` splits on any whitespace; #1496).
+            let metadata =
+                crate::blocks::metadata::BlockMetadata::new("[role=\"r1\tr2\"]\n[.r3]\ncontent\n");
+
+            let attrlist = metadata.attrlist.as_ref().unwrap();
+            assert_eq!(attrlist.roles(), vec!["r1", "r2", "r3"]);
+
+            let metadata = crate::blocks::metadata::BlockMetadata::new(
+                "[.r0]\n[role=\"r1\tr2\"]\n[.r3]\n[.r4]\ncontent\n",
+            );
+
+            let attrlist = metadata.attrlist.as_ref().unwrap();
+            assert_eq!(attrlist.roles(), vec!["r1", "r2", "r3", "r4"]);
+        }
+
+        #[test]
         fn later_formal_role_replaces_earlier_formal_role() {
             let metadata = crate::blocks::metadata::BlockMetadata::new(
                 "[role=role1]\n[role=role2]\ncontent\n",
