@@ -82,9 +82,15 @@ impl RenderContext {
         self.attributes.attribute_value(name)
     }
 
-    /// Reports whether the document attribute named `name` has a value (or is
-    /// set without one), exactly as [`Parser::has_attribute`] would have
-    /// answered when this context was taken.
+    /// Reports whether the document attribute named `name` is present, exactly
+    /// as [`Parser::has_attribute`] would have answered when this context was
+    /// taken.
+    ///
+    /// This is `true` even for an attribute that is present but explicitly
+    /// [unset] (`:name!:`); use [`is_attribute_set`](Self::is_attribute_set)
+    /// to tell the two apart.
+    ///
+    /// [unset]: https://docs.asciidoctor.org/asciidoc/latest/attributes/unset-attributes/
     pub fn has_attribute<N: AsRef<str>>(&self, name: N) -> bool {
         self.attributes.has_attribute(name)
     }
@@ -284,6 +290,26 @@ mod tests {
 
         assert_eq!(context.safe_mode(), SafeMode::Server);
         assert_eq!(context.safe_mode(), parser.safe_mode());
+    }
+
+    #[test]
+    fn a_context_reports_an_unset_attribute_as_present_but_not_set() {
+        let mut parser = Parser::default();
+        let _doc = parser.parse(":unset-me!:\n\nBody text.\n");
+
+        let context = parser.render_context();
+
+        assert_eq!(context.has_attribute("unset-me"), true);
+        assert_eq!(
+            context.has_attribute("unset-me"),
+            parser.has_attribute("unset-me")
+        );
+
+        assert_eq!(context.is_attribute_set("unset-me"), false);
+        assert_eq!(
+            context.is_attribute_set("unset-me"),
+            parser.is_attribute_set("unset-me")
+        );
     }
 
     #[test]
