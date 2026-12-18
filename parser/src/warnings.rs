@@ -409,6 +409,17 @@ pub enum WarningType {
     #[error("maximum block nesting depth of {0} exceeded")]
     MaxBlockNestingExceeded(usize),
 
+    /// A passthrough body asked for the `macros` substitution, and so would be
+    /// built again by its own nested build, while that many passthrough bodies
+    /// were already being built one inside another. Each such build recurses
+    /// on the native stack, and escaping the closing `]` (`pass:m[pass:m[x\]]`)
+    /// lets a crafted document nest them without bound, so past this depth the
+    /// body is substituted with every step it asked for *except* `macros` (so
+    /// no passthrough inside it is extracted) instead of being descended into.
+    /// The field is the limit in effect.
+    #[error("maximum passthrough nesting depth of {0} exceeded")]
+    MaxPassthroughNestingExceeded(usize),
+
     /// An include directive's `indent` attribute, or the `tabsize` attribute
     /// applied to included content, named a width larger than the parser
     /// allows. The value was clamped to that maximum so a crafted document
@@ -742,6 +753,11 @@ impl std::fmt::Debug for WarningType {
 
             WarningType::MaxBlockNestingExceeded(depth) => f
                 .debug_tuple("WarningType::MaxBlockNestingExceeded")
+                .field(depth)
+                .finish(),
+
+            WarningType::MaxPassthroughNestingExceeded(depth) => f
+                .debug_tuple("WarningType::MaxPassthroughNestingExceeded")
                 .field(depth)
                 .finish(),
 
@@ -1295,6 +1311,16 @@ mod tests {
                 let warning = WarningType::MaxBlockNestingExceeded(64);
                 let debug_output = format!("{:?}", warning);
                 assert_eq!(debug_output, "WarningType::MaxBlockNestingExceeded(64)");
+            }
+
+            #[test]
+            fn max_passthrough_nesting_exceeded() {
+                let warning = WarningType::MaxPassthroughNestingExceeded(32);
+                let debug_output = format!("{:?}", warning);
+                assert_eq!(
+                    debug_output,
+                    "WarningType::MaxPassthroughNestingExceeded(32)"
+                );
             }
 
             #[test]
