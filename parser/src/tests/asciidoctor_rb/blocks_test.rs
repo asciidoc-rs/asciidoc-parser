@@ -8132,12 +8132,13 @@ mod references {
         assert_eq!(doc.catalog().resolve_id("Debian, Ubuntu"), Some("debian"));
     }
 
-    // NOTE: divergence from Asciidoctor. This test exercises resolving an
-    // attribute reference in a block title against the attribute value in
-    // effect at the block's location, a discrete heading, and cross-reference
-    // rendering. This crate does not resolve the attribute reference in the
-    // registered title, so the assertions do not hold. Kept `#[ignore]`d.
-    // TODO: resolve attribute references in block titles at the block location.
+    // NOTE: The parser resolves each attribute reference against the value in
+    // effect at the block's location, as Asciidoctor does (title `foo is bar`,
+    // xref text `foo is still bar`). But the test renderer draws the discrete
+    // heading as a section rather than `<h2 class="discrete">`, so the Ruby
+    // `<h2>` assertion does not hold. Kept `#[ignore]`d.
+    // TODO(#1589): render discrete headings as `h2.discrete` in the test
+    // renderer, then port the remaining Ruby assertions.
     #[ignore]
     #[test]
     fn should_resolve_attribute_reference_in_title_using_attribute_defined_at_location_of_block() {
