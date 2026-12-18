@@ -1420,8 +1420,9 @@ Any space or tab characters at the boundaries of the value are ignored.
         // `-foo` is not a valid attribute name (a name cannot begin with `-`),
         // so `-foo = bar` is not recognized as a named attribute and falls
         // through to the "otherwise positional" branch, with the surrounding
-        // spaces trimmed from the value.
-        let doc = parser.parse("[-foo = bar , zip , target=url]\nSome text here.");
+        // spaces trimmed from the value. (It is not the first attribute: a
+        // list that starts with `-` is not a block attribute line at all.)
+        let doc = parser.parse("[.zip, -foo = bar , target=url]\nSome text here.");
 
         assert_eq!(
             doc,
@@ -1451,7 +1452,7 @@ Any space or tab characters at the boundaries of the value are ignored.
                         rendered: "Some text here.",
                     },
                     source: Span {
-                        data: "[-foo = bar , zip , target=url]\nSome text here.",
+                        data: "[.zip, -foo = bar , target=url]\nSome text here.",
                         line: 1,
                         col: 1,
                         offset: 0,
@@ -1467,12 +1468,12 @@ Any space or tab characters at the boundaries of the value are ignored.
                         attributes: &[
                             ElementAttribute {
                                 name: None,
-                                value: "-foo = bar",
-                                shorthand_items: &["-foo = bar"]
+                                value: ".zip",
+                                shorthand_items: &[".zip"],
                             },
                             ElementAttribute {
                                 name: None,
-                                value: "zip",
+                                value: "-foo = bar",
                                 shorthand_items: &[],
                             },
                             ElementAttribute {
@@ -1483,7 +1484,7 @@ Any space or tab characters at the boundaries of the value are ignored.
                         ],
                         anchor: None,
                         source: Span {
-                            data: "-foo = bar , zip , target=url",
+                            data: ".zip, -foo = bar , target=url",
                             line: 1,
                             col: 2,
                             offset: 1,
@@ -1491,7 +1492,7 @@ Any space or tab characters at the boundaries of the value are ignored.
                     },),
                 },),],
                 source: Span {
-                    data: "[-foo = bar , zip , target=url]\nSome text here.",
+                    data: "[.zip, -foo = bar , target=url]\nSome text here.",
                     line: 1,
                     col: 1,
                     offset: 0,

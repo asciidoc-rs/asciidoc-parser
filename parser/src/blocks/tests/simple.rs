@@ -1013,6 +1013,10 @@ fn err_invalid_block_anchor() {
 
 #[test]
 fn unterminated_block_anchor() {
+    // `[[notice]` is no block anchor (it does not end in `]]`), and a line
+    // that starts with `[[` is never an attribute list, so — as in
+    // Asciidoctor — it is the paragraph's own first line rather than
+    // metadata for it.
     let mut parser = Parser::default();
 
     let mi = crate::blocks::Block::parse(
@@ -1027,12 +1031,12 @@ fn unterminated_block_anchor() {
         Block::Simple(SimpleBlock {
             content: Content {
                 original: Span {
-                    data: "This paragraph gets a lot of attention.",
-                    line: 2,
+                    data: "[[notice]\nThis paragraph gets a lot of attention.",
+                    line: 1,
                     col: 1,
-                    offset: 10,
+                    offset: 0,
                 },
-                rendered: "This paragraph gets a lot of attention.",
+                rendered: "[[notice]\nThis paragraph gets a lot of attention.",
             },
             source: Span {
                 data: "[[notice]\nThis paragraph gets a lot of attention.",
@@ -1047,69 +1051,20 @@ fn unterminated_block_anchor() {
             number: None,
             anchor: None,
             anchor_reftext: None,
-            attrlist: Some(Attrlist {
-                attributes: &[ElementAttribute {
-                    name: None,
-                    shorthand_items: &["[notice",],
-                    value: "[notice"
-                },],
-                anchor: None,
-                source: Span {
-                    data: "[notice",
-                    line: 1,
-                    col: 2,
-                    offset: 1,
-                },
-            },),
+            attrlist: None,
         })
-    );
-
-    assert_eq!(
-        mi.item.span(),
-        Span {
-            data: "[[notice]\nThis paragraph gets a lot of attention.",
-            line: 1,
-            col: 1,
-            offset: 0,
-        }
     );
 
     assert_eq!(mi.item.content_model(), ContentModel::Simple);
     assert_eq!(
         mi.item.rendered_html_content(),
-        Some("This paragraph gets a lot of attention.")
+        Some("[[notice]\nThis paragraph gets a lot of attention.")
     );
     assert_eq!(mi.item.raw_context().deref(), "paragraph");
-    assert_eq!(mi.item.resolved_context().deref(), "paragraph");
-    assert_eq!(mi.item.declared_style().unwrap(), "[notice");
-    assert_eq!(mi.item.child_blocks().next(), None);
-
+    assert!(mi.item.declared_style().is_none());
     assert!(mi.item.id().is_none());
     assert!(mi.item.roles().is_empty());
-    assert!(mi.item.options().is_empty());
-    assert!(mi.item.title_source().is_none());
-    assert!(mi.item.title().is_none());
-    assert!(mi.item.anchor().is_none());
-    assert!(mi.item.anchor_reftext().is_none());
-    assert_eq!(mi.item.substitution_group(), SubstitutionGroup::Normal);
-
-    assert_eq!(
-        mi.item.attrlist().unwrap(),
-        Attrlist {
-            attributes: &[ElementAttribute {
-                name: None,
-                shorthand_items: &["[notice"],
-                value: "[notice"
-            },],
-            anchor: None,
-            source: Span {
-                data: "[notice",
-                line: 1,
-                col: 2,
-                offset: 1,
-            },
-        },
-    );
+    assert!(mi.item.attrlist().is_none());
 
     assert_eq!(
         mi.after,
@@ -2240,5 +2195,92 @@ mod bracketed_line_below_paragraph_text {
         assert_eq!(block.raw_context().as_ref(), "quote");
         assert_eq!(block.rendered_html_content(), Some("a\n[[1bad]]\nb"));
         assert_eq!(doc.child_blocks().count(), 1);
+    }
+}
+
+/// A bracketed line at the *start* of a block is block metadata only when it
+/// is shaped like a block anchor or attribute list, as Asciidoctor's
+/// `BlockAnchorRx` and `BlockAttributeListRx` decide. Any other bracketed line
+/// begins a paragraph, the same rule [`bracketed_line_below_paragraph_text`]
+/// pins for a line that follows paragraph text.
+mod bracketed_line_starting_a_block {
+    use crate::{blocks::IsBlock, tests::prelude::*};
+
+    /// Returns the rendered content of each top-level block, with the ID of
+    /// any block that has one, and the document's warnings.
+    fn parse(input: &str) -> (Vec<(Option<String>, String)>, Vec<WarningType>) {
+        let doc = Parser::default().parse(input);
+
+        let blocks = doc
+            .child_blocks()
+            .map(|block| {
+                (
+                    block.id().map(str::to_owned),
+                    block.rendered_html_content().unwrap_or_default().to_owned(),
+                )
+            })
+            .collect();
+
+        let warnings = doc.warnings().map(|w| w.kind.clone()).collect();
+
+        (blocks, warnings)
+    }
+
+    #[test]
+    fn inline_anchor_line_ending_in_a_bracket_is_a_paragraph() {
+        // The line starts with `[[` and ends with `]`, but is no block anchor
+        // (`BlockAnchorRx` needs it to end in `]]` around a valid ID), and a
+        // line starting with `[[` is never an attribute list.
+        assert_eq!(
+            parse("[[a1]]x y[a]\n"),
+            (vec![(None, r#"<a id="a1"></a>x y[a]"#.to_owned())], vec![])
+        );
+    }
+
+    #[test]
+    fn inline_anchor_line_is_not_metadata_for_the_next_block() {
+        // Used to be read as the attribute list of the list below it, so the
+        // paragraph disappeared.
+        let (blocks, warnings) = parse("[[a1,Ref Text]]x stem:[a]\n\n* item\n");
+
+        assert_eq!(blocks.len(), 2, "{blocks:?}");
+        assert_eq!(blocks[0], (None, r#"<a id="a1"></a>x \$a\$"#.to_owned()));
+        assert_eq!(blocks[1].0, None);
+        assert_eq!(warnings, vec![]);
+    }
+
+    #[test]
+    fn line_that_cannot_start_an_attribute_list_is_a_paragraph() {
+        for (line, rendered) in [
+            ("[-x]", "[-x]"),
+            ("[<x>]", "[&lt;x&gt;]"),
+            ("[ x]", "[ x]"),
+            ("[[a]] and [x]", r#"<a id="a"></a> and [x]"#),
+        ] {
+            assert_eq!(
+                parse(&format!("{line}\nb\n")),
+                (vec![(None, format!("{rendered}\nb"))], vec![]),
+                "line: {line:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn block_metadata_lines_still_apply() {
+        for (line, id) in [
+            ("[[ok]]", Some("ok")),
+            ("[[ok, r]]", Some("ok")),
+            ("[#i.r]", Some("i")),
+            ("[.r]", None),
+            ("[]", None),
+            ("[\"x\"]", None),
+            ("[é]", None),
+        ] {
+            assert_eq!(
+                parse(&format!("{line}\nb\n")),
+                (vec![(id.map(str::to_owned), "b".to_owned())], vec![]),
+                "line: {line:?}"
+            );
+        }
     }
 }

@@ -5,7 +5,7 @@ use crate::{
         BreakType, ChildBlocks, CommonMetadata, CompoundDelimitedBlock, ContentModel, IsBlock,
         IsBlockSealed, ListItemMarker, RawDelimitedBlock, TableBlock,
         caption::assign_block_caption,
-        metadata::{BlockMetadata, block_title_text},
+        metadata::{BlockMetadata, block_title_text, is_block_attribute_list_body},
         quote::starts_unstyled_quote,
         starts_with_admonition_label,
     },
@@ -686,20 +686,12 @@ fn is_block_attribute_line(line: &str) -> bool {
         return false;
     };
 
-    let mut chars = inner.chars();
-
-    match chars.next() {
-        // `[]`
-        None => true,
-
+    match inner.strip_prefix('[') {
         // `[[]]`, `[[id]]`, or `[[id, reftext]]`
-        Some('[') => chars
-            .as_str()
-            .strip_suffix(']')
-            .is_some_and(is_block_anchor_body),
+        Some(anchor) => anchor.strip_suffix(']').is_some_and(is_block_anchor_body),
 
-        // An attribute list
-        Some(c) => is_word_char(c) || matches!(c, '.' | '#' | '%' | '{' | ',' | '"' | '\''),
+        // `[]` or an attribute list
+        None => is_block_attribute_list_body(inner),
     }
 }
 

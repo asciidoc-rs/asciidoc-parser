@@ -6,6 +6,7 @@ use crate::{
     blocks::{CompoundDelimitedBlock, ListItemMarker, RawDelimitedBlock},
     content::{Content, SubstitutionGroup},
     document::Attribute,
+    internal::chars::is_word_char,
     span::MatchedItem,
     warnings::{MatchAndWarnings, Warning, WarningType},
 };
@@ -800,6 +801,23 @@ fn parse_maybe_block_anchor(
     }
 }
 
+/// Reports whether `body`, the text between a line's opening `[` and closing
+/// `]`, can be a block attribute list, as Asciidoctor's `BlockAttributeListRx`
+/// decides:
+///
+/// ```text
+/// ^\[(?:|[#{CC_WORD}.#%{,"']#{CC_ANY}*)\]$
+/// ```
+///
+/// That is: it is empty, or it starts with a word character or one of
+/// `.#%{,"'`. So `[ x]`, `[-x]`, `[<x>]`, and any line that starts with `[[`
+/// (such as `[[id]]text[x]`) are not attribute lists.
+pub(crate) fn is_block_attribute_list_body(body: &str) -> bool {
+    body.chars()
+        .next()
+        .is_none_or(|c| is_word_char(c) || matches!(c, '.' | '#' | '%' | '{' | ',' | '"' | '\''))
+}
+
 fn parse_maybe_attrlist_line<'src>(
     source: Span<'src>,
     parser: &Parser,
@@ -821,10 +839,10 @@ fn parse_maybe_attrlist_line<'src>(
     // Drop opening and closing braces now that we know they are there.
     let attrlist_src = line.slice(1..line.len() - 1);
 
-    if attrlist_src.starts_with(' ')
-        || attrlist_src.starts_with('\t')
-        || (attrlist_src.starts_with('[') && attrlist_src.ends_with(']'))
-    {
+    // A line that starts with `[[` is never an attribute list: it is a block
+    // anchor (handled by `parse_maybe_block_anchor`) or paragraph text, as is
+    // any line whose list starts with a character no attribute list can.
+    if !is_block_attribute_list_body(attrlist_src.data()) {
         return None;
     }
 
