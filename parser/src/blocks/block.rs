@@ -528,8 +528,9 @@ impl<'src> Block<'src> {
         // block (`____` and the rest) can't start with `=` or `#`, so it is
         // unaffected, and inside one `SectionBlock` declines (it tracks
         // `in_delimited_block`). Asciidoctor never reads a section inside a
-        // list item, so the style keeps its block there.
-        if parent_list_markers.is_none() {
+        // list item, so the style keeps its block there; a discrete heading is
+        // an ordinary block, though, and is still read there.
+        if parent_list_markers.is_none() || metadata.is_discrete() {
             let first_line = metadata.block_start.take_normalized_line().item;
 
             if (first_line.starts_with('=') || first_line.starts_with('#'))

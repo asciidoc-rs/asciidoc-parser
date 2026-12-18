@@ -949,6 +949,27 @@ mod style_above_section_title {
             ],
         );
 
+        // A discrete heading is an ordinary block, so it is still read there.
+        check(
+            "* item\n+\n[discrete]\n== V\n",
+            &[
+                "list",
+                "  list_item",
+                "    paragraph \"item\"",
+                "    floating_title[discrete] #_v = V",
+            ],
+        );
+
+        check(
+            "* item\n+\n[float]\n=== V\n",
+            &[
+                "list",
+                "  list_item",
+                "    paragraph \"item\"",
+                "    floating_title[float] #_v = V",
+            ],
+        );
+
         // With no style, the line is a paragraph too: Asciidoctor never reads
         // a section inside a list item.
         check(
