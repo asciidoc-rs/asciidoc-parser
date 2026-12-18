@@ -40,6 +40,11 @@ pub enum SafeMode {
     /// A safe mode level that disables any of the security features enforced by
     /// Asciidoctor (Ruby or otherwise). This mode is intended for use when the
     /// document is entirely trusted.
+    ///
+    /// It is also the only mode in which `max-attribute-value-size` has no
+    /// default: resolved attribute values are not capped unless the caller
+    /// sets a limit, so a small document of nested attribute references can
+    /// expand to an arbitrarily large value.
     Unsafe = 0,
 
     /// In Ruby Asciidoctor, this level parallels [`Unsafe`](Self::Unsafe)
@@ -54,6 +59,11 @@ pub enum SafeMode {
     /// exactly as under `Unsafe`, and no `../`/absolute/`file://` traversal
     /// check is applied. Keeping untrusted targets inside a directory is the
     /// handler's responsibility.
+    ///
+    /// Unlike Ruby Asciidoctor, this crate caps resolved attribute values at
+    /// `4096` bytes (the `max-attribute-value-size` default) in this mode, as
+    /// in every mode above [`Unsafe`](Self::Unsafe), to bound the
+    /// exponential expansion of nested attribute references.
     Safe = 1,
 
     /// A safe mode level intended for server deployments (hence the name).
@@ -61,7 +71,10 @@ pub enum SafeMode {
     /// In this crate, `Server` masks host-revealing intrinsic attributes so
     /// they cannot leak into rendered output: `docdir` reads as empty,
     /// `docfile` is relativized against `docdir`, and `user-home` reads as `.`
-    /// rather than the real home directory.
+    /// rather than the real home directory. It also caps resolved attribute
+    /// values at `4096` bytes (the `max-attribute-value-size` default), which
+    /// Ruby Asciidoctor does only at [`Secure`](Self::Secure); see
+    /// [`Safe`](Self::Safe).
     ///
     /// **`Server` does not by itself disable include or asset embedding.**
     /// Unlike what its name might suggest, at `Server` (and every level below
