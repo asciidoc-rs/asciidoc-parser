@@ -905,13 +905,9 @@ impl<'src> Block<'src> {
                     item: Self::Simple(mi.item),
                     after: mi.after,
                 }),
-                // The metadata's attribute entries have taken effect, so their
-                // source must not be read again even though no block follows.
-                // (Dangling metadata in any other form was handled above.)
-                None if !attribute_entries.is_empty() => {
-                    BlockParseOutcome::Dropped(metadata.block_start)
-                }
-
+                // Dangling metadata (including metadata whose attribute
+                // entries have taken effect) was handled above, so nothing at
+                // all is left to read here.
                 None => BlockParseOutcome::NoMatch,
             },
             warnings,
