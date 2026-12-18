@@ -6114,13 +6114,14 @@ mod tests {
                     .next()
                     .and_then(|block| block.rendered_html_content())
                     .unwrap_or_default();
-                assert!(
-                    html.matches("<strong>").count()
-                        + html.matches("<em>").count()
-                        + html.matches("<span class=\"r\">").count()
-                        >= units / 2,
-                    "expected {unit:?} to form spans"
-                );
+                let spans = ["<strong>", "<em>", "<span class=\"r\">"]
+                    .iter()
+                    .map(|tag| html.matches(tag).count())
+                    .sum::<usize>();
+
+                // Kept on one line: coverage on Rust 1.88 counts a message on
+                // a line of its own as a line that never runs.
+                assert!(spans >= units / 2, "{unit:?} formed only {spans} spans");
 
                 time
             });
