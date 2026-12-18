@@ -573,11 +573,8 @@ mod psv {
         // The recovery logs an error pointing at the offending line (line 2).
         let warnings: Vec<_> = doc.warnings().collect();
         assert_eq!(warnings.len(), 1);
-        assert_eq!(
-            warnings[0].warning,
-            WarningType::TableMissingLeadingSeparator
-        );
-        assert_eq!(warnings[0].source.line(), 2);
+        assert_eq!(warnings[0].kind, WarningType::TableMissingLeadingSeparator);
+        assert_eq!(warnings[0].location.line(), 2);
     }
 
     #[test]
@@ -2509,11 +2506,8 @@ mod psv {
 
         let warnings: Vec<_> = doc.warnings().collect();
         assert_eq!(warnings.len(), 1);
-        assert_eq!(
-            warnings[0].warning,
-            WarningType::TableCellExceedsColumnCount
-        );
-        assert_eq!(warnings[0].source.line(), 3);
+        assert_eq!(warnings[0].kind, WarningType::TableCellExceedsColumnCount);
+        assert_eq!(warnings[0].location.line(), 3);
     }
 
     #[test]
@@ -2546,11 +2540,8 @@ mod psv {
 
         let warnings: Vec<_> = doc.warnings().collect();
         assert_eq!(warnings.len(), 1);
-        assert_eq!(
-            warnings[0].warning,
-            WarningType::TableCellExceedsColumnCount
-        );
-        assert_eq!(warnings[0].source.line(), 3);
+        assert_eq!(warnings[0].kind, WarningType::TableCellExceedsColumnCount);
+        assert_eq!(warnings[0].location.line(), 3);
     }
 
     #[test]
@@ -2585,11 +2576,8 @@ mod psv {
 
         let warnings: Vec<_> = doc.warnings().collect();
         assert_eq!(warnings.len(), 1);
-        assert_eq!(
-            warnings[0].warning,
-            WarningType::TableCellExceedsColumnCount
-        );
-        assert_eq!(warnings[0].source.line(), 3);
+        assert_eq!(warnings[0].kind, WarningType::TableCellExceedsColumnCount);
+        assert_eq!(warnings[0].location.line(), 3);
     }
 
     #[test]
@@ -2625,13 +2613,10 @@ mod psv {
 
         let warnings: Vec<_> = doc.warnings().collect();
         assert_eq!(warnings.len(), 1);
-        assert_eq!(
-            warnings[0].warning,
-            WarningType::TableCellExceedsColumnCount
-        );
+        assert_eq!(warnings[0].kind, WarningType::TableCellExceedsColumnCount);
 
         // The warning is logged against the overrunning first row (line 3).
-        assert_eq!(warnings[0].source.line(), 3);
+        assert_eq!(warnings[0].location.line(), 3);
     }
 
     #[test]
@@ -2668,10 +2653,10 @@ mod psv {
         let warnings: Vec<_> = doc.warnings().collect();
         assert_eq!(warnings.len(), 1);
         assert_eq!(
-            warnings[0].warning,
+            warnings[0].kind,
             WarningType::TableIncompleteRowAtEndOfTable
         );
-        assert_eq!(warnings[0].source.line(), 5);
+        assert_eq!(warnings[0].location.line(), 5);
     }
 
     #[test]
@@ -3682,12 +3667,12 @@ mod psv {
         let warnings: Vec<_> = doc.warnings().collect();
         assert_eq!(warnings.len(), 1);
         assert_eq!(
-            warnings[0].warning,
+            warnings[0].kind,
             WarningType::IncludeFileNotFound("does-not-exist.adoc".to_string())
         );
         assert_eq!(
             doc.source_map()
-                .original_file_and_line(warnings[0].source.line()),
+                .original_file_and_line(warnings[0].location.line()),
             Some(crate::parser::SourceLine::new(
                 Some("outer.adoc".to_string()),
                 5
@@ -4492,8 +4477,8 @@ mod psv {
 
         let warnings: Vec<_> = doc.warnings().collect();
         assert_eq!(warnings.len(), 1);
-        assert_eq!(warnings[0].warning, WarningType::UnterminatedDelimitedBlock);
-        assert_eq!(warnings[0].source.line(), 3);
+        assert_eq!(warnings[0].kind, WarningType::UnterminatedDelimitedBlock);
+        assert_eq!(warnings[0].location.line(), 3);
     }
 
     #[test]
@@ -4542,8 +4527,8 @@ mod psv {
         // attributed to line 9 (where `====` opens inside the cell).
         let warnings: Vec<_> = doc.warnings().collect();
         assert_eq!(warnings.len(), 1);
-        assert_eq!(warnings[0].warning, WarningType::UnterminatedDelimitedBlock);
-        assert_eq!(warnings[0].source.line(), 9);
+        assert_eq!(warnings[0].kind, WarningType::UnterminatedDelimitedBlock);
+        assert_eq!(warnings[0].location.line(), 9);
     }
 
     #[test]
@@ -4900,11 +4885,8 @@ mod csv {
 
         let warnings: Vec<_> = doc.warnings().collect();
         assert_eq!(warnings.len(), 1);
-        assert_eq!(
-            warnings[0].warning,
-            WarningType::TableCsvDataHasUnclosedQuote
-        );
-        assert_eq!(warnings[0].source.line(), 3);
+        assert_eq!(warnings[0].kind, WarningType::TableCsvDataHasUnclosedQuote);
+        assert_eq!(warnings[0].location.line(), 3);
     }
 
     #[test]

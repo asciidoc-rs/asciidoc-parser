@@ -313,7 +313,7 @@ fn absolute_offset_near_i32_max_does_not_overflow() {
 
     // The offset is far outside the usable range, so it is reported once when
     // set, and the heading it clamps is reported once when parsed.
-    let warnings: Vec<_> = doc.warnings().map(|w| w.warning.clone()).collect();
+    let warnings: Vec<_> = doc.warnings().map(|w| w.kind.clone()).collect();
     assert_eq!(
         warnings,
         vec![
@@ -339,7 +339,7 @@ fn relative_offset_accumulation_near_i32_max_does_not_overflow() {
 
     // Both `:leveloffset:` entries are outside the usable range, so each is
     // reported when set; the clamped heading is reported once when parsed.
-    let warnings: Vec<_> = doc.warnings().map(|w| w.warning.clone()).collect();
+    let warnings: Vec<_> = doc.warnings().map(|w| w.kind.clone()).collect();
     assert_eq!(
         warnings,
         vec![
@@ -352,7 +352,7 @@ fn relative_offset_accumulation_near_i32_max_does_not_overflow() {
 
 // Collects the `WarningType` of every warning a parse produced, in order.
 fn warning_types(doc: &crate::Document) -> Vec<crate::warnings::WarningType> {
-    doc.warnings().map(|w| w.warning.clone()).collect()
+    doc.warnings().map(|w| w.kind.clone()).collect()
 }
 
 #[test]

@@ -649,7 +649,7 @@ In the model, the admonition style in lowercase is stored in the `name` attribut
         );
 
         // The admonition style in lowercase (`tip`) is exposed via `name()`.
-        assert_eq!(admonition.name(), "tip");
+        assert_eq!(admonition.variant().as_str(), "tip");
     }
 
     #[test]

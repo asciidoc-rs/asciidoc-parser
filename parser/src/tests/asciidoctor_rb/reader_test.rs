@@ -3720,7 +3720,7 @@ fn should_warn_if_specified_tag_is_not_found_in_include_file() {
     let warnings: Vec<_> = doc.warnings().collect();
     assert_eq!(warnings.len(), 1);
     assert_eq!(
-        warnings[0].warning,
+        warnings[0].kind,
         WarningType::IncludeTagNotFound("tag 'no-such-tag'".to_owned())
     );
     assert_eq!(
@@ -3816,7 +3816,7 @@ fn should_warn_if_specified_tags_are_not_found_in_include_file() {
     let warnings: Vec<_> = doc.warnings().collect();
     assert_eq!(warnings.len(), 1);
     assert_eq!(
-        warnings[0].warning,
+        warnings[0].kind,
         WarningType::IncludeTagNotFound("tags 'no-such-tag-b, no-such-tag-a'".to_owned())
     );
     assert_eq!(
@@ -3915,7 +3915,7 @@ fn should_warn_if_specified_tag_in_include_file_is_not_closed() {
     let warnings: Vec<_> = doc.warnings().collect();
     assert_eq!(warnings.len(), 1);
     assert_eq!(
-        warnings[0].warning,
+        warnings[0].kind,
         WarningType::IncludeTagUnclosed("'a'".to_owned())
     );
     assert_eq!(
@@ -3965,7 +3965,7 @@ fn should_warn_if_end_tag_in_included_file_is_mismatched() {
     let warnings: Vec<_> = doc.warnings().collect();
     assert_eq!(warnings.len(), 1);
     assert_eq!(
-        warnings[0].warning,
+        warnings[0].kind,
         WarningType::IncludeTagMismatchedEnd("'b'".to_owned(), "'a'".to_owned())
     );
     assert_eq!(
@@ -4014,7 +4014,7 @@ fn should_warn_if_unexpected_end_tag_is_found_in_included_file() {
     let warnings: Vec<_> = doc.warnings().collect();
     assert_eq!(warnings.len(), 1);
     assert_eq!(
-        warnings[0].warning,
+        warnings[0].kind,
         WarningType::IncludeTagUnexpectedEnd("'a'".to_owned())
     );
     assert_eq!(
@@ -5652,7 +5652,7 @@ fn should_log_warning_if_endif_is_unmatched() {
     let warnings: Vec<_> = doc.warnings().collect();
     assert_eq!(warnings.len(), 1);
     assert_eq!(
-        warnings[0].warning,
+        warnings[0].kind,
         WarningType::UnmatchedConditionalDirective("endif::on-quest[]".to_owned())
     );
     assert_eq!(
@@ -5702,7 +5702,7 @@ fn should_log_warning_if_endif_is_mismatched() {
     let warnings: Vec<_> = doc.warnings().collect();
     assert_eq!(warnings.len(), 2);
     assert_eq!(
-        warnings[0].warning,
+        warnings[0].kind,
         WarningType::UnterminatedConditionalDirective("ifdef::on-quest[]".to_owned())
     );
     assert_eq!(
@@ -5710,7 +5710,7 @@ fn should_log_warning_if_endif_is_mismatched() {
         Some(crate::parser::SourceLine::new(None, 1))
     );
     assert_eq!(
-        warnings[1].warning,
+        warnings[1].kind,
         WarningType::MismatchedConditionalDirective("endif::on-journey[]".to_owned())
     );
     assert_eq!(
@@ -5761,7 +5761,7 @@ fn should_log_warning_if_endif_contains_text() {
     let warnings: Vec<_> = doc.warnings().collect();
     assert_eq!(warnings.len(), 2);
     assert_eq!(
-        warnings[0].warning,
+        warnings[0].kind,
         WarningType::MalformedConditionalDirective(
             "text not permitted".to_owned(),
             "endif::on-quest[complete!]".to_owned()
@@ -5772,7 +5772,7 @@ fn should_log_warning_if_endif_contains_text() {
         Some(crate::parser::SourceLine::new(None, 3))
     );
     assert_eq!(
-        warnings[1].warning,
+        warnings[1].kind,
         WarningType::UnterminatedConditionalDirective("ifdef::on-quest[]".to_owned())
     );
     assert_eq!(
@@ -6263,7 +6263,7 @@ fn should_warn_if_ifeval_has_target() {
     let warnings: Vec<_> = doc.warnings().collect();
     assert_eq!(warnings.len(), 1);
     assert_eq!(
-        warnings[0].warning,
+        warnings[0].kind,
         WarningType::MalformedConditionalDirective(
             "target not permitted".to_owned(),
             "ifeval::target[1 == 1]".to_owned()
@@ -6307,7 +6307,7 @@ fn should_warn_if_ifeval_has_invalid_expression() {
     let warnings: Vec<_> = doc.warnings().collect();
     assert_eq!(warnings.len(), 1);
     assert_eq!(
-        warnings[0].warning,
+        warnings[0].kind,
         WarningType::MalformedConditionalDirective(
             "invalid expression".to_owned(),
             "ifeval::[1 | 2]".to_owned()
@@ -6353,7 +6353,7 @@ fn should_warn_if_ifeval_is_missing_expression() {
     let warnings: Vec<_> = doc.warnings().collect();
     assert_eq!(warnings.len(), 1);
     assert_eq!(
-        warnings[0].warning,
+        warnings[0].kind,
         WarningType::MalformedConditionalDirective(
             "missing expression".to_owned(),
             "ifeval::[]".to_owned()
@@ -6398,7 +6398,7 @@ fn ifdef_with_no_target_is_ignored() {
     let warnings: Vec<_> = doc.warnings().collect();
     assert_eq!(warnings.len(), 1);
     assert_eq!(
-        warnings[0].warning,
+        warnings[0].kind,
         WarningType::MalformedConditionalDirective(
             "missing target".to_owned(),
             "ifdef::[]".to_owned()
@@ -6516,7 +6516,7 @@ fn should_log_error_with_end_position_if_preprocessor_conditional_directive_is_u
     let warnings: Vec<_> = doc.warnings().collect();
     assert_eq!(warnings.len(), 1);
     assert_eq!(
-        warnings[0].warning,
+        warnings[0].kind,
         WarningType::UnterminatedConditionalDirective("ifdef::not-set[]".to_owned())
     );
     // Reported at the directive's own line (line 2), not the end of the source.
@@ -6564,7 +6564,7 @@ fn should_log_error_with_start_location_if_preprocessor_conditional_directive_is
     let warnings: Vec<_> = doc.warnings().collect();
     assert_eq!(warnings.len(), 1);
     assert_eq!(
-        warnings[0].warning,
+        warnings[0].kind,
         WarningType::UnterminatedConditionalDirective("ifdef::not-set[]".to_owned())
     );
     assert_eq!(
@@ -6617,7 +6617,7 @@ fn should_log_error_if_multiple_preprocessor_conditional_directives_are_untermin
     let warnings: Vec<_> = doc.warnings().collect();
     assert_eq!(warnings.len(), 2);
     assert_eq!(
-        warnings[0].warning,
+        warnings[0].kind,
         WarningType::UnterminatedConditionalDirective("ifdef::not-set[]".to_owned())
     );
     assert_eq!(
@@ -6625,7 +6625,7 @@ fn should_log_error_if_multiple_preprocessor_conditional_directives_are_untermin
         Some(crate::parser::SourceLine::new(None, 2))
     );
     assert_eq!(
-        warnings[1].warning,
+        warnings[1].kind,
         WarningType::UnterminatedConditionalDirective("ifeval::[1 == 2]".to_owned())
     );
     assert_eq!(

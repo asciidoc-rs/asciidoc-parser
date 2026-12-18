@@ -1126,10 +1126,10 @@ mod tests {
             let warnings: Vec<_> = doc.warnings().collect();
             assert_eq!(warnings.len(), 1);
             let warning = warnings.first().unwrap();
-            assert_eq!(warning.source.data(), "Jane {undefined} Smith");
-            assert_eq!(warning.source.line(), 3);
-            assert_eq!(warning.source.col(), 1);
-            assert_eq!(warning.source.byte_offset(), 31);
+            assert_eq!(warning.location.data(), "Jane {undefined} Smith");
+            assert_eq!(warning.location.line(), 3);
+            assert_eq!(warning.location.col(), 1);
+            assert_eq!(warning.location.byte_offset(), 31);
         }
 
         #[test]
@@ -1332,12 +1332,12 @@ mod tests {
                 };
 
                 assert_eq!(
-                    warning.warning,
+                    warning.kind,
                     WarningType::SkippingReferenceToMissingAttribute(attr_name.to_string()),
                     "source: {source:?}",
                 );
                 assert_eq!(
-                    warning.source,
+                    warning.location,
                     Span {
                         data: expected_data,
                         line,
@@ -1368,12 +1368,12 @@ mod tests {
                 };
 
                 assert_eq!(
-                    warning.warning,
+                    warning.kind,
                     WarningType::SkippingReferenceToMissingAttribute("x".to_string()),
                     "source: {source:?}",
                 );
                 assert_eq!(
-                    warning.source,
+                    warning.location,
                     Span {
                         data: "{x}",
                         line: 2,

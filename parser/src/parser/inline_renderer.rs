@@ -414,7 +414,7 @@ pub enum QuoteType {
 }
 
 /// Specifies whether the block is aligned to word boundaries or not.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
 pub enum QuoteScope {
     /// The quoted section was aligned to word boundaries.
     Constrained,
@@ -429,7 +429,7 @@ pub enum QuoteScope {
 ///
 /// This enum is `non_exhaustive`: further replacement types may be recognized
 /// as the parser grows, so a host matching on it needs a catch-all arm.
-#[derive(Clone, Debug, Eq, PartialEq)]
+#[derive(Clone, Debug, Eq, Hash, PartialEq)]
 #[non_exhaustive]
 pub enum CharacterReplacementType {
     /// Copyright `(C)`.

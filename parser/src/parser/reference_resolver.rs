@@ -314,7 +314,7 @@ impl<'src> ReferenceWarnings<'src> {
         dest.doc.extend(
             self.doc
                 .into_iter()
-                .map(|warning| Warning::with_origin(anchor, warning.warning, warning.origin)),
+                .map(|warning| Warning::with_origin(anchor, warning.kind, warning.origin)),
         );
     }
 
@@ -415,7 +415,7 @@ impl ReferenceResolver for CatalogResolver<'_> {
         }
 
         // Direct ID match.
-        if let Some(entry) = self.catalog.get_ref(target) {
+        if let Some(entry) = self.catalog.entry(target) {
             return Some(ResolvedReference::from_entry(format!("#{target}"), entry));
         }
 
@@ -423,7 +423,7 @@ impl ReferenceResolver for CatalogResolver<'_> {
         if let Some(id) = self.catalog.resolve_id(target) {
             return self
                 .catalog
-                .get_ref(&id)
+                .entry(id)
                 .map(|entry| ResolvedReference::from_entry(format!("#{id}"), entry));
         }
 

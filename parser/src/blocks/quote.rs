@@ -7,8 +7,8 @@ use crate::{
     attributes::Attrlist,
     blocks::{
         Block, ChildBlocks, CommonMetadata, CompoundDelimitedBlock, ContentModel, IsBlock,
-        ListItemMarker, RawDelimitedBlock, SimpleBlock, TableBlock, metadata::BlockMetadata,
-        parse_utils::parse_blocks_until, simple::interrupts_paragraph,
+        IsBlockSealed, ListItemMarker, RawDelimitedBlock, SimpleBlock, TableBlock,
+        metadata::BlockMetadata, parse_utils::parse_blocks_until, simple::interrupts_paragraph,
     },
     content::{Content, SubstitutionGroup},
     inlines::InlineNode,
@@ -53,11 +53,11 @@ pub enum QuoteBlockType {
 }
 
 impl QuoteBlockType {
-    /// Returns the lowercase name for this type (e.g., `quote`).
+    /// Returns the canonical lowercase name for this type (e.g., `quote`).
     ///
     /// This is the block's context and the basis for its CSS class
     /// (`quoteblock` or `verseblock`).
-    pub fn name(self) -> &'static str {
+    pub fn as_str(self) -> &'static str {
         match self {
             Self::Quote => "quote",
             Self::Verse => "verse",
@@ -489,7 +489,7 @@ impl<'src> QuoteBlock<'src> {
 
             parser.in_delimited_block = previously_in_delimited_block;
             parser.owned_subsource_depth -= 1;
-            nested_warning_types.extend(maw.warnings.drain(..).map(|w| w.warning));
+            nested_warning_types.extend(maw.warnings.drain(..).map(|w| w.kind));
             OwnedQuoteBlocksInner {
                 blocks: maw.item.item,
             }
@@ -563,7 +563,7 @@ impl<'src> QuoteBlock<'src> {
     /// blocks.
     ///
     /// The blocks of a `____`-delimited quote are reached through
-    /// [`child_blocks_mut()`](IsBlock::child_blocks_mut) by the generic block
+    /// [`child_blocks_mut()`](Block::child_blocks_mut) by the generic block
     /// walker; this method handles the Markdown-style case, whose blocks borrow
     /// the block's own owned source.
     pub(crate) fn resolve_references(
@@ -837,13 +837,34 @@ fn discard_empty_lines_outside_list<'src>(
     }
 }
 
+impl<'src> IsBlockSealed<'src> for QuoteBlock<'src> {}
+
+impl<'src> QuoteBlock<'src> {
+    /// Returns a mutable slice of the nested blocks of a `____`-delimited
+    /// quote.
+    ///
+    /// **Note:** a Markdown-style blockquote's nested blocks borrow the block's
+    /// own owned source rather than the document source, so they are not
+    /// reachable through this `'src`-bound hook and this slice is empty for
+    /// them. (Rendering and reference resolution go through
+    /// [`blocks()`](Self::blocks) and an explicit crate-internal
+    /// `resolve_references`, so this gap is internal to the crate.)
+    pub(crate) fn child_blocks_mut(&mut self) -> &mut [Block<'src>] {
+        &mut self.blocks
+    }
+
+    pub(crate) fn content_mut(&mut self) -> Option<&mut Content<'src>> {
+        self.content.as_mut()
+    }
+}
+
 impl<'src> IsBlock<'src> for QuoteBlock<'src> {
     fn content_model(&self) -> ContentModel {
         self.content_model
     }
 
     fn raw_context(&self) -> CowStr<'src> {
-        self.type_.name().into()
+        self.type_.as_str().into()
     }
 
     fn declared_style<'a>(&'a self) -> Option<&'a str>
@@ -861,23 +882,6 @@ impl<'src> IsBlock<'src> for QuoteBlock<'src> {
 
     fn inlines(&self) -> Option<&[InlineNode<'src>]> {
         self.content.as_ref().map(|content| content.inlines())
-    }
-
-    /// Returns a mutable slice of the nested blocks of a `____`-delimited
-    /// quote.
-    ///
-    /// **Note:** a Markdown-style blockquote's nested blocks borrow the block's
-    /// own owned source rather than the document source, so they are not
-    /// reachable through this `'src`-bound hook and this slice is empty for
-    /// them. (Rendering and reference resolution go through
-    /// [`blocks()`](Self::blocks) and an explicit crate-internal
-    /// `resolve_references`, so this gap is internal to the crate.)
-    fn child_blocks_mut(&mut self) -> &mut [Block<'src>] {
-        &mut self.blocks
-    }
-
-    fn content_mut(&mut self) -> Option<&mut Content<'src>> {
-        self.content.as_mut()
     }
 
     fn title_source(&self) -> Option<Span<'src>> {
@@ -965,9 +969,9 @@ mod tests {
         use crate::blocks::QuoteBlockType;
 
         #[test]
-        fn name() {
-            assert_eq!(QuoteBlockType::Quote.name(), "quote");
-            assert_eq!(QuoteBlockType::Verse.name(), "verse");
+        fn as_str() {
+            assert_eq!(QuoteBlockType::Quote.as_str(), "quote");
+            assert_eq!(QuoteBlockType::Verse.as_str(), "verse");
         }
 
         #[test]
@@ -1216,12 +1220,12 @@ mod tests {
         let block = maw.item.unwrap().item;
         assert_eq!(block.raw_context().deref(), "quote");
         assert_eq!(
-            maw.warnings.first().unwrap().warning,
+            maw.warnings.first().unwrap().kind,
             WarningType::UnterminatedDelimitedBlock
         );
 
         // The warning is anchored at the blockquote's source span.
-        assert_eq!(maw.warnings.first().unwrap().source, block.span());
+        assert_eq!(maw.warnings.first().unwrap().location, block.span());
     }
 
     #[test]
@@ -1292,7 +1296,7 @@ mod tests {
         assert_eq!(block.raw_context().deref(), "quote");
         assert_eq!(maw.warnings.len(), 1);
         assert_eq!(
-            maw.warnings.first().unwrap().warning,
+            maw.warnings.first().unwrap().kind,
             WarningType::UnterminatedDelimitedBlock
         );
     }

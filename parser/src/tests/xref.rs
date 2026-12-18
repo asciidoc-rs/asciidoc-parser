@@ -121,7 +121,7 @@ fn block_anchor_reftext_substitutes_attributes() {
         "See <a href=\"#notes\">Notes for Linux</a>."
     );
     assert_eq!(
-        doc.catalog().get_ref("notes").unwrap().reftext.as_deref(),
+        doc.catalog().entry("notes").unwrap().reftext.as_deref(),
         Some("Notes for Linux")
     );
 }
@@ -145,13 +145,10 @@ fn block_anchor_reftext_uses_attributes_at_anchor_not_after_body() {
         "See <<Notes for Linux>>.\n",
     ));
     assert_eq!(
-        doc.catalog().get_ref("notes").unwrap().reftext.as_deref(),
+        doc.catalog().entry("notes").unwrap().reftext.as_deref(),
         Some("Notes for Linux")
     );
-    assert_eq!(
-        doc.catalog().resolve_id("Notes for Linux"),
-        Some("notes".to_string())
-    );
+    assert_eq!(doc.catalog().resolve_id("Notes for Linux"), Some("notes"));
 }
 
 #[test]
@@ -608,7 +605,7 @@ fn cross_document_resolution() {
     // `xrefstyle` formatting keeps working (see
     // `xrefstyle_carries_across_documents`).
     let mut index = HashMap::new();
-    if let Some(entry) = doc_b.catalog().get_ref("b-topic") {
+    if let Some(entry) = doc_b.catalog().entry("b-topic") {
         index.insert(
             entry.id.clone(),
             ResolvedReference::from_entry("doc-b.html#b-topic".to_string(), entry),
@@ -648,7 +645,7 @@ fn xrefstyle_carries_across_documents() {
     );
 
     let mut index = HashMap::new();
-    if let Some(entry) = doc_b.catalog().get_ref("install") {
+    if let Some(entry) = doc_b.catalog().entry("install") {
         index.insert(
             "install".to_string(),
             ResolvedReference::from_entry("doc-b.html#install".to_string(), entry),
@@ -863,11 +860,11 @@ mod unresolved_reference_warnings {
         assert_eq!(warnings.len(), 1);
 
         assert_eq!(
-            warnings[0].warning,
+            warnings[0].kind,
             WarningType::PossibleInvalidReference("nope".to_string())
         );
 
-        assert_eq!(warnings[0].source.line(), 3);
+        assert_eq!(warnings[0].location.line(), 3);
     }
 
     #[test]
@@ -883,16 +880,16 @@ mod unresolved_reference_warnings {
         assert_eq!(warnings.len(), 2);
 
         assert_eq!(
-            warnings[0].warning,
+            warnings[0].kind,
             WarningType::PossibleInvalidReference("nope".to_string())
         );
-        assert_eq!(warnings[0].source.line(), 1);
+        assert_eq!(warnings[0].location.line(), 1);
 
         assert_eq!(
-            warnings[1].warning,
+            warnings[1].kind,
             WarningType::MissingBlockAfterTitleOrAttributeList
         );
-        assert_eq!(warnings[1].source.line(), 5);
+        assert_eq!(warnings[1].location.line(), 5);
     }
 
     #[test]
@@ -907,11 +904,11 @@ mod unresolved_reference_warnings {
         assert_eq!(warnings.len(), 1);
 
         assert_eq!(
-            warnings[0].warning,
+            warnings[0].kind,
             WarningType::PossibleInvalidReference("nope".to_string())
         );
 
-        assert_eq!(warnings[0].source.line(), 3);
+        assert_eq!(warnings[0].location.line(), 3);
     }
 
     #[test]
@@ -923,20 +920,20 @@ mod unresolved_reference_warnings {
             .parse("First.footnote:[See <<nope-a>>.]\n\nSecond.footnote:[See <<nope-b>>.]\n");
 
         let mut warnings: Vec<_> = doc.warnings().collect();
-        warnings.sort_by_key(|w| w.source.line());
+        warnings.sort_by_key(|w| w.location.line());
         assert_eq!(warnings.len(), 2);
 
         assert_eq!(
-            warnings[0].warning,
+            warnings[0].kind,
             WarningType::PossibleInvalidReference("nope-a".to_string())
         );
-        assert_eq!(warnings[0].source.line(), 1);
+        assert_eq!(warnings[0].location.line(), 1);
 
         assert_eq!(
-            warnings[1].warning,
+            warnings[1].kind,
             WarningType::PossibleInvalidReference("nope-b".to_string())
         );
-        assert_eq!(warnings[1].source.line(), 3);
+        assert_eq!(warnings[1].location.line(), 3);
     }
 
     #[test]
@@ -958,12 +955,12 @@ mod unresolved_reference_warnings {
         assert_eq!(warnings.len(), 1);
 
         assert_eq!(
-            warnings[0].warning,
+            warnings[0].kind,
             WarningType::PossibleInvalidReference("nope".to_string())
         );
 
         // The fallback anchor is the whole document, which begins at line 1.
-        assert_eq!(warnings[0].source.line(), 1);
+        assert_eq!(warnings[0].location.line(), 1);
     }
 
     #[test]
@@ -977,11 +974,11 @@ mod unresolved_reference_warnings {
         assert_eq!(warnings.len(), 1);
 
         assert_eq!(
-            warnings[0].warning,
+            warnings[0].kind,
             WarningType::PossibleInvalidReference("nope".to_string())
         );
 
-        assert_eq!(warnings[0].source.line(), 3);
+        assert_eq!(warnings[0].location.line(), 3);
     }
 
     #[test]
@@ -999,11 +996,11 @@ mod unresolved_reference_warnings {
         assert_eq!(warnings.len(), 1);
 
         assert_eq!(
-            warnings[0].warning,
+            warnings[0].kind,
             WarningType::PossibleInvalidReference("nope".to_string())
         );
 
-        assert_eq!(warnings[0].source.line(), 2);
+        assert_eq!(warnings[0].location.line(), 2);
     }
 }
 

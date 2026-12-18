@@ -118,7 +118,7 @@ mod description_list_term {
         let doc = Parser::default()
             .parse(":attribute-missing: warn\n\nstep {missing}:: First.\nstep {missing}:: Second.");
 
-        let warnings: Vec<_> = doc.warnings().map(|warning| &warning.warning).collect();
+        let warnings: Vec<_> = doc.warnings().map(|warning| &warning.kind).collect();
 
         assert_eq!(
             warnings,
@@ -239,7 +239,7 @@ mod block_metadata {
         let doc = Parser::default().parse("* item\n+\n[title='Title [[a,Alpha]]anchor']\nBody.");
 
         assert!(doc.warnings().next().is_none());
-        assert_eq!(doc.catalog().resolve_id("Alpha").as_deref(), Some("a"));
+        assert_eq!(doc.catalog().resolve_id("Alpha"), Some("a"));
     }
 
     #[test]
@@ -247,7 +247,7 @@ mod block_metadata {
         let doc = Parser::default()
             .parse(":attribute-missing: warn\n\n* item\n+\n.Title {missing}\nBody.");
 
-        let warnings: Vec<_> = doc.warnings().map(|warning| &warning.warning).collect();
+        let warnings: Vec<_> = doc.warnings().map(|warning| &warning.kind).collect();
 
         assert_eq!(
             warnings,
