@@ -678,3 +678,287 @@ fn warn_child_attrlist_has_extra_comma() {
         }]
     );
 }
+
+/// A section title wins over any block style above it (except `discrete` and
+/// `float`), because Asciidoctor looks for a section before it reads the next
+/// block. Every expected outline here was checked against Asciidoctor 2.0.26.
+mod style_above_section_title {
+    use crate::{
+        blocks::{FindBlocks, IsBlock},
+        tests::prelude::*,
+    };
+
+    /// Returns one line per block, in document order and indented by depth:
+    /// the resolved context, then the declared style, ID, title, and rendered
+    /// content when present.
+    fn outline(source: &str) -> Vec<String> {
+        fn walk<'a>(block: &'a crate::blocks::Block<'a>, depth: usize, out: &mut Vec<String>) {
+            let mut line = format!("{}{}", "  ".repeat(depth), block.resolved_context());
+            if let Some(style) = block.declared_style() {
+                line.push_str(&format!("[{style}]"));
+            }
+            if let Some(id) = block.id() {
+                line.push_str(&format!(" #{id}"));
+            }
+            if let Some(title) = block.title() {
+                line.push_str(&format!(" .{title}"));
+            }
+            if let crate::blocks::Block::Section(section) = block {
+                line.push_str(&format!(" = {}", section.section_title()));
+            }
+            if let Some(content) = block.rendered_html_content() {
+                line.push_str(&format!(" {content:?}"));
+            }
+            out.push(line);
+
+            for child in block.child_blocks() {
+                walk(child, depth + 1, out);
+            }
+        }
+
+        let doc = Parser::default().parse(source);
+        let mut out = vec![];
+        for block in doc.child_blocks() {
+            walk(block, 0, &mut out);
+        }
+        out
+    }
+
+    #[track_caller]
+    fn check(source: &str, expected: &[&str]) {
+        assert_eq!(outline(source), expected, "source: {source:?}");
+    }
+
+    #[test]
+    fn verse() {
+        check(
+            "intro\n\n[verse]\n== V\nmore\n",
+            &[
+                "paragraph \"intro\"",
+                "section[verse] #_v = V",
+                "  paragraph \"more\"",
+            ],
+        );
+    }
+
+    #[test]
+    fn quote() {
+        check(
+            "intro\n\n[quote]\n== V\nmore\n",
+            &[
+                "paragraph \"intro\"",
+                "section[quote] #_v = V",
+                "  paragraph \"more\"",
+            ],
+        );
+    }
+
+    #[test]
+    fn quote_with_attribution_and_citation() {
+        check(
+            "intro\n\n[quote, Who, Where]\n== V\nmore\n",
+            &[
+                "paragraph \"intro\"",
+                "section[quote] #_v = V",
+                "  paragraph \"more\"",
+            ],
+        );
+    }
+
+    #[test]
+    fn markdown_heading() {
+        check(
+            "intro\n\n[verse]\n## V\nmore\n",
+            &[
+                "paragraph \"intro\"",
+                "section[verse] #_v = V",
+                "  paragraph \"more\"",
+            ],
+        );
+    }
+
+    #[test]
+    fn admonition_style() {
+        check(
+            "intro\n\n[NOTE]\n== V\nmore\n",
+            &[
+                "paragraph \"intro\"",
+                "section[NOTE] #_v = V",
+                "  paragraph \"more\"",
+            ],
+        );
+    }
+
+    #[test]
+    fn literal_style() {
+        check(
+            "intro\n\n[literal]\n== V\nmore\n",
+            &[
+                "paragraph \"intro\"",
+                "section[literal] #_v = V",
+                "  paragraph \"more\"",
+            ],
+        );
+    }
+
+    #[test]
+    fn sidebar_style_keeps_section_context() {
+        check(
+            "intro\n\n[sidebar]\n== V\nmore\n",
+            &[
+                "paragraph \"intro\"",
+                "section[sidebar] #_v = V",
+                "  paragraph \"more\"",
+            ],
+        );
+    }
+
+    #[test]
+    fn id_and_role_shorthands() {
+        check(
+            "intro\n\n[verse#vid.r]\n== V\nmore\n",
+            &[
+                "paragraph \"intro\"",
+                "section[verse] #vid = V",
+                "  paragraph \"more\"",
+            ],
+        );
+    }
+
+    #[test]
+    fn block_title_moves_to_first_child() {
+        check(
+            "intro\n\n.T\n[verse]\n== V\nmore\n",
+            &[
+                "paragraph \"intro\"",
+                "section[verse] #_v = V",
+                "  paragraph .T \"more\"",
+            ],
+        );
+    }
+
+    #[test]
+    fn comment_or_blank_line_before_title() {
+        for source in [
+            "intro\n\n[verse]\n// c\n== V\nmore\n",
+            "intro\n\n[verse]\n\n== V\nmore\n",
+        ] {
+            check(
+                source,
+                &[
+                    "paragraph \"intro\"",
+                    "section[verse] #_v = V",
+                    "  paragraph \"more\"",
+                ],
+            );
+        }
+    }
+
+    #[test]
+    fn level_offset() {
+        check(
+            ":leveloffset: 1\n\nintro\n\n[verse]\n= V\nmore\n",
+            &[
+                "paragraph \"intro\"",
+                "section[verse] #_v = V",
+                "  paragraph \"more\"",
+            ],
+        );
+    }
+
+    #[test]
+    fn discrete_still_makes_heading() {
+        check(
+            "[discrete]\n== V\nmore\n",
+            &["floating_title[discrete] #_v = V", "paragraph \"more\""],
+        );
+    }
+
+    #[test]
+    fn not_a_section_title() {
+        check(
+            "intro\n\n[verse]\n==V\nmore\n",
+            &["paragraph \"intro\"", "verse[verse] \"==V\\nmore\""],
+        );
+
+        check(
+            "intro\n\n[quote]\n======= V\nmore\n",
+            &["paragraph \"intro\"", "quote[quote] \"======= V\\nmore\""],
+        );
+    }
+
+    #[test]
+    fn delimited_quote_and_verse_blocks() {
+        check("[verse]\n____\n== V\n____\n", &["verse[verse] \"== V\""]);
+
+        check(
+            "[quote]\n____\n== V\n____\n",
+            &["quote[quote]", "  paragraph \"== V\""],
+        );
+
+        check("[verse]\n--\n== V\n--\n", &["verse[verse] \"== V\""]);
+    }
+
+    #[test]
+    fn markdown_blockquote() {
+        check(
+            "> == V\n> more\n",
+            &["quote", "  paragraph \"== V\\nmore\""],
+        );
+
+        check("> [verse]\n> == V\n", &["quote", "  verse[verse] \"== V\""]);
+    }
+
+    #[test]
+    fn inside_delimited_block() {
+        check(
+            "====\n[verse]\n== V\n====\n",
+            &["example", "  verse[verse] \"== V\""],
+        );
+
+        check(
+            "====\n[quote]\n== V\nmore\n====\n",
+            &["example", "  quote[quote] \"== V\\nmore\""],
+        );
+
+        check(
+            "____\n[verse]\n== V\n____\n",
+            &["quote", "  verse[verse] \"== V\""],
+        );
+    }
+
+    #[test]
+    fn inside_list_item() {
+        check(
+            "* item\n+\n[verse]\n== V\n",
+            &[
+                "list",
+                "  list_item",
+                "    paragraph \"item\"",
+                "    verse[verse] \"== V\"",
+            ],
+        );
+
+        check(
+            "* item\n+\n[NOTE]\n== V\n",
+            &[
+                "list",
+                "  list_item",
+                "    paragraph \"item\"",
+                "    admonition[NOTE] \"== V\"",
+            ],
+        );
+
+        // With no style, the line is a paragraph too: Asciidoctor never reads
+        // a section inside a list item.
+        check(
+            "* item\n+\n== V\n",
+            &[
+                "list",
+                "  list_item",
+                "    paragraph \"item\"",
+                "    paragraph \"== V\"",
+            ],
+        );
+    }
+}

@@ -2625,3 +2625,20 @@ mod verbatim_indent {
         );
     }
 }
+
+/// A `source` style is not a context of its own: Asciidoctor makes a
+/// `[source]` paragraph a `listing` block with the `source` style.
+#[test]
+fn source_paragraph_resolves_to_listing_context() {
+    use crate::{
+        blocks::{FindBlocks, IsBlock},
+        tests::prelude::*,
+    };
+
+    let doc = Parser::default().parse("[source]\nputs 1\n");
+    let block = doc.child_blocks().next().unwrap();
+
+    assert_eq!(block.raw_context().as_ref(), "paragraph");
+    assert_eq!(block.resolved_context().as_ref(), "listing");
+    assert_eq!(block.declared_style(), Some("source"));
+}

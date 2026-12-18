@@ -82,7 +82,9 @@ pub trait IsBlock<'src>: Debug + sealed::Sealed<'src> {
     ///
     /// A block's context can be replaced by a block style that matches a
     /// built-in context. Unlike [`raw_context()`], that transformation _is_
-    /// performed by this function.
+    /// performed by this function. A section is the exception: its context
+    /// stays `section` whatever style is declared above its heading, as in
+    /// Asciidoctor.
     ///
     /// [`raw_context()`]: Self::raw_context
     fn resolved_context<'a>(&'a self) -> CowStr<'a>

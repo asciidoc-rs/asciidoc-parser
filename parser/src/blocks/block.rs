@@ -516,6 +516,38 @@ impl<'src> Block<'src> {
         // attribute list.
         let mut dangling_run_last_item = None;
 
+        // A section title wins over any block style the metadata declares.
+        // Asciidoctor looks for a section (`is_next_line_section?`) before it
+        // reads the next block, so `[verse]`, `[quote]`, `[NOTE]`, or
+        // `[literal]` above `== Title` decorates that section rather than
+        // styling the title line as block text. Only `discrete` and `float`
+        // differ: they make a discrete heading, which `SectionBlock` builds.
+        //
+        // This must run before the styled-block parsers below, since each
+        // would otherwise claim the title line as its first line. A delimited
+        // block (`____` and the rest) can't start with `=` or `#`, so it is
+        // unaffected, and inside one `SectionBlock` declines (it tracks
+        // `in_delimited_block`). Asciidoctor never reads a section inside a
+        // list item, so the style keeps its block there.
+        if parent_list_markers.is_none() {
+            let first_line = metadata.block_start.take_normalized_line().item;
+
+            if (first_line.starts_with('=') || first_line.starts_with('#'))
+                && let Some(mi_section_block) =
+                    SectionBlock::parse(&metadata, parser, &mut warnings)
+            {
+                // A line starting with `=` or `#` might be some other kind of
+                // block, so we continue quietly if `SectionBlock` rejects it.
+                return MatchAndWarnings {
+                    item: BlockParseOutcome::Parsed(MatchedItem {
+                        item: Self::Section(mi_section_block.item),
+                        after: mi_section_block.after,
+                    }),
+                    warnings,
+                };
+            }
+        }
+
         if !is_literal {
             if let Some(mut adm_maw) =
                 AdmonitionBlock::parse(&metadata, parser, parent_list_markers, is_continuation)
@@ -745,23 +777,6 @@ impl<'src> Block<'src> {
 
                 // This might be some other kind of block, so we don't
                 // automatically error out on a parse failure.
-            }
-
-            if (line.item.starts_with('=') || line.item.starts_with('#'))
-                && let Some(mi_section_block) =
-                    SectionBlock::parse(&metadata, parser, &mut warnings)
-            {
-                // A line starting with `=` or `#` might be some other kind of
-                // block, so we continue quietly if
-                // `SectionBlock` parser rejects this block.
-
-                return MatchAndWarnings {
-                    item: BlockParseOutcome::Parsed(MatchedItem {
-                        item: Self::Section(mi_section_block.item),
-                        after: mi_section_block.after,
-                    }),
-                    warnings,
-                };
             }
 
             if (line.item.starts_with('\'')
@@ -1268,6 +1283,28 @@ impl<'src> IsBlock<'src> for Block<'src> {
             Self::Break(b) => b.declared_style(),
             Self::Toc(b) => b.declared_style(),
             Self::DocumentAttribute(b) => b.declared_style(),
+        }
+    }
+
+    fn resolved_context<'a>(&'a self) -> CowStr<'a>
+    where
+        'src: 'a,
+    {
+        match self {
+            Self::Simple(b) => b.resolved_context(),
+            Self::Media(b) => b.resolved_context(),
+            Self::Section(b) => b.resolved_context(),
+            Self::List(b) => b.resolved_context(),
+            Self::ListItem(b) => b.resolved_context(),
+            Self::RawDelimited(b) => b.resolved_context(),
+            Self::CompoundDelimited(b) => b.resolved_context(),
+            Self::Admonition(b) => b.resolved_context(),
+            Self::Quote(b) => b.resolved_context(),
+            Self::Table(b) => b.resolved_context(),
+            Self::Preamble(b) => b.resolved_context(),
+            Self::Break(b) => b.resolved_context(),
+            Self::Toc(b) => b.resolved_context(),
+            Self::DocumentAttribute(b) => b.resolved_context(),
         }
     }
 
