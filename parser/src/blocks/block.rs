@@ -1735,7 +1735,7 @@ mod tests {
                 "expected at most one warning for {input:?}"
             );
 
-            Some((warning.severity, warning.warning.clone()))
+            Some((warning.severity, warning.kind.clone()))
         }
 
         #[test]

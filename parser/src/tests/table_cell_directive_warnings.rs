@@ -28,7 +28,7 @@ fn conditional_warning_in_cell_included_content_keeps_its_origin() {
         .warnings()
         .filter(|w| {
             matches!(
-                &w.warning,
+                &w.kind,
                 WarningType::UnmatchedConditionalDirective(d) if d == "endif::foo[]"
             )
         })
@@ -50,7 +50,7 @@ fn origins_of(
     kind: impl Fn(&WarningType) -> bool,
 ) -> Vec<Option<SourceLine>> {
     doc.warnings()
-        .filter(|w| kind(&w.warning))
+        .filter(|w| kind(&w.kind))
         .map(|w| w.origin.clone())
         .collect()
 }

@@ -879,7 +879,7 @@ mod tests {
             Some("Second")
         );
 
-        let warning_types: Vec<_> = warnings.iter().map(|w| &w.warning).collect();
+        let warning_types: Vec<_> = warnings.iter().map(|w| &w.kind).collect();
         assert_eq!(
             warning_types,
             vec![

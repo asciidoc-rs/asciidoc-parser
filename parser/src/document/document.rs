@@ -524,7 +524,7 @@ impl Document {
     /// Return an iterator over any warnings found during parsing.
     ///
     /// Warnings are yielded in **source order**: by the byte offset of each
-    /// warning's [`source`](Warning::source) span in the (preprocessed)
+    /// warning's [`location`](Warning::location) span in the (preprocessed)
     /// document, so a host can render a line-ordered gutter or pick the "first"
     /// diagnostic without sorting them itself. The order is deterministic;
     /// warnings that share an offset keep a stable relative order. Resolving
@@ -722,7 +722,7 @@ fn replace_reference_warnings<'src>(
     sweep_warnings: &mut Vec<Warning<'src>>,
 ) {
     document_warnings
-        .retain(|warning| !matches!(warning.warning, WarningType::PossibleInvalidReference(_)));
+        .retain(|warning| !matches!(warning.kind, WarningType::PossibleInvalidReference(_)));
 
     document_warnings.append(sweep_warnings);
 
@@ -737,7 +737,7 @@ fn replace_reference_warnings<'src>(
 /// Warnings are collected in assembly order during the parse (and a reference
 /// resolution sweep appends more afterward), which does not match the order the
 /// diagnostics appear in the source. The primary key is the byte offset of each
-/// warning's [`source`](Warning::source) span in the (preprocessed) document,
+/// warning's [`location`](Warning::location) span in the (preprocessed) document,
 /// so a host can render a line-ordered gutter or pick the "first" diagnostic.
 ///
 /// The sort is *stable*, and the tiebreaker is the warning's
@@ -749,7 +749,7 @@ fn replace_reference_warnings<'src>(
 fn sort_warnings(warnings: &mut [Warning<'_>]) {
     warnings.sort_by_key(|warning| {
         (
-            warning.source.byte_offset(),
+            warning.location.byte_offset(),
             warning.origin.as_ref().map_or(0, |origin| origin.1),
         )
     });
@@ -1508,13 +1508,13 @@ mod tests {
                     offset: 0
                 },
                 warnings: &[Warning {
-                    source: Span {
+                    location: Span {
                         data: "not an attribute",
                         line: 4,
                         col: 1,
                         offset: 53,
                     },
-                    warning: WarningType::DocumentHeaderNotTerminated,
+                    kind: WarningType::DocumentHeaderNotTerminated,
                 },],
                 source_map: SourceMap(&[]),
                 catalog: Catalog::default(),
@@ -1689,22 +1689,22 @@ mod tests {
                 },
                 warnings: &[
                     Warning {
-                        source: Span {
+                        location: Span {
                             data: "not an attribute",
                             line: 4,
                             col: 1,
                             offset: 53,
                         },
-                        warning: WarningType::DocumentHeaderNotTerminated,
+                        kind: WarningType::DocumentHeaderNotTerminated,
                     },
                     Warning {
-                        source: Span {
+                        location: Span {
                             data: "alt=Sunset,width=300,,height=400",
                             line: 8,
                             col: 12,
                             offset: 100,
                         },
-                        warning: WarningType::EmptyAttributeValue,
+                        kind: WarningType::EmptyAttributeValue,
                     },
                 ],
                 source_map: SourceMap(&[]),

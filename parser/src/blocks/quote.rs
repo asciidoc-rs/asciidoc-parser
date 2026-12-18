@@ -53,11 +53,11 @@ pub enum QuoteBlockType {
 }
 
 impl QuoteBlockType {
-    /// Returns the lowercase name for this type (e.g., `quote`).
+    /// Returns the canonical lowercase name for this type (e.g., `quote`).
     ///
     /// This is the block's context and the basis for its CSS class
     /// (`quoteblock` or `verseblock`).
-    pub fn name(self) -> &'static str {
+    pub fn as_str(self) -> &'static str {
         match self {
             Self::Quote => "quote",
             Self::Verse => "verse",
@@ -489,7 +489,7 @@ impl<'src> QuoteBlock<'src> {
 
             parser.in_delimited_block = previously_in_delimited_block;
             parser.owned_subsource_depth -= 1;
-            nested_warning_types.extend(maw.warnings.drain(..).map(|w| w.warning));
+            nested_warning_types.extend(maw.warnings.drain(..).map(|w| w.kind));
             OwnedQuoteBlocksInner {
                 blocks: maw.item.item,
             }
@@ -864,7 +864,7 @@ impl<'src> IsBlock<'src> for QuoteBlock<'src> {
     }
 
     fn raw_context(&self) -> CowStr<'src> {
-        self.type_.name().into()
+        self.type_.as_str().into()
     }
 
     fn declared_style<'a>(&'a self) -> Option<&'a str>
@@ -969,9 +969,9 @@ mod tests {
         use crate::blocks::QuoteBlockType;
 
         #[test]
-        fn name() {
-            assert_eq!(QuoteBlockType::Quote.name(), "quote");
-            assert_eq!(QuoteBlockType::Verse.name(), "verse");
+        fn as_str() {
+            assert_eq!(QuoteBlockType::Quote.as_str(), "quote");
+            assert_eq!(QuoteBlockType::Verse.as_str(), "verse");
         }
 
         #[test]
@@ -1220,12 +1220,12 @@ mod tests {
         let block = maw.item.unwrap().item;
         assert_eq!(block.raw_context().deref(), "quote");
         assert_eq!(
-            maw.warnings.first().unwrap().warning,
+            maw.warnings.first().unwrap().kind,
             WarningType::UnterminatedDelimitedBlock
         );
 
         // The warning is anchored at the blockquote's source span.
-        assert_eq!(maw.warnings.first().unwrap().source, block.span());
+        assert_eq!(maw.warnings.first().unwrap().location, block.span());
     }
 
     #[test]
@@ -1296,7 +1296,7 @@ mod tests {
         assert_eq!(block.raw_context().deref(), "quote");
         assert_eq!(maw.warnings.len(), 1);
         assert_eq!(
-            maw.warnings.first().unwrap().warning,
+            maw.warnings.first().unwrap().kind,
             WarningType::UnterminatedDelimitedBlock
         );
     }

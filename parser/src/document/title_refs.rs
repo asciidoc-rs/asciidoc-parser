@@ -371,7 +371,7 @@ fn compute<'src>(
             && reference.href.strip_prefix('#') == Some(target_id.as_str())
         {
             let catalog_reftext = catalog
-                .get_ref(&target_id)
+                .entry(&target_id)
                 .and_then(|entry| entry.reftext.as_deref());
 
             let resolver_chose_text = reference

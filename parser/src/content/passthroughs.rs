@@ -452,10 +452,7 @@ mod tests {
             // exactly this one warning, so comparing the list also says nothing
             // *else* was surfaced — and leaves the test with no branch of its
             // own that never runs.
-            let warnings: Vec<_> = doc
-                .warnings()
-                .map(|warning| warning.warning.clone())
-                .collect();
+            let warnings: Vec<_> = doc.warnings().map(|warning| warning.kind.clone()).collect();
 
             assert_eq!(
                 warnings,
@@ -492,7 +489,7 @@ mod tests {
 
         let located: Vec<_> = doc
             .warnings()
-            .map(|warning| (warning.source.line(), warning.source.byte_offset()))
+            .map(|warning| (warning.location.line(), warning.location.byte_offset()))
             .collect();
 
         assert_eq!(
@@ -511,7 +508,7 @@ mod tests {
 
         let located: Vec<_> = doc
             .warnings()
-            .map(|warning| (warning.source.line(), warning.source.byte_offset()))
+            .map(|warning| (warning.location.line(), warning.location.byte_offset()))
             .collect();
 
         assert_eq!(
@@ -545,7 +542,7 @@ mod tests {
 
             let located: Vec<_> = doc
                 .warnings()
-                .map(|warning| (warning.warning.clone(), warning.source.byte_offset()))
+                .map(|warning| (warning.kind.clone(), warning.location.byte_offset()))
                 .collect();
 
             assert_eq!(

@@ -672,13 +672,13 @@ mod tests {
             assert_eq!(
                 maw.warnings,
                 vec![Warning {
-                    source: Span {
+                    location: Span {
                         data: "====",
                         line: 1,
                         col: 1,
                         offset: 0,
                     },
-                    warning: WarningType::UnterminatedDelimitedBlock,
+                    kind: WarningType::UnterminatedDelimitedBlock,
                 }]
             );
         }
