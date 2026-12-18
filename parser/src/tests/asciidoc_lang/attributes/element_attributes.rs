@@ -40,7 +40,7 @@ Unlike document attributes, element attributes are defined directly on the eleme
 );
 
 mod attrlist {
-    use crate::{attributes::AttrlistContext, blocks::MediaType, tests::prelude::*};
+    use crate::{HasSpan, attributes::AttrlistContext, tests::prelude::*};
 
     non_normative!(
         r#"
@@ -335,11 +335,8 @@ See xref:blocks:paragraphs.adoc#block-attribute-line-conflict[avoiding a conflic
         );
     }
 
-    #[ignore]
     #[test]
     fn block_macro_attrlist() {
-        // Disabling this test for now since we no longer have a generic
-        // macro block.
         verifies!(
             r#"
 For *block and inline macros*, the attribute list is placed between the square brackets of the macro.
@@ -354,10 +351,12 @@ name::target[first-positional,second-positional,named="value of named"]
 "#
         );
 
+        // There is no generic block macro, so this uses the `image::` block
+        // macro to show the attribute list between the square brackets.
         let mut parser = Parser::default();
         let block = crate::blocks::Block::parse(
             crate::Span::new(
-                "name::target[first-positional,second-positional,named=\"value of named\"]\n",
+                "image::target[first-positional,second-positional,named=\"value of named\"]\n",
             ),
             &mut parser,
         )
@@ -365,56 +364,26 @@ name::target[first-positional,second-positional,named="value of named"]
         .unwrap()
         .item;
 
+        let crate::blocks::Block::Media(media) = block else {
+            panic!("expected a media block, got {block:?}");
+        };
+
+        let attrlist = media.macro_attrlist();
         assert_eq!(
-            block,
-            Block::Media(MediaBlock {
-                type_: MediaType::Image,
-                target: Span {
-                    data: "target",
-                    line: 1,
-                    col: 7,
-                    offset: 6,
-                },
-                macro_attrlist: Attrlist {
-                    attributes: &[
-                        ElementAttribute {
-                            name: None,
-                            shorthand_items: &["first-positional"],
-                            value: "first-positional"
-                        },
-                        ElementAttribute {
-                            name: None,
-                            shorthand_items: &[],
-                            value: "second-positional"
-                        },
-                        ElementAttribute {
-                            name: Some("named"),
-                            shorthand_items: &[],
-                            value: "value of named"
-                        },
-                    ],
-                    anchor: None,
-                    source: Span {
-                        data: "first-positional,second-positional,named=\"value of named\"",
-                        line: 1,
-                        col: 14,
-                        offset: 13,
-                    },
-                },
-                source: Span {
-                    data: "name::target[first-positional,second-positional,named=\"value of named\"]",
-                    line: 1,
-                    col: 1,
-                    offset: 0,
-                },
-                title_source: None,
-                title: None,
-                caption: None,
-                number: None,
-                anchor: None,
-                anchor_reftext: None,
-                attrlist: None,
-            },)
+            attrlist.nth_attribute(1).map(|a| a.value()),
+            Some("first-positional")
+        );
+        assert_eq!(
+            attrlist.nth_attribute(2).map(|a| a.value()),
+            Some("second-positional")
+        );
+        assert_eq!(
+            attrlist.named_attribute("named").map(|a| a.value()),
+            Some("value of named")
+        );
+        assert_eq!(
+            attrlist.span().data(),
+            "first-positional,second-positional,named=\"value of named\""
         );
     }
 
