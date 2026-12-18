@@ -3,7 +3,7 @@ use crate::{
     attributes::Attrlist,
     blocks::{
         BreakType, ChildBlocks, CommonMetadata, CompoundDelimitedBlock, ContentModel, IsBlock,
-        IsBlockSealed, ListItemMarker, RawDelimitedBlock, TableBlock,
+        IsBlockSealed, ListItemMarker, RawDelimitedBlock, TableBlock, adjust_verbatim_indentation,
         caption::assign_block_caption,
         metadata::{BlockMetadata, block_title_text, is_block_attrlist_body},
         quote::starts_unstyled_quote,
@@ -380,6 +380,17 @@ fn parse_lines<'src>(
         }
     }
 
+    // A paragraph with an explicit verbatim style (`[literal]`, `[listing]`,
+    // or `[source]`) is read as Asciidoctor reads a verbatim block: its lines
+    // keep their indentation as written, and only its `indent` and `tabsize`
+    // attributes (or, for `[source]`, the `source-indent` document attribute)
+    // adjust it — see `adjust_verbatim_indentation` below. An indented literal
+    // paragraph with no style still has its indentation stripped.
+    let explicit_verbatim_style = matches!(
+        attrlist.as_ref().and_then(|a| a.block_style()),
+        Some("literal" | "listing" | "source")
+    );
+
     // A `[comment]` paragraph is raw: its content is retained verbatim and not
     // interpreted, so (like the `////` and `[comment]` open-block forms) inner
     // `//` lines must be preserved rather than stripped as line comments.
@@ -402,32 +413,33 @@ fn parse_lines<'src>(
         .iter()
         .any(|m| matches!(m, ListItemMarker::DefinedTerm { .. }));
 
-    let strip_indent =
-        if preserve_literal_indent && style == SimpleBlockStyle::Literal && in_definition_list {
-            // Two-pass approach: find minimum indentation across all lines.
-            let mut scan = source;
-            let mut min_indent = first_line_indent;
-            let mut line_count = 0;
+    let strip_indent = if explicit_verbatim_style {
+        0
+    } else if preserve_literal_indent && style == SimpleBlockStyle::Literal && in_definition_list {
+        // Two-pass approach: find minimum indentation across all lines.
+        let mut scan = source;
+        let mut min_indent = first_line_indent;
+        let mut line_count = 0;
 
-            while let Some(line_mi) = scan.take_non_empty_line() {
-                let line = line_mi.item;
+        while let Some(line_mi) = scan.take_non_empty_line() {
+            let line = line_mi.item;
 
-                // Apply same stop conditions as the main loop.
-                if line_count > 0 && line.data() == "+" {
-                    break;
-                }
-
-                if let Some(n) = line.position(|c| c != ' ' && c != '\t') {
-                    min_indent = min_indent.min(n);
-                }
-
-                line_count += 1;
-                scan = line_mi.after;
+            // Apply same stop conditions as the main loop.
+            if line_count > 0 && line.data() == "+" {
+                break;
             }
-            min_indent
-        } else {
-            first_line_indent
-        };
+
+            if let Some(n) = line.position(|c| c != ' ' && c != '\t') {
+                min_indent = min_indent.min(n);
+            }
+
+            line_count += 1;
+            scan = line_mi.after;
+        }
+        min_indent
+    } else {
+        first_line_indent
+    };
 
     while let Some(line_mi) = next.take_non_empty_line() {
         let mut line = line_mi.item;
@@ -541,6 +553,22 @@ fn parse_lines<'src>(
     }
 
     let mut content: Content<'src> = Content::from_filtered_lines(source, &filtered_lines);
+
+    if explicit_verbatim_style
+        && let Some((text, clamped)) = adjust_verbatim_indentation(
+            content.rendered_str(),
+            attrlist.as_ref(),
+            style == SimpleBlockStyle::Source,
+            parser,
+        )
+    {
+        // A width too large to honor is reported against the paragraph.
+        for warning in clamped {
+            parser.record_substitution_warning(source, warning);
+        }
+
+        content = Content::from_filtered(source, text);
+    }
 
     // A `[comment]`-styled paragraph is the single-paragraph form of a comment
     // block. Its content is retained in the parsed model (this parser does not

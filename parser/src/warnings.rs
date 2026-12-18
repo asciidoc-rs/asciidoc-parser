@@ -434,10 +434,11 @@ pub enum WarningType {
     MaxAttributeExpansionExceeded(usize),
 
     /// An `indent` or `tabsize` attribute named a width larger than the parser
-    /// allows. This covers an include directive's `indent` attribute, a
-    /// verbatim block's `indent` attribute (or, for a source block, the
-    /// `source-indent` document attribute), and the `tabsize` attribute applied
-    /// to included content or to a verbatim block. The value was clamped to
+    /// allows. This covers an include directive's `indent` attribute, the
+    /// `indent` attribute of a verbatim block or verbatim-styled paragraph (or,
+    /// for a source block or paragraph, the `source-indent` document
+    /// attribute), and the `tabsize` attribute applied to included content or
+    /// to either of those. The value was clamped to
     /// that maximum so a crafted document cannot force a runaway allocation
     /// (each indented line, or each expanded tab, would otherwise allocate that
     /// many spaces). The first field is the attribute name (`indent` or

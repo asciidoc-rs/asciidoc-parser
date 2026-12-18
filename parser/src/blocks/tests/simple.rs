@@ -2401,3 +2401,102 @@ mod passthroughs_in_filtered_content {
         );
     }
 }
+
+mod verbatim_style_indent {
+    //! Explicitly styled verbatim paragraphs (`[literal]`, `[listing]`,
+    //! `[source]`) keep their indentation and honor `indent`, `source-indent`,
+    //! and `tabsize`, as Asciidoctor's `build_block` does for a verbatim
+    //! paragraph. Each expected value was checked against Asciidoctor 2.0.26.
+
+    use pretty_assertions_sorted::assert_eq;
+
+    use crate::{
+        Parser,
+        blocks::{FindBlocks, IsBlock},
+        tests::assert_dom::{ToVirtualDom, query_xpath},
+        warnings::WarningType,
+    };
+
+    fn parse(source: &str) -> (String, Vec<WarningType>) {
+        let doc = Parser::default().parse(source);
+        let block = doc.child_blocks().next().unwrap();
+        let content = block.rendered_html_content().unwrap().to_string();
+        let warnings = doc.warnings().map(|w| w.kind.clone()).collect();
+        (content, warnings)
+    }
+
+    fn content(source: &str) -> String {
+        parse(source).0
+    }
+
+    #[test]
+    fn styled_paragraphs_keep_their_indentation() {
+        assert_eq!(content("[literal]\n  a\n    b\n"), "  a\n    b");
+        assert_eq!(content("[listing]\n  a\n    b\n"), "  a\n    b");
+        assert_eq!(content("[source]\n  a\n    b\n"), "  a\n    b");
+    }
+
+    #[test]
+    fn unstyled_literal_paragraph_is_still_stripped() {
+        assert_eq!(content("  a\n    b\n"), "a\n  b");
+        assert_eq!(content("[indent=0]\n  a\n    b\n"), "a\n  b");
+    }
+
+    #[test]
+    fn indent_attribute() {
+        assert_eq!(content("[literal,indent=0]\n  a\n    b\n"), "a\n  b");
+        assert_eq!(content("[literal,indent=1]\n  a\n    b\n"), " a\n   b");
+        assert_eq!(content("[listing,indent=2]\na\n  b\n"), "  a\n    b");
+        assert_eq!(content("[source,ruby,indent=0]\n  a\n    b\n"), "a\n  b");
+    }
+
+    #[test]
+    fn indent_with_a_flush_left_line_is_a_no_op() {
+        assert_eq!(
+            content("[listing,indent=0]\n  a\n// c\n    b\n"),
+            "  a\n// c\n    b"
+        );
+    }
+
+    #[test]
+    fn source_indent_applies_only_to_source_style() {
+        assert_eq!(
+            content(":source-indent: 0\n\n[source]\n  a\n    b\n"),
+            "a\n  b"
+        );
+        assert_eq!(
+            content(":source-indent: 0\n\n[listing]\n  a\n    b\n"),
+            "  a\n    b"
+        );
+    }
+
+    #[test]
+    fn tabsize_expands_tabs() {
+        assert_eq!(content("[literal,tabsize=4]\n\ta\n"), "    a");
+        assert_eq!(content(":tabsize: 2\n\n[source]\n\ta\n"), "  a");
+    }
+
+    #[test]
+    fn list_continuation() {
+        for (source, expected) in [
+            ("* item\n+\n[literal]\n  a\n    b\n", "  a\n    b"),
+            ("* item\n+\n[literal,indent=0]\n  a\n    b\n", "a\n  b"),
+            ("term::\n+\n[literal]\n  a\n    b\n", "  a\n    b"),
+        ] {
+            let vd = Parser::default().parse(source).to_virtual_dom();
+            let pres = query_xpath(&vd, "//pre");
+            assert_eq!(pres.len(), 1, "input: {source:?}");
+            assert_eq!(pres[0].text.as_deref(), Some(expected), "input: {source:?}");
+        }
+    }
+
+    #[test]
+    fn huge_indent_is_clamped_with_warning() {
+        let (content, warnings) = parse("[literal,indent=4611686018427387904]\n  a\n");
+        assert_eq!(content, format!("{}a", " ".repeat(256)));
+        assert_eq!(
+            warnings,
+            vec![WarningType::IndentWidthClamped("indent".to_string(), 256)]
+        );
+    }
+}
