@@ -1,6 +1,6 @@
 //! The character-replacements substitution step.
 
-use std::sync::LazyLock;
+use std::{collections::BTreeMap, sync::LazyLock};
 
 use regex::Regex;
 
@@ -8,7 +8,7 @@ use super::{
     ENTITY_NAME,
     quotes::{
         LevelContext, LevelStrings, Piece, TakenNodes, build_match_string, emit_range_from,
-        level_may_have_replacements, source_slice,
+        level_may_have_replacements, source_slice_at,
     },
     special_chars::Masked,
 };
@@ -16,6 +16,7 @@ use crate::{
     Span,
     inlines::{CharRef, InlineNode},
     parser::CharacterReplacementType,
+    span::SpanCursor,
     strings::CowStr,
 };
 
@@ -265,6 +266,16 @@ fn fused_replacement_rules<'src>(
 
     let mut merged: Vec<ReplacementMatch> = Vec::new();
 
+    // Every claim kept so far, keyed `start → end`. A match is kept only when
+    // its `full` range touches no earlier claim, and its own claim lies inside
+    // `full`, so the kept claims are pairwise disjoint (and never empty: every
+    // rule consumes at least one byte). Sorted by start, their ends are
+    // therefore sorted too, so the one claim starting latest before a
+    // candidate's end is the only one that can reach back into it — one
+    // ordered lookup per candidate rather than a scan of every earlier match,
+    // which made a level dense with matches quadratic.
+    let mut claims: BTreeMap<usize, usize> = BTreeMap::new();
+
     for repl in character_replacements() {
         for m in find_replacement_matches(repl, &haystack) {
             // A candidate whose match touches an earlier rule's **claimed**
@@ -274,12 +285,14 @@ fn fused_replacement_rules<'src>(
             // match. An earlier match's *kept* context character stays
             // matchable — `x'a--y`'s em dash keeps its `a`, and the
             // apostrophe rule then anchors on that very `a`, in either pass.
-            let blocked = merged.iter().any(|earlier| {
-                let claim = earlier.claimed();
-                claim.start < m.full.end && m.full.start < claim.end
-            });
+            let blocked = claims
+                .range(..m.full.end)
+                .next_back()
+                .is_some_and(|(_, &claim_end)| m.full.start < claim_end);
 
             if !blocked {
+                let claim = m.claimed();
+                claims.insert(claim.start, claim.end);
                 merged.push(m);
             }
         }
@@ -668,6 +681,11 @@ fn rebuild_replacements<'src>(
     let mut out = Vec::with_capacity(pieces.len() + matches.len());
     let mut cursor = 0usize;
 
+    // The matches ascend, so their source spans do too: slicing them all
+    // through one forward-moving cursor over `root` scans it once, where
+    // slicing each from `root` itself rescanned its whole prefix per match.
+    let mut root = SpanCursor::new(root);
+
     for m in matches {
         match &m.kind {
             ReplacementKind::Unescape { backslash } => {
@@ -687,7 +705,7 @@ fn rebuild_replacements<'src>(
 
                 out.push(InlineNode::CharRef {
                     value: CharRef::Replacement(value),
-                    location: source_slice(pieces, consumed.clone(), root),
+                    location: source_slice_at(pieces, consumed.clone(), &mut root),
                 });
 
                 cursor = consumed.end;
@@ -702,7 +720,7 @@ fn rebuild_replacements<'src>(
 
                 out.push(InlineNode::CharRef {
                     value: CharRef::Entity(CowStr::from(entity)),
-                    location: source_slice(pieces, m.full.clone(), root),
+                    location: source_slice_at(pieces, m.full.clone(), &mut root),
                 });
 
                 cursor = m.full.end;
@@ -1320,6 +1338,69 @@ mod tests {
                 fused, sequential,
                 "fused pass diverged from sequential for {source:?}"
             );
+        }
+    }
+
+    /// A level dense with matches — the shape that made the fused pass's
+    /// overlap check, and the rebuild's per-match source slicing, quadratic —
+    /// still agrees with the sequential pass, and every node it rebuilds
+    /// carries the same line and column a direct slice of the source gives
+    /// (the rebuild now slices through forward-moving cursors) (issue #1462).
+    #[test]
+    fn dense_level_matches_sequential_pass_and_direct_slicing_issue_1462() {
+        use super::{
+            super::{special_chars::apply_special_characters, test_support::seed},
+            LevelContext, Masked, build_match_string, fused_replacement_rules,
+            sequential_replacement_rules,
+        };
+        use crate::HasSpan;
+
+        let fixtures = [
+            format!("x {}", ".".repeat(300)),
+            "a... b\n".repeat(100),
+            "(C) ".repeat(100),
+            "a -- b\n".repeat(100),
+            "-> it's\n=> x--y\n".repeat(50),
+        ];
+
+        for source in &fixtures {
+            let root = Span::new(source);
+            let nodes = apply_special_characters(seed(root));
+            let level = build_match_string(&nodes, Masked::UNKNOWN);
+
+            let fused = fused_replacement_rules(
+                nodes.clone(),
+                level.clone(),
+                root,
+                LevelContext::ROOT,
+                &mut None,
+            );
+            let sequential =
+                sequential_replacement_rules(nodes, level, root, LevelContext::ROOT, &mut None);
+
+            assert_eq!(
+                fused, sequential,
+                "fused pass diverged from sequential for {source:?}"
+            );
+
+            assert!(
+                fused
+                    .iter()
+                    .filter(|node| matches!(node, InlineNode::CharRef { .. }))
+                    .count()
+                    >= 50,
+                "expected a dense level for {source:?}, got {fused:?}"
+            );
+
+            for node in &fused {
+                let span = node.span();
+                let start = span.byte_offset();
+                assert_eq!(
+                    span,
+                    root.slice(start..start + span.data().len()),
+                    "location of {node:?} in {source:?}"
+                );
+            }
         }
     }
 

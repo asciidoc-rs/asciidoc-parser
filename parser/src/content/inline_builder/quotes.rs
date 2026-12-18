@@ -13,6 +13,7 @@ use crate::{
     attributes::{Attrlist, AttrlistContext},
     inlines::{CharRef, InlineNode, RawForm, RawOrigin, SpanForm, StyleVariant, Styled},
     parser::{HtmlInlineRenderer, InlineRenderer},
+    span::SpanCursor,
     strings::CowStr,
 };
 
@@ -2414,6 +2415,20 @@ pub(super) trait NodeSupply<'src> {
     /// wholly inside one of them can be wholly inside no other — each node
     /// is asked for whole at most once.
     fn whole(&mut self, index: usize) -> Option<InlineNode<'src>>;
+
+    /// `location.slice(range)`, where `location` is the
+    /// [`location`](InlineNode::Text) of the verbatim text run at `index` —
+    /// a hook an owning supply uses to slice one long run at ascending
+    /// offsets without rescanning its prefix each time.
+    fn slice_text(
+        &mut self,
+        index: usize,
+        location: Span<'src>,
+        range: Range<usize>,
+    ) -> Span<'src> {
+        let _ = index;
+        location.slice(range)
+    }
 }
 
 impl<'src> NodeSupply<'src> for &[InlineNode<'src>] {
@@ -2427,21 +2442,49 @@ impl<'src> NodeSupply<'src> for &[InlineNode<'src>] {
 }
 
 /// The owning [`NodeSupply`]: a level's nodes, each moved out at most once.
-pub(super) struct TakenNodes<'src>(Vec<Option<InlineNode<'src>>>);
+///
+/// Its rebuilds also emit their ranges in ascending order, so it keeps a
+/// [`SpanCursor`] over the text run it last sliced: a level that is one long
+/// run with many matches in it is sliced once per gap, at ascending offsets,
+/// and [`Span::slice`] alone would rescan the run's whole prefix for each —
+/// quadratic in the number of matches.
+pub(super) struct TakenNodes<'src> {
+    nodes: Vec<Option<InlineNode<'src>>>,
+    text_cursor: Option<(usize, SpanCursor<'src>)>,
+}
 
 impl<'src> TakenNodes<'src> {
     pub(super) fn new(nodes: Vec<InlineNode<'src>>) -> Self {
-        Self(nodes.into_iter().map(Some).collect())
+        Self {
+            nodes: nodes.into_iter().map(Some).collect(),
+            text_cursor: None,
+        }
     }
 }
 
 impl<'src> NodeSupply<'src> for TakenNodes<'src> {
     fn peek(&self, index: usize) -> Option<&InlineNode<'src>> {
-        self.0.get(index).and_then(Option::as_ref)
+        self.nodes.get(index).and_then(Option::as_ref)
     }
 
     fn whole(&mut self, index: usize) -> Option<InlineNode<'src>> {
-        self.0.get_mut(index).and_then(Option::take)
+        self.nodes.get_mut(index).and_then(Option::take)
+    }
+
+    fn slice_text(
+        &mut self,
+        index: usize,
+        location: Span<'src>,
+        range: Range<usize>,
+    ) -> Span<'src> {
+        match &mut self.text_cursor {
+            Some((cursor_index, cursor)) if *cursor_index == index => cursor.slice(range),
+
+            text_cursor => text_cursor
+                .insert((index, SpanCursor::new(location)))
+                .1
+                .slice(range),
+        }
     }
 }
 
@@ -2460,13 +2503,23 @@ pub(super) fn emit_range_from<'src, S: NodeSupply<'src>>(
         return;
     }
 
-    for piece in pieces {
+    // Start at the first piece ending past `range.start` — found by binary
+    // search, since [`build_match_string`] lays pieces down in match-string
+    // order without overlap, so their ends ascend too — rather than scanning
+    // the level from its first piece: a rebuild emits one range per gap and
+    // match, so a linear scan per range made a level dense with matches
+    // quadratic.
+    let first = pieces.partition_point(|piece| piece.s_start + piece.s_len <= range.start);
+
+    for piece in pieces.get(first..).unwrap_or_default() {
         let p_start = piece.s_start;
         let p_end = piece.s_start + piece.s_len;
 
-        // Skip pieces that do not overlap the requested range.
-        if p_end <= range.start || p_start >= range.end {
-            continue;
+        // Every piece from `first` on ends past `range.start`, so the only
+        // way one can miss the range is to start at or past its end — and
+        // then, pieces being in match-string order, so does every later one.
+        if p_start >= range.end {
+            break;
         }
 
         if piece.atomic {
@@ -2530,29 +2583,31 @@ pub(super) fn emit_range_from<'src, S: NodeSupply<'src>>(
         let lo = range.start.max(p_start) - p_start;
         let hi = range.end.min(p_end) - p_start;
 
-        if let Some(InlineNode::Text { value, location }) = supply.peek(piece.node_index) {
-            if piece.synthesized {
-                // No `'src` slice exists for these bytes: slice the node's
-                // *value* instead, keeping the whole original `location` as
-                // the coarse fallback span — the same policy
-                // `split_attribute_value` already applies to every fragment
-                // of an expanded value.
-                let Some(sliced) = value.get(lo..hi) else {
-                    continue;
-                };
+        let Some(InlineNode::Text { value, location }) = supply.peek(piece.node_index) else {
+            continue;
+        };
 
-                out.push(InlineNode::Text {
-                    value: CowStr::from(sliced.to_string()),
-                    location: *location,
-                });
-            } else {
-                let sliced = location.slice(lo..hi);
+        if piece.synthesized {
+            // No `'src` slice exists for these bytes: slice the node's
+            // *value* instead, keeping the whole original `location` as the
+            // coarse fallback span — the same policy `split_attribute_value`
+            // already applies to every fragment of an expanded value.
+            let Some(sliced) = value.get(lo..hi) else {
+                continue;
+            };
 
-                out.push(InlineNode::Text {
-                    value: CowStr::from(sliced.data()),
-                    location: sliced,
-                });
-            }
+            out.push(InlineNode::Text {
+                value: CowStr::from(sliced.to_string()),
+                location: *location,
+            });
+        } else {
+            let location = *location;
+            let sliced = supply.slice_text(piece.node_index, location, lo..hi);
+
+            out.push(InlineNode::Text {
+                value: CowStr::from(sliced.data()),
+                location: sliced,
+            });
         }
     }
 }
@@ -2632,10 +2687,21 @@ pub(super) fn source_slice<'src>(
     range: std::ops::Range<usize>,
     root: Span<'src>,
 ) -> Span<'src> {
+    source_slice_at(pieces, range, &mut SpanCursor::new(root))
+}
+
+/// [`source_slice`] through a [`SpanCursor`] over `root`, for a rebuild that
+/// maps many ascending ranges: each slice then scans `root` only from where
+/// the previous one started, rather than from `root`'s own start.
+pub(super) fn source_slice_at<'src>(
+    pieces: &[Piece],
+    range: std::ops::Range<usize>,
+    root: &mut SpanCursor<'src>,
+) -> Span<'src> {
     let start = s_to_src(pieces, range.start, Bias::Start);
     let end = s_to_src(pieces, range.end, Bias::End);
 
-    let base = root.byte_offset();
+    let base = root.base().byte_offset();
     root.slice(start.saturating_sub(base)..end.saturating_sub(base))
 }
 
@@ -2674,7 +2740,13 @@ enum Bias {
 /// offset. `bias` only matters for a boundary landing inside a `synthesized`
 /// piece; an atomic piece's own interior nearer-edge snap ignores it too.
 fn s_to_src(pieces: &[Piece], x: usize, bias: Bias) -> usize {
-    for piece in pieces {
+    // Every piece ending before `x` falls through both tests below untouched
+    // (`x` is neither before its start nor within it), so the scan can start
+    // at the first piece ending at or past `x` — found by binary search rather
+    // than by walking the level from its first piece for every offset mapped.
+    let first = pieces.partition_point(|piece| piece.s_start + piece.s_len < x);
+
+    for piece in pieces.get(first..).unwrap_or_default() {
         let p_start = piece.s_start;
         let p_end = piece.s_start + piece.s_len;
 
@@ -2709,34 +2781,34 @@ fn s_to_src(pieces: &[Piece], x: usize, bias: Bias) -> usize {
             continue;
         }
 
-        if x <= p_end {
-            if piece.atomic {
-                // Snap to the nearer edge. `p_end` is already resolved above
-                // (the defer-to-next-piece branch), so only `p_start` (where
-                // the tie always favors this piece's own start, `x - p_start`
-                // being zero) and a defensive, never-expected interior `x`
-                // reach this snap.
-                return if x - p_start <= p_end - x {
-                    piece.src_offset
-                } else {
-                    piece.src_offset + piece.src_len
-                };
-            }
-
-            // A boundary strictly *inside* a synthesized piece (not on its
-            // `p_start` edge — already excluded `p_end` above, and `p_start`
-            // is exact via the plain mapping just like a verbatim piece) has
-            // no honest source position, so it falls back to the edge `bias`
-            // names (its coarse fallback).
-            if piece.synthesized && x > p_start {
-                return match bias {
-                    Bias::Start => piece.src_offset,
-                    Bias::End => piece.src_offset + piece.src_len,
-                };
-            }
-
-            return piece.src_offset + (x - p_start);
+        // Every piece from `first` on ends at or past `x`, so `x` falls
+        // within this one (`p_start <= x <= p_end`) from here on.
+        if piece.atomic {
+            // Snap to the nearer edge. `p_end` is already resolved above
+            // (the defer-to-next-piece branch), so only `p_start` (where
+            // the tie always favors this piece's own start, `x - p_start`
+            // being zero) and a defensive, never-expected interior `x`
+            // reach this snap.
+            return if x - p_start <= p_end - x {
+                piece.src_offset
+            } else {
+                piece.src_offset + piece.src_len
+            };
         }
+
+        // A boundary strictly *inside* a synthesized piece (not on its
+        // `p_start` edge — already excluded `p_end` above, and `p_start`
+        // is exact via the plain mapping just like a verbatim piece) has
+        // no honest source position, so it falls back to the edge `bias`
+        // names (its coarse fallback).
+        if piece.synthesized && x > p_start {
+            return match bias {
+                Bias::Start => piece.src_offset,
+                Bias::End => piece.src_offset + piece.src_len,
+            };
+        }
+
+        return piece.src_offset + (x - p_start);
     }
 
     // Past the last piece: the end of the source the pieces cover, or the
@@ -4697,6 +4769,27 @@ mod tests {
             src_offset: 0,
             src_len: 1,
             atomic: true,
+            synthesized: false,
+        };
+
+        let mut out = Vec::new();
+        emit_range(&[], std::slice::from_ref(&piece), 0..1, &mut out);
+        assert!(out.is_empty());
+    }
+
+    #[test]
+    fn emit_range_skips_a_stale_text_piece_index() {
+        use super::{Piece, emit_range};
+
+        // The same defensive skip for a splittable (text-run) piece, which
+        // takes the slicing branch rather than the atomic one.
+        let piece = Piece {
+            node_index: 9,
+            s_start: 0,
+            s_len: 2,
+            src_offset: 0,
+            src_len: 2,
+            atomic: false,
             synthesized: false,
         };
 
