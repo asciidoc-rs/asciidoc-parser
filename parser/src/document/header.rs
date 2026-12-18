@@ -1,7 +1,7 @@
 use crate::{
     HasSpan, Parser, Span,
     attributes::{Attrlist, AttrlistContext},
-    blocks::metadata::block_title_text,
+    blocks::metadata::{block_title_text, is_block_attrlist_body},
     content::{
         Content, SubstitutionGroup, inline_builder, sanitize_title,
         substitute_attributes_in_reftext,
@@ -951,9 +951,10 @@ fn metadata_line_block_style_is_discrete(line: Span<'_>) -> Option<bool> {
 /// This captures the purely syntactic acceptance rules shared by the lookahead
 /// ([`document_title_follows_block_metadata`]) and the folding step
 /// ([`parse_document_metadata`]): the line must be bracket-delimited and its
-/// contents must not be empty and must not begin with whitespace. Both a block
-/// attribute list (`[#id]`, `[reftext=…]`, …) and a `[[id]]` / `[[id,reftext]]`
-/// block anchor are accepted; an empty `[[]]` anchor is not.
+/// contents must not be empty. Both a block attribute list (`[#id]`,
+/// `[reftext=…]`, …) and a `[[id]]` / `[[id,reftext]]` block anchor are
+/// accepted; an empty `[[]]` anchor is not, nor is a line whose contents
+/// cannot start an attribute list, such as `[ x]` or `[-x]`.
 fn is_document_metadata_line(line: Span<'_>) -> bool {
     if !(line.starts_with('[') && line.ends_with(']')) {
         return false;
@@ -961,7 +962,7 @@ fn is_document_metadata_line(line: Span<'_>) -> bool {
 
     let inner = line.slice(1..line.len() - 1);
 
-    if inner.is_empty() || inner.starts_with(' ') || inner.starts_with('\t') {
+    if inner.is_empty() {
         return false;
     }
 
@@ -974,7 +975,7 @@ fn is_document_metadata_line(line: Span<'_>) -> bool {
         return inner.len() > 2 && inner.ends_with(']');
     }
 
-    true
+    is_block_attrlist_body(inner.data())
 }
 
 /// Document metadata folded from a block attribute line appearing directly

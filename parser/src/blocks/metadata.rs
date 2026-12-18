@@ -6,6 +6,7 @@ use crate::{
     blocks::{CompoundDelimitedBlock, ListItemMarker, RawDelimitedBlock},
     content::{Content, SubstitutionGroup},
     document::Attribute,
+    internal::chars::is_word_char,
     span::MatchedItem,
     warnings::{MatchAndWarnings, Warning, WarningType},
 };
@@ -800,6 +801,25 @@ fn parse_maybe_block_anchor(
     }
 }
 
+/// Reports whether `body`, the text between the brackets of a block attribute
+/// line, can be a block attribute list: it is empty or starts with a word
+/// character or one of `.#%{,"'`.
+///
+/// This is the second-character class of Asciidoctor's `BlockAttributeListRx`
+/// and of the attribute-list branch of `BlockAttributeLineRx`:
+///
+/// ```text
+/// ^\[(|[#{CC_WORD}.#%{,"']#{CC_ANY}*)\]$
+/// ```
+///
+/// So `[` (a line that starts with `[[`, which is block metadata only as a
+/// block anchor), a space, `-`, `<`, `!`, or `*` cannot start one.
+pub(crate) fn is_block_attrlist_body(body: &str) -> bool {
+    body.chars()
+        .next()
+        .is_none_or(|c| is_word_char(c) || matches!(c, '.' | '#' | '%' | '{' | ',' | '"' | '\''))
+}
+
 fn parse_maybe_attrlist_line<'src>(
     source: Span<'src>,
     parser: &Parser,
@@ -821,13 +841,12 @@ fn parse_maybe_attrlist_line<'src>(
     // Drop opening and closing braces now that we know they are there.
     let attrlist_src = line.slice(1..line.len() - 1);
 
-    // `[` cannot start an attribute list (Asciidoctor's `BlockAttributeLineRx`
-    // leaves it out of the second character's class). A line that starts with
-    // `[[` is block metadata only as a whole-line block anchor, which
-    // `parse_maybe_block_anchor` has already tried, so anything else, such as
-    // an inline anchor at the start of paragraph text (`[[id]]text[x]`), is not
-    // metadata.
-    if attrlist_src.starts_with([' ', '\t', '[']) {
+    // A line that starts with `[[` is block metadata only as a whole-line
+    // block anchor, which `parse_maybe_block_anchor` has already tried, so
+    // anything else, such as an inline anchor at the start of paragraph text
+    // (`[[id]]text[x]`), is not metadata. Nor is a line such as `[-x]` or
+    // `[ x]`, whose contents cannot start an attribute list.
+    if !is_block_attrlist_body(attrlist_src.data()) {
         return None;
     }
 

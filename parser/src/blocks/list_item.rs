@@ -6,6 +6,7 @@ use crate::{
         IsBlockSealed, ListBlock, ListItemMarker, RawDelimitedBlock, SimpleBlock,
         block::BlockParseOutcome,
         metadata::{BlockMetadata, MetadataContext},
+        simple::is_block_attribute_line,
     },
     content::Content,
     internal::debug::DebugSliceReference,
@@ -195,16 +196,11 @@ impl<'src> ListItem<'src> {
             {
                 // Delimited block breaks the list.
                 marker_mi.after
-            } else if next_line_mi.item.data().starts_with('[')
-                && !next_line_mi.item.data().starts_with("[[")
-                && next_line_mi.item.data().ends_with(']')
-            {
-                // Block attribute line breaks the list.
-                marker_mi.after
-            } else if next_line_mi.item.data().starts_with("[[")
-                && next_line_mi.item.data().ends_with("]]")
-            {
-                // Block anchor line breaks the list.
+            } else if is_block_attribute_line(next_line_mi.item.data()) {
+                // A block attribute line or block anchor breaks the list, as
+                // Asciidoctor's `BlockAttributeLineRx` decides. Any other
+                // bracketed line, such as `[-x]` or `[[1bad]]`, is the term's
+                // description text.
                 marker_mi.after
             } else {
                 let next_line_metadata = BlockMetadata {
