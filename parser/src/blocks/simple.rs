@@ -60,6 +60,9 @@ pub struct SimpleBlock<'src> {
     source: Span<'src>,
     style: SimpleBlockStyle,
     meta: CommonMetadata<'src>,
+
+    /// The substitution group applied to `content` when it was parsed.
+    substitution_group: SubstitutionGroup,
 }
 
 impl std::fmt::Debug for SimpleBlock<'_> {
@@ -106,7 +109,7 @@ impl<'src> SimpleBlock<'src> {
         parser: &mut Parser,
     ) -> Option<MatchedItem<'src, Self>> {
         let MatchedItem {
-            item: (content, style),
+            item: (content, style, substitution_group),
             after,
         } = parse_lines(
             metadata.block_start,
@@ -142,6 +145,7 @@ impl<'src> SimpleBlock<'src> {
                     .trim_trailing_whitespace(),
                 style,
                 meta: simple_block_meta(metadata, style, parser).with_caption(caption, number),
+                substitution_group,
             },
             after: after.discard_empty_lines(),
         })
@@ -174,7 +178,7 @@ impl<'src> SimpleBlock<'src> {
         parent_list_markers: &[ListItemMarker<'src>],
     ) -> Option<MatchedItem<'src, Self>> {
         let MatchedItem {
-            item: (content, style),
+            item: (content, style, substitution_group),
             after,
         } = parse_lines(
             metadata.block_start,
@@ -210,6 +214,7 @@ impl<'src> SimpleBlock<'src> {
                     .trim_trailing_whitespace(),
                 style,
                 meta: simple_block_meta(metadata, style, parser).with_caption(caption, number),
+                substitution_group,
             },
             after,
         })
@@ -224,7 +229,7 @@ impl<'src> SimpleBlock<'src> {
         parser: &mut Parser,
     ) -> Option<MatchedItem<'src, Self>> {
         let MatchedItem {
-            item: (content, style),
+            item: (content, style, substitution_group),
             after,
         } = parse_lines(
             metadata.block_start,
@@ -260,6 +265,7 @@ impl<'src> SimpleBlock<'src> {
                     .trim_trailing_whitespace(),
                 style,
                 meta: simple_block_meta(metadata, style, parser).with_caption(caption, number),
+                substitution_group,
             },
             after,
         })
@@ -293,7 +299,7 @@ impl<'src> SimpleBlock<'src> {
         )
         .map(
             |MatchedItem {
-                 item: (content, style),
+                 item: (content, style, substitution_group),
                  after,
              }| MatchedItem {
                 item: Self {
@@ -301,6 +307,7 @@ impl<'src> SimpleBlock<'src> {
                     source: source.trim_remainder(after).trim_trailing_whitespace(),
                     style,
                     meta: CommonMetadata::default(),
+                    substitution_group,
                 },
                 after,
             },
@@ -312,7 +319,7 @@ impl<'src> SimpleBlock<'src> {
         parser: &Parser,
     ) -> Option<MatchedItem<'src, Self>> {
         let MatchedItem {
-            item: (content, style),
+            item: (content, style, substitution_group),
             after,
         } = parse_lines(
             source,
@@ -334,6 +341,7 @@ impl<'src> SimpleBlock<'src> {
                 source,
                 style,
                 meta: CommonMetadata::default(),
+                substitution_group,
             },
             after: after.discard_empty_lines(),
         })
@@ -389,7 +397,7 @@ fn parse_lines<'src>(
     break_at_list: bool,
     parser: &Parser,
     parent_list_markers: &[ListItemMarker<'src>],
-) -> Option<MatchedItem<'src, (Content<'src>, SimpleBlockStyle)>> {
+) -> Option<MatchedItem<'src, (Content<'src>, SimpleBlockStyle, SubstitutionGroup)>> {
     let source_after_whitespace = source.discard_whitespace();
     let first_line_indent = source_after_whitespace.col() - 1;
 
@@ -641,13 +649,15 @@ fn parse_lines<'src>(
     let sub_group = if comment_style {
         SubstitutionGroup::None
     } else {
-        base_substitution_group(style).override_via_attrlist(attrlist.as_ref(), Some(parser))
+        base_substitution_group(style)
+            .override_via_attrlist(attrlist.as_ref(), Some(parser))
+            .without_unused_callouts(&content.rendered)
     };
 
     sub_group.apply(&mut content, parser, attrlist.as_ref());
 
     Some(MatchedItem {
-        item: (content, style),
+        item: (content, style, sub_group),
         after: next,
     })
 }
@@ -808,15 +818,11 @@ impl<'src> IsBlock<'src> for SimpleBlock<'src> {
     }
 
     fn substitution_group(&self) -> SubstitutionGroup {
-        // Mirror the group actually applied to this block's content in
-        // `parse_lines`: a `[comment]` paragraph is raw (no substitutions),
-        // otherwise the base group derived from the style, then any `subs`
-        // override from the attribute list.
-        if is_comment_style(self.meta.attrlist()) {
-            SubstitutionGroup::None
-        } else {
-            base_substitution_group(self.style).override_via_attrlist(self.meta.attrlist(), None)
-        }
+        // The group actually applied to this block's content in `parse_lines`:
+        // a `[comment]` paragraph is raw (no substitutions), otherwise the base
+        // group derived from the style, then any `subs` override from the
+        // attribute list, less a `callouts` step the content gives no work.
+        self.substitution_group.clone()
     }
 }
 
@@ -1255,6 +1261,50 @@ mod tests {
             mi.item.rendered_html_content().unwrap(),
             "a<b>c <strong>bold</strong>"
         );
+    }
+
+    /// A literal paragraph whose modified substitution list has no callout
+    /// to find drops `callouts`, as Asciidoctor's parser does (issue #1583).
+    mod unused_callouts {
+        use crate::{content::SubstitutionStep, tests::prelude::*};
+
+        #[test]
+        fn indented_literal_paragraph_without_callouts() {
+            let doc = Parser::default().parse("[subs=\"+attributes\"]\n {empty}a < b\n");
+            let block = doc.child_blocks().next().unwrap();
+
+            assert_eq!(
+                block.substitution_group(),
+                SubstitutionGroup::Custom(vec![
+                    SubstitutionStep::SpecialCharacters,
+                    SubstitutionStep::AttributeReferences,
+                ])
+            );
+            assert_eq!(block.rendered_html_content(), Some("a &lt; b"));
+        }
+
+        #[test]
+        fn literal_style_paragraph_with_a_callout() {
+            let doc = Parser::default().parse("[literal,subs=\"attributes+\"]\na <1>\n");
+            let block = doc.child_blocks().next().unwrap();
+
+            assert_eq!(
+                block.substitution_group(),
+                SubstitutionGroup::Custom(vec![
+                    SubstitutionStep::AttributeReferences,
+                    SubstitutionStep::SpecialCharacters,
+                    SubstitutionStep::Callouts,
+                ])
+            );
+        }
+
+        #[test]
+        fn comment_paragraph_reports_no_substitutions() {
+            let doc = Parser::default().parse("[comment]\na <1>\n");
+            let block = doc.child_blocks().next().unwrap();
+
+            assert_eq!(block.substitution_group(), SubstitutionGroup::None);
+        }
     }
 
     mod is_section_header {

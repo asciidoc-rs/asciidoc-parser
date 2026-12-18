@@ -76,6 +76,64 @@ fn build_callout_regexes(line_comment: Option<&str>) -> (Cow<'static, Regex>, &'
     }
 }
 
+/// Callout scan regex for [`source_has_callouts`], matched against the
+/// block's *unsubstituted* source (so `<`, not `&lt;`). The `xml` group is
+/// present for the `<!--N-->` form.
+static CALLOUT_SCAN_RX: LazyLock<Regex> = LazyLock::new(|| {
+    #[allow(clippy::unwrap_used)]
+    Regex::new(r"\\?<!?(?:(?P<xml>--)(?:\d+|\.)--|(?:\d+|\.))>").unwrap()
+});
+
+/// Trailing-position lookahead for a bare (`<N>`) [`CALLOUT_SCAN_RX`] match.
+static CALLOUT_SCAN_BARE_TAIL_RX: LazyLock<Regex> = LazyLock::new(|| {
+    #[allow(clippy::unwrap_used)]
+    Regex::new(r"^(?: ?\\?<!?(?:\d+|\.)>)*(?:\n|$)").unwrap()
+});
+
+/// Trailing-position lookahead for an XML (`<!--N-->`) [`CALLOUT_SCAN_RX`]
+/// match.
+static CALLOUT_SCAN_XML_TAIL_RX: LazyLock<Regex> = LazyLock::new(|| {
+    #[allow(clippy::unwrap_used)]
+    Regex::new(r"^(?: ?\\?<!?--(?:\d+|\.)-->)*(?:\n|$)").unwrap()
+});
+
+/// Reports whether a block's unsubstituted source `text` contains a callout,
+/// escaped or not.
+///
+/// This mirrors Asciidoctor's `Parser.catalog_callouts`, which scans a block's
+/// source with `CalloutScanRx` once its substitutions are committed; when it
+/// finds nothing, the parser drops `callouts` from the block's subs. So a
+/// literal block with `subs="+attributes"` and no callout in its text ends up
+/// with `[specialcharacters, attributes]`. An escaped callout (`\<1>`) counts
+/// as found, as in Asciidoctor, because the callouts step still has to remove
+/// its backslash.
+///
+/// `CalloutScanRx` is
+/// `\\?<!?(|--)(\d+|\.)\1>(?=(?: ?\\?<!?\1(?:\d+|\.)\1>)*$)`. Rust's regex
+/// engine has neither its backreference nor its lookahead, so the two forms
+/// (bare and `--`-wrapped) are separate alternatives and the lookahead is
+/// checked by hand against the text after the match, as
+/// [`find_callout_matches`] does for the callouts step itself.
+pub(crate) fn source_has_callouts(text: &str) -> bool {
+    if !text.contains('<') {
+        return false;
+    }
+
+    CALLOUT_SCAN_RX.captures_iter(text).any(|caps| {
+        // `unwrap` on group 0 is safe: a capture always has an overall match.
+        #[allow(clippy::unwrap_used)]
+        let whole = caps.get(0).unwrap();
+
+        let tail_rx = if caps.name("xml").is_some() {
+            &CALLOUT_SCAN_XML_TAIL_RX
+        } else {
+            &CALLOUT_SCAN_BARE_TAIL_RX
+        };
+
+        tail_rx.is_match(&text[whole.end()..])
+    })
+}
+
 /// Registers every callout the tree carries with `parser`, so the callout list
 /// that annotates the block can be validated against them.
 ///
@@ -833,5 +891,44 @@ mod tests {
         assert!(callouts >= 50, "only {callouts} callouts");
 
         assert_locations_slice_directly(&nodes, root, &source);
+    }
+
+    mod source_has_callouts {
+        use super::super::source_has_callouts;
+
+        #[test]
+        fn no_angle_bracket() {
+            assert!(!source_has_callouts("plain text, nothing here"));
+        }
+
+        #[test]
+        fn angle_brackets_without_a_callout() {
+            assert!(!source_has_callouts("if a < b && c > d {}"));
+            assert!(!source_has_callouts("<tag> and <!-- comment -->"));
+        }
+
+        #[test]
+        fn trailing_callouts() {
+            assert!(source_has_callouts("puts 'hi' # <1>"));
+            assert!(source_has_callouts("a <.>\nb"));
+            assert!(source_has_callouts("a <1> <2>"));
+            assert!(source_has_callouts("<tag/> <!--1-->"));
+            assert!(source_has_callouts("a <!1>"));
+        }
+
+        #[test]
+        fn escaped_callout_counts_as_found() {
+            assert!(source_has_callouts("a \\<1>"));
+        }
+
+        #[test]
+        fn callout_must_end_its_line() {
+            assert!(!source_has_callouts("a <1> b\nc"));
+
+            // A bare callout followed by an XML one fails its own lookahead
+            // (the two forms do not mix), but the XML one still ends the line.
+            assert!(!source_has_callouts("a <1> <!--2--> b"));
+            assert!(source_has_callouts("a <1> <!--2-->"));
+        }
     }
 }

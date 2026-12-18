@@ -7922,12 +7922,6 @@ mod substitutions {
         );
     }
 
-    // NOTE: divergence from Asciidoctor. This crate's default verbatim
-    // substitution list includes `Callouts`, so appending to it yields
-    // `[specialcharacters, callouts, attributes, macros]` rather than Ruby's
-    // `[specialcharacters, attributes, macros]`. Kept `#[ignore]`d.
-    // TODO: reconcile the default verbatim subs list with Asciidoctor.
-    #[ignore]
     #[test]
     fn should_be_able_to_append_subs_to_default_block_substitution_list() {
         verifies!(
@@ -7963,11 +7957,6 @@ mod substitutions {
         );
     }
 
-    // NOTE: divergence from Asciidoctor (default verbatim subs include
-    // `Callouts`; see
-    // `should_be_able_to_append_subs_to_default_block_substitution_list`).
-    // TODO: reconcile the default verbatim subs list with Asciidoctor.
-    #[ignore]
     #[test]
     fn should_be_able_to_prepend_subs_to_default_block_substitution_list() {
         verifies!(

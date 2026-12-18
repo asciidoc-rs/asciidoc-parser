@@ -1,7 +1,7 @@
 use crate::{
     HasSpan, Parser,
     attributes::Attrlist,
-    content::{Content, Passthrough, SubstitutionStep},
+    content::{Content, Passthrough, SubstitutionStep, inline_builder::source_has_callouts},
     document::RefType,
     inlines::InlineNode,
     warnings::{Warning, WarningType},
@@ -584,6 +584,34 @@ impl SubstitutionGroup {
         }
 
         result
+    }
+
+    /// Drops the [`Callouts`](SubstitutionStep::Callouts) step from a
+    /// [`Custom`](Self::Custom) group when the block's unsubstituted `source`
+    /// contains no callout.
+    ///
+    /// This mirrors the end of Asciidoctor's `Parser.next_block`, which removes
+    /// `callouts` from a block's committed subs unless `catalog_callouts`
+    /// finds one in its source. So a literal block with
+    /// `subs="+attributes,+macros"` and no callout reports
+    /// `[specialcharacters, attributes, macros]`, not the verbatim default
+    /// list with the two appended. Dropping the step changes no output: with
+    /// no callout to find, it would have been a no-op.
+    ///
+    /// A named group is returned unchanged: an unmodified
+    /// [`Verbatim`](Self::Verbatim) group keeps its name (and so its steps)
+    /// whether or not its block has callouts.
+    pub(crate) fn without_unused_callouts(self, source: &str) -> Self {
+        match self {
+            Self::Custom(mut steps)
+                if steps.contains(&SubstitutionStep::Callouts) && !source_has_callouts(source) =>
+            {
+                steps.retain(|step| *step != SubstitutionStep::Callouts);
+                Self::Custom(steps)
+            }
+
+            other => other,
+        }
     }
 
     /// Returns the ordered list of substitution [steps](SubstitutionStep) this
@@ -1231,6 +1259,50 @@ mod tests {
                     "Text with pass<through> <span class=\"icon\">[github&#93;</span> content."
                         .to_string()
                 )
+            );
+        }
+    }
+
+    mod without_unused_callouts {
+        use crate::{content::SubstitutionStep, tests::prelude::*};
+
+        #[test]
+        fn drops_callouts_when_source_has_none() {
+            assert_eq!(
+                SubstitutionGroup::Custom(vec![
+                    SubstitutionStep::SpecialCharacters,
+                    SubstitutionStep::Callouts,
+                    SubstitutionStep::Macros,
+                ])
+                .without_unused_callouts("no callouts here"),
+                SubstitutionGroup::Custom(vec![
+                    SubstitutionStep::SpecialCharacters,
+                    SubstitutionStep::Macros,
+                ])
+            );
+        }
+
+        #[test]
+        fn keeps_callouts_when_source_has_one() {
+            let group = SubstitutionGroup::Custom(vec![
+                SubstitutionStep::SpecialCharacters,
+                SubstitutionStep::Callouts,
+            ]);
+
+            assert_eq!(group.clone().without_unused_callouts("a <1>"), group);
+        }
+
+        #[test]
+        fn leaves_custom_group_without_callouts_alone() {
+            let group = SubstitutionGroup::Custom(vec![SubstitutionStep::Quotes]);
+            assert_eq!(group.clone().without_unused_callouts("text"), group);
+        }
+
+        #[test]
+        fn leaves_named_groups_alone() {
+            assert_eq!(
+                SubstitutionGroup::Verbatim.without_unused_callouts("text"),
+                SubstitutionGroup::Verbatim
             );
         }
     }
