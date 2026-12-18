@@ -115,6 +115,7 @@ impl<'src> SimpleBlock<'src> {
             false,
             false,
             false,
+            false,
             parser,
             &[],
         )?;
@@ -182,6 +183,7 @@ impl<'src> SimpleBlock<'src> {
             true,
             false,
             is_continuation,
+            false,
             parser,
             parent_list_markers,
         )?;
@@ -231,6 +233,7 @@ impl<'src> SimpleBlock<'src> {
             true,
             true,
             false,
+            false,
             parser,
             &[],
         )?;
@@ -262,6 +265,48 @@ impl<'src> SimpleBlock<'src> {
         })
     }
 
+    /// Parse an indented block that sits directly below a block attached to a
+    /// list item, with no blank line or `+` continuation between them.
+    ///
+    /// Asciidoctor reads such a block with `read_paragraph_lines` set to break
+    /// at lists: every line that starts a list item, however far it is
+    /// indented, ends the block (as a blank line, a `+`, a delimiter, or a
+    /// block attribute line does), and comment lines are kept as text.
+    /// The block is a literal paragraph, except in a description list
+    /// (`in_description_list`), where Asciidoctor makes it a normal
+    /// paragraph instead. Either way, the indentation is removed.
+    pub(crate) fn parse_below_list_item_block(
+        source: Span<'src>,
+        parser: &Parser,
+        in_description_list: bool,
+    ) -> Option<MatchedItem<'src, Self>> {
+        parse_lines(
+            source,
+            false,
+            &None,
+            true,
+            in_description_list,
+            false,
+            true,
+            parser,
+            &[],
+        )
+        .map(
+            |MatchedItem {
+                 item: (content, style),
+                 after,
+             }| MatchedItem {
+                item: Self {
+                    content,
+                    source: source.trim_remainder(after).trim_trailing_whitespace(),
+                    style,
+                    meta: CommonMetadata::default(),
+                },
+                after,
+            },
+        )
+    }
+
     pub(crate) fn parse_fast(
         source: Span<'src>,
         parser: &Parser,
@@ -269,7 +314,17 @@ impl<'src> SimpleBlock<'src> {
         let MatchedItem {
             item: (content, style),
             after,
-        } = parse_lines(source, false, &None, false, false, false, parser, &[])?;
+        } = parse_lines(
+            source,
+            false,
+            &None,
+            false,
+            false,
+            false,
+            false,
+            parser,
+            &[],
+        )?;
 
         let source = content.original();
 
@@ -316,6 +371,12 @@ impl<'src> SimpleBlock<'src> {
 ///
 /// If `preserve_literal_indent` is true and the content is a literal block,
 /// indentation is preserved as-is (used for `+` continuation content).
+///
+/// If `break_at_list` is true, any line that starts a list item ends the block,
+/// however far it is indented, and comment lines are kept as text. This is how
+/// Asciidoctor's `read_paragraph_lines` reads an indented block directly below
+/// a block attached to a list item (see
+/// [`SimpleBlock::parse_below_list_item_block`]).
 #[allow(clippy::too_many_arguments)]
 fn parse_lines<'src>(
     source: Span<'src>,
@@ -324,6 +385,7 @@ fn parse_lines<'src>(
     mut stop_for_list_items: bool,
     force_paragraph_style: bool,
     preserve_literal_indent: bool,
+    break_at_list: bool,
     parser: &Parser,
     parent_list_markers: &[ListItemMarker<'src>],
 ) -> Option<MatchedItem<'src, (Content<'src>, SimpleBlockStyle)>> {
@@ -508,6 +570,10 @@ fn parse_lines<'src>(
                 }
             }
 
+            if break_at_list && ListItemMarker::parse(line, parser).is_some() {
+                break;
+            }
+
             if line.data() == "+" {
                 break;
             }
@@ -528,9 +594,12 @@ fn parse_lines<'src>(
         // literal/listing/source blocks, "//" lines are preserved as
         // content; likewise a `[comment]` paragraph retains its content
         // verbatim (raw). Text that follows a marker is not at the start of its
-        // source line, so it isn't a comment line either.
+        // source line, so it isn't a comment line either. Nor are comment lines
+        // stripped when breaking at lists: Asciidoctor reads those lines
+        // verbatim, even when it then makes a paragraph of them.
         if !comment_style
             && !line_follows_marker
+            && !break_at_list
             && style == SimpleBlockStyle::Paragraph
             && line.starts_with("//")
             && !line.starts_with("///")

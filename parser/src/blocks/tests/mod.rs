@@ -10,6 +10,7 @@ mod attached_paragraph;
 mod attribute_entry_after_metadata;
 mod r#break;
 mod compound_delimited;
+mod indented_below_attached_block;
 mod look_ahead_side_effects;
 mod media;
 mod raw_delimited;

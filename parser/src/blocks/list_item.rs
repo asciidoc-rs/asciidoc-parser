@@ -240,6 +240,13 @@ impl<'src> ListItem<'src> {
         // then attached by that same continuation.
         let mut directly_below_attached_comment = false;
 
+        // `true` if the previous line ended a block that this item holds after
+        // its principal text, with no blank line or `+` since. (A document
+        // attribute or a comment in between doesn't count as either.) An
+        // indented block right there is read as Asciidoctor reads it there; see
+        // `SimpleBlock::parse_below_list_item_block`.
+        let mut directly_below_block = false;
+
         let mut had_content_starting_with_plus = false;
 
         // `true` if the previous line was a blank line that this (outermost
@@ -258,6 +265,8 @@ impl<'src> ListItem<'src> {
             let next_line_mi: MatchedItem<'_, Span<'_>> = next.take_normalized_line();
             let is_attached = continuation_active || directly_below_attached_comment;
             directly_below_attached_comment = false;
+            let below_block = directly_below_block;
+            directly_below_block = false;
 
             let metadata_context =
                 MetadataContext::list_item(&list_markers_including_peer, continuation_active);
@@ -575,6 +584,25 @@ impl<'src> ListItem<'src> {
                 continue;
             }
 
+            // An indented block directly below a block of this item stays in
+            // the item, but it ends at any list item line, and in a description
+            // list it is a paragraph rather than a literal, as in Asciidoctor.
+            // (No block metadata is ever read from an indented line, so there
+            // is none to keep.)
+            if below_block
+                && is_indented
+                && let Some(simple_block_mi) = SimpleBlock::parse_below_list_item_block(
+                    next,
+                    parser,
+                    matches!(marker, ListItemMarker::DefinedTerm { .. }),
+                )
+            {
+                blocks.push(Block::Simple(simple_block_mi.item));
+                next = simple_block_mi.after;
+                directly_below_block = true;
+                continue;
+            }
+
             // A list item does not terminate if subsequent blocks are indented
             // (i.e. use literal syntax).
             let indented_block_maw =
@@ -635,6 +663,15 @@ impl<'src> ListItem<'src> {
                 blocks.push(indented_block_mi.item);
             }
             next = indented_block_mi.after;
+
+            // Asciidoctor reads past a document attribute or a comment when it
+            // looks for the next block, so neither ends or starts a run of
+            // lines directly below a block.
+            directly_below_block = if is_document_attribute || is_comment_only {
+                below_block
+            } else {
+                true
+            };
 
             if is_document_attribute {
                 // Document attributes and orphaned metadata are transparent to
