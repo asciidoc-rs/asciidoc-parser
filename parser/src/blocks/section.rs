@@ -6,7 +6,7 @@ use crate::{
     HasSpan, Parser, Span,
     attributes::Attrlist,
     blocks::{
-        Block, ChildBlocks, CommonMetadata, ContentModel, IsBlock,
+        Block, ChildBlocks, CommonMetadata, ContentModel, IsBlock, IsBlockSealed,
         metadata::{BlockMetadata, MetadataContext},
         parse_utils::parse_blocks_until,
     },
@@ -847,6 +847,14 @@ fn is_book_doctype(parser: &Parser) -> bool {
     )
 }
 
+impl<'src> IsBlockSealed<'src> for SectionBlock<'src> {}
+
+impl<'src> SectionBlock<'src> {
+    pub(crate) fn child_blocks_mut(&mut self) -> &mut [Block<'src>] {
+        &mut self.blocks
+    }
+}
+
 impl<'src> IsBlock<'src> for SectionBlock<'src> {
     fn content_model(&self) -> ContentModel {
         ContentModel::Compound
@@ -869,10 +877,6 @@ impl<'src> IsBlock<'src> for SectionBlock<'src> {
         } else {
             "section".into()
         }
-    }
-
-    fn child_blocks_mut(&mut self) -> &mut [Block<'src>] {
-        &mut self.blocks
     }
 
     fn title_source(&self) -> Option<Span<'src>> {

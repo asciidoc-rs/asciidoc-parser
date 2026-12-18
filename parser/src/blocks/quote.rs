@@ -7,8 +7,8 @@ use crate::{
     attributes::Attrlist,
     blocks::{
         Block, ChildBlocks, CommonMetadata, CompoundDelimitedBlock, ContentModel, IsBlock,
-        ListItemMarker, RawDelimitedBlock, SimpleBlock, TableBlock, metadata::BlockMetadata,
-        parse_utils::parse_blocks_until, simple::interrupts_paragraph,
+        IsBlockSealed, ListItemMarker, RawDelimitedBlock, SimpleBlock, TableBlock,
+        metadata::BlockMetadata, parse_utils::parse_blocks_until, simple::interrupts_paragraph,
     },
     content::{Content, SubstitutionGroup},
     inlines::InlineNode,
@@ -563,7 +563,7 @@ impl<'src> QuoteBlock<'src> {
     /// blocks.
     ///
     /// The blocks of a `____`-delimited quote are reached through
-    /// [`child_blocks_mut()`](IsBlock::child_blocks_mut) by the generic block
+    /// [`child_blocks_mut()`](Block::child_blocks_mut) by the generic block
     /// walker; this method handles the Markdown-style case, whose blocks borrow
     /// the block's own owned source.
     pub(crate) fn resolve_references(
@@ -837,6 +837,27 @@ fn discard_empty_lines_outside_list<'src>(
     }
 }
 
+impl<'src> IsBlockSealed<'src> for QuoteBlock<'src> {}
+
+impl<'src> QuoteBlock<'src> {
+    /// Returns a mutable slice of the nested blocks of a `____`-delimited
+    /// quote.
+    ///
+    /// **Note:** a Markdown-style blockquote's nested blocks borrow the block's
+    /// own owned source rather than the document source, so they are not
+    /// reachable through this `'src`-bound hook and this slice is empty for
+    /// them. (Rendering and reference resolution go through
+    /// [`blocks()`](Self::blocks) and an explicit crate-internal
+    /// `resolve_references`, so this gap is internal to the crate.)
+    pub(crate) fn child_blocks_mut(&mut self) -> &mut [Block<'src>] {
+        &mut self.blocks
+    }
+
+    pub(crate) fn content_mut(&mut self) -> Option<&mut Content<'src>> {
+        self.content.as_mut()
+    }
+}
+
 impl<'src> IsBlock<'src> for QuoteBlock<'src> {
     fn content_model(&self) -> ContentModel {
         self.content_model
@@ -861,23 +882,6 @@ impl<'src> IsBlock<'src> for QuoteBlock<'src> {
 
     fn inlines(&self) -> Option<&[InlineNode<'src>]> {
         self.content.as_ref().map(|content| content.inlines())
-    }
-
-    /// Returns a mutable slice of the nested blocks of a `____`-delimited
-    /// quote.
-    ///
-    /// **Note:** a Markdown-style blockquote's nested blocks borrow the block's
-    /// own owned source rather than the document source, so they are not
-    /// reachable through this `'src`-bound hook and this slice is empty for
-    /// them. (Rendering and reference resolution go through
-    /// [`blocks()`](Self::blocks) and an explicit crate-internal
-    /// `resolve_references`, so this gap is internal to the crate.)
-    fn child_blocks_mut(&mut self) -> &mut [Block<'src>] {
-        &mut self.blocks
-    }
-
-    fn content_mut(&mut self) -> Option<&mut Content<'src>> {
-        self.content.as_mut()
     }
 
     fn title_source(&self) -> Option<Span<'src>> {

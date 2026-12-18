@@ -3,7 +3,7 @@ use crate::{
     attributes::Attrlist,
     blocks::{
         BreakType, ChildBlocks, CommonMetadata, CompoundDelimitedBlock, ContentModel, IsBlock,
-        ListItemMarker, RawDelimitedBlock, TableBlock,
+        IsBlockSealed, ListItemMarker, RawDelimitedBlock, TableBlock,
         caption::assign_block_caption,
         metadata::{BlockMetadata, block_title_text},
         quote::starts_unstyled_quote,
@@ -582,13 +582,17 @@ fn is_comment_style(attrlist: Option<&Attrlist<'_>>) -> bool {
     attrlist.and_then(|attrlist| attrlist.block_style()) == Some("comment")
 }
 
+impl<'src> IsBlockSealed<'src> for SimpleBlock<'src> {}
+
+impl<'src> SimpleBlock<'src> {
+    pub(crate) fn content_mut(&mut self) -> Option<&mut Content<'src>> {
+        Some(&mut self.content)
+    }
+}
+
 impl<'src> IsBlock<'src> for SimpleBlock<'src> {
     fn content_model(&self) -> ContentModel {
         ContentModel::Simple
-    }
-
-    fn content_mut(&mut self) -> Option<&mut Content<'src>> {
-        Some(&mut self.content)
     }
 
     fn rendered_html_content(&self) -> Option<&str> {

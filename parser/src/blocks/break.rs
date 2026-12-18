@@ -1,7 +1,9 @@
 use crate::{
     HasSpan, Parser, Span,
     attributes::Attrlist,
-    blocks::{ChildBlocks, CommonMetadata, ContentModel, IsBlock, metadata::BlockMetadata},
+    blocks::{
+        ChildBlocks, CommonMetadata, ContentModel, IsBlock, IsBlockSealed, metadata::BlockMetadata,
+    },
     content::Content,
     span::MatchedItem,
     strings::CowStr,
@@ -136,6 +138,8 @@ impl<'src> Break<'src> {
         self.type_
     }
 }
+
+impl<'src> IsBlockSealed<'src> for Break<'src> {}
 
 impl<'src> IsBlock<'src> for Break<'src> {
     fn content_model(&self) -> ContentModel {

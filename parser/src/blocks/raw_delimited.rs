@@ -2,8 +2,8 @@ use crate::{
     HasSpan, Parser, Span,
     attributes::Attrlist,
     blocks::{
-        ChildBlocks, CommonMetadata, ContentModel, IsBlock, caption::assign_block_caption,
-        metadata::BlockMetadata,
+        ChildBlocks, CommonMetadata, ContentModel, IsBlock, IsBlockSealed,
+        caption::assign_block_caption, metadata::BlockMetadata,
     },
     content::{Content, SubstitutionGroup},
     inlines::InlineNode,
@@ -409,13 +409,17 @@ fn pass_or_stem_block_type(
     }
 }
 
+impl<'src> IsBlockSealed<'src> for RawDelimitedBlock<'src> {}
+
+impl<'src> RawDelimitedBlock<'src> {
+    pub(crate) fn content_mut(&mut self) -> Option<&mut Content<'src>> {
+        Some(&mut self.content)
+    }
+}
+
 impl<'src> IsBlock<'src> for RawDelimitedBlock<'src> {
     fn content_model(&self) -> ContentModel {
         self.content_model
-    }
-
-    fn content_mut(&mut self) -> Option<&mut Content<'src>> {
-        Some(&mut self.content)
     }
 
     fn rendered_html_content(&self) -> Option<&str> {
