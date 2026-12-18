@@ -240,6 +240,13 @@ impl<'src> ListItem<'src> {
         // then attached by that same continuation.
         let mut directly_below_attached_comment = false;
 
+        // `true` if the previous block was attached by a continuation (or is a
+        // comment or attribute entry directly below such a block) and nothing
+        // separates it from the next line. Asciidoctor reads that line into
+        // this item too, as it does every line up to a blank line or another
+        // list boundary, so it needn't be indented or reintroduced with a `+`.
+        let mut directly_below_attached_block = false;
+
         let mut had_content_starting_with_plus = false;
 
         // `true` if the previous line was a blank line that this (outermost
@@ -258,6 +265,13 @@ impl<'src> ListItem<'src> {
             let next_line_mi: MatchedItem<'_, Span<'_>> = next.take_normalized_line();
             let is_attached = continuation_active || directly_below_attached_comment;
             directly_below_attached_comment = false;
+
+            let after_attached_block = directly_below_attached_block;
+            directly_below_attached_block = false;
+
+            // Whether a block read on this line keeps the item reading the line
+            // directly below it.
+            let keeps_reading = is_attached || after_attached_block;
 
             let metadata_context =
                 MetadataContext::list_item(&list_markers_including_peer, continuation_active);
@@ -364,6 +378,20 @@ impl<'src> ListItem<'src> {
                 }
             }
 
+            // Directly below an attached block, skip a line comment here so
+            // that the line below it gets the list-boundary checks that follow
+            // (a sibling marker still ends this item). Parsed as a block
+            // instead, the comment would draw that line into a paragraph.
+            if after_attached_block
+                && let line = next_line_mi.item.data()
+                && line.starts_with("//")
+                && !line.starts_with("///")
+            {
+                next = next_line_mi.after;
+                directly_below_attached_block = true;
+                continue;
+            }
+
             let is_indented = next.starts_with(' ') || next.starts_with('\t');
             let metadata = BlockMetadata::parse(next, metadata_context, parser);
 
@@ -403,10 +431,13 @@ impl<'src> ListItem<'src> {
                 // below the metadata at the block-nesting limit. Leaving that
                 // list to the enclosing lists, rather than nesting it here one
                 // level up, keeps it with its metadata as a new, separate list.
+                // Directly below an attached block, though, the metadata and
+                // the list are read into this item (`after_attached_block`).
                 if next_block_must_be_indented
                     && !is_indented
                     && !continuation_active
                     && !after_kept_blank_line
+                    && !after_attached_block
                     && !blocks.is_empty()
                     && (metadata.item.title.is_some()
                         || metadata.item.attrlist.is_some()
@@ -540,9 +571,16 @@ impl<'src> ListItem<'src> {
                 }
             }
 
-            if next_block_must_be_indented && !is_indented {
+            if next_block_must_be_indented && !is_indented && !after_attached_block {
                 break;
             }
+
+            let metadata_without_block = metadata
+                .item
+                .block_start
+                .take_normalized_line()
+                .item
+                .is_empty();
 
             // A delimited block without a continuation marker breaks the list.
             if !continuation_active {
@@ -555,8 +593,10 @@ impl<'src> ListItem<'src> {
             }
 
             // A block attribute line or block anchor without a continuation
-            // marker breaks the list.
+            // marker breaks the list, unless it sits directly below an attached
+            // block and the block it decorates follows it directly.
             if !continuation_active
+                && (!after_attached_block || metadata_without_block)
                 && (metadata.item.attrlist.is_some() || metadata.item.anchor.is_some())
             {
                 break;
@@ -564,13 +604,7 @@ impl<'src> ListItem<'src> {
 
             // If there's block metadata but no block, just discard it and
             // continue.
-            if metadata
-                .item
-                .block_start
-                .take_normalized_line()
-                .item
-                .is_empty()
-            {
+            if metadata_without_block {
                 next = metadata.item.block_start.discard_empty_lines();
                 continue;
             }
@@ -606,6 +640,7 @@ impl<'src> ListItem<'src> {
                 next = after;
                 continuation_active = false;
                 next_block_must_be_indented = true;
+                directly_below_attached_block = keeps_reading;
                 continue;
             }
 
@@ -666,6 +701,11 @@ impl<'src> ListItem<'src> {
                 // No active continuation; next block must be indented.
                 next_block_must_be_indented = true;
             }
+
+            // Once a block has started with a `+` that was read as content,
+            // further `+` lines aren't continuations, so stop reading
+            // unindented lines into the item there.
+            directly_below_attached_block = keeps_reading && !had_content_starting_with_plus;
         }
 
         let source = source.trim_remainder(next).trim_trailing_whitespace();
