@@ -1,4 +1,4 @@
-use std::sync::Arc;
+use std::{ops::Range, sync::Arc};
 
 use self_cell::self_cell;
 
@@ -10,11 +10,11 @@ use crate::{
         IsBlockSealed, ListItemMarker, RawDelimitedBlock, SimpleBlock, TableBlock,
         metadata::BlockMetadata, parse_utils::parse_blocks_until, simple::interrupts_paragraph,
     },
-    content::{Content, SubstitutionGroup},
+    content::{Content, OwnedContent, SubstitutionGroup},
     inlines::InlineNode,
     internal::debug::DebugSliceReference,
     parser::{InlineRenderer, ReferenceResolver, ReferenceWarnings},
-    span::MatchedItem,
+    span::{MatchedItem, SpanCursor},
     strings::CowStr,
     warnings::{MatchAndWarnings, Warning, WarningType},
 };
@@ -36,6 +36,32 @@ self_cell! {
 #[derive(Debug, Eq, PartialEq)]
 struct OwnedQuoteBlocksInner<'src> {
     blocks: Vec<Block<'src>>,
+}
+
+/// A blockquote's attribution or citation: its rendered text and the inline
+/// tree that text is the rendered form of.
+#[derive(Clone, Debug, Eq, Hash, PartialEq)]
+enum AttributionText<'src> {
+    /// Text from an attribution line (`-- …`), which is a contiguous slice of
+    /// the document source, so its tree carries document-relative spans.
+    ///
+    /// Boxed so that the (rarely present) attribution and citation do not
+    /// widen every [`Block`].
+    Line(Box<Content<'src>>),
+
+    /// A value from the block's attribute list. The value is not necessarily a
+    /// contiguous slice of the source (a single-quoted value has its escaped
+    /// quotes removed), so the content owns its text.
+    Attribute(Arc<OwnedContent>),
+}
+
+impl AttributionText<'_> {
+    fn content(&self) -> &Content<'_> {
+        match self {
+            Self::Line(content) => content,
+            Self::Attribute(owned) => owned.content(),
+        }
+    }
 }
 
 /// Distinguishes the two block types that share the blockquote syntax.
@@ -99,8 +125,8 @@ pub struct QuoteBlock<'src> {
     content: Option<Content<'src>>,
     blocks: Vec<Block<'src>>,
     markdown_blocks: Option<Arc<OwnedQuoteBlocks>>,
-    attribution: Option<String>,
-    citetitle: Option<String>,
+    attribution: Option<AttributionText<'src>>,
+    citetitle: Option<AttributionText<'src>>,
     source: Span<'src>,
     meta: CommonMetadata<'src>,
 }
@@ -365,7 +391,7 @@ impl<'src> QuoteBlock<'src> {
         // block.
         let after = read_paragraph_after(metadata.block_start, parser, parent_list_markers);
         let para = metadata.block_start.trim_remainder(after);
-        let (inner, attribution_text) = split_quoted_paragraph(para.data())?;
+        let (inner, attribution_range) = split_quoted_paragraph(para.data())?;
 
         // The quoted text, with the surrounding quotes removed, becomes the
         // blockquote content. Build a span that points just past the opening
@@ -376,7 +402,8 @@ impl<'src> QuoteBlock<'src> {
 
         // The attribution line provides the attribution and (optional)
         // citation.
-        let (attribution, citetitle) = split_attribution_line(attribution_text.trim(), parser);
+        let (attribution, citetitle) =
+            split_attribution_line(trim_span(para.slice(attribution_range)), parser);
 
         let source = metadata
             .source
@@ -441,16 +468,29 @@ impl<'src> QuoteBlock<'src> {
         let after = read_paragraph_after(metadata.block_start, parser, parent_list_markers);
         let chunk = metadata.block_start.trim_remainder(after);
 
-        let mut lines: Vec<String> = chunk
+        //
+        // Each line is kept as a span of the document source (a stripped marker
+        // only shortens it from the front), so an attribution line's tree can
+        // carry document-relative spans.
+        //
+        // The lines are sliced in order through a forward-only cursor: slicing
+        // each from the start of `chunk` would rescan every line before it,
+        // making a long blockquote quadratic to parse.
+        let mut cursor = SpanCursor::new(chunk);
+        let mut line_start = 0;
+        let mut lines: Vec<Span<'src>> = chunk
             .data()
             .split('\n')
             .map(|line| {
+                let line_span = cursor.slice(line_start..line_start + line.len());
+                line_start += line.len() + 1;
+
                 if line == ">" {
-                    String::new()
-                } else if let Some(rest) = line.strip_prefix("> ") {
-                    rest.to_string()
+                    line_span.slice_from(1..)
+                } else if line.starts_with("> ") {
+                    line_span.slice_from(2..)
                 } else {
-                    line.to_string()
+                    line_span
                 }
             })
             .collect();
@@ -459,7 +499,11 @@ impl<'src> QuoteBlock<'src> {
         // content and used as the attribution and citation.
         let (attribution, citetitle) = take_trailing_attribution(&mut lines, parser);
 
-        let body = lines.join("\n");
+        let body = lines
+            .iter()
+            .map(|line| line.data())
+            .collect::<Vec<_>>()
+            .join("\n");
 
         // The stripped body owns its source; its blocks borrow from it.
         // Warnings from the owned parse reference spans in that owned
@@ -531,14 +575,62 @@ impl<'src> QuoteBlock<'src> {
 
     /// Returns the rendered attribution (the person the content is attributed
     /// to), if any.
+    ///
+    /// See [`attribution_inlines`](Self::attribution_inlines) for the inline
+    /// tree this is the rendered form of.
     pub fn attribution(&self) -> Option<&str> {
-        self.attribution.as_deref()
+        self.attribution
+            .as_ref()
+            .map(|text| text.content().rendered_str())
+    }
+
+    /// Returns the inline tree of the attribution, of which
+    /// [`attribution`](Self::attribution) is the rendered form.
+    ///
+    /// `None` when there is no attribution. What the tree holds depends on how
+    /// the attribution was written:
+    ///
+    /// * **Attribution line** (`-- …` below a quoted paragraph or a
+    ///   Markdown-style blockquote): the text with the normal substitutions
+    ///   applied. Each node's [`Span`] locates it in the document source.
+    /// * **Single-quoted attribute value** (`[quote, '*Abraham* Lincoln']`):
+    ///   the value with the normal substitutions applied, as they are when the
+    ///   attribute list is parsed.
+    /// * **Unquoted or double-quoted attribute value** (`[quote, *Abraham*
+    ///   Lincoln]`): no substitutions apply to the value, so the tree is a
+    ///   single [`Text`](InlineNode::Text) node holding it literally.
+    ///
+    /// An attribute value's text is not necessarily a contiguous slice of the
+    /// document source (a single-quoted value has its escaped quotes removed),
+    /// so for the two attribute forms each node's [`Span`] locates it within
+    /// the value, not within the document.
+    pub fn attribution_inlines(&self) -> Option<&[InlineNode<'_>]> {
+        self.attribution
+            .as_ref()
+            .map(|text| text.content().inlines())
     }
 
     /// Returns the rendered citation title (the work the content is drawn
     /// from), if any.
+    ///
+    /// See [`citetitle_inlines`](Self::citetitle_inlines) for the inline tree
+    /// this is the rendered form of.
     pub fn citetitle(&self) -> Option<&str> {
-        self.citetitle.as_deref()
+        self.citetitle
+            .as_ref()
+            .map(|text| text.content().rendered_str())
+    }
+
+    /// Returns the inline tree of the citation title, of which
+    /// [`citetitle`](Self::citetitle) is the rendered form.
+    ///
+    /// `None` when there is no citation title. The tree is built the same way
+    /// as the attribution's; see [`attribution_inlines`] for how each way of
+    /// writing it is treated.
+    ///
+    /// [`attribution_inlines`]: Self::attribution_inlines
+    pub fn citetitle_inlines(&self) -> Option<&[InlineNode<'_>]> {
+        self.citetitle.as_ref().map(|text| text.content().inlines())
     }
 
     /// Returns the simple content of this blockquote, if it has the
@@ -614,24 +706,24 @@ fn is_markdown_marker_line(line: &str) -> bool {
 }
 
 /// Removes a trailing attribution line (introduced by `--`) from `lines`,
-/// returning the rendered attribution and citation.
+/// returning the attribution and citation.
 ///
 /// Trailing blank lines are discarded first. If the last remaining line begins
 /// with `--` followed by whitespace and text, it is consumed and split into the
 /// attribution and (optional) citation.
-fn take_trailing_attribution(
-    lines: &mut Vec<String>,
+fn take_trailing_attribution<'src>(
+    lines: &mut Vec<Span<'src>>,
     parser: &Parser,
-) -> (Option<String>, Option<String>) {
+) -> (Option<AttributionText<'src>>, Option<AttributionText<'src>>) {
     while lines.last().is_some_and(|line| line.is_empty()) {
         lines.pop();
     }
 
     if let Some(last) = lines.last()
-        && let Some(rest) = last.strip_prefix("--")
+        && let Some(rest) = last.data().strip_prefix("--")
         && (rest.starts_with(' ') || rest.starts_with('\t'))
     {
-        let result = split_attribution_line(rest.trim(), parser);
+        let result = split_attribution_line(trim_span(last.slice_from(2..)), parser);
         lines.pop();
         while lines.last().is_some_and(|line| line.is_empty()) {
             lines.pop();
@@ -658,13 +750,21 @@ fn render_verbatim<'src>(inside: Span<'src>, parser: &Parser) -> Content<'src> {
     content
 }
 
-/// Renders a fragment of attribution text (the attribution or citation) by
-/// applying normal inline substitutions, returning the owned result.
-fn render_inline(parser: &Parser, text: &str) -> String {
-    let span = Span::new(text);
+/// Builds the content of a fragment of an attribution line (the attribution or
+/// citation) by applying normal inline substitutions.
+fn render_inline<'src>(parser: &Parser, span: Span<'src>) -> AttributionText<'src> {
     let mut content = Content::from(span);
     SubstitutionGroup::Normal.apply(&mut content, parser, None);
-    content.rendered_owned()
+    AttributionText::Line(Box::new(content))
+}
+
+/// Returns `span` with leading and trailing whitespace removed (as
+/// [`str::trim`] would).
+fn trim_span(span: Span<'_>) -> Span<'_> {
+    let data = span.data();
+    let start = data.len() - data.trim_start().len();
+    let end = start + data.trim().len();
+    span.slice(start..end)
 }
 
 /// Extracts the attribution and citation from a block's attribute list.
@@ -675,48 +775,52 @@ fn render_inline(parser: &Parser, text: &str) -> String {
 ///
 /// The values are used as-is: an attribute list value already has its
 /// substitutions applied (e.g. a single-quoted value is rendered when the
-/// attribute list is parsed), so they must not be re-rendered here.
-fn extract_attribution(attrlist: Option<&Attrlist<'_>>) -> (Option<String>, Option<String>) {
+/// attribute list is parsed), so they must not be re-rendered here. A value
+/// that was substituted keeps the content it was rendered from; any other value
+/// is literal text.
+fn extract_attribution<'src>(
+    attrlist: Option<&Attrlist<'_>>,
+) -> (Option<AttributionText<'src>>, Option<AttributionText<'src>>) {
     let Some(attrlist) = attrlist else {
         return (None, None);
     };
 
-    let attribution = attrlist
-        .named_or_positional_attribute("attribution", 2)
-        .map(|a| a.value())
-        .filter(|v| !v.is_empty())
-        .map(str::to_string);
+    let text_of = |name: &str, index: usize| {
+        let attribute = attrlist
+            .named_or_positional_attribute(name, index)
+            .filter(|a| !a.value().is_empty())?;
 
-    let citetitle = attrlist
-        .named_or_positional_attribute("citetitle", 3)
-        .map(|a| a.value())
-        .filter(|v| !v.is_empty())
-        .map(str::to_string);
+        let content = match attribute.value_content() {
+            Some(content) => content.clone(),
+            None => Arc::new(OwnedContent::literal(attribute.value().to_string())),
+        };
 
-    (attribution, citetitle)
+        Some(AttributionText::Attribute(content))
+    };
+
+    (text_of("attribution", 2), text_of("citetitle", 3))
 }
 
 /// Splits an attribution line's text (everything after the leading `-- `) into
 /// the attribution and the optional citation, separated by the first comma.
-fn split_attribution_line(text: &str, parser: &Parser) -> (Option<String>, Option<String>) {
-    match text.split_once(',') {
-        Some((attribution, citetitle)) => {
-            let attribution = attribution.trim();
-            let citetitle = citetitle.trim();
-            (
-                non_empty(attribution).map(|v| render_inline(parser, v)),
-                non_empty(citetitle).map(|v| render_inline(parser, v)),
-            )
-        }
+fn split_attribution_line<'src>(
+    text: Span<'src>,
+    parser: &Parser,
+) -> (Option<AttributionText<'src>>, Option<AttributionText<'src>>) {
+    match text.data().find(',') {
+        Some(comma) => (
+            non_empty(trim_span(text.slice(0..comma))).map(|v| render_inline(parser, v)),
+            non_empty(trim_span(text.slice_from(comma + 1..))).map(|v| render_inline(parser, v)),
+        ),
         None => (
-            non_empty(text.trim()).map(|v| render_inline(parser, v)),
+            non_empty(trim_span(text)).map(|v| render_inline(parser, v)),
             None,
         ),
     }
 }
 
-fn non_empty(s: &str) -> Option<&str> {
-    if s.is_empty() { None } else { Some(s) }
+fn non_empty(span: Span<'_>) -> Option<Span<'_>> {
+    if span.is_empty() { None } else { Some(span) }
 }
 
 /// Finds the attribution line in a quoted paragraph and splits it from the
@@ -726,12 +830,12 @@ fn non_empty(s: &str) -> Option<&str> {
 /// and then more text. The **last** such line is used (matching Asciidoctor's
 /// greedy match and the Markdown-style path), so a `-- …` that appears earlier
 /// in the quoted body does not prematurely terminate the quote. Returns the
-/// text before that line (the quoted text) and the attribution text (everything
-/// after the `--` marker and its trailing whitespace), or `None` if no
-/// attribution line is present.
-fn split_at_attribution_line(data: &str) -> Option<(&str, &str)> {
+/// text before that line (the quoted text) and the byte range within `data` of
+/// the attribution text (everything after the `--` marker and its trailing
+/// whitespace), or `None` if no attribution line is present.
+fn split_at_attribution_line(data: &str) -> Option<(&str, Range<usize>)> {
     let mut line_start = 0;
-    let mut attribution: Option<(usize, &str)> = None;
+    let mut attribution: Option<(usize, Range<usize>)> = None;
 
     for line in data.split_inclusive('\n') {
         let trimmed = line.strip_suffix('\n').unwrap_or(line);
@@ -744,7 +848,8 @@ fn split_at_attribution_line(data: &str) -> Option<(&str, &str)> {
             // `line_start > 0` ensures there is at least one line of quoted
             // text before the attribution line.
             if !attribution_text.is_empty() && line_start > 0 {
-                attribution = Some((line_start, attribution_text));
+                let end = line_start + trimmed.len();
+                attribution = Some((line_start, end - attribution_text.len()..end));
             }
         }
 
@@ -753,16 +858,16 @@ fn split_at_attribution_line(data: &str) -> Option<(&str, &str)> {
 
     // `line_start` is always a line boundary, so `split_at` never lands inside
     // a character.
-    attribution.map(|(start, text)| (data.split_at(start).0, text))
+    attribution.map(|(start, range)| (data.split_at(start).0, range))
 }
 
 /// Splits a quoted paragraph into the text inside its double quotes and the
-/// text of its attribution line. Returns `None` if `data`, a full paragraph,
-/// does not have this shape.
-fn split_quoted_paragraph(data: &str) -> Option<(&str, &str)> {
+/// byte range within `data` of the text of its attribution line. Returns `None`
+/// if `data`, a full paragraph, does not have this shape.
+fn split_quoted_paragraph(data: &str) -> Option<(&str, Range<usize>)> {
     // Locate the attribution line, which separates the quoted text from the
     // attribution text.
-    let (quoted, attribution_text) = split_at_attribution_line(data)?;
+    let (quoted, attribution_range) = split_at_attribution_line(data)?;
 
     // The quoted text, with surrounding whitespace removed, must be wrapped in
     // double quotes.
@@ -772,7 +877,7 @@ fn split_quoted_paragraph(data: &str) -> Option<(&str, &str)> {
         .and_then(|s| s.strip_suffix('"'))
         .filter(|inner| !inner.is_empty())?;
 
-    Some((inner, attribution_text))
+    Some((inner, attribution_range))
 }
 
 /// Returns `true` if `source` begins a blockquote that is recognized by its
@@ -922,8 +1027,8 @@ impl std::fmt::Debug for QuoteBlock<'_> {
             .field("content_model", &self.content_model)
             .field("content", &self.content)
             .field("blocks", &DebugSliceReference(&self.blocks))
-            .field("attribution", &self.attribution)
-            .field("citetitle", &self.citetitle)
+            .field("attribution", &self.attribution())
+            .field("citetitle", &self.citetitle())
             .field("source", &self.source)
             .field("title_source", &self.meta.title_source())
             .field("title", &self.meta.title())
@@ -1416,6 +1521,17 @@ mod tests {
     }
 
     #[test]
+    fn long_markdown_blockquote_parses_in_roughly_linear_time() {
+        use crate::tests::linear_time::{assert_roughly_linear, timed_parse};
+
+        // Each `>` line is located in the document source; locating each one
+        // from the start of the blockquote would make this quadratic.
+        assert_roughly_linear("repeated \"> text\\n\"", 5_000, |units| {
+            timed_parse(&format!("{}> -- Somebody\n", "> text\n".repeat(units))).1
+        });
+    }
+
+    #[test]
     fn quoted_paragraph_ends_at_start_of_another_block() {
         // The block below the attribution line is not part of the quote.
         let doc = Parser::default().parse("\"a\nb\"\n-- me\n----\nx\n----");
@@ -1484,6 +1600,234 @@ mod tests {
         #[test]
         fn markdown_blockquote() {
             assert_literal_heading("> == not a heading\n");
+        }
+    }
+
+    mod inline_trees {
+        #![allow(clippy::unwrap_used)]
+        #![allow(clippy::panic)]
+
+        use crate::{
+            HasSpan, Parser, Span,
+            blocks::{Block, QuoteBlock},
+            inlines::{CharRef, InlineNode},
+        };
+
+        /// Prints an inline tree compactly: `Strong[Text("Abraham")]`, etc.
+        fn tree(nodes: &[InlineNode<'_>]) -> String {
+            nodes
+                .iter()
+                .map(|node| match node {
+                    InlineNode::Text { value, .. } => format!("Text({:?})", value.as_ref()),
+                    InlineNode::CharRef {
+                        value: CharRef::Special(c),
+                        ..
+                    } => format!("Special({c:?})"),
+                    InlineNode::CharRef {
+                        value: CharRef::Replacement(r),
+                        ..
+                    } => format!("Replacement({r:?})"),
+                    InlineNode::Styled(styled) => {
+                        format!("{:?}[{}]", styled.variant, tree(&styled.children))
+                    }
+                    // Only reached if a test meets a node kind it does not
+                    // expect; it exists to fail that test loudly.
+                    other => panic!("unexpected inline node {other:?}"),
+                })
+                .collect::<Vec<_>>()
+                .join(", ")
+        }
+
+        fn with_quote(input: &str, check: impl FnOnce(&QuoteBlock<'_>)) {
+            let mut parser = Parser::default();
+            let block = Block::parse(Span::new(input), &mut parser)
+                .unwrap_if_no_warnings()
+                .unwrap()
+                .item;
+
+            match &block {
+                Block::Quote(quote) => check(quote),
+                other => panic!("expected a quote block, got {other:?}"),
+            }
+        }
+
+        /// Asserts the attribution and citation trees of the quote parsed from
+        /// `input`.
+        fn assert_trees(input: &str, attribution: Option<&str>, citetitle: Option<&str>) {
+            with_quote(input, |quote| {
+                assert_eq!(
+                    quote.attribution_inlines().map(tree).as_deref(),
+                    attribution
+                );
+                assert_eq!(quote.citetitle_inlines().map(tree).as_deref(), citetitle);
+            });
+        }
+
+        #[test]
+        fn quoted_paragraph_attribution_line() {
+            assert_trees(
+                "\"Four score and seven years ago...\"\n-- *Abraham* Lincoln, _Gettysburg Address_",
+                Some(r#"Strong[Text("Abraham")], Text(" Lincoln")"#),
+                Some(r#"Emphasis[Text("Gettysburg Address")]"#),
+            );
+        }
+
+        #[test]
+        fn markdown_attribution_line() {
+            assert_trees(
+                "> Four score and seven years ago...\n> -- *Abraham* Lincoln, _Gettysburg Address_",
+                Some(r#"Strong[Text("Abraham")], Text(" Lincoln")"#),
+                Some(r#"Emphasis[Text("Gettysburg Address")]"#),
+            );
+        }
+
+        #[test]
+        fn unquoted_attribute_values_are_literal_text() {
+            assert_trees(
+                "[quote, *Abraham* Lincoln, _Gettysburg Address_]\n____\nFour score...\n____",
+                Some(r#"Text("*Abraham* Lincoln")"#),
+                Some(r#"Text("_Gettysburg Address_")"#),
+            );
+
+            assert_trees(
+                "[quote, Tom & Jerry <cartoon>, Looney Tunes]\n____\nThat's all folks!\n____",
+                Some(r#"Text("Tom & Jerry <cartoon>")"#),
+                Some(r#"Text("Looney Tunes")"#),
+            );
+        }
+
+        #[test]
+        fn double_quoted_attribute_value_is_literal_text() {
+            assert_trees(
+                "[quote, \"*Abraham* Lincoln\"]\n____\nFour score...\n____",
+                Some(r#"Text("*Abraham* Lincoln")"#),
+                None,
+            );
+        }
+
+        #[test]
+        fn single_quoted_attribute_values_are_substituted() {
+            assert_trees(
+                "[quote, '*Abraham* Lincoln', '_Gettysburg Address_']\n____\nFour score...\n____",
+                Some(r#"Strong[Text("Abraham")], Text(" Lincoln")"#),
+                Some(r#"Emphasis[Text("Gettysburg Address")]"#),
+            );
+        }
+
+        #[test]
+        fn single_quoted_attribute_value_with_escaped_quote() {
+            with_quote(
+                "[quote, 'Mother O\\'Brien & *co*']\n____\nx\n____",
+                |quote| {
+                    assert_eq!(
+                        quote.attribution(),
+                        Some("Mother O&#8217;Brien &amp; <strong>co</strong>")
+                    );
+                    assert_eq!(
+                        quote.attribution_inlines().map(tree).as_deref(),
+                        Some(
+                            r#"Text("Mother O"), Replacement("’"), Text("Brien "), Special('&'), Text(" "), Strong[Text("co")]"#
+                        )
+                    );
+                },
+            );
+        }
+
+        #[test]
+        fn named_attribute_values() {
+            assert_trees(
+                "[quote, attribution='*Abraham* Lincoln', citetitle=Gettysburg Address]\n____\nx\n____",
+                Some(r#"Strong[Text("Abraham")], Text(" Lincoln")"#),
+                Some(r#"Text("Gettysburg Address")"#),
+            );
+        }
+
+        #[test]
+        fn special_characters_in_attribution_line() {
+            assert_trees(
+                "\"That's all folks!\"\n-- Tom & Jerry <cartoon>, Looney Tunes",
+                Some(
+                    r#"Text("Tom "), Special('&'), Text(" Jerry "), Special('<'), Text("cartoon"), Special('>')"#,
+                ),
+                Some(r#"Text("Looney Tunes")"#),
+            );
+        }
+
+        #[test]
+        fn attribution_without_citation() {
+            assert_trees(
+                "\"Quoted.\"\n-- *Somebody*",
+                Some(r#"Strong[Text("Somebody")]"#),
+                None,
+            );
+        }
+
+        #[test]
+        fn no_attribution_or_citation() {
+            assert_trees("____\nx\n____", None, None);
+            assert_trees("[quote]\n____\nx\n____", None, None);
+            assert_trees("> just a quote", None, None);
+        }
+
+        #[test]
+        fn rendered_text_is_the_rendered_form_of_the_tree() {
+            with_quote(
+                "\"Four score...\"\n-- *Abraham* Lincoln, _Gettysburg Address_",
+                |quote| {
+                    assert_eq!(
+                        quote.attribution(),
+                        Some("<strong>Abraham</strong> Lincoln")
+                    );
+                    assert_eq!(quote.citetitle(), Some("<em>Gettysburg Address</em>"));
+                },
+            );
+        }
+
+        #[test]
+        fn quoted_paragraph_tree_carries_document_spans() {
+            with_quote("\"Quoted.\"\n--  Abe _Lincoln_ ,  Address\n", |quote| {
+                let attribution = quote.attribution_inlines().unwrap();
+                let first = attribution.first().unwrap().span();
+                assert_eq!(first.data(), "Abe ");
+                assert_eq!((first.line(), first.col(), first.byte_offset()), (2, 5, 14));
+
+                let citetitle = quote.citetitle_inlines().unwrap();
+                let first = citetitle.first().unwrap().span();
+                assert_eq!(first.data(), "Address");
+                assert_eq!(
+                    (first.line(), first.col(), first.byte_offset()),
+                    (2, 22, 31)
+                );
+            });
+        }
+
+        #[test]
+        fn markdown_tree_carries_document_spans() {
+            with_quote("> Quoted.\n>\n> -- Abe, _Address_\n", |quote| {
+                let attribution = quote.attribution_inlines().unwrap();
+                let first = attribution.first().unwrap().span();
+                assert_eq!(first.data(), "Abe");
+                assert_eq!((first.line(), first.col(), first.byte_offset()), (3, 6, 17));
+
+                let citetitle = quote.citetitle_inlines().unwrap();
+                let first = citetitle.first().unwrap().span();
+                assert_eq!(first.data(), "_Address_");
+                assert_eq!(
+                    (first.line(), first.col(), first.byte_offset()),
+                    (3, 11, 22)
+                );
+            });
+        }
+
+        #[test]
+        fn markdown_lazy_continuation_attribution_line() {
+            // A line with no `>` marker is a lazy continuation; an attribution
+            // line written that way is still recognized.
+            assert_trees(
+                "> Quoted.\n-- *Abe*, Address",
+                Some(r#"Strong[Text("Abe")]"#),
+                Some(r#"Text("Address")"#),
+            );
         }
     }
 }

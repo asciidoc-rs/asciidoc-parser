@@ -13,6 +13,9 @@ use content::{render_xref_segment, xref_segment_from_node};
 
 pub(crate) mod inline_builder;
 
+mod owned_content;
+pub(crate) use owned_content::OwnedContent;
+
 mod xref_target;
 
 pub(crate) mod passthroughs;

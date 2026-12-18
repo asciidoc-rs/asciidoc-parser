@@ -1,12 +1,8 @@
-use std::borrow::Cow;
+use std::{borrow::Cow, sync::Arc};
 
 use crate::{
-    Parser, Span,
-    attributes::AttrlistContext,
-    content::{Content, SubstitutionGroup},
-    span::MatchedItem,
-    strings::CowStr,
-    warnings::WarningType,
+    Parser, Span, attributes::AttrlistContext, content::OwnedContent, span::MatchedItem,
+    strings::CowStr, warnings::WarningType,
 };
 
 /// This struct represents a single element attribute.
@@ -42,13 +38,23 @@ pub struct ElementAttribute<'src> {
     /// to genuinely quoted values.
     value_is_quoted: bool,
 
-    /// `true` when the normal substitution group was already applied to `value`
-    /// while parsing this attribute (a single-quoted value in a block attribute
-    /// list). Consumers that would otherwise substitute the value themselves —
-    /// such as deriving a block title from a `title=` attribute — use this to
+    /// The substituted content `value` is the rendered form of, when the normal
+    /// substitution group was already applied to `value` while parsing this
+    /// attribute (a single-quoted value in a block attribute list); `None`
+    /// otherwise.
+    ///
+    /// Its presence is what [`value_is_substituted`](Self::value_is_substituted)
+    /// reports: consumers that would otherwise substitute the value themselves
+    /// — such as deriving a block title from a `title=` attribute — use that to
     /// avoid substituting it a second time (which would, e.g., double-escape
-    /// special characters).
-    value_is_substituted: bool,
+    /// special characters). Its inline tree is what a consumer that needs the
+    /// structure rather than the rendered string reads (see
+    /// [`value_content`](Self::value_content)).
+    ///
+    /// It owns the text it was parsed from (the value with its escaped quotes
+    /// removed, which is not a contiguous slice of the source), so it is
+    /// shared behind an [`Arc`] rather than borrowing `'src`.
+    value_content: Option<Arc<OwnedContent>>,
 
     /// Byte ranges of `value` whose content
     /// [`into_owned_restoring`](Self::into_owned_restoring) spliced in from a
@@ -63,7 +69,7 @@ pub struct ElementAttribute<'src> {
 
 impl std::fmt::Debug for ElementAttribute<'_> {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        // `value_is_substituted` is an internal parsing detail and is
+        // `value_content` is an internal parsing detail and is
         // deliberately omitted so the debug representation stays focused on the
         // attribute's observable content.
         f.debug_struct("ElementAttribute")
@@ -90,7 +96,7 @@ impl<'src> ElementAttribute<'src> {
             shorthand_item_indices: self.shorthand_item_indices,
             positional_index: self.positional_index,
             value_is_quoted: self.value_is_quoted,
-            value_is_substituted: self.value_is_substituted,
+            value_content: self.value_content,
             restored_value_ranges: self.restored_value_ranges,
         }
     }
@@ -155,7 +161,7 @@ impl<'src> ElementAttribute<'src> {
             shorthand_item_indices,
             positional_index: self.positional_index,
             value_is_quoted: self.value_is_quoted,
-            value_is_substituted: self.value_is_substituted,
+            value_content: self.value_content,
             restored_value_ranges,
         }
     }
@@ -169,7 +175,7 @@ impl<'src> ElementAttribute<'src> {
     ) -> (Self, usize, Vec<WarningType>) {
         let mut warnings: Vec<WarningType> = vec![];
 
-        let (name, value, shorthand_item_indices, value_is_quoted, value_is_substituted, offset) = {
+        let (name, value, shorthand_item_indices, value_is_quoted, value_content, offset) = {
             let mut source = Span::new(source_text.as_ref());
             source = source.discard(start_index);
 
@@ -230,7 +236,7 @@ impl<'src> ElementAttribute<'src> {
 
             let after = value.after;
             let mut value = cowstr_from_source_and_span(source_text, &value.item);
-            let mut value_is_substituted = false;
+            let mut value_content: Option<Arc<OwnedContent>> = None;
 
             if value_is_quoted && let Some(first) = first_char {
                 let escaped_quote = format!("\\{first}");
@@ -238,16 +244,13 @@ impl<'src> ElementAttribute<'src> {
 
                 if first == '\'' && attrlist_context == AttrlistContext::Block {
                     // A single-quoted value in a block attribute list has the
-                    // normal substitution group applied at assignment time.
-                    value_is_substituted = true;
-
-                    let span = Span::new(&new_value);
-                    let mut content = Content::from(span);
-                    SubstitutionGroup::Normal.apply(&mut content, parser, None);
-
-                    if content.rendered.as_ref() != new_value {
-                        new_value = content.rendered.to_string();
-                    }
+                    // normal substitution group applied at assignment time. The
+                    // substituted content (and its inline tree) is kept, so a
+                    // consumer that needs the structure need not substitute the
+                    // value again.
+                    let content = OwnedContent::substituted(new_value, parser);
+                    new_value = content.content().rendered_str().to_string();
+                    value_content = Some(Arc::new(content));
                 }
 
                 if new_value != *value {
@@ -268,7 +271,7 @@ impl<'src> ElementAttribute<'src> {
                 value,
                 shorthand_item_indices,
                 value_is_quoted,
-                value_is_substituted,
+                value_content,
                 after.byte_offset(),
             )
         };
@@ -280,7 +283,7 @@ impl<'src> ElementAttribute<'src> {
                 shorthand_item_indices,
                 positional_index: None,
                 value_is_quoted,
-                value_is_substituted,
+                value_content,
                 restored_value_ranges: vec![],
             },
             offset,
@@ -302,7 +305,7 @@ impl<'src> ElementAttribute<'src> {
             shorthand_item_indices,
             positional_index: Some(1),
             value_is_quoted: false,
-            value_is_substituted: false,
+            value_content: None,
             restored_value_ranges: vec![],
         }
     }
@@ -318,7 +321,7 @@ impl<'src> ElementAttribute<'src> {
             shorthand_item_indices: vec![],
             positional_index: Some(2),
             value_is_quoted: false,
-            value_is_substituted: false,
+            value_content: None,
             restored_value_ranges: vec![],
         }
     }
@@ -581,7 +584,7 @@ impl<'src> ElementAttribute<'src> {
             shorthand_item_indices: vec![],
             positional_index: None,
             value_is_quoted: false,
-            value_is_substituted: false,
+            value_content: None,
             restored_value_ranges: vec![],
         }
     }
@@ -638,7 +641,15 @@ impl<'src> ElementAttribute<'src> {
     /// substitute the value itself uses this to avoid substituting it a
     /// second time.
     pub(crate) fn value_is_substituted(&self) -> bool {
-        self.value_is_substituted
+        self.value_content.is_some()
+    }
+
+    /// Returns the substituted content this attribute's [`value`](Self::value)
+    /// is the rendered form of, when the normal substitution group was applied
+    /// to it while parsing (see
+    /// [`value_is_substituted`](Self::value_is_substituted)).
+    pub(crate) fn value_content(&self) -> Option<&Arc<OwnedContent>> {
+        self.value_content.as_ref()
     }
 }
 
@@ -724,7 +735,7 @@ impl BlockStyleShorthand {
             shorthand_item_indices,
             positional_index,
             value_is_quoted: false,
-            value_is_substituted: false,
+            value_content: None,
             restored_value_ranges: vec![],
         }
     }
