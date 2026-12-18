@@ -585,7 +585,7 @@ mod bulleted_lists {
                                                 col: 3,
                                                 offset: 12,
                                             },
-                                            rendered: "list item 1\n// not line comment\nsecond wrapped line",
+                                            rendered: "list item 1\n  // not line comment\nsecond wrapped line",
                                         },
                                         source: Span {
                                             data: "list item 1\n  // not line comment\nsecond wrapped line",

@@ -5,7 +5,7 @@ use crate::{
         Block, ChildBlocks, CommonMetadata, CompoundDelimitedBlock, ContentModel, IsBlock,
         IsBlockSealed, ListBlock, ListItemMarker, RawDelimitedBlock, SimpleBlock,
         block::BlockParseOutcome,
-        metadata::{BlockMetadata, MetadataContext},
+        metadata::{BlockMetadata, FollowsMarker, MetadataContext},
         simple::is_block_attribute_line,
     },
     content::Content,
@@ -109,7 +109,7 @@ impl<'src> ListItem<'src> {
             attrlist: None,
             source: principal_start,
             block_start: principal_start,
-            follows_marker: true,
+            follows_marker: FollowsMarker::ListMarker,
             attribute_entries: vec![],
         };
 
@@ -211,7 +211,7 @@ impl<'src> ListItem<'src> {
                     attrlist: None,
                     source: next_source,
                     block_start: next_source,
-                    follows_marker: false,
+                    follows_marker: FollowsMarker::Nothing,
                     attribute_entries: vec![],
                 };
 
@@ -817,7 +817,7 @@ fn extend_metadata_past_empty_lines<'src>(
         attrlist: ext_attrlist,
         source: metadata.source,
         block_start: ext_block_start,
-        follows_marker: false,
+        follows_marker: FollowsMarker::Nothing,
         attribute_entries: vec![],
     }
 }

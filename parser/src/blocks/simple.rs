@@ -5,7 +5,7 @@ use crate::{
         BreakType, ChildBlocks, CommonMetadata, CompoundDelimitedBlock, ContentModel, IsBlock,
         IsBlockSealed, ListItemMarker, RawDelimitedBlock, TableBlock, adjust_verbatim_indentation,
         caption::assign_block_caption,
-        metadata::{BlockMetadata, block_title_text, is_block_attrlist_body},
+        metadata::{BlockMetadata, FollowsMarker, block_title_text, is_block_attrlist_body},
         quote::starts_unstyled_quote,
         source_block_attrlist, starts_with_admonition_label,
     },
@@ -281,7 +281,7 @@ impl<'src> SimpleBlock<'src> {
             after,
         } = parse_lines(
             source,
-            false,
+            FollowsMarker::Nothing,
             &None,
             false,
             IndentedParagraph::Literal,
@@ -325,8 +325,9 @@ impl<'src> SimpleBlock<'src> {
 
 /// Parse the content-bearing lines for this block.
 ///
-/// If `follows_marker` is true, `source` begins directly after a list marker or
-/// admonition label, so its first line is text even if it begins with `//`.
+/// `follows_marker` says whether `source` begins directly after a list marker
+/// or admonition label. If it does, its first line is text even if it begins
+/// with `//`.
 ///
 /// `indented` says how a paragraph whose first line is indented is read: as a
 /// literal block, or as a paragraph (see [`IndentedParagraph`]).
@@ -336,7 +337,7 @@ impl<'src> SimpleBlock<'src> {
 #[allow(clippy::too_many_arguments)]
 fn parse_lines<'src>(
     source: Span<'src>,
-    follows_marker: bool,
+    follows_marker: FollowsMarker,
     attrlist: &Option<Attrlist<'src>>,
     mut stop_for_list_items: bool,
     indented: IndentedParagraph,
@@ -424,7 +425,7 @@ fn parse_lines<'src>(
     let mut skipped_comment_line = false;
 
     while let Some(line_mi) = next.take_non_empty_line() {
-        let mut line = line_mi.item;
+        let line = line_mi.item;
 
         // If we've skipped a comment line and this is a section header, stop
         // here so the section can be parsed as a separate block. Only
@@ -504,7 +505,8 @@ fn parse_lines<'src>(
             }
         }
 
-        let line_follows_marker = follows_marker && next.byte_offset() == source.byte_offset();
+        let line_follows_marker =
+            follows_marker != FollowsMarker::Nothing && next.byte_offset() == source.byte_offset();
         next = line_mi.after;
 
         // Only strip comment lines in paragraph style. In
@@ -523,27 +525,35 @@ fn parse_lines<'src>(
             continue;
         }
 
-        // Text that follows a marker strips at most the marker's width from
-        // each line, a hanging indent. A paragraph with an explicit verbatim
-        // style strips nothing here; any indent adjustment comes from
-        // `adjust_verbatim_indentation` once all lines are read.
-        if follows_marker
-            && !explicit_verbatim_style
-            && let Some(n) = line.position(|c| c != ' ' && c != '\t')
-        {
-            line = line.into_parse_result(n.min(first_line_indent)).after;
-        }
-
         filtered_lines.push(line.trim_trailing_whitespace().data());
     }
 
-    // An indented paragraph (a literal paragraph, or the paragraph text of a
-    // description list item) loses the indentation its lines share, as
-    // Asciidoctor's `adjust_indentation!` removes the *minimum* indent across
-    // all lines: `"  a\n b"` reads as `" a\nb"`, and an unindented line
-    // anywhere in the block leaves every line as written.
-    if !follows_marker && first_line_indent > 0 && !explicit_verbatim_style {
-        strip_common_indent(&mut filtered_lines);
+    // Lines lose the indentation they share, as Asciidoctor's
+    // `adjust_indentation!` removes the *minimum* indent across them: `"  a\n
+    // b"` reads as `" a\nb"`, and an unindented line anywhere among them leaves
+    // every line as written. A paragraph with an explicit verbatim style
+    // strips nothing here; any indent adjustment comes from
+    // `adjust_verbatim_indentation` once all lines are read.
+    if !explicit_verbatim_style {
+        match follows_marker {
+            // An indented paragraph: a literal paragraph, or the paragraph
+            // text of a description list item.
+            FollowsMarker::Nothing if first_line_indent > 0 => {
+                strip_common_indent(&mut filtered_lines);
+            }
+
+            // A list item's wrapped text, after the line with the marker.
+            // Asciidoctor reads these lines as a block of their own, so the
+            // first line's position plays no part.
+            FollowsMarker::ListMarker => {
+                if let Some(wrapped_lines) = filtered_lines.get_mut(1..) {
+                    strip_common_indent(wrapped_lines);
+                }
+            }
+
+            // An admonition paragraph keeps its lines as written.
+            FollowsMarker::Nothing | FollowsMarker::AdmonitionLabel => {}
+        }
     }
 
     let source = source.trim_remainder(next).trim_trailing_whitespace();
@@ -1363,14 +1373,6 @@ mod tests {
             assert_eq!(block.resolved_context().as_ref(), "paragraph");
             assert_eq!(block.rendered_html_content().unwrap(), " a\nb");
         }
-
-        #[test]
-        fn wrapped_list_item_text_keeps_hanging_indent_strip() {
-            // Asciidoctor: the item's text is `"Foo\nwrapped"`. Text after a
-            // marker is not an indented paragraph, so it is not min-stripped.
-            let doc = Parser::default().parse("- Foo\n wrapped\n");
-            assert_xpath(&doc, "//ul/li/p[text() = \"Foo\nwrapped\"]", 1);
-        }
     }
 
     /// In a description-list item, indented lines directly below another block
@@ -1489,6 +1491,109 @@ mod tests {
                     (SimpleBlockStyle::Paragraph, "foo".to_owned()),
                     (SimpleBlockStyle::Literal, "a".to_owned()),
                 ]
+            );
+        }
+    }
+
+    /// A list item's wrapped text (the lines after the one with the marker)
+    /// loses the indent those lines share, but an admonition paragraph keeps
+    /// its lines as written. Each expected value is what Asciidoctor 2.0.26
+    /// gives for the same source.
+    mod text_after_marker {
+        use crate::{
+            Parser,
+            blocks::{Block, FindBlocks, IsBlock},
+        };
+
+        /// The rendered text of the first simple block in the first item of
+        /// the document's first list: the item's principal text.
+        fn principal_text(source: &str) -> String {
+            let doc = Parser::default().parse(source);
+            let list = doc.child_blocks().next().unwrap();
+            let item = list.child_blocks().next().unwrap();
+
+            let Some(Block::Simple(simple)) = item.child_blocks().next() else {
+                unreachable!("every list item here has principal text");
+            };
+
+            simple.content().rendered.to_string()
+        }
+
+        /// The rendered text of the document's first block.
+        fn first_block_text(source: &str) -> String {
+            let doc = Parser::default().parse(source);
+
+            doc.child_blocks()
+                .next()
+                .and_then(|block| block.rendered_html_content())
+                .unwrap()
+                .to_owned()
+        }
+
+        #[test]
+        fn wrapped_lines_strip_their_own_min_indent() {
+            assert_eq!(principal_text("- Foo\n wrapped\n"), "Foo\nwrapped");
+            assert_eq!(principal_text("- Foo\n    a\n   b\n"), "Foo\n a\nb");
+            assert_eq!(principal_text(". Foo\n   a\n    b\n"), "Foo\na\n b");
+        }
+
+        #[test]
+        fn unindented_wrapped_line_leaves_every_line_as_written() {
+            assert_eq!(principal_text("- Foo\n  a\nb\n"), "Foo\n  a\nb");
+            assert_eq!(principal_text("- Foo\nbar\n  baz\n"), "Foo\nbar\n  baz");
+        }
+
+        #[test]
+        fn tab_counts_as_one_indent_character() {
+            assert_eq!(principal_text("- Foo\n\ta\n  b\n"), "Foo\na\n b");
+        }
+
+        #[test]
+        fn line_comment_plays_no_part() {
+            assert_eq!(principal_text("- Foo\n  a\n// c\n   b\n"), "Foo\na\n b");
+        }
+
+        #[test]
+        fn checklist_item() {
+            assert_eq!(principal_text("* [x] Foo\n      a\n     b\n"), "Foo\n a\nb");
+        }
+
+        #[test]
+        fn callout_list_item() {
+            assert_eq!(principal_text("<1> Foo\n   a\n  b\n"), "Foo\n a\nb");
+        }
+
+        #[test]
+        fn description_list_item() {
+            assert_eq!(principal_text("term:: foo\n    a\n   b\n"), "foo\n a\nb");
+            assert_eq!(principal_text("term:: foo\n  a\nb\n"), "foo\n  a\nb");
+        }
+
+        #[test]
+        fn admonition_paragraph_keeps_indent() {
+            // Asciidoctor: admonition `["foo", "    a", "   b"]`.
+            assert_eq!(
+                first_block_text("NOTE: foo\n    a\n   b\n"),
+                "foo\n    a\n   b"
+            );
+
+            assert_eq!(
+                first_block_text("NOTE: foo\nbar\n  baz\n"),
+                "foo\nbar\n  baz"
+            );
+        }
+
+        #[test]
+        fn admonition_paragraph_in_list_item_keeps_indent() {
+            // Asciidoctor: admonition `["foo", "   a", "  b"]`.
+            let doc = Parser::default().parse("* item\n+\nNOTE: foo\n   a\n  b\n");
+            let list = doc.child_blocks().next().unwrap();
+            let item = list.child_blocks().next().unwrap();
+            let admonition = item.child_blocks().nth(1).unwrap();
+
+            assert_eq!(
+                admonition.rendered_html_content().unwrap(),
+                "foo\n   a\n  b"
             );
         }
     }

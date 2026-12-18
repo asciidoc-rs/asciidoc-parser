@@ -4,7 +4,7 @@ use crate::{
     blocks::{
         Block, ChildBlocks, CommonMetadata, ContentModel, IsBlock, IsBlockSealed, ListItem,
         ListItemMarker,
-        metadata::{BlockMetadata, MetadataContext},
+        metadata::{BlockMetadata, FollowsMarker, MetadataContext},
     },
     content::Content,
     internal::debug::DebugSliceReference,
@@ -154,7 +154,7 @@ impl<'src> ListBlock<'src> {
                         attrlist: None,
                         source: next_item_source,
                         block_start: next_item_source,
-                        follows_marker: false,
+                        follows_marker: FollowsMarker::Nothing,
                         attribute_entries: vec![],
                     },
                     vec![],
