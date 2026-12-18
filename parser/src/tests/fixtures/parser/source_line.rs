@@ -14,5 +14,5 @@ impl PartialEq<SourceLine> for crate::parser::SourceLine {
 }
 
 fn fixture_eq_observed(fixture: &SourceLine, observed: &crate::parser::SourceLine) -> bool {
-    fixture.0 == observed.0.as_deref() && fixture.1 == observed.1
+    fixture.0 == observed.file.as_deref() && fixture.1 == observed.line
 }

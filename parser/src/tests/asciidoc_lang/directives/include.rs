@@ -537,11 +537,11 @@ The following message will also be inserted into the output:
     let warnings: Vec<_> = doc.warnings().collect();
     assert_eq!(warnings.len(), 1);
     assert_eq!(
-        warnings[0].warning,
+        warnings[0].kind,
         WarningType::IncludeFileNotFound("content.adoc".to_owned())
     );
     assert_eq!(
-        warnings[0].source.data(),
+        warnings[0].location.data(),
         "Unresolved directive in my-document.adoc - include::content.adoc[]"
     );
 }

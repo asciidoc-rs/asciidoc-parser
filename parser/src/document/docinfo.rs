@@ -8,7 +8,7 @@ use crate::{
     Parser, SafeMode, Span,
     content::{Content, SubstitutionGroup, SubstitutionStep},
     document::InterpretedValue,
-    parser::{CatalogResolver, ReferenceWarnings},
+    parser::{CatalogResolver, DocinfoContext, ReferenceWarnings},
 };
 
 /// Where a [docinfo] file's content is injected into the converted output.
@@ -201,18 +201,22 @@ impl Docinfo {
 
             if shared_enabled {
                 let file_name = format!("docinfo{infix}{suffix}");
-                if let Some(content) =
-                    handler.resolve_docinfo(docinfodir.as_deref(), &file_name, parser)
-                {
+                if let Some(content) = handler.resolve_docinfo(&DocinfoContext::new(
+                    docinfodir.as_deref(),
+                    &file_name,
+                    parser,
+                )) {
                     parts.push(content);
                 }
             }
 
             if private_enabled && let Some(docname) = docname.as_deref() {
                 let file_name = format!("{docname}-docinfo{infix}{suffix}");
-                if let Some(content) =
-                    handler.resolve_docinfo(docinfodir.as_deref(), &file_name, parser)
-                {
+                if let Some(content) = handler.resolve_docinfo(&DocinfoContext::new(
+                    docinfodir.as_deref(),
+                    &file_name,
+                    parser,
+                )) {
                     parts.push(content);
                 }
             }
@@ -292,7 +296,7 @@ mod tests {
     use crate::{
         Parser, SafeMode,
         document::DocinfoLocation,
-        parser::{DocinfoFileHandler, ModificationContext},
+        parser::{DocinfoContext, DocinfoFileHandler, ModificationContext},
     };
 
     /// A minimal handler that resolves docinfo from a fixed file-name map.
@@ -311,12 +315,8 @@ mod tests {
     }
 
     impl DocinfoFileHandler for MapHandler {
-        fn resolve_docinfo(
-            &self,
-            _docinfodir: Option<&str>,
-            file_name: &str,
-            _parser: &Parser,
-        ) -> Option<String> {
+        fn resolve_docinfo(&self, context: &DocinfoContext<'_>) -> Option<String> {
+            let file_name = context.file_name();
             self.0.get(file_name).cloned()
         }
     }

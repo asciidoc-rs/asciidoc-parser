@@ -9,18 +9,20 @@ mod built_in_attrs;
 pub(crate) use built_in_attrs::{built_in_attr, built_in_attrs_iter};
 
 mod docinfo_file_handler;
-pub use docinfo_file_handler::DocinfoFileHandler;
+pub use docinfo_file_handler::{DocinfoContext, DocinfoFileHandler};
 
 mod image_file_handler;
 pub use image_file_handler::ImageFileHandler;
 
 mod include_file_handler;
-pub use include_file_handler::{IncludeContent, IncludeFileHandler, IncludeResolution};
+pub use include_file_handler::{
+    IncludeContent, IncludeContext, IncludeFileHandler, IncludeResolution,
+};
 
 mod inline_renderer;
 pub use inline_renderer::{
-    CharacterReplacementType, HtmlInlineRenderer, InlineRenderer, QuoteScope, QuoteType,
-    SpecialCharacter, XrefRenderParams,
+    CharacterReplacementType, HtmlInlineRenderer, InlineRenderer, SpecialCharacter,
+    XrefRenderParams,
 };
 pub(crate) use inline_renderer::{has_dangerous_scheme, has_dangerous_self_href, is_uri_ish};
 

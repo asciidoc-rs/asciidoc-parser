@@ -17,7 +17,7 @@ use crate::{
     blocks::{
         AdmonitionBlock, Block, Break, ColumnStyle, CompoundDelimitedBlock, ContentModel,
         FindBlocks, Frame, Grid, HorizontalAlignment, IsBlock, ListBlock, ListItem, ListItemMarker,
-        ListType, MediaBlock, MediaType, Preamble, QuoteBlock, QuoteType, RawDelimitedBlock,
+        ListType, MediaBlock, MediaType, Preamble, QuoteBlock, QuoteBlockType, RawDelimitedBlock,
         SectionBlock, SimpleBlock, SimpleBlockStyle, Stripes, TableBlock, TableCellContent,
         TableColumn, TableRow, VerticalAlignment,
     },
@@ -2045,7 +2045,7 @@ fn admonition_to_node<'a>(admonition: &'a AdmonitionBlock<'a>) -> VirtualNode {
     // `note`), then any roles. The ID, if any, is set on this element.
     let mut node = VirtualNode::new("div")
         .with_class("admonitionblock")
-        .with_class(admonition.name());
+        .with_class(admonition.variant().as_str());
 
     for role in admonition.roles() {
         node = node.with_class(role);
@@ -2063,7 +2063,7 @@ fn admonition_to_node<'a>(admonition: &'a AdmonitionBlock<'a>) -> VirtualNode {
         icon_cell = icon_cell.with_child(
             VirtualNode::new("i")
                 .with_class("fa")
-                .with_class(format!("icon-{}", admonition.name()))
+                .with_class(format!("icon-{}", admonition.variant().as_str()))
                 .with_attribute("title", admonition.label()),
         );
     } else {
@@ -2115,7 +2115,7 @@ fn admonition_to_node<'a>(admonition: &'a AdmonitionBlock<'a>) -> VirtualNode {
 
 fn quote_to_node<'a>(quote: &'a QuoteBlock<'a>) -> VirtualNode {
     // The outer wrapper carries `quoteblock` or `verseblock`, then any roles.
-    let block_class = format!("{}block", quote.type_().name());
+    let block_class = format!("{}block", quote.type_().as_str());
     let mut node = VirtualNode::new("div").with_class(block_class);
 
     for role in quote.roles() {
@@ -2135,7 +2135,7 @@ fn quote_to_node<'a>(quote: &'a QuoteBlock<'a>) -> VirtualNode {
 
     match quote.type_() {
         // A verse renders its content verbatim inside `<pre class="content">`.
-        QuoteType::Verse => {
+        QuoteBlockType::Verse => {
             let rendered = quote
                 .content()
                 .map(|c| c.rendered_html().to_string())
@@ -2151,7 +2151,7 @@ fn quote_to_node<'a>(quote: &'a QuoteBlock<'a>) -> VirtualNode {
         // (a delimited or markdown-style quote) holds nested blocks; simple
         // content (a styled or quoted paragraph) holds inline text rendered
         // directly, without a wrapping paragraph.
-        QuoteType::Quote => {
+        QuoteBlockType::Quote => {
             let mut blockquote = VirtualNode::new("blockquote");
 
             match quote.content_model() {

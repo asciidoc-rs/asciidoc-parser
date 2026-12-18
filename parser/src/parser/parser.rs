@@ -21,7 +21,7 @@ use crate::{
     blocks::{SectionNumber, SectionType, metadata::DanglingMetadataRun},
     content::{OwnedTitle, SubstitutionGroup, XrefSegment, XrefTemplatePiece},
     document::{
-        Attribute, Catalog, CatalogCheckpoint, DuplicateIdError, Footnote, InterpretedValue,
+        Attribute, Catalog, CatalogCheckpoint, DuplicateIdError, FootnoteEntry, InterpretedValue,
         RefType,
         title_freeze::{FrozenTitles, TitleFreezeState},
     },
@@ -401,7 +401,7 @@ pub struct Parser {
     /// document-relative location for its cross-reference warning;
     /// `define_footnote` reads this counter to detect that case and leave
     /// the location unset (see
-    /// [`Footnote::location`](crate::document::Footnote)). It is incremented
+    /// [`FootnoteEntry::location`](crate::document::FootnoteEntry)). It is incremented
     /// and decremented around each owned sub-source parse, so it nests
     /// correctly.
     ///
@@ -551,7 +551,7 @@ pub struct Parser {
     /// `doc*` attributes too). See [`with_reference_time`] and
     /// [`resolve_datetime_attribute`].
     ///
-    /// [`input_mtime`]: Self::input_mtime
+    /// [`input_mtime`]: Self::input_mtime()
     /// [`with_reference_time`]: Self::with_reference_time
     /// [`resolve_datetime_attribute`]: Self::resolve_datetime_attribute
     reference_time: Option<ReferenceTime>,
@@ -2123,7 +2123,7 @@ impl Parser {
             None
         };
 
-        self.catalog.borrow_mut().register_footnote(Footnote {
+        self.catalog.borrow_mut().register_footnote(FootnoteEntry {
             index: index.clone(),
             id: id.map(|s| s.to_owned()),
             text,
@@ -2139,14 +2139,14 @@ impl Parser {
     /// cell) its own footnote registry; see [`restore_footnotes`].
     ///
     /// [`restore_footnotes`]: Self::restore_footnotes
-    pub(crate) fn take_footnotes(&self) -> Vec<Footnote> {
+    pub(crate) fn take_footnotes(&self) -> Vec<FootnoteEntry> {
         self.catalog.borrow_mut().take_footnotes()
     }
 
     /// Restores a previously-[taken](Self::take_footnotes) footnote list,
     /// discarding any footnotes registered in the meantime (i.e. those defined
     /// inside the nested document).
-    pub(crate) fn restore_footnotes(&self, footnotes: Vec<Footnote>) {
+    pub(crate) fn restore_footnotes(&self, footnotes: Vec<FootnoteEntry>) {
         self.catalog.borrow_mut().restore_footnotes(footnotes);
     }
 
@@ -2910,6 +2910,85 @@ impl Parser {
     /// [`with_svg_file_handler`]: Self::with_svg_file_handler
     pub fn svg_file_handler(&self) -> Option<&dyn SvgFileHandler> {
         self.render_config.svg_file_handler.as_deref()
+    }
+
+    /// Returns the [`InlineRenderer`] this parser renders inline content with.
+    ///
+    /// This is the renderer set via [`with_inline_renderer`], or the default
+    /// [`HtmlInlineRenderer`] when none was set.
+    ///
+    /// [`InlineRenderer`]: crate::parser::InlineRenderer
+    /// [`HtmlInlineRenderer`]: crate::parser::HtmlInlineRenderer
+    /// [`with_inline_renderer`]: Self::with_inline_renderer
+    pub fn inline_renderer(&self) -> &dyn InlineRenderer {
+        self.renderer.as_ref()
+    }
+
+    /// Returns the [`PathResolver`] this parser resolves asset targets with.
+    ///
+    /// This is the resolver set via [`with_path_resolver`], or the default
+    /// [`DefaultPathResolver`] when none was set. A renderer reaches the same
+    /// resolver through [`RenderContext::path_resolver`].
+    ///
+    /// [`PathResolver`]: crate::parser::PathResolver
+    /// [`DefaultPathResolver`]: crate::parser::DefaultPathResolver
+    /// [`with_path_resolver`]: Self::with_path_resolver
+    pub fn path_resolver(&self) -> &dyn PathResolver {
+        self.render_config.path_resolver.as_ref()
+    }
+
+    /// Returns the [`IncludeFileHandler`] registered on this parser, if any.
+    ///
+    /// Returns `None` when no handler was registered via
+    /// [`with_include_file_handler`].
+    ///
+    /// [`IncludeFileHandler`]: crate::parser::IncludeFileHandler
+    /// [`with_include_file_handler`]: Self::with_include_file_handler
+    pub fn include_file_handler(&self) -> Option<&dyn IncludeFileHandler> {
+        self.include_file_handler.as_deref()
+    }
+
+    /// Returns the [`DocinfoFileHandler`] registered on this parser, if any.
+    ///
+    /// Returns `None` when no handler was registered via
+    /// [`with_docinfo_file_handler`].
+    ///
+    /// [`DocinfoFileHandler`]: crate::parser::DocinfoFileHandler
+    /// [`with_docinfo_file_handler`]: Self::with_docinfo_file_handler
+    pub fn docinfo_file_handler(&self) -> Option<&dyn DocinfoFileHandler> {
+        self.docinfo_file_handler.as_deref()
+    }
+
+    /// Returns the name of the primary file to be parsed, if one was set via
+    /// [`with_primary_file_name`].
+    ///
+    /// [`with_primary_file_name`]: Self::with_primary_file_name
+    pub fn primary_file_name(&self) -> Option<&str> {
+        self.primary_file_name.as_deref()
+    }
+
+    /// Returns `true` if referenced image assets are recorded in the document
+    /// catalog, as configured via [`with_catalog_assets`].
+    ///
+    /// [`with_catalog_assets`]: Self::with_catalog_assets
+    pub fn catalog_assets(&self) -> bool {
+        self.catalog_assets
+    }
+
+    /// Returns the fixed reference time set via [`with_reference_time`], if
+    /// any.
+    ///
+    /// [`with_reference_time`]: Self::with_reference_time
+    pub fn reference_time(&self) -> Option<&ReferenceTime> {
+        self.reference_time.as_ref()
+    }
+
+    /// Returns the source modification time set via [`with_input_mtime`], if
+    /// any.
+    ///
+    /// [`with_input_mtime`]: Self::with_input_mtime
+    pub fn input_mtime(&self) -> Option<&ReferenceTime> {
+        self.input_mtime.as_ref()
     }
 
     /// Returns the document name (`docname`): the base name of the primary
@@ -3759,13 +3838,9 @@ mod tests {
     #![allow(clippy::unwrap_used)]
 
     use crate::{
-        attributes::Attrlist,
         blocks::Block,
-        inlines::{Callout, Footnote, Image, IndexTerm, Ref},
-        parser::{
-            CharacterReplacementType, InlineRenderer, QuoteScope, QuoteType, SpecialCharacter,
-            XrefRenderParams,
-        },
+        inlines::{Anchor, Callout, Footnote, Image, IndexTerm, Ref, Stem, Styled},
+        parser::{CharacterReplacementType, InlineRenderer, SpecialCharacter, XrefRenderParams},
         strings::CowStr,
         tests::prelude::*,
     };
@@ -4139,7 +4214,7 @@ mod tests {
         p.record_owned_cell_warning(
             1,
             WarningType::UnterminatedConditionalDirective("ifdef::foo[]".to_owned()),
-            Some(SourceLine(Some("inc.adoc".to_owned()), 3)),
+            Some(SourceLine::new(Some("inc.adoc".to_owned()), 3)),
         );
         let overridden = p.take_owned_cell_warnings();
         let [overridden] = overridden.as_slice() else {
@@ -4147,7 +4222,7 @@ mod tests {
         };
         assert_eq!(
             overridden.origin,
-            SourceLine(Some("inc.adoc".to_owned()), 3)
+            SourceLine::new(Some("inc.adoc".to_owned()), 3)
         );
 
         // Publish a cell source map (output line 1 came from `cell.adoc` line
@@ -4169,7 +4244,10 @@ mod tests {
         let [recorded] = recorded.as_slice() else {
             panic!("expected exactly one recorded warning, got {recorded:?}");
         };
-        assert_eq!(recorded.origin, SourceLine(Some("cell.adoc".to_owned()), 2));
+        assert_eq!(
+            recorded.origin,
+            SourceLine::new(Some("cell.adoc".to_owned()), 2)
+        );
         assert_eq!(
             recorded.warning,
             WarningType::IncludeFileNotFound("y.adoc".to_owned())
@@ -4527,7 +4605,7 @@ mod tests {
         let doc = parser.parse(":sp: not a space!");
 
         assert_eq!(
-            doc.warnings().next().unwrap().warning,
+            doc.warnings().next().unwrap().kind,
             WarningType::AttributeValueIsLocked("sp".to_owned())
         );
 
@@ -4572,7 +4650,7 @@ mod tests {
         let doc = parser.parse(":asciidoc-parser-version: 99.99.99");
 
         assert_eq!(
-            doc.warnings().next().unwrap().warning,
+            doc.warnings().next().unwrap().kind,
             WarningType::AttributeValueIsLocked("asciidoc-parser-version".to_owned())
         );
 
@@ -4622,7 +4700,7 @@ mod tests {
         let doc = parser.parse(":asciidoctor-version: 99.99.99");
 
         assert_eq!(
-            doc.warnings().next().unwrap().warning,
+            doc.warnings().next().unwrap().kind,
             WarningType::AttributeValueIsLocked("asciidoctor-version".to_owned())
         );
 
@@ -4677,7 +4755,7 @@ mod tests {
         let doc = parser.parse(":asciidoctor: 99.99.99");
 
         assert_eq!(
-            doc.warnings().next().unwrap().warning,
+            doc.warnings().next().unwrap().kind,
             WarningType::AttributeValueIsLocked("asciidoctor".to_owned())
         );
 
@@ -4773,7 +4851,7 @@ mod tests {
         let doc = parser.parse(concat!("= Title\n", ":backend: docbook5\n"));
 
         assert_eq!(
-            doc.warnings().next().unwrap().warning,
+            doc.warnings().next().unwrap().kind,
             WarningType::AttributeValueIsLocked("backend".to_owned())
         );
         assert_eq!(
@@ -4804,7 +4882,7 @@ mod tests {
         assert!(!catalog.is_empty());
         assert!(catalog.contains_id("my-block"));
 
-        let entry = catalog.get_ref("my-block").unwrap();
+        let entry = catalog.entry("my-block").unwrap();
         assert_eq!(entry.id, "my-block");
         assert_eq!(entry.ref_type, crate::document::RefType::Anchor);
     }
@@ -4824,16 +4902,12 @@ mod tests {
             }
         }
 
-        fn render_styled(
-            &self,
-            _type_: QuoteType,
-            _scope: QuoteScope,
-            _attrlist: &Attrlist<'_>,
-            _id: Option<String>,
-            body: &str,
-            dest: &mut String,
-        ) {
+        fn render_styled(&self, _styled: &Styled<'_>, body: &str, dest: &mut String) {
             dest.push_str(body);
+        }
+
+        fn render_stem(&self, stem: &Stem<'_>, dest: &mut String) {
+            dest.push_str(&stem.value);
         }
 
         fn render_character_replacement(
@@ -4869,8 +4943,8 @@ mod tests {
             dest.push_str("[LINK]");
         }
 
-        fn render_anchor(&self, id: &str, _reftext: Option<String>, dest: &mut String) {
-            dest.push_str(&format!("[ANCHOR:{}]", id));
+        fn render_anchor(&self, anchor: &Anchor<'_>, _reftext: Option<&str>, dest: &mut String) {
+            dest.push_str(&format!("[ANCHOR:{}]", anchor.id));
         }
 
         fn render_xref(&self, params: &XrefRenderParams, dest: &mut String) {

@@ -131,14 +131,14 @@ static INLINE_ANCHOR: LazyLock<Regex> = LazyLock::new(|| {
 ///
 /// # The bracketed label stays in the flow
 ///
-/// The anchor renders from its id alone (`render_anchor(id,
-/// None)`), and the bracketed label (`[label]`, or `[xreftext]` when
-/// one was supplied) is pushed into the output as ordinary text — text every
-/// *later* step then scans. So the label is emitted here as the sibling nodes
-/// that follow the anchor node (sliced from the match's own outer brackets and
-/// its label range with [`emit_range`], so each keeps its exact `'src`
-/// provenance), rather than as the anchor's own children: that is what lets
-/// every family after this one see the label as ordinary flow text (an
+/// The anchor renders from its id alone (`render_anchor` receives no
+/// reference text for it), and the bracketed label (`[label]`, or `[xreftext]`
+/// when one was supplied) is pushed into the output as ordinary text — text
+/// every *later* step then scans. So the label is emitted here as the sibling
+/// nodes that follow the anchor node (sliced from the match's own outer
+/// brackets and its label range with [`emit_range`], so each keeps its exact
+/// `'src` provenance), rather than as the anchor's own children: that is what
+/// lets every family after this one see the label as ordinary flow text (an
 /// auto-link written in an xreftext is linked),
 /// with no container to descend into.
 ///
@@ -982,7 +982,7 @@ mod tests {
             let warnings: Vec<_> = doc.warnings().collect();
             assert_eq!(warnings.len(), 1);
             assert_eq!(
-                warnings.first().unwrap().warning,
+                warnings.first().unwrap().kind,
                 WarningType::DuplicateId("in-use".to_string())
             );
         }
@@ -1571,7 +1571,7 @@ mod tests {
             // inline-anchor scan (`InlineAnchorScanRx`) — the id is rendered
             // but not registered in the catalog, neither as a
             // bibliography anchor nor as a normal one. See #769.
-            assert!(doc.catalog().get_ref("mid").is_none());
+            assert!(doc.catalog().entry("mid").is_none());
         }
 
         #[test]
@@ -1891,7 +1891,7 @@ mod tests {
         // The reference text the catalog holds carries the image's own
         // rendering, and that is what the cross-reference shows.
         assert_eq!(
-            doc.catalog().get_ref("tgt").and_then(|e| e.reftext.clone()),
+            doc.catalog().entry("tgt").and_then(|e| e.reftext.clone()),
             Some(r##"see <span class="image"><img src="t.png" alt="T"></span> there"##.to_string())
         );
     }
@@ -2102,7 +2102,7 @@ mod tests {
 
         let catalog = parser.catalog();
         assert!(catalog.contains_id("install"));
-        assert_eq!(catalog.get_ref("install").unwrap().reftext, None);
+        assert_eq!(catalog.entry("install").unwrap().reftext, None);
     }
 
     #[test]
@@ -2115,7 +2115,7 @@ mod tests {
 
         let catalog = parser.catalog();
         assert_eq!(
-            catalog.get_ref("install").unwrap().reftext.as_deref(),
+            catalog.entry("install").unwrap().reftext.as_deref(),
             Some("Installation")
         );
     }
@@ -2558,7 +2558,7 @@ mod tests {
             apply_biblio_side_effects(&nodes, &side_effect_parser, Span::new(source));
 
             let catalog = side_effect_parser.catalog();
-            let entry = catalog.get_ref(id).unwrap();
+            let entry = catalog.entry(id).unwrap();
             assert_eq!(
                 entry.reftext.as_deref(),
                 Some(format!("[{label}]").as_str())
@@ -2656,7 +2656,7 @@ mod tests {
         apply_biblio_side_effects(&nodes, &parser, Span::new(source));
 
         let catalog = parser.catalog();
-        let entry = catalog.get_ref("gof").unwrap();
+        let entry = catalog.entry("gof").unwrap();
 
         // The bracketed label is the registered reference text, so a
         // cross-reference to the entry renders exactly as the label does.
@@ -2716,12 +2716,8 @@ mod tests {
                 catalog
                     .ids()
                     .map(|id| {
-                        let entry = catalog.get_ref(id).unwrap();
-                        (
-                            id.to_string(),
-                            entry.reftext.clone(),
-                            entry.ref_type.clone(),
-                        )
+                        let entry = catalog.entry(id).unwrap();
+                        (id.to_string(), entry.reftext.clone(), entry.ref_type)
                     })
                     .collect::<Vec<_>>()
             };
@@ -2771,7 +2767,7 @@ mod tests {
 
         assert_eq!(parser.substitution_warnings_len(), before);
         assert_eq!(
-            parser.catalog().get_ref("gof").unwrap().ref_type,
+            parser.catalog().entry("gof").unwrap().ref_type,
             RefType::Bibliography
         );
     }

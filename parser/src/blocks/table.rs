@@ -6,11 +6,12 @@ use crate::{
     HasSpan, Parser, Span,
     attributes::Attrlist,
     blocks::{
-        Block, ChildBlocks, CommonMetadata, ContentModel, IsBlock, SectionNumber, SectionType,
-        caption::assign_block_caption, metadata::BlockMetadata, parse_utils::parse_blocks_until,
+        Block, ChildBlocks, CommonMetadata, ContentModel, IsBlock, IsBlockSealed, SectionNumber,
+        SectionType, caption::assign_block_caption, metadata::BlockMetadata,
+        parse_utils::parse_blocks_until,
     },
     content::{Content, SubstitutionGroup},
-    document::{Footnote, InterpretedValue, TocConfig, TocMode},
+    document::{FootnoteEntry, InterpretedValue, TocConfig, TocMode},
     parser::{
         AttributeValue, InlineRenderer, ModificationContext, ReferenceResolver, ReferenceWarnings,
         ResolvedAttributes, SourceLine, built_in_attr, built_in_attrs_iter,
@@ -45,10 +46,12 @@ fn absolute_cell_directive_origin(
 ) -> Option<SourceLine> {
     let deferred = deferred?;
     match cell_origin {
-        Some(cell_origin) if deferred.0.as_deref() == cell_origin.0.as_deref() => Some(SourceLine(
-            cell_origin.0.clone(),
-            cell_origin.1 + deferred.1.saturating_sub(1),
-        )),
+        Some(cell_origin) if deferred.file.as_deref() == cell_origin.file.as_deref() => {
+            Some(SourceLine::new(
+                cell_origin.file.clone(),
+                cell_origin.line + deferred.line.saturating_sub(1),
+            ))
+        }
         _ => Some(deferred),
     }
 }
@@ -594,6 +597,8 @@ impl<'src> TableBlock<'src> {
         }
     }
 }
+
+impl<'src> IsBlockSealed<'src> for TableBlock<'src> {}
 
 impl<'src> IsBlock<'src> for TableBlock<'src> {
     fn content_model(&self) -> ContentModel {
@@ -1868,7 +1873,7 @@ fn process_content<'src>(
             } else {
                 parser.owned_cell_original_file_and_line(trimmed.line())
             };
-            let cell_origin_file = cell_origin.as_ref().and_then(|sl| sl.0.clone());
+            let cell_origin_file = cell_origin.as_ref().and_then(|sl| sl.file.clone());
 
             // Re-run the preprocessor over the cell content, naming the file it
             // came from so an unresolved directive is attributed to it. Keep
@@ -1976,7 +1981,7 @@ fn process_content<'src>(
                 // pre-resolved origin (raised by a directive in a cell nested
                 // within) keeps it.
                 for w in owned_warnings {
-                    parser.record_owned_cell_warning(w.source.line(), w.warning, w.origin);
+                    parser.record_owned_cell_warning(w.location.line(), w.kind, w.origin);
                 }
 
                 let owned_root = Span::new(source);
@@ -2095,7 +2100,7 @@ fn parse_asciidoc_cell_body<'src>(
     TocConfig,
     Vec<Block<'src>>,
     ResolvedAttributes,
-    Vec<Footnote>,
+    Vec<FootnoteEntry>,
 ) {
     let first_line = content.take_line();
     let (title_source, body) = if first_line.item.data().starts_with("= ") {
@@ -2620,7 +2625,7 @@ impl<'src> AsciiDocCell<'src> {
     /// document. It mirrors
     /// [`Catalog::footnotes`](crate::document::Catalog::footnotes), which
     /// exposes the top-level document's own footnotes.
-    pub fn footnotes(&self) -> &[Footnote] {
+    pub fn footnotes(&self) -> &[FootnoteEntry] {
         match &self.store {
             CellStore::Borrowed(cell) => &cell.footnotes,
             CellStore::Owned(cell) => &cell.borrow_dependent().footnotes,
@@ -2773,7 +2778,7 @@ struct BorrowedCell<'src> {
     toc: TocConfig,
     blocks: Vec<Block<'src>>,
     attributes: ResolvedAttributes,
-    footnotes: Vec<Footnote>,
+    footnotes: Vec<FootnoteEntry>,
 }
 
 self_cell! {
@@ -2797,7 +2802,7 @@ struct OwnedCellInner<'src> {
     toc: TocConfig,
     blocks: Vec<Block<'src>>,
     attributes: ResolvedAttributes,
-    footnotes: Vec<Footnote>,
+    footnotes: Vec<FootnoteEntry>,
 }
 
 /// Parse the value of the `cols` attribute into a list of columns, mirroring
@@ -3465,7 +3470,7 @@ mod tests {
     use crate::{
         Span,
         content::{FootnoteDeferred, XrefTemplatePiece},
-        document::Footnote,
+        document::FootnoteEntry,
         parser::{
             HtmlInlineRenderer, ReferenceResolver, ReferenceWarnings, ResolutionContext,
             ResolvedReference, SourceLine,
@@ -3474,7 +3479,7 @@ mod tests {
 
     #[test]
     fn absolute_cell_directive_origin_resolves_locations() {
-        let cell_origin = SourceLine(Some("outer.adoc".to_owned()), 5);
+        let cell_origin = SourceLine::new(Some("outer.adoc".to_owned()), 5);
 
         // No deferred origin (e.g. an unresolved include target): stays None.
         assert_eq!(
@@ -3486,20 +3491,20 @@ mod tests {
         // absolute within that file.
         assert_eq!(
             absolute_cell_directive_origin(
-                Some(SourceLine(Some("inc.adoc".to_owned()), 3)),
+                Some(SourceLine::new(Some("inc.adoc".to_owned()), 3)),
                 Some(&cell_origin)
             ),
-            Some(SourceLine(Some("inc.adoc".to_owned()), 3))
+            Some(SourceLine::new(Some("inc.adoc".to_owned()), 3))
         );
 
         // The cell's own file, first line (pass-relative line 1): resolves to
         // the cell's own location.
         assert_eq!(
             absolute_cell_directive_origin(
-                Some(SourceLine(Some("outer.adoc".to_owned()), 1)),
+                Some(SourceLine::new(Some("outer.adoc".to_owned()), 1)),
                 Some(&cell_origin)
             ),
-            Some(SourceLine(Some("outer.adoc".to_owned()), 5))
+            Some(SourceLine::new(Some("outer.adoc".to_owned()), 5))
         );
 
         // The cell's own file, a later line (pass-relative line 3): translated
@@ -3507,16 +3512,16 @@ mod tests {
         // line 5.
         assert_eq!(
             absolute_cell_directive_origin(
-                Some(SourceLine(Some("outer.adoc".to_owned()), 3)),
+                Some(SourceLine::new(Some("outer.adoc".to_owned()), 3)),
                 Some(&cell_origin)
             ),
-            Some(SourceLine(Some("outer.adoc".to_owned()), 7))
+            Some(SourceLine::new(Some("outer.adoc".to_owned()), 7))
         );
 
         // With no resolved cell origin, the deferred origin is kept unchanged.
         assert_eq!(
-            absolute_cell_directive_origin(Some(SourceLine(None, 2)), None),
-            Some(SourceLine(None, 2))
+            absolute_cell_directive_origin(Some(SourceLine::new(None, 2)), None),
+            Some(SourceLine::new(None, 2))
         );
     }
 
@@ -3555,7 +3560,7 @@ mod tests {
                 // resolving it would rebuild `text` from the template
                 // (`RESOLVED`), so the sentinel `text` below changes if — and
                 // only if — the shared cell is mistakenly resolved.
-                footnotes: vec![Footnote {
+                footnotes: vec![FootnoteEntry {
                     index: "1".to_string(),
                     id: None,
                     text: "UNRESOLVED".to_string(),
@@ -3597,8 +3602,9 @@ mod tests {
         #![allow(clippy::indexing_slicing)]
 
         use crate::{
-            attributes::Attrlist,
-            parser::{IncludeContent, IncludeFileHandler, IncludeResolution, SourceLine},
+            parser::{
+                IncludeContent, IncludeContext, IncludeFileHandler, IncludeResolution, SourceLine,
+            },
             tests::prelude::{inline_file_handler::InlineFileHandler, *},
         };
 
@@ -3622,15 +3628,15 @@ mod tests {
             let warnings: Vec<_> = doc.warnings().collect();
             assert_eq!(warnings.len(), 1);
             assert_eq!(
-                warnings[0].warning,
+                warnings[0].kind,
                 WarningType::IncludeFileNotFound("does-not-exist.adoc".to_string())
             );
 
             // The directive is on line 2 of the primary document.
             assert_eq!(
                 doc.source_map()
-                    .original_file_and_line(warnings[0].source.line()),
-                Some(SourceLine(None, 2))
+                    .original_file_and_line(warnings[0].location.line()),
+                Some(SourceLine::new(None, 2))
             );
         }
 
@@ -3651,15 +3657,15 @@ mod tests {
             let warnings: Vec<_> = doc.warnings().collect();
             assert_eq!(warnings.len(), 1);
             assert_eq!(
-                warnings[0].warning,
+                warnings[0].kind,
                 WarningType::IncludeFileNotFound("does-not-exist.adoc".to_string())
             );
 
             // The inner directive is on line 4 of the primary document.
             assert_eq!(
                 doc.source_map()
-                    .original_file_and_line(warnings[0].source.line()),
-                Some(SourceLine(None, 4))
+                    .original_file_and_line(warnings[0].location.line()),
+                Some(SourceLine::new(None, 4))
             );
         }
 
@@ -3682,15 +3688,15 @@ mod tests {
             let warnings: Vec<_> = doc.warnings().collect();
             assert_eq!(warnings.len(), 1);
             assert_eq!(
-                warnings[0].warning,
+                warnings[0].kind,
                 WarningType::IncludeFileNotFound("does-not-exist.adoc".to_string())
             );
 
             // The inner directive is on line 4 of `outer.adoc`.
             assert_eq!(
                 doc.source_map()
-                    .original_file_and_line(warnings[0].source.line()),
-                Some(SourceLine(Some("outer.adoc".to_string()), 4))
+                    .original_file_and_line(warnings[0].location.line()),
+                Some(SourceLine::new(Some("outer.adoc".to_string()), 4))
             );
         }
 
@@ -3714,13 +3720,9 @@ mod tests {
             }
 
             impl IncludeFileHandler for DirRelativeHandler {
-                fn resolve_target<'src>(
-                    &self,
-                    source: Option<&str>,
-                    target: &str,
-                    _attrlist: &Attrlist<'src>,
-                    _parser: &Parser,
-                ) -> IncludeResolution {
+                fn resolve_target(&self, context: &IncludeContext<'_>) -> IncludeResolution {
+                    let source = context.source();
+                    let target = context.target();
                     let dir = source.and_then(|s| s.rfind('/').map(|i| &s[..i]));
                     let path = match dir {
                         Some(dir) => format!("{dir}/{target}"),
@@ -3786,7 +3788,7 @@ mod tests {
             let warnings: Vec<_> = doc.warnings().collect();
             assert_eq!(warnings.len(), 1);
             assert_eq!(
-                warnings[0].warning,
+                warnings[0].kind,
                 WarningType::IncludeFileNotFound("does-not-exist.adoc".to_string())
             );
 
@@ -3795,7 +3797,7 @@ mod tests {
             // the warning: `cell.adoc` line 2.
             assert_eq!(
                 warnings[0].origin,
-                Some(SourceLine(Some("cell.adoc".to_string()), 2))
+                Some(SourceLine::new(Some("cell.adoc".to_string()), 2))
             );
 
             // Its `source` span is a best-effort anchor into the document — the
@@ -3803,8 +3805,8 @@ mod tests {
             // the root document) — so it still resolves to a real cursor.
             assert_eq!(
                 doc.source_map()
-                    .original_file_and_line(warnings[0].source.line()),
-                Some(SourceLine(None, 2))
+                    .original_file_and_line(warnings[0].location.line()),
+                Some(SourceLine::new(None, 2))
             );
         }
 
@@ -3823,13 +3825,13 @@ mod tests {
             let warnings: Vec<_> = doc.warnings().collect();
             assert_eq!(warnings.len(), 1);
             assert_eq!(
-                warnings[0].warning,
+                warnings[0].kind,
                 WarningType::DuplicateId("in-use".to_string())
             );
             assert_eq!(
                 doc.source_map()
-                    .original_file_and_line(warnings[0].source.line()),
-                Some(SourceLine(None, 6))
+                    .original_file_and_line(warnings[0].location.line()),
+                Some(SourceLine::new(None, 6))
             );
             assert!(warnings[0].origin.is_none());
         }
@@ -3853,17 +3855,17 @@ mod tests {
             let warnings: Vec<_> = doc.warnings().collect();
             assert_eq!(warnings.len(), 1);
             assert_eq!(
-                warnings[0].warning,
+                warnings[0].kind,
                 WarningType::DuplicateId("in-use".to_string())
             );
             assert_eq!(
                 warnings[0].origin,
-                Some(SourceLine(Some("cell.adoc".to_string()), 1))
+                Some(SourceLine::new(Some("cell.adoc".to_string()), 1))
             );
             assert_eq!(
                 doc.source_map()
-                    .original_file_and_line(warnings[0].source.line()),
-                Some(SourceLine(None, 6))
+                    .original_file_and_line(warnings[0].location.line()),
+                Some(SourceLine::new(None, 6))
             );
         }
     }

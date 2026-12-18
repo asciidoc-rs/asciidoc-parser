@@ -17,6 +17,7 @@ use crate::{
 /// [`resolved`]: Self::resolved
 /// [`derived`]: Self::derived
 #[derive(Clone, Debug, Eq, PartialEq)]
+#[non_exhaustive]
 pub struct Ref<'src> {
     /// Whether this is a link or a cross-reference.
     pub variant: RefVariant,
@@ -132,7 +133,7 @@ impl<'src> HasSpan<'src> for Ref<'src> {
 ///
 /// This enum is `non_exhaustive`: further link forms may be recognized as the
 /// parser grows, so a host matching on it needs a catch-all arm.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
 #[non_exhaustive]
 pub enum LinkForm {
     /// A URL written on its own (`https://example.org`), optionally carrying a
@@ -151,7 +152,7 @@ pub enum LinkForm {
 ///
 /// This enum is `non_exhaustive`: further reference variants may be recognized
 /// as the parser grows, so a host matching on it needs a catch-all arm.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
 #[non_exhaustive]
 pub enum RefVariant {
     /// A link to an external target (`link:`, `https:`, and similar). ASG

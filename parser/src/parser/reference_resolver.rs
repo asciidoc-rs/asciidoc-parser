@@ -70,6 +70,7 @@ impl XrefStyle {
 /// This carries only the target-derived pieces; how they are combined with the
 /// target's title is decided by the reference's [`XrefStyle`] at render time.
 #[derive(Clone, Debug, Eq, Hash, PartialEq)]
+#[non_exhaustive]
 pub struct XrefSignifier {
     /// The signifier and reference number, already combined (e.g. `"Section
     /// 2.3"`, `"Figure 1"`, or just `"2.3"` when the target's `*-refsig`
@@ -81,8 +82,21 @@ pub struct XrefSignifier {
     pub emphasize: bool,
 }
 
+impl XrefSignifier {
+    /// Constructs a signifier from its parts.
+    ///
+    /// The type is `#[non_exhaustive]`, so a host [`ReferenceResolver`] that
+    /// builds its own [`ResolvedReference`] uses this to attach a signifier
+    /// via [`ResolvedReference::with_signifier`].
+    #[must_use]
+    pub fn new(label: String, emphasize: bool) -> Self {
+        Self { label, emphasize }
+    }
+}
+
 /// The resolved destination of a cross-reference.
 #[derive(Clone, Debug, Eq, Hash, PartialEq)]
+#[non_exhaustive]
 pub struct ResolvedReference {
     /// The hyperlink destination. For a same-document reference this is a
     /// fragment such as `#section-id`; a cross-document resolver may return a
@@ -167,6 +181,7 @@ impl ResolvedReference {
 ///
 /// [inter-document cross reference]: https://docs.asciidoctor.org/asciidoc/latest/macros/inter-document-xref/
 #[derive(Clone, Debug, Eq, Hash, PartialEq)]
+#[non_exhaustive]
 pub struct DerivedReference {
     /// The hyperlink destination: the rewritten output path plus the target's
     /// fragment, if it had one (e.g. `tigers.html#about`), or `#` for a
@@ -181,6 +196,19 @@ pub struct DerivedReference {
     /// single-document parse. For the current document it is the document's
     /// `reftext` or, failing that, its title.
     pub text: String,
+}
+
+impl DerivedReference {
+    /// Constructs a derived reference from its parts.
+    ///
+    /// The crate itself builds these values internally; this constructor exists
+    /// so a downstream [`ReferenceResolver`] implementation can build its own
+    /// [`ResolutionContext`]s in unit tests despite the type being
+    /// `#[non_exhaustive]`.
+    #[must_use]
+    pub fn new(href: String, text: String) -> Self {
+        Self { href, text }
+    }
 }
 
 /// A warning produced while resolving cross-references.
@@ -286,7 +314,7 @@ impl<'src> ReferenceWarnings<'src> {
         dest.doc.extend(
             self.doc
                 .into_iter()
-                .map(|warning| Warning::with_origin(anchor, warning.warning, warning.origin)),
+                .map(|warning| Warning::with_origin(anchor, warning.kind, warning.origin)),
         );
     }
 
@@ -387,7 +415,7 @@ impl ReferenceResolver for CatalogResolver<'_> {
         }
 
         // Direct ID match.
-        if let Some(entry) = self.catalog.get_ref(target) {
+        if let Some(entry) = self.catalog.entry(target) {
             return Some(ResolvedReference::from_entry(format!("#{target}"), entry));
         }
 
@@ -395,7 +423,7 @@ impl ReferenceResolver for CatalogResolver<'_> {
         if let Some(id) = self.catalog.resolve_id(target) {
             return self
                 .catalog
-                .get_ref(&id)
+                .entry(id)
                 .map(|entry| ResolvedReference::from_entry(format!("#{id}"), entry));
         }
 
@@ -490,14 +518,14 @@ mod tests {
 
         assert!(
             resolver
-                .resolve(&ResolutionContext {
-                    target: "other-page.adoc#frag",
-                    provided_text: None,
-                    derived: Some(&DerivedReference {
-                        href: "other-page.html#frag".to_string(),
-                        text: "other-page.html".to_string(),
-                    }),
-                })
+                .resolve(&ResolutionContext::new(
+                    "other-page.adoc#frag",
+                    None,
+                    Some(&DerivedReference::new(
+                        "other-page.html#frag".to_string(),
+                        "other-page.html".to_string(),
+                    )),
+                ))
                 .is_none()
         );
     }

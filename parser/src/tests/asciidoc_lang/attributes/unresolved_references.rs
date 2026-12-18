@@ -101,13 +101,13 @@ fn warn_records_a_warning_but_leaves_the_line_alone() {
     let warnings: Vec<_> = doc.warnings().collect();
     assert_eq!(warnings.len(), 1);
     assert_eq!(
-        warnings[0].warning,
+        warnings[0].kind,
         WarningType::SkippingReferenceToMissingAttribute("name".to_string())
     );
 
     // The warning is located at the offending reference itself, not the whole
     // block span (see issue #564).
-    assert_eq!(warnings[0].source.data(), "{name}");
+    assert_eq!(warnings[0].location.data(), "{name}");
 }
 
 #[test]
@@ -123,31 +123,31 @@ fn warn_locates_each_reference_across_multiple_lines() {
     assert_eq!(warnings.len(), 3);
 
     assert_eq!(
-        warnings[0].warning,
+        warnings[0].kind,
         WarningType::SkippingReferenceToMissingAttribute("alpha".to_string())
     );
-    assert_eq!(warnings[0].source.data(), "{alpha}");
+    assert_eq!(warnings[0].location.data(), "{alpha}");
 
     assert_eq!(
-        warnings[1].warning,
+        warnings[1].kind,
         WarningType::SkippingReferenceToMissingAttribute("beta".to_string())
     );
-    assert_eq!(warnings[1].source.data(), "{beta}");
+    assert_eq!(warnings[1].location.data(), "{beta}");
 
     assert_eq!(
-        warnings[2].warning,
+        warnings[2].kind,
         WarningType::SkippingReferenceToMissingAttribute("gamma".to_string())
     );
-    assert_eq!(warnings[2].source.data(), "{gamma}");
+    assert_eq!(warnings[2].location.data(), "{gamma}");
 
     // The three references occupy three distinct source locations.
     assert_ne!(
-        warnings[0].source.byte_offset(),
-        warnings[1].source.byte_offset()
+        warnings[0].location.byte_offset(),
+        warnings[1].location.byte_offset()
     );
     assert_ne!(
-        warnings[1].source.byte_offset(),
-        warnings[2].source.byte_offset()
+        warnings[1].location.byte_offset(),
+        warnings[2].location.byte_offset()
     );
 }
 
@@ -190,11 +190,11 @@ fn warn_still_fires_for_a_doctitle_reference_that_is_never_defined() {
     let warnings: Vec<_> = doc.warnings().collect();
     assert_eq!(warnings.len(), 1);
     assert_eq!(
-        warnings[0].warning,
+        warnings[0].kind,
         WarningType::SkippingReferenceToMissingAttribute("never-defined".to_string())
     );
     assert_eq!(
-        warnings[0].source,
+        warnings[0].location,
         Span {
             data: "{never-defined}",
             line: 2,

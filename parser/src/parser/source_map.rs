@@ -45,13 +45,31 @@ struct Segment {
 /// AsciiDoc text was found before [include file] and [conditional]
 /// pre-processing occurred.
 ///
-/// The first member is the file name as specified on the [include file]
-/// directive. The second member is the 1-based line number.
+/// This struct is `non_exhaustive`: further fields may be added as the parser
+/// grows, so it cannot be built with a struct literal or destructured
+/// exhaustively outside this crate.
 ///
 /// [include file]: https://docs.asciidoctor.org/asciidoc/latest/directives/include/
 /// [conditional]: https://docs.asciidoctor.org/asciidoc/latest/directives/conditionals/
 #[derive(Clone, Debug, Default, Eq, PartialEq)]
-pub struct SourceLine(pub Option<String>, pub usize);
+#[non_exhaustive]
+pub struct SourceLine {
+    /// The file name as specified on the [include file] directive, or `None`
+    /// for the root document passed to `Parser::parse`.
+    ///
+    /// [include file]: https://docs.asciidoctor.org/asciidoc/latest/directives/include/
+    pub file: Option<String>,
+
+    /// 1-based line number within [`file`](Self::file).
+    pub line: usize,
+}
+
+impl SourceLine {
+    /// Constructs a [`SourceLine`] from its parts.
+    pub(crate) fn new(file: Option<String>, line: usize) -> Self {
+        Self { file, line }
+    }
+}
 
 /// The origin of a position in the preprocessed source: the input file, line,
 /// and (where recoverable) column the author actually wrote, together with the
@@ -74,6 +92,7 @@ pub struct SourceLine(pub Option<String>, pub usize);
 /// [include file]: https://docs.asciidoctor.org/asciidoc/latest/directives/include/
 /// [`Span::col`]: crate::Span::col
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[non_exhaustive]
 pub struct Origin<'a> {
     /// The origin file, or `None` for the root document.
     pub file: Option<&'a str>,
@@ -233,7 +252,7 @@ impl SourceMap {
     /// lines) and the [`Fidelity`] of the mapping.
     pub fn original_file_and_line(&self, key: usize) -> Option<SourceLine> {
         let (file, source_line, _) = self.resolve(key);
-        Some(SourceLine(
+        Some(SourceLine::new(
             self.file_name(file).map(str::to_owned),
             source_line,
         ))
@@ -273,7 +292,7 @@ impl fmt::Debug for SourceMap {
             .entries(self.segments.iter().map(|s| {
                 (
                     s.output_line,
-                    SourceLine(self.file_name(s.file).map(str::to_owned), s.source_line),
+                    SourceLine::new(self.file_name(s.file).map(str::to_owned), s.source_line),
                     s.fidelity,
                 )
             }))
@@ -298,7 +317,7 @@ mod tests {
     #[test]
     fn empty() {
         let sm = SourceMap::default();
-        assert_eq!(sm.original_file_and_line(1), Some(SourceLine(None, 1)));
+        assert_eq!(sm.original_file_and_line(1), Some(SourceLine::new(None, 1)));
     }
 
     #[test]
@@ -306,13 +325,13 @@ mod tests {
         let mut sm = SourceMap::default();
         append(&mut sm, 1, None, 1);
 
-        assert_eq!(sm.original_file_and_line(0), Some(SourceLine(None, 0)));
-        assert_eq!(sm.original_file_and_line(1), Some(SourceLine(None, 1)));
-        assert_eq!(sm.original_file_and_line(4), Some(SourceLine(None, 4)));
+        assert_eq!(sm.original_file_and_line(0), Some(SourceLine::new(None, 0)));
+        assert_eq!(sm.original_file_and_line(1), Some(SourceLine::new(None, 1)));
+        assert_eq!(sm.original_file_and_line(4), Some(SourceLine::new(None, 4)));
 
         assert_eq!(
             sm.original_file_and_line(4000),
-            Some(SourceLine(None, 4000))
+            Some(SourceLine::new(None, 4000))
         );
     }
 
@@ -324,33 +343,39 @@ mod tests {
         append(&mut sm, 20, Some("bar.adoc"), 18);
         append(&mut sm, 30, None, 11);
 
-        assert_eq!(sm.original_file_and_line(1), Some(SourceLine(None, 1)));
-        assert_eq!(sm.original_file_and_line(4), Some(SourceLine(None, 4)));
+        assert_eq!(sm.original_file_and_line(1), Some(SourceLine::new(None, 1)));
+        assert_eq!(sm.original_file_and_line(4), Some(SourceLine::new(None, 4)));
 
         assert_eq!(
             sm.original_file_and_line(10),
-            Some(SourceLine(Some("foo.adoc".to_owned()), 1))
+            Some(SourceLine::new(Some("foo.adoc".to_owned()), 1))
         );
         assert_eq!(
             sm.original_file_and_line(19),
-            Some(SourceLine(Some("foo.adoc".to_owned()), 10))
+            Some(SourceLine::new(Some("foo.adoc".to_owned()), 10))
         );
 
         assert_eq!(
             sm.original_file_and_line(20),
-            Some(SourceLine(Some("bar.adoc".to_owned()), 18))
+            Some(SourceLine::new(Some("bar.adoc".to_owned()), 18))
         );
         assert_eq!(
             sm.original_file_and_line(21),
-            Some(SourceLine(Some("bar.adoc".to_owned()), 19))
+            Some(SourceLine::new(Some("bar.adoc".to_owned()), 19))
         );
         assert_eq!(
             sm.original_file_and_line(29),
-            Some(SourceLine(Some("bar.adoc".to_owned()), 27))
+            Some(SourceLine::new(Some("bar.adoc".to_owned()), 27))
         );
 
-        assert_eq!(sm.original_file_and_line(30), Some(SourceLine(None, 11)));
-        assert_eq!(sm.original_file_and_line(40), Some(SourceLine(None, 21)));
+        assert_eq!(
+            sm.original_file_and_line(30),
+            Some(SourceLine::new(None, 11))
+        );
+        assert_eq!(
+            sm.original_file_and_line(40),
+            Some(SourceLine::new(None, 21))
+        );
     }
 
     #[test]
@@ -366,7 +391,7 @@ mod tests {
 
         assert_eq!(
             sm.original_file_and_line(6),
-            Some(SourceLine(Some("foo.adoc".to_owned()), 11))
+            Some(SourceLine::new(Some("foo.adoc".to_owned()), 11))
         );
     }
 
@@ -431,7 +456,7 @@ mod tests {
 
         assert_eq!(
             format!("{sm:#?}"),
-            "SourceMap(&[\n    (\n        1,\n        SourceLine(\n            None,\n            1,\n        ),\n        Verbatim,\n    ),\n])"
+            "SourceMap(&[\n    (\n        1,\n        SourceLine {\n            file: None,\n            line: 1,\n        },\n        Verbatim,\n    ),\n])"
         );
     }
 }

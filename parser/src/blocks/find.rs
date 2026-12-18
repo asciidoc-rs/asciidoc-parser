@@ -451,6 +451,15 @@ impl<'a> ChildBlocks<'a> {
     }
 }
 
+impl std::fmt::Debug for ChildBlocks<'_> {
+    /// Formats the iterator opaquely: the container behind it is deliberately
+    /// hidden (and may hold an unprintable boxed iterator), so only the type
+    /// name is shown.
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("ChildBlocks").finish_non_exhaustive()
+    }
+}
+
 impl<'a> Iterator for ChildBlocks<'a> {
     type Item = &'a Block<'a>;
 
@@ -914,5 +923,17 @@ mod tests {
         let table = doc.child_blocks().next().unwrap();
         assert_eq!(table.resolved_context().as_ref(), "table");
         assert_eq!(table.child_blocks().count(), 0);
+    }
+
+    #[test]
+    fn child_blocks_debug_is_opaque() {
+        let doc = Parser::default().parse("Para one.\n\nPara two.\n");
+
+        // The hidden container is not exposed, whether the iterator is over a
+        // slice or empty.
+        assert_eq!(format!("{:?}", doc.child_blocks()), "ChildBlocks { .. }");
+
+        let para = doc.child_blocks().next().unwrap();
+        assert_eq!(format!("{:?}", para.child_blocks()), "ChildBlocks { .. }");
     }
 }

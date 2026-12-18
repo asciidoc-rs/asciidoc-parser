@@ -198,16 +198,13 @@ If the text cannot be parsed, an error message will be emitted to the log.
         assert_eq!(
             parsed.warnings[0],
             Warning {
-                source: Span {
+                location: Span {
                     data: "Simple block",
                     line: 2,
                     col: 1,
                     offset: 49,
                 },
-                warning: WarningType::UnknownBlockStyle(
-                    "paragraph".to_string(),
-                    "style".to_string()
-                ),
+                kind: WarningType::UnknownBlockStyle("paragraph".to_string(), "style".to_string()),
             }
         );
 
