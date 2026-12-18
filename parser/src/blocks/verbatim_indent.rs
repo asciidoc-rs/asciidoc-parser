@@ -271,6 +271,19 @@ mod tests {
     }
 
     #[test]
+    fn source_indent_set_without_value_strips_block_indent() {
+        // An API-set boolean attribute has no value, which `String#to_i` would
+        // read as 0.
+        let parser = Parser::default().with_intrinsic_attribute_bool(
+            "source-indent",
+            true,
+            ModificationContext::Anywhere,
+        );
+        let (text, _) = adjust_verbatim_indentation("  a", None, true, &parser).unwrap();
+        assert_eq!(text, "a");
+    }
+
+    #[test]
     fn huge_indent_is_clamped() {
         let parser = Parser::default();
         let attrlist = attrlist("indent=4611686018427387904");
