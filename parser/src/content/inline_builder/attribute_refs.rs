@@ -1,11 +1,12 @@
 //! The attribute-references substitution step.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 use super::{
     passthrough_step::is_special,
     quotes::{
-        LevelSlicer, Piece, build_match_string, single_text_value, source_offset, source_slices,
+        LevelSlicer, Piece, build_match_string, single_text_value, source_offset, source_slice,
+        source_slices,
     },
     special_chars::Masked,
 };
@@ -14,7 +15,7 @@ use crate::{
     content::{ATTRIBUTE_REFERENCE, AttributeMissing},
     document::InterpretedValue,
     inlines::{InlineNode, RawForm, RawOrigin},
-    parser::attribute_lookup_name,
+    parser::{ExpansionCharge, attribute_lookup_name},
     strings::CowStr,
     warnings::WarningType,
 };
@@ -116,20 +117,22 @@ use crate::{
 /// (so a later sub can match *inside* an earlier span — design note on
 /// [`apply_quotes`](super::quotes::apply_quotes)). Left uncorrected, that
 /// would advance a directive nested in an earlier-positioned span *after* one
-/// that sits later in the same source but outside any span.
-/// [`resolve_counters`] runs first, as a dedicated pass that interleaves this
-/// level's own matches with a `Styled` sibling's nested ones by source
-/// position, and records each directive's resolved value keyed by its absolute
-/// source byte offset; the splicing recursion then looks values up by that same
-/// key regardless of the order it happens to visit levels in.
+/// that sits later in the same source but outside any span. Charging the
+/// attribute-expansion budget has the same need: the reference that runs it
+/// out must be the first one in the source. [`resolve_in_document_order`]
+/// runs first, as a dedicated pass that interleaves this level's own matches
+/// with a `Styled` sibling's nested ones by source position, and records each
+/// directive's resolved value, and each reference the budget refused, keyed by
+/// its absolute source byte offset; the splicing recursion then looks them up
+/// by that same key regardless of the order it happens to visit levels in.
 pub(super) fn apply_attribute_references<'src>(
     nodes: Vec<InlineNode<'src>>,
     root: Span<'src>,
     parser: &Parser,
     specials: SplicedSpecials,
 ) -> Vec<InlineNode<'src>> {
-    let mut counters = HashMap::new();
-    resolve_counters(&nodes, root, parser, &mut counters);
+    let mut order = DocumentOrder::default();
+    resolve_in_document_order(&nodes, root, parser, &mut order);
 
     let missing = MissingHandling::for_content(&nodes, parser);
 
@@ -151,7 +154,7 @@ pub(super) fn apply_attribute_references<'src>(
         nodes,
         root,
         parser,
-        &counters,
+        &order,
         missing,
         &span_drops,
         specials,
@@ -188,10 +191,10 @@ pub(super) fn apply_attribute_references<'src>(
 /// The splicing recursion visits a [`Styled`](crate::inlines::Styled) child's
 /// content *before* its own level, so a reference nested in an earlier span is
 /// found before one that sits earlier still at the top level. That is the same
-/// hazard [`resolve_counters`] exists to correct for counter directives, and it
-/// matters here for the same reason: a warning list is compared in order (see
-/// `inline_builder_side_effect_parity`). Sorting by source offset restores
-/// left-to-right document order.
+/// hazard [`resolve_in_document_order`] exists to correct for counter
+/// directives, and it matters here for the same reason: a warning list is
+/// compared in order (see `inline_builder_side_effect_parity`). Sorting by
+/// source offset restores left-to-right document order.
 /// The sort is **stable**, so two references that snap to one coarse span
 /// (both inside a single expanded value) keep the order they were
 /// found in rather than being reordered arbitrarily.
@@ -259,7 +262,7 @@ fn apply_attribute_references_recursive<'src>(
     nodes: Vec<InlineNode<'src>>,
     root: Span<'src>,
     parser: &Parser,
-    counters: &HashMap<usize, String>,
+    order: &DocumentOrder,
     missing: MissingHandling,
     span_drops: &[usize],
     specials: SplicedSpecials,
@@ -283,7 +286,7 @@ fn apply_attribute_references_recursive<'src>(
                     children,
                     root,
                     parser,
-                    counters,
+                    order,
                     missing.nested(),
                     &[],
                     specials,
@@ -297,7 +300,7 @@ fn apply_attribute_references_recursive<'src>(
         nodes,
         root,
         parser,
-        counters,
+        order,
         missing,
         span_drops,
         specials,
@@ -409,44 +412,83 @@ fn line_structure_is_faithful(nodes: &[InlineNode<'_>]) -> bool {
     })
 }
 
-/// Resolves every `counter`/`counter2` directive in `nodes` (recursively,
-/// including inside a [`Styled`](crate::inlines::Styled) child's own content)
-/// via [`Parser::counter`], in genuine left-to-right document order, and
-/// records each one's advanced value in `out`, keyed by the directive's
-/// absolute source byte offset.
+/// What [`resolve_in_document_order`] decided for one content's references,
+/// keyed by each reference's absolute source byte offset.
+#[derive(Default)]
+struct DocumentOrder {
+    /// Each displayed `counter` directive's advanced value, for the directives
+    /// the attribute-expansion budget admitted.
+    counters: HashMap<usize, String>,
+
+    /// The plain references and displayed `counter` directives the
+    /// attribute-expansion budget refused. Each stays literal.
+    refused: HashSet<usize>,
+}
+
+impl DocumentOrder {
+    /// Whether the budget refused the reference matched at `start` (a
+    /// match-string offset into the level `pieces` describes).
+    fn is_refused(&self, pieces: &[Piece], start: usize, root: Span<'_>) -> bool {
+        !self.refused.is_empty() && self.refused.contains(&source_offset(pieces, start, root))
+    }
+}
+
+/// Walks every attribute reference and `counter`/`counter2` directive in
+/// `nodes` (recursively, including inside a [`Styled`](crate::inlines::Styled)
+/// child's own content) in genuine left-to-right document order, doing the two
+/// things that must happen in that order:
+///
+/// - Each directive advances its counter via [`Parser::counter`].
+/// - Each plain reference to a present attribute, and each displayed `counter`
+///   directive, is charged against the parse's attribute-expansion budget. A
+///   refused one is recorded in [`DocumentOrder::refused`], and the first
+///   refusal records the limit's warning. Charging here, rather than when the
+///   rebuild splices a value, is what makes the *first* reference past the
+///   limit, and every later one, stay literal, whatever order the rebuild
+///   visits levels in.
+///
+/// A reference on a line that `attribute-missing=drop-line` later drops is
+/// charged too, although nothing of it is emitted: a conservative
+/// overcharge, in a case that needs both that mode and a document near its
+/// limit.
 ///
 /// At each level this merges two kinds of event by source position — a
-/// counter match found directly at this level, and a `Styled` sibling's own
-/// placeholder position (a recursion point) — so a directive nested inside an
-/// *earlier* sibling span is resolved before a *later* plain-text directive
-/// at this same level, and vice versa. See [`apply_attribute_references`]'s
-/// doc comment for why this must be a separate pass from the splicing
-/// recursion.
-fn resolve_counters<'nodes, 'src>(
+/// reference or directive found directly at this level, and a `Styled`
+/// sibling's own placeholder position (a recursion point) — so a reference
+/// nested inside an *earlier* sibling span is handled before a *later*
+/// plain-text one at this same level, and vice versa. See
+/// [`apply_attribute_references`]'s doc comment for why this must be a
+/// separate pass from the splicing recursion.
+fn resolve_in_document_order<'nodes, 'src>(
     nodes: &'nodes [InlineNode<'src>],
     root: Span<'src>,
     parser: &Parser,
-    out: &mut HashMap<usize, String>,
+    out: &mut DocumentOrder,
 ) {
     // Cheap pre-filter, taken *before* the match string is materialized: a
     // lone `Text` node has no `Styled` sibling to recurse into, so a `{`-free
-    // one carries neither a counter nor a nested one to resolve — there is
-    // nothing this call could add to `out`.
+    // one carries no reference, nested or not — there is nothing this call
+    // could do.
     if single_text_value(nodes).is_some_and(|value| !value.contains('{')) {
         return;
     }
 
     let (s, pieces) = build_match_string(nodes, Masked::UNKNOWN);
 
-    // A counter match's `name`/`seed` borrow from `s`, a local match string
-    // that does not outlive this call, so they are owned rather than
-    // borrowed; a `Recurse` event's `children` borrows from `nodes` itself
-    // (`'nodes`), a distinct, longer-lived borrow.
+    // A counter's `name`/`seed` are owned, and a reference's name is a range
+    // into `s`, a local match string that does not outlive this call; a
+    // `Recurse` event's `children` borrows from `nodes` itself (`'nodes`), a
+    // distinct, longer-lived borrow.
     enum Event<'nodes, 'src> {
         Counter {
-            start: usize,
+            full: std::ops::Range<usize>,
             name: String,
             seed: Option<String>,
+            display: bool,
+        },
+        Reference {
+            full: std::ops::Range<usize>,
+            name: std::ops::Range<usize>,
         },
         Recurse {
             start: usize,
@@ -458,30 +500,44 @@ fn resolve_counters<'nodes, 'src>(
 
     if s.contains('{') {
         for caps in ATTRIBUTE_REFERENCE.captures_iter(&s) {
-            // An escaped directive (`\{counter:n}`) does not advance.
+            // An escaped reference (`\{name}`, `\{counter:n}`) neither expands
+            // nor advances.
             if caps.get(1).is_some() || caps.get(5).is_some() {
                 continue;
             }
 
-            if caps.get(2).is_none() {
+            // `unwrap` on group 0 is safe: a capture always has an overall
+            // match.
+            #[allow(clippy::unwrap_used)]
+            let full = caps.get(0).unwrap().range();
+
+            let Some(directive) = caps.get(2) else {
+                // A plain reference (group 4): the only remaining alternation
+                // branch once group 2 is absent.
+                #[allow(clippy::unwrap_used)]
+                let name = caps.get(4).unwrap().range();
+
+                events.push(Event::Reference { full, name });
+
                 continue;
-            }
+            };
 
             // Group 3 is part of the same alternation branch as group 2
             // (`(counter2?):([^{}]+?)`), so it is always present once group 2
             // matched, per `ATTRIBUTE_REFERENCE`'s definition.
             #[allow(clippy::unwrap_used)]
             let expr = caps.get(3).unwrap().as_str();
-            // `unwrap` on group 0 is safe: a capture always has an overall
-            // match.
-            #[allow(clippy::unwrap_used)]
-            let start = caps.get(0).unwrap().start();
 
             let mut parts = expr.splitn(2, ':');
             let name = parts.next().unwrap_or_default().to_string();
             let seed = parts.next().map(str::to_string);
 
-            events.push(Event::Counter { start, name, seed });
+            events.push(Event::Counter {
+                full,
+                name,
+                seed,
+                display: directive.as_str() == "counter",
+            });
         }
     }
 
@@ -498,22 +554,81 @@ fn resolve_counters<'nodes, 'src>(
     // are found left to right; a piece's `s_start` strictly increases as
     // `nodes` is walked in order), so this merges rather than reorders either.
     events.sort_by_key(|event| match event {
-        Event::Counter { start, .. } | Event::Recurse { start, .. } => *start,
+        Event::Counter { full, .. } | Event::Reference { full, .. } => full.start,
+        Event::Recurse { start, .. } => *start,
     });
+
+    // Charges `len` bytes for the reference matched at `full`, reporting
+    // whether it may expand.
+    let admit = |full: std::ops::Range<usize>, len: usize, out: &mut DocumentOrder| match parser
+        .charge_attribute_expansion(len)
+    {
+        ExpansionCharge::Expand => true,
+
+        ExpansionCharge::Refuse(warning) => {
+            out.refused.insert(source_offset(&pieces, full.start, root));
+
+            if let Some(warning) = warning {
+                parser.record_builder_diagnostic(source_slice(&pieces, full, root), warning);
+            }
+
+            false
+        }
+    };
 
     for event in events {
         match event {
-            Event::Counter { start, name, seed } => {
+            Event::Counter {
+                full,
+                name,
+                seed,
+                display,
+            } => {
                 let value = parser.counter(&name, seed.as_deref());
-                let offset = source_offset(&pieces, start, root);
-                out.insert(offset, value);
+
+                // `counter2` advances silently, so only `counter` expands
+                // anything, and only its value is ever read back.
+                if display {
+                    let offset = source_offset(&pieces, full.start, root);
+
+                    if admit(full, value.len(), out) {
+                        out.counters.insert(offset, value);
+                    }
+                }
+            }
+
+            Event::Reference { full, name } => {
+                let lookup_name = attribute_lookup_name(s.get(name).unwrap_or_default());
+
+                // A missing reference expands to nothing, so it is never
+                // charged.
+                if let Some(len) = expansion_len(parser, &lookup_name) {
+                    admit(full, len, out);
+                }
             }
 
             Event::Recurse { children, .. } => {
-                resolve_counters(children, root, parser, out);
+                resolve_in_document_order(children, root, parser, out);
             }
         }
     }
+}
+
+/// How many bytes a plain reference to `lookup_name` expands to, or `None` when
+/// the attribute is missing. The value is measured, not copied.
+///
+/// This is the test [`find_attribute_matches`] applies, without its
+/// [`Parser::has_attribute`] half: every way a name can resolve to a `Value` or
+/// `Set` (a counter, the `relfilesuffix` redirect, a masked `docdir` or
+/// `docfile`, a derived backend attribute, a stored attribute, a time-dependent
+/// one) is also one `has_attribute` reports as present, so only `Unset` can be
+/// missing. Skipping that second lookup matters here, on every reference.
+fn expansion_len(parser: &Parser, lookup_name: &str) -> Option<usize> {
+    parser.with_attribute_value(lookup_name, |value| match value {
+        InterpretedValue::Value(value) => Some(value.len()),
+        InterpretedValue::Set => Some(0),
+        InterpretedValue::Unset => None,
+    })
 }
 
 /// One attribute-reference match at a level, in absolute match-string byte
@@ -532,17 +647,31 @@ enum AttributeMatchKind {
     /// `caps[1]`/`caps[5]` branch. One or two absolute offsets, ascending.
     Unescape { backslashes: Vec<usize> },
 
-    /// A reference to a set attribute: its `value` (already resolved from
-    /// `parser`) is spliced in, classified by [`split_attribute_value`]. A
-    /// value-less `InterpretedValue::Set` attribute resolves to an empty
-    /// `value`, mirroring `AttributeReplacer`; an
-    /// `InterpretedValue::Unset` one never becomes an `Expand` at all,
+    /// A reference to a set attribute: its value is spliced in, classified by
+    /// [`split_attribute_value`]. A value-less `InterpretedValue::Set`
+    /// attribute resolves to an empty value, mirroring `AttributeReplacer`;
+    /// an `InterpretedValue::Unset` one never becomes an `Expand` at all,
     /// counting as missing instead.
-    Expand { value: String },
+    ///
+    /// The match keeps the value's `len`, but the value itself only when it is
+    /// at most [`KEPT_VALUE_MAX`] bytes; a longer one is `None`, and
+    /// [`rebuild_attribute_level`] looks it up again by its lookup `name`
+    /// only when it splices it, which is only once the attribute-expansion
+    /// budget has admitted it (see [`resolve_in_document_order`]). Holding
+    /// every value would hold all of a level's expansions at once, refused
+    /// or not — a paragraph of 100,000 references to a 4 KiB attribute is
+    /// 400 MB of matches — which is exactly the amplification the budget
+    /// exists to bound. Nothing can redefine an attribute between the scan and
+    /// the rebuild of one level, so the second lookup sees the same value.
+    Expand {
+        name: String,
+        len: usize,
+        value: Option<String>,
+    },
 
     /// A `counter`/`counter2` directive: the named counter's advanced value is
-    /// looked up from [`resolve_counters`]'s output (keyed by this match's
-    /// absolute source offset), *not* resolved here — see
+    /// looked up from [`resolve_in_document_order`]'s output (keyed by this
+    /// match's absolute source offset), *not* resolved here — see
     /// [`apply_attribute_references`]'s doc comment for why resolution must
     /// happen as a separate, document-order pass. `counter` splices the
     /// looked-up value in, classified by [`split_attribute_value`];
@@ -561,16 +690,16 @@ enum AttributeMatchKind {
 /// Matches [`ATTRIBUTE_REFERENCE`] over this level's escaped text, replacing
 /// each recognized match with the node(s) it produces and leaving everything
 /// else in place. `counters` supplies each `counter`/`counter2` directive's
-/// already-resolved value (see [`resolve_counters`]); `missing` decides what a
-/// reference to an unset attribute becomes (see [`MissingHandling`]), and
-/// `span_drops` names the nodes whose spans force a line drop (see
-/// [`styled_drop_indices`]).
+/// already-resolved value (see [`resolve_in_document_order`]); `missing`
+/// decides what a reference to an unset attribute becomes (see
+/// [`MissingHandling`]), and `span_drops` names the nodes whose spans force a
+/// line drop (see [`styled_drop_indices`]).
 #[allow(clippy::too_many_arguments)]
 fn attribute_references_level<'src>(
     nodes: Vec<InlineNode<'src>>,
     root: Span<'src>,
     parser: &Parser,
-    counters: &HashMap<usize, String>,
+    order: &DocumentOrder,
     missing: MissingHandling,
     span_drops: &[usize],
     specials: SplicedSpecials,
@@ -626,15 +755,7 @@ fn attribute_references_level<'src>(
         Vec::new()
     };
 
-    let lines = surviving_lines(
-        &s,
-        &matches,
-        &span_drop_offsets,
-        missing,
-        &pieces,
-        root,
-        counters,
-    );
+    let lines = surviving_lines(&s, &matches, &span_drop_offsets, missing);
 
     if matches.is_empty() && lines.is_none() {
         return nodes;
@@ -651,7 +772,8 @@ fn attribute_references_level<'src>(
         &pieces,
         &matches,
         &mut LevelSlicer::new(root),
-        counters,
+        parser,
+        order,
         &lines,
         specials,
     )
@@ -730,15 +852,11 @@ fn subtree_has_missing_reference(nodes: &[InlineNode<'_>], parser: &Parser) -> b
 /// [`rebuild_attribute_level`] re-emits one `\n` between consecutive
 /// survivors, which reproduces the same "join the kept lines"
 /// shape for a drop anywhere — first line, last line, or a run in the middle.
-#[allow(clippy::too_many_arguments)]
 fn surviving_lines(
     s: &str,
     matches: &[AttributeMatch],
     span_drops: &[usize],
     missing: MissingHandling,
-    pieces: &[Piece],
-    root: Span<'_>,
-    counters: &HashMap<usize, String>,
 ) -> Option<Vec<std::ops::Range<usize>>> {
     if !missing.drops_missing() {
         return None;
@@ -761,9 +879,6 @@ fn surviving_lines(
             matches,
             span_drops,
             missing == MissingHandling::DropLine,
-            pieces,
-            root,
-            counters,
         );
 
         if dropped {
@@ -787,16 +902,12 @@ fn surviving_lines(
 /// the level drops missing references at all, so
 /// [`MissingHandling::Literal`] never reaches here — hence the plain flag
 /// rather than the mode itself.
-#[allow(clippy::too_many_arguments)]
 fn line_is_dropped(
     s: &str,
     range: &std::ops::Range<usize>,
     matches: &[AttributeMatch],
     span_drops: &[usize],
     unconditional: bool,
-    pieces: &[Piece],
-    root: Span<'_>,
-    counters: &HashMap<usize, String>,
 ) -> bool {
     let has_missing = matches_in(matches, range)
         .any(|m| matches!(m.kind, AttributeMatchKind::DropMissing))
@@ -812,7 +923,7 @@ fn line_is_dropped(
         return true;
     }
 
-    let replaced = line_replacement(s, range, matches, pieces, root, counters);
+    let replaced = line_replacement(s, range, matches);
 
     // A trailing `\r` left from a CRLF terminator is part of the line ending,
     // not content — the same guard `drop_emptied_line` applies on the string
@@ -830,14 +941,7 @@ fn line_is_dropped(
 /// flat rendered string would hold its markup or masking token instead; the
 /// two differ in length but
 /// agree on the only thing this test asks, which is whether anything is left.
-fn line_replacement(
-    s: &str,
-    range: &std::ops::Range<usize>,
-    matches: &[AttributeMatch],
-    pieces: &[Piece],
-    root: Span<'_>,
-    counters: &HashMap<usize, String>,
-) -> String {
+fn line_replacement(s: &str, range: &std::ops::Range<usize>, matches: &[AttributeMatch]) -> String {
     let mut out = String::new();
     let mut cursor = range.start;
 
@@ -856,11 +960,23 @@ fn line_replacement(
                 out.push_str(s.get(piece_cursor..m.full.end).unwrap_or_default());
             }
 
-            AttributeMatchKind::Expand { value } => out.push_str(value),
+            // Only whether the line ends up empty is asked of this text, so a
+            // non-empty value contributes a single stand-in byte rather than
+            // being resolved again (see `AttributeMatchKind::Expand`). A
+            // reference the budget refused stays literal, which is non-empty
+            // too, so the answer is the same either way.
+            AttributeMatchKind::Expand { len, .. } => {
+                if *len > 0 {
+                    out.push('x');
+                }
+            }
 
+            // Likewise for a displayed counter, whose value is never empty
+            // (a counter always advances to at least `1`), and which a
+            // refusal leaves literal.
             AttributeMatchKind::Counter { display } => {
                 if *display {
-                    out.push_str(counter_value(pieces, &m.full, root, counters));
+                    out.push('x');
                 }
             }
 
@@ -886,22 +1002,23 @@ fn matches_in<'m>(
         .filter(move |m| m.full.start >= range.start && m.full.end <= range.end)
 }
 
-/// The value [`resolve_counters`] recorded for the directive matched at
-/// `full`, keyed by its absolute source byte offset.
+/// The value [`resolve_in_document_order`] recorded for the displayed directive
+/// matched at `full`, keyed by its absolute source byte offset.
 ///
-/// `resolve_counters` records a value for every counter match this module's
-/// own regex sweep finds, keyed by this exact offset, so the lookup always
-/// hits; the empty fallback only guards against the two passes somehow
-/// disagreeing, which would itself be a bug.
+/// A value is recorded for every displayed counter match this module's own
+/// regex sweep finds that the budget admitted, keyed by this exact offset, and
+/// only an admitted one is ever looked up; the empty fallback only guards
+/// against the two passes somehow disagreeing, which would itself be a bug.
 fn counter_value<'c>(
     pieces: &[Piece],
     full: &std::ops::Range<usize>,
     root: Span<'_>,
-    counters: &'c HashMap<usize, String>,
+    order: &'c DocumentOrder,
 ) -> &'c str {
     let offset = source_offset(pieces, full.start, root);
 
-    counters
+    order
+        .counters
         .get(&offset)
         .map(String::as_str)
         .unwrap_or_default()
@@ -925,6 +1042,16 @@ struct MissingReference {
     /// (the case-folded lookup name is an implementation detail).
     name: String,
 }
+
+/// The longest value an [`Expand`](AttributeMatchKind::Expand) match keeps
+/// from the scan; a longer one is looked up again when it is spliced.
+///
+/// Keeping a short value saves that second lookup on the common case (`{nbsp}`,
+/// a product name) without giving back what not keeping values buys: every
+/// match already spends more than this on its own bookkeeping, and a reference
+/// is at least three bytes of source (`{a}`), so what short values hold stays
+/// proportional to the input rather than to what the references expand to.
+const KEPT_VALUE_MAX: usize = 64;
 
 /// What one pass of [`find_attribute_matches`] found.
 struct AttributeScan {
@@ -974,7 +1101,7 @@ fn find_attribute_matches(s: &str, parser: &Parser, missing: MissingHandling) ->
         // counter rather than looking up an existing attribute — mirroring
         // `AttributeReplacer`'s own counter branch exactly, including which
         // directive spelling displays the new value. The value itself was
-        // already resolved by `resolve_counters`.
+        // already resolved by `resolve_in_document_order`.
         if let Some(directive) = caps.get(2) {
             matches.push(AttributeMatch {
                 full,
@@ -993,17 +1120,28 @@ fn find_attribute_matches(s: &str, parser: &Parser, missing: MissingHandling) ->
         let attr_name = caps.get(4).unwrap().as_str();
         let lookup_name = attribute_lookup_name(attr_name);
 
-        let interpreted_value = parser.attribute_value(&lookup_name);
-
         // A reference is "missing" for `attribute-missing` purposes both when
         // the attribute was never assigned at all and when it was explicitly
         // unset (a document `:name!:` entry or an API override that unsets
         // it) — both resolve to `InterpretedValue::Unset`. Only a value-less
         // `Set` attribute or a concrete `Value` counts as present, mirroring
         // `AttributeReplacer::replace_append`.
-        if !parser.has_attribute(&lookup_name)
-            || matches!(interpreted_value, InterpretedValue::Unset)
-        {
+        //
+        // As in `expansion_len`, a name that resolves to anything but `Unset`
+        // is one `has_attribute` reports as present, so the value alone
+        // decides. A present value is measured in place, and copied only when
+        // short enough to keep (see `AttributeMatchKind::Expand`). A
+        // value-less `Set` attribute substitutes to an empty string.
+        let present = parser.with_attribute_value(&lookup_name, |value| match value {
+            InterpretedValue::Value(value) => Some((
+                value.len(),
+                (value.len() <= KEPT_VALUE_MAX).then(|| value.clone()),
+            )),
+            InterpretedValue::Set => Some((0, Some(String::new()))),
+            InterpretedValue::Unset => None,
+        });
+
+        let Some((len, value)) = present else {
             // Reported whatever the handling: whether the reference is dropped
             // or left literal decides its *bytes*, not whether the document's
             // `attribute-missing` mode diagnoses it.
@@ -1024,20 +1162,15 @@ fn find_attribute_matches(s: &str, parser: &Parser, missing: MissingHandling) ->
             // (the default) and `AttributeMissing::Warn` both do, and what the
             // shapes `MissingHandling` defers fall back to.
             continue;
-        }
-
-        let value = match interpreted_value {
-            InterpretedValue::Value(value) => value,
-
-            // A value-less `Set` attribute substitutes to an empty string; an
-            // `Unset` one never reaches here, having been treated as missing
-            // above.
-            InterpretedValue::Set | InterpretedValue::Unset => String::new(),
         };
 
         matches.push(AttributeMatch {
             full,
-            kind: AttributeMatchKind::Expand { value },
+            kind: AttributeMatchKind::Expand {
+                name: lookup_name.into_owned(),
+                len,
+                value,
+            },
         });
     }
 
@@ -1059,13 +1192,19 @@ fn find_attribute_matches(s: &str, parser: &Parser, missing: MissingHandling) ->
 /// lines *were* dropped, each survivor is emitted in turn with one `\n` — the
 /// very byte that terminated the previous *survivor* in the source — re-emitted
 /// between consecutive survivors.
+///
+/// An [`Expand`](AttributeMatchKind::Expand) or displayed
+/// [`Counter`](AttributeMatchKind::Counter) that the attribute-expansion budget
+/// refused (see [`resolve_in_document_order`]) stays literal, exactly as a
+/// missing reference does under [`MissingHandling::Literal`].
 #[allow(clippy::too_many_arguments)]
 fn rebuild_attribute_level<'src>(
     nodes: &[InlineNode<'src>],
     pieces: &[Piece],
     matches: &[AttributeMatch],
     slicer: &mut LevelSlicer<'src>,
-    counters: &HashMap<usize, String>,
+    parser: &Parser,
+    order: &DocumentOrder,
     lines: &[std::ops::Range<usize>],
     specials: SplicedSpecials,
 ) -> Vec<InlineNode<'src>> {
@@ -1106,8 +1245,29 @@ fn rebuild_attribute_level<'src>(
                     slicer.emit_range(nodes, pieces, piece_cursor..m.full.end, &mut out);
                 }
 
-                AttributeMatchKind::Expand { value } => {
+                // A reference the budget refused (see
+                // `resolve_in_document_order`) keeps its own text, gap and
+                // all, as a missing reference keeps it.
+                AttributeMatchKind::Expand { .. }
+                | AttributeMatchKind::Counter { display: true }
+                    if order.is_refused(pieces, m.full.start, slicer.root()) =>
+                {
+                    slicer.emit_range(nodes, pieces, cursor..m.full.end, &mut out);
+                }
+
+                AttributeMatchKind::Expand { name, value, .. } => {
                     slicer.emit_range(nodes, pieces, cursor..m.full.start, &mut out);
+
+                    // A value too long to keep from the scan is looked up again
+                    // now that it is to be spliced.
+                    let looked_up;
+                    let value = match value {
+                        Some(value) => value.as_str(),
+                        None => {
+                            looked_up = parser.attribute_value(name);
+                            looked_up.as_maybe_str().unwrap_or_default()
+                        }
+                    };
 
                     let location = slicer.source_slice(pieces, m.full.clone());
                     split_attribute_value(value, location, specials, &mut out);
@@ -1121,7 +1281,7 @@ fn rebuild_attribute_level<'src>(
                     // directive-name check.
                     if *display {
                         let location = slicer.source_slice(pieces, m.full.clone());
-                        let value = counter_value(pieces, &m.full, slicer.root(), counters);
+                        let value = counter_value(pieces, &m.full, slicer.root(), order);
                         split_attribute_value(value, location, specials, &mut out);
                     }
                 }
@@ -1783,8 +1943,8 @@ mod tests {
             "page {counter:page} of many",
             "*{counter:n}*",
             // A directive outside a span and one nested inside it, in both
-            // relative orders — regression coverage for `resolve_counters`'s
-            // document-order pass (see
+            // relative orders — regression coverage for
+            // `resolve_in_document_order`'s document-order pass (see
             // `a_counter_directive_advances_in_true_document_order_across_a_span_boundary`).
             "{counter:n} *{counter:n}*",
             "*{counter:n}* {counter:n}",
@@ -1857,9 +2017,9 @@ mod tests {
         // child's own content *before* its own level, so a naive
         // find-then-advance at match time would advance the directive nested
         // in the *later* span before the plain directive that precedes it in
-        // the source — reversing the numbering. `resolve_counters` fixes this
-        // by resolving every directive, across the whole tree, in one
-        // document-order pass first.
+        // the source — reversing the numbering. `resolve_in_document_order`
+        // fixes this by resolving every directive, across the whole tree, in
+        // one document-order pass first.
         let nodes = build(
             Span::new("{counter:n} *{counter:n}*"),
             &Parser::default(),
@@ -2097,10 +2257,10 @@ mod tests {
 
     #[test]
     fn a_counter_directive_survives_a_dropped_neighbouring_line() {
-        // A `counter` directive advances during `resolve_counters`, which runs
-        // over the whole tree before any line is dropped — exactly as
-        // `AttributeReplacer` advances a counter as its own line loop reaches
-        // it. A directive on a *dropped* line has still advanced, so
+        // A `counter` directive advances during `resolve_in_document_order`,
+        // which runs over the whole tree before any line is dropped — exactly
+        // as `AttributeReplacer` advances a counter as its own line loop
+        // reaches it. A directive on a *dropped* line has still advanced, so
         // the survivor after it numbers from there.
         let parser = parser_with_missing_mode("drop-line");
         let source = "{counter:n}\n{undefined-thing} {counter:n}\n{counter:n}";

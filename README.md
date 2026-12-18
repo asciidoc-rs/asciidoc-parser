@@ -33,7 +33,9 @@ Attribute references can amplify a small document into a much larger output. To 
 
 **Under `SafeMode::Unsafe` there is no cap**, so only use `Unsafe` for trusted input, or set an explicit limit with `Parser::with_intrinsic_attribute("max-attribute-value-size", …, ModificationContext::ApiOnly)`.
 
-Even with the cap, amplification is still *linear*: each reference to a capped attribute can emit up to 4096 bytes, so a document consisting of many references to one large attribute produces output several hundred times the size of its input. A service that parses untrusted AsciiDoc should also limit the size of the input it accepts (and, if needed, lower `max-attribute-value-size`).
+Even with the cap, amplification is still *linear*: each reference to a capped attribute can emit up to 4096 bytes, so a document consisting of many references to one large attribute produces output several hundred times the size of its input. To bound that too, the total number of bytes attribute references may splice into one document is capped at 64 MiB by default, in every safe mode (the `max-attribute-expansion-size` attribute, API-only). Once a document reaches it, that reference and every later one is left as literal text (`{name}`) and the document carries one `MaxAttributeExpansionExceeded` warning. Asciidoctor has no such limit. A service can lower it with `Parser::with_intrinsic_attribute("max-attribute-expansion-size", …, ModificationContext::ApiOnly)`, or remove it by unsetting the attribute.
+
+Parsing still costs memory several times the size of what it expands, so a service that parses untrusted AsciiDoc should also limit the size of the input it accepts, and lower `max-attribute-expansion-size` (and, if needed, `max-attribute-value-size`) to suit its memory budget.
 
 ## Why do this?
 

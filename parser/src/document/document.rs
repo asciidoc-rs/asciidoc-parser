@@ -287,6 +287,29 @@ impl Document {
             // configured docinfo file handler (empty when no handler is set).
             let docinfo = Docinfo::resolve(parser);
 
+            // The attribute-expansion limit warns where the first reference
+            // is refused, through the same channel as the step's other
+            // diagnostics. One channel discards what it records: an attribute
+            // list parsed *during* an inline build (a macro's brackets under a
+            // `subs=` list without `attributes`) expands references of its own,
+            // and the build throws that parse's warnings away as incidental.
+            // Should the limit run out there, nothing would be left to say so,
+            // so make sure the document still carries the warning, anchored at
+            // its start. Docinfo is substituted on the same budget and also
+            // discards its warnings, which is why this runs after it.
+            if parser.attribute_expansion_exhausted()
+                && !warnings
+                    .iter()
+                    .any(|w| matches!(w.kind, WarningType::MaxAttributeExpansionExceeded(_)))
+            {
+                warnings.push(Warning::new(
+                    root.slice(0..0),
+                    WarningType::MaxAttributeExpansionExceeded(
+                        parser.attribute_expansion_limit().unwrap_or_default(),
+                    ),
+                ));
+            }
+
             // Warnings are collected in assembly order (header, then blocks,
             // then preprocessor, substitution, and post-parse
             // checks), which is not source order. Put them into

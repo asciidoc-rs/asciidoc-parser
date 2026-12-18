@@ -420,6 +420,19 @@ pub enum WarningType {
     #[error("maximum passthrough nesting depth of {0} exceeded")]
     MaxPassthroughNestingExceeded(usize),
 
+    /// An attribute reference was left unexpanded because splicing its value
+    /// in would have taken the total size of all attribute values spliced into
+    /// the document past the `max-attribute-expansion-size` attribute (default
+    /// 64 MiB, API-only). `max-attribute-value-size` caps each value, but not
+    /// how often it is referenced, so without this a document of many
+    /// references to one large attribute amplifies its input linearly without
+    /// bound. Once the limit is reached, that reference and every later one
+    /// stays as literal text (`{name}`), and this warning is recorded only
+    /// once, at the first reference that was refused. The field is the limit
+    /// in bytes.
+    #[error("maximum attribute expansion size of {0} bytes exceeded")]
+    MaxAttributeExpansionExceeded(usize),
+
     /// An include directive's `indent` attribute, or the `tabsize` attribute
     /// applied to included content, named a width larger than the parser
     /// allows. The value was clamped to that maximum so a crafted document
@@ -759,6 +772,11 @@ impl std::fmt::Debug for WarningType {
             WarningType::MaxPassthroughNestingExceeded(depth) => f
                 .debug_tuple("WarningType::MaxPassthroughNestingExceeded")
                 .field(depth)
+                .finish(),
+
+            WarningType::MaxAttributeExpansionExceeded(size) => f
+                .debug_tuple("WarningType::MaxAttributeExpansionExceeded")
+                .field(size)
                 .finish(),
 
             WarningType::IndentWidthClamped(name, max) => f
@@ -1320,6 +1338,16 @@ mod tests {
                 assert_eq!(
                     debug_output,
                     "WarningType::MaxPassthroughNestingExceeded(32)"
+                );
+            }
+
+            #[test]
+            fn max_attribute_expansion_exceeded() {
+                let warning = WarningType::MaxAttributeExpansionExceeded(1024);
+                let debug_output = format!("{:?}", warning);
+                assert_eq!(
+                    debug_output,
+                    "WarningType::MaxAttributeExpansionExceeded(1024)"
                 );
             }
 

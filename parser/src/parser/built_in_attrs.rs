@@ -641,6 +641,23 @@ fn build_built_in_attrs() -> HashMap<String, AttributeValue> {
     // worker-thread stack.
     attrs.insert("max-block-nesting".to_owned(), set(ApiOnly, "32"));
 
+    // The total number of bytes attribute references may splice into one
+    // document (64 MiB). `max-attribute-value-size` bounds each value but not
+    // how often it is referenced, so a document of many references to one
+    // large attribute would otherwise amplify linearly without bound. Past the
+    // limit, references stay literal with a `MaxAttributeExpansionExceeded`
+    // warning. Asciidoctor has no such limit; like the include budget this is
+    // a deliberate divergence, `ApiOnly` so a hostile document cannot raise
+    // it, and applied in every safe mode. An API caller can raise it, or unset
+    // it to remove the limit.
+    attrs.insert(
+        "max-attribute-expansion-size".to_owned(),
+        set(
+            ApiOnly,
+            &super::attribute_expansion::DEFAULT_MAX_ATTRIBUTE_EXPANSION_SIZE.to_string(),
+        ),
+    );
+
     // NOTE: `max-attribute-value-size` is *not* registered here. Its `4096`
     // default is in effect under every safe mode except `SafeMode::Unsafe`,
     // so it is resolved as

@@ -4,6 +4,9 @@
 mod attr_map;
 pub(crate) use attr_map::AttrMap;
 
+mod attribute_expansion;
+pub(crate) use attribute_expansion::ExpansionCharge;
+
 mod attribute_value;
 pub(crate) use attribute_value::AttributeValue;
 pub use attribute_value::{AllowableValue, ModificationContext};

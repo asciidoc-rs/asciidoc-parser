@@ -27,10 +27,11 @@ use crate::{
     },
     parser::{
         AllowableValue, AttrMap, AttributeValue, DatetimeContext, DefaultPathResolver,
-        DocinfoFileHandler, HtmlInlineRenderer, ImageFileHandler, IncludeFileHandler,
-        InlineRenderer, ModificationContext, PathResolver, ReferenceTime, RenderConfig,
-        RenderContext, RenderSnapshot, ResolvedAttributes, SafeMode, SourceLine, SourceMap,
-        SvgFileHandler, XrefSignifier,
+        DocinfoFileHandler, ExpansionCharge, HtmlInlineRenderer, ImageFileHandler,
+        IncludeFileHandler, InlineRenderer, ModificationContext, PathResolver, ReferenceTime,
+        RenderConfig, RenderContext, RenderSnapshot, ResolvedAttributes, SafeMode, SourceLine,
+        SourceMap, SvgFileHandler, XrefSignifier,
+        attribute_expansion::{AttributeExpansionBudget, DEFAULT_MAX_ATTRIBUTE_EXPANSION_SIZE},
         built_in_attrs::{
             built_in_attr, built_in_default_values, derived_backend_value,
             inactive_safe_mode_flag_lock, is_derived_backend_value,
@@ -456,6 +457,23 @@ pub struct Parser {
     /// [`parse_blocks_until`]: crate::blocks::parse_utils::parse_blocks_until
     pub(crate) block_nesting_limit: usize,
 
+    /// The attribute-expansion limit
+    /// ([`max_attribute_expansion_size`](Self::max_attribute_expansion_size))
+    /// resolved once per document, like
+    /// [`block_nesting_limit`](Self::block_nesting_limit): it is consulted on
+    /// every resolved attribute reference, and the attribute is API-only, so
+    /// it cannot change mid-parse. `None` means no limit. Seeded with the
+    /// built-in default so a substitution run directly in a unit test
+    /// (bypassing `parse_deferred`) sees the same limit a parse would;
+    /// [`apply_substitutions`](Self::apply_substitutions) resolves it afresh
+    /// for its own call.
+    attribute_expansion_limit: Cell<Option<usize>>,
+
+    /// How much of [`attribute_expansion_limit`](Self::attribute_expansion_limit)
+    /// this parse has spent — see [`AttributeExpansionBudget`] and
+    /// [`charge_attribute_expansion`](Self::charge_attribute_expansion).
+    attribute_expansion: Cell<AttributeExpansionBudget>,
+
     /// How many passthrough bodies are being built one inside another right
     /// now.
     ///
@@ -662,6 +680,7 @@ pub(crate) struct LookAheadCheckpoint {
     locked_counter_values: HashMap<String, String>,
     catalog: CatalogCheckpoint,
     substitution_warnings: usize,
+    attribute_expansion: AttributeExpansionBudget,
 }
 
 /// A warning whose location is already resolved to an originating
@@ -736,6 +755,8 @@ impl Default for Parser {
             include_budget: SharedIncludeBudget::default(),
             block_nesting_depth: 0,
             block_nesting_limit: Self::DEFAULT_MAX_BLOCK_NESTING,
+            attribute_expansion_limit: Cell::new(Some(DEFAULT_MAX_ATTRIBUTE_EXPANSION_SIZE)),
+            attribute_expansion: Cell::new(AttributeExpansionBudget::default()),
             passthrough_nesting_depth: Cell::new(0),
             source_map: None,
             owned_cell_source_maps: vec![],
@@ -963,6 +984,14 @@ impl Parser {
         // is API-only and so cannot change mid-parse.
         self.block_nesting_limit = self.max_block_nesting();
 
+        // Likewise the attribute-expansion limit, and start each parse with the
+        // whole of it available. (The preprocessor above ran on a clone of the
+        // parser, so nothing it substituted was charged here.)
+        self.attribute_expansion_limit
+            .set(self.max_attribute_expansion_size());
+        self.attribute_expansion
+            .set(AttributeExpansionBudget::default());
+
         Document::parse(
             &preprocessed_source,
             source_map,
@@ -1015,8 +1044,22 @@ impl Parser {
     /// ```
     #[must_use]
     pub fn apply_substitutions(&self, text: &str, group: &SubstitutionGroup) -> String {
+        // One call is one expansion: it reads `max-attribute-expansion-size`
+        // as the parser's attributes now give it, and spends a budget of its
+        // own, leaving the last parse's limit and budget as it found them.
+        let limit = self
+            .attribute_expansion_limit
+            .replace(self.max_attribute_expansion_size());
+        let budget = self
+            .attribute_expansion
+            .replace(AttributeExpansionBudget::default());
+
         let mut content = crate::content::Content::from(crate::Span::new(text));
         group.apply(&mut content, self, None);
+
+        self.attribute_expansion_limit.set(limit);
+        self.attribute_expansion.set(budget);
+
         content.rendered_owned()
     }
 
@@ -1133,13 +1176,28 @@ impl Parser {
     ///
     /// [document attribute]: https://docs.asciidoctor.org/asciidoc/latest/attributes/document-attributes/
     pub fn attribute_value<N: AsRef<str>>(&self, name: N) -> InterpretedValue {
-        let name = name.as_ref();
+        self.with_attribute_value(name.as_ref(), InterpretedValue::clone)
+    }
 
+    /// Resolves `name` exactly as [`attribute_value`](Self::attribute_value)
+    /// does, but hands the value to `f` by reference rather than returning a
+    /// copy of it. A stored value — the common case — is never copied, which
+    /// is what lets a caller that only needs to *measure* a value (the
+    /// attribute-expansion budget, which may see one many-megabyte value
+    /// referenced thousands of times) do so without allocating.
+    ///
+    /// `f` runs while the parser's counter overlay is borrowed, so it must not
+    /// call back into the parser.
+    pub(crate) fn with_attribute_value<R>(
+        &self,
+        name: &str,
+        f: impl FnOnce(&InterpretedValue) -> R,
+    ) -> R {
         // A counter's current value lives in the overlay and supersedes any
         // earlier value of the attribute of the same name (see
         // [`counter_values`](Self::counter_values)).
         if let Some(value) = self.counter_values.borrow().get(name) {
-            return InterpretedValue::Value(value.clone());
+            return f(&InterpretedValue::Value(value.clone()));
         }
 
         // An unset `relfilesuffix` reads as the *effective* value of
@@ -1147,7 +1205,7 @@ impl Parser {
         // `outfilesuffix` counter overlay is honored too (see
         // [`tracks_outfilesuffix`](Self::tracks_outfilesuffix)).
         if self.tracks_outfilesuffix(name) {
-            return self.attribute_value("outfilesuffix");
+            return self.with_attribute_value("outfilesuffix", f);
         }
 
         // Under `SafeMode::Server` or greater, `docdir` reads as empty and
@@ -1161,7 +1219,7 @@ impl Parser {
         if self.safe >= SafeMode::Server
             && let Some(masked) = masked_doc_path(name, |n| self.raw_set_value(n))
         {
-            return masked;
+            return f(&masked);
         }
 
         // `basebackend` / `filetype` are derived on the fly from the current
@@ -1169,7 +1227,7 @@ impl Parser {
         // are read-only intrinsics, so no per-parser entry ever shadows
         // this.
         if let Some(value) = derived_backend_value(name, &self.attribute_values) {
-            return value;
+            return f(&value);
         }
 
         match self.effective_attribute(name) {
@@ -1177,17 +1235,17 @@ impl Parser {
                 if let InterpretedValue::Set = av.value
                     && let Some(default) = self.default_attribute_values.get(name)
                 {
-                    InterpretedValue::Value(default.clone())
+                    f(&InterpretedValue::Value(default.clone()))
                 } else {
-                    av.value.clone()
+                    f(&av.value)
                 }
             }
 
             // A time-dependent attribute is not materialized in either table;
             // it is resolved on demand from the captured reference instant.
-            None => self
+            None => f(&self
                 .resolve_datetime_attribute(name)
-                .unwrap_or(InterpretedValue::Unset),
+                .unwrap_or(InterpretedValue::Unset)),
         }
     }
 
@@ -1384,6 +1442,57 @@ impl Parser {
             InterpretedValue::Set => 0,
             InterpretedValue::Unset => Self::DEFAULT_MAX_BLOCK_NESTING,
         }
+    }
+
+    /// Resolves the attribute-expansion limit in effect from the
+    /// `max-attribute-expansion-size` attribute (default 64 MiB), or `None`
+    /// when the attribute is unset, which removes the limit. See
+    /// [`charge_attribute_expansion`](Self::charge_attribute_expansion).
+    ///
+    /// The value is coerced as Ruby's `String#to_i` would, matching how the
+    /// include budget attributes are read: a non-positive value (or an empty
+    /// `Set`) permits no expansion at all, and a value too large for `usize`
+    /// saturates.
+    fn max_attribute_expansion_size(&self) -> Option<usize> {
+        match self.attribute_value("max-attribute-expansion-size") {
+            InterpretedValue::Value(value) => Some(
+                usize::try_from(super::preprocessor::ruby_to_i(&value).max(0))
+                    .unwrap_or(usize::MAX),
+            ),
+            InterpretedValue::Set => Some(0),
+            InterpretedValue::Unset => None,
+        }
+    }
+
+    /// Charges a resolved attribute reference's `bytes` against this parse's
+    /// attribute-expansion budget (`max-attribute-expansion-size`), answering
+    /// whether the caller may splice the value in.
+    ///
+    /// Every substitution step that splices a resolved attribute value calls
+    /// this once per reference, just before it splices, so the budget counts
+    /// the bytes attribute references actually add to the document. A
+    /// [`Refuse`](ExpansionCharge::Refuse) leaves the reference as literal
+    /// text; the one that carries a warning is the first refusal, which the
+    /// caller records through whichever warning channel it uses for its other
+    /// diagnostics. Counter directives are not charged: their values are
+    /// short numbers or letters, never an attribute's text.
+    pub(crate) fn charge_attribute_expansion(&self, bytes: usize) -> ExpansionCharge {
+        let mut budget = self.attribute_expansion.get();
+        let charge = budget.charge(self.attribute_expansion_limit.get(), bytes);
+        self.attribute_expansion.set(budget);
+        charge
+    }
+
+    /// The attribute-expansion limit resolved for this parse, if any.
+    pub(crate) fn attribute_expansion_limit(&self) -> Option<usize> {
+        self.attribute_expansion_limit.get()
+    }
+
+    /// Whether this parse has refused any attribute reference for want of
+    /// expansion budget — see
+    /// [`charge_attribute_expansion`](Self::charge_attribute_expansion).
+    pub(crate) fn attribute_expansion_exhausted(&self) -> bool {
+        self.attribute_expansion.get().is_exhausted()
     }
 
     /// Reports whether descending into another nested block scope would exceed
@@ -2196,6 +2305,7 @@ impl Parser {
             locked_counter_values: self.locked_counter_values.borrow().clone(),
             catalog: self.catalog.borrow().checkpoint(),
             substitution_warnings: self.substitution_warnings_len(),
+            attribute_expansion: self.attribute_expansion.get(),
         }
     }
 
@@ -2206,6 +2316,7 @@ impl Parser {
         *self.locked_counter_values.borrow_mut() = checkpoint.locked_counter_values;
         self.catalog.borrow_mut().roll_back(checkpoint.catalog);
         self.truncate_substitution_warnings(checkpoint.substitution_warnings);
+        self.attribute_expansion.set(checkpoint.attribute_expansion);
     }
 
     /// Records a warning produced while replacing attribute references.
