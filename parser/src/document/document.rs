@@ -183,6 +183,28 @@ impl Document {
                 warnings.push(Warning::new(source, sw.warning));
             }
 
+            // The attribute-expansion limit warns where the first reference
+            // is refused, through the same channel as the step's other
+            // diagnostics. One channel discards what it records: an attribute
+            // list parsed *during* an inline build (a macro's brackets under a
+            // `subs=` list without `attributes`) expands references of its own,
+            // and the build throws that parse's warnings away as incidental.
+            // Should the limit run out there, nothing would be left to say so,
+            // so make sure the document still carries the warning, anchored at
+            // its start.
+            if parser.attribute_expansion_exhausted()
+                && !warnings
+                    .iter()
+                    .any(|w| matches!(w.kind, WarningType::MaxAttributeExpansionExceeded(_)))
+            {
+                warnings.push(Warning::new(
+                    root.slice(0..0),
+                    WarningType::MaxAttributeExpansionExceeded(
+                        parser.attribute_expansion_limit().unwrap_or_default(),
+                    ),
+                ));
+            }
+
             let mut blocks = maw_blocks.item.item;
             let mut has_content_blocks = false;
             let mut preamble_split_index: Option<usize> = None;

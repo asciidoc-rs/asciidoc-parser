@@ -14,7 +14,7 @@ use crate::{
     content::{ATTRIBUTE_REFERENCE, AttributeMissing},
     document::InterpretedValue,
     inlines::{InlineNode, RawForm, RawOrigin},
-    parser::attribute_lookup_name,
+    parser::{ExpansionCharge, attribute_lookup_name},
     strings::CowStr,
     warnings::WarningType,
 };
@@ -532,13 +532,27 @@ enum AttributeMatchKind {
     /// `caps[1]`/`caps[5]` branch. One or two absolute offsets, ascending.
     Unescape { backslashes: Vec<usize> },
 
-    /// A reference to a set attribute: its `value` (already resolved from
-    /// `parser`) is spliced in, classified by [`split_attribute_value`]. A
-    /// value-less `InterpretedValue::Set` attribute resolves to an empty
-    /// `value`, mirroring `AttributeReplacer`; an
-    /// `InterpretedValue::Unset` one never becomes an `Expand` at all,
+    /// A reference to a set attribute: its value is spliced in, classified by
+    /// [`split_attribute_value`]. A value-less `InterpretedValue::Set`
+    /// attribute resolves to an empty value, mirroring `AttributeReplacer`;
+    /// an `InterpretedValue::Unset` one never becomes an `Expand` at all,
     /// counting as missing instead.
-    Expand { value: String },
+    ///
+    /// The match keeps the value's `len`, but the value itself only when it is
+    /// at most [`KEPT_VALUE_MAX`] bytes; a longer one is `None`, and
+    /// [`rebuild_attribute_level`] looks it up again by its lookup `name`
+    /// only once the reference has been charged against the
+    /// attribute-expansion budget. Holding every value would hold all of a
+    /// level's expansions at once *before* the budget is consulted — a
+    /// paragraph of 100,000 references to a 4 KiB attribute is 400 MB of
+    /// matches — which is exactly the amplification the budget exists to
+    /// bound. Nothing can redefine an attribute between the scan and the
+    /// rebuild of one level, so the second lookup sees the same value.
+    Expand {
+        name: String,
+        len: usize,
+        value: Option<String>,
+    },
 
     /// A `counter`/`counter2` directive: the named counter's advanced value is
     /// looked up from [`resolve_counters`]'s output (keyed by this match's
@@ -646,7 +660,9 @@ fn attribute_references_level<'src>(
     // a mistyped `(0..n).collect()`.)
     let lines = lines.unwrap_or_else(|| std::iter::once(0..s.len()).collect());
 
-    rebuild_attribute_level(&nodes, &pieces, &matches, root, counters, &lines, specials)
+    rebuild_attribute_level(
+        &nodes, &pieces, &matches, root, parser, counters, &lines, specials,
+    )
 }
 
 /// The indices into `nodes` of every [`Styled`](crate::inlines::Styled) span
@@ -848,7 +864,16 @@ fn line_replacement(
                 out.push_str(s.get(piece_cursor..m.full.end).unwrap_or_default());
             }
 
-            AttributeMatchKind::Expand { value } => out.push_str(value),
+            // Only whether the line ends up empty is asked of this text, so a
+            // non-empty value contributes a single stand-in byte rather than
+            // being resolved again (see `AttributeMatchKind::Expand`). A
+            // reference the budget later refuses stays literal, which is
+            // non-empty too, so the answer is the same either way.
+            AttributeMatchKind::Expand { len, .. } => {
+                if *len > 0 {
+                    out.push('x');
+                }
+            }
 
             AttributeMatchKind::Counter { display } => {
                 if *display {
@@ -917,6 +942,16 @@ struct MissingReference {
     /// (the case-folded lookup name is an implementation detail).
     name: String,
 }
+
+/// The longest value an [`Expand`](AttributeMatchKind::Expand) match keeps
+/// from the scan; a longer one is looked up again when it is spliced.
+///
+/// Keeping a short value saves that second lookup on the common case (`{nbsp}`,
+/// a product name) without giving back what not keeping values buys: every
+/// match already spends more than this on its own bookkeeping, and a reference
+/// is at least three bytes of source (`{a}`), so what short values hold stays
+/// proportional to the input rather than to what the references expand to.
+const KEPT_VALUE_MAX: usize = 64;
 
 /// What one pass of [`find_attribute_matches`] found.
 struct AttributeScan {
@@ -1018,18 +1053,25 @@ fn find_attribute_matches(s: &str, parser: &Parser, missing: MissingHandling) ->
             continue;
         }
 
-        let value = match interpreted_value {
-            InterpretedValue::Value(value) => value,
+        let (len, value) = match interpreted_value {
+            InterpretedValue::Value(value) => (
+                value.len(),
+                (value.len() <= KEPT_VALUE_MAX).then_some(value),
+            ),
 
             // A value-less `Set` attribute substitutes to an empty string; an
             // `Unset` one never reaches here, having been treated as missing
             // above.
-            InterpretedValue::Set | InterpretedValue::Unset => String::new(),
+            InterpretedValue::Set | InterpretedValue::Unset => (0, Some(String::new())),
         };
 
         matches.push(AttributeMatch {
             full,
-            kind: AttributeMatchKind::Expand { value },
+            kind: AttributeMatchKind::Expand {
+                name: lookup_name.into_owned(),
+                len,
+                value,
+            },
         });
     }
 
@@ -1051,12 +1093,20 @@ fn find_attribute_matches(s: &str, parser: &Parser, missing: MissingHandling) ->
 /// lines *were* dropped, each survivor is emitted in turn with one `\n` — the
 /// very byte that terminated the previous *survivor* in the source — re-emitted
 /// between consecutive survivors.
+///
+/// Each [`Expand`](AttributeMatchKind::Expand) is charged against the parse's
+/// attribute-expansion budget here, where it is actually spliced — not when it
+/// is found, since [`find_attribute_matches`] also serves a pre-scan that
+/// splices nothing, and a match on a dropped line is never spliced either. A
+/// refused reference stays literal, exactly as a missing one does under
+/// [`MissingHandling::Literal`].
 #[allow(clippy::too_many_arguments)]
 fn rebuild_attribute_level<'src>(
     nodes: &[InlineNode<'src>],
     pieces: &[Piece],
     matches: &[AttributeMatch],
     root: Span<'src>,
+    parser: &Parser,
     counters: &HashMap<usize, String>,
     lines: &[std::ops::Range<usize>],
     specials: SplicedSpecials,
@@ -1098,11 +1148,37 @@ fn rebuild_attribute_level<'src>(
                     emit_range(nodes, pieces, piece_cursor..m.full.end, &mut out);
                 }
 
-                AttributeMatchKind::Expand { value } => {
-                    emit_range(nodes, pieces, cursor..m.full.start, &mut out);
-
+                AttributeMatchKind::Expand { name, len, value } => {
                     let location = source_slice(pieces, m.full.clone(), root);
-                    split_attribute_value(value, location, specials, &mut out);
+
+                    match parser.charge_attribute_expansion(*len) {
+                        ExpansionCharge::Expand => {
+                            emit_range(nodes, pieces, cursor..m.full.start, &mut out);
+
+                            // A value too long to keep from the scan is looked
+                            // up again now that it has been paid for.
+                            let looked_up;
+                            let value = match value {
+                                Some(value) => value.as_str(),
+                                None => {
+                                    looked_up = parser.attribute_value(name);
+                                    looked_up.as_maybe_str().unwrap_or_default()
+                                }
+                            };
+
+                            split_attribute_value(value, location, specials, &mut out);
+                        }
+
+                        ExpansionCharge::Refuse(warning) => {
+                            // Over budget: keep the reference's own text, gap
+                            // and all, as a missing reference keeps it.
+                            emit_range(nodes, pieces, cursor..m.full.end, &mut out);
+
+                            if let Some(warning) = warning {
+                                parser.record_builder_diagnostic(location, warning);
+                            }
+                        }
+                    }
                 }
 
                 AttributeMatchKind::Counter { display } => {

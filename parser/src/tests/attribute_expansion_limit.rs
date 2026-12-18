@@ -1,0 +1,267 @@
+//! Regression coverage for the document-wide attribute-expansion budget
+//! (`max-attribute-expansion-size`, issue #1464).
+//!
+//! `max-attribute-value-size` caps each attribute value, which stops nested
+//! attribute entries from expanding exponentially, but not how often a value is
+//! referenced: a document of many references to one large attribute still
+//! amplifies its input linearly. `max-attribute-expansion-size` (default
+//! 64 MiB, API-only) bounds the total number of bytes attribute references
+//! splice into one parse. Past it, a reference — and every one after it — stays
+//! literal, with one
+//! [`MaxAttributeExpansionExceeded`](WarningType::MaxAttributeExpansionExceeded)
+//! warning at the first reference refused.
+
+use crate::{
+    Parser,
+    blocks::{FindBlocks, IsBlock},
+    parser::{ExpansionCharge, ModificationContext},
+    tests::prelude::rendered_paragraphs,
+    warnings::WarningType,
+};
+
+/// A parser whose attribute-expansion limit is `limit` bytes.
+fn parser_with_limit(limit: &str) -> Parser {
+    Parser::default().with_intrinsic_attribute(
+        "max-attribute-expansion-size",
+        limit,
+        ModificationContext::ApiOnly,
+    )
+}
+
+/// The byte offset of every
+/// [`MaxAttributeExpansionExceeded`](WarningType::MaxAttributeExpansionExceeded)
+/// warning in `doc`, paired with the limit it reports.
+fn expansion_warnings(doc: &crate::Document) -> Vec<(usize, usize)> {
+    doc.warnings()
+        .filter_map(|w| match &w.kind {
+            WarningType::MaxAttributeExpansionExceeded(limit) => {
+                Some((w.location.byte_offset(), *limit))
+            }
+            _ => None,
+        })
+        .collect()
+}
+
+#[test]
+fn the_default_limit_is_64_mib_in_every_safe_mode() {
+    for mode in [
+        crate::SafeMode::Unsafe,
+        crate::SafeMode::Safe,
+        crate::SafeMode::Server,
+        crate::SafeMode::Secure,
+    ] {
+        let parser = Parser::default().with_safe_mode(mode);
+
+        assert_eq!(
+            parser
+                .attribute_value("max-attribute-expansion-size")
+                .as_maybe_str(),
+            Some("67108864"),
+            "under {mode:?}"
+        );
+    }
+}
+
+#[test]
+fn references_past_the_limit_stay_literal_with_one_warning() {
+    let source = ":big: 12345\n\n{big} {big} {big} {big}";
+    let doc = parser_with_limit("10").parse(source);
+
+    // Two five-byte values fit in ten bytes; the third would not, so it and
+    // every later reference stay as written.
+    assert_eq!(rendered_paragraphs(&doc), ["12345 12345 {big} {big}"]);
+
+    // Warned once, at the first reference refused.
+    let third = source.match_indices("{big}").nth(2).unwrap().0;
+    assert_eq!(expansion_warnings(&doc), [(third, 10)]);
+}
+
+#[test]
+fn a_long_value_is_charged_and_spliced_like_a_short_one() {
+    // Past the length the scan keeps, a value is looked up again when it is
+    // spliced; it must come out the same, and be charged the same.
+    let long = "y".repeat(100);
+    let source = format!(":long: {long}\n\n{{long}}|{{long}}|{{long}}");
+    let doc = parser_with_limit("250").parse(&source);
+
+    assert_eq!(
+        rendered_paragraphs(&doc),
+        [format!("{long}|{long}|{{long}}")]
+    );
+    assert_eq!(expansion_warnings(&doc).len(), 1);
+}
+
+#[test]
+fn once_the_limit_is_reached_a_value_that_would_still_fit_is_refused_too() {
+    let doc = parser_with_limit("10").parse(":a: 12345678\n:b: x\n\n{a} {a} {b}");
+
+    assert_eq!(rendered_paragraphs(&doc), ["12345678 {a} {b}"]);
+    assert_eq!(expansion_warnings(&doc).len(), 1);
+}
+
+#[test]
+fn an_empty_value_costs_nothing_and_still_expands_once_the_limit_is_reached() {
+    let doc = parser_with_limit("0").parse(":empty:\n:full: x\n\n[{empty}] [{full}]");
+
+    assert_eq!(rendered_paragraphs(&doc), ["[] [{full}]"]);
+}
+
+#[test]
+fn references_in_attribute_entries_are_charged_too() {
+    // `b`'s definition splices `a` in twice, spending the whole budget, so the
+    // paragraph's reference to `a` is refused.
+    let doc = parser_with_limit("10").parse(":a: 12345\n:b: {a}{a}\n\n{b}|{a}");
+
+    assert_eq!(doc.attribute_value("b").as_maybe_str(), Some("1234512345"));
+    assert_eq!(rendered_paragraphs(&doc), ["{b}|{a}"]);
+}
+
+#[test]
+fn a_zero_or_non_numeric_limit_permits_no_expansion() {
+    for limit in ["0", "-5", "none"] {
+        let doc = parser_with_limit(limit).parse(":a: x\n\n{a}");
+
+        assert_eq!(rendered_paragraphs(&doc), ["{a}"], "limit {limit:?}");
+        assert_eq!(
+            expansion_warnings(&doc).first().map(|w| w.1),
+            Some(0),
+            "limit {limit:?}"
+        );
+    }
+}
+
+#[test]
+fn an_empty_limit_permits_no_expansion() {
+    let mut parser = Parser::default().with_intrinsic_attribute_bool(
+        "max-attribute-expansion-size",
+        true,
+        ModificationContext::ApiOnly,
+    );
+
+    let doc = parser.parse(":a: x\n\n{a}");
+
+    assert_eq!(rendered_paragraphs(&doc), ["{a}"]);
+    assert_eq!(parser.attribute_expansion_limit(), Some(0));
+}
+
+#[test]
+fn unsetting_the_attribute_removes_the_limit() {
+    let mut parser = Parser::default().with_intrinsic_attribute_bool(
+        "max-attribute-expansion-size",
+        false,
+        ModificationContext::ApiOnly,
+    );
+
+    let doc = parser.parse(":a: 12345\n\n{a} {a}");
+
+    assert_eq!(rendered_paragraphs(&doc), ["12345 12345"]);
+    assert!(expansion_warnings(&doc).is_empty());
+    assert_eq!(parser.attribute_expansion_limit(), None);
+}
+
+#[test]
+fn a_document_cannot_raise_or_remove_its_own_limit() {
+    for entry in [
+        ":max-attribute-expansion-size: 1000000",
+        ":max-attribute-expansion-size!:",
+    ] {
+        let source = format!("{entry}\n:big: 12345\n\n{{big}} {{big}} {{big}}");
+        let doc = parser_with_limit("10").parse(&source);
+
+        assert_eq!(
+            rendered_paragraphs(&doc),
+            ["12345 12345 {big}"],
+            "entry {entry:?}"
+        );
+
+        assert!(
+            doc.warnings()
+                .any(|w| matches!(w.kind, WarningType::AttributeValueIsLocked(_))),
+            "entry {entry:?}"
+        );
+    }
+
+    // Nor the built-in default, which is just as API-only.
+    let doc = Parser::default().parse(":max-attribute-expansion-size!:\n\ntext");
+    assert!(
+        doc.warnings()
+            .any(|w| matches!(w.kind, WarningType::AttributeValueIsLocked(_)))
+    );
+}
+
+#[test]
+fn a_reused_parser_starts_each_parse_with_the_whole_budget() {
+    let mut parser = parser_with_limit("10");
+    let source = ":big: 12345\n\n{big} {big} {big}";
+
+    for _ in 0..2 {
+        let doc = parser.parse(source);
+
+        assert_eq!(rendered_paragraphs(&doc), ["12345 12345 {big}"]);
+        assert_eq!(expansion_warnings(&doc).len(), 1);
+    }
+}
+
+#[test]
+fn an_attribute_list_reference_is_charged_through_the_string_pipeline() {
+    // A block attribute list is substituted by the string-based attribute
+    // replacer rather than the inline builder; it draws on the same budget.
+    // `{e}` is empty, so it costs nothing and still expands; both `{r}`s are
+    // refused, the first with the warning and the second silently.
+    let source = ":e:\n:r: wide\n\n[role={e}{r}{r}]\ntext";
+    let doc = parser_with_limit("3").parse(source);
+
+    let block = doc.child_blocks().next().unwrap();
+    assert_eq!(block.roles(), ["{r}{r}"]);
+
+    assert_eq!(expansion_warnings(&doc).len(), 1);
+}
+
+#[test]
+fn a_warning_lost_inside_an_inline_build_is_still_reported() {
+    // Under `subs=macros` the attributes step does not run, so the link's
+    // attribute list (an attribute list because of the `,role=x`) expands
+    // `{t}` itself, from inside the inline build, whose incidental warnings
+    // are discarded. The document still says the limit was reached, at its
+    // own start.
+    let doc = parser_with_limit("0")
+        .parse(":t: Text\n\n[subs=macros]\nlink:https://example.com[{t},role=x]");
+
+    assert_eq!(
+        rendered_paragraphs(&doc),
+        [r#"<a href="https://example.com" class="x">{t}</a>"#]
+    );
+    assert_eq!(expansion_warnings(&doc), [(0, 0)]);
+}
+
+#[test]
+fn a_rolled_back_look_ahead_refunds_what_it_spent() {
+    let parser = parser_with_limit("10");
+
+    // `with_intrinsic_attribute` does not run a parse, so resolve the limit
+    // the way `parse_deferred` would before charging against it directly.
+    let mut parser = parser;
+    let _ = parser.parse("");
+
+    assert_eq!(
+        parser.charge_attribute_expansion(6),
+        ExpansionCharge::Expand
+    );
+
+    let checkpoint = parser.look_ahead_checkpoint();
+
+    assert!(matches!(
+        parser.charge_attribute_expansion(6),
+        ExpansionCharge::Refuse(Some(_))
+    ));
+    assert!(parser.attribute_expansion_exhausted());
+
+    parser.roll_back_look_ahead(checkpoint);
+
+    // The refusal is undone, and the four bytes that were left still are.
+    assert!(!parser.attribute_expansion_exhausted());
+    assert_eq!(
+        parser.charge_attribute_expansion(4),
+        ExpansionCharge::Expand
+    );
+}

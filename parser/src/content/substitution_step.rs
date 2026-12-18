@@ -7,7 +7,7 @@ use crate::{
     attributes::element_attribute::{SplicedValueEscaping, escape_masked_piece_bytes},
     content::Content,
     document::InterpretedValue,
-    parser::{InlineRenderer, SpecialCharacter, attribute_lookup_name},
+    parser::{ExpansionCharge, InlineRenderer, SpecialCharacter, attribute_lookup_name},
     strings::CowStr,
     warnings::WarningType,
 };
@@ -445,7 +445,20 @@ impl Replacer for AttributeReplacer<'_> {
         // A value-less `Set` attribute (e.g. `:foo:` with no `=value`)
         // substitutes to an empty string, matching Asciidoctor.
         if let InterpretedValue::Value(value) = value {
-            dest.push_str(&self.spliced(value.as_ref()));
+            // Charged against the parse's attribute-expansion budget; over it,
+            // the reference stays literal, as a skipped missing one does.
+            match self.parser.charge_attribute_expansion(value.len()) {
+                ExpansionCharge::Expand => dest.push_str(&self.spliced(value.as_ref())),
+
+                ExpansionCharge::Refuse(warning) => {
+                    dest.push_str(&caps[0]);
+
+                    if let Some(warning) = warning {
+                        self.parser
+                            .record_substitution_warning(self.warning_source(caps), warning);
+                    }
+                }
+            }
         }
     }
 }
