@@ -66,6 +66,76 @@ use crate::{
 /// called concurrently. Keep any mutable state behind a
 /// [`Mutex`](std::sync::Mutex) or atomics. See the "Threads" section of
 /// [`Parser`](crate::Parser#threads).
+///
+/// # Example
+///
+/// A renderer that writes formatted spans as Markdown and leaves `<`, `>`, and
+/// `&` unescaped, inheriting the built-in HTML output for everything else:
+///
+/// ```
+/// use asciidoc_parser::{
+///     Parser,
+///     blocks::{Block, FindBlocks, IsBlock},
+///     inlines::{StyleVariant, Styled},
+///     parser::{HtmlInlineRenderer, InlineRenderer, SpecialCharacter},
+/// };
+///
+/// #[derive(Debug)]
+/// struct MarkdownRenderer;
+///
+/// impl InlineRenderer for MarkdownRenderer {
+///     fn render_styled(&self, styled: &Styled<'_>, body: &str, dest: &mut String) {
+///         let delimiter = match styled.variant {
+///             StyleVariant::Strong => "**",
+///             StyleVariant::Emphasis => "_",
+///             StyleVariant::Code => "`",
+///             // Fall back to the built-in HTML for anything else.
+///             _ => return HtmlInlineRenderer::default().render_styled(styled, body, dest),
+///         };
+///         dest.push_str(delimiter);
+///         dest.push_str(body);
+///         dest.push_str(delimiter);
+///     }
+///
+///     fn render_special_character(&self, type_: SpecialCharacter, dest: &mut String) {
+///         dest.push(match type_ {
+///             SpecialCharacter::Lt => '<',
+///             SpecialCharacter::Gt => '>',
+///             SpecialCharacter::Ampersand => '&',
+///         });
+///     }
+/// }
+///
+/// let source = "Use *bold*, _italic_ & `code` <here>.\n";
+/// let doc = Parser::default().parse(source);
+/// let Some(Block::Simple(paragraph)) = doc.child_blocks().next() else {
+///     panic!("expected a paragraph");
+/// };
+///
+/// // The parse renders HTML with the default renderer ...
+/// assert_eq!(
+///     paragraph.content().rendered_html(),
+///     "Use <strong>bold</strong>, <em>italic</em> &amp; <code>code</code> &lt;here&gt;."
+/// );
+///
+/// // ... and the same parsed content can be folded through another renderer
+/// // afterwards, with no need to parse again.
+/// assert_eq!(
+///     paragraph.content().render_with(&MarkdownRenderer),
+///     "Use **bold**, _italic_ & `code` <here>."
+/// );
+///
+/// // Alternatively, install the renderer on the parser so that it drives the
+/// // rendering performed during the parse itself.
+/// let doc = Parser::default()
+///     .with_inline_renderer(MarkdownRenderer)
+///     .parse(source);
+/// let paragraph = doc.child_blocks().next().unwrap();
+/// assert_eq!(
+///     paragraph.rendered_html_content(),
+///     Some("Use **bold**, _italic_ & `code` <here>.")
+/// );
+/// ```
 pub trait InlineRenderer: Debug + Send + Sync {
     /// Renders the substitution for a special character.
     ///

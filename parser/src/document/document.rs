@@ -41,6 +41,72 @@ opaque_slice_iter! {
 /// that was parsed and the data structures that describe that parsed content.
 /// The API functions on this struct can be used to understand the parse
 /// results.
+///
+/// # Example
+///
+/// A `Document` is produced by [`Parser::parse`]. Its header metadata is
+/// available directly; its blocks form a tree that the [`FindBlocks`] trait
+/// walks, either one level at a time ([`child_blocks`]) or in full, depth
+/// first ([`descendant_blocks`]).
+///
+/// ```
+/// use asciidoc_parser::{
+///     Parser,
+///     blocks::{Block, FindBlocks, IsBlock},
+/// };
+///
+/// let doc = Parser::default().parse(
+///     "= User Guide\n\
+///      Jane Doe <jane@example.com>\n\
+///      \n\
+///      [#install]\n\
+///      == Installation\n\
+///      \n\
+///      Run the _installer_.\n\
+///      \n\
+///      === Upgrading\n\
+///      \n\
+///      Run it again.\n",
+/// );
+///
+/// // Header metadata.
+/// assert_eq!(doc.doctitle(), Some("User Guide"));
+/// assert_eq!(doc.authors()[0].name(), "Jane Doe");
+/// assert_eq!(doc.authors()[0].email(), Some("jane@example.com"));
+///
+/// // The top level holds only the level-1 section; nested blocks are its
+/// // children.
+/// let top: Vec<_> = doc.child_blocks().collect();
+/// assert_eq!(top.len(), 1);
+/// let Block::Section(install) = top[0] else {
+///     panic!("expected a section");
+/// };
+/// assert_eq!(install.section_title(), "Installation");
+/// assert_eq!(install.id(), Some("install"));
+///
+/// // A depth-first walk visits every block in document order.
+/// let contexts: Vec<_> = doc
+///     .descendant_blocks()
+///     .map(|b| b.resolved_context().to_string())
+///     .collect();
+/// assert_eq!(contexts, ["section", "paragraph", "section", "paragraph"]);
+///
+/// // Blocks can also be looked up by ID.
+/// let found = doc.find_block_by_id("install");
+/// assert!(found.is_some_and(|b| matches!(b, Block::Section(_))));
+///
+/// // Each content-bearing block carries its inline content rendered to HTML.
+/// let html: Vec<_> = doc
+///     .descendant_blocks()
+///     .filter_map(|b| b.rendered_html_content())
+///     .collect();
+/// assert_eq!(html, ["Run the <em>installer</em>.", "Run it again."]);
+/// ```
+///
+/// [`Parser::parse`]: crate::Parser::parse
+/// [`FindBlocks`]: crate::blocks::FindBlocks
+/// [`child_blocks`]: crate::blocks::FindBlocks::child_blocks
+/// [`descendant_blocks`]: crate::blocks::FindBlocks::descendant_blocks
 #[derive(Eq, PartialEq)]
 pub struct Document {
     internal: Internal,

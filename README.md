@@ -12,6 +12,54 @@ As of version 0.25.0 (July 2026) this crate is feature-complete, heavily tested,
 
 Now that the core is in place, I’ll be building the downstream projects described below. Expect the API to evolve slightly in the coming months as those projects mature. I do expect to publish a mature (1.0) release within the year.
 
+## Quick start
+
+Parse a document with [`Parser::parse`](https://docs.rs/asciidoc-parser/latest/asciidoc_parser/parser/struct.Parser.html#method.parse), then walk its blocks with the [`FindBlocks`](https://docs.rs/asciidoc-parser/latest/asciidoc_parser/blocks/trait.FindBlocks.html) and [`IsBlock`](https://docs.rs/asciidoc-parser/latest/asciidoc_parser/blocks/trait.IsBlock.html) traits. Each block’s inline content is rendered to HTML as part of the parse:
+
+```rust
+use asciidoc_parser::{
+    Parser,
+    blocks::{Block, FindBlocks, IsBlock},
+};
+
+let doc = Parser::default().parse(
+    "= My Document\n\
+     \n\
+     == Introduction\n\
+     \n\
+     Hello, *world*!\n",
+);
+
+assert_eq!(doc.doctitle(), Some("My Document"));
+
+// Walk every block in document order.
+let mut outline = vec![];
+for block in doc.descendant_blocks() {
+    match block {
+        Block::Section(section) => outline.push(format!("section: {}", section.section_title())),
+        other => {
+            if let Some(html) = other.rendered_html_content() {
+                outline.push(format!("{}: {html}", other.resolved_context()));
+            }
+        }
+    }
+}
+
+assert_eq!(
+    outline,
+    [
+        "section: Introduction",
+        "paragraph: Hello, <strong>world</strong>!",
+    ]
+);
+
+// Any UTF-8 string is a valid AsciiDoc document, so a parse never fails;
+// questionable input is reported as warnings instead.
+assert_eq!(doc.warnings().count(), 0);
+```
+
+The crate renders _inline_ content (the text inside each block) to HTML; assembling those renderings into block-level and document-level markup is up to the caller. To target a format other than HTML, implement [`InlineRenderer`](https://docs.rs/asciidoc-parser/latest/asciidoc_parser/parser/trait.InlineRenderer.html); to supply the content of `include::` directives, implement [`IncludeFileHandler`](https://docs.rs/asciidoc-parser/latest/asciidoc_parser/parser/trait.IncludeFileHandler.html). Both traits’ documentation includes a worked example.
+
 ## Security: rendering untrusted input
 
 **If you render AsciiDoc from an untrusted source to HTML that is then served to other users, you must run the rendered HTML through an HTML sanitizer (such as [`ammonia`](https://crates.io/crates/ammonia)) before serving it.**
