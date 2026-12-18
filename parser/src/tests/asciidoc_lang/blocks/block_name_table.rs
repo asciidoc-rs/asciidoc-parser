@@ -153,14 +153,14 @@ Will be colorized by the source highlighter if enabled on the document and a lan
 "#
     );
 
-    // A fenced code block (three backticks) is a shorthand for a listing block:
-    // it resolves to the `listing` context with the verbatim content model. The
-    // block has no declared style unless a `[source,<lang>]` attrlist is placed
-    // above the opening fence.
+    // A fenced code block (three backticks) is a shorthand for a source block:
+    // it resolves to the `listing` context with the verbatim content model, and
+    // (as in Asciidoctor) always carries the `source` style, with or without a
+    // language.
     let (resolved, model, style) = facts("```\nsource code\n```");
     assert_eq!(resolved, "listing");
     assert_eq!(model, ContentModel::Verbatim);
-    assert_eq!(style, None);
+    assert_eq!(style, Some("source".to_string()));
 
     // "... a language is set": a language on the opening fence (```ruby) sets
     // the `source` style, promoting the listing to a source block so the

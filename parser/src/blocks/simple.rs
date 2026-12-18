@@ -7,7 +7,7 @@ use crate::{
         caption::assign_block_caption,
         metadata::{BlockMetadata, block_title_text, is_block_attrlist_body},
         quote::starts_unstyled_quote,
-        starts_with_admonition_label,
+        source_block_attrlist, starts_with_admonition_label,
     },
     content::{Content, SubstitutionGroup},
     document::Attribute,
@@ -140,7 +140,7 @@ impl<'src> SimpleBlock<'src> {
                     .trim_remainder(after)
                     .trim_trailing_whitespace(),
                 style,
-                meta: CommonMetadata::from_metadata(metadata).with_caption(caption, number),
+                meta: simple_block_meta(metadata, style, parser).with_caption(caption, number),
             },
             after: after.discard_empty_lines(),
         })
@@ -207,7 +207,7 @@ impl<'src> SimpleBlock<'src> {
                     .trim_remainder(after)
                     .trim_trailing_whitespace(),
                 style,
-                meta: CommonMetadata::from_metadata(metadata).with_caption(caption, number),
+                meta: simple_block_meta(metadata, style, parser).with_caption(caption, number),
             },
             after,
         })
@@ -256,7 +256,7 @@ impl<'src> SimpleBlock<'src> {
                     .trim_remainder(after)
                     .trim_trailing_whitespace(),
                 style,
-                meta: CommonMetadata::from_metadata(metadata).with_caption(caption, number),
+                meta: simple_block_meta(metadata, style, parser).with_caption(caption, number),
             },
             after,
         })
@@ -574,6 +574,26 @@ fn parse_lines<'src>(
     Some(MatchedItem {
         item: (content, style),
         after: next,
+    })
+}
+
+/// Take a simple block's metadata from the metadata lines parsed ahead of it.
+///
+/// A `source` paragraph with no language of its own takes its language from
+/// the `source-language` document attribute, as a `[source]` listing block
+/// does. (A paragraph is never *promoted* to a source block: only a `source`
+/// style makes one.)
+fn simple_block_meta<'src>(
+    metadata: &BlockMetadata<'src>,
+    style: SimpleBlockStyle,
+    parser: &Parser,
+) -> CommonMetadata<'src> {
+    CommonMetadata::from_metadata(metadata).map_attrlist(|attrlist| {
+        if style == SimpleBlockStyle::Source {
+            source_block_attrlist(attrlist, parser)
+        } else {
+            attrlist
+        }
     })
 }
 

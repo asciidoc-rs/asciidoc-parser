@@ -78,6 +78,17 @@ impl<'src> CommonMetadata<'src> {
         })
     }
 
+    /// Returns this metadata with its attribute list, if it has one, replaced
+    /// by `f` applied to it.
+    pub(crate) fn map_attrlist(mut self, f: impl FnOnce(Attrlist<'src>) -> Attrlist<'src>) -> Self {
+        if let Some(fields) = self.0.as_deref_mut()
+            && let Some(attrlist) = fields.attrlist.take()
+        {
+            fields.attrlist = Some(f(attrlist));
+        }
+        self
+    }
+
     /// Returns this metadata with its caption and number replaced.
     pub(crate) fn with_caption(mut self, caption: Option<String>, number: Option<usize>) -> Self {
         self.set_caption(caption, number);

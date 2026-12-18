@@ -41,12 +41,17 @@
 //! highlighting and full document conversion are, as the crate README states,
 //! the responsibility of downstream renderer crates, not this one. The parser
 //! neither resolves nor registers syntax highlighters and emits no highlighted
-//! output, so every assertion here is against behavior this crate does not
-//! model.
+//! output, so nearly every assertion here is against behavior this crate does
+//! not model.
 //!
-//! Two tests nonetheless look like parser-normative candidates; both were
-//! checked against the parser and rejected:
+//! Three tests look like parser-normative candidates:
 //!
+//! * *"should read source language from source-language document attribute if
+//!   not specified on source block"* is ported as a `verifies!` test. The
+//!   language a `[source]` block takes from the `source-language` document
+//!   attribute is parser behavior (it lands on the block's attribute list and
+//!   in the rendered `code[@data-lang]`); only its CodeRay markup is left
+//!   unasserted.
 //! * *"should not allow document to enable syntax highlighter if safe mode is
 //!   at least SERVER"* asserts `doc.attributes['source-highlighter']` is `nil`
 //!   under `SERVER`. `source-highlighter` is not a built-in attribute in this
@@ -54,21 +59,23 @@
 //!   exposes only the *mechanism* for such secure-attribute stripping
 //!   ([`IntrinsicAttributeOptions::silent_when_locked`]), leaving the policy —
 //!   like the rest of the highlighter subsystem — to the downstream converter.
-//! * *"should read source language from source-language document attribute"*
-//!   and the compat-mode `language` rename assert on rendered `data-lang`
-//!   output, and compat mode is out of scope per this tree's conventions.
+//!   Rejected.
+//! * *"should rename document attribute named language to source-language when
+//!   compat-mode is enabled"* depends on compat mode, which is out of scope per
+//!   this tree's conventions. Rejected.
 //!
-//! There is therefore no normative parser behavior to verify here. Every Ruby
-//! line is reproduced verbatim in `non_normative!` blocks (grouped by the
-//! file's contexts) so the `sdd` coverage tool accounts for the whole file
-//! without asserting behavior this crate does not model. This confirms the
-//! expectation that `syntax_highlighter_test.rb` is entirely non-normative for
-//! the parser crate.
+//! Every other Ruby line is reproduced verbatim in `non_normative!` blocks
+//! (grouped by the file's contexts) so the `sdd` coverage tool accounts for the
+//! whole file without asserting behavior this crate does not model.
 //!
 //! [`Parser::with_safe_mode`]: crate::Parser::with_safe_mode
 //! [`IntrinsicAttributeOptions::silent_when_locked`]: crate::parser::IntrinsicAttributeOptions::silent_when_locked
 
-use crate::tests::sdd::*;
+use crate::{
+    Parser,
+    blocks::{FindBlocks, IsBlock},
+    tests::{assert_dom::assert_xpath, sdd::*},
+};
 
 track_file!("ref/asciidoctor/test/syntax_highlighter_test.rb");
 
@@ -300,6 +307,20 @@ context 'Syntax Highlighter' do
     assert_css 'programlisting[startinglinenumber="3"]', output, 1
   end
 
+"##
+);
+
+// The language half of this test is parser behavior: a `[source]` block with
+// no language of its own takes it from the `source-language` document
+// attribute, which the rendered `code[@data-lang]` reflects. The CodeRay
+// markup (`pre.CodeRay`, the highlighted `span.constant`) is the syntax
+// highlighter's, which this crate does not model, so only the language is
+// asserted here.
+#[test]
+fn should_read_source_language_from_source_language_document_attribute_if_not_specified_on_source_block()
+ {
+    verifies!(
+        r##"
   test 'should read source language from source-language document attribute if not specified on source block' do
     input = <<~'EOS'
     :source-highlighter: coderay
@@ -316,6 +337,30 @@ context 'Syntax Highlighter' do
     assert_xpath '//pre[@class="CodeRay highlight"]/code[@data-lang="ruby"]//span[@class = "constant"][text() = "CodeRay"]', output, 1
   end
 
+"##
+    );
+
+    let doc = Parser::default().parse(
+        ":source-highlighter: coderay\n:source-language: ruby\n\n[source]\n----\nrequire 'coderay'\n\nhtml = CodeRay.scan(\"puts 'Hello, world!'\", :ruby).div line_numbers: :table\n----\n",
+    );
+
+    let block = doc.child_blocks().next().unwrap();
+    assert_eq!(block.declared_style(), Some("source"));
+    assert_eq!(
+        block
+            .attrlist()
+            .and_then(|a| a.named_or_positional_attribute("language", 2))
+            .map(|a| a.value().to_string()),
+        Some("ruby".to_string())
+    );
+    assert_xpath(&doc, "//pre/code[@data-lang=\"ruby\"]", 1);
+}
+
+// The compat-mode rename of a `language` document attribute to
+// `source-language` is not modeled (compat mode is out of scope for this
+// tree).
+non_normative!(
+    r##"
   test 'should rename document attribute named language to source-language when compat-mode is enabled' do
     input = <<~'EOS'
     :language: ruby
