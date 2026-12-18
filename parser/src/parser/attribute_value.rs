@@ -79,3 +79,83 @@ pub enum ModificationContext {
     /// (in document order).
     Anywhere,
 }
+
+/// Options for an intrinsic attribute set via
+/// [`Parser::with_intrinsic_attribute()`] or
+/// [`Parser::with_intrinsic_attribute_bool()`].
+///
+/// Most callers only need a [`ModificationContext`], which converts into this
+/// type, so a bare context can be passed wherever these options are expected:
+///
+/// ```
+/// use asciidoc_parser::{
+///     Parser,
+///     parser::{IntrinsicAttributeOptions, ModificationContext},
+/// };
+///
+/// let parser = Parser::default()
+///     // Rejected document assignments record a warning.
+///     .with_intrinsic_attribute("product", "Widget", ModificationContext::ApiOnly)
+///     // Rejected document assignments are dropped without a warning.
+///     .with_intrinsic_attribute(
+///         "backend",
+///         "html5",
+///         IntrinsicAttributeOptions::new(ModificationContext::ApiOnly).silent_when_locked(true),
+///     );
+/// ```
+///
+/// This struct is `non_exhaustive`: further options may be added as the parser
+/// grows. Build it with [`new()`](Self::new) (or from a
+/// [`ModificationContext`]) and adjust it with its builder methods.
+///
+/// [`Parser::with_intrinsic_attribute()`]: crate::Parser::with_intrinsic_attribute
+/// [`Parser::with_intrinsic_attribute_bool()`]: crate::Parser::with_intrinsic_attribute_bool
+#[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
+#[non_exhaustive]
+pub struct IntrinsicAttributeOptions {
+    /// Establishes whether the value can be subsequently modified by the
+    /// document header and/or in the document body.
+    pub modification_context: ModificationContext,
+
+    /// Whether a document header or body assignment that
+    /// [`modification_context`](Self::modification_context) does not permit is
+    /// dropped *silently*, with no `AttributeValueIsLocked` warning. When
+    /// `false` (the default), such an assignment records that warning. Either
+    /// way the rejected write leaves the value unchanged.
+    ///
+    /// This reproduces Asciidoctor's *silent* safe-mode attribute
+    /// restrictions: under `SERVER`/`SECURE`, a document assignment of a
+    /// restricted conversion attribute (`backend`, `doctype`, `docinfo`,
+    /// `source-highlighter`) is simply dropped, with no diagnostic. Seed such
+    /// an attribute as a silent [`ApiOnly`](ModificationContext::ApiOnly)
+    /// intrinsic to lock it against document assignment without warning.
+    pub silent_when_locked: bool,
+}
+
+impl IntrinsicAttributeOptions {
+    /// Creates options with the given modification context. A rejected
+    /// document assignment records a warning (see
+    /// [`silent_when_locked()`](Self::silent_when_locked)).
+    #[must_use]
+    pub const fn new(modification_context: ModificationContext) -> Self {
+        Self {
+            modification_context,
+            silent_when_locked: false,
+        }
+    }
+
+    /// Sets whether a disallowed document assignment is dropped without a
+    /// warning. See the [field](Self#structfield.silent_when_locked) of the
+    /// same name.
+    #[must_use]
+    pub const fn silent_when_locked(mut self, silent_when_locked: bool) -> Self {
+        self.silent_when_locked = silent_when_locked;
+        self
+    }
+}
+
+impl From<ModificationContext> for IntrinsicAttributeOptions {
+    fn from(modification_context: ModificationContext) -> Self {
+        Self::new(modification_context)
+    }
+}

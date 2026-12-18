@@ -28,9 +28,9 @@ use crate::{
     parser::{
         AllowableValue, AttrMap, AttributeValue, DatetimeContext, DefaultPathResolver,
         DocinfoFileHandler, ExpansionCharge, HtmlInlineRenderer, ImageFileHandler,
-        IncludeFileHandler, InlineRenderer, ModificationContext, PathResolver, ReferenceTime,
-        RenderConfig, RenderContext, RenderSnapshot, ResolvedAttributes, SafeMode, SourceLine,
-        SourceMap, SvgFileHandler, XrefSignifier,
+        IncludeFileHandler, InlineRenderer, IntrinsicAttributeOptions, ModificationContext,
+        PathResolver, ReferenceTime, RenderConfig, RenderContext, RenderSnapshot,
+        ResolvedAttributes, SafeMode, SourceLine, SourceMap, SvgFileHandler, XrefSignifier,
         attribute_expansion::{AttributeExpansionBudget, DEFAULT_MAX_ATTRIBUTE_EXPANSION_SIZE},
         built_in_attrs::{
             built_in_attr, built_in_default_values, derived_backend_value,
@@ -857,6 +857,42 @@ impl Parser {
     /// character sequences that have ambiguous or potentially unintended
     /// meanings. For that reason, a caller is advised to review the warnings
     /// provided via the [`warnings()`] iterator.
+    ///
+    /// # Example
+    ///
+    /// ```
+    /// use asciidoc_parser::{
+    ///     Parser,
+    ///     blocks::{FindBlocks, IsBlock},
+    ///     document::InterpretedValue,
+    ///     warnings::WarningType,
+    /// };
+    ///
+    /// let mut parser = Parser::default();
+    /// let doc = parser.parse("= Release Notes\n:version: 1.2\n\nVersion {version} is out.\n");
+    ///
+    /// assert_eq!(doc.doctitle(), Some("Release Notes"));
+    /// assert_eq!(
+    ///     doc.attribute_value("version"),
+    ///     InterpretedValue::Value("1.2".to_owned())
+    /// );
+    ///
+    /// // The document's top-level blocks, each with its inline content
+    /// // already rendered to HTML (attribute references included).
+    /// let blocks: Vec<_> = doc.child_blocks().collect();
+    /// assert_eq!(blocks.len(), 1);
+    /// assert_eq!(blocks[0].resolved_context().as_ref(), "paragraph");
+    /// assert_eq!(
+    ///     blocks[0].rendered_html_content(),
+    ///     Some("Version 1.2 is out.")
+    /// );
+    ///
+    /// // Problems are reported as warnings rather than as a parse failure.
+    /// // (The same parser can be reused; each parse starts afresh.)
+    /// let doc = parser.parse("====\nAn example block that is never closed.\n");
+    /// let warnings: Vec<_> = doc.warnings().map(|w| &w.kind).collect();
+    /// assert_eq!(warnings, [&WarningType::UnterminatedDelimitedBlock]);
+    /// ```
     ///
     /// [`warnings()`]: Document::warnings
     /// [`attribute_value()`]: Self::attribute_value
@@ -1964,9 +2000,12 @@ impl Parser {
     /// (e.g., `safe-mode-name`), and information about the user’s environment
     /// (e.g., `user-home`).
     ///
-    /// The [`modification_context`](ModificationContext) establishes whether
-    /// the value can be subsequently modified by the document header and/or in
-    /// the document body.
+    /// `options` is usually just a [`ModificationContext`], which establishes
+    /// whether the value can be subsequently modified by the document header
+    /// and/or in the document body. Pass an [`IntrinsicAttributeOptions`] to
+    /// adjust further behavior, such as dropping a disallowed document
+    /// assignment [silently](IntrinsicAttributeOptions::silent_when_locked)
+    /// instead of recording an `AttributeValueIsLocked` warning.
     ///
     /// A single trailing `@` on `value` is AsciiDoc's *soft-set* modifier: it
     /// is stripped from the stored value and marks the attribute as
@@ -1978,88 +2017,64 @@ impl Parser {
     ///
     /// Subsequent calls to this function or [`with_intrinsic_attribute_bool()`]
     /// are always permitted. The last such call for any given attribute name
-    /// takes precendence.
+    /// takes precedence.
     ///
     /// [intrinsic attribute]: https://docs.asciidoctor.org/asciidoc/latest/attributes/document-attributes-ref/#intrinsic-attributes
     ///
     /// [`with_intrinsic_attribute_bool()`]: Self::with_intrinsic_attribute_bool
     #[must_use]
     pub fn with_intrinsic_attribute<N: AsRef<str>, V: AsRef<str>>(
-        mut self,
+        self,
         name: N,
         value: V,
-        modification_context: ModificationContext,
+        options: impl Into<IntrinsicAttributeOptions>,
     ) -> Self {
-        let name = alias_attr_name(name.as_ref().to_lowercase());
+        let options = options.into();
 
         let (value, modification_context) =
-            apply_soft_set_modifier(value.as_ref(), modification_context);
+            apply_soft_set_modifier(value.as_ref(), options.modification_context);
 
-        let value = InterpretedValue::Value(value);
-        let attribute_value = AttributeValue {
-            allowable_value: AllowableValue::Any,
-            modification_context,
-            silent_when_locked: false,
-            value: value.clone(),
-        };
-
-        self.attribute_values.insert(name.clone(), attribute_value);
-
-        self.apply_title_visibility_linkage(&name, &value, modification_context, false, None);
-
-        self.capture_attribute_baseline();
-
-        self
+        self.set_intrinsic_attribute(
+            name.as_ref(),
+            InterpretedValue::Value(value),
+            IntrinsicAttributeOptions {
+                modification_context,
+                ..options
+            },
+        )
     }
 
-    /// Sets the value of an [intrinsic attribute], rejecting any disallowed
-    /// subsequent write *silently*.
-    ///
-    /// This behaves exactly like [`with_intrinsic_attribute()`] except that a
-    /// document header or body assignment that the
-    /// [`modification_context`](ModificationContext) does not permit is dropped
-    /// with **no** `AttributeValueIsLocked` warning, instead of recording one.
-    /// The rejected write is otherwise handled identically (the value is left
-    /// unchanged).
-    ///
-    /// This reproduces Asciidoctor's *silent* safe-mode attribute restrictions:
-    /// under `SERVER`/`SECURE`, a document assignment of a restricted
-    /// conversion attribute (`backend`, `doctype`, `docinfo`,
-    /// `source-highlighter`) is simply dropped, with no diagnostic. Seed
-    /// such an attribute as an [`ApiOnly`](ModificationContext::ApiOnly)
-    /// silent intrinsic to lock it against document assignment without
-    /// warning.
-    ///
-    /// Subsequent calls to this function or the other
-    /// `with_intrinsic_attribute` variants are always permitted. The last
-    /// such call for any given attribute name takes precedence.
-    ///
-    /// [intrinsic attribute]: https://docs.asciidoctor.org/asciidoc/latest/attributes/document-attributes-ref/#intrinsic-attributes
-    ///
-    /// [`with_intrinsic_attribute()`]: Self::with_intrinsic_attribute
-    #[must_use]
-    pub fn with_intrinsic_attribute_silent<N: AsRef<str>, V: AsRef<str>>(
+    /// Stores an intrinsic attribute's already-interpreted value. Shared by
+    /// [`with_intrinsic_attribute()`](Self::with_intrinsic_attribute) and
+    /// [`with_intrinsic_attribute_bool()`](Self::with_intrinsic_attribute_bool).
+    fn set_intrinsic_attribute(
         mut self,
-        name: N,
-        value: V,
-        modification_context: ModificationContext,
+        name: &str,
+        value: InterpretedValue,
+        options: IntrinsicAttributeOptions,
     ) -> Self {
-        let name = alias_attr_name(name.as_ref().to_lowercase());
+        let IntrinsicAttributeOptions {
+            modification_context,
+            silent_when_locked,
+        } = options;
 
-        let (value, modification_context) =
-            apply_soft_set_modifier(value.as_ref(), modification_context);
-
-        let value = InterpretedValue::Value(value);
+        let name = alias_attr_name(name.to_lowercase());
         let attribute_value = AttributeValue {
             allowable_value: AllowableValue::Any,
             modification_context,
-            silent_when_locked: true,
+            silent_when_locked,
             value: value.clone(),
         };
 
         self.attribute_values.insert(name.clone(), attribute_value);
 
-        self.apply_title_visibility_linkage(&name, &value, modification_context, true, None);
+        self.apply_title_visibility_linkage(
+            &name,
+            &value,
+            modification_context,
+            silent_when_locked,
+            None,
+        );
 
         self.capture_attribute_baseline();
 
@@ -2620,94 +2635,30 @@ impl Parser {
     /// (e.g., `safe-mode-name`), and information about the user’s environment
     /// (e.g., `user-home`).
     ///
-    /// The [`modification_context`](ModificationContext) establishes whether
-    /// the value can be subsequently modified by the document header and/or in
-    /// the document body.
+    /// `options` is usually just a [`ModificationContext`]; see
+    /// [`with_intrinsic_attribute()`] and [`IntrinsicAttributeOptions`].
     ///
     /// Subsequent calls to this function or [`with_intrinsic_attribute()`] are
     /// always permitted. The last such call for any given attribute name takes
-    /// precendence.
+    /// precedence.
     ///
     /// [intrinsic attribute]: https://docs.asciidoctor.org/asciidoc/latest/attributes/document-attributes-ref/#intrinsic-attributes
     ///
     /// [`with_intrinsic_attribute()`]: Self::with_intrinsic_attribute
     #[must_use]
     pub fn with_intrinsic_attribute_bool<N: AsRef<str>>(
-        mut self,
+        self,
         name: N,
         value: bool,
-        modification_context: ModificationContext,
+        options: impl Into<IntrinsicAttributeOptions>,
     ) -> Self {
-        let name = alias_attr_name(name.as_ref().to_lowercase());
         let value = if value {
             InterpretedValue::Set
         } else {
             InterpretedValue::Unset
         };
-        let attribute_value = AttributeValue {
-            allowable_value: AllowableValue::Any,
-            modification_context,
-            silent_when_locked: false,
-            value: value.clone(),
-        };
 
-        self.attribute_values.insert(name.clone(), attribute_value);
-
-        self.apply_title_visibility_linkage(&name, &value, modification_context, false, None);
-
-        self.capture_attribute_baseline();
-
-        self
-    }
-
-    /// Sets the value of an [intrinsic attribute] from a boolean flag,
-    /// rejecting any disallowed subsequent write *silently*.
-    ///
-    /// This behaves exactly like [`with_intrinsic_attribute_bool()`] except
-    /// that a document header or body assignment that the
-    /// [`modification_context`](ModificationContext) does not permit is dropped
-    /// with **no** `AttributeValueIsLocked` warning, instead of recording one.
-    /// See [`with_intrinsic_attribute_silent()`] for the motivating use case
-    /// (Asciidoctor's silent safe-mode attribute restrictions).
-    ///
-    /// A boolean `true` is interpreted as "set." A boolean `false` is
-    /// interpreted as "unset."
-    ///
-    /// Subsequent calls to this function or the other
-    /// `with_intrinsic_attribute` variants are always permitted. The last
-    /// such call for any given attribute name takes precedence.
-    ///
-    /// [intrinsic attribute]: https://docs.asciidoctor.org/asciidoc/latest/attributes/document-attributes-ref/#intrinsic-attributes
-    ///
-    /// [`with_intrinsic_attribute_bool()`]: Self::with_intrinsic_attribute_bool
-    /// [`with_intrinsic_attribute_silent()`]: Self::with_intrinsic_attribute_silent
-    #[must_use]
-    pub fn with_intrinsic_attribute_bool_silent<N: AsRef<str>>(
-        mut self,
-        name: N,
-        value: bool,
-        modification_context: ModificationContext,
-    ) -> Self {
-        let name = alias_attr_name(name.as_ref().to_lowercase());
-        let value = if value {
-            InterpretedValue::Set
-        } else {
-            InterpretedValue::Unset
-        };
-        let attribute_value = AttributeValue {
-            allowable_value: AllowableValue::Any,
-            modification_context,
-            silent_when_locked: true,
-            value: value.clone(),
-        };
-
-        self.attribute_values.insert(name.clone(), attribute_value);
-
-        self.apply_title_visibility_linkage(&name, &value, modification_context, true, None);
-
-        self.capture_attribute_baseline();
-
-        self
+        self.set_intrinsic_attribute(name.as_ref(), value, options.into())
     }
 
     /// Pins the reference time (the value of "now") used to compute the
@@ -3991,7 +3942,10 @@ mod tests {
     use crate::{
         blocks::Block,
         inlines::{Anchor, Callout, Footnote, Image, IndexTerm, Ref, Stem, Styled},
-        parser::{CharacterReplacementType, InlineRenderer, SpecialCharacter, XrefRenderParams},
+        parser::{
+            CharacterReplacementType, InlineRenderer, IntrinsicAttributeOptions, SpecialCharacter,
+            XrefRenderParams,
+        },
         strings::CowStr,
         tests::prelude::*,
     };
@@ -4937,10 +4891,10 @@ mod tests {
         // safe-mode-restricted attribute) rejects both a header assignment and
         // a body assignment of the same name, leaving the value
         // unchanged and recording no warning.
-        let mut parser = Parser::default().with_intrinsic_attribute_silent(
+        let mut parser = Parser::default().with_intrinsic_attribute(
             "backend",
             "html5",
-            ModificationContext::ApiOnly,
+            IntrinsicAttributeOptions::new(ModificationContext::ApiOnly).silent_when_locked(true),
         );
 
         let doc = parser.parse(concat!(
@@ -4961,10 +4915,10 @@ mod tests {
 
     #[test]
     fn silently_locked_bool_intrinsic_rejects_without_warning() {
-        let mut parser = Parser::default().with_intrinsic_attribute_bool_silent(
+        let mut parser = Parser::default().with_intrinsic_attribute_bool(
             "sectids",
             true,
-            ModificationContext::ApiOnly,
+            IntrinsicAttributeOptions::new(ModificationContext::ApiOnly).silent_when_locked(true),
         );
 
         let doc = parser.parse(concat!("= Title\n", ":!sectids:\n"));
@@ -4977,10 +4931,10 @@ mod tests {
     fn silently_locked_bool_intrinsic_false_is_unset() {
         // A `false` flag records an `Unset` tombstone, and a locked (`ApiOnly`)
         // attribute rejects a document body reassignment without warning.
-        let mut parser = Parser::default().with_intrinsic_attribute_bool_silent(
+        let mut parser = Parser::default().with_intrinsic_attribute_bool(
             "sectids",
             false,
-            ModificationContext::ApiOnly,
+            IntrinsicAttributeOptions::new(ModificationContext::ApiOnly).silent_when_locked(true),
         );
 
         let doc = parser.parse(concat!("= Title\n", ":sectids:\n"));
