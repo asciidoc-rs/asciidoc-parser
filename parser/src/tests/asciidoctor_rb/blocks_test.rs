@@ -7375,12 +7375,6 @@ mod source_code {
         );
     }
 
-    // NOTE: divergence from Asciidoctor. This crate does not split a fenced
-    // code block's info string on the comma, so `ruby,numbered` becomes the
-    // language rather than language `ruby` plus a line-numbering option. Kept
-    // `#[ignore]`d with the Ruby-intended assertions.
-    // TODO: parse the fenced code info string into language and options.
-    #[ignore]
     #[test]
     fn should_support_fenced_code_blocks_with_languages_and_numbering() {
         verifies!(

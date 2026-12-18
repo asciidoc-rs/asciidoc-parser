@@ -588,8 +588,16 @@ impl<'src> ElementAttribute<'src> {
     /// block acquires from its fence or from the `source-language` document
     /// attribute rather than from its own attribute list.
     pub(crate) fn synthesized_language(value: CowStr<'src>) -> Self {
+        Self::synthesized_named("language", value)
+    }
+
+    /// Synthesize a named attribute `name` with value `value`, appearing
+    /// nowhere in the document's own attribute list. Used for the `linenums`
+    /// attribute a fenced code block's info string (`` ```ruby,numbered ``)
+    /// requests.
+    pub(crate) fn synthesized_named(name: &'static str, value: CowStr<'src>) -> Self {
         Self {
-            name: Some(CowStr::from("language")),
+            name: Some(CowStr::from(name)),
             value,
             shorthand_item_indices: vec![],
             positional_index: None,
