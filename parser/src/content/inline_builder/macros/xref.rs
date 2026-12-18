@@ -19,7 +19,7 @@ use crate::{
     },
     content::{
         inline_builder::{
-            quotes::{LevelContext, Piece, source_slice},
+            quotes::{LevelContext, LevelSlicer, Piece},
             special_chars::Masked,
         },
         xref_target::{
@@ -195,7 +195,14 @@ pub(super) fn xref_macros_level<'src>(
         return nodes;
     }
 
-    let matches = find_xref_matches(&nodes, s, pieces, root, parser, specials);
+    let matches = find_xref_matches(
+        &nodes,
+        s,
+        pieces,
+        &mut LevelSlicer::new(root),
+        parser,
+        specials,
+    );
 
     if matches.is_empty() {
         return nodes;
@@ -411,7 +418,7 @@ fn find_xref_matches<'src>(
     nodes: &[InlineNode<'src>],
     s: &str,
     pieces: &[Piece],
-    root: Span<'src>,
+    slicer: &mut LevelSlicer<'src>,
     parser: &Parser,
     specials: ComputedSpecials,
 ) -> Vec<MacroMatch<'src>> {
@@ -501,11 +508,11 @@ fn find_xref_matches<'src>(
         // carries a dangerous scheme, which is then left literal.
         let node = match groups {
             XrefGroups::Shorthand { inner } => {
-                build_xref_shorthand_node(inner, &full, nodes, s, pieces, root, parser)
+                build_xref_shorthand_node(inner, &full, nodes, s, pieces, slicer, parser)
             }
 
             XrefGroups::Macro { target, text } => build_xref_node(
-                target, text, &full, nodes, s, pieces, root, parser, specials,
+                target, text, &full, nodes, s, pieces, slicer, parser, specials,
             ),
         };
 
@@ -671,7 +678,7 @@ fn build_xref_node<'src>(
     nodes: &[InlineNode<'src>],
     s: &str,
     pieces: &[Piece],
-    root: Span<'src>,
+    slicer: &mut LevelSlicer<'src>,
     parser: &Parser,
     specials: ComputedSpecials,
 ) -> Option<InlineNode<'src>> {
@@ -690,13 +697,16 @@ fn build_xref_node<'src>(
     // match deferred instead.
     let restored_target = restored_range(target_str, target, nodes, pieces, parser);
 
-    let (target, derived) = xref_target_and_derived(restored_target.as_ref(), true, root, parser)?;
+    let (target, derived) =
+        xref_target_and_derived(restored_target.as_ref(), true, slicer.root(), parser)?;
+
+    // The construct's own location first: the text lies inside it, and
+    // slicing in ascending order keeps `slicer` moving forward.
+    let location = slicer.source_slice(pieces, full.clone());
 
     let raw_text = s.get(text.clone()).unwrap_or_default();
     let (children, window, roles, xrefstyle) =
-        xref_macro_text(raw_text, text, nodes, pieces, root, parser, specials);
-
-    let location = source_slice(pieces, full.clone(), root);
+        xref_macro_text(raw_text, text, nodes, pieces, slicer, parser, specials);
 
     Some(InlineNode::Ref(Box::new(Ref {
         variant: RefVariant::Xref,
@@ -742,7 +752,7 @@ fn xref_macro_text<'src>(
     text_range: std::ops::Range<usize>,
     nodes: &[InlineNode<'src>],
     pieces: &[Piece],
-    root: Span<'src>,
+    slicer: &mut LevelSlicer<'src>,
     parser: &Parser,
     specials: ComputedSpecials,
 ) -> (
@@ -825,7 +835,7 @@ fn xref_macro_text<'src>(
                     // directly); it falls back to the bracketed text's own
                     // span, the same synthesized-value location policy
                     // `apply_attribute_references` already establishes.
-                    let location = source_slice(pieces, text_range.clone(), root);
+                    let location = slicer.source_slice(pieces, text_range.clone());
 
                     // Each occurrence this value still holds becomes the node
                     // it stands for, so an enclosed span is carried as the
@@ -849,7 +859,7 @@ fn xref_macro_text<'src>(
     }
 
     (
-        plain_xref_text(raw_text, text_range, nodes, pieces, root),
+        plain_xref_text(raw_text, text_range, nodes, pieces, slicer),
         None,
         vec![],
         None,
@@ -864,9 +874,9 @@ fn plain_xref_text<'src>(
     text_range: std::ops::Range<usize>,
     nodes: &[InlineNode<'src>],
     pieces: &[Piece],
-    root: Span<'src>,
+    slicer: &mut LevelSlicer<'src>,
 ) -> Vec<InlineNode<'src>> {
-    macro_text_children(raw_text, text_range, true, nodes, pieces, root)
+    macro_text_children(raw_text, text_range, true, nodes, pieces, slicer)
 }
 
 /// Builds one [`Ref`](InlineNode::Ref)`{Xref}` node from a `<<id>>` shorthand
@@ -934,7 +944,7 @@ fn build_xref_shorthand_node<'src>(
     nodes: &[InlineNode<'src>],
     s: &str,
     pieces: &[Piece],
-    root: Span<'src>,
+    slicer: &mut LevelSlicer<'src>,
     parser: &Parser,
 ) -> Option<InlineNode<'src>> {
     // The inner crosses no atomic piece (the caller checked), so the match
@@ -969,9 +979,10 @@ fn build_xref_shorthand_node<'src>(
     let id_range = inner.start..inner.start + raw_id.len();
     let restored_id = restored_range(raw_id, id_range, nodes, pieces, parser);
 
-    let (target, derived) = xref_target_and_derived(restored_id.trim(), false, root, parser)?;
+    let (target, derived) =
+        xref_target_and_derived(restored_id.trim(), false, slicer.root(), parser)?;
 
-    let location = source_slice(pieces, full.clone(), root);
+    let location = slicer.source_slice(pieces, full.clone());
 
     let children = match comma {
         None => vec![],
@@ -999,7 +1010,7 @@ fn build_xref_shorthand_node<'src>(
             // whitespace-only) text crosses nothing, so it takes the helper's
             // single-child path and keeps the zero-length child the fold keys
             // `provided_text` on.
-            macro_text_children(trimmed, text_range, false, nodes, pieces, root)
+            macro_text_children(trimmed, text_range, false, nodes, pieces, slicer)
         }
     };
 

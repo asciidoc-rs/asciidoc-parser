@@ -16,7 +16,7 @@ use crate::{
     },
     content::inline_builder::{
         fold::{fold_html, fold_stem, render_text},
-        quotes::{LevelContext, Piece, charref_entity, source_slice, text_slice},
+        quotes::{LevelContext, LevelSlicer, Piece, charref_entity},
         special_chars::Masked,
     },
     inlines::{Image, InlineNode, RawForm, RawOrigin},
@@ -146,6 +146,9 @@ fn find_image_matches<'src>(
 ) -> Vec<MacroMatch<'src>> {
     let mut matches = Vec::new();
 
+    // The matches ascend, so one forward-moving slicer serves them all.
+    let mut slicer = LevelSlicer::new(root);
+
     for caps in INLINE_IMAGE_MACRO.captures_iter(s) {
         // `unwrap` on group 0 is safe: a capture always has an overall match.
         #[allow(clippy::unwrap_used)]
@@ -198,7 +201,15 @@ fn find_image_matches<'src>(
             continue;
         }
 
-        let node = build_image_node(&caps, whole.as_str(), &full, pieces, root, parser, nodes);
+        let node = build_image_node(
+            &caps,
+            whole.as_str(),
+            &full,
+            pieces,
+            &mut slicer,
+            parser,
+            nodes,
+        );
 
         matches.push(MacroMatch {
             kind: MacroMatchKind::Node {
@@ -257,6 +268,9 @@ pub(in crate::content::inline_builder) fn range_is_verbatim(
 /// range's own *text* precisely, since `source_slice` only ever offers a
 /// synthesized piece's coarse *location* as a fallback, never its
 /// exact bytes.
+///
+/// [`source_slice`]: crate::content::inline_builder::quotes::source_slice
+/// [`text_slice`]: crate::content::inline_builder::quotes::text_slice
 pub(in crate::content::inline_builder) fn range_is_verbatim_or_synthesized(
     pieces: &[Piece],
     range: &std::ops::Range<usize>,
@@ -616,16 +630,18 @@ pub(in crate::content::inline_builder) fn restorable_body<'a>(
 /// [`into_owned`](Attrlist::into_owned)ed off that temporary and tagged with
 /// the enclosing piece's coarse span. A bracket that *is* verbatim keeps its
 /// `'src` slice, so its attribute values still borrow.
+///
+/// [`text_slice`]: crate::content::inline_builder::quotes::text_slice
 fn build_image_node<'src>(
     caps: &regex::Captures<'_>,
     whole: &str,
     full: &std::ops::Range<usize>,
     pieces: &[Piece],
-    root: Span<'src>,
+    slicer: &mut LevelSlicer<'src>,
     parser: &Parser,
     nodes: &[InlineNode<'src>],
 ) -> InlineNode<'src> {
-    let location = source_slice(pieces, full.clone(), root);
+    let location = slicer.source_slice(pieces, full.clone());
 
     // The macro name (past any — here absent — escape) is `image:` or `icon:`.
     // It is read from the match string rather than `location.data()`, which is
@@ -669,7 +685,8 @@ fn build_image_node<'src>(
             Some((restored, ranges)) => (CowStr::from(restored), ranges),
 
             None => (
-                text_slice(nodes, pieces, m.start()..m.end())
+                slicer
+                    .text_slice(nodes, pieces, m.start()..m.end())
                     .unwrap_or_else(|| CowStr::from(m.as_str().to_string())),
                 Vec::new(),
             ),
@@ -680,7 +697,7 @@ fn build_image_node<'src>(
         (m.as_str(), m.start()..m.end())
     });
 
-    let attrlist = bracket_attrlist(bracket_text, bracket_range, nodes, pieces, root, parser);
+    let attrlist = bracket_attrlist(bracket_text, bracket_range, nodes, pieces, slicer, parser);
 
     // The default alt text derives from the target's basename, with `_`/`-`
     // read as spaces, running over the *masked* bytes (the haystack holds the
@@ -940,10 +957,10 @@ fn bracket_attrlist<'src>(
     bracket_range: std::ops::Range<usize>,
     nodes: &[InlineNode<'_>],
     pieces: &[Piece],
-    root: Span<'src>,
+    slicer: &mut LevelSlicer<'src>,
     parser: &Parser,
 ) -> Attrlist<'src> {
-    let bracket = source_slice(pieces, bracket_range.clone(), root);
+    let bracket = slicer.source_slice(pieces, bracket_range.clone());
 
     if bracket_range.is_empty() {
         // An empty attribute list carries no bytes to slice, so it parses from

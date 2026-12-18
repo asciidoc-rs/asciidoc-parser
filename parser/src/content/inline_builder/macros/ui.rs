@@ -11,7 +11,7 @@ use super::{
 use crate::{
     Span,
     content::inline_builder::{
-        quotes::{LevelContext, Piece, source_slice, text_slice},
+        quotes::{LevelContext, LevelSlicer, Piece},
         special_chars::Masked,
     },
     inlines::{InlineNode, Ui, UiKind},
@@ -172,7 +172,7 @@ pub(super) fn kbd_btn_macros_level<'src>(
         return nodes;
     }
 
-    let matches = find_kbd_btn_matches(&nodes, s, pieces, root);
+    let matches = find_kbd_btn_matches(&nodes, s, pieces, &mut LevelSlicer::new(root));
 
     if matches.is_empty() {
         return nodes;
@@ -189,7 +189,7 @@ fn find_kbd_btn_matches<'src>(
     nodes: &[InlineNode<'src>],
     s: &str,
     pieces: &[Piece],
-    root: Span<'src>,
+    slicer: &mut LevelSlicer<'src>,
 ) -> Vec<MacroMatch<'src>> {
     let mut matches = Vec::new();
 
@@ -245,7 +245,7 @@ fn find_kbd_btn_matches<'src>(
             continue;
         }
 
-        let node = build_kbd_btn_node(&caps, &full, pieces, root);
+        let node = build_kbd_btn_node(&caps, &full, pieces, slicer);
 
         matches.push(MacroMatch {
             kind: MacroMatchKind::Node {
@@ -279,9 +279,9 @@ fn build_kbd_btn_node<'src>(
     caps: &regex::Captures<'_>,
     full: &std::ops::Range<usize>,
     pieces: &[Piece],
-    root: Span<'src>,
+    slicer: &mut LevelSlicer<'src>,
 ) -> InlineNode<'src> {
-    let location = source_slice(pieces, full.clone(), root);
+    let location = slicer.source_slice(pieces, full.clone());
 
     // Group 2 is the macro name; group 3 the bracketed content. Both always
     // participate in a non-escaped match.
@@ -344,7 +344,7 @@ pub(super) fn menu_macros_level<'src>(
         return nodes;
     }
 
-    let matches = find_menu_matches(&nodes, s, pieces, root);
+    let matches = find_menu_matches(&nodes, s, pieces, &mut LevelSlicer::new(root));
 
     if matches.is_empty() {
         return nodes;
@@ -381,7 +381,7 @@ fn find_menu_matches<'src>(
     nodes: &[InlineNode<'src>],
     s: &str,
     pieces: &[Piece],
-    root: Span<'src>,
+    slicer: &mut LevelSlicer<'src>,
 ) -> Vec<MacroMatch<'src>> {
     let mut matches = Vec::new();
 
@@ -417,7 +417,7 @@ fn find_menu_matches<'src>(
             continue;
         }
 
-        let node = build_menu_node(&caps, &full, pieces, root, nodes);
+        let node = build_menu_node(&caps, &full, pieces, slicer, nodes);
 
         matches.push(MacroMatch {
             kind: MacroMatchKind::Node {
@@ -444,11 +444,13 @@ fn find_menu_matches<'src>(
 /// (`menu:F&le[Save]`'s name is `F&amp;le` on both sides). The submenu path
 /// and trailing item are split out
 /// of that same match string (owned, because a split part is trimmed).
+///
+/// [`text_slice`]: crate::content::inline_builder::quotes::text_slice
 fn build_menu_node<'src>(
     caps: &regex::Captures<'_>,
     full: &std::ops::Range<usize>,
     pieces: &[Piece],
-    root: Span<'src>,
+    slicer: &mut LevelSlicer<'src>,
     nodes: &[InlineNode<'src>],
 ) -> InlineNode<'src> {
     // Group 1 (the menu name) is mandatory in the pattern; group 2 (the items)
@@ -456,9 +458,10 @@ fn build_menu_node<'src>(
     #[allow(clippy::unwrap_used)]
     let name = caps.get(1).unwrap();
 
-    let location = source_slice(pieces, full.clone(), root);
+    let location = slicer.source_slice(pieces, full.clone());
 
-    let menu = text_slice(nodes, pieces, name.start()..name.end())
+    let menu = slicer
+        .text_slice(nodes, pieces, name.start()..name.end())
         .unwrap_or_else(|| CowStr::from(name.as_str().to_string()));
 
     let (submenus, item) = split_menu_items(caps.get(2).map(|m| m.as_str()));

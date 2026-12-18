@@ -5,7 +5,7 @@ use regex::Captures;
 use super::{
     macros::{MacroMatch, MacroMatchKind, rebuild_macro_level},
     passthrough_step::passthrough_text,
-    quotes::{Piece, build_match_string, emit_range, single_text_value, source_slice},
+    quotes::{LevelSlicer, Piece, build_match_string, single_text_value},
     special_chars::Masked,
 };
 use crate::{
@@ -158,7 +158,7 @@ pub(super) fn apply_stem<'src>(
         return nodes;
     }
 
-    let matches = find_stem_matches(&s, &nodes, &pieces, root, parser);
+    let matches = find_stem_matches(&s, &nodes, &pieces, &mut LevelSlicer::new(root), parser);
 
     if matches.is_empty() {
         return nodes;
@@ -174,7 +174,7 @@ fn find_stem_matches<'src>(
     s: &str,
     nodes: &[InlineNode<'src>],
     pieces: &[Piece],
-    root: Span<'src>,
+    slicer: &mut LevelSlicer<'src>,
     parser: &Parser,
 ) -> Vec<MacroMatch<'src>> {
     let mut matches = Vec::new();
@@ -197,7 +197,7 @@ fn find_stem_matches<'src>(
             continue;
         }
 
-        let node = match build_stem_node(&caps, &full, nodes, pieces, root, parser) {
+        let node = match build_stem_node(&caps, &full, nodes, pieces, slicer, parser) {
             Some(node) => node,
 
             // A deferred macro — an explicit substitution list whose steps need
@@ -230,15 +230,17 @@ fn find_stem_matches<'src>(
 /// (`stem:[+++<b>x</b>+++]`) — the case `apply_stem`'s own doc comment
 /// explains the extraction ordering exists to support.
 /// [`stem_expression_value`] does the actual reconstruction.
+///
+/// [`emit_range`]: crate::content::inline_builder::quotes::emit_range
 fn build_stem_node<'src>(
     caps: &Captures<'_>,
     full: &std::ops::Range<usize>,
     nodes: &[InlineNode<'src>],
     pieces: &[Piece],
-    root: Span<'src>,
+    slicer: &mut LevelSlicer<'src>,
     parser: &Parser,
 ) -> Option<InlineNode<'src>> {
-    let location = source_slice(pieces, full.clone(), root);
+    let location = slicer.source_slice(pieces, full.clone());
 
     let notation = match &caps[2] {
         "latexmath" => StemNotation::LatexMath,
@@ -258,9 +260,9 @@ fn build_stem_node<'src>(
     let expr_range = expr_match.start()..expr_match.end();
 
     let mut emitted = Vec::new();
-    emit_range(nodes, pieces, expr_range, &mut emitted);
+    slicer.emit_range(nodes, pieces, expr_range, &mut emitted);
 
-    let subs = resolve_stem_subs(caps.get(3).map(|m| m.as_str()), root, parser);
+    let subs = resolve_stem_subs(caps.get(3).map(|m| m.as_str()), slicer.root(), parser);
 
     // An explicit substitution list naming a step that needs more than one
     // `Text` run of context (Quotes, AttributeReferences,
@@ -312,6 +314,8 @@ fn build_stem_node<'src>(
 /// `subs` is the group the expression's `Text` runs are substituted through —
 /// [`SubstitutionGroup::Stem`] for a bare macro, or the group an explicit
 /// substitution list resolves to (see [`resolve_stem_subs`]).
+///
+/// [`emit_range`]: crate::content::inline_builder::quotes::emit_range
 fn stem_expression_value(
     emitted: &[InlineNode<'_>],
     notation: StemNotation,
