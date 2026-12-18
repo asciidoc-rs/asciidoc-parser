@@ -1495,6 +1495,15 @@ mod verbatim_indent {
     }
 
     #[test]
+    fn passthroughs_survive_reindenting() {
+        // Re-indented content no longer matches its source span, so its
+        // passthroughs are recognized from the adjusted text itself.
+        let (content, _) =
+            parse("[indent=0,subs=+macros]\n----\n  pass:[<b>x</b>] +++<i>y</i>+++\n----\n");
+        assert_eq!(content, "<b>x</b> <i>y</i>");
+    }
+
+    #[test]
     fn pass_block_ignores_indent() {
         let (content, _) = parse("[indent=0]\n++++\n  a\n++++\n");
         assert_eq!(content, "  a");
