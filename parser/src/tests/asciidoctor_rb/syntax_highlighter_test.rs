@@ -52,8 +52,8 @@
 //!   under `SERVER`. `source-highlighter` is not a built-in attribute in this
 //!   crate and is not auto-locked by [`Parser::with_safe_mode`]; the parser
 //!   exposes only the *mechanism* for such secure-attribute stripping
-//!   ([`with_intrinsic_attribute_silent`]), leaving the policy — like the rest
-//!   of the highlighter subsystem — to the downstream converter.
+//!   ([`IntrinsicAttributeOptions::silent_when_locked`]), leaving the policy —
+//!   like the rest of the highlighter subsystem — to the downstream converter.
 //! * *"should read source language from source-language document attribute"*
 //!   and the compat-mode `language` rename assert on rendered `data-lang`
 //!   output, and compat mode is out of scope per this tree's conventions.
@@ -66,7 +66,7 @@
 //! the parser crate.
 //!
 //! [`Parser::with_safe_mode`]: crate::Parser::with_safe_mode
-//! [`with_intrinsic_attribute_silent`]: crate::Parser::with_intrinsic_attribute_silent
+//! [`IntrinsicAttributeOptions::silent_when_locked`]: crate::parser::IntrinsicAttributeOptions::silent_when_locked
 
 use crate::tests::sdd::*;
 
