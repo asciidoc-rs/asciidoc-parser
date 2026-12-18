@@ -593,8 +593,8 @@ impl<'src> ElementAttribute<'src> {
 
     /// Synthesize a named attribute `name` with value `value`, appearing
     /// nowhere in the document's own attribute list. Used for the `linenums`
-    /// attribute a fenced code block's info string (`` ```ruby,numbered ``)
-    /// requests.
+    /// attribute a source block resolves (see
+    /// [`Attrlist::with_linenums`](crate::attributes::Attrlist::with_linenums)).
     pub(crate) fn synthesized_named(name: &'static str, value: CowStr<'src>) -> Self {
         Self {
             name: Some(CowStr::from(name)),

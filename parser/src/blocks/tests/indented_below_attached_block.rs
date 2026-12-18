@@ -200,6 +200,60 @@ fn paragraph_in_description_list_keeps_comment_lines() {
     );
 }
 
+/// A comment or an attribute entry between the blocks does not separate them.
+#[test]
+fn below_comment_or_attribute_entry() {
+    check(
+        "* item\n+\n----\nx\n----\n// c\n indented\n. next",
+        "ulist(list_item(paragraph(item) listing(x) literal(indented) olist(list_item(paragraph(next)))))",
+    );
+
+    check(
+        "* item\n+\n----\nx\n----\n:foo: bar\n indented\n. next",
+        "ulist(list_item(paragraph(item) listing(x) literal(indented) olist(list_item(paragraph(next)))))",
+    );
+
+    check(
+        "term:: def\n+\n----\nx\n----\n// c\n indented\nother:: d",
+        "dlist(list_item(paragraph(def) listing(x) paragraph(indented)) list_item(paragraph(d)))",
+    );
+}
+
+/// The item goes on reading the lines directly below the indented block, as it
+/// does below the attached block.
+#[test]
+fn item_keeps_reading_below_it() {
+    check(
+        "* item\n+\n----\nx\n----\n indented\n[.r]\npara\n* next",
+        "ulist(list_item(paragraph(item) listing(x) literal(indented) paragraph(para)) list_item(paragraph(next)))",
+    );
+}
+
+/// A blank line ends the item after a block whose parser consumes the blank
+/// lines after it, too.
+#[test]
+fn blank_line_consumed_by_block_ends_item() {
+    check(
+        "* item\n+\nimage::a.png[]\n\nmore",
+        "ulist(list_item(paragraph(item) image())) paragraph(more)",
+    );
+
+    check(
+        "* item\n+\ntoc::[]\n\nmore",
+        "ulist(list_item(paragraph(item) toc())) paragraph(more)",
+    );
+
+    check(
+        "* item\n+\n'''\n\nmore",
+        "ulist(list_item(paragraph(item) thematic_break())) paragraph(more)",
+    );
+
+    check(
+        "* item\n+\n[discrete]\n== V\n\nmore",
+        "ulist(list_item(paragraph(item) floating_title())) paragraph(more)",
+    );
+}
+
 /// After a blank line, an indented block is read the way it always was: list
 /// item lines are part of it.
 #[test]

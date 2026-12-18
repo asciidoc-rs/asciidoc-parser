@@ -270,6 +270,11 @@ stages: [ init, verify, deploy ]
                         shorthand_items: &[],
                         value: "yaml"
                     },
+                    ElementAttribute {
+                        name: Some("language"),
+                        value: "yaml",
+                        shorthand_items: &[],
+                    },
                 ],
                 anchor: None,
                 source: Span {
