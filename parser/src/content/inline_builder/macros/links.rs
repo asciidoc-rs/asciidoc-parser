@@ -3093,6 +3093,28 @@ mod tests {
                 r#"See <a href="https://example.org" class="bare">https://example.org</a> for details."#
             );
         }
+
+        #[test]
+        fn a_tab_separated_role_value_renders_one_class_per_role() {
+            // A `role=` value is split on any HTML whitespace (#1496), and
+            // each role is written as its own space-separated class.
+            // Asciidoctor writes the value verbatim (`class="a<TAB>b"`), which
+            // a browser reads as the same two classes — the same normalization
+            // `role="a  b"` already gets.
+            let doc = Parser::default().parse("link:https://example.org[t,role=\"a\tb\"]");
+
+            let rendered = doc
+                .child_blocks()
+                .next()
+                .unwrap()
+                .rendered_html_content()
+                .unwrap();
+
+            assert_eq!(
+                rendered,
+                r#"<a href="https://example.org" class="a b">t</a>"#
+            );
+        }
     }
 
     mod link_macro {

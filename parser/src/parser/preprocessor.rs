@@ -1,5 +1,6 @@
 use std::{
     borrow::Cow,
+    collections::{HashMap, HashSet},
     num::IntErrorKind,
     sync::{Arc, LazyLock, Mutex, PoisonError},
 };
@@ -2533,8 +2534,11 @@ fn select_by_tags(text: &str, spec: &str) -> (String, Vec<TagFilterDiagnostic>) 
     let mut diagnostics: Vec<TagFilterDiagnostic> = vec![];
 
     // Build the ordered set of tag directives, mapping each name to whether it
-    // is included (`true`) or excluded (`!name` -> `false`).
-    let mut inc_tags: Vec<(String, bool)> = vec![];
+    // is included (`true`) or excluded (`!name` -> `false`). A repeated name
+    // keeps its first position but takes the last directive's value; the
+    // index map keeps that deduplication linear in the number of entries.
+    let mut inc_tags: Vec<(&str, bool)> = vec![];
+    let mut inc_index: HashMap<&str, usize> = HashMap::new();
     for entry in split_delimited_value(spec) {
         let (name, include) = match entry.strip_prefix('!') {
             Some(name) => (name, false),
@@ -2545,30 +2549,36 @@ fn select_by_tags(text: &str, spec: &str) -> (String, Vec<TagFilterDiagnostic>) 
         if name.is_empty() {
             continue;
         }
-        match inc_tags.iter_mut().find(|(n, _)| n == name) {
+        match inc_index.get(name).and_then(|&i| inc_tags.get_mut(i)) {
             Some(existing) => existing.1 = include,
-            None => inc_tags.push((name.to_string(), include)),
+            None => {
+                inc_index.insert(name, inc_tags.len());
+                inc_tags.push((name, include));
+            }
         }
     }
 
     // The set of requested, non-negated tag names (excluding the `*`/`**`
     // wildcards), in request order — used to report any that are never found.
-    let requested_named: Vec<String> = inc_tags
+    let requested_named: Vec<&str> = inc_tags
         .iter()
-        .filter(|(name, include)| *include && name != "*" && name != "**")
-        .map(|(name, _)| name.clone())
+        .filter(|(name, include)| *include && *name != "*" && *name != "**")
+        .map(|(name, _)| *name)
         .collect();
 
     // Every tag name opened by a `tag::` directive in the file, so a requested
     // tag that does appear is not reported as missing.
-    let mut seen_tags: Vec<String> = vec![];
+    let mut seen_tags: HashSet<&str> = HashSet::new();
 
     // Resolve the base selection (whether lines outside any tag are kept) and
     // the wildcard (the default selection for an unnamed tagged region), then
     // remove the wildcard entries from the named set. This mirrors Asciidoctor.
-    let take = |tags: &mut Vec<(String, bool)>, name: &str| -> Option<bool> {
+    //
+    // `take` is linear, but it runs at most twice, so this stays linear
+    // overall.
+    let take = |tags: &mut Vec<(&str, bool)>, name: &str| -> Option<bool> {
         tags.iter()
-            .position(|(n, _)| n == name)
+            .position(|(n, _)| *n == name)
             .map(|i| tags.remove(i).1)
     };
 
@@ -2582,8 +2592,8 @@ fn select_by_tags(text: &str, spec: &str) -> (String, Vec<TagFilterDiagnostic>) 
         } else if !double && inc_tags.first().map(|(_, v)| *v) == Some(false) {
             wildcard = Some(true);
         }
-    } else if inc_tags.iter().any(|(n, _)| n == "*") {
-        if inc_tags.first().map(|(n, _)| n.as_str()) == Some("*") {
+    } else if inc_index.contains_key("*") {
+        if inc_tags.first().map(|(n, _)| *n) == Some("*") {
             let single = take(&mut inc_tags, "*").unwrap_or(false);
             wildcard = Some(single);
             base_select = !single;
@@ -2597,7 +2607,9 @@ fn select_by_tags(text: &str, spec: &str) -> (String, Vec<TagFilterDiagnostic>) 
         base_select = !inc_tags.iter().any(|(_, v)| *v);
     }
 
-    let lookup = |name: &str| inc_tags.iter().find(|(n, _)| n == name).map(|(_, v)| *v);
+    // The remaining named directives, keyed by name, so each `tag::` directive
+    // in the file is resolved in constant time.
+    let named_tags: HashMap<&str, bool> = inc_tags.into_iter().collect();
 
     let mut output = String::new();
     let mut select = base_select;
@@ -2641,15 +2653,13 @@ fn select_by_tags(text: &str, spec: &str) -> (String, Vec<TagFilterDiagnostic>) 
                     diagnostics.push(TagFilterDiagnostic::UnexpectedEnd(name.to_string()));
                 }
             } else {
-                if !seen_tags.iter().any(|n| n == name) {
-                    seen_tags.push(name.to_string());
-                }
+                seen_tags.insert(name);
 
                 // Every tagged region is pushed onto the stack so its `end::`
                 // directive matches (and an unclosed region is detected),
                 // regardless of whether it is selected. Only the `select` state
                 // it carries depends on the request.
-                select = if let Some(named) = lookup(name) {
+                select = if let Some(&named) = named_tags.get(name) {
                     named
                 } else if let Some(wildcard) = wildcard {
                     // An unnamed region uses the wildcard default, unless we
@@ -2686,7 +2696,8 @@ fn select_by_tags(text: &str, spec: &str) -> (String, Vec<TagFilterDiagnostic>) 
     // reported together, in the order the tags were requested.
     let missing: Vec<String> = requested_named
         .into_iter()
-        .filter(|name| !seen_tags.iter().any(|n| n == name))
+        .filter(|name| !seen_tags.contains(name))
+        .map(str::to_string)
         .collect();
     if !missing.is_empty() {
         diagnostics.push(TagFilterDiagnostic::NotFound(missing));
@@ -4840,6 +4851,59 @@ mod tests {
     fn tags_single_wildcard_selects_all_regions() {
         // `*` keeps all tagged regions but not untagged lines.
         assert_eq!(include_output("tags=*", TAGGED), "alpha\nbeta\ngamma\n");
+    }
+
+    #[test]
+    fn tags_repeated_name_takes_last_value_at_first_position() {
+        // The later `!b` overrides the earlier `b`.
+        assert_eq!(include_output("tags=a;b;!b", TAGGED), "alpha\ngamma\n");
+        // The later `b` overrides the earlier `!b`.
+        assert_eq!(
+            include_output("tags=!b;a;b", TAGGED),
+            "alpha\nbeta\ngamma\n"
+        );
+
+        // A repeated name keeps its first position: `b` is still the first
+        // entry after `!**` is removed, and it is now an inclusion, so no
+        // wildcard default applies and `a`'s lines are dropped.
+        assert_eq!(include_output("tags=!b;!**;b", TAGGED), "beta\n");
+        // Whereas a leading exclusion selects every other region.
+        assert_eq!(include_output("tags=!b;!**", TAGGED), "alpha\ngamma\n");
+    }
+
+    /// Selecting by many tag names takes roughly linear time. Each name used to
+    /// be deduplicated, looked up for each `tag::` directive, and checked
+    /// against the tags seen with a linear scan, so 100,000 names took about
+    /// 6 s (issue #1465).
+    #[test]
+    fn tags_with_many_names_select_in_roughly_linear_time() {
+        use std::time::Instant;
+
+        use crate::tests::linear_time::assert_roughly_linear;
+
+        assert_roughly_linear("many tag names", 5_000, |n| {
+            // Request every region, plus as many names that never appear.
+            let spec = (0..2 * n)
+                .map(|i| format!("t{i}"))
+                .collect::<Vec<_>>()
+                .join(";");
+            let text: String = (0..n)
+                .map(|i| format!("// tag::t{i}[]\nline {i}\n// end::t{i}[]\n"))
+                .collect();
+
+            let start = Instant::now();
+            let (output, diagnostics) = super::select_by_tags(&text, &spec);
+            let time = start.elapsed();
+
+            assert_eq!(output.lines().count(), n);
+            // Only the unrequested half is reported, all in one diagnostic.
+            assert!(matches!(
+                diagnostics.as_slice(),
+                [super::TagFilterDiagnostic::NotFound(missing)] if missing.len() == n
+            ));
+
+            time
+        });
     }
 
     #[test]
