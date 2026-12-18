@@ -2370,3 +2370,34 @@ mod bracketed_line_that_cannot_start_an_attrlist {
         assert_eq!(outline(doc.child_blocks()), "paragraph(para)");
     }
 }
+
+mod passthroughs_in_filtered_content {
+    use pretty_assertions_sorted::assert_eq;
+
+    use crate::{
+        Parser,
+        blocks::{FindBlocks, IsBlock},
+    };
+
+    fn rendered(source: &str) -> String {
+        let doc = Parser::default().parse(source);
+        let block = doc.child_blocks().next().unwrap();
+        block.rendered_html_content().unwrap().to_string()
+    }
+
+    #[test]
+    fn paragraph_with_a_dropped_comment_line() {
+        assert_eq!(
+            rendered("pass:[<b>x</b>]\n// c\n+++<i>y</i>+++\n"),
+            "<b>x</b>\n<i>y</i>"
+        );
+    }
+
+    #[test]
+    fn literal_paragraph_with_its_indent_stripped() {
+        assert_eq!(
+            rendered("[subs=+macros]\n  pass:[<b>x</b>]\n  b\n"),
+            "<b>x</b>\nb"
+        );
+    }
+}
