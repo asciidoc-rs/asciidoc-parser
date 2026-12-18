@@ -164,6 +164,28 @@ fn candidate_scan_matches_the_unanchored_reference() {
         "'`a`''`b`'",
         // Dense soup.
         "*a* [b*c]*d* \\*e* [f]#g# `h`' **i**",
+        // Runs of unclosed openers, which the closer check ends early, and
+        // the closer shapes it must still accept or reject exactly as the
+        // pattern does: a delimiter after whitespace, one before a word
+        // character, one before a non-ASCII word or non-word character, a
+        // lone valid closer after the run, and one only *inside* an
+        // attribute list whose own construct opens after it.
+        "*a *a *a ",
+        "*a b\n*a b\n",
+        "_a _a `a `a #a #a \"`a \"`a '`a '`a",
+        "*a*a *a*a",
+        "*a *a *a b*",
+        "*a *a *aé*",
+        "*a *a *a*é",
+        "*a *a *a*→",
+        "* * * x*",
+        "**a **a **a",
+        "^a ^a ~a ~a",
+        "[*a [*a [*a",
+        "[x *b* ]*c",
+        "[x *b* ]*c *d*",
+        "[a]*b [c]*d*",
+        "x] [a]*b*",
     ];
 
     for sub in quote_subs() {
