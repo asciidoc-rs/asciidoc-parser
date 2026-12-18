@@ -704,7 +704,10 @@ fn add_block_with_title<'a>(parent: &mut VirtualNode, block: &'a Block<'a>) {
     // admonitions render it inside the content cell; a collapsible block
     // renders it as the `<summary>` toggle text; a sidebar renders it as
     // the first child of its `div.content` wrapper; an example block
-    // renders it as a numbered caption before its `div.content` wrapper.
+    // renders it as a numbered caption before its `div.content` wrapper; a
+    // raw delimited block (listing, literal, pass, stem, …) and a media block
+    // (image, video, audio) render it, with any caption prefix, inside their
+    // own wrapper.
     let handles_title_internally = is_collapsible(block)
         || is_sidebar(block)
         || is_example(block)
@@ -712,7 +715,12 @@ fn add_block_with_title<'a>(parent: &mut VirtualNode, block: &'a Block<'a>) {
         || matches!(block, Block::Simple(simple) if is_listing_paragraph(simple))
         || matches!(
             block,
-            Block::List(_) | Block::Table(_) | Block::Admonition(_) | Block::Quote(_)
+            Block::List(_)
+                | Block::Table(_)
+                | Block::Admonition(_)
+                | Block::Quote(_)
+                | Block::RawDelimited(_)
+                | Block::Media(_)
         );
 
     // Build the title as a separate div element with class="title" if the
@@ -2965,6 +2973,41 @@ mod tests {
             caption.text.as_deref(),
             Some("Table 1. A table with a title")
         );
+    }
+
+    #[test]
+    fn titled_raw_delimited_block_renders_title_once() {
+        let doc = Parser::default().parse(".Title\n----\nx\n----\n");
+        let vdom = doc.to_virtual_dom();
+
+        // The title is not emitted as a sibling of the block…
+        assert_eq!(vdom.children.len(), 1);
+
+        // …only inside the block wrapper, before the `<pre>`.
+        let listing = &vdom.children[0];
+        assert!(listing.classes.contains(&"listingblock".to_string()));
+        assert_eq!(listing.children.len(), 2);
+
+        let title = &listing.children[0];
+        assert!(title.classes.contains(&"title".to_string()));
+        assert_eq!(title.text.as_deref(), Some("Title"));
+        assert_eq!(listing.children[1].tag, "pre");
+
+        assert_xpath(&doc, "//*[@class=\"title\"]", 1);
+    }
+
+    #[test]
+    fn titled_media_block_renders_title_once() {
+        let doc = Parser::default().parse(".Title\nimage::a.png[]\n");
+        let vdom = doc.to_virtual_dom();
+
+        assert_eq!(vdom.children.len(), 1);
+
+        let image = &vdom.children[0];
+        assert!(image.classes.contains(&"imageblock".to_string()));
+
+        assert_xpath(&doc, "//*[@class=\"title\"][text()=\"Figure 1. Title\"]", 1);
+        assert_xpath(&doc, "//*[@class=\"title\"]", 1);
     }
 
     #[test]

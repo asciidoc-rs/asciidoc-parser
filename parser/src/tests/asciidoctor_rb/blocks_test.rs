@@ -3165,12 +3165,6 @@ mod preformatted_blocks {
         assert_eq!(pre_text(&doc), pre_text(&doc2));
     }
 
-    // NOTE: divergence from Asciidoctor. This crate does not treat a block
-    // title whose first character is a period (`..gitignore`) as a title;
-    // Asciidoctor renders the title ".gitignore". Kept `#[ignore]`d.
-    // TODO: allow a leading period in a block title when not followed by a
-    // space.
-    #[ignore]
     #[test]
     fn first_character_of_block_title_may_be_a_period_if_not_followed_by_space() {
         verifies!(
@@ -4427,12 +4421,6 @@ mod math_blocks {
         // Backend-specific test omitted: DocBook (MathML conversion).
     }
 
-    // NOTE: divergence from Asciidoctor. This crate renders the title of a stem
-    // block twice (once as a sibling of the `div.stemblock` and once inside
-    // it), so the document-wide `//*[@class="title"]` count is 2 rather than 1.
-    // Kept `#[ignore]`d with the Ruby-intended assertions.
-    // TODO: render a stem block's title only once.
-    #[ignore]
     #[test]
     fn should_output_title_for_latexmath_block_if_defined() {
         verifies!(
@@ -4471,10 +4459,6 @@ mod math_blocks {
         );
     }
 
-    // NOTE: divergence from Asciidoctor (duplicate stem-block title; see
-    // `should_output_title_for_latexmath_block_if_defined`).
-    // TODO: render a stem block's title only once.
-    #[ignore]
     #[test]
     fn should_output_title_for_asciimath_block_if_defined() {
         verifies!(
