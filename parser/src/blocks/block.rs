@@ -487,36 +487,34 @@ impl<'src> Block<'src> {
             .as_ref()
             .map(|span| substitute_attributes_in_reftext(*span, parser));
 
-        // The `[literal]` block style normally marks a literal *paragraph*,
-        // which is handled directly as a simple (literal) block below,
-        // bypassing the delimited-block parsers. The exception is when
-        // `[literal]` is set on the delimiter line of a structural
+        // A `literal`, `listing`, or `source` block style with no delimited
+        // block below it marks a verbatim *paragraph*. Asciidoctor reads its
+        // lines raw, up to the next blank line (`build_block` with the
+        // `:verbatim` content model, reached before any other block start is
+        // tried), so a first line that looks like a list item, a break, an
+        // admonition, a block macro, or a Markdown blockquote is just text.
+        // Only a section title still takes precedence (see below). The
+        // exception is a style set on the delimiter line of a structural
         // container, where it masquerades over that container (e.g.
         // `[literal]` on a `----` listing, on a `....` literal, or on a
         // `--` open block); those cases must fall through to the
         // delimited-block parsers.
-        let is_literal =
-            metadata.attrlist.as_ref().and_then(|a| a.block_style()) == Some("literal") && {
-                let first_line = metadata.block_start.take_normalized_line().item;
-                !RawDelimitedBlock::is_valid_delimiter(&first_line)
-                    && !CompoundDelimitedBlock::is_valid_delimiter(&first_line)
-                    && !TableBlock::is_table_delimiter(&first_line)
-            };
-
-        // A simple block may be parsed speculatively inside the `!is_literal`
-        // branch below (to detect the "metadata with no block" edge case). When
-        // that speculative parse succeeds it is reused as the final result
-        // rather than re-parsed, so that the captioning side effect of
-        // `SimpleBlock::parse` (which can consume a caption counter) happens at
-        // most once per block.
-        let mut simple_block_mi = None;
+        let is_verbatim_paragraph = matches!(
+            metadata.attrlist.as_ref().and_then(|a| a.block_style()),
+            Some("literal" | "listing" | "source")
+        ) && {
+            let first_line = metadata.block_start.take_normalized_line().item;
+            !RawDelimitedBlock::is_valid_delimiter(&first_line)
+                && !CompoundDelimitedBlock::is_valid_delimiter(&first_line)
+                && !TableBlock::is_table_delimiter(&first_line)
+        };
 
         // Set when the metadata turns out to dangle at the end of its source:
         // the start of its last line that supplies a title, anchor, or
         // attribute list.
         let mut dangling_run_last_item = None;
 
-        if !is_literal {
+        if !is_verbatim_paragraph {
             if let Some(mut adm_maw) =
                 AdmonitionBlock::parse(&metadata, parser, parent_list_markers, is_continuation)
                 && let Some(adm) = adm_maw.item
@@ -653,10 +651,12 @@ impl<'src> Block<'src> {
                     warnings,
                 };
             }
+        }
 
-            // Try to discern the block type by scanning the first line.
-            let line = metadata.block_start.take_normalized_line();
+        // Try to discern the block type by scanning the first line.
+        let line = metadata.block_start.take_normalized_line();
 
+        if !is_verbatim_paragraph {
             if line.item.starts_with("image::")
                 || line.item.starts_with("video::")
                 || line.item.starts_with("audio::")
@@ -746,24 +746,29 @@ impl<'src> Block<'src> {
                 // This might be some other kind of block, so we don't
                 // automatically error out on a parse failure.
             }
+        }
 
-            if (line.item.starts_with('=') || line.item.starts_with('#'))
-                && let Some(mi_section_block) =
-                    SectionBlock::parse(&metadata, parser, &mut warnings)
-            {
-                // A line starting with `=` or `#` might be some other kind of
-                // block, so we continue quietly if
-                // `SectionBlock` parser rejects this block.
+        // A section title is recognized whatever block style the metadata
+        // declares: Asciidoctor looks for a section (`is_next_line_section?`)
+        // before it reads the next block, so `[source]` above `== Title`
+        // decorates that section rather than making the line verbatim text.
+        if (line.item.starts_with('=') || line.item.starts_with('#'))
+            && let Some(mi_section_block) = SectionBlock::parse(&metadata, parser, &mut warnings)
+        {
+            // A line starting with `=` or `#` might be some other kind of
+            // block, so we continue quietly if
+            // `SectionBlock` parser rejects this block.
 
-                return MatchAndWarnings {
-                    item: BlockParseOutcome::Parsed(MatchedItem {
-                        item: Self::Section(mi_section_block.item),
-                        after: mi_section_block.after,
-                    }),
-                    warnings,
-                };
-            }
+            return MatchAndWarnings {
+                item: BlockParseOutcome::Parsed(MatchedItem {
+                    item: Self::Section(mi_section_block.item),
+                    after: mi_section_block.after,
+                }),
+                warnings,
+            };
+        }
 
+        if !is_verbatim_paragraph {
             if (line.item.starts_with('\'')
                 || line.item.starts_with('-')
                 || line.item.starts_with('*')
@@ -797,91 +802,89 @@ impl<'src> Block<'src> {
                     warnings,
                 };
             }
+        }
 
-            // First, let's look for a fun edge case. Perhaps the text contains
-            // block metadata but no block immediately following. If
-            // we're not careful, we could spin in a loop (for
-            // example, `parse_blocks_until`) thinking there will be
-            // another block, but there isn't.
+        // First, let's look for a fun edge case. Perhaps the text contains
+        // block metadata but no block immediately following. If
+        // we're not careful, we could spin in a loop (for
+        // example, `parse_blocks_until`) thinking there will be
+        // another block, but there isn't.
 
-            // The following check disables that spin loop.
-            simple_block_mi = SimpleBlock::parse_in_context(
-                &metadata,
-                parser,
-                parent_list_markers,
-                is_continuation,
-            );
+        // The following check disables that spin loop. When this parse
+        // succeeds it is reused as the final result rather than re-parsed, so
+        // that the captioning side effect of `SimpleBlock::parse` (which can
+        // consume a caption counter) happens at most once per block.
+        let simple_block_mi =
+            SimpleBlock::parse_in_context(&metadata, parser, parent_list_markers, is_continuation);
 
-            if simple_block_mi.is_none() {
-                if !attribute_entries.is_empty() {
-                    // The metadata decorates no block, but the attribute
-                    // entries after it have already taken effect and must not
-                    // be re-read as paragraph text, so the metadata is dropped
-                    // rather than rendered. Asciidoctor drops it the same way.
-                    return MatchAndWarnings {
-                        item: BlockParseOutcome::Dropped(metadata.block_start),
-                        warnings,
-                    };
-                } else if !metadata.is_empty() {
-                    // We have a metadata with no block. Treat it as a simple
-                    // block but issue a warning.
+        if simple_block_mi.is_none() {
+            if !attribute_entries.is_empty() {
+                // The metadata decorates no block, but the attribute
+                // entries after it have already taken effect and must not
+                // be re-read as paragraph text, so the metadata is dropped
+                // rather than rendered. Asciidoctor drops it the same way.
+                return MatchAndWarnings {
+                    item: BlockParseOutcome::Dropped(metadata.block_start),
+                    warnings,
+                };
+            } else if !metadata.is_empty() {
+                // We have a metadata with no block. Treat it as a simple
+                // block but issue a warning.
 
-                    warnings.push(Warning::new(
-                        metadata.source,
-                        WarningType::MissingBlockAfterTitleOrAttributeList,
-                    ));
+                warnings.push(Warning::new(
+                    metadata.source,
+                    WarningType::MissingBlockAfterTitleOrAttributeList,
+                ));
 
-                    // If only blank lines follow the metadata, every later line
-                    // of it that supplies metadata dangles in the same way.
-                    // Remember the run (once its first line has been read
-                    // below) so those lines need not be scanned again.
-                    let dangles_to_end = parent_list_markers.is_none()
-                        && !is_continuation
-                        && metadata.block_start.discard_empty_lines().is_empty();
+                // If only blank lines follow the metadata, every later line
+                // of it that supplies metadata dangles in the same way.
+                // Remember the run (once its first line has been read
+                // below) so those lines need not be scanned again.
+                let dangles_to_end = parent_list_markers.is_none()
+                    && !is_continuation
+                    && metadata.block_start.discard_empty_lines().is_empty();
 
-                    dangling_run_last_item = last_item_line.filter(|_| dangles_to_end);
+                dangling_run_last_item = last_item_line.filter(|_| dangles_to_end);
 
-                    // Remove the metadata content so that SimpleBlock will read
-                    // the title/attrlist line(s) as regular
-                    // content. The speculative parse failed, so the
-                    // block is re-parsed below with this stripped metadata.
-                    metadata.title_source = None;
-                    metadata.title = None;
-                    metadata.anchor = None;
-                    metadata.anchor_reftext = None;
-                    metadata.attrlist = None;
-                    metadata.block_start = metadata.source;
-                } else if metadata.block_start.byte_offset() > source.byte_offset() {
-                    // The metadata scan consumed one or more do-nothing lines
-                    // (e.g. a lone empty `[[]]` anchor) that produced no title,
-                    // anchor, or attribute list, and no block follows them. The
-                    // lines are still consumed, so report the source as dropped
-                    // (resuming at `block_start`) rather than falling through
-                    // to `NoMatch`: a non-blank source left
-                    // unadvanced would spin
-                    // the block-collection loop.
-                    //
-                    // The test is that `block_start` actually moved past the
-                    // `source` this call was given, not merely that the source
-                    // is non-empty. A non-empty source from which the scan
-                    // consumed *nothing* leaves `block_start == source`, so
-                    // reporting it as dropped resumes exactly where this call
-                    // began — the very spin this branch exists to prevent
-                    // (issue #1234). Such a source falls through to `NoMatch`
-                    // below, along with genuinely empty/blank input, and the
-                    // block-collection loops skip its first line.
-                    return MatchAndWarnings {
-                        item: BlockParseOutcome::Dropped(metadata.block_start),
-                        warnings,
-                    };
-                }
+                // Remove the metadata content so that SimpleBlock will read
+                // the title/attrlist line(s) as regular
+                // content. The speculative parse failed, so the
+                // block is re-parsed below with this stripped metadata.
+                metadata.title_source = None;
+                metadata.title = None;
+                metadata.anchor = None;
+                metadata.anchor_reftext = None;
+                metadata.attrlist = None;
+                metadata.block_start = metadata.source;
+            } else if metadata.block_start.byte_offset() > source.byte_offset() {
+                // The metadata scan consumed one or more do-nothing lines
+                // (e.g. a lone empty `[[]]` anchor) that produced no title,
+                // anchor, or attribute list, and no block follows them. The
+                // lines are still consumed, so report the source as dropped
+                // (resuming at `block_start`) rather than falling through
+                // to `NoMatch`: a non-blank source left
+                // unadvanced would spin
+                // the block-collection loop.
+                //
+                // The test is that `block_start` actually moved past the
+                // `source` this call was given, not merely that the source
+                // is non-empty. A non-empty source from which the scan
+                // consumed *nothing* leaves `block_start == source`, so
+                // reporting it as dropped resumes exactly where this call
+                // began — the very spin this branch exists to prevent
+                // (issue #1234). Such a source falls through to `NoMatch`
+                // below, along with genuinely empty/blank input, and the
+                // block-collection loops skip its first line.
+                return MatchAndWarnings {
+                    item: BlockParseOutcome::Dropped(metadata.block_start),
+                    warnings,
+                };
             }
         }
 
         // If no other block kind matches, we can always use SimpleBlock. Reuse
-        // the speculative parse from the `!is_literal` branch when it
-        // succeeded; otherwise (a literal block, or metadata stripped
-        // above) parse now.
+        // the speculative parse above when it succeeded; otherwise (metadata
+        // stripped above) parse now.
         let simple_block_mi = match simple_block_mi {
             Some(mi) => Some(mi),
             None => SimpleBlock::parse_in_context(
