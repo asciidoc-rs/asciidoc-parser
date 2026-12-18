@@ -306,17 +306,6 @@ pub struct Parser {
     /// by the block parse just finished. See [`DanglingMetadataRun`].
     pub(crate) dangling_metadata_run: Option<DanglingMetadataRun>,
 
-    /// The byte offset of a block that directly follows another block in a
-    /// description-list item, with no blank line or list continuation between
-    /// them.
-    ///
-    /// Asciidoctor reads indented lines there as a paragraph, not a literal
-    /// block (`content_adjacent == :dlist` in `Parser.next_block`).
-    /// `ListItem::parse` sets this around the parse of each such block, and
-    /// `SimpleBlock::parse_for_list_item` acts on it only for a paragraph that
-    /// begins at this offset, so no block nested inside that one is affected.
-    pub(crate) dlist_adjacent_block_offset: Option<usize>,
-
     /// Parse-time, demand-driven title cross-reference state — see
     /// `document::title_freeze` (issue #1110).
     title_freeze: TitleFreezeState,
@@ -757,7 +746,6 @@ impl Default for Parser {
             in_bibliography_list_item: Cell::new(false),
             pending_block_title: None,
             dangling_metadata_run: None,
-            dlist_adjacent_block_offset: None,
             title_freeze: TitleFreezeState::default(),
             counter_values: RefCell::new(AttrMap::new()),
             locked_counter_values: RefCell::new(HashMap::new()),
