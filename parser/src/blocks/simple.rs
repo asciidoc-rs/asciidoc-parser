@@ -113,7 +113,7 @@ impl<'src> SimpleBlock<'src> {
             metadata.follows_marker,
             &metadata.attrlist,
             false,
-            false,
+            IndentedParagraph::Literal,
             false,
             parser,
             &[],
@@ -172,6 +172,16 @@ impl<'src> SimpleBlock<'src> {
         is_continuation: bool,
         parent_list_markers: &[ListItemMarker<'src>],
     ) -> Option<MatchedItem<'src, Self>> {
+        // Indented lines directly below another block in a description-list
+        // item form a paragraph, not a literal block (see
+        // `Parser::dlist_adjacent_block_offset`).
+        let indented =
+            if parser.dlist_adjacent_block_offset == Some(metadata.block_start.byte_offset()) {
+                IndentedParagraph::BelowBlock
+            } else {
+                IndentedParagraph::Literal
+            };
+
         let MatchedItem {
             item: (content, style),
             after,
@@ -180,7 +190,7 @@ impl<'src> SimpleBlock<'src> {
             metadata.follows_marker,
             &metadata.attrlist,
             true,
-            false,
+            indented,
             is_continuation,
             parser,
             parent_list_markers,
@@ -229,7 +239,7 @@ impl<'src> SimpleBlock<'src> {
             metadata.follows_marker,
             &metadata.attrlist,
             true,
-            true,
+            IndentedParagraph::ItemText,
             false,
             parser,
             &[],
@@ -269,7 +279,16 @@ impl<'src> SimpleBlock<'src> {
         let MatchedItem {
             item: (content, style),
             after,
-        } = parse_lines(source, false, &None, false, false, false, parser, &[])?;
+        } = parse_lines(
+            source,
+            false,
+            &None,
+            false,
+            IndentedParagraph::Literal,
+            false,
+            parser,
+            &[],
+        )?;
 
         let source = content.original();
 
@@ -309,10 +328,8 @@ impl<'src> SimpleBlock<'src> {
 /// If `follows_marker` is true, `source` begins directly after a list marker or
 /// admonition label, so its first line is text even if it begins with `//`.
 ///
-/// If `force_paragraph_style` is true, indented content is treated as a
-/// paragraph (with indentation stripped) rather than as a literal block. This
-/// is used for definition list items where indentation is purely visual
-/// formatting.
+/// `indented` says how a paragraph whose first line is indented is read: as a
+/// literal block, or as a paragraph (see [`IndentedParagraph`]).
 ///
 /// If `preserve_literal_indent` is true and the content is a literal block,
 /// indentation is preserved as-is (used for `+` continuation content).
@@ -322,13 +339,14 @@ fn parse_lines<'src>(
     follows_marker: bool,
     attrlist: &Option<Attrlist<'src>>,
     mut stop_for_list_items: bool,
-    force_paragraph_style: bool,
+    indented: IndentedParagraph,
     preserve_literal_indent: bool,
     parser: &Parser,
     parent_list_markers: &[ListItemMarker<'src>],
 ) -> Option<MatchedItem<'src, (Content<'src>, SimpleBlockStyle)>> {
     let source_after_whitespace = source.discard_whitespace();
     let first_line_indent = source_after_whitespace.col() - 1;
+    let force_paragraph_style = indented != IndentedParagraph::Literal;
 
     // Track if we're in "indented literal" mode (literal style from
     // indentation). In this mode, we should still stop for list markers
@@ -495,6 +513,7 @@ fn parse_lines<'src>(
         // verbatim (raw). Text that follows a marker is not at the start of its
         // source line, so it isn't a comment line either.
         if !comment_style
+            && indented != IndentedParagraph::BelowBlock
             && !line_follows_marker
             && style == SimpleBlockStyle::Paragraph
             && line.starts_with("//")
@@ -573,6 +592,22 @@ fn strip_common_indent(lines: &mut [&str]) {
             *line = line.get(min_indent..).unwrap_or(line);
         }
     }
+}
+
+/// How [`parse_lines`] reads a paragraph whose first line is indented.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+enum IndentedParagraph {
+    /// As a literal block.
+    Literal,
+
+    /// As the text of a description-list item: a paragraph whose line comments
+    /// are dropped, as for any other paragraph.
+    ItemText,
+
+    /// As a paragraph directly below another block in a description-list item.
+    /// Asciidoctor reads these lines with `skip_line_comments` off, so a line
+    /// comment among them is kept as text.
+    BelowBlock,
 }
 
 /// Take a simple block's metadata from the metadata lines parsed ahead of it.
@@ -1307,10 +1342,10 @@ mod tests {
 
         #[test]
         fn description_list_paragraph_after_attached_block() {
-            // Asciidoctor: paragraph `[" a", "b"]`. (This parser reads the
-            // block as a literal rather than a paragraph; only the text is
-            // checked here.)
+            // Asciidoctor: paragraph `[" a", "b"]`.
             let doc = Parser::default().parse("term::\n+\n----\nx\n----\n  a\n b\n");
+
+            assert_xpath(&doc, r#"//dd/div[@class="paragraph"]/p"#, 1);
 
             let list = doc.child_blocks().next().unwrap();
             let item = list.child_blocks().next().unwrap();
@@ -1335,6 +1370,126 @@ mod tests {
             // marker is not an indented paragraph, so it is not min-stripped.
             let doc = Parser::default().parse("- Foo\n wrapped\n");
             assert_xpath(&doc, "//ul/li/p[text() = \"Foo\nwrapped\"]", 1);
+        }
+    }
+
+    /// In a description-list item, indented lines directly below another block
+    /// (no blank line or `+` between them) are a paragraph, not a literal
+    /// block, as with Asciidoctor's `content_adjacent == :dlist`. Each expected
+    /// value is what Asciidoctor 2.0.26 gives for the same source.
+    mod description_list_paragraph_below_block {
+        use crate::{
+            Parser,
+            blocks::{Block, FindBlocks, SimpleBlockStyle},
+        };
+
+        /// The style and rendered text of each simple block directly inside
+        /// the first item of the document's first list.
+        fn item_blocks(source: &str) -> Vec<(SimpleBlockStyle, String)> {
+            let doc = Parser::default().parse(source);
+            let list = doc.child_blocks().next().unwrap();
+            let item = list.child_blocks().next().unwrap();
+
+            item.child_blocks()
+                .filter_map(|block| match block {
+                    Block::Simple(simple) => {
+                        Some((simple.style(), simple.content().rendered.to_string()))
+                    }
+                    _ => None,
+                })
+                .collect()
+        }
+
+        #[test]
+        fn directly_below_delimited_block() {
+            // Asciidoctor: listing, then paragraph `[" a", "b"]`.
+            assert_eq!(
+                item_blocks("term::\n+\n----\nx\n----\n  a\n b\n"),
+                [(SimpleBlockStyle::Paragraph, " a\nb".to_owned())]
+            );
+        }
+
+        #[test]
+        fn directly_below_compound_block() {
+            // Asciidoctor: example, then paragraph `["a"]`.
+            assert_eq!(
+                item_blocks("term::\n+\n====\nx\n====\n  a\n"),
+                [(SimpleBlockStyle::Paragraph, "a".to_owned())]
+            );
+        }
+
+        #[test]
+        fn blank_line_between_makes_a_literal() {
+            // Asciidoctor: listing, then literal `[" a", "b"]`.
+            assert_eq!(
+                item_blocks("term::\n+\n----\nx\n----\n\n  a\n b\n"),
+                [(SimpleBlockStyle::Literal, " a\nb".to_owned())]
+            );
+        }
+
+        #[test]
+        fn continuation_between_makes_a_literal() {
+            // Asciidoctor: listing, paragraph `["a"]`, literal `["b"]`.
+            assert_eq!(
+                item_blocks("term::\n+\n----\nx\n----\n  a\n+\n  b\n"),
+                [
+                    (SimpleBlockStyle::Paragraph, "a".to_owned()),
+                    (SimpleBlockStyle::Literal, "b".to_owned()),
+                ]
+            );
+        }
+
+        #[test]
+        fn unindented_list_marker_ends_the_paragraph() {
+            // Asciidoctor: listing, paragraph `["a"]`, then a nested ulist
+            // with the item `b`. As a literal, `* b` would have been text.
+            let doc = Parser::default().parse("term::\n+\n----\nx\n----\n  a\n* b\n");
+            let list = doc.child_blocks().next().unwrap();
+            let item = list.child_blocks().next().unwrap();
+            let blocks: Vec<_> = item.child_blocks().collect();
+
+            assert!(matches!(
+                blocks.as_slice(),
+                [
+                    Block::RawDelimited(_),
+                    Block::Simple(paragraph),
+                    Block::List(_),
+                ] if paragraph.style() == SimpleBlockStyle::Paragraph
+                    && paragraph.content().rendered.as_ref() == "a"
+            ));
+        }
+
+        #[test]
+        fn keeps_line_comments() {
+            // Asciidoctor: paragraph `["  a", "// c", "  b"]`. These lines are
+            // read with `skip_line_comments` off, and the unindented comment
+            // line leaves every line's indent in place.
+            assert_eq!(
+                item_blocks("term::\n+\n----\nx\n----\n  a\n// c\n  b\n"),
+                [(SimpleBlockStyle::Paragraph, "  a\n// c\n  b".to_owned())]
+            );
+        }
+
+        #[test]
+        fn item_text_still_drops_line_comments() {
+            // Asciidoctor: the item's text is `"a\nb"`.
+            assert_eq!(
+                item_blocks("term::\n  a\n// c\n  b\n"),
+                [(SimpleBlockStyle::Paragraph, "a\nb".to_owned())]
+            );
+        }
+
+        #[test]
+        fn outline_list_keeps_literal() {
+            // Asciidoctor: listing, then literal `["a"]`. Only a description
+            // list reads these lines as a paragraph.
+            assert_eq!(
+                item_blocks("* foo\n+\n----\nx\n----\n  a\n"),
+                [
+                    (SimpleBlockStyle::Paragraph, "foo".to_owned()),
+                    (SimpleBlockStyle::Literal, "a".to_owned()),
+                ]
+            );
         }
     }
 }

@@ -247,10 +247,16 @@ impl<'src> ListItem<'src> {
         // lines below it, rather than ending the list there.
         let mut keeps_blank_separated_metadata = false;
 
+        // `true` if the previous line was a blank line, so the next block is
+        // not directly below the one before it.
+        let mut saw_blank_line = false;
+
         loop {
             if next.is_empty() {
                 break;
             }
+
+            let after_blank_line = std::mem::take(&mut saw_blank_line);
 
             let after_kept_blank_line = keeps_blank_separated_metadata;
             keeps_blank_separated_metadata = false;
@@ -278,6 +284,7 @@ impl<'src> ListItem<'src> {
             }
 
             if next_line_mi.item.data().is_empty() {
+                saw_blank_line = true;
                 let after_blanks = next.discard_empty_lines();
 
                 // A blank line that genuinely separates this item's content
@@ -577,8 +584,23 @@ impl<'src> ListItem<'src> {
 
             // A list item does not terminate if subsequent blocks are indented
             // (i.e. use literal syntax).
+            //
+            // In a description-list item, a block directly below the previous
+            // one (no blank line, no continuation) reads indented lines as a
+            // paragraph rather than a literal block, as Asciidoctor does.
+            let adjacent_in_dlist = matches!(marker, ListItemMarker::DefinedTerm { .. })
+                && !is_attached
+                && !after_blank_line;
+
+            let outer_adjacent_offset = std::mem::replace(
+                &mut parser.dlist_adjacent_block_offset,
+                adjacent_in_dlist.then(|| next.byte_offset()),
+            );
+
             let indented_block_maw =
                 Block::parse_for_list_item(next, parser, &list_markers_including_peer, is_attached);
+
+            parser.dlist_adjacent_block_offset = outer_adjacent_offset;
             warnings.extend(indented_block_maw.warnings);
 
             // Attribute entries between a block's metadata and the block have
