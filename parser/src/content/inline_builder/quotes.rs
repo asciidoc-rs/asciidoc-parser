@@ -4977,6 +4977,27 @@ mod tests {
     }
 
     #[test]
+    fn emit_range_skips_a_stale_text_piece_index() {
+        use super::{Piece, emit_range};
+
+        // The same defensive skip for a splittable (text-run) piece, which
+        // takes the slicing branch rather than the atomic one.
+        let piece = Piece {
+            node_index: 9,
+            s_start: 0,
+            s_len: 2,
+            src_offset: 0,
+            src_len: 2,
+            atomic: false,
+            synthesized: false,
+        };
+
+        let mut out = Vec::new();
+        emit_range(&[], std::slice::from_ref(&piece), 0..1, &mut out);
+        assert!(out.is_empty());
+    }
+
+    #[test]
     fn emit_range_skips_a_synthesized_piece_whose_declared_length_overruns_its_value() {
         use super::{Piece, emit_range};
         use crate::{Span, inlines::InlineNode, strings::CowStr};
