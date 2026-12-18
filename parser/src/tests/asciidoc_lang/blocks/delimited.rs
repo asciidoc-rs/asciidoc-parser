@@ -165,13 +165,13 @@ The block metadata (block attribute and anchor lines) goes above the opening del
     assert_eq!(
         maw_block.warnings,
         vec![Warning {
-            source: Span {
+            location: Span {
                 data: "....",
                 line: 1,
                 col: 1,
                 offset: 0,
             },
-            warning: WarningType::UnterminatedDelimitedBlock,
+            kind: WarningType::UnterminatedDelimitedBlock,
         },]
     );
 }

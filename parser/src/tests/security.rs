@@ -302,7 +302,7 @@ fn image_link_dangerous_scheme_records_a_warning() {
     let warnings: Vec<_> = doc.warnings().collect();
     assert_eq!(warnings.len(), 1);
     assert_eq!(
-        warnings[0].warning,
+        warnings[0].kind,
         WarningType::UnsafeLinkSchemeRejected("javascript:alert(1)".to_string())
     );
 }
@@ -380,7 +380,7 @@ fn image_link_self_with_dangerous_target_records_a_warning() {
     let warnings: Vec<_> = doc.warnings().collect();
     assert_eq!(warnings.len(), 1);
     assert_eq!(
-        warnings[0].warning,
+        warnings[0].kind,
         WarningType::UnsafeLinkSchemeRejected("javascript:alert(1)".to_string())
     );
 }
@@ -440,7 +440,7 @@ fn image_link_self_with_author_supplied_svg_data_uri_records_a_warning() {
     let warnings: Vec<_> = doc.warnings().collect();
     assert_eq!(warnings.len(), 1);
     assert_eq!(
-        warnings[0].warning,
+        warnings[0].kind,
         WarningType::UnsafeLinkSchemeRejected(
             "data:image/svg+xml,&lt;svg onload='alert(1)'&gt;&lt;/svg&gt;".to_string()
         )
@@ -547,10 +547,10 @@ fn rejected_scheme_records_a_warning() {
     let warnings: Vec<_> = doc.warnings().collect();
     assert_eq!(warnings.len(), 1);
     assert_eq!(
-        warnings[0].warning,
+        warnings[0].kind,
         WarningType::UnsafeLinkSchemeRejected("javascript:alert(1)".to_string())
     );
-    assert_eq!(warnings[0].source.line(), 1);
+    assert_eq!(warnings[0].location.line(), 1);
 }
 
 #[test]
@@ -572,7 +572,7 @@ fn allowed_link_records_no_warning() {
 fn warnings_of(src: &str) -> Vec<WarningType> {
     let mut parser = Parser::default();
     let doc = parser.parse(src);
-    doc.warnings().map(|w| w.warning.clone()).collect()
+    doc.warnings().map(|w| w.kind.clone()).collect()
 }
 
 #[test]

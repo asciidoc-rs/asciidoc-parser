@@ -568,6 +568,17 @@ pub(crate) fn build_from_value<'src>(
     )
 }
 
+/// Reports whether [`build_for_group`] runs the passthrough-extraction step
+/// (and inline STEM, extracted alongside it) for `group`.
+///
+/// That step is the only place a build starts another, nested build — a
+/// passthrough body with its own substitution list (see
+/// [`passthrough_text`](passthrough_step::passthrough_text)) — so this is also
+/// exactly the set of groups whose builds can recurse.
+pub(super) fn extracts_passthroughs(group: &SubstitutionGroup) -> bool {
+    group.steps().contains(&SubstitutionStep::Macros) || group == &SubstitutionGroup::Header
+}
+
 /// Builds the inline tree from an already-computed content **value** under the
 /// substitution group that governs the content — the group-aware counterpart
 /// of [`build_from_value`], selecting steps by the content's own
@@ -658,7 +669,7 @@ pub(crate) fn build_for_group<'src>(
     // Passthroughs are extracted before every other step (mirroring
     // `Passthroughs::extract_from`'s own gate), so their content is
     // never touched by specialcharacters, quotes, replacements, or macros.
-    if steps.contains(&SubstitutionStep::Macros) || group == &SubstitutionGroup::Header {
+    if extracts_passthroughs(group) {
         if sniff.may(&nodes, trigger_scan::PASSTHROUGH_TRIGGERS) {
             nodes = apply_passthroughs(nodes, location, parser);
             sniff.invalidate();
@@ -3075,6 +3086,7 @@ mod tests {
 
         let fixtures = [
             "https://a.b[x] <https://c.d> link:e[f,role=g] mailto:h@i.j[k] <l@m.n>\n",
+            "https://o.p[q,role=r] https://s.t[\"u, v\",window=_blank] ",
             "xref:a[b] <<c,d>> xref:e[] <<f>> ",
             "footnote:[x] footnote:a[y *z*] footnote:a[] ",
             "image:a.png[] icon:b[] image:c.png[d,10,20] ",
@@ -3096,10 +3108,7 @@ mod tests {
 
             // A level no family recognized anything in stays one `Text`
             // node; each recognized match splits it at least once more.
-            assert!(
-                nodes.len() >= 50,
-                "expected a dense level for {unit:?}, got {nodes:?}"
-            );
+            assert!(nodes.len() >= 50, "only {} nodes for {unit:?}", nodes.len());
 
             assert_locations_slice_directly(&nodes, root, &source);
         }

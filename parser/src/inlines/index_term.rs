@@ -6,6 +6,7 @@ use crate::{HasSpan, Span, inlines::InlineNode, strings::CowStr};
 /// The known gap is [`terms`](Self::terms), which holds less than its name
 /// promises — see that field.
 #[derive(Clone, Debug, Eq, PartialEq)]
+#[non_exhaustive]
 pub struct IndexTerm<'src> {
     /// The term levels, from primary to tertiary — the field's *intent*, and
     /// more than it currently holds.

@@ -668,13 +668,13 @@ fn warn_child_attrlist_has_extra_comma() {
     assert_eq!(
         maw.warnings,
         vec![Warning {
-            source: Span {
+            location: Span {
                 data: "alt=Sunset,width=300,,height=400",
                 line: 3,
                 col: 12,
                 offset: 29,
             },
-            warning: WarningType::EmptyAttributeValue,
+            kind: WarningType::EmptyAttributeValue,
         }]
     );
 }

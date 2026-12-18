@@ -14,7 +14,7 @@ use crate::{
     content::inline_builder::{
         candidate_needle, closing_needle, find_matches, quote_subs, reference_find_matches,
     },
-    parser::{QuoteScope, QuoteType},
+    inlines::{SpanForm, StyleVariant},
 };
 
 #[test]
@@ -27,13 +27,13 @@ fn every_quote_sub_has_a_candidate_needle() {
     // `QuoteSub` carries are the only ones allowed to answer empty,
     // mirroring `sub_markers`'s empty answer for them.
     for sub in quote_subs() {
-        let needle = candidate_needle(sub.type_, sub.scope);
+        let needle = candidate_needle(sub.variant, sub.form);
 
         assert!(
             !needle.is_empty(),
             "{:?}/{:?} has no candidate needle",
-            sub.type_,
-            sub.scope
+            sub.variant,
+            sub.form
         );
 
         // The needle must be the pattern's own opening delimiter: the
@@ -46,15 +46,15 @@ fn every_quote_sub_has_a_candidate_needle() {
         assert!(
             opening.as_bytes().starts_with(needle),
             "{:?}/{:?}: needle {needle_text:?} is not how {tail:?} opens",
-            sub.type_,
-            sub.scope,
+            sub.variant,
+            sub.form,
         );
 
         // And the closing needle must be how the pattern's tail closes: the
         // literal run before the trailing zero-width boundary assertion,
         // escapes stripped. The span-decomposing group derivation
         // (`derive_groups`) trusts both needles as the match's own edges.
-        let closing = closing_needle(sub.type_, sub.scope);
+        let closing = closing_needle(sub.variant, sub.form);
         let closing_text = std::str::from_utf8(closing).unwrap();
         let end = tail.strip_suffix(r"\b{end-half}").unwrap_or(tail);
         let closing_literal = end.replace('\\', "");
@@ -62,19 +62,13 @@ fn every_quote_sub_has_a_candidate_needle() {
         assert!(
             closing_literal.as_bytes().ends_with(closing),
             "{:?}/{:?}: closing needle {closing_text:?} is not how {tail:?} ends",
-            sub.type_,
-            sub.scope,
+            sub.variant,
+            sub.form,
         );
     }
 
-    for type_ in [
-        QuoteType::Unquoted,
-        QuoteType::AsciiMath,
-        QuoteType::LatexMath,
-    ] {
-        for scope in [QuoteScope::Constrained, QuoteScope::Unconstrained] {
-            assert!(candidate_needle(type_, scope).is_empty(), "{type_:?}");
-        }
+    for form in [SpanForm::Constrained, SpanForm::Unconstrained] {
+        assert!(candidate_needle(StyleVariant::Unquoted, form).is_empty());
     }
 }
 
@@ -170,10 +164,9 @@ fn candidate_scan_matches_the_unanchored_reference() {
         "'`a`''`b`'",
         // Dense soup.
         "*a* [b*c]*d* \\*e* [f]#g# `h`' **i**",
-        // Brackets the scan has already passed: `candidate_starts` stops
-        // its backward `[` searches at the scan's position, so an unclosed
-        // `[` (or a closed list) left behind an accepted match or a
-        // rejected candidate must change nothing (issue #1462).
+        // Brackets the scan has already passed, behind an accepted match or
+        // a rejected candidate: an unclosed `[` or a closed list there must
+        // be located exactly as the unanchored sweep would (issue #1462).
         "[a *b* c]*d*",
         "[x *a* *b*",
         "[*a*]*b*",
@@ -182,6 +175,28 @@ fn candidate_scan_matches_the_unanchored_reference() {
         "a] [b *c* d]*e* f]*g*",
         "[ *a* [ *b* [ *c*",
         "*a* [b]*c* [d *e*",
+        // Runs of unclosed openers, which the closer check ends early, and
+        // the closer shapes it must still accept or reject exactly as the
+        // pattern does: a delimiter after whitespace, one before a word
+        // character, one before a non-ASCII word or non-word character, a
+        // lone valid closer after the run, and one only *inside* an
+        // attribute list whose own construct opens after it.
+        "*a *a *a ",
+        "*a b\n*a b\n",
+        "_a _a `a `a #a #a \"`a \"`a '`a '`a",
+        "*a*a *a*a",
+        "*a *a *a b*",
+        "*a *a *aé*",
+        "*a *a *a*é",
+        "*a *a *a*→",
+        "* * * x*",
+        "**a **a **a",
+        "^a ^a ~a ~a",
+        "[*a [*a [*a",
+        "[x *b* ]*c",
+        "[x *b* ]*c *d*",
+        "[a]*b [c]*d*",
+        "x] [a]*b*",
     ];
 
     for sub in quote_subs() {
@@ -190,8 +205,8 @@ fn candidate_scan_matches_the_unanchored_reference() {
                 find_matches(sub, fixture),
                 reference_find_matches(sub, fixture),
                 "candidate scan diverged for {:?}/{:?} on {fixture:?}",
-                sub.type_,
-                sub.scope,
+                sub.variant,
+                sub.form,
             );
         }
     }

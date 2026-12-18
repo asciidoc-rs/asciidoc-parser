@@ -22,7 +22,7 @@ use crate::{
 /// a document (there is one per truncation point; they should all agree).
 fn nesting_warning_limits(doc: &crate::Document) -> Vec<usize> {
     doc.warnings()
-        .filter_map(|w| match &w.warning {
+        .filter_map(|w| match &w.kind {
             WarningType::MaxBlockNestingExceeded(limit) => Some(*limit),
             _ => None,
         })
@@ -250,7 +250,7 @@ fn limit_cannot_be_raised_by_the_document() {
 
     assert!(
         doc.warnings().any(|w| matches!(
-            &w.warning,
+            &w.kind,
             WarningType::AttributeValueIsLocked(name) if name == "max-block-nesting"
         )),
         "expected a locked-attribute warning for the rejected assignment"

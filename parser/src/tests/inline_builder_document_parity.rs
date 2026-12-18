@@ -25,11 +25,10 @@ use std::sync::Arc;
 
 use crate::{
     Document, Parser,
-    attributes::Attrlist,
     blocks::{Block, FindBlocks, IsBlock, TableCellContent, TableRow},
     content::{Content, inline_builder::fold_html},
-    inlines::InlineNode,
-    parser::{HtmlInlineRenderer, InlineRenderer, ModificationContext, QuoteScope, QuoteType},
+    inlines::{Anchor, InlineNode, Stem, StyleVariant, Styled},
+    parser::{HtmlInlineRenderer, InlineRenderer, ModificationContext},
 };
 
 /// One content location: its rendered string, and the tree the builder produced
@@ -768,23 +767,15 @@ fn the_title_pass_renders_each_title_once() {
 struct BracketStrong;
 
 impl InlineRenderer for BracketStrong {
-    fn render_styled(
-        &self,
-        type_: QuoteType,
-        scope: QuoteScope,
-        attrlist: &Attrlist<'_>,
-        id: Option<String>,
-        body: &str,
-        dest: &mut String,
-    ) {
-        if type_ == crate::parser::QuoteType::Strong {
+    fn render_styled(&self, styled: &Styled<'_>, body: &str, dest: &mut String) {
+        if styled.variant == StyleVariant::Strong {
             dest.push_str("**");
             dest.push_str(body);
             dest.push_str("**");
             return;
         }
 
-        HtmlInlineRenderer::new().render_styled(type_, scope, attrlist, id, body, dest);
+        HtmlInlineRenderer::new().render_styled(styled, body, dest);
     }
 }
 
@@ -826,6 +817,73 @@ fn render_with_drives_a_caller_supplied_backend() {
     assert_eq!(
         simple.content().rendered_html(),
         "A <strong>bold</strong> word."
+    );
+}
+
+/// A backend that renders each anchor and STEM expression from the node it is
+/// handed, so a test can see what reached it.
+#[derive(Debug)]
+struct NodeEcho;
+
+impl InlineRenderer for NodeEcho {
+    fn render_anchor(&self, anchor: &Anchor<'_>, reftext: Option<&str>, dest: &mut String) {
+        dest.push_str(&format!(
+            "[anchor {} {:?} biblio={}]",
+            &*anchor.id, reftext, anchor.is_bibliography
+        ));
+    }
+
+    fn render_stem(&self, stem: &Stem<'_>, dest: &mut String) {
+        dest.push_str(&format!("[{:?} {}]", stem.notation, &*stem.value));
+    }
+
+    fn render_styled(&self, styled: &Styled<'_>, body: &str, dest: &mut String) {
+        dest.push_str(&format!(
+            "[{:?}/{:?} id={:?} roles={:?} {body}]",
+            styled.variant,
+            styled.form,
+            styled.id.as_deref(),
+            styled.roles.iter().map(|r| &**r).collect::<Vec<_>>(),
+        ));
+    }
+}
+
+#[test]
+fn render_with_hands_the_backend_the_node() {
+    let mut parser = crate::Parser::default();
+    let doc = parser.parse(
+        "[[a1,Ref Text]]x [#i.r]*b* __e__ latexmath:[p < q] stem:[a].\n\n[bibliography]\n* [[[bib]]] Entry\n",
+    );
+
+    let mut blocks = doc.child_blocks();
+
+    let Some(crate::blocks::Block::Simple(simple)) = blocks.next() else {
+        panic!("expected a simple block");
+    };
+
+    assert_eq!(
+        simple.content().render_with(&NodeEcho),
+        "[anchor a1 Some(\"Ref Text\") biblio=false]x \
+         [Strong/Constrained id=Some(\"i\") roles=[\"r\"] b] \
+         [Emphasis/Unconstrained id=None roles=[] e] \
+         [LatexMath p &lt; q] [AsciiMath a]."
+    );
+
+    let Some(crate::blocks::Block::List(list)) = blocks.next() else {
+        panic!("expected a list");
+    };
+
+    let Some(crate::blocks::Block::ListItem(item)) = list.child_blocks().next() else {
+        panic!("expected a list item");
+    };
+
+    let Some(crate::blocks::Block::Simple(principal)) = item.child_blocks().next() else {
+        panic!("expected the item's principal text");
+    };
+
+    assert_eq!(
+        principal.content().render_with(&NodeEcho),
+        "[anchor bib None biblio=true][bib] Entry"
     );
 }
 

@@ -9,6 +9,7 @@ use crate::{
 /// The span's content is held as child [`InlineNode`]s, so nested formatting
 /// (`*a _b_ c*`) is a tree rather than a flat string with tags.
 #[derive(Clone, Debug, Eq, PartialEq)]
+#[non_exhaustive]
 pub struct Styled<'src> {
     /// Which kind of span this is.
     pub variant: StyleVariant,
@@ -67,6 +68,7 @@ pub struct Styled<'src> {
 /// author's body is unconditional here rather than the "when `value` is not
 /// it" `Option` those two carry.
 #[derive(Clone, Debug, Eq, Hash, PartialEq)]
+#[non_exhaustive]
 pub struct PassthroughWrapper {
     /// The substitution group the extraction pass resolved for the body.
     pub subs: SubstitutionGroup,
@@ -89,7 +91,7 @@ impl<'src> HasSpan<'src> for Styled<'src> {
 ///
 /// This enum is `non_exhaustive`: further styles may be recognized as the
 /// parser grows, so a host matching on it needs a catch-all arm.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
 #[non_exhaustive]
 pub enum StyleVariant {
     /// Strong (`*bold*`). ASG `variant="strong"`.
@@ -122,7 +124,7 @@ pub enum StyleVariant {
 
 /// Whether a [`Styled`] span was written in constrained or unconstrained form.
 /// ASG: `form`.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
 pub enum SpanForm {
     /// Constrained form — the single-delimiter syntax (`*bold*`), which
     /// requires word boundaries around the span.

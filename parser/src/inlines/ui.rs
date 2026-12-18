@@ -10,6 +10,7 @@ use crate::{HasSpan, Span, strings::CowStr};
 /// [`Text`](super::InlineNode::Text) node holds, which the fold escapes. An
 /// [`IndexTerm`](super::IndexTerm)'s `terms` use the same contract.
 #[derive(Clone, Debug, Eq, PartialEq)]
+#[non_exhaustive]
 pub struct Ui<'src> {
     /// Which UI macro this is, with its parsed contents.
     pub kind: UiKind<'src>,

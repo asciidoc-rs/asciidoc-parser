@@ -541,8 +541,8 @@ mod comments {
         );
         let warnings: Vec<_> = doc.warnings().collect();
         assert_eq!(warnings.len(), 1);
-        assert_eq!(warnings[0].warning, WarningType::UnterminatedDelimitedBlock);
-        assert_eq!(warnings[0].source.line(), 3);
+        assert_eq!(warnings[0].kind, WarningType::UnterminatedDelimitedBlock);
+        assert_eq!(warnings[0].location.line(), 3);
     }
 
     #[test]
@@ -573,10 +573,10 @@ mod comments {
         );
         let unterminated: Vec<_> = doc
             .warnings()
-            .filter(|w| w.warning == WarningType::UnterminatedDelimitedBlock)
+            .filter(|w| w.kind == WarningType::UnterminatedDelimitedBlock)
             .collect();
         assert_eq!(unterminated.len(), 1);
-        assert_eq!(unterminated[0].source.line(), 4);
+        assert_eq!(unterminated[0].location.line(), 4);
     }
 
     #[test]
@@ -1643,10 +1643,10 @@ mod quote_and_verse_blocks {
         assert_xpath(&doc, "//pre[text()=\"La la la <1>\"]", 1);
         let warnings: Vec<_> = doc
             .warnings()
-            .filter(|w| matches!(w.warning, WarningType::NoCalloutFound(_)))
+            .filter(|w| matches!(w.kind, WarningType::NoCalloutFound(_)))
             .collect();
         assert_eq!(warnings.len(), 1);
-        assert_eq!(warnings[0].source.line(), 5);
+        assert_eq!(warnings[0].location.line(), 5);
     }
 
     #[test]
@@ -2303,10 +2303,10 @@ mod example_blocks {
         assert_xpath(&doc, "/*[@class=\"exampleblock\"]", 1);
         let warnings: Vec<_> = doc
             .warnings()
-            .filter(|w| w.warning == WarningType::UnterminatedDelimitedBlock)
+            .filter(|w| w.kind == WarningType::UnterminatedDelimitedBlock)
             .collect();
         assert_eq!(warnings.len(), 1);
-        assert_eq!(warnings[0].source.line(), 3);
+        assert_eq!(warnings[0].location.line(), 3);
     }
 
     non_normative!(
@@ -2500,10 +2500,10 @@ mod preformatted_blocks {
         // text.
         let warnings: Vec<_> = doc
             .warnings()
-            .filter(|w| w.warning == WarningType::UnterminatedDelimitedBlock)
+            .filter(|w| w.kind == WarningType::UnterminatedDelimitedBlock)
             .collect();
         assert_eq!(warnings.len(), 1);
-        assert_eq!(warnings[0].source.line(), 3);
+        assert_eq!(warnings[0].location.line(), 3);
     }
 
     #[test]
@@ -4717,13 +4717,13 @@ mod custom_blocks {
         assert_eq!(
             warning,
             &Warning {
-                source: Span {
+                location: Span {
                     data: "--",
                     line: 2,
                     col: 1,
                     offset: 6,
                 },
-                warning: WarningType::UnknownBlockStyle("open".to_string(), "foo".to_string()),
+                kind: WarningType::UnknownBlockStyle("open".to_string(), "foo".to_string()),
             }
         );
         assert_eq!(doc.warnings().count(), 1);
@@ -4854,11 +4854,11 @@ mod metadata {
         // anchored at the `= Section Title` line.
         let warnings: Vec<_> = doc
             .warnings()
-            .filter(|w| w.warning == WarningType::Level0SectionHeadingNotSupported)
+            .filter(|w| w.kind == WarningType::Level0SectionHeadingNotSupported)
             .collect();
 
         assert_eq!(warnings.len(), 1);
-        assert_eq!(warnings[0].source.line(), 2);
+        assert_eq!(warnings[0].location.line(), 2);
 
         // `= Section Title` is modeled as a level-0 section, rendered as an
         // `<h1>` heading inside a `sect0` container — not as a literal
@@ -4907,7 +4907,7 @@ mod metadata {
         // not raised.
         assert!(
             !doc.warnings()
-                .any(|w| w.warning == WarningType::Level0SectionHeadingNotSupported)
+                .any(|w| w.kind == WarningType::Level0SectionHeadingNotSupported)
         );
 
         // `= Document Title` is modeled as a level-0 section (`sect0`) that
@@ -7656,7 +7656,7 @@ mod abstract_and_part_intro {
         let warnings: Vec<_> = doc.warnings().collect();
         assert_eq!(warnings.len(), 1);
         assert!(matches!(
-            warnings[0].warning,
+            warnings[0].kind,
             WarningType::AbstractBlockInBookWithoutDoctitle
         ));
     }
@@ -8246,13 +8246,10 @@ mod references {
         );
         let entry = doc
             .catalog()
-            .get_ref("debian")
+            .entry("debian")
             .expect("ref should be registered");
         assert_eq!(entry.reftext.as_deref(), Some("Debian Install"));
-        assert_eq!(
-            doc.catalog().resolve_id("Debian Install").as_deref(),
-            Some("debian")
-        );
+        assert_eq!(doc.catalog().resolve_id("Debian Install"), Some("debian"));
     }
 
     #[test]
@@ -8283,13 +8280,10 @@ mod references {
         );
         let entry = doc
             .catalog()
-            .get_ref("debian")
+            .entry("debian")
             .expect("ref should be registered");
         assert_eq!(entry.reftext.as_deref(), Some("[Debian] Install"));
-        assert_eq!(
-            doc.catalog().resolve_id("[Debian] Install").as_deref(),
-            Some("debian")
-        );
+        assert_eq!(doc.catalog().resolve_id("[Debian] Install"), Some("debian"));
     }
 
     #[test]
@@ -8320,13 +8314,10 @@ mod references {
         );
         let entry = doc
             .catalog()
-            .get_ref("debian")
+            .entry("debian")
             .expect("ref should be registered");
         assert_eq!(entry.reftext.as_deref(), Some("Debian, Ubuntu"));
-        assert_eq!(
-            doc.catalog().resolve_id("Debian, Ubuntu").as_deref(),
-            Some("debian")
-        );
+        assert_eq!(doc.catalog().resolve_id("Debian, Ubuntu"), Some("debian"));
     }
 
     // NOTE: divergence from Asciidoctor. This test exercises resolving an
@@ -8375,7 +8366,7 @@ mod references {
         );
         let entry = doc
             .catalog()
-            .get_ref("formal-para")
+            .entry("formal-para")
             .expect("ref should be registered");
         assert_eq!(entry.reftext.as_deref(), Some("foo is bar"));
     }
@@ -8415,13 +8406,11 @@ mod references {
         );
         let entry = doc
             .catalog()
-            .get_ref("tiger-evolution")
+            .entry("tiger-evolution")
             .expect("ref should be registered");
         assert_eq!(entry.reftext.as_deref(), Some("Evolution of the Tiger"));
         assert_eq!(
-            doc.catalog()
-                .resolve_id("Evolution of the Tiger")
-                .as_deref(),
+            doc.catalog().resolve_id("Evolution of the Tiger"),
             Some("tiger-evolution")
         );
     }
@@ -8455,13 +8444,10 @@ mod references {
         );
         let entry = doc
             .catalog()
-            .get_ref("debian")
+            .entry("debian")
             .expect("ref should be registered");
         assert_eq!(entry.reftext.as_deref(), Some("Debian Install"));
-        assert_eq!(
-            doc.catalog().resolve_id("Debian Install").as_deref(),
-            Some("debian")
-        );
+        assert_eq!(doc.catalog().resolve_id("Debian Install"), Some("debian"));
     }
 
     non_normative!(

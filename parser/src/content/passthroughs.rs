@@ -5,8 +5,7 @@ use regex::Regex;
 use crate::{
     Parser,
     content::SubstitutionGroup,
-    inlines::{InlineNode, RawOrigin},
-    parser::QuoteType,
+    inlines::{InlineNode, RawOrigin, StemNotation},
 };
 
 /// Records one inline passthrough (`+++…+++`, `++…++`, `$$…$$`, `pass:[…]`, or
@@ -269,10 +268,10 @@ pub(super) static INLINE_STEM_MACRO: LazyLock<Regex> = LazyLock::new(|| {
 /// Resolves the STEM notation to apply for a bare `stem` macro or block from
 /// the `stem` document attribute. Any value other than `latexmath`, `latex`, or
 /// `tex` (including an unset, empty, or unrecognized value) maps to AsciiMath.
-pub(super) fn stem_notation(parser: &Parser) -> QuoteType {
+pub(super) fn stem_notation(parser: &Parser) -> StemNotation {
     match parser.attribute_value("stem").as_maybe_str() {
-        Some("latexmath") | Some("latex") | Some("tex") => QuoteType::LatexMath,
-        _ => QuoteType::AsciiMath,
+        Some("latexmath") | Some("latex") | Some("tex") => StemNotation::LatexMath,
+        _ => StemNotation::AsciiMath,
     }
 }
 
@@ -452,10 +451,7 @@ mod tests {
             // exactly this one warning, so comparing the list also says nothing
             // *else* was surfaced — and leaves the test with no branch of its
             // own that never runs.
-            let warnings: Vec<_> = doc
-                .warnings()
-                .map(|warning| warning.warning.clone())
-                .collect();
+            let warnings: Vec<_> = doc.warnings().map(|warning| warning.kind.clone()).collect();
 
             assert_eq!(
                 warnings,
@@ -492,7 +488,7 @@ mod tests {
 
         let located: Vec<_> = doc
             .warnings()
-            .map(|warning| (warning.source.line(), warning.source.byte_offset()))
+            .map(|warning| (warning.location.line(), warning.location.byte_offset()))
             .collect();
 
         assert_eq!(
@@ -511,7 +507,7 @@ mod tests {
 
         let located: Vec<_> = doc
             .warnings()
-            .map(|warning| (warning.source.line(), warning.source.byte_offset()))
+            .map(|warning| (warning.location.line(), warning.location.byte_offset()))
             .collect();
 
         assert_eq!(
@@ -545,7 +541,7 @@ mod tests {
 
             let located: Vec<_> = doc
                 .warnings()
-                .map(|warning| (warning.warning.clone(), warning.source.byte_offset()))
+                .map(|warning| (warning.kind.clone(), warning.location.byte_offset()))
                 .collect();
 
             assert_eq!(

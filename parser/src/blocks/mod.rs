@@ -50,6 +50,7 @@ pub use find::{
 };
 
 mod is_block;
+pub(crate) use is_block::sealed::Sealed as IsBlockSealed;
 pub use is_block::{ContentModel, IsBlock};
 
 mod list;
@@ -71,7 +72,7 @@ mod preamble;
 pub use preamble::Preamble;
 
 mod quote;
-pub use quote::{QuoteBlock, QuoteType};
+pub use quote::{QuoteBlock, QuoteBlockType};
 
 mod raw_delimited;
 pub use raw_delimited::RawDelimitedBlock;
