@@ -22,6 +22,7 @@ use crate::{
         TableColumn, TableRow, VerticalAlignment,
     },
     document::{InterpretedValue, TocMode, first_inline_candidate},
+    inlines::StemNotation,
 };
 
 /// The document-wide `icons` mode, which controls how callouts and callout
@@ -51,6 +52,22 @@ thread_local! {
     /// virtual DOM builder has no document context threaded through it, and
     /// read by [`verbatim_pre`].
     static PREWRAP: Cell<bool> = const { Cell::new(true) };
+
+    /// The notation a `[stem]` block without an explicit notation uses, from
+    /// the document-wide `stem` attribute. Captured once at the top of
+    /// [`Document::to_virtual_dom`], since the virtual DOM builder has no
+    /// document context threaded through it, and read by [`stem_notation`].
+    static DOC_STEM_NOTATION: Cell<StemNotation> = const { Cell::new(StemNotation::AsciiMath) };
+}
+
+/// Maps a STEM notation name to its notation as Asciidoctor's
+/// `STEM_TYPE_ALIASES` does: `latexmath`, `latex`, and `tex` are LaTeX; any
+/// other value (including an empty or unrecognized one) is AsciiMath.
+fn stem_notation_from_name(name: Option<&str>) -> StemNotation {
+    match name {
+        Some("latexmath" | "latex" | "tex") => StemNotation::LatexMath,
+        _ => StemNotation::AsciiMath,
+    }
 }
 
 /// Restores [`PREWRAP`] to its previous value when dropped, so a nested
@@ -585,6 +602,11 @@ impl ToVirtualDom for Document {
         // any document context) can render an icon table when appropriate.
         ICONS_MODE.with(|m| m.set(icons_mode_from_document(self)));
         PREWRAP.with(|p| p.set(self.is_attribute_set("prewrap")));
+        DOC_STEM_NOTATION.with(|n| {
+            n.set(stem_notation_from_name(
+                self.attribute_value("stem").as_maybe_str(),
+            ))
+        });
 
         let mut node = VirtualNode::new("div").with_class("document");
 
@@ -1648,11 +1670,78 @@ fn raw_delimited_to_node<'a>(raw: &'a RawDelimitedBlock<'a>) -> VirtualNode {
         node.children.push(title_node);
     }
 
-    if tag != "comment" {
+    if context.as_ref() == "stem" {
+        node.children.push(stem_content_pre(raw));
+    } else if tag != "comment" {
         node.children.push(verbatim_content_pre(raw));
     }
 
     node
+}
+
+/// Resolves the notation of a stem block as Asciidoctor does: a
+/// `[latexmath]` or `[asciimath]` block uses that notation, and a `[stem]`
+/// block uses its second positional attribute if present, else the
+/// document's `stem` attribute.
+fn stem_notation(raw: &RawDelimitedBlock<'_>) -> StemNotation {
+    match raw.declared_style() {
+        Some("latexmath") => StemNotation::LatexMath,
+        Some("asciimath") => StemNotation::AsciiMath,
+        _ => match raw
+            .attrlist()
+            .and_then(|attrlist| attrlist.nth_attribute(2))
+        {
+            Some(attr) => stem_notation_from_name(Some(attr.value())),
+            None => DOC_STEM_NOTATION.with(Cell::get),
+        },
+    }
+}
+
+/// Matches the breaks at which Asciidoctor splits an AsciiMath block into
+/// separate equations: an escaped newline (optionally followed by further
+/// newlines, escaped or not) or a sequence of two or more newlines.
+static STEM_BREAK: LazyLock<Regex> = LazyLock::new(|| {
+    #[allow(clippy::unwrap_used)]
+    Regex::new(r" *\\\n(?:\\?\n)*|\n\n+").unwrap()
+});
+
+/// Creates the `<pre>` element for a stem block, with its content wrapped in
+/// the MathJax delimiters for its notation (`\[…\]` for LaTeX, `\$…\$` for
+/// AsciiMath), as Asciidoctor's HTML converter does.
+///
+/// AsciiMath content is first split into one delimited equation per
+/// [`STEM_BREAK`], with a `<br>` for each newline in a break beyond the
+/// first. Content that already starts and ends with its delimiters is left
+/// as is.
+fn stem_content_pre(raw: &RawDelimitedBlock<'_>) -> VirtualNode {
+    let pre = verbatim_pre(raw, false);
+    let equation = raw.rendered_html_content().unwrap_or_default();
+    if equation.is_empty() {
+        return pre;
+    }
+
+    let notation = stem_notation(raw);
+    let (open, close) = match notation {
+        StemNotation::LatexMath => (r"\[", r"\]"),
+        StemNotation::AsciiMath => (r"\$", r"\$"),
+    };
+
+    let mut equation = if notation == StemNotation::AsciiMath {
+        STEM_BREAK
+            .replace_all(equation, |caps: &regex::Captures| {
+                let newlines = caps[0].matches('\n').count();
+                format!("{close}{}\n{open}", "\n<br>".repeat(newlines - 1))
+            })
+            .into_owned()
+    } else {
+        equation.to_owned()
+    };
+
+    if !(equation.starts_with(open) && equation.ends_with(close)) {
+        equation = format!("{open}{equation}{close}");
+    }
+
+    pre.with_html_content(equation)
 }
 
 /// Creates the `<pre>` element, with the block's rendered content, for a

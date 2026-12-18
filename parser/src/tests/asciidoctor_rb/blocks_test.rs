@@ -3922,19 +3922,31 @@ mod math_blocks {
 "#
     );
 
-    // Text of the single `<pre>` this crate renders inside a `div.stemblock`.
+    // Content of the single `<pre>` this crate renders inside a
+    // `div.stemblock`, with each `<br>` written back as `<br>` and any other
+    // text as its (entity-decoded) text.
     // NOTE: divergence from Asciidoctor pervasive to this context — this crate
-    // renders stem content as `div.stemblock > pre` with the content verbatim.
-    // Asciidoctor wraps the content in a `.content` element and surrounds it
-    // with math delimiters (`\[..\]` for LaTeX, `\$..\$` for AsciiMath),
-    // splits AsciiMath equations on newlines, and emits MathJax configuration
-    // in standalone output. None of that is modeled here, so the tests that
-    // assert it are kept `#[ignore]`d with the Ruby-intended assertions.
+    // renders stem content as `div.stemblock > pre` rather than wrapping it in
+    // a `.content` element, so the Ruby `//*[@class="content"]` queries read
+    // this `<pre>` instead. As in Asciidoctor, the content is wrapped in math
+    // delimiters (`\[..\]` for LaTeX, `\$..\$` for AsciiMath) and AsciiMath
+    // equations are split at escaped newlines and newline sequences. The
+    // MathJax configuration in standalone output is not modeled.
     fn stem_pre_text(doc: &crate::Document) -> String {
         let vd = doc.to_virtual_dom();
         let pres = crate::tests::assert_dom::query_xpath(&vd, "//pre");
         assert_eq!(pres.len(), 1);
-        pres[0].text.clone().unwrap_or_default()
+        let pre = pres[0];
+        if pre.children.is_empty() {
+            return pre.text.clone().unwrap_or_default();
+        }
+        pre.children
+            .iter()
+            .map(|child| match child.tag.as_str() {
+                "br" => "<br>".to_owned(),
+                _ => child.text.clone().unwrap_or_default(),
+            })
+            .collect()
     }
 
     #[test]
@@ -3979,8 +3991,6 @@ mod math_blocks {
         }
     }
 
-    // TODO: wrap latexmath content in `\[..\]` delimiters.
-    #[ignore]
     #[test]
     fn should_add_latex_math_delimiters_around_latexmath_block_content() {
         verifies!(
@@ -4007,8 +4017,6 @@ mod math_blocks {
         assert_eq!(stem_pre_text(&doc), "\\[\\sqrt{3x-1}+(1+x)^2 < y\\]");
     }
 
-    // TODO: recognize existing `\[..\]` delimiters in latexmath content.
-    #[ignore]
     #[test]
     fn should_not_add_latex_math_delimiters_around_latexmath_block_content_if_already_present() {
         verifies!(
@@ -4182,8 +4190,6 @@ mod math_blocks {
         assert_rendered_contains(&doc, "TeX: { equationNumbers: { autoNumber: \"all\" } }");
     }
 
-    // TODO: add AsciiMath `\$..\$` delimiters and equation splitting.
-    #[ignore]
     #[test]
     fn should_not_split_equation_in_asciimath_block_at_single_newline() {
         verifies!(
@@ -4219,8 +4225,6 @@ mod math_blocks {
         );
     }
 
-    // TODO: add AsciiMath `\$..\$` delimiters and equation splitting.
-    #[ignore]
     #[test]
     fn should_split_equation_in_asciimath_block_at_escaped_newline() {
         verifies!(
@@ -4250,10 +4254,12 @@ mod math_blocks {
         let doc = Parser::default()
             .parse("[asciimath]\n++++\nf: bbb\"N\" -> bbb\"N\" \\\nf: x |-> x + 1\n++++\n");
         assert_css(&doc, ".stemblock", 1);
+        assert_eq!(
+            stem_pre_text(&doc),
+            "\\$f: bbb\"N\" -> bbb\"N\"\\$\n\\$f: x |-> x + 1\\$"
+        );
     }
 
-    // TODO: add AsciiMath `\$..\$` delimiters and equation splitting.
-    #[ignore]
     #[test]
     fn should_split_equation_in_asciimath_block_at_sequence_of_escaped_newlines() {
         verifies!(
@@ -4285,10 +4291,12 @@ mod math_blocks {
         let doc = Parser::default()
             .parse("[asciimath]\n++++\nf: bbb\"N\" -> bbb\"N\" \\\n\\\nf: x |-> x + 1\n++++\n");
         assert_css(&doc, ".stemblock", 1);
+        assert_eq!(
+            stem_pre_text(&doc),
+            "\\$f: bbb\"N\" -> bbb\"N\"\\$\n<br>\n\\$f: x |-> x + 1\\$"
+        );
     }
 
-    // TODO: add AsciiMath `\$..\$` delimiters and equation splitting.
-    #[ignore]
     #[test]
     fn should_split_equation_in_asciimath_block_at_newline_sequence_and_preserve_breaks() {
         verifies!(
@@ -4322,10 +4330,12 @@ mod math_blocks {
         let doc = Parser::default()
             .parse("[asciimath]\n++++\nf: bbb\"N\" -> bbb\"N\"\n\n\nf: x |-> x + 1\n++++\n");
         assert_css(&doc, ".stemblock", 1);
+        assert_eq!(
+            stem_pre_text(&doc),
+            "\\$f: bbb\"N\" -> bbb\"N\"\\$\n<br>\n<br>\n\\$f: x |-> x + 1\\$"
+        );
     }
 
-    // TODO: wrap asciimath content in `\$..\$` delimiters.
-    #[ignore]
     #[test]
     fn should_add_asciimath_delimiters_around_asciimath_block_content() {
         verifies!(
@@ -4352,8 +4362,6 @@ mod math_blocks {
         assert_eq!(stem_pre_text(&doc), "\\$sqrt(3x-1)+(1+x)^2 < y\\$");
     }
 
-    // TODO: recognize existing `\$..\$` delimiters in asciimath content.
-    #[ignore]
     #[test]
     fn should_not_add_asciimath_delimiters_around_asciimath_block_content_if_already_present() {
         verifies!(
@@ -4503,8 +4511,6 @@ mod math_blocks {
         assert_xpath(&doc, "//*[@class=\"title\"][text()=\"Simple fraction\"]", 1);
     }
 
-    // TODO: wrap stem content in AsciiMath delimiters per the `stem` attribute.
-    #[ignore]
     #[test]
     fn should_add_asciimath_delimiters_around_stem_block_content_if_stem_attribute_is_asciimath_empty_or_not_set()
      {
@@ -4534,13 +4540,22 @@ mod math_blocks {
 "##
         );
 
-        let doc = Parser::default().parse("[stem]\n++++\nsqrt(3x-1)+(1+x)^2 < y\n++++\n");
-        assert_css(&doc, ".stemblock", 1);
-        assert_eq!(stem_pre_text(&doc), "\\$sqrt(3x-1)+(1+x)^2 < y\\$");
+        let input = "[stem]\n++++\nsqrt(3x-1)+(1+x)^2 < y\n++++\n";
+        for stem in [None, Some(""), Some("asciimath"), Some("bogus")] {
+            let mut parser = match stem {
+                Some(value) => Parser::default().with_intrinsic_attribute(
+                    "stem",
+                    value,
+                    crate::parser::ModificationContext::ApiOnly,
+                ),
+                None => Parser::default(),
+            };
+            let doc = parser.parse(input);
+            assert_css(&doc, ".stemblock", 1);
+            assert_eq!(stem_pre_text(&doc), "\\$sqrt(3x-1)+(1+x)^2 < y\\$");
+        }
     }
 
-    // TODO: wrap stem content in LaTeX delimiters per the `stem` attribute.
-    #[ignore]
     #[test]
     fn should_add_latex_math_delimiters_around_stem_block_content_if_stem_attribute_is_latexmath_latex_or_tex()
      {
@@ -4569,23 +4584,15 @@ mod math_blocks {
 "#
         );
 
-        let doc = Parser::default()
-            .with_intrinsic_attribute(
-                "stem",
-                "latexmath",
-                crate::parser::ModificationContext::ApiOnly,
-            )
-            .parse("[stem]\n++++\n\\sqrt{3x-1}+(1+x)^2 < y\n++++\n");
-        assert_css(&doc, ".stemblock", 1);
-        assert_eq!(stem_pre_text(&doc), "\\[\\sqrt{3x-1}+(1+x)^2 < y\\]");
+        for stem in ["latexmath", "latex", "tex"] {
+            let doc = Parser::default()
+                .with_intrinsic_attribute("stem", stem, crate::parser::ModificationContext::ApiOnly)
+                .parse("[stem]\n++++\n\\sqrt{3x-1}+(1+x)^2 < y\n++++\n");
+            assert_css(&doc, ".stemblock", 1);
+            assert_eq!(stem_pre_text(&doc), "\\[\\sqrt{3x-1}+(1+x)^2 < y\\]");
+        }
     }
 
-    // NOTE: divergence from Asciidoctor. The stem-style delimiter wrapping is
-    // not modeled (see the delimiter tests above). The style is recorded on the
-    // block as its declared style.
-    // TODO: wrap stem content per the style set by the second positional
-    // attribute.
-    #[ignore]
     #[test]
     fn should_allow_stem_style_to_be_set_using_second_positional_argument_of_block_attributes() {
         verifies!(
@@ -4616,7 +4623,18 @@ mod math_blocks {
         let doc = Parser::default()
             .parse(":stem: latexmath\n\n[stem,asciimath]\n++++\nsqrt(3x-1)+(1+x)^2 < y\n++++\n");
         let block = doc.child_blocks().next().unwrap();
-        assert_eq!(block.declared_style(), Some("asciimath"));
+        // NOTE: divergence from Asciidoctor. Asciidoctor overwrites a stem
+        // block's `style` attribute with its resolved notation; this crate
+        // keeps the declared style (`stem`) and leaves the second positional
+        // attribute to select the notation, which the HTML renderer honors.
+        assert_eq!(block.declared_style(), Some("stem"));
+        assert_eq!(
+            block
+                .attrlist()
+                .and_then(|attrlist| attrlist.nth_attribute(2))
+                .map(|attr| attr.value()),
+            Some("asciimath")
+        );
         assert_css(&doc, ".stemblock", 1);
         assert_eq!(stem_pre_text(&doc), "\\$sqrt(3x-1)+(1+x)^2 < y\\$");
     }
