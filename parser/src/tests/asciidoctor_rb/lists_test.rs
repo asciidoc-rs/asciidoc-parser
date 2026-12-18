@@ -4766,7 +4766,7 @@ mod ordered_lists {
             assert_eq!(warnings.len(), 1);
 
             assert_eq!(
-                warnings[0].warning,
+                warnings[0].kind,
                 crate::warnings::WarningType::ListItemOutOfSequence(
                     "y".to_string(),
                     "z".to_string()
@@ -4774,7 +4774,7 @@ mod ordered_lists {
             );
 
             // Warning should point to line 4 (the "z. z" line).
-            assert_eq!(warnings[0].source.line(), 4);
+            assert_eq!(warnings[0].location.line(), 4);
         }
     }
     non_normative!(
@@ -4810,7 +4810,7 @@ mod ordered_lists {
         assert_eq!(warnings.len(), 1);
 
         assert_eq!(
-            warnings[0].warning,
+            warnings[0].kind,
             crate::warnings::WarningType::ListItemOutOfSequence(
                 "II".to_string(),
                 "III".to_string()
@@ -4818,7 +4818,7 @@ mod ordered_lists {
         );
 
         // Warning should point to line 2 (the "III) three" line).
-        assert_eq!(warnings[0].source.line(), 2);
+        assert_eq!(warnings[0].location.line(), 2);
     }
 
     #[test]
@@ -4847,7 +4847,7 @@ mod ordered_lists {
         assert_eq!(warnings.len(), 1);
 
         assert_eq!(
-            warnings[0].warning,
+            warnings[0].kind,
             crate::warnings::WarningType::ListItemOutOfSequence(
                 "ii".to_string(),
                 "iii".to_string()
@@ -4855,7 +4855,7 @@ mod ordered_lists {
         );
 
         // Warning should point to line 2 (the "iii) three" line).
-        assert_eq!(warnings[0].source.line(), 2);
+        assert_eq!(warnings[0].location.line(), 2);
     }
 }
 non_normative!(
@@ -7983,7 +7983,7 @@ mod description_lists_dlist {
             let warnings: Vec<_> = doc.warnings().collect();
             assert_eq!(warnings.len(), 1);
             assert_eq!(
-                warnings[0].warning,
+                warnings[0].kind,
                 WarningType::DuplicateId("Fowler".to_string())
             );
         }
@@ -8137,7 +8137,7 @@ mod description_lists_dlist {
 
             // The bibliography anchor is cataloged as a bibliography reference
             // whose reftext is the bracketed label.
-            let entry = doc.catalog().get_ref("Fowler_1997").unwrap();
+            let entry = doc.catalog().entry("Fowler_1997").unwrap();
             assert_eq!(entry.ref_type, crate::document::RefType::Bibliography);
             assert_eq!(entry.reftext.as_deref(), Some("[Fowler_1997]"));
 
@@ -11494,7 +11494,7 @@ mod callout_lists {
         // ...but it points at a callout that does not exist. Asciidoctor logs
         // this via its memory logger; this crate surfaces it as a document
         // warning instead.
-        let warnings: Vec<_> = doc.warnings().map(|w| &w.warning).collect();
+        let warnings: Vec<_> = doc.warnings().map(|w| &w.kind).collect();
         assert_eq!(warnings, vec![&WarningType::NoCalloutFound(1)]);
     }
 
@@ -11535,7 +11535,7 @@ mod callout_lists {
 
         // ...but it points at a callout that does not exist (surfaced as a
         // document warning in place of Asciidoctor's memory logger).
-        let warnings: Vec<_> = doc.warnings().map(|w| &w.warning).collect();
+        let warnings: Vec<_> = doc.warnings().map(|w| &w.kind).collect();
         assert_eq!(warnings, vec![&WarningType::NoCalloutFound(1)]);
     }
 
@@ -11576,7 +11576,7 @@ mod callout_lists {
         // marker is `<3>`) is both out of sequence and has no matching callout.
         // Asciidoctor logs these via its memory logger; this crate surfaces
         // them as document warnings.
-        let warnings: Vec<_> = doc.warnings().map(|w| &w.warning).collect();
+        let warnings: Vec<_> = doc.warnings().map(|w| &w.kind).collect();
         assert_eq!(
             warnings,
             vec![

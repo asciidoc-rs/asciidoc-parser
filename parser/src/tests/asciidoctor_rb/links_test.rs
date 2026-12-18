@@ -1696,7 +1696,7 @@ fn inline_ref() {
             rendered_paragraphs(&doc)[0],
             r##"Here you can read about tigers.<a id="tigers"></a>"##
         );
-        let entry = doc.catalog().get_ref("tigers").unwrap();
+        let entry = doc.catalog().entry("tigers").unwrap();
         assert_eq!(entry.reftext, None);
     }
 }
@@ -1721,7 +1721,7 @@ fn escaped_inline_ref() {
     for anchor in ["[[tigers]]", "anchor:tigers[]"] {
         let src = ["Here you can read about tigers.\\", anchor].concat();
         let doc = Parser::default().parse(&src);
-        assert!(doc.catalog().get_ref("tigers").is_none());
+        assert!(doc.catalog().entry("tigers").is_none());
     }
 }
 
@@ -1743,7 +1743,7 @@ fn inline_ref_can_start_with_colon() {
         rendered_paragraphs(&doc)[0],
         r##"<a id=":idname"></a> text"##
     );
-    assert!(doc.catalog().get_ref(":idname").is_some());
+    assert!(doc.catalog().entry(":idname").is_some());
 }
 
 #[test]
@@ -1762,7 +1762,7 @@ fn inline_ref_cannot_start_with_digit() {
 
     let doc = Parser::default().parse("[[1-install]] text");
     assert_eq!(rendered_paragraphs(&doc)[0], "[[1-install]] text");
-    assert!(doc.catalog().get_ref("1-install").is_none());
+    assert!(doc.catalog().entry("1-install").is_none());
 }
 
 #[test]
@@ -1805,7 +1805,7 @@ fn reftext_of_macro_inline_ref_can_resolve_to_empty() {
     // The Ruby input is single-quoted, so the `\n` sequences are literal
     // (this is all one line).
     let doc = Parser::default().parse(r"anchor:id-only[{empty}]text\n\nsee <<id-only>>");
-    assert!(doc.catalog().get_ref("id-only").is_some());
+    assert!(doc.catalog().entry("id-only").is_some());
     assert_eq!(
         rendered_paragraphs(&doc)[0],
         r##"<a id="id-only"></a>text\n\nsee <a href="#id-only">[id-only]</a>"##
@@ -1837,7 +1837,7 @@ fn inline_ref_with_reftext() {
             rendered_paragraphs(&doc)[0],
             r##"Here you can read about tigers.<a id="tigers"></a>"##
         );
-        let entry = doc.catalog().get_ref("tigers").unwrap();
+        let entry = doc.catalog().entry("tigers").unwrap();
         assert_eq!(entry.reftext.as_deref(), Some("Tigers"));
     }
 }
@@ -1873,7 +1873,7 @@ fn should_substitute_attribute_references_in_reftext_when_registering_inline_ref
     for anchor in ["[[tigers,{label-tigers}]]", "anchor:tigers[{label-tigers}]"] {
         let src = ["Here you can read about tigers.", anchor].concat();
         let doc = doc_with(&src, &[("label-tigers", "Tigers")]);
-        let entry = doc.catalog().get_ref("tigers").unwrap();
+        let entry = doc.catalog().entry("tigers").unwrap();
         assert_eq!(entry.reftext.as_deref(), Some("Tigers"));
     }
 }
@@ -1913,7 +1913,7 @@ fn does_not_match_bibliography_anchor_in_prose_when_scanning_for_inline_anchor()
     let doc = Parser::default().parse(
         "Use [[[label]]] to assign a label to a bibliography entry, but not in a paragraph.",
     );
-    assert!(doc.catalog().get_ref("label").is_none());
+    assert!(doc.catalog().entry("label").is_none());
     assert_eq!(
         rendered_paragraphs(&doc)[0],
         r##"Use [<a id="label"></a>] to assign a label to a bibliography entry, but not in a paragraph."##
@@ -1997,7 +1997,7 @@ fn should_remove_trailing_space_on_reftext_of_inline_anchor_shorthand() {
         r##"see <a href="#foo">[FOO]</a>"##
     );
     assert_eq!(
-        doc.catalog().get_ref("foo").unwrap().reftext.as_deref(),
+        doc.catalog().entry("foo").unwrap().reftext.as_deref(),
         Some("[FOO]")
     );
 }
@@ -2039,7 +2039,7 @@ fn unescapes_square_bracket_in_reftext_of_anchor_macro() {
     let paras = rendered_paragraphs(&doc);
     assert_eq!(paras[0], r##"see <a href="#foo">b[a]r</a>"##);
     assert_eq!(
-        doc.catalog().get_ref("foo").unwrap().reftext.as_deref(),
+        doc.catalog().entry("foo").unwrap().reftext.as_deref(),
         Some("b[a]r")
     );
 }
@@ -2736,7 +2736,7 @@ fn xref_with_path_which_has_been_included_in_this_document() {
     let warnings: Vec<_> = doc.warnings().collect();
     assert_eq!(warnings.len(), 1);
     assert_eq!(
-        warnings[0].warning,
+        warnings[0].kind,
         WarningType::PossibleInvalidReference("about".to_string())
     );
 }
@@ -2778,7 +2778,7 @@ fn xref_with_nested_path_which_has_been_included_in_this_document() {
     let warnings: Vec<_> = doc.warnings().collect();
     assert_eq!(warnings.len(), 1);
     assert_eq!(
-        warnings[0].warning,
+        warnings[0].kind,
         WarningType::PossibleInvalidReference("about".to_string())
     );
 }
@@ -3133,7 +3133,7 @@ fn unescapes_square_bracket_in_reftext_used_by_xref() {
     let paras = rendered_paragraphs(&doc);
     assert_eq!(paras[1], r##"see <a href="#foo">b[a]r</a>"##);
     assert_eq!(
-        doc.catalog().get_ref("foo").unwrap().reftext.as_deref(),
+        doc.catalog().entry("foo").unwrap().reftext.as_deref(),
         Some("b[a]r")
     );
 }
@@ -3191,11 +3191,11 @@ fn should_warn_and_create_link_if_verbose_flag_is_set_and_reference_is_not_found
     assert_eq!(warnings.len(), 1);
 
     assert_eq!(
-        warnings[0].warning,
+        warnings[0].kind,
         WarningType::PossibleInvalidReference("foobaz".to_string())
     );
 
-    assert_eq!(warnings[0].source.line(), 6);
+    assert_eq!(warnings[0].location.line(), 6);
 }
 
 // Compat mode is out of scope for this crate.
@@ -3261,11 +3261,11 @@ fn should_warn_and_create_link_if_verbose_flag_is_set_and_reference_using_hash_n
     assert_eq!(warnings.len(), 1);
 
     assert_eq!(
-        warnings[0].warning,
+        warnings[0].kind,
         WarningType::PossibleInvalidReference("foobaz".to_string())
     );
 
-    assert_eq!(warnings[0].source.line(), 6);
+    assert_eq!(warnings[0].location.line(), 6);
 }
 
 #[test]
@@ -3493,11 +3493,11 @@ fn should_warn_and_create_link_if_debug_mode_is_enabled_inter_document_xref_poin
     assert_eq!(warnings.len(), 1);
 
     assert_eq!(
-        warnings[0].warning,
+        warnings[0].kind,
         WarningType::PossibleInvalidReference("foobaz".to_string())
     );
 
-    assert_eq!(warnings[0].source.line(), 6);
+    assert_eq!(warnings[0].location.line(), 6);
 }
 
 #[test]
@@ -3783,7 +3783,7 @@ fn xref_uses_title_of_target_as_label_for_forward_and_backward_references_in_htm
     assert_eq!(paras[1], r##"<a href="#_section_a">Section A</a>"##);
     assert_eq!(
         doc.catalog()
-            .get_ref("_section_a")
+            .entry("_section_a")
             .unwrap()
             .reftext
             .as_deref(),
@@ -3791,7 +3791,7 @@ fn xref_uses_title_of_target_as_label_for_forward_and_backward_references_in_htm
     );
     assert_eq!(
         doc.catalog()
-            .get_ref("_section_b")
+            .entry("_section_b")
             .unwrap()
             .reftext
             .as_deref(),
@@ -3821,7 +3821,7 @@ fn should_not_fail_to_resolve_broken_xref_in_title_of_block_with_id() {
     // captured in the catalog reftext for the block ID.
     let doc = Parser::default().parse("[#p1]\n.<<DNE>>\nparagraph text");
     assert_eq!(
-        doc.catalog().get_ref("p1").unwrap().reftext.as_deref(),
+        doc.catalog().entry("p1").unwrap().reftext.as_deref(),
         Some("<a href=\"#DNE\">[DNE]</a>")
     );
 }
@@ -3993,7 +3993,7 @@ fn should_not_resolve_forward_xref_evaluated_during_parsing() {
     let doc =
         Parser::default().parse("[#s1]\n== <<forward>>\n\n== <<s1>>\n\n[#forward]\n== Forward");
     assert_eq!(
-        doc.catalog().get_ref("s1").unwrap().reftext.as_deref(),
+        doc.catalog().entry("s1").unwrap().reftext.as_deref(),
         Some("<a href=\"#forward\">[forward]</a>")
     );
 }
@@ -4024,7 +4024,7 @@ fn should_not_resolve_forward_natural_xref_evaluated_during_parsing() {
     let doc =
         Parser::default().parse(":idprefix:\n\n[#s1]\n== <<Forward>>\n\n== <<s1>>\n\n== Forward");
     assert_eq!(
-        doc.catalog().get_ref("s1").unwrap().reftext.as_deref(),
+        doc.catalog().entry("s1").unwrap().reftext.as_deref(),
         Some("<a href=\"#Forward\">[Forward]</a>")
     );
 }
@@ -4122,7 +4122,7 @@ fn anchor_creates_reference() {
     );
 
     let doc = Parser::default().parse("[[tigers]]Tigers roam here.");
-    let entry = doc.catalog().get_ref("tigers").unwrap();
+    let entry = doc.catalog().entry("tigers").unwrap();
     assert_eq!(entry.reftext, None);
 }
 
@@ -4141,7 +4141,7 @@ fn anchor_with_label_creates_reference() {
     );
 
     let doc = Parser::default().parse("[[tigers,Tigers]]Tigers roam here.");
-    let entry = doc.catalog().get_ref("tigers").unwrap();
+    let entry = doc.catalog().entry("tigers").unwrap();
     assert_eq!(entry.reftext.as_deref(), Some("Tigers"));
 }
 
@@ -4160,7 +4160,7 @@ fn anchor_with_quoted_label_creates_reference_with_quoted_label_text() {
     );
 
     let doc = Parser::default().parse(r#"[[tigers,"Tigers roam here"]]Tigers roam here."#);
-    let entry = doc.catalog().get_ref("tigers").unwrap();
+    let entry = doc.catalog().entry("tigers").unwrap();
     assert_eq!(entry.reftext.as_deref(), Some(r#""Tigers roam here""#));
 }
 
@@ -4179,7 +4179,7 @@ fn anchor_with_label_containing_a_comma_creates_reference() {
 
     let doc =
         Parser::default().parse("[[tigers,Tigers, scary tigers, roam here]]Tigers roam here.");
-    let entry = doc.catalog().get_ref("tigers").unwrap();
+    let entry = doc.catalog().entry("tigers").unwrap();
     assert_eq!(
         entry.reftext.as_deref(),
         Some("Tigers, scary tigers, roam here")

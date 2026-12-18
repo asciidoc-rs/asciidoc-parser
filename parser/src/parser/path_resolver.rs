@@ -68,7 +68,13 @@ pub trait PathResolver: Debug + Send + Sync {
 /// internalizing these operations is that the struct is able to handle both
 /// Posix and Windows paths independent of the operating system on which it
 /// runs. This makes the class both deterministic and easier to test.
+///
+/// The type is `#[non_exhaustive]`, so it cannot be built with a struct
+/// literal outside this crate. Start from [`DefaultPathResolver::default()`]
+/// and assign [`file_separator`](Self::file_separator) to override the
+/// platform default.
 #[derive(Clone, Debug, Eq, PartialEq)]
+#[non_exhaustive]
 pub struct DefaultPathResolver {
     /// File separator to use for path operations. (Defaults to
     /// platform-appropriate separator.)

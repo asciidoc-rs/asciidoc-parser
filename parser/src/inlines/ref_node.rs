@@ -17,6 +17,7 @@ use crate::{
 /// [`resolved`]: Self::resolved
 /// [`derived`]: Self::derived
 #[derive(Clone, Debug, Eq, PartialEq)]
+#[non_exhaustive]
 pub struct Ref<'src> {
     /// Whether this is a link or a cross-reference.
     pub variant: RefVariant,

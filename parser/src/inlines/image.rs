@@ -7,6 +7,7 @@ use crate::{HasSpan, Span, attributes::Attrlist, strings::CowStr};
 /// (an icon consults the `icons`/`icontype` document attributes and carries a
 /// `size` rather than a `width`/`height`).
 #[derive(Clone, Debug, Eq, PartialEq)]
+#[non_exhaustive]
 pub struct Image<'src> {
     /// `true` for an `icon:` macro, `false` for an `image:` macro.
     pub is_icon: bool,

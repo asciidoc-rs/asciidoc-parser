@@ -64,7 +64,7 @@ fn inline_variant_enums_are_hashable() {
     use crate::{
         document::RefType,
         inlines::{LinkForm, RefVariant, SpanForm, StyleVariant},
-        parser::{CharacterReplacementType, QuoteScope},
+        parser::CharacterReplacementType,
     };
 
     fn distinct<T: std::hash::Hash + Eq>(items: impl IntoIterator<Item = T>) -> usize {
@@ -88,10 +88,6 @@ fn inline_variant_enums_are_hashable() {
         2
     );
     assert_eq!(distinct([RefVariant::Link, RefVariant::Xref]), 2);
-    assert_eq!(
-        distinct([QuoteScope::Constrained, QuoteScope::Unconstrained]),
-        2
-    );
     assert_eq!(
         distinct([
             CharacterReplacementType::Copyright,

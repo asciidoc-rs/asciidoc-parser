@@ -12,8 +12,8 @@ use crate::{
     content::AttributeMissing,
     document::{Attribute, InterpretedValue},
     parser::{
-        DeferredWarning, Fidelity, IncludeResolution, SourceLine, SourceMap, Transform,
-        attribute_lookup_name,
+        DeferredWarning, Fidelity, IncludeContext, IncludeResolution, SourceLine, SourceMap,
+        Transform, attribute_lookup_name,
     },
     span::MatchedItem,
     warnings::{Warning, WarningType},
@@ -904,13 +904,18 @@ impl<'p> PreprocessorState<'p> {
         // the warning recorded below, mirroring Asciidoctor's distinct
         // `include file not found`, `include file not readable`, and
         // `invalid byte sequence in UTF-8` messages.
-        let resolution = self
-            .parser
-            .include_file_handler
-            .as_ref()
-            .map_or(IncludeResolution::NotFound, |ifh| {
-                ifh.resolve_target(file_name, &target, &attrlist, self.parser)
-            });
+        let resolution =
+            self.parser
+                .include_file_handler
+                .as_ref()
+                .map_or(IncludeResolution::NotFound, |ifh| {
+                    ifh.resolve_target(&IncludeContext::new(
+                        file_name,
+                        &target,
+                        &attrlist,
+                        self.parser,
+                    ))
+                });
 
         // Matched exhaustively (no catch-all) on purpose: although
         // `IncludeResolution` is `non_exhaustive` for downstream crates,
@@ -978,7 +983,7 @@ impl<'p> PreprocessorState<'p> {
                     offset: self.output.len(),
                     len: 0,
                     warning,
-                    origin: Some(SourceLine(to_owned(file_name), source_line_number)),
+                    origin: Some(SourceLine::new(to_owned(file_name), source_line_number)),
                 });
             }
 
@@ -1645,7 +1650,7 @@ impl<'p> PreprocessorState<'p> {
             offset: self.output.len(),
             len: 0,
             warning,
-            origin: Some(SourceLine(to_owned(file_name), source_line_number)),
+            origin: Some(SourceLine::new(to_owned(file_name), source_line_number)),
         });
     }
 
@@ -1685,7 +1690,7 @@ impl<'p> PreprocessorState<'p> {
                 offset: self.output.len(),
                 len: 0,
                 warning,
-                origin: Some(SourceLine(to_owned(file_name), source_line_number)),
+                origin: Some(SourceLine::new(to_owned(file_name), source_line_number)),
             });
         }
     }
@@ -1706,7 +1711,10 @@ impl<'p> PreprocessorState<'p> {
                 offset: self.output.len(),
                 len: 0,
                 warning: WarningType::UnterminatedConditionalDirective(conditional.directive_text),
-                origin: Some(SourceLine(conditional.file_name, conditional.source_line)),
+                origin: Some(SourceLine::new(
+                    conditional.file_name,
+                    conditional.source_line,
+                )),
             });
         }
     }
@@ -3029,9 +3037,8 @@ mod tests {
 
     use crate::{
         SafeMode,
-        attributes::Attrlist,
         parser::{
-            IncludeContent, IncludeFileHandler, IncludeResolution, SourceLine,
+            IncludeContent, IncludeContext, IncludeFileHandler, IncludeResolution, SourceLine,
             preprocessor::{MAX_INDENT_WIDTH, preprocess},
         },
         tests::{fixtures::inline_file_handler::InlineFileHandler, prelude::*},
@@ -3052,7 +3059,7 @@ mod tests {
 
         assert_eq!(
             source_map.original_file_and_line(1),
-            Some(SourceLine(Some("test.adoc".to_owned()), 1))
+            Some(SourceLine::new(Some("test.adoc".to_owned()), 1))
         );
     }
 
@@ -3079,31 +3086,31 @@ mod tests {
 
         assert_eq!(
             source_map.original_file_and_line(1),
-            Some(SourceLine(Some("main.adoc".to_owned()), 1))
+            Some(SourceLine::new(Some("main.adoc".to_owned()), 1))
         );
         assert_eq!(
             source_map.original_file_and_line(2),
-            Some(SourceLine(Some("main.adoc".to_owned()), 2))
+            Some(SourceLine::new(Some("main.adoc".to_owned()), 2))
         );
         assert_eq!(
             source_map.original_file_and_line(3),
-            Some(SourceLine(Some("shared.adoc".to_owned()), 1))
+            Some(SourceLine::new(Some("shared.adoc".to_owned()), 1))
         );
         assert_eq!(
             source_map.original_file_and_line(4),
-            Some(SourceLine(Some("shared.adoc".to_owned()), 2))
+            Some(SourceLine::new(Some("shared.adoc".to_owned()), 2))
         );
         assert_eq!(
             source_map.original_file_and_line(5),
-            Some(SourceLine(Some("shared.adoc".to_owned()), 3))
+            Some(SourceLine::new(Some("shared.adoc".to_owned()), 3))
         );
         assert_eq!(
             source_map.original_file_and_line(6),
-            Some(SourceLine(Some("main.adoc".to_owned()), 4))
+            Some(SourceLine::new(Some("main.adoc".to_owned()), 4))
         );
         assert_eq!(
             source_map.original_file_and_line(7),
-            Some(SourceLine(Some("main.adoc".to_owned()), 5))
+            Some(SourceLine::new(Some("main.adoc".to_owned()), 5))
         );
     }
 
@@ -3128,27 +3135,27 @@ mod tests {
 
         assert_eq!(
             source_map.original_file_and_line(1),
-            Some(SourceLine(Some("header.adoc".to_owned()), 1))
+            Some(SourceLine::new(Some("header.adoc".to_owned()), 1))
         );
         assert_eq!(
             source_map.original_file_and_line(2),
-            Some(SourceLine(Some("header.adoc".to_owned()), 2))
+            Some(SourceLine::new(Some("header.adoc".to_owned()), 2))
         );
         assert_eq!(
             source_map.original_file_and_line(3),
-            Some(SourceLine(Some("main.adoc".to_owned()), 2))
+            Some(SourceLine::new(Some("main.adoc".to_owned()), 2))
         );
         assert_eq!(
             source_map.original_file_and_line(4),
-            Some(SourceLine(Some("main.adoc".to_owned()), 3))
+            Some(SourceLine::new(Some("main.adoc".to_owned()), 3))
         );
         assert_eq!(
             source_map.original_file_and_line(5),
-            Some(SourceLine(Some("main.adoc".to_owned()), 4))
+            Some(SourceLine::new(Some("main.adoc".to_owned()), 4))
         );
         assert_eq!(
             source_map.original_file_and_line(6),
-            Some(SourceLine(Some("main.adoc".to_owned()), 5))
+            Some(SourceLine::new(Some("main.adoc".to_owned()), 5))
         );
     }
 
@@ -3173,13 +3180,9 @@ mod tests {
         }
 
         impl IncludeFileHandler for RecordingHandler {
-            fn resolve_target<'src>(
-                &self,
-                source: Option<&str>,
-                target: &str,
-                _attrlist: &Attrlist<'src>,
-                _parser: &Parser,
-            ) -> IncludeResolution {
+            fn resolve_target(&self, context: &IncludeContext<'_>) -> IncludeResolution {
+                let source = context.source();
+                let target = context.target();
                 self.calls
                     .lock()
                     .unwrap()
@@ -3254,11 +3257,11 @@ mod tests {
 
         assert_eq!(
             source_map.original_file_and_line(3),
-            Some(SourceLine(Some("partials/section.adoc".to_owned()), 1))
+            Some(SourceLine::new(Some("partials/section.adoc".to_owned()), 1))
         );
         assert_eq!(
             source_map.original_file_and_line(5),
-            Some(SourceLine(Some("partials/section.adoc".to_owned()), 3))
+            Some(SourceLine::new(Some("partials/section.adoc".to_owned()), 3))
         );
     }
 
@@ -3287,15 +3290,15 @@ mod tests {
 
         assert_eq!(
             source_map.original_file_and_line(1),
-            Some(SourceLine(Some("main.adoc".to_owned()), 1))
+            Some(SourceLine::new(Some("main.adoc".to_owned()), 1))
         );
         assert_eq!(
             source_map.original_file_and_line(2),
-            Some(SourceLine(Some("main.adoc".to_owned()), 2))
+            Some(SourceLine::new(Some("main.adoc".to_owned()), 2))
         );
         assert_eq!(
             source_map.original_file_and_line(3),
-            Some(SourceLine(Some("main.adoc".to_owned()), 3))
+            Some(SourceLine::new(Some("main.adoc".to_owned()), 3))
         );
     }
 
@@ -3327,15 +3330,15 @@ mod tests {
         // the surrounding content keeps its 1:1 mapping.
         assert_eq!(
             source_map.original_file_and_line(4),
-            Some(SourceLine(Some("main.adoc".to_owned()), 4))
+            Some(SourceLine::new(Some("main.adoc".to_owned()), 4))
         );
         assert_eq!(
             source_map.original_file_and_line(5),
-            Some(SourceLine(Some("main.adoc".to_owned()), 5))
+            Some(SourceLine::new(Some("main.adoc".to_owned()), 5))
         );
         assert_eq!(
             source_map.original_file_and_line(6),
-            Some(SourceLine(Some("main.adoc".to_owned()), 6))
+            Some(SourceLine::new(Some("main.adoc".to_owned()), 6))
         );
     }
 
@@ -3366,43 +3369,43 @@ mod tests {
 
         assert_eq!(
             source_map.original_file_and_line(1),
-            Some(SourceLine(Some("main.adoc".to_owned()), 1))
+            Some(SourceLine::new(Some("main.adoc".to_owned()), 1))
         );
         assert_eq!(
             source_map.original_file_and_line(2),
-            Some(SourceLine(Some("main.adoc".to_owned()), 2))
+            Some(SourceLine::new(Some("main.adoc".to_owned()), 2))
         );
         assert_eq!(
             source_map.original_file_and_line(3),
-            Some(SourceLine(Some("chapter1.adoc".to_owned()), 1))
+            Some(SourceLine::new(Some("chapter1.adoc".to_owned()), 1))
         );
         assert_eq!(
             source_map.original_file_and_line(4),
-            Some(SourceLine(Some("chapter1.adoc".to_owned()), 2))
+            Some(SourceLine::new(Some("chapter1.adoc".to_owned()), 2))
         );
         assert_eq!(
             source_map.original_file_and_line(5),
-            Some(SourceLine(Some("section1.adoc".to_owned()), 1))
+            Some(SourceLine::new(Some("section1.adoc".to_owned()), 1))
         );
         assert_eq!(
             source_map.original_file_and_line(6),
-            Some(SourceLine(Some("section1.adoc".to_owned()), 2))
+            Some(SourceLine::new(Some("section1.adoc".to_owned()), 2))
         );
         assert_eq!(
             source_map.original_file_and_line(7),
-            Some(SourceLine(Some("section1.adoc".to_owned()), 3))
+            Some(SourceLine::new(Some("section1.adoc".to_owned()), 3))
         );
         assert_eq!(
             source_map.original_file_and_line(8),
-            Some(SourceLine(Some("chapter1.adoc".to_owned()), 4))
+            Some(SourceLine::new(Some("chapter1.adoc".to_owned()), 4))
         );
         assert_eq!(
             source_map.original_file_and_line(9),
-            Some(SourceLine(Some("chapter1.adoc".to_owned()), 5))
+            Some(SourceLine::new(Some("chapter1.adoc".to_owned()), 5))
         );
         assert_eq!(
             source_map.original_file_and_line(10),
-            Some(SourceLine(Some("main.adoc".to_owned()), 4))
+            Some(SourceLine::new(Some("main.adoc".to_owned()), 4))
         );
     }
 
@@ -3439,19 +3442,19 @@ mod tests {
 
         assert_eq!(
             source_map.original_file_and_line(1),
-            Some(SourceLine(Some("main.adoc".to_owned()), 1))
+            Some(SourceLine::new(Some("main.adoc".to_owned()), 1))
         );
         assert_eq!(
             source_map.original_file_and_line(2),
-            Some(SourceLine(Some("main.adoc".to_owned()), 2))
+            Some(SourceLine::new(Some("main.adoc".to_owned()), 2))
         );
         assert_eq!(
             source_map.original_file_and_line(3),
-            Some(SourceLine(Some("main.adoc".to_owned()), 3))
+            Some(SourceLine::new(Some("main.adoc".to_owned()), 3))
         );
         assert_eq!(
             source_map.original_file_and_line(4),
-            Some(SourceLine(Some("main.adoc".to_owned()), 4))
+            Some(SourceLine::new(Some("main.adoc".to_owned()), 4))
         );
     }
 
@@ -3480,7 +3483,7 @@ mod tests {
         // all content comes from the included file.
         assert_eq!(
             source_map.original_file_and_line(1),
-            Some(SourceLine(Some("entire-doc.adoc".to_owned()), 1))
+            Some(SourceLine::new(Some("entire-doc.adoc".to_owned()), 1))
         );
     }
 
@@ -3510,19 +3513,19 @@ mod tests {
 
         assert_eq!(
             source_map.original_file_and_line(1),
-            Some(SourceLine(Some("main.adoc".to_owned()), 1))
+            Some(SourceLine::new(Some("main.adoc".to_owned()), 1))
         );
         assert_eq!(
             source_map.original_file_and_line(2),
-            Some(SourceLine(Some("main.adoc".to_owned()), 2))
+            Some(SourceLine::new(Some("main.adoc".to_owned()), 2))
         );
         assert_eq!(
             source_map.original_file_and_line(3),
-            Some(SourceLine(Some("main.adoc".to_owned()), 3))
+            Some(SourceLine::new(Some("main.adoc".to_owned()), 3))
         );
         assert_eq!(
             source_map.original_file_and_line(4),
-            Some(SourceLine(Some("main.adoc".to_owned()), 4))
+            Some(SourceLine::new(Some("main.adoc".to_owned()), 4))
         );
     }
 
@@ -3594,11 +3597,11 @@ mod tests {
         // The verbatim content maps back to the non-AsciiDoc file's lines.
         assert_eq!(
             source_map.original_file_and_line(1),
-            Some(SourceLine(Some("data.csv".to_owned()), 1))
+            Some(SourceLine::new(Some("data.csv".to_owned()), 1))
         );
         assert_eq!(
             source_map.original_file_and_line(2),
-            Some(SourceLine(Some("data.csv".to_owned()), 2))
+            Some(SourceLine::new(Some("data.csv".to_owned()), 2))
         );
     }
 
@@ -3646,11 +3649,11 @@ mod tests {
 
         assert_eq!(
             source_map.original_file_and_line(1),
-            Some(SourceLine(Some("main.adoc".to_owned()), 1)) // Before.
+            Some(SourceLine::new(Some("main.adoc".to_owned()), 1)) // Before.
         );
         assert_eq!(
             source_map.original_file_and_line(4),
-            Some(SourceLine(Some("main.adoc".to_owned()), 5)) // After.
+            Some(SourceLine::new(Some("main.adoc".to_owned()), 5)) // After.
         );
     }
 
@@ -3706,12 +3709,12 @@ mod tests {
 
         assert_eq!(
             source_map.original_file_and_line(1),
-            Some(SourceLine(Some("main.adoc".to_owned()), 1)) // Before.
+            Some(SourceLine::new(Some("main.adoc".to_owned()), 1)) // Before.
         );
 
         assert_eq!(
             source_map.original_file_and_line(4),
-            Some(SourceLine(Some("main.adoc".to_owned()), 5)) // After.
+            Some(SourceLine::new(Some("main.adoc".to_owned()), 5)) // After.
         );
     }
 
@@ -3813,7 +3816,7 @@ mod tests {
 
         assert_eq!(
             source_map.original_file_and_line(3),
-            Some(SourceLine(Some("main.adoc".to_owned()), 3))
+            Some(SourceLine::new(Some("main.adoc".to_owned()), 3))
         );
     }
 
@@ -3870,7 +3873,7 @@ mod tests {
         );
         assert_eq!(
             source_map.original_file_and_line(1),
-            Some(SourceLine(Some("main.adoc".to_owned()), 1))
+            Some(SourceLine::new(Some("main.adoc".to_owned()), 1))
         );
     }
 
@@ -3898,19 +3901,22 @@ mod tests {
 
         assert_eq!(
             source_map.original_file_and_line(1),
-            Some(SourceLine(Some("main.adoc".to_owned()), 1))
+            Some(SourceLine::new(Some("main.adoc".to_owned()), 1))
         );
         assert_eq!(
             source_map.original_file_and_line(2),
-            Some(SourceLine(Some("main.adoc".to_owned()), 2))
+            Some(SourceLine::new(Some("main.adoc".to_owned()), 2))
         );
         assert_eq!(
             source_map.original_file_and_line(3),
-            Some(SourceLine(Some("main.adoc".to_owned()), 3))
+            Some(SourceLine::new(Some("main.adoc".to_owned()), 3))
         );
         assert_eq!(
             source_map.original_file_and_line(4),
-            Some(SourceLine(Some("fixtures/include-file.adoc".to_owned()), 1))
+            Some(SourceLine::new(
+                Some("fixtures/include-file.adoc".to_owned()),
+                1
+            ))
         );
     }
 
@@ -3988,15 +3994,15 @@ mod tests {
 
         assert_eq!(
             source_map.original_file_and_line(5),
-            Some(SourceLine(Some("chapters/intro.adoc".to_owned()), 1))
+            Some(SourceLine::new(Some("chapters/intro.adoc".to_owned()), 1))
         );
         assert_eq!(
             source_map.original_file_and_line(6),
-            Some(SourceLine(Some("chapters/intro.adoc".to_owned()), 2))
+            Some(SourceLine::new(Some("chapters/intro.adoc".to_owned()), 2))
         );
         assert_eq!(
             source_map.original_file_and_line(7),
-            Some(SourceLine(Some("chapters/intro.adoc".to_owned()), 3))
+            Some(SourceLine::new(Some("chapters/intro.adoc".to_owned()), 3))
         );
     }
 
@@ -4026,15 +4032,15 @@ mod tests {
 
         assert_eq!(
             source_map.original_file_and_line(1),
-            Some(SourceLine(Some("main.adoc".to_owned()), 1))
+            Some(SourceLine::new(Some("main.adoc".to_owned()), 1))
         );
         assert_eq!(
             source_map.original_file_and_line(2),
-            Some(SourceLine(Some("main.adoc".to_owned()), 2))
+            Some(SourceLine::new(Some("main.adoc".to_owned()), 2))
         );
         assert_eq!(
             source_map.original_file_and_line(3),
-            Some(SourceLine(Some("main.adoc".to_owned()), 3))
+            Some(SourceLine::new(Some("main.adoc".to_owned()), 3))
         );
     }
 
@@ -4116,21 +4122,21 @@ mod tests {
 
         assert_eq!(
             source_map.original_file_and_line(8),
-            Some(SourceLine(
+            Some(SourceLine::new(
                 Some("content/parts/section1.adoc".to_owned()),
                 1
             ))
         );
         assert_eq!(
             source_map.original_file_and_line(9),
-            Some(SourceLine(
+            Some(SourceLine::new(
                 Some("content/parts/section1.adoc".to_owned()),
                 2
             ))
         );
         assert_eq!(
             source_map.original_file_and_line(10),
-            Some(SourceLine(
+            Some(SourceLine::new(
                 Some("content/parts/section1.adoc".to_owned()),
                 3
             ))
@@ -4163,7 +4169,7 @@ mod tests {
 
         assert_eq!(
             source_map.original_file_and_line(4),
-            Some(SourceLine(Some("examples/hello.java".to_owned()), 1))
+            Some(SourceLine::new(Some("examples/hello.java".to_owned()), 1))
         );
     }
 
@@ -4196,23 +4202,23 @@ mod tests {
 
         assert_eq!(
             source_map.original_file_and_line(1),
-            Some(SourceLine(Some("main.adoc".to_owned()), 1))
+            Some(SourceLine::new(Some("main.adoc".to_owned()), 1))
         );
         assert_eq!(
             source_map.original_file_and_line(2),
-            Some(SourceLine(Some("main.adoc".to_owned()), 2))
+            Some(SourceLine::new(Some("main.adoc".to_owned()), 2))
         );
         assert_eq!(
             source_map.original_file_and_line(3),
-            Some(SourceLine(Some("main.adoc".to_owned()), 3))
+            Some(SourceLine::new(Some("main.adoc".to_owned()), 3))
         );
         assert_eq!(
             source_map.original_file_and_line(4),
-            Some(SourceLine(Some("main.adoc".to_owned()), 4))
+            Some(SourceLine::new(Some("main.adoc".to_owned()), 4))
         );
         assert_eq!(
             source_map.original_file_and_line(5),
-            Some(SourceLine(
+            Some(SourceLine::new(
                 Some("very/long/path/to/some/ subdirectory/file.adoc".to_owned()),
                 1
             ))
@@ -4296,7 +4302,7 @@ mod tests {
         // diagnostic in it points at the right source.
         assert_eq!(
             source_map.original_file_and_line(3),
-            Some(SourceLine(Some("snippet.adoc".to_owned()), 1))
+            Some(SourceLine::new(Some("snippet.adoc".to_owned()), 1))
         );
     }
 
@@ -4638,13 +4644,13 @@ mod tests {
         // Output line 1 -> source line 1.
         assert_eq!(
             source_map.original_file_and_line(1),
-            Some(SourceLine(None, 1))
+            Some(SourceLine::new(None, 1))
         );
 
         // Output line 4 ("l8") -> source line 8.
         assert_eq!(
             source_map.original_file_and_line(4),
-            Some(SourceLine(None, 8))
+            Some(SourceLine::new(None, 8))
         );
     }
 
@@ -4979,13 +4985,7 @@ mod tests {
         struct TranscodingFileHandler;
 
         impl IncludeFileHandler for TranscodingFileHandler {
-            fn resolve_target<'src>(
-                &self,
-                _source: Option<&str>,
-                _target: &str,
-                _attrlist: &Attrlist<'src>,
-                _parser: &Parser,
-            ) -> IncludeResolution {
+            fn resolve_target(&self, _context: &IncludeContext<'_>) -> IncludeResolution {
                 // Pretend the bytes on disk were `iso-8859-1` and we decoded
                 // them; the returned content is valid UTF-8.
                 IncludeResolution::Found(IncludeContent::transcoded("Résumé."))
@@ -5293,7 +5293,7 @@ mod tests {
             .with_include_file_handler(handler)
             .parse("....\ninclude::a.adoc[indent=4611686018427387904]\n....");
 
-        let warnings: Vec<_> = doc.warnings().map(|w| w.warning.clone()).collect();
+        let warnings: Vec<_> = doc.warnings().map(|w| w.kind.clone()).collect();
 
         assert_eq!(
             warnings,
@@ -5800,9 +5800,9 @@ mod tests {
 
         use crate::{
             SafeMode,
-            attributes::Attrlist,
             parser::{
-                IncludeContent, IncludeFileHandler, IncludeResolution, preprocessor::preprocess,
+                IncludeContent, IncludeContext, IncludeFileHandler, IncludeResolution,
+                preprocessor::preprocess,
             },
             tests::{fixtures::inline_file_handler::InlineFileHandler, prelude::*},
         };
@@ -5815,13 +5815,8 @@ mod tests {
         }
 
         impl IncludeFileHandler for FanOutHandler {
-            fn resolve_target<'src>(
-                &self,
-                _source: Option<&str>,
-                target: &str,
-                _attrlist: &Attrlist<'src>,
-                _parser: &Parser,
-            ) -> IncludeResolution {
+            fn resolve_target(&self, context: &IncludeContext<'_>) -> IncludeResolution {
+                let target = context.target();
                 self.calls.fetch_add(1, Ordering::Relaxed);
                 IncludeContent::new((self.body)(target)).into()
             }
@@ -5854,7 +5849,7 @@ mod tests {
 
             assert_eq!(calls.load(Ordering::Relaxed), 1);
 
-            let warnings: Vec<_> = doc.warnings().map(|w| w.warning.clone()).collect();
+            let warnings: Vec<_> = doc.warnings().map(|w| w.kind.clone()).collect();
 
             assert_eq!(
                 warnings,
@@ -5886,7 +5881,7 @@ mod tests {
 
             let count_warnings = doc
                 .warnings()
-                .filter(|w| w.warning == WarningType::MaxIncludeCountExceeded(10000))
+                .filter(|w| w.kind == WarningType::MaxIncludeCountExceeded(10000))
                 .count();
 
             assert_eq!(count_warnings, 1);
@@ -5907,7 +5902,7 @@ mod tests {
 
             let doc = parser.parse(source);
 
-            let warnings: Vec<_> = doc.warnings().map(|w| w.warning.clone()).collect();
+            let warnings: Vec<_> = doc.warnings().map(|w| w.kind.clone()).collect();
             assert_eq!(warnings, vec![WarningType::MaxIncludeCountExceeded(1)]);
 
             // A reused parser starts the next document with a fresh budget.
@@ -6001,7 +5996,7 @@ mod tests {
 
             assert!(
                 doc.warnings()
-                    .any(|w| w.warning == WarningType::MaxIncludeCountExceeded(1))
+                    .any(|w| w.kind == WarningType::MaxIncludeCountExceeded(1))
             );
         }
 

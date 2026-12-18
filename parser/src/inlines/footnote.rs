@@ -6,6 +6,7 @@ use crate::{HasSpan, Span, inlines::InlineNode, strings::CowStr};
 /// The footnote's number is resolved into the node at parse time, so rendering
 /// stays a pure fold.
 #[derive(Clone, Debug, Eq, PartialEq)]
+#[non_exhaustive]
 pub struct Footnote<'src> {
     /// The footnote's own ID, when it was given one.
     pub id: Option<CowStr<'src>>,

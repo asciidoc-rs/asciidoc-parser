@@ -534,10 +534,9 @@ pub(in crate::content::inline_builder) fn node_is_restorable(node: &InlineNode<'
 /// - a [`Raw`](InlineNode::Raw) leaf's body is its `value`, which the fold also
 ///   emits verbatim, so it is borrowed rather than rendered;
 /// - a [`Stem`](InlineNode::Stem) leaf's body is [`fold_stem`]'s own output —
-///   `render_styled` over the already-substituted `value`, with no attribute
-///   list or id — which is the same call `PassthroughRestoreReplacer` makes for
-///   a STEM entry. Sharing that one function is what keeps the restore and the
-///   fold from drifting.
+///   `render_stem` over the already-substituted `value` — which is the same
+///   call `PassthroughRestoreReplacer` makes for a STEM entry. Sharing that one
+///   function is what keeps the restore and the fold from drifting.
 ///
 /// `renderer` is the **parser's** renderer, mirroring `restore_to`'s own
 /// (`Passthroughs::restore_to` renders a STEM entry through `parser.renderer`

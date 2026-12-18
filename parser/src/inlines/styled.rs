@@ -9,6 +9,7 @@ use crate::{
 /// The span's content is held as child [`InlineNode`]s, so nested formatting
 /// (`*a _b_ c*`) is a tree rather than a flat string with tags.
 #[derive(Clone, Debug, Eq, PartialEq)]
+#[non_exhaustive]
 pub struct Styled<'src> {
     /// Which kind of span this is.
     pub variant: StyleVariant,
@@ -67,6 +68,7 @@ pub struct Styled<'src> {
 /// author's body is unconditional here rather than the "when `value` is not
 /// it" `Option` those two carry.
 #[derive(Clone, Debug, Eq, Hash, PartialEq)]
+#[non_exhaustive]
 pub struct PassthroughWrapper {
     /// The substitution group the extraction pass resolved for the body.
     pub subs: SubstitutionGroup,

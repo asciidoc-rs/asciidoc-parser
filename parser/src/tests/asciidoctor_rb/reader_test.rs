@@ -72,8 +72,7 @@
 use std::sync::{Arc, Mutex};
 
 use crate::{
-    attributes::Attrlist,
-    parser::{IncludeContent, IncludeFileHandler, IncludeResolution},
+    parser::{IncludeContent, IncludeContext, IncludeFileHandler, IncludeResolution},
     tests::prelude::{inline_file_handler::InlineFileHandler, *},
 };
 
@@ -178,13 +177,10 @@ impl RecordingIncludeFileHandler {
 }
 
 impl IncludeFileHandler for RecordingIncludeFileHandler {
-    fn resolve_target<'src>(
-        &self,
-        source: Option<&str>,
-        target: &str,
-        attrlist: &Attrlist<'src>,
-        _parser: &Parser,
-    ) -> IncludeResolution {
+    fn resolve_target(&self, context: &IncludeContext<'_>) -> IncludeResolution {
+        let source = context.source();
+        let target = context.target();
+        let attrlist = context.attrlist();
         let encoding = attrlist
             .named_attribute("encoding")
             .map(|a| a.value().to_string());
@@ -3720,10 +3716,13 @@ fn should_warn_if_specified_tag_is_not_found_in_include_file() {
     let warnings: Vec<_> = doc.warnings().collect();
     assert_eq!(warnings.len(), 1);
     assert_eq!(
-        warnings[0].warning,
+        warnings[0].kind,
         WarningType::IncludeTagNotFound("tag 'no-such-tag'".to_owned())
     );
-    assert_eq!(warnings[0].origin, Some(crate::parser::SourceLine(None, 1)));
+    assert_eq!(
+        warnings[0].origin,
+        Some(crate::parser::SourceLine::new(None, 1))
+    );
 }
 
 // A *negated* tag that is not found is not reported (only the presence of a
@@ -3813,10 +3812,13 @@ fn should_warn_if_specified_tags_are_not_found_in_include_file() {
     let warnings: Vec<_> = doc.warnings().collect();
     assert_eq!(warnings.len(), 1);
     assert_eq!(
-        warnings[0].warning,
+        warnings[0].kind,
         WarningType::IncludeTagNotFound("tags 'no-such-tag-b, no-such-tag-a'".to_owned())
     );
-    assert_eq!(warnings[0].origin, Some(crate::parser::SourceLine(None, 2)));
+    assert_eq!(
+        warnings[0].origin,
+        Some(crate::parser::SourceLine::new(None, 2))
+    );
 }
 
 // The negated tags are again not reported; only the (found) `all` inclusion
@@ -3909,10 +3911,13 @@ fn should_warn_if_specified_tag_in_include_file_is_not_closed() {
     let warnings: Vec<_> = doc.warnings().collect();
     assert_eq!(warnings.len(), 1);
     assert_eq!(
-        warnings[0].warning,
+        warnings[0].kind,
         WarningType::IncludeTagUnclosed("'a'".to_owned())
     );
-    assert_eq!(warnings[0].origin, Some(crate::parser::SourceLine(None, 2)));
+    assert_eq!(
+        warnings[0].origin,
+        Some(crate::parser::SourceLine::new(None, 2))
+    );
 }
 
 // An `end::` directive that closes an outer region while an inner region is
@@ -3956,10 +3961,13 @@ fn should_warn_if_end_tag_in_included_file_is_mismatched() {
     let warnings: Vec<_> = doc.warnings().collect();
     assert_eq!(warnings.len(), 1);
     assert_eq!(
-        warnings[0].warning,
+        warnings[0].kind,
         WarningType::IncludeTagMismatchedEnd("'b'".to_owned(), "'a'".to_owned())
     );
-    assert_eq!(warnings[0].origin, Some(crate::parser::SourceLine(None, 2)));
+    assert_eq!(
+        warnings[0].origin,
+        Some(crate::parser::SourceLine::new(None, 2))
+    );
 }
 
 // An `end::` directive with no matching open region is reported as unexpected,
@@ -4002,10 +4010,13 @@ fn should_warn_if_unexpected_end_tag_is_found_in_included_file() {
     let warnings: Vec<_> = doc.warnings().collect();
     assert_eq!(warnings.len(), 1);
     assert_eq!(
-        warnings[0].warning,
+        warnings[0].kind,
         WarningType::IncludeTagUnexpectedEnd("'a'".to_owned())
     );
-    assert_eq!(warnings[0].origin, Some(crate::parser::SourceLine(None, 2)));
+    assert_eq!(
+        warnings[0].origin,
+        Some(crate::parser::SourceLine::new(None, 2))
+    );
 }
 
 // An empty `tag=` / `tags=` value applies no filtering, so the whole file —
@@ -4600,7 +4611,7 @@ fn include_directive_should_be_disabled_if_max_include_depth_has_been_exceeded()
         + 1;
     assert_eq!(
         source_map.original_file_and_line(output_line),
-        Some(crate::parser::SourceLine(
+        Some(crate::parser::SourceLine::new(
             Some("fixtures/child-include.adoc".to_owned()),
             3
         ))
@@ -5637,10 +5648,13 @@ fn should_log_warning_if_endif_is_unmatched() {
     let warnings: Vec<_> = doc.warnings().collect();
     assert_eq!(warnings.len(), 1);
     assert_eq!(
-        warnings[0].warning,
+        warnings[0].kind,
         WarningType::UnmatchedConditionalDirective("endif::on-quest[]".to_owned())
     );
-    assert_eq!(warnings[0].origin, Some(crate::parser::SourceLine(None, 2)));
+    assert_eq!(
+        warnings[0].origin,
+        Some(crate::parser::SourceLine::new(None, 2))
+    );
 }
 
 // An `endif` naming a different target than the open conditional is
@@ -5684,15 +5698,21 @@ fn should_log_warning_if_endif_is_mismatched() {
     let warnings: Vec<_> = doc.warnings().collect();
     assert_eq!(warnings.len(), 2);
     assert_eq!(
-        warnings[0].warning,
+        warnings[0].kind,
         WarningType::UnterminatedConditionalDirective("ifdef::on-quest[]".to_owned())
     );
-    assert_eq!(warnings[0].origin, Some(crate::parser::SourceLine(None, 1)));
     assert_eq!(
-        warnings[1].warning,
+        warnings[0].origin,
+        Some(crate::parser::SourceLine::new(None, 1))
+    );
+    assert_eq!(
+        warnings[1].kind,
         WarningType::MismatchedConditionalDirective("endif::on-journey[]".to_owned())
     );
-    assert_eq!(warnings[1].origin, Some(crate::parser::SourceLine(None, 3)));
+    assert_eq!(
+        warnings[1].origin,
+        Some(crate::parser::SourceLine::new(None, 3))
+    );
 }
 
 // An `endif` with bracketed text is malformed (text is not permitted) and
@@ -5737,18 +5757,24 @@ fn should_log_warning_if_endif_contains_text() {
     let warnings: Vec<_> = doc.warnings().collect();
     assert_eq!(warnings.len(), 2);
     assert_eq!(
-        warnings[0].warning,
+        warnings[0].kind,
         WarningType::MalformedConditionalDirective(
             "text not permitted".to_owned(),
             "endif::on-quest[complete!]".to_owned()
         )
     );
-    assert_eq!(warnings[0].origin, Some(crate::parser::SourceLine(None, 3)));
     assert_eq!(
-        warnings[1].warning,
+        warnings[0].origin,
+        Some(crate::parser::SourceLine::new(None, 3))
+    );
+    assert_eq!(
+        warnings[1].kind,
         WarningType::UnterminatedConditionalDirective("ifdef::on-quest[]".to_owned())
     );
-    assert_eq!(warnings[1].origin, Some(crate::parser::SourceLine(None, 1)));
+    assert_eq!(
+        warnings[1].origin,
+        Some(crate::parser::SourceLine::new(None, 1))
+    );
 }
 
 // An escaped conditional directive is passed through with its backslash
@@ -6233,13 +6259,16 @@ fn should_warn_if_ifeval_has_target() {
     let warnings: Vec<_> = doc.warnings().collect();
     assert_eq!(warnings.len(), 1);
     assert_eq!(
-        warnings[0].warning,
+        warnings[0].kind,
         WarningType::MalformedConditionalDirective(
             "target not permitted".to_owned(),
             "ifeval::target[1 == 1]".to_owned()
         )
     );
-    assert_eq!(warnings[0].origin, Some(crate::parser::SourceLine(None, 1)));
+    assert_eq!(
+        warnings[0].origin,
+        Some(crate::parser::SourceLine::new(None, 1))
+    );
 }
 
 // A bracketed expression with no comparison operator cannot be parsed: the
@@ -6274,13 +6303,16 @@ fn should_warn_if_ifeval_has_invalid_expression() {
     let warnings: Vec<_> = doc.warnings().collect();
     assert_eq!(warnings.len(), 1);
     assert_eq!(
-        warnings[0].warning,
+        warnings[0].kind,
         WarningType::MalformedConditionalDirective(
             "invalid expression".to_owned(),
             "ifeval::[1 | 2]".to_owned()
         )
     );
-    assert_eq!(warnings[0].origin, Some(crate::parser::SourceLine(None, 1)));
+    assert_eq!(
+        warnings[0].origin,
+        Some(crate::parser::SourceLine::new(None, 1))
+    );
 }
 
 // An empty bracketed expression is malformed (missing expression): the
@@ -6317,13 +6349,16 @@ fn should_warn_if_ifeval_is_missing_expression() {
     let warnings: Vec<_> = doc.warnings().collect();
     assert_eq!(warnings.len(), 1);
     assert_eq!(
-        warnings[0].warning,
+        warnings[0].kind,
         WarningType::MalformedConditionalDirective(
             "missing expression".to_owned(),
             "ifeval::[]".to_owned()
         )
     );
-    assert_eq!(warnings[0].origin, Some(crate::parser::SourceLine(None, 1)));
+    assert_eq!(
+        warnings[0].origin,
+        Some(crate::parser::SourceLine::new(None, 1))
+    );
 }
 
 // `ifdef`/`ifndef` require a target (attribute name); an empty one is malformed
@@ -6359,13 +6394,16 @@ fn ifdef_with_no_target_is_ignored() {
     let warnings: Vec<_> = doc.warnings().collect();
     assert_eq!(warnings.len(), 1);
     assert_eq!(
-        warnings[0].warning,
+        warnings[0].kind,
         WarningType::MalformedConditionalDirective(
             "missing target".to_owned(),
             "ifdef::[]".to_owned()
         )
     );
-    assert_eq!(warnings[0].origin, Some(crate::parser::SourceLine(None, 1)));
+    assert_eq!(
+        warnings[0].origin,
+        Some(crate::parser::SourceLine::new(None, 1))
+    );
 }
 
 // A malformed `ifdef` inside an already-skipping region is silently dropped: it
@@ -6474,11 +6512,14 @@ fn should_log_error_with_end_position_if_preprocessor_conditional_directive_is_u
     let warnings: Vec<_> = doc.warnings().collect();
     assert_eq!(warnings.len(), 1);
     assert_eq!(
-        warnings[0].warning,
+        warnings[0].kind,
         WarningType::UnterminatedConditionalDirective("ifdef::not-set[]".to_owned())
     );
     // Reported at the directive's own line (line 2), not the end of the source.
-    assert_eq!(warnings[0].origin, Some(crate::parser::SourceLine(None, 2)));
+    assert_eq!(
+        warnings[0].origin,
+        Some(crate::parser::SourceLine::new(None, 2))
+    );
 }
 
 // With a source map (always, for this crate), the unterminated conditional is
@@ -6519,10 +6560,13 @@ fn should_log_error_with_start_location_if_preprocessor_conditional_directive_is
     let warnings: Vec<_> = doc.warnings().collect();
     assert_eq!(warnings.len(), 1);
     assert_eq!(
-        warnings[0].warning,
+        warnings[0].kind,
         WarningType::UnterminatedConditionalDirective("ifdef::not-set[]".to_owned())
     );
-    assert_eq!(warnings[0].origin, Some(crate::parser::SourceLine(None, 2)));
+    assert_eq!(
+        warnings[0].origin,
+        Some(crate::parser::SourceLine::new(None, 2))
+    );
 }
 
 // Every conditional still open at end of source is reported, in the order the
@@ -6569,15 +6613,21 @@ fn should_log_error_if_multiple_preprocessor_conditional_directives_are_untermin
     let warnings: Vec<_> = doc.warnings().collect();
     assert_eq!(warnings.len(), 2);
     assert_eq!(
-        warnings[0].warning,
+        warnings[0].kind,
         WarningType::UnterminatedConditionalDirective("ifdef::not-set[]".to_owned())
     );
-    assert_eq!(warnings[0].origin, Some(crate::parser::SourceLine(None, 2)));
     assert_eq!(
-        warnings[1].warning,
+        warnings[0].origin,
+        Some(crate::parser::SourceLine::new(None, 2))
+    );
+    assert_eq!(
+        warnings[1].kind,
         WarningType::UnterminatedConditionalDirective("ifeval::[1 == 2]".to_owned())
     );
-    assert_eq!(warnings[1].origin, Some(crate::parser::SourceLine(None, 6)));
+    assert_eq!(
+        warnings[1].origin,
+        Some(crate::parser::SourceLine::new(None, 6))
+    );
 }
 
 // A properly-closed, false conditional enclosing a very large block is skipped

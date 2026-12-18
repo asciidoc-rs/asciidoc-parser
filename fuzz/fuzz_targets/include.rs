@@ -19,8 +19,9 @@
 
 use asciidoc_parser::{
     Parser, SafeMode,
-    attributes::Attrlist,
-    parser::{IncludeContent, IncludeFileHandler, IncludeResolution, ModificationContext},
+    parser::{
+        IncludeContent, IncludeContext, IncludeFileHandler, IncludeResolution, ModificationContext,
+    },
 };
 use libfuzzer_sys::fuzz_target;
 
@@ -30,13 +31,9 @@ struct FuzzIncludeHandler {
 }
 
 impl IncludeFileHandler for FuzzIncludeHandler {
-    fn resolve_target<'src>(
-        &self,
-        _source: Option<&str>,
-        target: &str,
-        _attrlist: &Attrlist<'src>,
-        _parser: &Parser,
-    ) -> IncludeResolution {
+    fn resolve_target(&self, context: &IncludeContext<'_>) -> IncludeResolution {
+        let target = context.target();
+
         if self.files.is_empty() {
             return IncludeResolution::NotFound;
         }

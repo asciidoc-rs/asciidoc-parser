@@ -1682,13 +1682,13 @@ Any space or tab characters at the boundaries of the value are ignored.
                     offset: 0,
                 },
                 warnings: &[Warning {
-                    source: Span {
+                    location: Span {
                         data: "foo = \"bar, zip , target=url",
                         line: 1,
                         col: 2,
                         offset: 1,
                     },
-                    warning: WarningType::AttributeValueMissingTerminatingQuote,
+                    kind: WarningType::AttributeValueMissingTerminatingQuote,
                 },],
                 source_map: SourceMap(&[]),
                 catalog: Catalog::default(),
@@ -1874,13 +1874,13 @@ If there is a closing double quote, the enclosing double quote characters are re
                     offset: 0,
                 },
                 warnings: &[Warning {
-                    source: Span {
+                    location: Span {
                         data: "foo = 'bar, zip , target=url",
                         line: 1,
                         col: 2,
                         offset: 1,
                     },
-                    warning: WarningType::AttributeValueMissingTerminatingQuote,
+                    kind: WarningType::AttributeValueMissingTerminatingQuote,
                 },],
                 source_map: SourceMap(&[]),
                 catalog: Catalog::default(),

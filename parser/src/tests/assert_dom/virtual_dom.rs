@@ -2045,7 +2045,7 @@ fn admonition_to_node<'a>(admonition: &'a AdmonitionBlock<'a>) -> VirtualNode {
     // `note`), then any roles. The ID, if any, is set on this element.
     let mut node = VirtualNode::new("div")
         .with_class("admonitionblock")
-        .with_class(admonition.name());
+        .with_class(admonition.variant().as_str());
 
     for role in admonition.roles() {
         node = node.with_class(role);
@@ -2063,7 +2063,7 @@ fn admonition_to_node<'a>(admonition: &'a AdmonitionBlock<'a>) -> VirtualNode {
         icon_cell = icon_cell.with_child(
             VirtualNode::new("i")
                 .with_class("fa")
-                .with_class(format!("icon-{}", admonition.name()))
+                .with_class(format!("icon-{}", admonition.variant().as_str()))
                 .with_attribute("title", admonition.label()),
         );
     } else {
@@ -2115,7 +2115,7 @@ fn admonition_to_node<'a>(admonition: &'a AdmonitionBlock<'a>) -> VirtualNode {
 
 fn quote_to_node<'a>(quote: &'a QuoteBlock<'a>) -> VirtualNode {
     // The outer wrapper carries `quoteblock` or `verseblock`, then any roles.
-    let block_class = format!("{}block", quote.type_().name());
+    let block_class = format!("{}block", quote.type_().as_str());
     let mut node = VirtualNode::new("div").with_class(block_class);
 
     for role in quote.roles() {

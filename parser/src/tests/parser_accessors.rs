@@ -3,10 +3,9 @@
 
 use crate::{
     Parser,
-    attributes::Attrlist,
     parser::{
-        DocinfoFileHandler, IncludeFileHandler, IncludeResolution, InlineRenderer, PathResolver,
-        ReferenceTime,
+        DocinfoContext, DocinfoFileHandler, IncludeContext, IncludeFileHandler, IncludeResolution,
+        InlineRenderer, PathResolver, ReferenceTime,
     },
 };
 
@@ -28,13 +27,7 @@ impl PathResolver for MarkerPathResolver {
 struct MarkerIncludeHandler;
 
 impl IncludeFileHandler for MarkerIncludeHandler {
-    fn resolve_target<'src>(
-        &self,
-        _source: Option<&str>,
-        _target: &str,
-        _attrlist: &Attrlist<'src>,
-        _parser: &Parser,
-    ) -> IncludeResolution {
+    fn resolve_target(&self, _context: &IncludeContext<'_>) -> IncludeResolution {
         IncludeResolution::NotFound
     }
 }
@@ -43,12 +36,7 @@ impl IncludeFileHandler for MarkerIncludeHandler {
 struct MarkerDocinfoHandler;
 
 impl DocinfoFileHandler for MarkerDocinfoHandler {
-    fn resolve_docinfo(
-        &self,
-        _docinfodir: Option<&str>,
-        _file_name: &str,
-        _parser: &Parser,
-    ) -> Option<String> {
+    fn resolve_docinfo(&self, _context: &DocinfoContext<'_>) -> Option<String> {
         None
     }
 }
