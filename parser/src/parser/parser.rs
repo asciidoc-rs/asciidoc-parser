@@ -858,6 +858,42 @@ impl Parser {
     /// meanings. For that reason, a caller is advised to review the warnings
     /// provided via the [`warnings()`] iterator.
     ///
+    /// # Example
+    ///
+    /// ```
+    /// use asciidoc_parser::{
+    ///     Parser,
+    ///     blocks::{FindBlocks, IsBlock},
+    ///     document::InterpretedValue,
+    ///     warnings::WarningType,
+    /// };
+    ///
+    /// let mut parser = Parser::default();
+    /// let doc = parser.parse("= Release Notes\n:version: 1.2\n\nVersion {version} is out.\n");
+    ///
+    /// assert_eq!(doc.doctitle(), Some("Release Notes"));
+    /// assert_eq!(
+    ///     doc.attribute_value("version"),
+    ///     InterpretedValue::Value("1.2".to_owned())
+    /// );
+    ///
+    /// // The document's top-level blocks, each with its inline content
+    /// // already rendered to HTML (attribute references included).
+    /// let blocks: Vec<_> = doc.child_blocks().collect();
+    /// assert_eq!(blocks.len(), 1);
+    /// assert_eq!(blocks[0].resolved_context().as_ref(), "paragraph");
+    /// assert_eq!(
+    ///     blocks[0].rendered_html_content(),
+    ///     Some("Version 1.2 is out.")
+    /// );
+    ///
+    /// // Problems are reported as warnings rather than as a parse failure.
+    /// // (The same parser can be reused; each parse starts afresh.)
+    /// let doc = parser.parse("====\nAn example block that is never closed.\n");
+    /// let warnings: Vec<_> = doc.warnings().map(|w| &w.kind).collect();
+    /// assert_eq!(warnings, [&WarningType::UnterminatedDelimitedBlock]);
+    /// ```
+    ///
     /// [`warnings()`]: Document::warnings
     /// [`attribute_value()`]: Self::attribute_value
     #[must_use]

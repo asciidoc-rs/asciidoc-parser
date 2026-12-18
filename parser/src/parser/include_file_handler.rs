@@ -18,6 +18,56 @@ use crate::{Parser, attributes::Attrlist, document::InterpretedValue, parser::Sa
 /// called concurrently. Keep any mutable state behind a
 /// [`Mutex`](std::sync::Mutex) or atomics. See the "Threads" section of
 /// [`Parser`](crate::Parser#threads).
+///
+/// # Example
+///
+/// A handler that serves include files from an in-memory map. Note that the
+/// `include::` directive is disabled under [`SafeMode::Secure`], the default,
+/// so the parser must be configured with a less restrictive safe mode for the
+/// handler to be consulted at all.
+///
+/// ```
+/// use std::collections::HashMap;
+///
+/// use asciidoc_parser::{
+///     Parser, SafeMode,
+///     blocks::{FindBlocks, IsBlock},
+///     parser::{IncludeContent, IncludeContext, IncludeFileHandler, IncludeResolution},
+///     warnings::WarningType,
+/// };
+///
+/// #[derive(Debug)]
+/// struct InMemoryFiles(HashMap<&'static str, &'static str>);
+///
+/// impl IncludeFileHandler for InMemoryFiles {
+///     fn resolve_target(&self, context: &IncludeContext<'_>) -> IncludeResolution {
+///         match self.0.get(context.target()) {
+///             Some(text) => IncludeResolution::Found(IncludeContent::new(*text)),
+///             None => IncludeResolution::NotFound,
+///         }
+///     }
+/// }
+///
+/// let files = InMemoryFiles(HashMap::from([("intro.adoc", "Welcome to the *guide*.")]));
+///
+/// let doc = Parser::default()
+///     .with_safe_mode(SafeMode::Safe)
+///     .with_include_file_handler(files)
+///     .parse("include::intro.adoc[]\n\ninclude::missing.adoc[]\n");
+///
+/// // The included text is parsed as though it were part of the document.
+/// let html: Vec<_> = doc
+///     .child_blocks()
+///     .filter_map(|b| b.rendered_html_content())
+///     .collect();
+/// assert_eq!(html[0], "Welcome to the <strong>guide</strong>.");
+///
+/// // A target the handler cannot find is reported as a warning.
+/// assert!(
+///     doc.warnings()
+///         .any(|w| matches!(w.kind, WarningType::IncludeFileNotFound(_)))
+/// );
+/// ```
 pub trait IncludeFileHandler: Debug + Send + Sync {
     /// Provide the file content for an `include::` directive, if available.
     ///
