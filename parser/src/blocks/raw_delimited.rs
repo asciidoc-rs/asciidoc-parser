@@ -244,9 +244,8 @@ impl<'src> RawDelimitedBlock<'src> {
         //
         // Every other block keeps the author's own attribute list.
         let empty_source = delimiter.item.discard_all();
-        let (attrlist, is_source) = if context != "listing" {
-            (metadata.attrlist.clone(), false)
-        } else if delimiter_data.starts_with("```") {
+        let style = metadata.attrlist.as_ref().and_then(|a| a.block_style());
+        let (attrlist, is_source) = if context == "listing" && delimiter_data.starts_with("```") {
             let attrlist = fenced_code_attrlist(
                 metadata.attrlist.as_ref(),
                 fence_language,
@@ -254,25 +253,24 @@ impl<'src> RawDelimitedBlock<'src> {
                 parser,
             );
             (Some(attrlist), true)
-        } else {
-            match metadata.attrlist.as_ref().and_then(|a| a.block_style()) {
-                Some("source") => (
-                    metadata
-                        .attrlist
-                        .clone()
-                        .map(|a| source_block_attrlist(a, parser)),
-                    true,
-                ),
-                Some(_) => (metadata.attrlist.clone(), false),
-                None => match promoted_listing_attrlist(
-                    metadata.attrlist.as_ref(),
-                    empty_source,
-                    parser,
-                ) {
-                    Some(attrlist) => (Some(attrlist), true),
-                    None => (metadata.attrlist.clone(), false),
-                },
+        } else if style == Some("source") && (context == "listing" || context == "literal") {
+            // A `source` style makes a source block of a listing block, of an
+            // open block (parsed as a listing block above), and of a literal
+            // block (`....`, which resolves to the `listing` context).
+            (
+                metadata
+                    .attrlist
+                    .clone()
+                    .map(|a| source_block_attrlist(a, parser)),
+                true,
+            )
+        } else if context == "listing" && style.is_none() {
+            match promoted_listing_attrlist(metadata.attrlist.as_ref(), empty_source, parser) {
+                Some(attrlist) => (Some(attrlist), true),
+                None => (metadata.attrlist.clone(), false),
             }
+        } else {
+            (metadata.attrlist.clone(), false)
         };
 
         // Assign the caption (and its number) from the block's context. Among

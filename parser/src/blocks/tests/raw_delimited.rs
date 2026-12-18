@@ -1515,8 +1515,19 @@ mod verbatim_indent {
     }
 
     #[test]
-    fn literal_block_with_source_style_ignores_source_indent() {
+    fn literal_block_with_source_style_honors_source_indent() {
+        // `[source]` makes a source block of a literal block too (it resolves
+        // to the `listing` context), so `source-indent` applies, as in
+        // Asciidoctor.
         let (content, _) = parse(":source-indent: 0\n\n[source]\n....\n  a\n....\n");
+        assert_eq!(content, "a");
+    }
+
+    #[test]
+    fn literal_block_ignores_source_indent() {
+        let (content, _) = parse(":source-indent: 0\n\n....\n  a\n....\n");
+        assert_eq!(content, "  a");
+        let (content, _) = parse(":source-indent: 0\n\n[literal]\n....\n  a\n....\n");
         assert_eq!(content, "  a");
     }
 
@@ -1610,6 +1621,20 @@ mod source_language {
         let block = doc
             .descendant_blocks()
             .find(|b| b.raw_context().as_ref() == "listing")
+            .unwrap();
+        (
+            block.declared_style().map(str::to_string),
+            language(block),
+            block.rendered_html_content().unwrap().to_string(),
+        )
+    }
+
+    /// [`facts`] for the document's first literal block (raw context).
+    fn literal_facts(source: &str) -> (Option<String>, Option<String>, String) {
+        let doc = Parser::default().parse(source);
+        let block = doc
+            .descendant_blocks()
+            .find(|b| b.raw_context().as_ref() == "literal")
             .unwrap();
         (
             block.declared_style().map(str::to_string),
@@ -1739,6 +1764,28 @@ mod source_language {
         assert_eq!(
             facts("[source]\n----\nx\n----\n"),
             (some("source"), None, "x".to_string())
+        );
+    }
+
+    #[test]
+    fn source_styled_literal_block_takes_source_language() {
+        // A `[source]` literal block is a source block (resolved context
+        // `listing`), so it takes the language and `source-indent`.
+        assert_eq!(
+            literal_facts(
+                ":source-language: ruby\n:source-indent: 1\n\n[source]\n....\n    a\n....\n"
+            ),
+            (some("source"), some("ruby"), " a".to_string())
+        );
+        assert_eq!(
+            literal_facts(":source-language: ruby\n\n[source,py]\n....\nx\n....\n"),
+            (some("source"), some("py"), "x".to_string())
+        );
+
+        // A plain literal block is not a source block.
+        assert_eq!(
+            literal_facts(":source-language: ruby\n:source-indent: 1\n\n....\n    a\n....\n"),
+            (None, None, "    a".to_string())
         );
     }
 
