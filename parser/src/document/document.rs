@@ -720,7 +720,7 @@ impl Document {
             // See the sibling pass in `resolve_references` for what these are.
             let mut folded = crate::document::folds_by_index(warnings.take_footnote_texts());
 
-            for footnote in footnotes.iter_mut() {
+            for footnote in footnotes.entries.iter_mut() {
                 let mine = folded.remove(&footnote.index);
                 footnote.resolve_references(&resolver, renderer, &mut warnings, source, mine);
             }

@@ -13,7 +13,7 @@ pub use author_line::{AuthorLine, Authors};
 
 mod catalog;
 pub use catalog::{Catalog, FootnoteEntry, ImageReference, RefEntry, RefType};
-pub(crate) use catalog::{CatalogCheckpoint, DuplicateIdError, folds_by_index};
+pub(crate) use catalog::{CatalogCheckpoint, DuplicateIdError, TakenFootnotes, folds_by_index};
 
 mod docinfo;
 pub(crate) use docinfo::Docinfo;

@@ -35,6 +35,14 @@ pub struct Catalog {
     /// footnotes defined inside a cell are *not* shared with the main document.
     pub(crate) footnotes: Vec<FootnoteEntry>,
 
+    /// For each footnote ID, the position in [`footnotes`](Self::footnotes) of
+    /// the *first* footnote registered with it, so that
+    /// [`footnote_with_id`](Self::footnote_with_id) need not scan the whole
+    /// list (which made a document of many named footnotes quadratic to
+    /// parse). This is bookkeeping derived from `footnotes`, so it takes no
+    /// part in equality.
+    footnote_ids: HashMap<String, usize>,
+
     /// Images referenced by `image:`/`image::` macros, recorded in document
     /// order while substituting inline macros — but only when the parser was
     /// configured with
@@ -116,6 +124,7 @@ impl Catalog {
             refs: BTreeMap::new(),
             reftext_to_id: BTreeMap::new(),
             footnotes: Vec::new(),
+            footnote_ids: HashMap::new(),
             images: Vec::new(),
             links: Vec::new(),
             includes: HashMap::new(),
@@ -341,12 +350,23 @@ impl Catalog {
 
     /// Registers a newly-defined [`FootnoteEntry`].
     pub(crate) fn register_footnote(&mut self, footnote: FootnoteEntry) {
+        if let Some(id) = footnote.id.as_ref() {
+            // The first footnote registered with an ID keeps it, as a scan of
+            // the list in document order would find.
+            self.footnote_ids
+                .entry(id.clone())
+                .or_insert(self.footnotes.len());
+        }
+
         self.footnotes.push(footnote);
     }
 
-    /// Returns the registered footnote with the given ID, if one exists.
+    /// Returns the registered footnote with the given ID, if one exists. When
+    /// more than one footnote was registered with the ID, returns the first.
     pub(crate) fn footnote_with_id(&self, id: &str) -> Option<&FootnoteEntry> {
-        self.footnotes.iter().find(|f| f.id.as_deref() == Some(id))
+        self.footnote_ids
+            .get(id)
+            .and_then(|&position| self.footnotes.get(position))
     }
 
     /// Returns the images referenced in this document, in document order.
@@ -420,14 +440,18 @@ impl Catalog {
     /// behind. Used to give a nested document (an AsciiDoc table cell) its own
     /// footnote registry so its footnotes are not shared with the enclosing
     /// document.
-    pub(crate) fn take_footnotes(&mut self) -> Vec<FootnoteEntry> {
-        std::mem::take(&mut self.footnotes)
+    pub(crate) fn take_footnotes(&mut self) -> TakenFootnotes {
+        TakenFootnotes {
+            entries: std::mem::take(&mut self.footnotes),
+            ids: std::mem::take(&mut self.footnote_ids),
+        }
     }
 
     /// Restores a previously-[taken](Self::take_footnotes) footnote list,
     /// discarding any footnotes registered in the meantime.
-    pub(crate) fn restore_footnotes(&mut self, footnotes: Vec<FootnoteEntry>) {
-        self.footnotes = footnotes;
+    pub(crate) fn restore_footnotes(&mut self, footnotes: TakenFootnotes) {
+        self.footnotes = footnotes.entries;
+        self.footnote_ids = footnotes.ids;
     }
 
     /// Records how many IDs, footnotes, images, and links have been
@@ -460,10 +484,37 @@ impl Catalog {
             self.unique_id_next_suffix.clear();
         }
 
-        self.footnotes.truncate(checkpoint.footnotes);
+        if self.footnotes.len() > checkpoint.footnotes {
+            for footnote in self.footnotes.split_off(checkpoint.footnotes) {
+                // Forget the ID only if this footnote is the one that claimed
+                // it: an ID first registered before the checkpoint still
+                // names that earlier footnote.
+                if let Some(id) = footnote.id
+                    && self
+                        .footnote_ids
+                        .get(&id)
+                        .is_some_and(|&position| position >= checkpoint.footnotes)
+                {
+                    self.footnote_ids.remove(&id);
+                }
+            }
+        }
+
         self.images.truncate(checkpoint.images);
         self.links.truncate(checkpoint.links);
     }
+}
+
+/// A footnote list [taken](Catalog::take_footnotes) out of a [`Catalog`],
+/// together with its ID index, so that it can be
+/// [restored](Catalog::restore_footnotes) without rebuilding the index.
+#[derive(Debug)]
+pub(crate) struct TakenFootnotes {
+    /// The footnotes, in document order.
+    pub(crate) entries: Vec<FootnoteEntry>,
+
+    /// See [`Catalog::footnote_ids`].
+    ids: HashMap<String, usize>,
 }
 
 /// The lengths of the [`Catalog`]'s append-only records at some point in the
@@ -1162,6 +1213,76 @@ mod tests {
             catalog.links(),
             ["https://example.org", "mailto:fred@example.com"]
         );
+    }
+
+    fn named_footnote(index: &str, id: Option<&str>) -> FootnoteEntry {
+        FootnoteEntry {
+            index: index.to_string(),
+            id: id.map(str::to_string),
+            text: format!("footnote {index}"),
+            deferred: None,
+            location: None,
+        }
+    }
+
+    fn footnote_index(catalog: &Catalog, id: &str) -> Option<String> {
+        catalog.footnote_with_id(id).map(|f| f.index.clone())
+    }
+
+    #[test]
+    fn footnote_with_id_first_wins_on_duplicates() {
+        let mut catalog = Catalog::new();
+
+        catalog.register_footnote(named_footnote("1", None));
+        catalog.register_footnote(named_footnote("2", Some("dup")));
+        catalog.register_footnote(named_footnote("3", Some("other")));
+        catalog.register_footnote(named_footnote("4", Some("dup")));
+
+        assert_eq!(footnote_index(&catalog, "dup").as_deref(), Some("2"));
+        assert_eq!(footnote_index(&catalog, "other").as_deref(), Some("3"));
+        assert!(catalog.footnote_with_id("missing").is_none());
+        assert_eq!(catalog.footnotes().len(), 4);
+    }
+
+    #[test]
+    fn roll_back_forgets_only_footnote_ids_registered_after_the_checkpoint() {
+        let mut catalog = Catalog::new();
+
+        catalog.register_footnote(named_footnote("1", Some("before")));
+        let checkpoint = catalog.checkpoint();
+
+        catalog.register_footnote(named_footnote("2", Some("before")));
+        catalog.register_footnote(named_footnote("3", Some("after")));
+        catalog.register_footnote(named_footnote("4", None));
+        assert_eq!(footnote_index(&catalog, "after").as_deref(), Some("3"));
+
+        catalog.roll_back(checkpoint);
+
+        assert_eq!(catalog.footnotes().len(), 1);
+        assert_eq!(footnote_index(&catalog, "before").as_deref(), Some("1"));
+        assert!(catalog.footnote_with_id("after").is_none());
+
+        // An ID forgotten by the roll-back can be claimed afresh.
+        catalog.register_footnote(named_footnote("5", Some("after")));
+        assert_eq!(footnote_index(&catalog, "after").as_deref(), Some("5"));
+    }
+
+    #[test]
+    fn take_and_restore_footnotes_carry_the_id_index() {
+        let mut catalog = Catalog::new();
+        catalog.register_footnote(named_footnote("1", Some("outer")));
+
+        let saved = catalog.take_footnotes();
+        assert!(catalog.footnotes().is_empty());
+        assert!(catalog.footnote_with_id("outer").is_none());
+
+        catalog.register_footnote(named_footnote("2", Some("inner")));
+        let inner = catalog.take_footnotes();
+        assert_eq!(inner.entries.len(), 1);
+
+        catalog.restore_footnotes(saved);
+        assert_eq!(footnote_index(&catalog, "outer").as_deref(), Some("1"));
+        assert!(catalog.footnote_with_id("inner").is_none());
     }
 
     #[test]
