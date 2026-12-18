@@ -2654,6 +2654,7 @@ mod source_language {
     use crate::{
         Parser,
         blocks::{Block, FindBlocks, IsBlock, SimpleBlockStyle},
+        tests::assert_dom::assert_css,
     };
 
     /// The style and language of the document's last paragraph.
@@ -2679,6 +2680,13 @@ mod source_language {
         assert_eq!(
             facts(":source-language: ruby\n\n[source]\nx\n"),
             (SimpleBlockStyle::Source, Some("ruby".to_string()))
+        );
+
+        let doc = Parser::default().parse(":source-language: ruby\n\n[source]\nx\n");
+        assert_css(
+            &doc,
+            ".listingblock pre.highlight > code.language-ruby[data-lang=\"ruby\"]",
+            1,
         );
     }
 

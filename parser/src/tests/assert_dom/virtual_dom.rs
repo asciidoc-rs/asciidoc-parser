@@ -71,11 +71,16 @@ fn scoped_prewrap(value: bool) -> PrewrapScopeGuard {
 }
 
 /// Creates the `<pre>` element for a verbatim (literal, listing, or source)
-/// block. Matching Asciidoctor, the element carries a `nowrap` class when the
-/// block has the `nowrap` option or the document's `prewrap` attribute is
-/// unset, so wide content scrolls instead of wrapping.
-fn verbatim_pre<'src, B: IsBlock<'src>>(block: &'src B) -> VirtualNode {
-    let pre = VirtualNode::new("pre");
+/// block. Matching Asciidoctor, a source block's element carries the
+/// `highlight` class, and any verbatim block's element carries a `nowrap`
+/// class (after `highlight`) when the block has the `nowrap` option or the
+/// document's `prewrap` attribute is unset, so wide content scrolls instead of
+/// wrapping.
+fn verbatim_pre<'src, B: IsBlock<'src>>(block: &'src B, is_source: bool) -> VirtualNode {
+    let mut pre = VirtualNode::new("pre");
+    if is_source {
+        pre = pre.with_class("highlight");
+    }
     if block.has_option("nowrap") || !PREWRAP.with(Cell::get) {
         pre.with_class("nowrap")
     } else {
@@ -704,6 +709,7 @@ fn add_block_with_title<'a>(parent: &mut VirtualNode, block: &'a Block<'a>) {
         || is_sidebar(block)
         || is_example(block)
         || is_open(block)
+        || matches!(block, Block::Simple(simple) if is_listing_paragraph(simple))
         || matches!(
             block,
             Block::List(_) | Block::Table(_) | Block::Admonition(_) | Block::Quote(_)
@@ -801,6 +807,10 @@ impl ToVirtualDom for Block<'_> {
                     return VirtualNode::new("comment");
                 }
 
+                if is_listing_paragraph(simple) {
+                    return listing_paragraph_to_node(simple);
+                }
+
                 let mut node = simple_block_to_node(simple);
 
                 // For literal and verse blocks, add a <pre> element containing
@@ -810,7 +820,7 @@ impl ToVirtualDom for Block<'_> {
                     || simple.declared_style() == Some("literal");
                 if is_literal || simple.declared_style() == Some("verse") {
                     let pre_node = if is_literal {
-                        verbatim_pre(simple)
+                        verbatim_pre(simple, false)
                     } else {
                         VirtualNode::new("pre")
                     };
@@ -1639,46 +1649,93 @@ fn raw_delimited_to_node<'a>(raw: &'a RawDelimitedBlock<'a>) -> VirtualNode {
     }
 
     if tag != "comment" {
-        // Detect a source block from the declared style, which has any
-        // shorthand (`%option`, `#id`, `.role`) already split off, so
-        // `[source%nowrap,ruby]` is a source block too.
-        if raw.declared_style() == Some("source") {
-            // For source blocks, create pre > code structure.
-            let mut code = VirtualNode::new("code");
-
-            // The language is the named `language` attribute, in which the
-            // parser records the language it resolved for every source block
-            // (from the second positional attribute of a `[source]` block, the
-            // opening fence of a fenced code block, or the `source-language`
-            // document attribute). It yields both a `language-<lang>` class and
-            // a `data-lang` attribute.
-            if let Some(lang_attr) = raw
-                .attrlist()
-                .and_then(|attrlist| attrlist.named_attribute("language"))
-            {
-                code = code
-                    .with_class(format!("language-{}", lang_attr.value()))
-                    .with_attribute("data-lang", lang_attr.value());
-            }
-
-            // Add the block's rendered content to the code element, parsing any
-            // inline HTML (e.g. callout conums) into child nodes.
-            if let Some(content) = raw.rendered_html_content() {
-                code = code.with_html_content(content);
-            }
-
-            let pre = verbatim_pre(raw).with_child(code);
-            node.children.push(pre);
-        } else {
-            let mut pre = verbatim_pre(raw);
-            if let Some(content) = raw.rendered_html_content() {
-                pre = pre.with_html_content(content);
-            }
-            node.children.push(pre);
-        }
+        node.children.push(verbatim_content_pre(raw));
     }
 
     node
+}
+
+/// Creates the `<pre>` element, with the block's rendered content, for a
+/// verbatim block: a delimited block (raw or masquerading) or a `[literal]`,
+/// `[listing]`, or `[source]` paragraph.
+///
+/// A source block's content sits in a `<code>` child carrying the language;
+/// any other verbatim block's content goes directly in the `<pre>`.
+fn verbatim_content_pre<'src, B: IsBlock<'src>>(block: &'src B) -> VirtualNode {
+    // Detect a source block from the declared style, which has any shorthand
+    // (`%option`, `#id`, `.role`) already split off, so `[source%nowrap,ruby]`
+    // is a source block too.
+    if block.declared_style() == Some("source") {
+        let mut code = VirtualNode::new("code");
+
+        // The language is the named `language` attribute, in which the parser
+        // records the language it resolved for every source block (from the
+        // second positional attribute of a `[source]` block, the opening fence
+        // of a fenced code block, or the `source-language` document
+        // attribute). It yields both a `language-<lang>` class and a
+        // `data-lang` attribute.
+        if let Some(lang_attr) = block
+            .attrlist()
+            .and_then(|attrlist| attrlist.named_attribute("language"))
+        {
+            code = code
+                .with_class(format!("language-{}", lang_attr.value()))
+                .with_attribute("data-lang", lang_attr.value());
+        }
+
+        // Add the block's rendered content to the code element, parsing any
+        // inline HTML (e.g. callout conums) into child nodes.
+        if let Some(content) = block.rendered_html_content() {
+            code = code.with_html_content(content);
+        }
+
+        verbatim_pre(block, true).with_child(code)
+    } else {
+        let mut pre = verbatim_pre(block, false);
+        if let Some(content) = block.rendered_html_content() {
+            pre = pre.with_html_content(content);
+        }
+        pre
+    }
+}
+
+/// Returns `true` for a `[listing]` or `[source]` paragraph, which renders as
+/// a listing block (see [`listing_paragraph_to_node`]).
+fn is_listing_paragraph(simple: &SimpleBlock<'_>) -> bool {
+    matches!(
+        simple.style(),
+        SimpleBlockStyle::Listing | SimpleBlockStyle::Source
+    )
+}
+
+/// Renders a `[listing]` or `[source]` paragraph as Asciidoctor does: the same
+/// `div.listingblock` markup as its delimited (`----`) counterpart, with any
+/// title (prefixed by its caption) inside the wrapper, followed by a `<pre>`
+/// (or, for a source paragraph, `<pre class="highlight"><code>`).
+fn listing_paragraph_to_node<'a>(simple: &'a SimpleBlock<'a>) -> VirtualNode {
+    let mut node = VirtualNode::new("div").with_class("listingblock");
+
+    for role in simple.roles() {
+        node = node.with_class(role);
+    }
+
+    if let Some(id) = simple.id() {
+        node = node.with_id(id);
+    }
+
+    if let Some(title) = simple.title() {
+        let caption_text = match simple.caption() {
+            Some(prefix) => format!("{prefix}{title}"),
+            None => title.to_string(),
+        };
+        node.children.push(
+            VirtualNode::new("div")
+                .with_class("title")
+                .with_text(caption_text),
+        );
+    }
+
+    node.with_child(verbatim_content_pre(simple))
 }
 
 /// Renders a compound delimited block, matching Asciidoctor's HTML output.
@@ -2952,7 +3009,10 @@ mod tests {
     }
 
     mod nowrap {
-        use crate::tests::{assert_dom::assert_css, prelude::*};
+        use crate::tests::{
+            assert_dom::{assert_css, assert_xpath},
+            prelude::*,
+        };
 
         #[test]
         fn verbatim_pre_wraps_by_default() {
@@ -2970,7 +3030,8 @@ mod tests {
         #[test]
         fn source_block_honors_nowrap_option() {
             let doc = Parser::default().parse("[source,ruby,opts=nowrap]\n----\nputs 1\n----\n");
-            assert_css(&doc, "pre.nowrap > code", 1);
+            assert_css(&doc, "pre.highlight.nowrap > code", 1);
+            assert_xpath(&doc, "//pre[@class=\"highlight nowrap\"]/code", 1);
         }
 
         #[test]
@@ -2978,7 +3039,27 @@ mod tests {
             let doc = Parser::default().parse("[source%nowrap,ruby]\n----\nputs 1\n----\n");
             assert_css(
                 &doc,
-                ".listingblock pre.nowrap > code.language-ruby[data-lang=\"ruby\"]",
+                ".listingblock pre.highlight.nowrap > code.language-ruby[data-lang=\"ruby\"]",
+                1,
+            );
+        }
+
+        #[test]
+        fn source_paragraph_honors_nowrap_option() {
+            let doc = Parser::default().parse("[source%nowrap,ruby]\nputs 1\n");
+            assert_css(
+                &doc,
+                ".listingblock pre.highlight.nowrap > code.language-ruby[data-lang=\"ruby\"]",
+                1,
+            );
+        }
+
+        #[test]
+        fn listing_paragraph_honors_prewrap_unset() {
+            let doc = Parser::default().parse(":prewrap!:\n\n[listing]\nx\n");
+            assert_xpath(
+                &doc,
+                "//*[@class=\"listingblock\"]/pre[@class=\"nowrap\"]",
                 1,
             );
         }
@@ -3077,14 +3158,108 @@ mod tests {
         fn named_attribute_is_not_language() {
             // A named attribute in the second slot is not the language.
             let doc = Parser::default().parse("[source,opts=nowrap]\n----\nputs 1\n----\n");
-            assert_css(&doc, "pre.nowrap > code", 1);
+            assert_css(&doc, "pre.highlight.nowrap > code", 1);
             assert_css(&doc, "code[data-lang]", 0);
         }
 
         #[test]
         fn source_masquerading_literal_block() {
             let doc = Parser::default().parse("[source%nowrap,ruby]\n....\nputs 1\n....\n");
-            assert_css(&doc, ".listingblock pre.nowrap > code.language-ruby", 1);
+            assert_css(
+                &doc,
+                ".listingblock pre.highlight.nowrap > code.language-ruby",
+                1,
+            );
+        }
+
+        #[test]
+        fn pre_carries_highlight_class() {
+            let doc = Parser::default().parse("[source,ruby]\n----\nputs 1\n----\n");
+            assert_xpath(
+                &doc,
+                "//pre[@class=\"highlight\"]/code[@class=\"language-ruby\"]",
+                1,
+            );
+
+            // Without a language too.
+            let doc = Parser::default().parse("[source]\n----\nputs 1\n----\n");
+            assert_xpath(&doc, "//pre[@class=\"highlight\"]/code[not(@class)]", 1);
+        }
+
+        #[test]
+        fn non_source_pre_lacks_highlight_class() {
+            let doc = Parser::default()
+                .parse("----\nlisting\n----\n\n[listing]\nlisting\n\n....\nliteral\n....\n");
+            assert_css(&doc, "pre", 3);
+            assert_css(&doc, "pre.highlight", 0);
+        }
+    }
+
+    mod listing_paragraph {
+        //! A `[source]` or `[listing]` paragraph renders as a listing block,
+        //! as its delimited counterpart does. Expected markup was checked
+        //! against Asciidoctor 2.0.26.
+
+        use crate::tests::{
+            assert_dom::{assert_css, assert_xpath},
+            prelude::*,
+        };
+
+        #[test]
+        fn source_paragraph_with_language() {
+            let doc = Parser::default().parse("[source,ruby]\nx\n");
+            assert_css(&doc, ".paragraph", 0);
+            assert_css(&doc, "p", 0);
+            assert_xpath(
+                &doc,
+                "/*[@class=\"listingblock\"]/pre[@class=\"highlight\"]/code[@class=\"language-ruby\"][@data-lang=\"ruby\"][text()=\"x\"]",
+                1,
+            );
+        }
+
+        #[test]
+        fn source_paragraph_takes_source_language() {
+            let doc = Parser::default().parse(":source-language: ruby\n\n[source]\nx\n");
+            assert_css(
+                &doc,
+                ".listingblock pre.highlight > code.language-ruby[data-lang=\"ruby\"]",
+                1,
+            );
+        }
+
+        #[test]
+        fn listing_paragraph() {
+            let doc = Parser::default().parse("[listing]\nx\n");
+            assert_css(&doc, "p", 0);
+            assert_xpath(
+                &doc,
+                "/*[@class=\"listingblock\"]/pre[not(@class)][text()=\"x\"]",
+                1,
+            );
+            assert_css(&doc, "code", 0);
+        }
+
+        #[test]
+        fn id_role_and_title() {
+            let doc = Parser::default().parse(".Title\n[source#id.role,ruby]\nx\n");
+            assert_css(&doc, "#id.listingblock.role", 1);
+            assert_xpath(
+                &doc,
+                "/*[@id=\"id\"]/*[@class=\"title\"][text()=\"Title\"]/following-sibling::pre",
+                1,
+            );
+            assert_xpath(&doc, "/*[@class=\"title\"]", 0);
+        }
+
+        #[test]
+        fn title_takes_listing_caption() {
+            let doc =
+                Parser::default().parse(":listing-caption: Listing\n\n.Title\n[listing]\nx\n");
+            assert_xpath(
+                &doc,
+                "//*[@class=\"title\"][text()=\"Listing 1. Title\"]",
+                1,
+            );
         }
     }
 
