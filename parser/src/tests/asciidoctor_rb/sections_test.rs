@@ -2611,11 +2611,7 @@ mod discrete_heading {
 
     // A `[float]`/`[discrete]` style on a level-0 (`=`) heading suppresses the
     // doctitle promotion and yields a level-0 discrete (floating-title)
-    // heading, just as `==`+ discrete headings do at their own level. As
-    // with the `==`+ cases below, the crate models the heading as a
-    // `SectionType::Discrete` block and checks the normative facts against the
-    // AST rather than reproducing the Ruby `class`/following-sibling HTML
-    // shape.
+    // heading, just as `==`+ discrete headings do at their own level.
     #[test]
     fn should_create_discrete_heading_instead_of_section_if_style_is_float() {
         verifies!(
@@ -2654,14 +2650,23 @@ mod discrete_heading {
         assert_eq!(sec.section_title(), "Independent Heading!");
         assert!(sec.child_blocks().next().is_none());
         assert!(rendered_paragraphs(&doc).contains(&"not in section".to_string()));
+
+        assert_xpath(&doc, r#"/h1[@id="_independent_heading"]"#, 1);
+        assert_xpath(&doc, r#"/h1[@class="float"]"#, 1);
+        assert_xpath(
+            &doc,
+            r#"/h1[@class="float"][text()="Independent Heading!"]"#,
+            1,
+        );
+        assert_xpath(&doc, r#"/h1/following-sibling::*[@class="paragraph"]"#, 1);
+        assert_xpath(&doc, r#"/h1/following-sibling::*[@class="paragraph"]/p"#, 1);
+        assert_xpath(
+            &doc,
+            r#"/h1/following-sibling::*[@class="paragraph"]/p[text()="not in section"]"#,
+            1,
+        );
     }
 
-    // The crate marks a discrete heading with `SectionType::Discrete` (verified
-    // via the AST); its virtual DOM renders it like a normal section rather
-    // than a bare `<hN class="discrete">`, so the `class`/following-sibling
-    // shape of the Ruby assertions is not reproduced. The normative facts —
-    // a discrete heading is created (not a section body), with the expected
-    // ID and title, holding no nested content — are checked directly.
     #[test]
     fn should_create_discrete_heading_instead_of_section_if_style_is_discrete() {
         verifies!(
@@ -2696,6 +2701,22 @@ mod discrete_heading {
         assert_eq!(sec.section_title(), "Independent Heading!");
         assert!(sec.child_blocks().next().is_none());
         assert!(rendered_paragraphs(&doc).contains(&"not in section".to_string()));
+
+        assert_xpath(&doc, r#"/h3"#, 1);
+        assert_xpath(&doc, r#"/h3[@id="_independent_heading"]"#, 1);
+        assert_xpath(&doc, r#"/h3[@class="discrete"]"#, 1);
+        assert_xpath(
+            &doc,
+            r#"/h3[@class="discrete"][text()="Independent Heading!"]"#,
+            1,
+        );
+        assert_xpath(&doc, r#"/h3/following-sibling::*[@class="paragraph"]"#, 1);
+        assert_xpath(&doc, r#"/h3/following-sibling::*[@class="paragraph"]/p"#, 1);
+        assert_xpath(
+            &doc,
+            r#"/h3/following-sibling::*[@class="paragraph"]/p[text()="not in section"]"#,
+            1,
+        );
     }
 
     #[test]
@@ -2724,14 +2745,20 @@ mod discrete_heading {
         assert_eq!(sec.section_type(), SectionType::Discrete);
         assert_eq!(sec.id(), Some("_heading"));
         assert_eq!(sec.section_title(), " Heading ");
+
+        assert_xpath(&doc, r#"/h3"#, 1);
+        assert_xpath(&doc, r#"/h3[@class="discrete"][@id="_heading"]"#, 1);
+        assert_xpath(
+            &doc,
+            r#"/h3[@class="discrete"][@id="_heading"][text()=" Heading "]"#,
+            1,
+        );
     }
 
     // Level-0 discrete headings using the shorthand attribute form
     // (`[float.role#id]` / `[discrete.role#id]`): the `#id` supplies the
     // heading ID, the `.role` adds a role, and the level-0 doctitle
-    // promotion is still suppressed. As above, the normative facts are
-    // checked against the AST rather than the Ruby
-    // `class`/following-sibling HTML shape.
+    // promotion is still suppressed.
     #[test]
     fn should_create_discrete_heading_if_style_is_float_with_shorthand_role_and_id() {
         verifies!(
@@ -2769,6 +2796,21 @@ mod discrete_heading {
         assert_eq!(sec.section_title(), "Independent Heading!");
         assert!(sec.child_blocks().next().is_none());
         assert!(rendered_paragraphs(&doc).contains(&"not in section".to_string()));
+
+        assert_xpath(&doc, r#"/h1[@id="first"]"#, 1);
+        assert_xpath(&doc, r#"/h1[@class="float independent"]"#, 1);
+        assert_xpath(
+            &doc,
+            r#"/h1[@class="float independent"][text()="Independent Heading!"]"#,
+            1,
+        );
+        assert_xpath(&doc, r#"/h1/following-sibling::*[@class="paragraph"]"#, 1);
+        assert_xpath(&doc, r#"/h1/following-sibling::*[@class="paragraph"]/p"#, 1);
+        assert_xpath(
+            &doc,
+            r#"/h1/following-sibling::*[@class="paragraph"]/p[text()="not in section"]"#,
+            1,
+        );
     }
 
     #[test]
@@ -2808,6 +2850,21 @@ mod discrete_heading {
         assert_eq!(sec.section_title(), "Independent Heading!");
         assert!(sec.child_blocks().next().is_none());
         assert!(rendered_paragraphs(&doc).contains(&"not in section".to_string()));
+
+        assert_xpath(&doc, r#"/h1[@id="first"]"#, 1);
+        assert_xpath(&doc, r#"/h1[@class="discrete independent"]"#, 1);
+        assert_xpath(
+            &doc,
+            r#"/h1[@class="discrete independent"][text()="Independent Heading!"]"#,
+            1,
+        );
+        assert_xpath(&doc, r#"/h1/following-sibling::*[@class="paragraph"]"#, 1);
+        assert_xpath(&doc, r#"/h1/following-sibling::*[@class="paragraph"]/p"#, 1);
+        assert_xpath(
+            &doc,
+            r#"/h1/following-sibling::*[@class="paragraph"]/p[text()="not in section"]"#,
+            1,
+        );
     }
 
     #[test]
@@ -2940,6 +2997,10 @@ mod discrete_heading {
         let sec = first_section(&doc);
         assert_eq!(sec.section_type(), SectionType::Discrete);
         assert_eq!(sec.id(), None);
+
+        assert_xpath(&doc, r#"/h3"#, 1);
+        assert_xpath(&doc, r#"/h3[@id="_independent_heading"]"#, 0);
+        assert_xpath(&doc, r#"/h3[@class="float"]"#, 1);
     }
 
     #[test]
@@ -2969,13 +3030,16 @@ mod discrete_heading {
         let sec = first_section(&doc);
         assert_eq!(sec.section_type(), SectionType::Discrete);
         assert_eq!(sec.id(), Some("free"));
+
+        assert_xpath(&doc, r#"/h2"#, 1);
+        assert_xpath(&doc, r#"/h2[@id="free"]"#, 1);
+        assert_xpath(&doc, r#"/h2[@class="float"]"#, 1);
     }
 
-    // NOTE: The `float`/role class rendering on discrete headings is not
-    // modeled (the crate renders a discrete heading like a normal section),
-    // so the `class="float isolated"` assertion is out of scope.
-    non_normative!(
-        r##"
+    #[test]
+    fn should_add_role_to_class_attribute_on_discrete_heading() {
+        verifies!(
+            r##"
     test 'should add role to class attribute on discrete heading' do
       input = <<~'EOS'
       [float, role="isolated"]
@@ -2991,7 +3055,15 @@ mod discrete_heading {
     end
 
 "##
-    );
+        );
+
+        let doc = Parser::default()
+            .parse("[float, role=\"isolated\"]\n== Independent Heading!\n\nnot in section\n");
+
+        assert_xpath(&doc, r#"/h2"#, 1);
+        assert_xpath(&doc, r#"/h2[@id="_independent_heading"]"#, 1);
+        assert_xpath(&doc, r#"/h2[@class="float isolated"]"#, 1);
+    }
 
     // NOTE: The crate does not drop a `title` attribute on a discrete heading;
     // it exposes it as the block title (distinct from the heading text), so

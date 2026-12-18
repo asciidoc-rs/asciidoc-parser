@@ -8132,14 +8132,6 @@ mod references {
         assert_eq!(doc.catalog().resolve_id("Debian, Ubuntu"), Some("debian"));
     }
 
-    // NOTE: The parser resolves each attribute reference against the value in
-    // effect at the block's location, as Asciidoctor does (title `foo is bar`,
-    // xref text `foo is still bar`). But the test renderer draws the discrete
-    // heading as a section rather than `<h2 class="discrete">`, so the Ruby
-    // `<h2>` assertion does not hold. Kept `#[ignore]`d.
-    // TODO(#1589): render discrete headings as `h2.discrete` in the test
-    // renderer, then port the remaining Ruby assertions.
-    #[ignore]
     #[test]
     fn should_resolve_attribute_reference_in_title_using_attribute_defined_at_location_of_block() {
         verifies!(
@@ -8182,6 +8174,24 @@ mod references {
             .entry("formal-para")
             .expect("ref should be registered");
         assert_eq!(entry.reftext.as_deref(), Some("foo is bar"));
+
+        let block = doc
+            .find_block_by_id("formal-para")
+            .expect("block should be found");
+        assert_eq!(block.title(), Some("foo is bar"));
+
+        assert_eq!(doc.catalog().resolve_id("foo is bar"), Some("formal-para"));
+
+        assert_xpath(
+            &doc,
+            r##"//a[@href="#free-standing"][text()="foo is still bar"]"##,
+            1,
+        );
+        assert_xpath(
+            &doc,
+            r#"//h2[@id="free-standing"][@class="discrete"][text()="foo is still bar"]"#,
+            1,
+        );
     }
 
     #[test]
