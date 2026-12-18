@@ -6089,4 +6089,41 @@ mod tests {
             assert_locations_slice_directly(&nodes, root, source);
         }
     }
+
+    /// A paragraph of many *closed* quoted spans parses in roughly linear
+    /// time. Each match used to slice its location (and its text) from the
+    /// start of the paragraph, and the candidate scan searched back to the
+    /// start of the level for `[` behind every opening delimiter, so the
+    /// parse grew with the square of the span count: `"*a* "` repeated
+    /// 100,000 times took about 3 s in a release build.
+    #[test]
+    fn many_closed_quoted_spans_parse_in_roughly_linear_time() {
+        use crate::{
+            blocks::{FindBlocks, IsBlock},
+            tests::linear_time::{assert_roughly_linear, timed_parse},
+        };
+
+        for unit in ["*a* ", "**a ", "__a ", "[.r]#a# "] {
+            assert_roughly_linear(&format!("repeated {unit:?}"), 5_000, |units| {
+                let (doc, time) = timed_parse(&unit.repeat(units));
+
+                // The units really form spans: one per unit for `*a* ` and
+                // `[.r]#a# `, one per pair for `**a ` and `__a `.
+                let html = doc
+                    .child_blocks()
+                    .next()
+                    .and_then(|block| block.rendered_html_content())
+                    .unwrap_or_default();
+                assert!(
+                    html.matches("<strong>").count()
+                        + html.matches("<em>").count()
+                        + html.matches("<span class=\"r\">").count()
+                        >= units / 2,
+                    "expected {unit:?} to form spans"
+                );
+
+                time
+            });
+        }
+    }
 }
