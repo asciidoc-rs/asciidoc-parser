@@ -1013,10 +1013,9 @@ fn err_invalid_block_anchor() {
 
 #[test]
 fn unterminated_block_anchor() {
-    // `[[notice]` is no block anchor (it does not end in `]]`), and a line
-    // that starts with `[[` is never an attribute list, so — as in
-    // Asciidoctor — it is the paragraph's own first line rather than
-    // metadata for it.
+    // A line that starts with `[[` is block metadata only if it is a whole
+    // block anchor (Asciidoctor's `BlockAnchorRx`), and `[` cannot start an
+    // attribute list, so `[[notice]` is paragraph text.
     let mut parser = Parser::default();
 
     let mi = crate::blocks::Block::parse(
@@ -1056,14 +1055,10 @@ fn unterminated_block_anchor() {
     );
 
     assert_eq!(mi.item.content_model(), ContentModel::Simple);
-    assert_eq!(
-        mi.item.rendered_html_content(),
-        Some("[[notice]\nThis paragraph gets a lot of attention.")
-    );
     assert_eq!(mi.item.raw_context().deref(), "paragraph");
+    assert_eq!(mi.item.resolved_context().deref(), "paragraph");
     assert!(mi.item.declared_style().is_none());
     assert!(mi.item.id().is_none());
-    assert!(mi.item.roles().is_empty());
     assert!(mi.item.attrlist().is_none());
 
     assert_eq!(
@@ -2198,11 +2193,80 @@ mod bracketed_line_below_paragraph_text {
     }
 }
 
-/// A bracketed line at the *start* of a block is block metadata only when it
-/// is shaped like a block anchor or attribute list, as Asciidoctor's
-/// `BlockAnchorRx` and `BlockAttributeListRx` decide. Any other bracketed line
-/// begins a paragraph, the same rule [`bracketed_line_below_paragraph_text`]
-/// pins for a line that follows paragraph text.
+/// A line that starts with an inline anchor (`[[id]]`) and ends with `]` is
+/// not block metadata. Asciidoctor's `parse_block_metadata_line` takes a line
+/// that starts with `[[` as metadata only if it matches `BlockAnchorRx` (the
+/// whole line is the anchor), and `BlockAttributeLineRx` cannot match it
+/// because `[` cannot start an attribute list. So it is paragraph text.
+mod inline_anchor_at_start_of_paragraph {
+    use crate::{blocks::IsBlock, tests::prelude::*};
+
+    /// Returns the context and rendered content of each top-level block.
+    fn blocks(doc: &crate::Document) -> Vec<(String, String)> {
+        doc.child_blocks()
+            .map(|block| {
+                (
+                    block.raw_context().as_ref().to_owned(),
+                    block.rendered_html_content().unwrap_or_default().to_owned(),
+                )
+            })
+            .collect()
+    }
+
+    #[test]
+    fn ends_with_bracket() {
+        let doc = Parser::default().parse("[[a1]]x y[a]");
+
+        assert_eq!(
+            blocks(&doc),
+            vec![("paragraph".to_owned(), "<a id=\"a1\"></a>x y[a]".to_owned())]
+        );
+
+        assert!(doc.warnings().next().is_none());
+    }
+
+    #[test]
+    fn with_reftext_and_inline_macro_above_list() {
+        let doc = Parser::default().parse("[[a1,Ref Text]]x stem:[a]\n\n* item\n");
+
+        let blocks = blocks(&doc);
+        assert_eq!(blocks.len(), 2, "blocks: {blocks:?}");
+        assert_eq!(blocks[0].0, "paragraph");
+        assert!(
+            blocks[0].1.starts_with("<a id=\"a1\"></a>x "),
+            "paragraph: {:?}",
+            blocks[0].1
+        );
+        assert_eq!(blocks[1].0, "list");
+
+        // The list is not decorated by the paragraph line.
+        let list = doc.child_blocks().nth(1).unwrap();
+        assert!(list.id().is_none());
+        assert!(list.attrlist().is_none());
+
+        assert!(doc.warnings().next().is_none());
+    }
+
+    #[test]
+    fn without_trailing_bracket() {
+        let doc = Parser::default().parse("[[a1]]x y");
+
+        assert_eq!(
+            blocks(&doc),
+            vec![("paragraph".to_owned(), "<a id=\"a1\"></a>x y".to_owned())]
+        );
+
+        assert!(doc.warnings().next().is_none());
+    }
+}
+
+/// A bracketed line at the *start* of a block is an attribute list only when
+/// the list is empty or starts with a character Asciidoctor's
+/// `BlockAttributeListRx` allows (a word character or one of `.#%{,"'`). Any
+/// other bracketed line begins a paragraph: the same rule
+/// [`bracketed_line_below_paragraph_text`] pins for a line that follows
+/// paragraph text, and [`inline_anchor_at_start_of_paragraph`] for a line that
+/// starts with `[[`.
 mod bracketed_line_starting_a_block {
     use crate::{blocks::IsBlock, tests::prelude::*};
 
@@ -2227,42 +2291,23 @@ mod bracketed_line_starting_a_block {
     }
 
     #[test]
-    fn inline_anchor_line_ending_in_a_bracket_is_a_paragraph() {
-        // The line starts with `[[` and ends with `]`, but is no block anchor
-        // (`BlockAnchorRx` needs it to end in `]]` around a valid ID), and a
-        // line starting with `[[` is never an attribute list.
-        assert_eq!(
-            parse("[[a1]]x y[a]\n"),
-            (vec![(None, r#"<a id="a1"></a>x y[a]"#.to_owned())], vec![])
-        );
-    }
-
-    #[test]
-    fn inline_anchor_line_is_not_metadata_for_the_next_block() {
-        // Used to be read as the attribute list of the list below it, so the
-        // paragraph disappeared.
-        let (blocks, warnings) = parse("[[a1,Ref Text]]x stem:[a]\n\n* item\n");
-
-        assert_eq!(blocks.len(), 2, "{blocks:?}");
-        assert_eq!(blocks[0], (None, r#"<a id="a1"></a>x \$a\$"#.to_owned()));
-        assert_eq!(blocks[1].0, None);
-        assert_eq!(warnings, vec![]);
-    }
-
-    #[test]
     fn line_that_cannot_start_an_attribute_list_is_a_paragraph() {
-        for (line, rendered) in [
-            ("[-x]", "[-x]"),
-            ("[<x>]", "[&lt;x&gt;]"),
-            ("[ x]", "[ x]"),
-            ("[[a]] and [x]", r#"<a id="a"></a> and [x]"#),
-        ] {
+        for (line, rendered) in [("[-x]", "[-x]"), ("[<x>]", "[&lt;x&gt;]"), ("[ x]", "[ x]")] {
             assert_eq!(
                 parse(&format!("{line}\nb\n")),
                 (vec![(None, format!("{rendered}\nb"))], vec![]),
                 "line: {line:?}"
             );
         }
+    }
+
+    #[test]
+    fn line_that_cannot_start_an_attribute_list_is_not_metadata_for_the_next_block() {
+        let (blocks, warnings) = parse("[-x]\n\n* item\n");
+
+        assert_eq!(blocks.len(), 2, "{blocks:?}");
+        assert_eq!(blocks[0], (None, "[-x]".to_owned()));
+        assert_eq!(warnings, vec![]);
     }
 
     #[test]

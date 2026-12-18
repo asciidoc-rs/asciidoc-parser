@@ -18,7 +18,7 @@ use crate::{
         element_attribute::{MASKED_PIECE_PLACEHOLDER, SplicedValueEscaping},
     },
     content::inline_builder::{
-        quotes::{LevelContext, Piece, SPAN_PLACEHOLDER, single_text_value, source_slice},
+        quotes::{LevelContext, LevelSlicer, Piece, SPAN_PLACEHOLDER, single_text_value},
         special_chars::Masked,
     },
     inlines::{InlineNode, LinkForm, Ref, RefVariant},
@@ -438,7 +438,14 @@ pub(super) fn inline_link_level<'src>(
         return nodes;
     }
 
-    let matches = find_inline_link_matches(&nodes, s, pieces, root, parser, specials);
+    let matches = find_inline_link_matches(
+        &nodes,
+        s,
+        pieces,
+        &mut LevelSlicer::new(root),
+        parser,
+        specials,
+    );
 
     if matches.is_empty() {
         return nodes;
@@ -635,7 +642,7 @@ fn find_inline_link_matches<'src>(
     nodes: &[InlineNode<'src>],
     s: &str,
     pieces: &[Piece],
-    root: Span<'src>,
+    slicer: &mut LevelSlicer<'src>,
     parser: &Parser,
     specials: ComputedSpecials,
 ) -> Vec<MacroMatch<'src>> {
@@ -652,7 +659,7 @@ fn find_inline_link_matches<'src>(
             continue;
         }
 
-        match build_inline_link_node(&n, &full, nodes, pieces, root, parser, specials) {
+        match build_inline_link_node(&n, &full, nodes, pieces, slicer, parser, specials) {
             Some(m) => matches.push(m),
 
             // A deferred or invalid form (an escaped scheme is handled inside
@@ -718,7 +725,7 @@ fn build_inline_link_node<'src>(
     full: &std::ops::Range<usize>,
     nodes: &[InlineNode<'src>],
     pieces: &[Piece],
-    root: Span<'src>,
+    slicer: &mut LevelSlicer<'src>,
     parser: &Parser,
     specials: ComputedSpecials,
 ) -> Option<MacroMatch<'src>> {
@@ -729,7 +736,7 @@ fn build_inline_link_node<'src>(
     // checked before anything else, including this branch's own escape check
     // and gate.
     if n.is_angle && n.attrlist.is_none() {
-        return build_angle_link_node(n, &scheme_m, full, nodes, pieces, root, parser);
+        return build_angle_link_node(n, &scheme_m, full, nodes, pieces, slicer, parser);
     }
 
     // An escaped scheme (`\https://…`) keeps the boundary prefix and drops the
@@ -899,6 +906,12 @@ fn build_inline_link_node<'src>(
 
     let target = restored.map_or(target, |(restored, _)| restored);
 
+    // The node's own location first: the bracketed text (which an
+    // attribute-list parse below slices) lies after its start, and slicing in
+    // ascending order keeps `slicer` moving forward.
+    let consumed = scheme_m.start()..consumed_end;
+    let location = slicer.source_slice(pieces, consumed.clone());
+
     // The display text becomes the node's children, located at the bracketed
     // text (a formal link) or the node itself (a bare link).
     let text_location_range = raw_text_m.map(|m| m.start()..m.end());
@@ -942,7 +955,7 @@ fn build_inline_link_node<'src>(
             #[allow(clippy::unwrap_used)]
             let range = text_location_range.clone().unwrap();
 
-            let parsed = text_attrlist(raw_text, range, nodes, pieces, root, parser, &[])?;
+            let parsed = text_attrlist(raw_text, range, nodes, pieces, slicer, parser, &[])?;
 
             // Mirrors `InlineLinkReplacer`'s own guard: only adopt the parsed
             // result when a real named attribute actually split off from the
@@ -980,11 +993,8 @@ fn build_inline_link_node<'src>(
         roles.push(CowStr::from("bare"));
     }
 
-    let consumed = scheme_m.start()..consumed_end;
-    let location = source_slice(pieces, consumed.clone(), root);
-
     let text_location =
-        text_location_range.map_or(location, |range| source_slice(pieces, range, root));
+        text_location_range.map_or(location, |range| slicer.source_slice(pieces, range));
 
     let children = if bare {
         // A bare link's shown text *is* the URL — the whole target, or (under
@@ -1017,7 +1027,7 @@ fn build_inline_link_node<'src>(
             false,
             nodes,
             pieces,
-            root,
+            slicer,
         )
     } else if computed_text {
         // A value this builder *computed* rather than sliced: an attribute
@@ -1063,7 +1073,7 @@ fn build_inline_link_node<'src>(
 
         let trimmed = raw_text.get(..end - m.start()).unwrap_or(raw_text);
 
-        macro_text_children(trimmed, m.start()..end, true, nodes, pieces, root)
+        macro_text_children(trimmed, m.start()..end, true, nodes, pieces, slicer)
     };
 
     let node = InlineNode::Ref(Box::new(Ref {
@@ -1141,7 +1151,7 @@ fn build_angle_link_node<'src>(
     full: &std::ops::Range<usize>,
     nodes: &[InlineNode<'src>],
     pieces: &[Piece],
-    root: Span<'src>,
+    slicer: &mut LevelSlicer<'src>,
     parser: &Parser,
 ) -> Option<MacroMatch<'src>> {
     // An escaped `&lt;` (`\<https://…>`) drops that backslash and leaves the
@@ -1201,7 +1211,7 @@ fn build_angle_link_node<'src>(
 
     let link_text = hide_uri_scheme_text(&target, parser);
 
-    let location = source_slice(pieces, full.clone(), root);
+    let location = slicer.source_slice(pieces, full.clone());
 
     // The shown text is the target, so — as in the general path's bare case —
     // it is recovered from the interior's own range rather than baked, already
@@ -1214,7 +1224,7 @@ fn build_angle_link_node<'src>(
         false,
         nodes,
         pieces,
-        root,
+        slicer,
     );
 
     let node = InlineNode::Ref(Box::new(Ref {
@@ -1375,7 +1385,14 @@ pub(super) fn link_macro_level<'src>(
         return nodes;
     }
 
-    let matches = find_link_macro_matches(&nodes, s, pieces, root, parser, specials);
+    let matches = find_link_macro_matches(
+        &nodes,
+        s,
+        pieces,
+        &mut LevelSlicer::new(root),
+        parser,
+        specials,
+    );
 
     if matches.is_empty() {
         return nodes;
@@ -1400,7 +1417,7 @@ fn find_link_macro_matches<'src>(
     nodes: &[InlineNode<'src>],
     s: &str,
     pieces: &[Piece],
-    root: Span<'src>,
+    slicer: &mut LevelSlicer<'src>,
     parser: &Parser,
     specials: ComputedSpecials,
 ) -> Vec<MacroMatch<'src>> {
@@ -1464,7 +1481,7 @@ fn find_link_macro_matches<'src>(
             continue;
         }
 
-        match build_link_node(&caps, &full, nodes, pieces, root, parser, specials) {
+        match build_link_node(&caps, &full, nodes, pieces, slicer, parser, specials) {
             Some(node) => matches.push(MacroMatch {
                 kind: MacroMatchKind::Node {
                     consumed: full.clone(),
@@ -1609,11 +1626,11 @@ pub(super) fn build_link_node<'src>(
     full: &std::ops::Range<usize>,
     nodes: &[InlineNode<'src>],
     pieces: &[Piece],
-    root: Span<'src>,
+    slicer: &mut LevelSlicer<'src>,
     parser: &Parser,
     specials: ComputedSpecials,
 ) -> Option<InlineNode<'src>> {
-    let location = source_slice(pieces, full.clone(), root);
+    let location = slicer.source_slice(pieces, full.clone());
 
     // Group 1 present ⟺ a `mailto:` macro; group 3 is the (optional) target;
     // group 5 is the (optional) bracketed text.
@@ -1668,7 +1685,7 @@ pub(super) fn build_link_node<'src>(
         // it here, where `parser` is already in scope, is what makes that
         // possible.
         parser.record_builder_diagnostic(
-            root,
+            slicer.root(),
             crate::warnings::WarningType::UnsafeLinkSchemeRejected(target),
         );
 
@@ -1734,7 +1751,7 @@ pub(super) fn build_link_node<'src>(
                     m.start()..m.end(),
                     nodes,
                     pieces,
-                    root,
+                    slicer,
                     parser,
                     &[2, 3],
                 )?;
@@ -1771,7 +1788,7 @@ pub(super) fn build_link_node<'src>(
                 m.start()..m.end(),
                 nodes,
                 pieces,
-                root,
+                slicer,
                 parser,
                 &[],
             )?;
@@ -1842,8 +1859,9 @@ pub(super) fn build_link_node<'src>(
 
     // The display text becomes the node's children, located at the bracketed
     // text (or the whole macro when there is none).
-    let text_location =
-        raw_text_m.map_or(location, |m| source_slice(pieces, m.start()..m.end(), root));
+    let text_location = raw_text_m.map_or(location, |m| {
+        slicer.source_slice(pieces, m.start()..m.end())
+    });
 
     let children = if link_text.is_empty() {
         vec![]
@@ -1854,7 +1872,7 @@ pub(super) fn build_link_node<'src>(
         // into one `Text` node the fold would escape a second time. There is no
         // `\]` bracket unescape here: this text comes from the target group,
         // which the pattern's own character class never lets a bracket into.
-        macro_text_children(&link_text, range, false, nodes, pieces, root)
+        macro_text_children(&link_text, range, false, nodes, pieces, slicer)
     } else if computed_text {
         // A value this builder *computed* rather than sliced: an attribute
         // list's positional value, so a *synthesized* value whose bytes need
@@ -1900,7 +1918,7 @@ pub(super) fn build_link_node<'src>(
 
         let trimmed = raw_text.get(..end - m.start()).unwrap_or(raw_text);
 
-        macro_text_children(trimmed, m.start()..end, true, nodes, pieces, root)
+        macro_text_children(trimmed, m.start()..end, true, nodes, pieces, slicer)
     };
 
     Some(InlineNode::Ref(Box::new(Ref {
@@ -2057,13 +2075,13 @@ fn text_attrlist<'src>(
     text_range: std::ops::Range<usize>,
     nodes: &[InlineNode<'src>],
     pieces: &[Piece],
-    root: Span<'src>,
+    slicer: &mut LevelSlicer<'src>,
     parser: &Parser,
     pre_restore: &[usize],
 ) -> Option<TextAttrlist<'src>> {
     let normalized = raw_text.replace('\n', " ");
     let verbatim_range = text_range.clone();
-    let source = source_slice(pieces, text_range.clone(), root);
+    let source = slicer.source_slice(pieces, text_range.clone());
 
     if range_is_verbatim(pieces, &verbatim_range) && source.data() == normalized {
         // The author's own bytes, never tokened, so a resolved attribute
@@ -2267,7 +2285,7 @@ pub(super) fn email_level<'src>(
         return nodes;
     }
 
-    let matches = find_email_matches(&nodes, s, pieces, root);
+    let matches = find_email_matches(&nodes, s, pieces, &mut LevelSlicer::new(root));
 
     if matches.is_empty() {
         return nodes;
@@ -2286,7 +2304,7 @@ fn find_email_matches<'src>(
     nodes: &[InlineNode<'src>],
     s: &str,
     pieces: &[Piece],
-    root: Span<'src>,
+    slicer: &mut LevelSlicer<'src>,
 ) -> Vec<MacroMatch<'src>> {
     let mut matches = Vec::new();
 
@@ -2340,7 +2358,7 @@ fn find_email_matches<'src>(
             continue;
         }
 
-        let node = build_email_node(&caps, pieces, root, nodes);
+        let node = build_email_node(&caps, pieces, slicer, nodes);
 
         matches.push(MacroMatch {
             kind: MacroMatchKind::Node {
@@ -2389,7 +2407,7 @@ fn find_email_matches<'src>(
 fn build_email_node<'src>(
     caps: &regex::Captures<'_>,
     pieces: &[Piece],
-    root: Span<'src>,
+    slicer: &mut LevelSlicer<'src>,
     nodes: &[InlineNode<'src>],
 ) -> InlineNode<'src> {
     // Group 2 is the address itself. The `unwrap` is safe: the group is the
@@ -2400,13 +2418,13 @@ fn build_email_node<'src>(
 
     let address = address_m.as_str();
     let range = address_m.start()..address_m.end();
-    let location = source_slice(pieces, range.clone(), root);
+    let location = slicer.source_slice(pieces, range.clone());
 
     InlineNode::Ref(Box::new(Ref {
         variant: RefVariant::Link,
         link_form: Some(LinkForm::Email),
         target: CowStr::from(format!("mailto:{address}")),
-        children: macro_text_children(address, range, false, nodes, pieces, root),
+        children: macro_text_children(address, range, false, nodes, pieces, slicer),
         roles: vec![],
         window: None,
         attrs: Attrlist::empty(location.slice(0..0)),
