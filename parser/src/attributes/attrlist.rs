@@ -611,8 +611,8 @@ impl<'src> Attrlist<'src> {
     /// You can assign one or more roles to blocks and most inline elements
     /// using the `role` attribute. The `role` attribute is a [named attribute].
     /// Even though the attribute name is singular, it may contain multiple
-    /// (space-separated) roles. Roles may also be defined using a shorthand
-    /// (dot-prefixed) syntax.
+    /// (whitespace-separated) roles. Roles may also be defined using a
+    /// shorthand (dot-prefixed) syntax.
     ///
     /// A role:
     /// 1. adds additional semantics to an element
@@ -1233,14 +1233,25 @@ impl<'src> BlockAttributeLines<'src> {
 }
 
 /// Split a formal `role` attribute value into its individual role names: split
-/// on ASCII spaces and drop empty tokens. So `'role1  role2'` yields `role1`,
-/// `role2`.
+/// on any run of HTML whitespace (space, tab, line feed, form feed, carriage
+/// return) and drop empty tokens. So `'role1  role2'` and `'role1<TAB>role2'`
+/// both yield `role1`, `role2`.
+///
+/// Asciidoctor's `AbstractNode#roles` splits the same value with Ruby's
+/// `String#split`, and a browser reads the rendered `class` the same way.
+/// `split_ascii_whitespace` is exactly HTML's whitespace set — the one
+/// [`Attrlist::quoted_text_roles`] uses too — so a role list read off the
+/// parsed node names the classes a browser sees. (Ruby also splits on a
+/// vertical tab, which HTML does not; such a value stays one role here, as it
+/// stays one class in the browser.)
 ///
 /// This is the single source of truth for how a `role=` value is tokenized,
-/// shared by [`Attrlist::roles`] (which borrows the names) and the
-/// block-attribute merge (which owns them), so the two can never diverge.
+/// shared by [`Attrlist::roles`] (which borrows the names),
+/// [`Attrlist::roles_with_token_offset`] (whose running offsets depend on
+/// splitting identically), and the block-attribute merge (which owns them),
+/// so they can never diverge.
 fn split_role_value(value: &str) -> impl Iterator<Item = &str> {
-    value.split(' ').filter(|role| !role.is_empty())
+    value.split_ascii_whitespace()
 }
 
 /// Context for attribute list parsing.
@@ -1493,6 +1504,51 @@ mod tests {
             "the first role's own occurrence is offset 0; the second role's own \
              occurrence must skip past it rather than reusing offset 0"
         );
+    }
+
+    #[test]
+    fn roles_with_token_offset_splits_a_tab_separated_value_like_roles() {
+        // `roles_with_token_offset` must split a `role=` value exactly as
+        // `roles` does, tab included (#1496), or its running offsets would
+        // pair a placeholder with the wrong role.
+        use crate::attributes::element_attribute::MASKED_PIECE_PLACEHOLDER;
+
+        let source = format!("role=\"{MASKED_PIECE_PLACEHOLDER}\t{MASKED_PIECE_PLACEHOLDER}\"");
+        let p = Parser::default();
+        let attrlist = crate::attributes::Attrlist::parse(
+            crate::Span::new(&source),
+            &p,
+            AttrlistContext::Inline,
+        )
+        .unwrap_if_no_warnings()
+        .item;
+
+        assert_eq!(
+            attrlist.roles(),
+            vec![MASKED_PIECE_PLACEHOLDER, MASKED_PIECE_PLACEHOLDER]
+        );
+
+        assert_eq!(
+            attrlist.roles_with_token_offset(),
+            vec![(MASKED_PIECE_PLACEHOLDER, 0), (MASKED_PIECE_PLACEHOLDER, 1)]
+        );
+    }
+
+    #[test]
+    fn named_role_value_splits_on_any_html_whitespace() {
+        // Tab, line feed, form feed, and carriage return separate roles just
+        // as a space does (#1496). A vertical tab is not HTML whitespace —
+        // a browser keeps `f\u{b}g` as one class — so it stays one role.
+        let p = Parser::default();
+        let attrlist = crate::attributes::Attrlist::parse(
+            crate::Span::new("role=\"a\tb\nc\u{c}d\re \t f\u{b}g\""),
+            &p,
+            AttrlistContext::Inline,
+        )
+        .unwrap_if_no_warnings()
+        .item;
+
+        assert_eq!(attrlist.roles(), vec!["a", "b", "c", "d", "e", "f\u{b}g"]);
     }
 
     #[test]
