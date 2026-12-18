@@ -554,7 +554,7 @@ impl<'src> Content<'src> {
     /// Unlike [`rendered_html()`](Self::rendered_html), this does not tie the
     /// returned value to the `'src` lifetime, so it can be called on a
     /// short-lived `Content` built solely to render a fragment (e.g. a
-    /// block's attribution or citation text).
+    /// docinfo file's text).
     pub(crate) fn rendered_owned(&self) -> String {
         self.rendered.as_ref().to_string()
     }
