@@ -825,14 +825,12 @@ mod tests {
         let root = Span::new(&source);
         let nodes = build_verbatim_src(root);
 
-        assert!(
-            nodes
-                .iter()
-                .filter(|node| matches!(node, InlineNode::Callout(_)))
-                .count()
-                >= 50,
-            "expected a dense level, got {nodes:?}"
-        );
+        let callouts = nodes
+            .iter()
+            .filter(|node| matches!(node, InlineNode::Callout(_)))
+            .count();
+
+        assert!(callouts >= 50, "only {callouts} callouts");
 
         assert_locations_slice_directly(&nodes, root, &source);
     }

@@ -3108,10 +3108,7 @@ mod tests {
 
             // A level no family recognized anything in stays one `Text`
             // node; each recognized match splits it at least once more.
-            assert!(
-                nodes.len() >= 50,
-                "expected a dense level for {unit:?}, got {nodes:?}"
-            );
+            assert!(nodes.len() >= 50, "only {} nodes for {unit:?}", nodes.len());
 
             assert_locations_slice_directly(&nodes, root, &source);
         }

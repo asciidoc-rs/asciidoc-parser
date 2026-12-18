@@ -6079,14 +6079,12 @@ mod tests {
             let root = Span::new(source);
             let nodes = build_through_quotes(root);
 
-            assert!(
-                nodes
-                    .iter()
-                    .filter(|node| matches!(node, InlineNode::Styled(_)))
-                    .count()
-                    >= 50,
-                "expected a dense level for {source:?}, got {nodes:?}"
-            );
+            let spans = nodes
+                .iter()
+                .filter(|node| matches!(node, InlineNode::Styled(_)))
+                .count();
+
+            assert!(spans >= 50, "only {spans} spans for {source:?}");
 
             assert_locations_slice_directly(&nodes, root, source);
         }
