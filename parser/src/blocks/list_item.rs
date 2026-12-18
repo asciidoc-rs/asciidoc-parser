@@ -240,6 +240,13 @@ impl<'src> ListItem<'src> {
         // then attached by that same continuation.
         let mut directly_below_attached_comment = false;
 
+        // `true` if the previous line ended a block that this item holds after
+        // its principal text, with no blank line or `+` since. (A document
+        // attribute or a comment in between doesn't count as either.) An
+        // indented block right there is read as Asciidoctor reads it there; see
+        // `SimpleBlock::parse_below_list_item_block`.
+        let mut directly_below_block = false;
+
         // `true` if the previous block was attached by a continuation (or is a
         // comment or attribute entry directly below such a block) and nothing
         // separates it from the next line. Asciidoctor reads that line into
@@ -265,6 +272,8 @@ impl<'src> ListItem<'src> {
             let next_line_mi: MatchedItem<'_, Span<'_>> = next.take_normalized_line();
             let is_attached = continuation_active || directly_below_attached_comment;
             directly_below_attached_comment = false;
+            let below_block = directly_below_block;
+            directly_below_block = false;
 
             let after_attached_block = directly_below_attached_block;
             directly_below_attached_block = false;
@@ -389,6 +398,7 @@ impl<'src> ListItem<'src> {
             {
                 next = next_line_mi.after;
                 directly_below_attached_block = true;
+                directly_below_block = below_block;
                 continue;
             }
 
@@ -609,6 +619,26 @@ impl<'src> ListItem<'src> {
                 continue;
             }
 
+            // An indented block directly below a block of this item stays in
+            // the item, but it ends at any list item line, and in a description
+            // list it is a paragraph rather than a literal, as in Asciidoctor.
+            // (No block metadata is ever read from an indented line, so there
+            // is none to keep.)
+            if below_block
+                && is_indented
+                && let Some(simple_block_mi) = SimpleBlock::parse_below_list_item_block(
+                    next,
+                    parser,
+                    matches!(marker, ListItemMarker::DefinedTerm { .. }),
+                )
+            {
+                blocks.push(Block::Simple(simple_block_mi.item));
+                next = simple_block_mi.after;
+                directly_below_block = true;
+                directly_below_attached_block = keeps_reading;
+                continue;
+            }
+
             // A list item does not terminate if subsequent blocks are indented
             // (i.e. use literal syntax).
             let indented_block_maw =
@@ -666,6 +696,16 @@ impl<'src> ListItem<'src> {
             // output. Similarly, orphaned metadata blocks shouldn't
             // be added; they'll be re-parsed on the next iteration
             // where they can attach to a real block.
+            // Asciidoctor reads past a document attribute or a comment when it
+            // looks for the next block, so neither ends or starts a run of
+            // lines directly below a block. A blank line after the block does
+            // end one, even if the block's parser consumed it.
+            let ends_directly_above =
+                ends_directly_above(&indented_block_mi.item, indented_block_mi.after);
+
+            directly_below_block =
+                ends_directly_above && (below_block || !(is_document_attribute || is_comment_only));
+
             if !is_document_attribute {
                 blocks.push(indented_block_mi.item);
             }
@@ -704,8 +744,10 @@ impl<'src> ListItem<'src> {
 
             // Once a block has started with a `+` that was read as content,
             // further `+` lines aren't continuations, so stop reading
-            // unindented lines into the item there.
-            directly_below_attached_block = keeps_reading && !had_content_starting_with_plus;
+            // unindented lines into the item there. Nor are they read past a
+            // blank line, even one that the block's parser consumed.
+            directly_below_attached_block =
+                keeps_reading && !had_content_starting_with_plus && ends_directly_above;
         }
 
         let source = source.trim_remainder(next).trim_trailing_whitespace();
@@ -779,6 +821,19 @@ impl<'src> ListItem<'src> {
 ///
 /// `parse` reads each further run of metadata: [`BlockMetadata::parse`] for a
 /// look-ahead, or [`BlockMetadata::parse_to_keep`] once the result is kept.
+/// Reports whether `after`, where parsing resumes after `block`, begins on the
+/// line directly below the block's last line, with no blank line between them.
+///
+/// Some block parsers (a block macro, a thematic break, or a discrete heading,
+/// for example) consume the blank lines after their block, so the list item
+/// loop never sees such a blank line for itself.
+fn ends_directly_above(block: &Block<'_>, after: Span<'_>) -> bool {
+    let span = block.span();
+    let last_line = span.line() + span.data().matches('\n').count();
+
+    after.line() <= last_line + 1
+}
+
 fn extend_metadata_past_empty_lines<'src>(
     metadata: &BlockMetadata<'src>,
     metadata_context: MetadataContext,
