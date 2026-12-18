@@ -3673,7 +3673,10 @@ mod psv {
         assert_eq!(
             doc.source_map()
                 .original_file_and_line(warnings[0].location.line()),
-            Some(crate::parser::SourceLine(Some("outer.adoc".to_string()), 5))
+            Some(crate::parser::SourceLine::new(
+                Some("outer.adoc".to_string()),
+                5
+            ))
         );
     }
 

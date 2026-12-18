@@ -471,6 +471,7 @@ pub enum CharacterReplacementType {
 
 /// Provides parameters for rendering a cross-reference.
 #[derive(Clone, Debug)]
+#[non_exhaustive]
 pub struct XrefRenderParams<'a> {
     /// The raw, uninterpreted cross-reference target as written in the source.
     pub target: &'a str,

@@ -381,6 +381,7 @@ pub enum RawOrigin {
 /// [`Passthrough`](RawOrigin::Passthrough)-origin [`Raw`](InlineNode::Raw)
 /// node, which nothing else in the tree records.
 #[derive(Clone, Debug, Eq, Hash, PartialEq)]
+#[non_exhaustive]
 pub struct PassthroughOrigin {
     /// The substitution group this body is restored under, as the
     /// extraction pass resolved it — `None` for `+++…+++` and a bare

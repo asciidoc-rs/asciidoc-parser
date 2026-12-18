@@ -2,6 +2,7 @@ use crate::{HasSpan, Span, content::SubstitutionGroup, inlines::InlineNode, stri
 
 /// Inline STEM content (`stem:[…]`, `asciimath:[…]`, `latexmath:[…]`).
 #[derive(Clone, Debug, Eq, PartialEq)]
+#[non_exhaustive]
 pub struct Stem<'src> {
     /// The notation the expression is written in.
     pub notation: StemNotation,
