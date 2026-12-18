@@ -111,19 +111,15 @@ You can think of the context as the block's type.
         assert_eq!(mi.item.substitution_group(), SubstitutionGroup::Normal);
     }
 
-    #[test]
-    #[ignore]
-    fn block_style() {
-        non_normative!(
-            r#"
+    // Forward reference only: block styles are covered by the `block_style`
+    // module below.
+    non_normative!(
+        r#"
 The context can be further modified using a block style to create a family of blocks that share a common type, as is the case with admonition blocks and sections.
 We'll cover that modifier shortly.
 
 "#
-        );
-
-        todo!("Redundant: Covered by block_style test below.");
-    }
+    );
 
     // Block extensions are out of scope for the 1.0 release, so the block name
     // → context mapping described here — an arbitrary block name mapped to
@@ -165,7 +161,6 @@ For example, all sections implicitly have the compound content model because a s
     }
 
     #[test]
-    #[ignore]
     fn literal_blocks_are_verbatim() {
         verifies!(
             r#"
