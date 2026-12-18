@@ -22,7 +22,7 @@ use crate::{
     content::{OwnedTitle, SubstitutionGroup, XrefSegment, XrefTemplatePiece},
     document::{
         Attribute, Catalog, CatalogCheckpoint, DuplicateIdError, FootnoteEntry, InterpretedValue,
-        RefType,
+        RefType, TakenFootnotes,
         title_freeze::{FrozenTitles, TitleFreezeState},
     },
     parser::{
@@ -2292,14 +2292,14 @@ impl Parser {
     /// cell) its own footnote registry; see [`restore_footnotes`].
     ///
     /// [`restore_footnotes`]: Self::restore_footnotes
-    pub(crate) fn take_footnotes(&self) -> Vec<FootnoteEntry> {
+    pub(crate) fn take_footnotes(&self) -> TakenFootnotes {
         self.catalog.borrow_mut().take_footnotes()
     }
 
     /// Restores a previously-[taken](Self::take_footnotes) footnote list,
     /// discarding any footnotes registered in the meantime (i.e. those defined
     /// inside the nested document).
-    pub(crate) fn restore_footnotes(&self, footnotes: Vec<FootnoteEntry>) {
+    pub(crate) fn restore_footnotes(&self, footnotes: TakenFootnotes) {
         self.catalog.borrow_mut().restore_footnotes(footnotes);
     }
 

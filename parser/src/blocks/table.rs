@@ -2198,7 +2198,7 @@ fn parse_asciidoc_cell_body<'src>(
 
     // Take the cell's own footnotes (leaving the registry empty) before
     // restoring the parent's, so they can be returned for the cell to expose.
-    let footnotes = parser.take_footnotes();
+    let footnotes = parser.take_footnotes().entries;
     parser.restore_footnotes(saved_footnotes);
 
     let inline = matches!(
