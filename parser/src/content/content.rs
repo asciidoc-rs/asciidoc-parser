@@ -43,30 +43,43 @@ use crate::{
 /// use asciidoc_parser::{
 ///     Parser,
 ///     blocks::{Block, FindBlocks},
-///     inlines::InlineNode,
+///     inlines::{CharRef, InlineNode},
 /// };
 ///
-/// let doc = Parser::default().parse("Hello, *bold* _world_!\n");
+/// let doc = Parser::default().parse("Hello, *bold* & _world_!\n");
 /// let Some(Block::Simple(paragraph)) = doc.child_blocks().next() else {
 ///     panic!("expected a paragraph");
 /// };
 /// let content = paragraph.content();
 ///
 /// // The source text, before substitutions ...
-/// assert_eq!(content.original().data(), "Hello, *bold* _world_!");
+/// assert_eq!(content.original().data(), "Hello, *bold* & _world_!");
 ///
 /// // ... the built-in HTML rendering, after them ...
 /// assert_eq!(
 ///     content.rendered_html(),
-///     "Hello, <strong>bold</strong> <em>world</em>!"
+///     "Hello, <strong>bold</strong> &amp; <em>world</em>!"
 /// );
 ///
 /// // ... and the inline tree, for callers that want structure rather than a
-/// // string. Here, collect the plain text with all markup stripped.
+/// // string. Here, collect the plain text with all formatting stripped.
+/// // Text is split across several kinds of node: besides `Text` leaves, the
+/// // characters `<`, `>`, and `&` and typographic replacements such as `(C)`
+/// // are `CharRef` leaves, and formatted spans nest their text as children.
+/// // (This sketch skips the remaining node kinds: links, images, footnotes,
+/// // passthroughs, and so on. A complete walk would handle them as well.)
 /// fn plain_text(nodes: &[InlineNode<'_>], out: &mut String) {
 ///     for node in nodes {
 ///         match node {
 ///             InlineNode::Text { value, .. } => out.push_str(value),
+///             InlineNode::CharRef {
+///                 value: CharRef::Special(c),
+///                 ..
+///             } => out.push(*c),
+///             InlineNode::CharRef {
+///                 value: CharRef::Replacement(s),
+///                 ..
+///             } => out.push_str(s),
 ///             InlineNode::Styled(styled) => plain_text(&styled.children, out),
 ///             _ => {}
 ///         }
@@ -75,7 +88,7 @@ use crate::{
 ///
 /// let mut text = String::new();
 /// plain_text(content.inlines(), &mut text);
-/// assert_eq!(text, "Hello, bold world!");
+/// assert_eq!(text, "Hello, bold & world!");
 /// ```
 ///
 /// [`InlineRenderer`]: crate::parser::InlineRenderer
