@@ -487,6 +487,11 @@ impl<'src> Block<'src> {
             .as_ref()
             .map(|span| substitute_attributes_in_reftext(*span, parser));
 
+        // The block's first line (past its metadata). Every first-line test in
+        // the dispatch below reads it from here; nothing below changes
+        // `block_start` before those tests run.
+        let line = metadata.block_start.take_normalized_line();
+
         // The `[literal]` block style normally marks a literal *paragraph*,
         // which is handled directly as a simple (literal) block below,
         // bypassing the delimited-block parsers. The exception is when
@@ -495,13 +500,11 @@ impl<'src> Block<'src> {
         // `[literal]` on a `----` listing, on a `....` literal, or on a
         // `--` open block); those cases must fall through to the
         // delimited-block parsers.
-        let is_literal =
-            metadata.attrlist.as_ref().and_then(|a| a.block_style()) == Some("literal") && {
-                let first_line = metadata.block_start.take_normalized_line().item;
-                !RawDelimitedBlock::is_valid_delimiter(&first_line)
-                    && !CompoundDelimitedBlock::is_valid_delimiter(&first_line)
-                    && !TableBlock::is_table_delimiter(&first_line)
-            };
+        let is_literal = metadata.attrlist.as_ref().and_then(|a| a.block_style())
+            == Some("literal")
+            && !RawDelimitedBlock::is_valid_delimiter(&line.item)
+            && !CompoundDelimitedBlock::is_valid_delimiter(&line.item)
+            && !TableBlock::is_table_delimiter(&line.item);
 
         // A simple block may be parsed speculatively inside the `!is_literal`
         // branch below (to detect the "metadata with no block" edge case). When
@@ -524,29 +527,26 @@ impl<'src> Block<'src> {
         // differ: they make a discrete heading, which `SectionBlock` builds.
         //
         // This must run before the styled-block parsers below, since each
-        // would otherwise claim the title line as its first line. A delimited
-        // block (`____` and the rest) can't start with `=` or `#`, so it is
-        // unaffected, and inside one `SectionBlock` declines (it tracks
-        // `in_delimited_block`). Asciidoctor never reads a section inside a
-        // list item, so the style keeps its block there; a discrete heading is
-        // an ordinary block, though, and is still read there.
-        if parent_list_markers.is_none() || metadata.is_discrete() {
-            let first_line = metadata.block_start.take_normalized_line().item;
-
-            if (first_line.starts_with('=') || first_line.starts_with('#'))
-                && let Some(mi_section_block) =
-                    SectionBlock::parse(&metadata, parser, &mut warnings)
-            {
-                // A line starting with `=` or `#` might be some other kind of
-                // block, so we continue quietly if `SectionBlock` rejects it.
-                return MatchAndWarnings {
-                    item: BlockParseOutcome::Parsed(MatchedItem {
-                        item: Self::Section(mi_section_block.item),
-                        after: mi_section_block.after,
-                    }),
-                    warnings,
-                };
-            }
+        // would otherwise claim the title line as its first line. A delimiter
+        // line (`____`, `====`, and the rest) is never a section title (see
+        // `may_start_section_title`), so delimited blocks are unaffected, and
+        // inside one `SectionBlock` declines (it tracks `in_delimited_block`).
+        // Asciidoctor never reads a section inside a list item, so the style
+        // keeps its block there; a discrete heading is an ordinary block,
+        // though, and is still read there.
+        if may_start_section_title(line.item.data())
+            && (parent_list_markers.is_none() || metadata.is_discrete())
+            && let Some(mi_section_block) = SectionBlock::parse(&metadata, parser, &mut warnings)
+        {
+            // A line that looks like a section title might be some other kind
+            // of block, so we continue quietly if `SectionBlock` rejects it.
+            return MatchAndWarnings {
+                item: BlockParseOutcome::Parsed(MatchedItem {
+                    item: Self::Section(mi_section_block.item),
+                    after: mi_section_block.after,
+                }),
+                warnings,
+            };
         }
 
         if !is_literal {
@@ -688,7 +688,6 @@ impl<'src> Block<'src> {
             }
 
             // Try to discern the block type by scanning the first line.
-            let line = metadata.block_start.take_normalized_line();
 
             if line.item.starts_with("image::")
                 || line.item.starts_with("video::")
@@ -1725,6 +1724,23 @@ fn is_plausible_style_name(style: &str) -> bool {
         && style
             .chars()
             .all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '-')
+}
+
+/// Reports whether `line` might be a section title, so that the costlier
+/// [`SectionBlock::parse`] is tried only on such lines.
+///
+/// A section title (or a discrete heading) is a run of `=` or `#` markers
+/// followed by a blank. A delimiter such as `====` is not, and is declined here
+/// before `SectionBlock::parse` looks up `leveloffset`. A run of more than six
+/// markers is still passed on, because `SectionBlock::parse` reports it as too
+/// deep whatever follows it.
+fn may_start_section_title(line: &str) -> bool {
+    let Some(marker) = line.chars().next().filter(|c| matches!(c, '=' | '#')) else {
+        return false;
+    };
+
+    let rest = line.trim_start_matches(marker);
+    rest.starts_with([' ', '\t']) || line.len() - rest.len() > 6
 }
 
 #[cfg(test)]
