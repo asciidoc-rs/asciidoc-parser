@@ -511,6 +511,20 @@ impl<'src> Attrlist<'src> {
         self
     }
 
+    /// Return this list with an empty named `linenums` attribute, replacing
+    /// any named `linenums` attribute it already has, as Asciidoctor assigns
+    /// `attributes['linenums'] = ''` for a fenced code block whose info string
+    /// requests line numbers (`` ```ruby,numbered ``).
+    pub(crate) fn with_linenums(mut self) -> Self {
+        self.attributes
+            .retain(|attr| attr.name_str() != Some("linenums"));
+        self.attributes.push(ElementAttribute::synthesized_named(
+            "linenums",
+            CowStr::from(""),
+        ));
+        self
+    }
+
     /// Return a mutable reference to the positional attribute at (1-based)
     /// Asciidoctor position `n` — the position recorded on each attribute, not
     /// its ordinal among stored positionals (the two differ once named entries

@@ -1883,3 +1883,136 @@ mod source_language {
         );
     }
 }
+
+mod fenced_code_info_string {
+    //! The info string on a fenced code block's opening fence (the text after
+    //! `` ``` ``), split into a language and a `linenums` request as
+    //! Asciidoctor's `Parser.next_block` (`:fenced_code` arm) splits it.
+    //! Expected values were checked against Asciidoctor 2.0.26.
+
+    use pretty_assertions_sorted::assert_eq;
+
+    use crate::{
+        Parser,
+        blocks::{FindBlocks, IsBlock},
+    };
+
+    /// The document's first listing block's declared style, its language, and
+    /// the value of its named `linenums` attribute (`None` when unset).
+    fn facts(source: &str) -> (Option<String>, Option<String>, Option<String>) {
+        let doc = Parser::default().parse(source);
+        let block = doc
+            .descendant_blocks()
+            .find(|b| b.raw_context().as_ref() == "listing")
+            .unwrap();
+        let attrlist = block.attrlist();
+        (
+            block.declared_style().map(str::to_string),
+            attrlist
+                .and_then(|a| a.named_or_positional_attribute("language", 2))
+                .map(|a| a.value().to_string()),
+            attrlist
+                .and_then(|a| a.named_attribute("linenums"))
+                .map(|a| a.value().to_string()),
+        )
+    }
+
+    fn some(s: &str) -> Option<String> {
+        Some(s.to_string())
+    }
+
+    #[test]
+    fn comma_then_text_sets_linenums() {
+        assert_eq!(
+            facts("```ruby,numbered\nputs 1\n```\n"),
+            (some("source"), some("ruby"), some(""))
+        );
+    }
+
+    #[test]
+    fn language_before_comma_is_stripped() {
+        assert_eq!(
+            facts("``` javascript, numbered\nalert(1)\n```\n"),
+            (some("source"), some("javascript"), some(""))
+        );
+    }
+
+    #[test]
+    fn trailing_comma_sets_no_linenums() {
+        assert_eq!(
+            facts("```ruby,\nputs 1\n```\n"),
+            (some("source"), some("ruby"), None)
+        );
+
+        // Trailing whitespace is removed from the line first.
+        assert_eq!(
+            facts("```ruby,  \nputs 1\n```\n"),
+            (some("source"), some("ruby"), None)
+        );
+    }
+
+    #[test]
+    fn interior_text_without_comma_is_kept() {
+        assert_eq!(
+            facts("```ruby x\nputs 1\n```\n"),
+            (some("source"), some("ruby x"), None)
+        );
+    }
+
+    #[test]
+    fn leading_comma_is_the_language() {
+        assert_eq!(
+            facts("```,\nputs 1\n```\n"),
+            (some("source"), some(","), None)
+        );
+
+        // With more text after the leading comma, the whole info string is
+        // still the language, and line numbers are requested.
+        assert_eq!(
+            facts("```, numbered\nputs 1\n```\n"),
+            (some("source"), some(", numbered"), some(""))
+        );
+    }
+
+    #[test]
+    fn blank_language_before_comma_falls_back_to_source_language() {
+        assert_eq!(
+            facts(":source-language: ruby\n\n``` ,numbered\nputs 1\n```\n"),
+            (some("source"), some("ruby"), some(""))
+        );
+
+        // With no `source-language`, the block has no language at all.
+        assert_eq!(
+            facts("``` ,numbered\nputs 1\n```\n"),
+            (some("source"), None, some(""))
+        );
+    }
+
+    #[test]
+    fn linenums_with_attribute_list_above_fence() {
+        assert_eq!(
+            facts("[#ex]\n```ruby,numbered\nputs 1\n```\n"),
+            (some("source"), some("ruby"), some(""))
+        );
+
+        // The fence's request replaces a `linenums` attribute the list has.
+        assert_eq!(
+            facts("[linenums=no]\n```ruby,numbered\nputs 1\n```\n"),
+            (some("source"), some("ruby"), some(""))
+        );
+
+        // Without a request, the list's own `linenums` is kept.
+        assert_eq!(
+            facts("[linenums=no]\n```ruby\nputs 1\n```\n"),
+            (some("source"), some("ruby"), some("no"))
+        );
+    }
+
+    #[test]
+    fn closing_fence_is_bare() {
+        let doc = Parser::default().parse("```ruby,numbered\nputs 1\n```\nafter\n");
+        let block = doc.child_blocks().next().unwrap();
+        assert_eq!(block.rendered_html_content(), Some("puts 1"));
+        assert_eq!(doc.child_blocks().count(), 2);
+    }
+}
