@@ -93,5 +93,8 @@ pub use table::{
 mod toc;
 pub use toc::TocBlock;
 
+mod verbatim_indent;
+pub(crate) use verbatim_indent::adjust_verbatim_indentation;
+
 #[cfg(test)]
 mod tests;

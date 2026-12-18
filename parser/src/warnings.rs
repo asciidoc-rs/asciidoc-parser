@@ -433,14 +433,17 @@ pub enum WarningType {
     #[error("maximum attribute expansion size of {0} bytes exceeded")]
     MaxAttributeExpansionExceeded(usize),
 
-    /// An include directive's `indent` attribute, or the `tabsize` attribute
-    /// applied to included content, named a width larger than the parser
-    /// allows. The value was clamped to that maximum so a crafted document
-    /// cannot force a runaway allocation (each indented line, or each expanded
-    /// tab, would otherwise allocate that many spaces). The first field is the
-    /// attribute name (`indent` or `tabsize`); the second is the maximum that
-    /// was used instead. This is a safety limit with no counterpart in Ruby
-    /// Asciidoctor, which honors any width.
+    /// An `indent` or `tabsize` attribute named a width larger than the parser
+    /// allows. This covers an include directive's `indent` attribute, a
+    /// verbatim block's `indent` attribute (or, for a source block, the
+    /// `source-indent` document attribute), and the `tabsize` attribute applied
+    /// to included content or to a verbatim block. The value was clamped to
+    /// that maximum so a crafted document cannot force a runaway allocation
+    /// (each indented line, or each expanded tab, would otherwise allocate that
+    /// many spaces). The first field is the attribute name (`indent` or
+    /// `tabsize`); the second is the maximum that was used instead. This is a
+    /// safety limit with no counterpart in Ruby Asciidoctor, which honors any
+    /// width.
     #[error("{0} value exceeds the maximum of {1}; using {1}")]
     IndentWidthClamped(String, usize),
 
