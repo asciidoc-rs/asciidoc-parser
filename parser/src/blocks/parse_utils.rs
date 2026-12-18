@@ -71,7 +71,9 @@ where
         let after = match outcome {
             BlockParseOutcome::Parsed(mi) => {
                 let after = mi.after;
-                blocks.push(mi.item);
+                if !is_standalone_comment(&mi.item) {
+                    blocks.push(mi.item);
+                }
                 after
             }
 
@@ -124,4 +126,26 @@ where
         },
         warnings,
     }
+}
+
+/// Reports whether `block` is a standalone line comment: a paragraph made of
+/// nothing but comment lines, with no metadata (title, anchor, or attribute
+/// list) of its own.
+///
+/// Asciidoctor drops such a comment while it reads lines, so it contributes no
+/// block to the document; [`parse_blocks_until`] skips it the same way (issue
+/// #1580). It has still served its purpose as a block boundary by then. A
+/// comment that carries metadata is kept, since that metadata would otherwise
+/// be lost.
+fn is_standalone_comment(block: &Block<'_>) -> bool {
+    use crate::blocks::IsBlock;
+
+    matches!(
+        block,
+        Block::Simple(simple)
+            if simple.is_comment_only()
+                && simple.title_source().is_none()
+                && simple.anchor().is_none()
+                && simple.attrlist().is_none()
+    )
 }

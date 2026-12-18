@@ -1353,15 +1353,13 @@ mod comment_directly_above_metadata {
         let doc = Parser::default().parse("= T\n\n// note\n[,ruby]\n----\nputs 1\n----\n");
         let blocks = top_blocks(&doc);
 
-        // The comment is retained as its own (empty) paragraph block.
-        assert_eq!(blocks[0].raw_context().as_ref(), "paragraph");
-        assert_eq!(blocks[0].span().data(), "// note");
-
-        // The `[,ruby]` metadata attaches to the following listing rather than
-        // being consumed as paragraph text.
-        assert_eq!(blocks[1].raw_context().as_ref(), "listing");
+        // The standalone comment is dropped (#1580), and the `[,ruby]` metadata
+        // attaches to the following listing rather than being consumed as
+        // paragraph text.
+        assert_eq!(blocks.len(), 1);
+        assert_eq!(blocks[0].raw_context().as_ref(), "listing");
         assert_eq!(
-            blocks[1]
+            blocks[0]
                 .attrlist()
                 .and_then(|a| a.nth_attribute(2))
                 .map(|a| a.value()),
@@ -1375,11 +1373,10 @@ mod comment_directly_above_metadata {
         let doc = Parser::default().parse("= T\n:stem:\n\n// note\n[stem]\n++++\nx = y^2\n++++\n");
         let blocks = top_blocks(&doc);
 
-        assert_eq!(blocks[0].raw_context().as_ref(), "paragraph");
-        assert_eq!(blocks[0].span().data(), "// note");
-
-        // The `[stem]` style attaches to the following delimited block.
-        assert_eq!(blocks[1].declared_style(), Some("stem"));
+        // The standalone comment is dropped, and the `[stem]` style attaches to
+        // the following delimited block.
+        assert_eq!(blocks.len(), 1);
+        assert_eq!(blocks[0].declared_style(), Some("stem"));
         assert_eq!(doc.warnings().count(), 0);
     }
 
@@ -1390,13 +1387,11 @@ mod comment_directly_above_metadata {
         let doc = Parser::default().parse("= T\n\n// note\n[[an]]\n[,ruby]\n----\nputs 1\n----\n");
         let blocks = top_blocks(&doc);
 
-        assert_eq!(blocks[0].raw_context().as_ref(), "paragraph");
-        assert_eq!(blocks[0].span().data(), "// note");
-
-        assert_eq!(blocks[1].raw_context().as_ref(), "listing");
-        assert_eq!(blocks[1].id(), Some("an"));
+        assert_eq!(blocks.len(), 1);
+        assert_eq!(blocks[0].raw_context().as_ref(), "listing");
+        assert_eq!(blocks[0].id(), Some("an"));
         assert_eq!(
-            blocks[1]
+            blocks[0]
                 .attrlist()
                 .and_then(|a| a.nth_attribute(2))
                 .map(|a| a.value()),
@@ -1411,11 +1406,9 @@ mod comment_directly_above_metadata {
         let doc = Parser::default().parse("= T\n\n// note\n.Title\n----\nputs 1\n----\n");
         let blocks = top_blocks(&doc);
 
-        assert_eq!(blocks[0].raw_context().as_ref(), "paragraph");
-        assert_eq!(blocks[0].span().data(), "// note");
-
-        assert_eq!(blocks[1].raw_context().as_ref(), "listing");
-        assert_eq!(blocks[1].title(), Some("Title"));
+        assert_eq!(blocks.len(), 1);
+        assert_eq!(blocks[0].raw_context().as_ref(), "listing");
+        assert_eq!(blocks[0].title(), Some("Title"));
     }
 
     #[test]
@@ -1425,10 +1418,11 @@ mod comment_directly_above_metadata {
         let doc = Parser::default().parse("= T\n\nfirst\n\n// note\n.Title\ntext\n");
         let blocks = top_blocks(&doc);
 
-        // blocks[0] is `first`; blocks[1] is the retained comment.
-        assert_eq!(blocks[2].raw_context().as_ref(), "paragraph");
-        assert_eq!(blocks[2].title(), Some("Title"));
-        assert_eq!(blocks[2].rendered_html_content(), Some("text"));
+        // blocks[0] is `first`; the standalone comment is dropped.
+        assert_eq!(blocks.len(), 2);
+        assert_eq!(blocks[1].raw_context().as_ref(), "paragraph");
+        assert_eq!(blocks[1].title(), Some("Title"));
+        assert_eq!(blocks[1].rendered_html_content(), Some("text"));
     }
 
     #[test]
@@ -1436,18 +1430,14 @@ mod comment_directly_above_metadata {
         // A bracketed line that is not valid block metadata (a leading space is
         // rejected by attribute-line parsing) is still treated as a block
         // boundary when it directly follows a comment, although it would not
-        // end ordinary paragraph text. The comment is retained as its own
-        // block and the bracketed line renders as its own paragraph — the same
-        // rendered output the pre-existing merged form produced, just as a
-        // distinct block.
+        // end ordinary paragraph text. The standalone comment is dropped and
+        // the bracketed line renders as its own paragraph.
         let doc = Parser::default().parse("= T\n\nfirst\n\n// note\n[ foo]\n");
         let blocks = top_blocks(&doc);
 
+        assert_eq!(blocks.len(), 2);
         assert_eq!(blocks[1].raw_context().as_ref(), "paragraph");
-        assert_eq!(blocks[1].span().data(), "// note");
-
-        assert_eq!(blocks[2].raw_context().as_ref(), "paragraph");
-        assert_eq!(blocks[2].rendered_html_content(), Some("[ foo]"));
+        assert_eq!(blocks[1].rendered_html_content(), Some("[ foo]"));
     }
 
     #[test]
@@ -1457,10 +1447,8 @@ mod comment_directly_above_metadata {
         let doc = Parser::default().parse("= T\n\n// note\n|===\n|a |b\n|===\n");
         let blocks = top_blocks(&doc);
 
-        assert_eq!(blocks[0].raw_context().as_ref(), "paragraph");
-        assert_eq!(blocks[0].span().data(), "// note");
-
-        assert_eq!(blocks[1].raw_context().as_ref(), "table");
+        assert_eq!(blocks.len(), 1);
+        assert_eq!(blocks[0].raw_context().as_ref(), "table");
     }
 
     #[test]
@@ -1483,8 +1471,8 @@ mod comment_directly_above_block {
     use crate::{blocks::SimpleBlockStyle, tests::prelude::*};
 
     /// Describes each block as its context plus its rendered content, if any,
-    /// with nested blocks in parentheses. A block with no content is a retained
-    /// comment.
+    /// with nested blocks in parentheses. A block with no content is a comment
+    /// retained in a list item.
     fn outline<'a>(blocks: impl Iterator<Item = &'a crate::blocks::Block<'a>>) -> String {
         blocks
             .map(|block| {
@@ -1545,7 +1533,7 @@ mod comment_directly_above_block {
         ] {
             check(
                 &format!("Text\n\n// comment\n{below}"),
-                &format!("paragraph:Text comment {expected}"),
+                &format!("paragraph:Text {expected}"),
             );
         }
     }
@@ -1554,7 +1542,7 @@ mod comment_directly_above_block {
     fn after_several_comment_lines() {
         check(
             "Text\n\n// one\n// two\n* a",
-            "paragraph:Text comment list(list_item(paragraph:a))",
+            "paragraph:Text list(list_item(paragraph:a))",
         );
     }
 
@@ -1594,7 +1582,7 @@ mod comment_directly_above_block {
         // counter an extra time.
         check(
             "Text\n\n// comment\n:foo: {counter:n}\n\n{foo} {n}",
-            "paragraph:Text comment attribute paragraph:1 1",
+            "paragraph:Text attribute paragraph:1 1",
         );
     }
 
@@ -1737,7 +1725,7 @@ mod double_slash_after_marker {
         // is a document of its own, so its first line can be a comment.
         for (below, expected) in [
             ("d", "paragraph(d)"),
-            ("* d", "paragraph() list(list_item(paragraph(d)))"),
+            ("* d", "list(list_item(paragraph(d)))"),
         ] {
             let doc = Parser::default().parse(&format!("|===\na|// c\n{below}\n|==="));
 
@@ -1753,6 +1741,73 @@ mod double_slash_after_marker {
 
             assert_eq!(outline(cell.blocks().iter()), expected, "below: {below:?}");
         }
+    }
+}
+
+/// A line comment that stands alone between blank lines is dropped, as
+/// Asciidoctor drops it, rather than read as an empty paragraph (#1580).
+mod standalone_comment {
+    use crate::tests::prelude::*;
+
+    /// Returns the source of each block in `blocks`.
+    fn sources<'a>(blocks: impl Iterator<Item = &'a crate::blocks::Block<'a>>) -> Vec<&'a str> {
+        blocks.map(|block| block.span().data()).collect()
+    }
+
+    #[test]
+    fn between_paragraphs() {
+        let doc = Parser::default().parse("first\n\n// line comment\n\nsecond\n");
+        assert_eq!(sources(doc.child_blocks()), ["first", "second"]);
+        assert_eq!(doc.warnings().count(), 0);
+    }
+
+    #[test]
+    fn several_comment_lines() {
+        let doc = Parser::default().parse("first\n\n// one\n// two\n\nsecond\n");
+        assert_eq!(sources(doc.child_blocks()), ["first", "second"]);
+    }
+
+    #[test]
+    fn at_start_and_end_of_document() {
+        let doc = Parser::default().parse("// start\n\ntext\n\n// end\n");
+        assert_eq!(sources(doc.child_blocks()), ["text"]);
+
+        let doc = Parser::default().parse("// only a comment\n");
+        assert_eq!(doc.child_blocks().count(), 0);
+    }
+
+    #[test]
+    fn inside_section() {
+        let doc = Parser::default().parse("== Section\n\nfirst\n\n// comment\n\nsecond\n");
+        let section = doc.child_blocks().next().unwrap();
+        assert_eq!(sources(section.child_blocks()), ["first", "second"]);
+    }
+
+    #[test]
+    fn inside_delimited_block() {
+        let doc = Parser::default().parse("====\nfirst\n\n// comment\n\nsecond\n====\n");
+        let example = doc.child_blocks().next().unwrap();
+        assert_eq!(sources(example.child_blocks()), ["first", "second"]);
+    }
+
+    #[test]
+    fn does_not_make_a_preamble() {
+        // With nothing but a comment between the header and the first section,
+        // there is no preamble content.
+        let doc = Parser::default().parse("= Title\n\n// comment\n\n== Section\n");
+        let blocks: Vec<_> = doc.child_blocks().collect();
+        assert_eq!(blocks.len(), 1);
+        assert_eq!(blocks[0].raw_context().as_ref(), "section");
+    }
+
+    #[test]
+    fn comment_with_metadata_is_kept() {
+        // Metadata above a comment with nothing below it to decorate stays on
+        // the comment, so the comment keeps its block.
+        let doc = Parser::default().parse("first\n\n.Title\n// comment\n");
+        let blocks: Vec<_> = doc.child_blocks().collect();
+        assert_eq!(blocks.len(), 2);
+        assert_eq!(blocks[1].title(), Some("Title"));
     }
 }
 

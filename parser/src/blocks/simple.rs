@@ -351,7 +351,9 @@ impl<'src> SimpleBlock<'src> {
 
     /// Reports whether this block consists of nothing but comment lines.
     ///
-    /// This parser retains such a comment as a paragraph with no content.
+    /// This parser reads such a comment as a paragraph with no content. A
+    /// block sequence drops it unless it carries metadata (see
+    /// `parse_blocks_until`); a list item keeps it.
     pub(crate) fn is_comment_only(&self) -> bool {
         self.style == SimpleBlockStyle::Paragraph
             && self.content.is_empty()
