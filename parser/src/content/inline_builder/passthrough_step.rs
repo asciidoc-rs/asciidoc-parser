@@ -5,7 +5,10 @@ use std::cell::Cell;
 use super::{
     macros::{
         MacroMatch, MacroMatchKind,
-        image::{node_is_restorable, range_is_restorable, range_is_verbatim, restorable_body},
+        image::{
+            node_is_restorable, range_is_restorable, range_is_verbatim,
+            range_is_verbatim_or_synthesized, restorable_body,
+        },
         rebuild_macro_level,
     },
     quotes::{
@@ -222,7 +225,8 @@ fn apply_pass_macro_level<'src>(
         return nodes;
     }
 
-    let matches = find_passthrough_matches(&s, &pieces, &mut LevelSlicer::new(root), parser);
+    let matches =
+        find_passthrough_matches(&s, &nodes, &pieces, &mut LevelSlicer::new(root), parser);
 
     if matches.is_empty() {
         return nodes;
@@ -284,6 +288,7 @@ fn apply_bare_attrlisted_pass_level<'src>(
 /// remainder, which Asciidoctor stores without its attribute list.
 fn find_passthrough_matches<'src>(
     s: &str,
+    nodes: &[InlineNode<'src>],
     pieces: &[Piece],
     slicer: &mut LevelSlicer<'src>,
     parser: &Parser,
@@ -297,16 +302,32 @@ fn find_passthrough_matches<'src>(
 
         let full = whole.start()..whole.end();
 
-        // Only a wholly-verbatim match can slice its content from `'src`; a
-        // match crossing an already-recognized construct cannot occur here —
+        // A match crossing an already-recognized construct cannot occur here —
         // this is the very first step — but the check is kept for the same
         // reason every other family keeps it: a future caller of this
         // function over a non-seed level must not silently mis-slice.
-        if !range_is_verbatim(pieces, &full) {
+        //
+        // A [`synthesized`](Piece::synthesized) range is admitted: content
+        // whose text is not a contiguous slice of its source (a paragraph
+        // with a line comment dropped, a literal paragraph with its indent
+        // stripped, a verbatim block re-indented by `indent` or `tabsize`)
+        // reaches this step as one synthesized seed, and its passthroughs
+        // must still be recognized. [`build_passthrough_node`] reads such a
+        // body's exact bytes with `text_slice`; only the node's `location`
+        // falls back to the seed's coarse span.
+        if !range_is_verbatim_or_synthesized(pieces, &full) {
             continue;
         }
 
         if let Some(attrlist) = caps.get(2) {
+            // The attribute-list-prefixed forms still slice their attribute
+            // list and body from `'src` (both are parsed as spans), so they
+            // keep the strict verbatim gate, as their bare counterparts in
+            // `collect_bare_pass_matches` do.
+            if !range_is_verbatim(pieces, &full) {
+                continue;
+            }
+
             // An attribute list ahead of the delimiters (`[quotes]++text++`).
             let escape_count = caps.get(3).map_or(0, |m| m.len());
 
@@ -373,7 +394,7 @@ fn find_passthrough_matches<'src>(
                     full: full.start..delimited.start,
                 });
 
-                let node = build_passthrough_node(&caps, &delimited, pieces, slicer, parser);
+                let node = build_passthrough_node(&caps, &delimited, nodes, pieces, slicer, parser);
 
                 matches.push(MacroMatch {
                     kind: MacroMatchKind::Node {
@@ -411,7 +432,7 @@ fn find_passthrough_matches<'src>(
             continue;
         }
 
-        let node = build_passthrough_node(&caps, &full, pieces, slicer, parser);
+        let node = build_passthrough_node(&caps, &full, nodes, pieces, slicer, parser);
 
         matches.push(MacroMatch {
             kind: MacroMatchKind::Node {
@@ -826,19 +847,28 @@ fn substitute_and_restore(
 fn build_passthrough_node<'src>(
     caps: &regex::Captures<'_>,
     full: &std::ops::Range<usize>,
+    nodes: &[InlineNode<'src>],
     pieces: &[Piece],
     slicer: &mut LevelSlicer<'src>,
     parser: &Parser,
 ) -> InlineNode<'src> {
     let location = slicer.source_slice(pieces, full.clone());
 
+    // The exact text of a body range: a `'src` borrow over a verbatim range,
+    // or the synthesized seed's own bytes otherwise.
+    //
+    // `unwrap` is safe: `text_slice` yields `None` only for a range touching
+    // an atomic piece, and the caller's gate
+    // (`range_is_verbatim_or_synthesized`) has already rejected the whole
+    // match for that.
+    #[allow(clippy::unwrap_used)]
+    let mut body_text = |m: regex::Match<'_>| slicer.text_slice(nodes, pieces, m.range()).unwrap();
+
     if let Some(m) = caps.get(5) {
         // `+++text+++`: `SubstitutionGroup::None` applies nothing, so the
-        // content is genuinely raw and borrows `'src` directly.
-        let content = slicer.source_slice(pieces, m.start()..m.end());
-
+        // content is genuinely raw (and borrows `'src` when it can).
         return InlineNode::Raw {
-            value: CowStr::from(content.data()),
+            value: body_text(m),
             form: RawForm::AsIs,
             origin: RawOrigin::Passthrough(Box::new(PassthroughOrigin {
                 subs: SubstitutionGroup::None,
@@ -856,10 +886,8 @@ fn build_passthrough_node<'src>(
         // against whichever renderer the parse carried, which is a different
         // renderer from the one a later `render_with` fold is handed, and
         // would invoke that renderer a second time for a value nothing reads.
-        let content = slicer.source_slice(pieces, m.start()..m.end());
-
         return InlineNode::Raw {
-            value: CowStr::from(content.data()),
+            value: body_text(m),
             form: RawForm::Escaped,
             origin: RawOrigin::Passthrough(Box::new(PassthroughOrigin {
                 subs: SubstitutionGroup::Verbatim,
@@ -879,9 +907,14 @@ fn build_passthrough_node<'src>(
     // every other macro family's bracket content gets.
     #[allow(clippy::unwrap_used)]
     let m = caps.get(15).unwrap();
-    let content = slicer.source_slice(pieces, m.start()..m.end());
-    let raw = content.data();
+    let raw = body_text(m);
     let unescaped = raw.contains("\\]").then(|| raw.replace("\\]", "]"));
+
+    // The body's own source span, when it has one: a synthesized body's bytes
+    // are not a slice of the source, so there is no position to anchor a
+    // warning to and it keeps the unlocated form an unescaped copy has below.
+    let content =
+        range_is_verbatim(pieces, &m.range()).then(|| slicer.source_slice(pieces, m.range()));
 
     // A `pass:` macro carrying an **explicit substitution list** is the one
     // deferred form 5a documented that a bare `SubstitutionGroup::None`/
@@ -923,7 +956,7 @@ fn build_passthrough_node<'src>(
     // takes a renderer and a `RenderContext` rather than a `Parser`, so the
     // body is rendered here and the input kept beside the result.
     let (value, subs, source_text) = if let Some(subs_list) = caps.get(14) {
-        let text = unescaped.as_deref().unwrap_or(raw);
+        let text = unescaped.as_deref().unwrap_or(raw.as_str());
         let (subs, invalid) = SubstitutionGroup::from_custom_string(None, subs_list.as_str());
 
         // An unrecognized name in the list (`pass:bogus[…]`) is skipped while
@@ -946,9 +979,9 @@ fn build_passthrough_node<'src>(
         // `passthrough_text`). An escaped `\]` shifts every byte after it, so
         // an unescaped copy has no anchor to offer and keeps the unlocated
         // form this whole shape used to have.
-        let located = match &unescaped {
-            Some(_) => Span::new(text),
-            None => content,
+        let located = match (&unescaped, content) {
+            (None, Some(content)) => content,
+            _ => Span::new(text),
         };
 
         (
@@ -959,7 +992,7 @@ fn build_passthrough_node<'src>(
     } else if let Some(unescaped) = unescaped {
         (CowStr::from(unescaped), SubstitutionGroup::None, None)
     } else {
-        (CowStr::from(raw), SubstitutionGroup::None, None)
+        (raw, SubstitutionGroup::None, None)
     };
 
     // Either the body under `SubstitutionGroup::None` (nothing applied, so the
@@ -1425,12 +1458,13 @@ mod tests {
     fn a_match_whose_content_crosses_an_already_built_node_is_deferred() {
         // In practice `apply_pass_macro_level` only ever runs on the pristine
         // whole-source seed (it is `build`'s first step, ahead of every node
-        // that could make a range non-verbatim), so `range_is_verbatim`'s
-        // false branch is defensive — kept for the same reason every other
-        // macro family keeps the check. Exercise it directly, feeding a
-        // hand-built level whose triple-plus content spans an already-built
-        // `Styled` node, to document the intended fallback: the whole match
-        // is left unrecognized rather than mis-sliced.
+        // that could make a range cross an atomic or opaque piece), so
+        // `range_is_verbatim_or_synthesized`'s false branch is defensive — kept
+        // for the same reason every other macro family keeps the check.
+        // Exercise it directly, feeding a hand-built level whose triple-plus
+        // content spans an already-built `Styled` node, to document the
+        // intended fallback: the whole match is left unrecognized rather than
+        // mis-sliced.
         //
         // This calls `apply_pass_macro_level` (not the top-level
         // `apply_passthroughs`) to isolate this guard from the bare
@@ -1468,6 +1502,84 @@ mod tests {
             result, nodes,
             "a non-verbatim match must be left unrecognized"
         );
+    }
+
+    /// A seed whose value is not its own source text — what a paragraph with
+    /// a line comment dropped, or re-indented verbatim content, hands the
+    /// builder.
+    fn synthesized_seed<'src>(value: &str, location: Span<'src>) -> Vec<InlineNode<'src>> {
+        vec![InlineNode::Text {
+            value: CowStr::from(value.to_string()),
+            location,
+        }]
+    }
+
+    #[test]
+    fn passthroughs_are_recognized_in_a_synthesized_seed() {
+        let root = Span::new("  +++<b>a</b>+++ ++<i>++ $$&$$ pass:[<u>]");
+        let nodes = apply_passthroughs(
+            synthesized_seed("+++<b>a</b>+++ ++<i>++ $$&$$ pass:[<u>]", root),
+            root,
+            &Parser::default(),
+        );
+
+        assert_eq!(
+            fold_html(&nodes, &HtmlInlineRenderer {}),
+            "<b>a</b> &lt;i&gt; &amp; <u>"
+        );
+
+        // A synthesized body has no exact source position, so each node's
+        // `location` falls back to the seed's coarse span.
+        let raws: Vec<_> = nodes
+            .iter()
+            .filter(|n| matches!(n, InlineNode::Raw { .. }))
+            .collect();
+        assert_eq!(raws.len(), 4);
+        for raw in raws {
+            assert_eq!(raw.span(), root);
+        }
+    }
+
+    #[test]
+    fn a_pass_macro_with_subs_is_recognized_in_a_synthesized_seed() {
+        let root = Span::new("  pass:q[*b*] pass:[a\\]b]");
+        let nodes = apply_passthroughs(
+            synthesized_seed("pass:q[*b*] pass:[a\\]b]", root),
+            root,
+            &Parser::default(),
+        );
+
+        assert_eq!(
+            fold_html(&nodes, &HtmlInlineRenderer {}),
+            "<strong>b</strong> a]b"
+        );
+    }
+
+    #[test]
+    fn an_escaped_passthrough_in_a_synthesized_seed_stays_literal() {
+        let root = Span::new("  \\pass:[<b>]");
+        let nodes = apply_passthroughs(
+            synthesized_seed("\\pass:[<b>]", root),
+            root,
+            &Parser::default(),
+        );
+
+        assert_eq!(
+            fold_html(&nodes, &HtmlInlineRenderer {}),
+            "pass:[&lt;b&gt;]"
+        );
+    }
+
+    #[test]
+    fn an_attrlisted_passthrough_in_a_synthesized_seed_is_deferred() {
+        // The attribute-list-prefixed forms parse their attribute list and
+        // body as `'src` spans, so a synthesized match is left for the later
+        // steps rather than mis-sliced.
+        let root = Span::new("  [role]+++r+++");
+        let seeded = synthesized_seed("[role]+++r+++", root);
+        let nodes = apply_pass_macro_level(seeded.clone(), root, &Parser::default());
+
+        assert_eq!(nodes, seeded);
     }
 
     #[test]
