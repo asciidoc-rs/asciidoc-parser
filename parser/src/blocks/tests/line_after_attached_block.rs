@@ -241,6 +241,14 @@ mod following_lines {
     }
 
     #[test]
+    fn nested_list_below_comment_line() {
+        check(
+            "* item\n+\n----\nx\n----\n// c\n** nested",
+            "list(list_item(paragraph(item) listing(x) list(list_item(paragraph(nested)))))",
+        );
+    }
+
+    #[test]
     fn below_attribute_entry() {
         check(
             "* item\n+\n----\nx\n----\n:foo: bar\nmore",
@@ -279,6 +287,32 @@ mod still_ends_the_item {
     }
 
     #[test]
+    fn sibling_item_below_comment_lines() {
+        check(
+            "* item\n+\n----\nx\n----\n// c\n* next",
+            "list(list_item(paragraph(item) listing(x)) list_item(paragraph(next)))",
+        );
+
+        check(
+            "* item\n+\n----\nx\n----\n// c\n// d\n* next",
+            "list(list_item(paragraph(item) listing(x)) list_item(paragraph(next)))",
+        );
+
+        check(
+            "a:: b\n+\n----\nx\n----\n// c\nc:: d",
+            "list(list_item(paragraph(b) listing(x)) list_item(paragraph(d)))",
+        );
+    }
+
+    #[test]
+    fn sibling_item_below_attribute_entry() {
+        check(
+            "* item\n+\n----\nx\n----\n:foo: bar\n* next",
+            "list(list_item(paragraph(item) listing(x)) list_item(paragraph(next)))",
+        );
+    }
+
+    #[test]
     fn delimited_block() {
         check(
             "* item\n+\n----\nx\n----\n----\ny\n----",
@@ -288,6 +322,16 @@ mod still_ends_the_item {
         check(
             "* item\n+\n----\nx\n----\nmore\n----\ny\n----",
             "list(list_item(paragraph(item) listing(x) paragraph(more))) listing(y)",
+        );
+    }
+
+    #[test]
+    fn comment_block() {
+        // A `////` delimiter is not a line comment, so it ends the item as any
+        // other delimited block does.
+        check(
+            "* item\n+\n----\nx\n----\n////\nc\n////\nmore",
+            "list(list_item(paragraph(item) listing(x))) comment(c) paragraph(more)",
         );
     }
 

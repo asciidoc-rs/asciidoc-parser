@@ -378,6 +378,20 @@ impl<'src> ListItem<'src> {
                 }
             }
 
+            // Directly below an attached block, skip a line comment here so
+            // that the line below it gets the list-boundary checks that follow
+            // (a sibling marker still ends this item). Parsed as a block
+            // instead, the comment would draw that line into a paragraph.
+            if after_attached_block
+                && let line = next_line_mi.item.data()
+                && line.starts_with("//")
+                && !line.starts_with("///")
+            {
+                next = next_line_mi.after;
+                directly_below_attached_block = true;
+                continue;
+            }
+
             let is_indented = next.starts_with(' ') || next.starts_with('\t');
             let metadata = BlockMetadata::parse(next, metadata_context, parser);
 
