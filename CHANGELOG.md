@@ -89,6 +89,117 @@ _18 December 2026_
 * Merge remote-tracking branch 'origin/main' into claude/flaky-metadata-scan-test
 * Merge pull request #1511 from asciidoc-rs/claude/clever-albattani-58v3xc
 
+### Breaking changes
+
+This release makes a series of API changes before 1.0 so that the crate can keep growing without more breaking changes later. Most of them are renames or signature changes that the compiler points out. Rendered HTML is unchanged except for the behavior changes listed at the end. To move from 0.31.x:
+
+#### Types and names
+
+* **`Document` has no lifetime parameter** ([#1486](https://github.com/asciidoc-rs/asciidoc-parser/pull/1486)). Replace `Document<'_>` and `Document<'static>` with `Document`.
+* **Renamed types** ([#1528](https://github.com/asciidoc-rs/asciidoc-parser/pull/1528)). `blocks::QuoteType` is now `blocks::QuoteBlockType`, and `document::Footnote` (the catalog entry) is now `document::FootnoteEntry`. `inlines::Footnote` keeps its name.
+* **Renamed accessors** ([#1533](https://github.com/asciidoc-rs/asciidoc-parser/pull/1533)):
+  * `Catalog::get_ref(id)` → `Catalog::entry(id)`.
+  * `Catalog::resolve_id(..)` now returns `Option<&str>` instead of `Option<String>`. Add `.map(str::to_owned)` where you need an owned string.
+  * `AdmonitionVariant::name()` and `QuoteBlockType::name()` → `as_str()`.
+  * `AdmonitionBlock::name()` is removed. Use `admonition.variant().as_str()`.
+  * `Warning.source` → `Warning.location`, and `Warning.warning` → `Warning.kind`.
+* **`CowStr` is an opaque struct** ([#1526](https://github.com/asciidoc-rs/asciidoc-parser/pull/1526)). You can no longer build or match on `CowStr::Borrowed`, `CowStr::Boxed` or `CowStr::Inlined`. Build values with `CowStr::from(..)` (from `&str`, `String`, `char` or `Cow<str>`) and read them with `Deref`, `as_str()`, `AsRef<str>`, `Display` or `into_string()`. Where you matched `CowStr::Borrowed(s)` to get a source-lifetime `&'src str`, call `as_borrowed()`. `strings::InlineStr` and `strings::StringTooLongError` are no longer public. `CowStr`'s `Debug` output is now just the quoted text, such as `"abc"`.
+* **`AsciiDocCell` is an opaque struct** ([#1509](https://github.com/asciidoc-rs/asciidoc-parser/pull/1509)). Code that matched on `AsciiDocCell::Borrowed` or `AsciiDocCell::Owned` must use its accessor methods instead (`blocks()`, `title()`, `attribute_value()`, …), which are unchanged. The type is now exported as `asciidoc_parser::blocks::AsciiDocCell`.
+* **`Image::restored_target_ranges` is no longer public** ([#1508](https://github.com/asciidoc-rs/asciidoc-parser/pull/1508)).
+* **`SourceLine` has named fields** ([#1531](https://github.com/asciidoc-rs/asciidoc-parser/pull/1531)). Replace `.0` with `.file` and `.1` with `.line`.
+
+#### `#[non_exhaustive]` enums and structs
+
+* **Enums** ([#1503](https://github.com/asciidoc-rs/asciidoc-parser/pull/1503)). A `match` on any of these outside the crate now needs a `_ =>` arm: `InlineNode`, `StyleVariant`, `CharRef`, `UiKind`, `RefVariant`, `LinkForm`, `SubstitutionStep`, `SubstitutionGroup`, `Transform`, `CharacterReplacementType`, `ListType`, `BreakType`, `MediaType`, `TableCellContent`, `TocMode`, `XrefStyle`, `RefType` and `DocinfoLocation`.
+* **Structs** ([#1531](https://github.com/asciidoc-rs/asciidoc-parser/pull/1531)). These can no longer be built with a struct literal or destructured without `..` outside the crate: the inline nodes `Styled`, `Ref`, `Image`, `Footnote`, `Anchor`, `Callout`, `IndexTerm`, `Stem` and `Ui`, plus `PassthroughOrigin`, `PassthroughWrapper`, `XrefRenderParams`, `ResolvedReference`, `DerivedReference`, `XrefSignifier`, `RefEntry`, `ImageReference`, `FootnoteEntry`, `Origin`, `SourceLine` and `DefaultPathResolver`. A custom `ReferenceResolver` can use the new `XrefSignifier::new(label, emphasize)` and `DerivedReference::new(href, text)` constructors. To change `DefaultPathResolver`'s separator, start from `DefaultPathResolver::default()` and assign `file_separator`.
+
+#### `Parser` and rendering
+
+* **The `parser` argument is gone from `render_with` and `resolve_references`** ([#1525](https://github.com/asciidoc-rs/asciidoc-parser/pull/1525)). A document now keeps the path resolver and image/SVG handlers it was parsed with.
+
+  ```rust
+  // 0.31.x
+  content.render_with(&renderer, &parser);
+  doc.resolve_references(&resolver, &renderer, &parser);
+
+  // 0.32.0
+  content.render_with(&renderer);
+  doc.resolve_references(&resolver, &renderer);
+  ```
+
+* **The `_silent` intrinsic-attribute builders are removed** ([#1554](https://github.com/asciidoc-rs/asciidoc-parser/pull/1554)). `with_intrinsic_attribute` and `with_intrinsic_attribute_bool` now take `impl Into<IntrinsicAttributeOptions>`, so a call that passes a bare `ModificationContext` compiles unchanged. Replace the silent forms like this:
+
+  ```rust
+  // 0.31.x
+  parser.with_intrinsic_attribute_silent("backend", "html5", ModificationContext::ApiOnly)
+
+  // 0.32.0
+  parser.with_intrinsic_attribute(
+      "backend",
+      "html5",
+      IntrinsicAttributeOptions::new(ModificationContext::ApiOnly).silent_when_locked(true),
+  )
+  ```
+
+#### Handler and renderer traits
+
+* **Handlers must be `Send + Sync`** ([#1513](https://github.com/asciidoc-rs/asciidoc-parser/pull/1513)). `InlineRenderer`, `PathResolver`, `IncludeFileHandler`, `DocinfoFileHandler`, `SvgFileHandler` and `ImageFileHandler` now have `Send + Sync` supertraits, which makes `Parser` `Send`. Stateless handlers need no change. A handler that keeps state in `Cell`, `RefCell` or `Rc` must switch to atomics, `Mutex` or `Arc`. The blanket handler impls for `Rc<T>` are now impls for `Arc<T>`, so pass an `Arc` where you passed an `Rc`.
+* **`IncludeFileHandler` and `DocinfoFileHandler` take a context struct** ([#1532](https://github.com/asciidoc-rs/asciidoc-parser/pull/1532)). Read the old arguments from the context. It also has `attribute_value`, `has_attribute`, `is_attribute_set` and `safe_mode`, which replace the `&Parser` argument.
+
+  ```rust
+  // 0.31.x
+  fn resolve_target<'src>(
+      &self,
+      source: Option<&str>,
+      target: &str,
+      attrlist: &Attrlist<'src>,
+      parser: &Parser,
+  ) -> IncludeResolution;
+  fn resolve_docinfo(
+      &self,
+      docinfodir: Option<&str>,
+      file_name: &str,
+      parser: &Parser,
+  ) -> Option<String>;
+
+  // 0.32.0
+  fn resolve_target(&self, context: &IncludeContext<'_>) -> IncludeResolution;
+  // use context.source(), context.target(), context.attrlist()
+  fn resolve_docinfo(&self, context: &DocinfoContext<'_>) -> Option<String>;
+  // use context.docinfodir(), context.file_name()
+  ```
+
+* **`InlineRenderer` takes inline nodes for styled text, STEM and anchors** ([#1535](https://github.com/asciidoc-rs/asciidoc-parser/pull/1535)). `parser::QuoteType` and `parser::QuoteScope` are removed. Read `variant` (a `StyleVariant`), `form` (a `SpanForm`), `id`, `roles` and `attrs` from the `Styled` node instead. Inline STEM, which used to arrive at `render_styled` as the `AsciiMath`/`LatexMath` quote types, now goes to the new `render_stem` method. The default methods produce the same HTML as before.
+
+  ```rust
+  // 0.31.x
+  fn render_styled(&self, type_: QuoteType, scope: QuoteScope, attrlist: &Attrlist<'_>,
+                   id: Option<String>, body: &str, dest: &mut String);
+  fn render_anchor(&self, id: &str, reftext: Option<String>, dest: &mut String);
+
+  // 0.32.0
+  fn render_styled(&self, styled: &Styled<'_>, body: &str, dest: &mut String);
+  fn render_stem(&self, stem: &Stem<'_>, dest: &mut String);
+  fn render_anchor(&self, anchor: &Anchor<'_>, reftext: Option<&str>, dest: &mut String);
+  ```
+
+* **`IsBlock` is sealed** ([#1529](https://github.com/asciidoc-rs/asciidoc-parser/pull/1529)). Code outside the crate can no longer implement it. `child_blocks_mut` and `content_mut` are no longer public; use `child_blocks()` for read-only access.
+* **`IsBlock` is usable as a trait object** ([#1551](https://github.com/asciidoc-rs/asciidoc-parser/pull/1551)). As a result, `PartialEq` and `Eq` are no longer supertraits, so generic code that compares blocks needs `B: IsBlock<'src> + PartialEq`. `IsBlock::has_option` now takes `&str` instead of a generic `AsRef<str>`: pass `&name` for a `String`. (`Attrlist::has_option` is still generic.)
+* **Accessors no longer borrow the receiver for `'src`** ([#1519](https://github.com/asciidoc-rs/asciidoc-parser/pull/1519)). Methods that took `&'src self` now take `&self`. This mostly gives callers more freedom: a returned `Span<'src>` can outlive the block it came from. Results that point into data the value owns (such as `Attrlist::id`, `ElementAttribute::value`, `Content::rendered_html`, `&[InlineNode]` and the `child_blocks` iterators) are now tied to the `&self` borrow, so code that kept them for `'src` must keep the owner alive. Generic code that calls the `IsBlock` methods `declared_style`, `resolved_style`, `resolved_context`, `id`, `roles`, `options` or `has_option` through a borrow shorter than `'src` needs a `where 'src: 'a` bound. `resolved_context` now returns `CowStr<'a>`.
+
+#### Auto traits
+
+* Most public block, inline and document types no longer implement `UnwindSafe` and `RefUnwindSafe`, because they now keep the handlers they were parsed with (as `Arc<dyn …>`). Wrap values in `std::panic::AssertUnwindSafe` if you pass them to `catch_unwind`. `HtmlInlineRenderer` and `RefType` now implement `Copy`.
+
+#### Behavior changes
+
+* **Special sections are numbered only when `sectnums` is `all`** ([#1491](https://github.com/asciidoc-rs/asciidoc-parser/pull/1491)), matching Asciidoctor. With a bare `:sectnums:`, a preface, glossary and the like (and their subsections) are no longer numbered, and they no longer advance the section counter, so the sections after them can get different numbers. Appendices keep their letters. A bare `:sectnums:` now reads back as `InterpretedValue::Set`, not `Value("all")`.
+* **`allow-uri-read` and the inactive `safe-mode-*` flags can only be set through the API** ([#1481](https://github.com/asciidoc-rs/asciidoc-parser/pull/1481)). A document entry for them is now rejected with an `AttributeValueIsLocked` warning. To enable `allow-uri-read`, use `Parser::with_intrinsic_attribute`.
+* **New resource limits.** They are on by default and are all API-only attributes, so you can raise or unset them with `Parser::with_intrinsic_attribute` if real documents hit them:
+  * `max-attribute-value-size` now defaults to 4096 bytes in `Safe` and `Server` modes as well as `Secure`. Only `Unsafe` is unlimited ([#1540](https://github.com/asciidoc-rs/asciidoc-parser/pull/1540)).
+  * `max-attribute-expansion-size` (default 64 MiB in every mode) limits the total bytes attribute references can add to a document. References past it stay as literal `{name}` text, with a `MaxAttributeExpansionExceeded` warning ([#1547](https://github.com/asciidoc-rs/asciidoc-parser/pull/1547)).
+  * `max-include-count` (default 10,000) and `max-include-size` (default 64 MiB) limit include expansion per document, and an AsciiDoc include of a target that is already being expanded with the same attribute list is refused. These report `MaxIncludeCountExceeded`, `MaxIncludeSizeExceeded` and `RecursiveInclude` warnings ([#1484](https://github.com/asciidoc-rs/asciidoc-parser/pull/1484)).
+
 ## [0.31.3](https://github.com/asciidoc-rs/asciidoc-parser/compare/v0.31.2...v0.31.3)
 _15 December 2026_
 
