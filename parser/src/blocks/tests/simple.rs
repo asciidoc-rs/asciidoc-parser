@@ -2259,3 +2259,114 @@ mod inline_anchor_at_start_of_paragraph {
         assert!(doc.warnings().next().is_none());
     }
 }
+
+/// A bracketed line whose contents cannot start an attribute list, such as
+/// `[-x]`, is not block metadata. Asciidoctor's `BlockAttributeListRx` (and
+/// the attribute-list branch of `BlockAttributeLineRx`) requires the character
+/// after `[` to be a word character or one of `.#%{,"'`, or the list to be
+/// empty. So such a line is paragraph text wherever it appears.
+mod bracketed_line_that_cannot_start_an_attrlist {
+    use crate::{blocks::IsBlock, tests::prelude::*};
+
+    /// Describes each block as its context, any declared style after `@`, and
+    /// its rendered content, with nested blocks in parentheses.
+    fn outline<'a>(blocks: impl Iterator<Item = &'a crate::blocks::Block<'a>>) -> String {
+        blocks
+            .map(|block| {
+                let style = block
+                    .declared_style()
+                    .map(|style| format!("@{style}"))
+                    .unwrap_or_default();
+
+                format!(
+                    "{context}{style}({content}{children})",
+                    context = block.raw_context(),
+                    content = block.rendered_html_content().unwrap_or_default(),
+                    children = outline(block.child_blocks())
+                )
+            })
+            .collect::<Vec<_>>()
+            .join(" ")
+    }
+
+    #[track_caller]
+    fn check(input: &str, expected: &str) {
+        let doc = Parser::default().parse(input);
+        assert_eq!(outline(doc.child_blocks()), expected, "input: {input:?}");
+        assert!(
+            doc.warnings().next().is_none(),
+            "input: {input:?}, warnings: {:?}",
+            doc.warnings().collect::<Vec<_>>()
+        );
+        assert!(doc.header().title().is_none(), "input: {input:?}");
+    }
+
+    #[test]
+    fn above_a_paragraph() {
+        for (line, rendered) in [
+            ("[-x]", "[-x]"),
+            ("[<x>]", "[&lt;x&gt;]"),
+            ("[!x]", "[!x]"),
+            ("[*]", "[*]"),
+            ("[ x]", "[ x]"),
+            ("[\tx]", "[\tx]"),
+        ] {
+            check(
+                &format!("{line}\npara"),
+                &format!("paragraph({rendered}\npara)"),
+            );
+        }
+    }
+
+    #[test]
+    fn alone() {
+        check("[-x]", "paragraph([-x])");
+    }
+
+    #[test]
+    fn above_a_list() {
+        check(
+            "[-x]\n\n* item",
+            "paragraph([-x]) list(list_item(paragraph(item)))",
+        );
+    }
+
+    #[test]
+    fn above_a_document_title() {
+        check(
+            "[-x]\n= Title\n\nbody",
+            "paragraph([-x]\n= Title) paragraph(body)",
+        );
+    }
+
+    #[test]
+    fn below_a_bare_description_list_term() {
+        // Only a line shaped like a block attribute list or anchor ends the
+        // list here; any other bracketed line is the term's description.
+        for line in ["[-x]", "[[1bad]]"] {
+            check(
+                &format!("term::\n{line}\nb"),
+                &format!("list(list_item(paragraph({line}\nb)))"),
+            );
+        }
+    }
+
+    #[test]
+    fn after_a_list_continuation() {
+        check(
+            "* a\n+\n[-x]\nb",
+            "list(list_item(paragraph(a) paragraph([-x]\nb)))",
+        );
+    }
+
+    #[test]
+    fn valid_attribute_lists_still_apply() {
+        // The first character of the list decides: a word character, including
+        // a non-ASCII letter, or one of `.#%{,"'`.
+        let doc = Parser::default().parse("[é]\npara");
+        assert_eq!(outline(doc.child_blocks()), "paragraph@é(para)");
+
+        let doc = Parser::default().parse("[]\npara");
+        assert_eq!(outline(doc.child_blocks()), "paragraph(para)");
+    }
+}

@@ -1421,7 +1421,11 @@ Any space or tab characters at the boundaries of the value are ignored.
         // so `-foo = bar` is not recognized as a named attribute and falls
         // through to the "otherwise positional" branch, with the surrounding
         // spaces trimmed from the value.
-        let doc = parser.parse("[-foo = bar , zip , target=url]\nSome text here.");
+        //
+        // It is not the first entry because `-` cannot start a block attribute
+        // list (`[-foo = bar]` would be paragraph text), so an empty first
+        // positional attribute comes before it.
+        let doc = parser.parse("[,-foo = bar , zip , target=url]\nSome text here.");
 
         assert_eq!(
             doc,
@@ -1446,12 +1450,12 @@ Any space or tab characters at the boundaries of the value are ignored.
                             data: "Some text here.",
                             line: 2,
                             col: 1,
-                            offset: 32,
+                            offset: 33,
                         },
                         rendered: "Some text here.",
                     },
                     source: Span {
-                        data: "[-foo = bar , zip , target=url]\nSome text here.",
+                        data: "[,-foo = bar , zip , target=url]\nSome text here.",
                         line: 1,
                         col: 1,
                         offset: 0,
@@ -1468,7 +1472,7 @@ Any space or tab characters at the boundaries of the value are ignored.
                             ElementAttribute {
                                 name: None,
                                 value: "-foo = bar",
-                                shorthand_items: &["-foo = bar"]
+                                shorthand_items: &[],
                             },
                             ElementAttribute {
                                 name: None,
@@ -1483,7 +1487,7 @@ Any space or tab characters at the boundaries of the value are ignored.
                         ],
                         anchor: None,
                         source: Span {
-                            data: "-foo = bar , zip , target=url",
+                            data: ",-foo = bar , zip , target=url",
                             line: 1,
                             col: 2,
                             offset: 1,
@@ -1491,7 +1495,7 @@ Any space or tab characters at the boundaries of the value are ignored.
                     },),
                 },),],
                 source: Span {
-                    data: "[-foo = bar , zip , target=url]\nSome text here.",
+                    data: "[,-foo = bar , zip , target=url]\nSome text here.",
                     line: 1,
                     col: 1,
                     offset: 0,
