@@ -2654,6 +2654,7 @@ mod source_language {
     use crate::{
         Parser,
         blocks::{Block, FindBlocks, IsBlock, SimpleBlockStyle},
+        tests::assert_dom::assert_css,
     };
 
     /// The style and language of the document's last paragraph.
@@ -2669,7 +2670,7 @@ mod source_language {
         };
         let language = block
             .attrlist()
-            .and_then(|a| a.named_or_positional_attribute("language", 2))
+            .and_then(|a| a.named_attribute("language"))
             .map(|a| a.value().to_string());
         (simple.style(), language)
     }
@@ -2680,6 +2681,13 @@ mod source_language {
             facts(":source-language: ruby\n\n[source]\nx\n"),
             (SimpleBlockStyle::Source, Some("ruby".to_string()))
         );
+
+        let doc = Parser::default().parse(":source-language: ruby\n\n[source]\nx\n");
+        assert_css(
+            &doc,
+            ".listingblock pre.highlight > code.language-ruby[data-lang=\"ruby\"]",
+            1,
+        );
     }
 
     #[test]
@@ -2689,6 +2697,47 @@ mod source_language {
             (SimpleBlockStyle::Source, Some("py".to_string()))
         );
         assert_eq!(facts("[source]\nx\n"), (SimpleBlockStyle::Source, None));
+    }
+
+    /// The `linenums` of the document's last paragraph.
+    fn linenums(source: &str) -> Option<String> {
+        let doc = Parser::default().parse(source);
+        doc.descendant_blocks()
+            .filter(|block| matches!(block, Block::Simple(_)))
+            .last()
+            .unwrap()
+            .attrlist()
+            .and_then(|a| a.named_attribute("linenums"))
+            .map(|a| a.value().to_string())
+    }
+
+    #[test]
+    fn source_paragraph_linenums() {
+        // A `source` paragraph resolves `linenums` as a `[source]` listing
+        // block does: from its third positional attribute, its `linenums`
+        // option, or the `source-linenums-option` document attribute.
+        assert_eq!(
+            linenums("[source,ruby,linenums]\nx\n"),
+            Some("linenums".to_string())
+        );
+        assert_eq!(linenums("[source%linenums]\nx\n"), Some(String::new()));
+        assert_eq!(
+            linenums(":source-linenums-option:\n\n[source]\nx\n"),
+            Some(String::new())
+        );
+        assert_eq!(linenums("[source,ruby]\nx\n"), None);
+
+        // Other paragraphs are not source blocks.
+        assert_eq!(linenums("[listing,ruby,linenums]\nx\n"), None);
+        assert_eq!(linenums(":source-linenums-option:\n\nx\n"), None);
+    }
+
+    #[test]
+    fn source_paragraph_second_positional_overwrites_named_language() {
+        assert_eq!(
+            facts("[source,py,language=rb]\nx\n"),
+            (SimpleBlockStyle::Source, Some("py".to_string()))
+        );
     }
 
     #[test]

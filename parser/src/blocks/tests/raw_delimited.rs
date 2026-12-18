@@ -921,9 +921,10 @@ mod fenced {
         // A language on the opening fence (```ruby) is shorthand for a source
         // block: the block resolves like `[source,ruby]` over a listing block.
         // The synthesized attribute list carries the `source` block style in
-        // the first position and the language in the second, so a
-        // downstream renderer can read the source language without this
-        // parser highlighting it.
+        // the first position and the language in the second, and records the
+        // language as the named `language` attribute, so a downstream
+        // renderer can read the source language without this parser
+        // highlighting it.
         let mut parser = Parser::default();
 
         let mi =
@@ -966,6 +967,11 @@ mod fenced {
                         },
                         ElementAttribute {
                             name: None,
+                            value: "ruby",
+                            shorthand_items: &[],
+                        },
+                        ElementAttribute {
+                            name: Some("language"),
                             value: "ruby",
                             shorthand_items: &[],
                         },
@@ -1646,7 +1652,7 @@ mod source_language {
     fn language(block: &Block<'_>) -> Option<String> {
         block
             .attrlist()
-            .and_then(|a| a.named_or_positional_attribute("language", 2))
+            .and_then(|a| a.named_attribute("language"))
             .map(|a| a.value().to_string())
     }
 
@@ -1881,5 +1887,399 @@ mod source_language {
             facts(":source-language: ruby\n:source-indent: 1\n\n```\n    a\n```\n").2,
             " a"
         );
+    }
+}
+
+mod fenced_code_info_string {
+    //! The info string on a fenced code block's opening fence (the text after
+    //! `` ``` ``), split into a language and a `linenums` request as
+    //! Asciidoctor's `Parser.next_block` (`:fenced_code` arm) splits it.
+    //! Expected values were checked against Asciidoctor 2.0.26.
+
+    use pretty_assertions_sorted::assert_eq;
+
+    use crate::{
+        Parser,
+        blocks::{FindBlocks, IsBlock},
+    };
+
+    /// The document's first listing block's declared style, its language, and
+    /// the value of its named `linenums` attribute (`None` when unset).
+    fn facts(source: &str) -> (Option<String>, Option<String>, Option<String>) {
+        let doc = Parser::default().parse(source);
+        let block = doc
+            .descendant_blocks()
+            .find(|b| b.raw_context().as_ref() == "listing")
+            .unwrap();
+        let attrlist = block.attrlist();
+        (
+            block.declared_style().map(str::to_string),
+            attrlist
+                .and_then(|a| a.named_attribute("language"))
+                .map(|a| a.value().to_string()),
+            attrlist
+                .and_then(|a| a.named_attribute("linenums"))
+                .map(|a| a.value().to_string()),
+        )
+    }
+
+    fn some(s: &str) -> Option<String> {
+        Some(s.to_string())
+    }
+
+    #[test]
+    fn comma_then_text_sets_linenums() {
+        assert_eq!(
+            facts("```ruby,numbered\nputs 1\n```\n"),
+            (some("source"), some("ruby"), some(""))
+        );
+    }
+
+    #[test]
+    fn language_before_comma_is_stripped() {
+        assert_eq!(
+            facts("``` javascript, numbered\nalert(1)\n```\n"),
+            (some("source"), some("javascript"), some(""))
+        );
+    }
+
+    #[test]
+    fn trailing_comma_sets_no_linenums() {
+        assert_eq!(
+            facts("```ruby,\nputs 1\n```\n"),
+            (some("source"), some("ruby"), None)
+        );
+
+        // Trailing whitespace is removed from the line first.
+        assert_eq!(
+            facts("```ruby,  \nputs 1\n```\n"),
+            (some("source"), some("ruby"), None)
+        );
+    }
+
+    #[test]
+    fn interior_text_without_comma_is_kept() {
+        assert_eq!(
+            facts("```ruby x\nputs 1\n```\n"),
+            (some("source"), some("ruby x"), None)
+        );
+    }
+
+    #[test]
+    fn leading_comma_is_the_language() {
+        assert_eq!(
+            facts("```,\nputs 1\n```\n"),
+            (some("source"), some(","), None)
+        );
+
+        // With more text after the leading comma, the whole info string is
+        // still the language, and line numbers are requested.
+        assert_eq!(
+            facts("```, numbered\nputs 1\n```\n"),
+            (some("source"), some(", numbered"), some(""))
+        );
+    }
+
+    #[test]
+    fn blank_language_before_comma_falls_back_to_source_language() {
+        assert_eq!(
+            facts(":source-language: ruby\n\n``` ,numbered\nputs 1\n```\n"),
+            (some("source"), some("ruby"), some(""))
+        );
+
+        // With no `source-language`, the block has no language at all.
+        assert_eq!(
+            facts("``` ,numbered\nputs 1\n```\n"),
+            (some("source"), None, some(""))
+        );
+    }
+
+    #[test]
+    fn linenums_with_attribute_list_above_fence() {
+        assert_eq!(
+            facts("[#ex]\n```ruby,numbered\nputs 1\n```\n"),
+            (some("source"), some("ruby"), some(""))
+        );
+
+        // The fence's request replaces a `linenums` attribute the list has.
+        assert_eq!(
+            facts("[linenums=no]\n```ruby,numbered\nputs 1\n```\n"),
+            (some("source"), some("ruby"), some(""))
+        );
+
+        // Without a request, the list's own `linenums` is kept.
+        assert_eq!(
+            facts("[linenums=no]\n```ruby\nputs 1\n```\n"),
+            (some("source"), some("ruby"), some("no"))
+        );
+    }
+
+    #[test]
+    fn closing_fence_is_bare() {
+        let doc = Parser::default().parse("```ruby,numbered\nputs 1\n```\nafter\n");
+        let block = doc.child_blocks().next().unwrap();
+        assert_eq!(block.rendered_html_content(), Some("puts 1"));
+        assert_eq!(doc.child_blocks().count(), 2);
+    }
+}
+
+mod source_linenums {
+    //! A source block's resolved `linenums` attribute and the precedence of its
+    //! `language`, as Asciidoctor's `Parser.next_block` records them (the
+    //! `:listing`/`:source` and `:fenced_code` arms). Expected values were
+    //! checked against Asciidoctor 2.0.26.
+
+    use pretty_assertions_sorted::assert_eq;
+
+    use crate::{
+        Parser,
+        blocks::{Block, FindBlocks, IsBlock},
+    };
+
+    /// The style, `language`, and `linenums` of a block.
+    type Facts = (Option<String>, Option<String>, Option<String>);
+
+    /// The [`Facts`] of the document's first raw delimited block.
+    fn facts(source: &str) -> Facts {
+        let doc = Parser::default().parse(source);
+        let block = doc
+            .descendant_blocks()
+            .find(|b| matches!(b, Block::RawDelimited(_)))
+            .unwrap();
+        let named = |name: &str| {
+            block
+                .attrlist()
+                .and_then(|a| a.named_attribute(name))
+                .map(|a| a.value().to_string())
+        };
+        (
+            block.declared_style().map(str::to_string),
+            named("language"),
+            named("linenums"),
+        )
+    }
+
+    fn some(s: &str) -> Option<String> {
+        Some(s.to_string())
+    }
+
+    /// The facts of a source block with this `language` and `linenums`.
+    fn source(language: Option<&str>, linenums: Option<&str>) -> Facts {
+        (
+            some("source"),
+            language.map(str::to_string),
+            linenums.map(str::to_string),
+        )
+    }
+
+    #[test]
+    fn no_linenums_by_default() {
+        assert_eq!(
+            facts("[source,ruby]\n----\nx\n----\n"),
+            source(Some("ruby"), None)
+        );
+    }
+
+    #[test]
+    fn third_positional_attribute() {
+        assert_eq!(
+            facts("[source,ruby,linenums]\n----\nx\n----\n"),
+            source(Some("ruby"), Some("linenums"))
+        );
+
+        // Any value in position 3 sets `linenums`, and is its value.
+        assert_eq!(
+            facts("[source,ruby,foo]\n----\nx\n----\n"),
+            source(Some("ruby"), Some("foo"))
+        );
+        assert_eq!(
+            facts("[source,ruby,\"a b\"]\n----\nx\n----\n"),
+            source(Some("ruby"), Some("a b"))
+        );
+
+        // An empty position 3 does not.
+        assert_eq!(
+            facts("[source,ruby,]\n----\nx\n----\n"),
+            source(Some("ruby"), None)
+        );
+    }
+
+    #[test]
+    fn third_positional_attribute_overwrites_named_linenums() {
+        assert_eq!(
+            facts("[source,ruby,foo,linenums=bar]\n----\nx\n----\n"),
+            source(Some("ruby"), Some("foo"))
+        );
+    }
+
+    #[test]
+    fn named_linenums_is_kept() {
+        assert_eq!(
+            facts("[source,ruby,linenums=bar]\n----\nx\n----\n"),
+            source(Some("ruby"), Some("bar"))
+        );
+        assert_eq!(
+            facts("[source,ruby,linenums=]\n----\nx\n----\n"),
+            source(Some("ruby"), Some(""))
+        );
+    }
+
+    #[test]
+    fn third_positional_attribute_on_other_source_blocks() {
+        // A `[source]` literal block and open block are rekeyed like a
+        // `[source]` listing block.
+        assert_eq!(
+            facts("[source,ruby,linenums]\n....\nx\n....\n"),
+            source(Some("ruby"), Some("linenums"))
+        );
+        assert_eq!(
+            facts("[source,ruby,linenums]\n--\nx\n--\n"),
+            source(Some("ruby"), Some("linenums"))
+        );
+    }
+
+    #[test]
+    fn promoted_listing_third_positional_attribute() {
+        // A listing block promoted by its second positional attribute is
+        // rekeyed as `[nil, nil, 'linenums']`.
+        assert_eq!(
+            facts("[,ruby,linenums]\n----\nx\n----\n"),
+            source(Some("ruby"), Some("linenums"))
+        );
+        assert_eq!(
+            facts(":source-language: ruby\n\n[,,linenums]\n----\nx\n----\n"),
+            source(Some("ruby"), Some("linenums"))
+        );
+    }
+
+    #[test]
+    fn unpromoted_listing_has_no_linenums() {
+        assert_eq!(
+            facts("[listing,ruby,linenums]\n----\nx\n----\n"),
+            (some("listing"), None, None)
+        );
+        assert_eq!(facts("[%linenums]\n----\nx\n----\n"), (None, None, None));
+        assert_eq!(
+            facts(":source-linenums-option:\n\n----\nx\n----\n"),
+            (None, None, None)
+        );
+    }
+
+    #[test]
+    fn linenums_option() {
+        assert_eq!(
+            facts("[source%linenums,ruby]\n----\nx\n----\n"),
+            source(Some("ruby"), Some(""))
+        );
+        assert_eq!(
+            facts("[source,ruby,options=linenums]\n----\nx\n----\n"),
+            source(Some("ruby"), Some(""))
+        );
+
+        // `%linenums` leaves the block unstyled, so it is promoted by its
+        // language (the `linenums-option` example in the AsciiDoc language
+        // documentation).
+        assert_eq!(
+            facts("[%linenums,ruby]\n----\nx\n----\n"),
+            source(Some("ruby"), Some(""))
+        );
+    }
+
+    #[test]
+    fn linenums_option_does_not_override_named_linenums() {
+        assert_eq!(
+            facts("[source%linenums,ruby,linenums=bar]\n----\nx\n----\n"),
+            source(Some("ruby"), Some("bar"))
+        );
+        assert_eq!(
+            facts("[source%linenums,ruby,foo]\n----\nx\n----\n"),
+            source(Some("ruby"), Some("foo"))
+        );
+    }
+
+    #[test]
+    fn source_linenums_option_document_attribute() {
+        assert_eq!(
+            facts(":source-linenums-option:\n\n[source,ruby]\n----\nx\n----\n"),
+            source(Some("ruby"), Some(""))
+        );
+
+        // Any value, even `off`, is truthy.
+        assert_eq!(
+            facts(":source-linenums-option: off\n\n[source]\n----\nx\n----\n"),
+            source(None, Some(""))
+        );
+
+        // It also applies to a promoted listing block.
+        assert_eq!(
+            facts(":source-linenums-option:\n\n[,ruby]\n----\nx\n----\n"),
+            source(Some("ruby"), Some(""))
+        );
+
+        // Unsetting it undoes it.
+        assert_eq!(
+            facts(":source-linenums-option!:\n\n[source,ruby]\n----\nx\n----\n"),
+            source(Some("ruby"), None)
+        );
+    }
+
+    #[test]
+    fn source_linenums_option_does_not_override_block_linenums() {
+        assert_eq!(
+            facts(":source-linenums-option:\n\n[source,ruby,linenums=z]\n----\nx\n----\n"),
+            source(Some("ruby"), Some("z"))
+        );
+        assert_eq!(
+            facts(":source-linenums-option:\n\n[source,ruby,foo]\n----\nx\n----\n"),
+            source(Some("ruby"), Some("foo"))
+        );
+    }
+
+    #[test]
+    fn fenced_code_block() {
+        assert_eq!(facts("```ruby\nx\n```\n"), source(Some("ruby"), None));
+
+        // The `linenums` option and the `source-linenums-option` document
+        // attribute apply to a fenced code block, as does a named `linenums`.
+        assert_eq!(
+            facts("[%linenums]\n```ruby\nx\n```\n"),
+            source(Some("ruby"), Some(""))
+        );
+        assert_eq!(
+            facts(":source-linenums-option:\n\n```ruby\nx\n```\n"),
+            source(Some("ruby"), Some(""))
+        );
+        assert_eq!(
+            facts("[linenums=q]\n```ruby\nx\n```\n"),
+            source(Some("ruby"), Some("q"))
+        );
+
+        // But a fence's attribute list is never rekeyed: its third positional
+        // attribute is not `linenums`.
+        assert_eq!(
+            facts("[,,q]\n```ruby\nx\n```\n"),
+            source(Some("ruby"), None)
+        );
+    }
+
+    #[test]
+    fn second_positional_overwrites_named_language() {
+        assert_eq!(
+            facts("[source,py,language=rb]\n----\nx\n----\n"),
+            source(Some("py"), None)
+        );
+    }
+
+    #[test]
+    fn named_language_in_position_two_shifts_positional_to_linenums() {
+        assert_eq!(
+            facts("[source,language=rb,py]\n----\nx\n----\n"),
+            source(Some("rb"), Some("py"))
+        );
+    }
+
+    #[test]
+    fn fenced_code_block_ignores_second_positional_language() {
+        assert_eq!(facts("[,py]\n```\nx\n```\n"), source(None, None));
     }
 }

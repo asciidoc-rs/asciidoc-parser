@@ -2488,6 +2488,12 @@ mod literal {
                 },
             }
         );
+
+        assert_xpath(
+            &doc,
+            r#"/*[@class="listingblock"]//pre[@class="highlight"]/code[text()="use the source, luke!"]"#,
+            1,
+        );
     }
 
     #[test]
@@ -2565,6 +2571,11 @@ mod literal {
                                 value: "perl",
                                 shorthand_items: &[],
                             },
+                            ElementAttribute {
+                                name: Some("language"),
+                                value: "perl",
+                                shorthand_items: &[],
+                            },
                         ],
                         anchor: None,
                         source: Span {
@@ -2588,6 +2599,12 @@ mod literal {
                     reftext_to_id: HashMap::from([]),
                 },
             }
+        );
+
+        assert_xpath(
+            &doc,
+            r#"/*[@class="listingblock"]//pre[@class="highlight"]/code[@class="language-perl"][@data-lang="perl"][text()="die 'zomg perl is tough';"]"#,
+            1,
         );
     }
 

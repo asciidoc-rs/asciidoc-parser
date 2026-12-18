@@ -3398,7 +3398,7 @@ mod preformatted_blocks {
         assert_eq!(
             matches[0]
                 .attrlist()
-                .and_then(|a| a.named_or_positional_attribute("language", 2))
+                .and_then(|a| a.named_attribute("language"))
                 .map(|v| v.value().to_string()),
             Some("ruby".to_string())
         );
@@ -7291,9 +7291,7 @@ mod source_code {
         assert_eq!(block.raw_context().as_ref(), "listing");
         assert_eq!(block.declared_style(), Some("source"));
         assert_eq!(
-            block
-                .attrlist()
-                .and_then(|a| a.named_or_positional_attribute("language", 2)),
+            block.attrlist().and_then(|a| a.named_attribute("language")),
             None
         );
         assert_css(&doc, ".listingblock", 1);
@@ -7375,12 +7373,6 @@ mod source_code {
         );
     }
 
-    // NOTE: divergence from Asciidoctor. This crate does not split a fenced
-    // code block's info string on the comma, so `ruby,numbered` becomes the
-    // language rather than language `ruby` plus a line-numbering option. Kept
-    // `#[ignore]`d with the Ruby-intended assertions.
-    // TODO: parse the fenced code info string into language and options.
-    #[ignore]
     #[test]
     fn should_support_fenced_code_blocks_with_languages_and_numbering() {
         verifies!(

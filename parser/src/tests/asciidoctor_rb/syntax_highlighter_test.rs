@@ -349,11 +349,25 @@ fn should_read_source_language_from_source_language_document_attribute_if_not_sp
     assert_eq!(
         block
             .attrlist()
-            .and_then(|a| a.named_or_positional_attribute("language", 2))
+            .and_then(|a| a.named_attribute("language"))
             .map(|a| a.value().to_string()),
         Some("ruby".to_string())
     );
     assert_xpath(&doc, "//pre/code[@data-lang=\"ruby\"]", 1);
+}
+
+/// Assert the resolved `linenums` attribute of the first block of `source`.
+fn assert_linenums(source: &str, expected: Option<&str>) {
+    let doc = Parser::default().parse(source);
+    let block = doc.child_blocks().next().unwrap();
+    assert_eq!(block.declared_style(), Some("source"));
+    assert_eq!(
+        block
+            .attrlist()
+            .and_then(|a| a.named_attribute("linenums"))
+            .map(|a| a.value()),
+        expected
+    );
 }
 
 // The compat-mode rename of a `language` document attribute to
@@ -421,6 +435,18 @@ non_normative!(
       assert_css 'code[data-lang="n/a"]', output, 1
     end
 
+"#
+);
+
+// The line numbering itself (CodeRay's `td.line-numbers`) is the syntax
+// highlighter's, which this crate does not model. What the parser resolves is
+// the block's `linenums` attribute, which a downstream highlighter reads; that
+// is asserted here for each of the three ways the CodeRay tests that follow
+// set it.
+#[test]
+fn should_number_lines_if_third_positional_attribute_is_set() {
+    verifies!(
+        r#"
     test 'should number lines if third positional attribute is set' do
       input = <<~'EOS'
       :source-highlighter: coderay
@@ -434,6 +460,19 @@ non_normative!(
       assert_xpath '//td[@class="line-numbers"]', output, 1
     end
 
+"#
+    );
+
+    assert_linenums(
+        ":source-highlighter: coderay\n\n[source,ruby,linenums]\n----\nputs 'Hello, World!'\n----\n",
+        Some("linenums"),
+    );
+}
+
+#[test]
+fn should_number_lines_if_linenums_option_is_set_on_source_block() {
+    verifies!(
+        r#"
     test 'should number lines if linenums option is set on source block' do
       input = <<~'EOS'
       :source-highlighter: coderay
@@ -447,6 +486,19 @@ non_normative!(
       assert_xpath '//td[@class="line-numbers"]', output, 1
     end
 
+"#
+    );
+
+    assert_linenums(
+        ":source-highlighter: coderay\n\n[source%linenums,ruby]\n----\nputs 'Hello, World!'\n----\n",
+        Some(""),
+    );
+}
+
+#[test]
+fn should_number_lines_of_source_block_if_source_linenums_option_document_attribute_is_set() {
+    verifies!(
+        r#"
     test 'should number lines of source block if source-linenums-option document attribute is set' do
       input = <<~'EOS'
       :source-highlighter: coderay
@@ -461,6 +513,17 @@ non_normative!(
       assert_xpath '//td[@class="line-numbers"]', output, 1
     end
 
+"#
+    );
+
+    assert_linenums(
+        ":source-highlighter: coderay\n:source-linenums-option:\n\n[source,ruby]\n----\nputs 'Hello, World!'\n----\n",
+        Some(""),
+    );
+}
+
+non_normative!(
+    r#"
     test 'should set starting line number in HTML output if linenums option is enabled and start attribute is set' do
       input = <<~'EOS'
       :source-highlighter: coderay

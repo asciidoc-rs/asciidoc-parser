@@ -102,6 +102,11 @@ include::example$source.adoc[tag=src-base]
                             value: "ruby",
                             shorthand_items: &[],
                         },
+                        ElementAttribute {
+                            name: Some("language"),
+                            value: "ruby",
+                            shorthand_items: &[],
+                        },
                     ],
                     anchor: None,
                     source: Span {

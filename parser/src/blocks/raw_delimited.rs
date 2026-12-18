@@ -4,7 +4,8 @@ use crate::{
     blocks::{
         ChildBlocks, CommonMetadata, ContentModel, IsBlock, IsBlockSealed,
         adjust_verbatim_indentation, caption::assign_block_caption, fenced_code_attrlist,
-        metadata::BlockMetadata, promoted_listing_attrlist, source_block_attrlist,
+        fenced_code_linenums, metadata::BlockMetadata, promoted_listing_attrlist,
+        source_block_attrlist,
     },
     content::{Content, SubstitutionGroup},
     inlines::InlineNode,
@@ -115,7 +116,7 @@ impl<'src> RawDelimitedBlock<'src> {
         // its backtick run has a fixed length (as with the
         // two-character open-block delimiter): a run of four
         // or more backticks is not a fence.
-        if data == "```" || fenced_code_language(line).is_some() {
+        if data == "```" || fenced_code_info(line).is_some() {
             return true;
         }
 
@@ -155,9 +156,9 @@ impl<'src> RawDelimitedBlock<'src> {
         // (```ruby), whose closing fence is a bare ``` — set below.
         let mut close_delimiter = delimiter_data;
 
-        // The language declared on the opening fence of a language-aware
-        // fenced code block (```ruby).
-        let mut fence_language: Option<Span<'src>> = None;
+        // The info string on the opening fence of a language-aware fenced code
+        // block (```ruby): its language and whether it requests line numbers.
+        let mut fence_info: Option<FenceInfo<'src>> = None;
 
         // A `--` open-block delimiter normally forms a compound (open) block,
         // but a verbatim masquerade style (`source`, `listing`, or
@@ -179,15 +180,16 @@ impl<'src> RawDelimitedBlock<'src> {
                 "listing",
                 SubstitutionGroup::Verbatim,
             )
-        } else if let Some(language) = fenced_code_language(&delimiter.item) {
-            // A fenced code block whose opening fence carries a language
+        } else if let Some(info) = fenced_code_info(&delimiter.item) {
+            // A fenced code block whose opening fence carries an info string
             // (```ruby) is shorthand for a source block: `[source,<language>]`
-            // over a listing block. The closing fence is a bare ``` (the
-            // language appears only on the opening fence). The language is
-            // recorded on the block's attribute list below so a downstream
-            // renderer can resolve it.
+            // over a listing block. The closing fence is a bare ``` (the info
+            // string appears only on the opening fence). The language, and the
+            // `linenums` request text after a comma makes (```ruby,numbered),
+            // are recorded on the block's attribute list below so a downstream
+            // renderer can resolve them.
             close_delimiter = "```";
-            fence_language = Some(language);
+            fence_info = Some(info);
             (
                 ContentModel::Verbatim,
                 "listing",
@@ -235,6 +237,8 @@ impl<'src> RawDelimitedBlock<'src> {
         // * a fenced code block is always a source block, whose language is the
         //   one on its opening fence or else the `source-language` document
         //   attribute;
+        // * every source block records its resolved `language` and `linenums`
+        //   as named attributes (see `blocks::source_language`);
         // * a `source`-styled listing block with no language of its own takes
         //   the `source-language` document attribute; and
         // * a listing block with *no* explicit style is promoted to a source
@@ -248,11 +252,12 @@ impl<'src> RawDelimitedBlock<'src> {
         let (attrlist, is_source) = if context == "listing" && delimiter_data.starts_with("```") {
             let attrlist = fenced_code_attrlist(
                 metadata.attrlist.as_ref(),
-                fence_language,
+                fence_info.and_then(|info| info.language),
+                fence_info.is_some_and(|info| info.linenums),
                 empty_source,
                 parser,
             );
-            (Some(attrlist), true)
+            (Some(fenced_code_linenums(attrlist, parser)), true)
         } else if style == Some("source") && (context == "listing" || context == "literal") {
             // A `source` style makes a source block of a listing block, of an
             // open block (parsed as a listing block above), and of a literal
@@ -398,32 +403,77 @@ impl<'src> RawDelimitedBlock<'src> {
     }
 }
 
-/// If `line` opens a language-aware fenced code block, return the language
-/// declared on the opening fence.
+/// The info string on the opening fence of a fenced code block (the text
+/// after `` ``` ``), resolved as Asciidoctor's `Parser.next_block` resolves it.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+struct FenceInfo<'src> {
+    /// The language declared on the fence, or `None` when the info string
+    /// resolves to an empty language (`` ``` ,numbered ``), in which case the
+    /// `source-language` document attribute applies.
+    language: Option<Span<'src>>,
+
+    /// Whether the info string requests line numbering (text after a comma,
+    /// as in `` ```ruby,numbered ``).
+    linenums: bool,
+}
+
+/// The characters Ruby's `String#strip` removes.
+const RUBY_WHITESPACE: [char; 7] = [' ', '\t', '\n', '\r', '\x0C', '\x0B', '\0'];
+
+/// If `line` opens a language-aware fenced code block, return its resolved
+/// info string.
 ///
-/// A language-aware fence is exactly three backticks immediately followed by an
-/// info string (`` ```ruby ``). The language is the first whitespace-delimited
-/// token of that info string. A bare `` ``` `` fence, a run of four or more
-/// backticks, and any non-fence line all return `None`.
-fn fenced_code_language<'src>(line: &Span<'src>) -> Option<Span<'src>> {
+/// A language-aware fence is exactly three backticks immediately followed by a
+/// non-blank info string (`` ```ruby ``). A bare `` ``` `` fence, a run of four
+/// or more backticks, and any non-fence line all return `None`.
+///
+/// The info string is split as Asciidoctor 2.0.26 splits it (the
+/// `:fenced_code` arm of `Parser.next_block`), after trailing whitespace is
+/// removed as Asciidoctor's reader removes it from every line:
+///
+/// * If it contains a comma at a position other than the first, the language is
+///   the text before the first comma, stripped, and any text after that comma
+///   requests line numbering.
+/// * If it starts with a comma, the whole info string is the language (`,` or
+///   `, numbered`), and it requests line numbering when more text follows the
+///   comma.
+/// * Otherwise, the language is the whole info string with its leading
+///   whitespace removed (`ruby x`).
+fn fenced_code_info<'src>(line: &Span<'src>) -> Option<FenceInfo<'src>> {
     let rest = line.data().strip_prefix("```")?;
 
-    // A bare fence carries no language; a fourth backtick makes this a longer
-    // run, which is not a fence.
-    if rest.is_empty() || rest.starts_with('`') {
+    // A fourth backtick makes this a longer run, which is not a fence.
+    if rest.starts_with('`') {
         return None;
     }
 
-    // The language is the first whitespace-delimited token of the info string
-    // (any leading whitespace is skipped; trailing content is ignored).
-    let info = line.discard(3).take_whitespace().after;
-    let language = info.take_while(|c| c != ' ' && c != '\t').item;
+    let info = line.discard(3);
+    let info = info.slice_to(..info.data().trim_end_matches(RUBY_WHITESPACE).len());
 
-    if language.is_empty() {
-        None
-    } else {
-        Some(language)
+    // A bare fence (or one followed only by whitespace) carries no info
+    // string.
+    if info.is_empty() {
+        return None;
     }
+
+    let data = info.data();
+    let (language, linenums) = match data.split_once(',') {
+        Some(("", after)) => (info, !after.is_empty()),
+        Some((before, after)) => {
+            let start = before.len() - before.trim_start_matches(RUBY_WHITESPACE).len();
+            let end = before.trim_end_matches(RUBY_WHITESPACE).len().max(start);
+            (info.slice(start..end), !after.is_empty())
+        }
+        None => {
+            let start = data.len() - data.trim_start_matches(RUBY_WHITESPACE).len();
+            (info.slice_from(start..), false)
+        }
+    };
+
+    Some(FenceInfo {
+        language: (!language.is_empty()).then_some(language),
+        linenums,
+    })
 }
 
 /// Resolve a raw or verbatim masquerade style set on an open block (`--`).
@@ -654,15 +704,53 @@ mod tests {
             assert!(!RawDelimitedBlock::is_valid_delimiter(&crate::Span::new(
                 "```\t"
             )));
-            assert!(super::super::fenced_code_language(&crate::Span::new("```  ")).is_none());
+            assert!(super::super::fenced_code_info(&crate::Span::new("```  ")).is_none());
 
-            // A language token is extracted from the info string, skipping any
-            // leading whitespace and ignoring anything after the first token.
+            // Without a comma, the language is the whole info string with its
+            // leading whitespace removed; interior text is kept.
+            assert_eq!(fence("``` ruby extra"), Some((Some("ruby extra"), false)));
+        }
+
+        /// Return the language and `linenums` request resolved from the
+        /// opening fence `line`, or `None` when it is not a language-aware
+        /// fence.
+        fn fence(line: &'static str) -> Option<(Option<&'static str>, bool)> {
+            super::super::fenced_code_info(&crate::Span::new(line))
+                .map(|info| (info.language.map(|l| l.data()), info.linenums))
+        }
+
+        #[test]
+        fn fenced_code_info_string() {
+            // Text after a comma requests line numbers; the language is the
+            // text before the comma.
+            assert_eq!(fence("```ruby,numbered"), Some((Some("ruby"), true)));
+
+            // The language before the comma is stripped on both sides.
             assert_eq!(
-                super::super::fenced_code_language(&crate::Span::new("``` ruby extra"))
-                    .map(|s| s.data()),
-                Some("ruby")
+                fence("``` javascript, numbered"),
+                Some((Some("javascript"), true))
             );
+
+            // A trailing comma with nothing after it requests no line numbers.
+            assert_eq!(fence("```ruby,"), Some((Some("ruby"), false)));
+
+            // Trailing whitespace is removed first (as Asciidoctor's reader
+            // does), so a comma followed only by whitespace is still trailing.
+            assert_eq!(fence("```ruby, \t"), Some((Some("ruby"), false)));
+
+            // Without a comma, interior text is part of the language.
+            assert_eq!(fence("```ruby x"), Some((Some("ruby x"), false)));
+
+            // A leading comma keeps the whole info string as the language and
+            // requests line numbers only when more text follows the comma.
+            assert_eq!(fence("```,"), Some((Some(","), false)));
+            assert_eq!(fence("```, numbered"), Some((Some(", numbered"), true)));
+
+            // Blank text before a later comma is an empty language (resolved
+            // from `source-language` instead) that still requests line
+            // numbers.
+            assert_eq!(fence("``` ,numbered"), Some((None, true)));
+            assert_eq!(fence("``` ,"), Some((None, false)));
         }
 
         #[test]
