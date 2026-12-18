@@ -493,7 +493,8 @@ impl<'src> Block<'src> {
         // `:verbatim` content model, reached before any other block start is
         // tried), so a first line that looks like a list item, a break, an
         // admonition, a block macro, or a Markdown blockquote is just text.
-        // Only a section title still takes precedence (see below). The
+        // Only a section title still takes precedence (checked first, below).
+        // The
         // exception is a style set on the delimiter line of a structural
         // container, where it masquerades over that container (e.g.
         // `[literal]` on a `----` listing, on a `....` literal, or on a
@@ -513,6 +514,36 @@ impl<'src> Block<'src> {
         // the start of its last line that supplies a title, anchor, or
         // attribute list.
         let mut dangling_run_last_item = None;
+
+        // A section title wins over any block style the metadata declares.
+        // Asciidoctor looks for a section (`is_next_line_section?`) before it
+        // reads the next block, so `[verse]`, `[quote]`, `[NOTE]`, or
+        // `[source]` above `== Title` decorates that section rather than
+        // styling the title line as block text. Only `discrete` and `float`
+        // differ: they make a discrete heading, which `SectionBlock` builds.
+        //
+        // This must run before the styled-block parsers below, since each
+        // would otherwise claim the title line as its first line. A delimiter
+        // line (`____`, `====`, and the rest) is never a section title (see
+        // `may_start_section_title`), so delimited blocks are unaffected, and
+        // inside one `SectionBlock` declines (it tracks `in_delimited_block`).
+        // Asciidoctor never reads a section inside a list item, so the style
+        // keeps its block there; a discrete heading is an ordinary block,
+        // though, and is still read there.
+        if may_start_section_title(metadata.block_start.data())
+            && (parent_list_markers.is_none() || metadata.is_discrete())
+            && let Some(mi_section_block) = SectionBlock::parse(&metadata, parser, &mut warnings)
+        {
+            // A line that looks like a section title might be some other kind
+            // of block, so we continue quietly if `SectionBlock` rejects it.
+            return MatchAndWarnings {
+                item: BlockParseOutcome::Parsed(MatchedItem {
+                    item: Self::Section(mi_section_block.item),
+                    after: mi_section_block.after,
+                }),
+                warnings,
+            };
+        }
 
         if !is_verbatim_paragraph {
             if let Some(mut adm_maw) =
@@ -746,26 +777,6 @@ impl<'src> Block<'src> {
                 // This might be some other kind of block, so we don't
                 // automatically error out on a parse failure.
             }
-        }
-
-        // A section title is recognized whatever block style the metadata
-        // declares: Asciidoctor looks for a section (`is_next_line_section?`)
-        // before it reads the next block, so `[source]` above `== Title`
-        // decorates that section rather than making the line verbatim text.
-        if (line.item.starts_with('=') || line.item.starts_with('#'))
-            && let Some(mi_section_block) = SectionBlock::parse(&metadata, parser, &mut warnings)
-        {
-            // A line starting with `=` or `#` might be some other kind of
-            // block, so we continue quietly if
-            // `SectionBlock` parser rejects this block.
-
-            return MatchAndWarnings {
-                item: BlockParseOutcome::Parsed(MatchedItem {
-                    item: Self::Section(mi_section_block.item),
-                    after: mi_section_block.after,
-                }),
-                warnings,
-            };
         }
 
         if !is_verbatim_paragraph {
@@ -1270,6 +1281,28 @@ impl<'src> IsBlock<'src> for Block<'src> {
         }
     }
 
+    fn resolved_context<'a>(&'a self) -> CowStr<'a>
+    where
+        'src: 'a,
+    {
+        match self {
+            Self::Simple(b) => b.resolved_context(),
+            Self::Media(b) => b.resolved_context(),
+            Self::Section(b) => b.resolved_context(),
+            Self::List(b) => b.resolved_context(),
+            Self::ListItem(b) => b.resolved_context(),
+            Self::RawDelimited(b) => b.resolved_context(),
+            Self::CompoundDelimited(b) => b.resolved_context(),
+            Self::Admonition(b) => b.resolved_context(),
+            Self::Quote(b) => b.resolved_context(),
+            Self::Table(b) => b.resolved_context(),
+            Self::Preamble(b) => b.resolved_context(),
+            Self::Break(b) => b.resolved_context(),
+            Self::Toc(b) => b.resolved_context(),
+            Self::DocumentAttribute(b) => b.resolved_context(),
+        }
+    }
+
     fn resolved_style<'a>(&'a self) -> Option<&'a str>
     where
         'src: 'a,
@@ -1686,6 +1719,24 @@ fn is_plausible_style_name(style: &str) -> bool {
         && style
             .chars()
             .all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '-')
+}
+
+/// Reports whether the line that `source` starts with might be a section title,
+/// so that the costlier [`SectionBlock::parse`] is tried only on such lines.
+/// Only the start of the line is read, so the line need not be split off first.
+///
+/// A section title (or a discrete heading) is a run of `=` or `#` markers
+/// followed by a blank. A delimiter such as `====` is not, and is declined here
+/// before `SectionBlock::parse` looks up `leveloffset`. A run of more than six
+/// markers is still passed on, because `SectionBlock::parse` reports it as too
+/// deep whatever follows it.
+fn may_start_section_title(source: &str) -> bool {
+    let Some(marker) = source.chars().next().filter(|c| matches!(c, '=' | '#')) else {
+        return false;
+    };
+
+    let rest = source.trim_start_matches(marker);
+    rest.starts_with([' ', '\t']) || source.len() - rest.len() > 6
 }
 
 #[cfg(test)]

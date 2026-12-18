@@ -879,6 +879,17 @@ impl<'src> IsBlock<'src> for SectionBlock<'src> {
         }
     }
 
+    fn resolved_context<'a>(&'a self) -> CowStr<'a>
+    where
+        'src: 'a,
+    {
+        // A block style never replaces a section's context. Asciidoctor keeps
+        // the `section` context whatever style sits above the heading, so
+        // `[verse]` or `[sidebar]` above `== Title` is still a section (the
+        // style is kept as the declared style).
+        self.raw_context()
+    }
+
     fn title_source(&self) -> Option<Span<'src>> {
         self.meta.title_source()
     }
