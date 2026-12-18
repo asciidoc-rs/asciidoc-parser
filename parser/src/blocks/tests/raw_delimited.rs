@@ -1431,3 +1431,126 @@ mod pass {
         );
     }
 }
+
+mod verbatim_indent {
+    use pretty_assertions_sorted::assert_eq;
+
+    use crate::{
+        Parser,
+        blocks::{FindBlocks, IsBlock},
+        warnings::{Warning, WarningType},
+    };
+
+    /// The rendered content of the document's only block, plus the kinds of
+    /// every warning the parse recorded.
+    fn parse(source: &str) -> (String, Vec<WarningType>) {
+        let doc = Parser::default().parse(source);
+        let block = doc.child_blocks().next().unwrap();
+        let content = block.rendered_html_content().unwrap().to_string();
+        let warnings = doc
+            .warnings()
+            .map(|w: &Warning<'_>| w.kind.clone())
+            .collect();
+        (content, warnings)
+    }
+
+    #[test]
+    fn literal_block_honors_indent() {
+        let (content, warnings) = parse("[indent=2]\n....\n    a\n      b\n....\n");
+        assert_eq!(content, "  a\n    b");
+        assert!(warnings.is_empty());
+    }
+
+    #[test]
+    fn open_block_listing_masquerade_honors_indent() {
+        let (content, _) = parse("[listing,indent=0]\n--\n  a\n    b\n--\n");
+        assert_eq!(content, "a\n  b");
+    }
+
+    #[test]
+    fn fenced_code_block_honors_source_indent() {
+        let (content, _) = parse(":source-indent: 0\n\n```\n  a\n    b\n```\n");
+        assert_eq!(content, "a\n  b");
+
+        let (content, _) = parse(":source-indent: 0\n\n```ruby\n  a\n    b\n```\n");
+        assert_eq!(content, "a\n  b");
+    }
+
+    #[test]
+    fn plain_listing_block_ignores_source_indent() {
+        let (content, _) = parse(":source-indent: 0\n\n----\n  a\n    b\n----\n");
+        assert_eq!(content, "  a\n    b");
+    }
+
+    #[test]
+    fn literal_block_with_source_style_ignores_source_indent() {
+        let (content, _) = parse(":source-indent: 0\n\n[source]\n....\n  a\n....\n");
+        assert_eq!(content, "  a");
+    }
+
+    #[test]
+    fn block_tabsize_expands_tabs() {
+        let (content, _) = parse("[tabsize=2]\n----\n\ta\n----\n");
+        assert_eq!(content, "  a");
+    }
+
+    #[test]
+    fn passthroughs_survive_reindenting() {
+        // Re-indented content no longer matches its source span, so its
+        // passthroughs are recognized from the adjusted text itself.
+        let (content, _) =
+            parse("[indent=0,subs=+macros]\n----\n  pass:[<b>x</b>] +++<i>y</i>+++\n----\n");
+        assert_eq!(content, "<b>x</b> <i>y</i>");
+    }
+
+    #[test]
+    fn pass_block_ignores_indent() {
+        let (content, _) = parse("[indent=0]\n++++\n  a\n++++\n");
+        assert_eq!(content, "  a");
+    }
+
+    #[test]
+    fn unterminated_block_honors_indent() {
+        let (content, warnings) = parse("[indent=0]\n----\n  a\n    b\n");
+        assert_eq!(content, "a\n  b");
+        assert_eq!(warnings, vec![WarningType::UnterminatedDelimitedBlock]);
+    }
+
+    #[test]
+    fn huge_indent_is_clamped_with_warning() {
+        let (content, warnings) = parse("[indent=4611686018427387904]\n----\n  a\n----\n");
+        assert_eq!(content, format!("{}a", " ".repeat(256)));
+        assert_eq!(
+            warnings,
+            vec![WarningType::IndentWidthClamped("indent".to_string(), 256)]
+        );
+    }
+
+    #[test]
+    fn huge_source_indent_and_tabsize_are_clamped_with_warnings() {
+        let (content, warnings) = parse(
+            ":source-indent: 4611686018427387904\n:tabsize: 4611686018427387904\n\n\
+             [source]\n----\n\ta\n----\n",
+        );
+        assert_eq!(content, format!("{}a", " ".repeat(256)));
+        assert_eq!(
+            warnings,
+            vec![
+                WarningType::IndentWidthClamped("tabsize".to_string(), 256),
+                WarningType::IndentWidthClamped("indent".to_string(), 256),
+            ]
+        );
+    }
+
+    #[test]
+    fn unterminated_block_reports_clamp_after_unterminated() {
+        let (_, warnings) = parse("[indent=4611686018427387904]\n----\n  a\n");
+        assert_eq!(
+            warnings,
+            vec![
+                WarningType::UnterminatedDelimitedBlock,
+                WarningType::IndentWidthClamped("indent".to_string(), 256),
+            ]
+        );
+    }
+}

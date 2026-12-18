@@ -2795,29 +2795,14 @@ fn reindent_included_lines(
     }
 
     let mut clamped = vec![];
-    let mut clamp = |name: &str, width: i64| -> usize {
-        // Only non-negative widths reach here, so a failed conversion can only
-        // mean a width too large for `usize`.
-        match usize::try_from(width) {
-            Ok(width) if width <= MAX_INDENT_WIDTH => width,
-            _ => {
-                clamped.push(WarningType::IndentWidthClamped(
-                    name.to_string(),
-                    MAX_INDENT_WIDTH,
-                ));
-
-                MAX_INDENT_WIDTH
-            }
-        }
-    };
 
     let tab_size = if expand {
-        clamp("tabsize", tab_size)
+        clamp_width("tabsize", tab_size, &mut clamped)
     } else {
         0
     };
     let indent = match indent {
-        Some(i) if apply_indent => clamp("indent", i),
+        Some(i) if apply_indent => clamp_width("indent", i, &mut clamped),
         _ => 0,
     };
 
@@ -2865,19 +2850,41 @@ fn reindent_included_lines(
 }
 
 /// The largest `indent` or `tabsize` width honored when re-indenting included
-/// content. Each indented line (or each expanded tab) allocates up to this
-/// many spaces, so without a cap a single directive such as `indent=2^62`
-/// would request an allocation large enough to abort the process. No realistic
-/// document indents by, or sets tab stops at, anywhere near this many columns.
-/// (Asciidoctor has no such cap.)
-const MAX_INDENT_WIDTH: usize = 256;
+/// content or the content of a verbatim block. Each indented line (or each
+/// expanded tab) allocates up to this many spaces, so without a cap a single
+/// directive or block attribute such as `indent=2^62` would request an
+/// allocation large enough to abort the process. No realistic document indents
+/// by, or sets tab stops at, anywhere near this many columns. (Asciidoctor has
+/// no such cap.)
+pub(crate) const MAX_INDENT_WIDTH: usize = 256;
+
+/// Convert a non-negative `indent` or `tabsize` width (named `name`) to the
+/// width actually used, clamping it to [`MAX_INDENT_WIDTH`]. A width that had
+/// to be clamped pushes an [`IndentWidthClamped`] warning onto `clamped`.
+///
+/// [`IndentWidthClamped`]: WarningType::IndentWidthClamped
+pub(crate) fn clamp_width(name: &str, width: i64, clamped: &mut Vec<WarningType>) -> usize {
+    // Only non-negative widths reach here, so a failed conversion can only
+    // mean a width too large for `usize`.
+    match usize::try_from(width) {
+        Ok(width) if width <= MAX_INDENT_WIDTH => width,
+        _ => {
+            clamped.push(WarningType::IndentWidthClamped(
+                name.to_string(),
+                MAX_INDENT_WIDTH,
+            ));
+
+            MAX_INDENT_WIDTH
+        }
+    }
+}
 
 /// Parse an `indent` or `tabsize` width the way Ruby's `String#to_i` would for
 /// the values that matter here: an integer, with surrounding whitespace
 /// ignored. A value too large (or too small) for `i64` saturates rather than
 /// falling back to 0, so it is clamped like any other oversized width instead
 /// of silently being treated as zero. Any other unparseable value yields 0.
-fn parse_width(value: &str) -> i64 {
+pub(crate) fn parse_width(value: &str) -> i64 {
     match value.trim().parse::<i64>() {
         Ok(width) => width,
         Err(err) => match err.kind() {
@@ -2933,7 +2940,7 @@ fn adjust_indentation(lines: &mut [String], indent: usize) {
 
 /// Expand tabs in `line` to spaces, advancing to the next multiple of
 /// `tab_size` (a proper tab stop, not a fixed number of spaces).
-fn expand_tabs(line: &str, tab_size: usize) -> String {
+pub(crate) fn expand_tabs(line: &str, tab_size: usize) -> String {
     if !line.contains('\t') {
         return line.to_string();
     }

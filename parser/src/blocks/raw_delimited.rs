@@ -3,7 +3,7 @@ use crate::{
     attributes::Attrlist,
     blocks::{
         ChildBlocks, CommonMetadata, ContentModel, IsBlock, IsBlockSealed,
-        caption::assign_block_caption, metadata::BlockMetadata,
+        adjust_verbatim_indentation, caption::assign_block_caption, metadata::BlockMetadata,
     },
     content::{Content, SubstitutionGroup},
     inlines::InlineNode,
@@ -235,6 +235,35 @@ impl<'src> RawDelimitedBlock<'src> {
         let number = caption.as_ref().and_then(|c| c.number);
         let caption = caption.map(|c| c.prefix);
 
+        // A source block (a `source`-styled listing, or any fenced code block)
+        // falls back to the `source-indent` document attribute when it has no
+        // `indent` attribute of its own.
+        let is_source = context == "listing"
+            && (delimiter_data.starts_with("```")
+                || attrlist.as_ref().and_then(|a| a.block_style()) == Some("source"));
+
+        // Build the block's content from its source span, applying the
+        // verbatim `indent`/`tabsize` adjustments (and recording a warning for
+        // any width that had to be clamped).
+        let mut warnings: Vec<Warning<'src>> = vec![];
+        let mut build_content = |span: Span<'src>| -> Content<'src> {
+            if content_model != ContentModel::Verbatim {
+                return span.into();
+            }
+
+            match adjust_verbatim_indentation(span.data(), attrlist.as_ref(), is_source, parser) {
+                Some((text, clamped)) => {
+                    warnings.extend(
+                        clamped
+                            .into_iter()
+                            .map(|warning| Warning::new(delimiter.item, warning)),
+                    );
+                    Content::from_filtered(span, text)
+                }
+                None => span.into(),
+            }
+        };
+
         let content_start = delimiter.after;
         let mut next = content_start;
 
@@ -243,7 +272,7 @@ impl<'src> RawDelimitedBlock<'src> {
             if line.item.data() == close_delimiter {
                 let content = content_start.trim_remainder(next).trim_trailing_line_end();
 
-                let mut content: Content<'src> = content.into();
+                let mut content = build_content(content);
 
                 // A comment block (`////` or a `[comment]` open block) is never
                 // interpreted, so a `subs` attribute must not override its
@@ -278,19 +307,24 @@ impl<'src> RawDelimitedBlock<'src> {
                         },
                         after: line.after,
                     }),
-                    warnings: vec![],
+                    warnings,
                 });
             }
 
             next = line.after;
         }
 
-        let content = content_start.trim_remainder(next).trim_trailing_line_end();
+        let content = build_content(content_start.trim_remainder(next).trim_trailing_line_end());
+
+        warnings.insert(
+            0,
+            Warning::new(delimiter.item, WarningType::UnterminatedDelimitedBlock),
+        );
 
         Some(MatchAndWarnings {
             item: Some(MatchedItem {
                 item: Self {
-                    content: content.into(),
+                    content,
                     content_model,
                     context: context.into(),
                     source: metadata
@@ -309,10 +343,7 @@ impl<'src> RawDelimitedBlock<'src> {
                 },
                 after: next,
             }),
-            warnings: vec![Warning::new(
-                delimiter.item,
-                WarningType::UnterminatedDelimitedBlock,
-            )],
+            warnings,
         })
     }
 

@@ -2736,11 +2736,6 @@ mod preformatted_blocks {
         );
     }
 
-    // NOTE: divergence from Asciidoctor. This crate does not honor the `indent`
-    // attribute to reindent verbatim content. Kept `#[ignore]`d with the
-    // Ruby-intended (reindented) text.
-    // TODO: honor the `indent` attribute on verbatim blocks (#1499).
-    #[ignore]
     #[test]
     fn should_remove_block_indent_if_indent_attribute_is_0() {
         verifies!(
@@ -2821,11 +2816,6 @@ mod preformatted_blocks {
         );
     }
 
-    // NOTE: divergence from Asciidoctor (see
-    // `should_remove_block_indent_if_indent_attribute_is_0`): the `indent`
-    // attribute is not honored, so content is not reindented to one space.
-    // TODO: honor the `indent` attribute on verbatim blocks (#1499).
-    #[ignore]
     #[test]
     fn should_set_block_indent_to_value_specified_by_indent_attribute() {
         verifies!(
@@ -2860,11 +2850,6 @@ mod preformatted_blocks {
         assert_eq!(pre_text(&doc), " def names\n\n   @names.split\n\n end");
     }
 
-    // NOTE: divergence from Asciidoctor (see
-    // `should_remove_block_indent_if_indent_attribute_is_0`): the
-    // `source-indent` document attribute is not honored.
-    // TODO: honor the `source-indent` attribute on verbatim blocks (#1499).
-    #[ignore]
     #[test]
     fn should_set_block_indent_to_value_specified_by_indent_document_attribute() {
         verifies!(
@@ -2899,14 +2884,19 @@ mod preformatted_blocks {
         let doc = Parser::default().parse(
             ":source-indent: 1\n\n[source,ruby]\n----\n    def names\n\n      @names.split\n\n    end\n----\n",
         );
-        assert_eq!(pre_text(&doc), " def names\n\n   @names.split\n\n end");
+        assert_css(&doc, "pre", 1);
+        assert_css(&doc, ".listingblock pre", 1);
+
+        // A source block's text sits in a `<code>` inside the `<pre>`.
+        let vd = doc.to_virtual_dom();
+        let code = crate::tests::assert_dom::query_xpath(&vd, "//pre/code");
+        assert_eq!(code.len(), 1, "expected exactly one <pre><code>");
+        assert_eq!(
+            code[0].text.as_deref(),
+            Some(" def names\n\n   @names.split\n\n end")
+        );
     }
 
-    // NOTE: divergence from Asciidoctor. This crate does not expand tabs based
-    // on the `tabsize` attribute. Kept `#[ignore]`d with the Ruby-intended
-    // (tab-expanded) text.
-    // TODO: honor the `tabsize` attribute on verbatim blocks (#1499).
-    #[ignore]
     #[test]
     fn should_expand_tabs_if_tabsize_attribute_is_positive() {
         verifies!(
