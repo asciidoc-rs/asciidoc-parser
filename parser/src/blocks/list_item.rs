@@ -659,19 +659,18 @@ impl<'src> ListItem<'src> {
             // output. Similarly, orphaned metadata blocks shouldn't
             // be added; they'll be re-parsed on the next iteration
             // where they can attach to a real block.
+            // Asciidoctor reads past a document attribute or a comment when it
+            // looks for the next block, so neither ends or starts a run of
+            // lines directly below a block. A blank line after the block does
+            // end one, even if the block's parser consumed it.
+            directly_below_block =
+                ends_directly_above(&indented_block_mi.item, indented_block_mi.after)
+                    && (below_block || !(is_document_attribute || is_comment_only));
+
             if !is_document_attribute {
                 blocks.push(indented_block_mi.item);
             }
             next = indented_block_mi.after;
-
-            // Asciidoctor reads past a document attribute or a comment when it
-            // looks for the next block, so neither ends or starts a run of
-            // lines directly below a block.
-            directly_below_block = if is_document_attribute || is_comment_only {
-                below_block
-            } else {
-                true
-            };
 
             if is_document_attribute {
                 // Document attributes and orphaned metadata are transparent to
@@ -776,6 +775,19 @@ impl<'src> ListItem<'src> {
 ///
 /// `parse` reads each further run of metadata: [`BlockMetadata::parse`] for a
 /// look-ahead, or [`BlockMetadata::parse_to_keep`] once the result is kept.
+/// Reports whether `after`, where parsing resumes after `block`, begins on the
+/// line directly below the block's last line, with no blank line between them.
+///
+/// Some block parsers (a block macro, a thematic break, or a discrete heading,
+/// for example) consume the blank lines after their block, so the list item
+/// loop never sees such a blank line for itself.
+fn ends_directly_above(block: &Block<'_>, after: Span<'_>) -> bool {
+    let span = block.span();
+    let last_line = span.line() + span.data().matches('\n').count();
+
+    after.line() <= last_line + 1
+}
+
 fn extend_metadata_past_empty_lines<'src>(
     metadata: &BlockMetadata<'src>,
     metadata_context: MetadataContext,

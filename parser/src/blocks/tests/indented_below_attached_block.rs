@@ -151,6 +151,19 @@ fn below_other_attached_blocks() {
 }
 
 #[test]
+fn below_attached_blocks_without_delimiters() {
+    check(
+        "* item\n+\n'''\n indented\n* next",
+        "ulist(list_item(paragraph(item) thematic_break() literal(indented)) list_item(paragraph(next)))",
+    );
+
+    check(
+        "* item\n+\n[discrete]\n== V\n indented\n* next",
+        "ulist(list_item(paragraph(item) floating_title() literal(indented)) list_item(paragraph(next)))",
+    );
+}
+
+#[test]
 fn is_paragraph_in_description_list() {
     check(
         "term:: def\n+\n----\nx\n----\n indented",
@@ -194,6 +207,30 @@ fn includes_list_item_after_blank_line() {
     check(
         "* item\n+\n----\nx\n----\n\n  a\n  * b",
         "ulist(list_item(paragraph(item) listing(x) literal(a\n* b)))",
+    );
+}
+
+/// The same holds after a block whose parser consumes the blank lines after it.
+#[test]
+fn includes_list_item_after_blank_line_consumed_by_block() {
+    check(
+        "* item\n+\nimage::a.png[]\n\n  a\n  * b",
+        "ulist(list_item(paragraph(item) image() literal(a\n* b)))",
+    );
+
+    check(
+        "* item\n+\ntoc::[]\n\n  a\n  * b",
+        "ulist(list_item(paragraph(item) toc() literal(a\n* b)))",
+    );
+
+    check(
+        "* item\n+\n'''\n\n  a\n  * b",
+        "ulist(list_item(paragraph(item) thematic_break() literal(a\n* b)))",
+    );
+
+    check(
+        "* item\n+\n[discrete]\n== V\n\n  a\n  * b",
+        "ulist(list_item(paragraph(item) floating_title() literal(a\n* b)))",
     );
 }
 
