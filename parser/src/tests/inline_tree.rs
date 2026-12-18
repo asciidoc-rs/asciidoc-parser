@@ -2044,12 +2044,12 @@ fn a_term_registers_its_leading_anchor_from_the_tree() {
     let doc = parser.parse("[[cpu]]CPU:: The brain.\n\n[[gpu,Graphics]]GPU:: The other one.");
 
     assert_eq!(
-        doc.catalog().get_ref("cpu").unwrap().reftext.as_deref(),
+        doc.catalog().entry("cpu").unwrap().reftext.as_deref(),
         Some("CPU")
     );
 
     assert_eq!(
-        doc.catalog().get_ref("gpu").unwrap().reftext.as_deref(),
+        doc.catalog().entry("gpu").unwrap().reftext.as_deref(),
         Some("Graphics")
     );
 }
@@ -2065,7 +2065,7 @@ fn a_terms_default_reftext_is_the_rendering_of_the_rest() {
     let doc = parser.parse("[[x]]image:a.png[]Term:: d");
 
     assert_eq!(
-        doc.catalog().get_ref("x").unwrap().reftext.as_deref(),
+        doc.catalog().entry("x").unwrap().reftext.as_deref(),
         Some(r#"<span class="image"><img src="a.png" alt="a"></span>Term"#)
     );
 }
@@ -2116,7 +2116,7 @@ fn a_terms_default_reftext_folds_before_nested_references_resolve() {
         let doc = parser.parse(source);
 
         assert_eq!(
-            doc.catalog().get_ref("a").unwrap().reftext.as_deref(),
+            doc.catalog().entry("a").unwrap().reftext.as_deref(),
             Some(r##"See <a href="#b">[b]</a>"##),
             "the term's catalogued reftext regressed for {source:?}"
         );

@@ -415,7 +415,7 @@ fn store_inaccessible_attribute_on_document_with_value() {
     );
     assert!(
         doc.warnings()
-            .any(|w| w.warning == WarningType::AttributeValueIsLocked("foo".to_string()))
+            .any(|w| w.kind == WarningType::AttributeValueIsLocked("foo".to_string()))
     );
 }
 
@@ -479,7 +479,7 @@ fn store_inaccessible_attribute_on_document_with_negated_value() {
         );
         assert!(
             doc.warnings()
-                .any(|w| w.warning == WarningType::AttributeValueIsLocked("foo".to_string()))
+                .any(|w| w.kind == WarningType::AttributeValueIsLocked("foo".to_string()))
         );
     }
 }

@@ -24,7 +24,7 @@ use std::collections::HashMap;
 
 use crate::{
     HasSpan, Span,
-    blocks::{Block, IsBlock},
+    blocks::Block,
     content::{
         XrefSegment, XrefTemplatePiece, fold_resolved_title, render_xref_template,
         resolved_destinations,
@@ -371,7 +371,7 @@ fn compute<'src>(
             && reference.href.strip_prefix('#') == Some(target_id.as_str())
         {
             let catalog_reftext = catalog
-                .get_ref(&target_id)
+                .entry(&target_id)
                 .and_then(|entry| entry.reftext.as_deref());
 
             let resolver_chose_text = reference

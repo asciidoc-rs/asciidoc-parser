@@ -1194,17 +1194,15 @@ impl Parser {
             return Some(av);
         }
 
-        // `max-attribute-value-size` carries its `4096` default only under
-        // Secure, so it is resolved as a mode-aware synthesized attribute
-        // rather than a fixed built-in. It is consulted here *after*
-        // the per-parser map so a caller-supplied value (always
+        // `max-attribute-value-size` carries its `4096` default under every
+        // safe mode except Unsafe, so it is resolved as a mode-aware
+        // synthesized attribute rather than a fixed built-in. It is consulted
+        // here *after* the per-parser map so a caller-supplied value (always
         // API-only, hence always in that map) wins regardless of
         // builder-call order, and a `with_safe_mode` change
         // never rewrites it.
         if name == "max-attribute-value-size" {
-            return Some(max_attribute_value_size_default(
-                self.safe == SafeMode::Secure,
-            ));
+            return Some(max_attribute_value_size_default(self.safe));
         }
 
         // `user-home` is the user's home directory below `SafeMode::Server` and
@@ -1394,11 +1392,11 @@ impl Parser {
     ///
     /// The value is coerced as Ruby's `String#to_i` would (matching
     /// Asciidoctor); a non-positive result — including an explicit unset or `0`
-    /// — disables the limit. The `4096` default only exists under
-    /// `SafeMode::Secure` (see
-    /// [`apply_safe_mode_attributes`](Self::apply_safe_mode_attributes)), so in
-    /// a relaxed safe mode this resolves to `None` unless the caller sets an
-    /// explicit positive value.
+    /// — disables the limit. The `4096` default exists under every safe mode
+    /// except `SafeMode::Unsafe` (see
+    /// [`effective_attribute`](Self::effective_attribute)), so under `Unsafe`
+    /// this resolves to `None` unless the caller sets an explicit positive
+    /// value.
     fn max_attribute_value_size(&self) -> Option<usize> {
         match self.attribute_value("max-attribute-value-size") {
             InterpretedValue::Value(value) => {
@@ -2807,6 +2805,14 @@ impl Parser {
     /// Relaxing the safe mode enables security-sensitive rendering behavior,
     /// such as rendering an interactive SVG image as an `<object>` element.
     ///
+    /// Every mode except [`SafeMode::Unsafe`] caps resolved attribute values at
+    /// `4096` bytes by default (the `max-attribute-value-size` attribute; Ruby
+    /// Asciidoctor applies that default only at `Secure`). Under `Unsafe`, a
+    /// document can expand nested attribute references without bound, so set
+    /// an explicit limit with [`with_intrinsic_attribute`] if the input is not
+    /// fully trusted.
+    ///
+    /// [`with_intrinsic_attribute`]: Self::with_intrinsic_attribute
     /// [`SafeMode`]: crate::SafeMode
     #[must_use]
     pub fn with_safe_mode(mut self, safe: SafeMode) -> Self {
@@ -2860,7 +2866,7 @@ impl Parser {
         );
 
         // NOTE: `max-attribute-value-size` is deliberately *not* touched here.
-        // Its Secure-only default is resolved as a mode-aware synthesized
+        // Its mode-aware default is resolved as a mode-aware synthesized
         // attribute in [`effective_attribute`](Self::effective_attribute), so a
         // caller's explicit limit (which lives in `attribute_values`) is never
         // clobbered by a safe-mode change, whatever the builder-call order.
@@ -3118,7 +3124,8 @@ impl Parser {
         }
 
         // Cap the resolved value at `max-attribute-value-size` bytes (a no-op
-        // unless that limit is in force — by default, only under Secure).
+        // unless that limit is in force — by default, in every mode but
+        // Unsafe).
         value = self.limit_attribute_value_size(value);
 
         // `notitle` and `showtitle` are inverse spellings of one title-
@@ -3316,7 +3323,8 @@ impl Parser {
         }
 
         // Cap the resolved value at `max-attribute-value-size` bytes (a no-op
-        // unless that limit is in force — by default, only under Secure).
+        // unless that limit is in force — by default, in every mode but
+        // Unsafe).
         value = self.limit_attribute_value_size(value);
 
         // `notitle` and `showtitle` are inverse spellings of one title-
@@ -3840,13 +3848,9 @@ mod tests {
     #![allow(clippy::unwrap_used)]
 
     use crate::{
-        attributes::Attrlist,
         blocks::Block,
-        inlines::{Callout, Footnote, Image, IndexTerm, Ref},
-        parser::{
-            CharacterReplacementType, InlineRenderer, QuoteScope, QuoteType, SpecialCharacter,
-            XrefRenderParams,
-        },
+        inlines::{Anchor, Callout, Footnote, Image, IndexTerm, Ref, Stem, Styled},
+        parser::{CharacterReplacementType, InlineRenderer, SpecialCharacter, XrefRenderParams},
         strings::CowStr,
         tests::prelude::*,
     };
@@ -4220,7 +4224,7 @@ mod tests {
         p.record_owned_cell_warning(
             1,
             WarningType::UnterminatedConditionalDirective("ifdef::foo[]".to_owned()),
-            Some(SourceLine(Some("inc.adoc".to_owned()), 3)),
+            Some(SourceLine::new(Some("inc.adoc".to_owned()), 3)),
         );
         let overridden = p.take_owned_cell_warnings();
         let [overridden] = overridden.as_slice() else {
@@ -4228,7 +4232,7 @@ mod tests {
         };
         assert_eq!(
             overridden.origin,
-            SourceLine(Some("inc.adoc".to_owned()), 3)
+            SourceLine::new(Some("inc.adoc".to_owned()), 3)
         );
 
         // Publish a cell source map (output line 1 came from `cell.adoc` line
@@ -4250,7 +4254,10 @@ mod tests {
         let [recorded] = recorded.as_slice() else {
             panic!("expected exactly one recorded warning, got {recorded:?}");
         };
-        assert_eq!(recorded.origin, SourceLine(Some("cell.adoc".to_owned()), 2));
+        assert_eq!(
+            recorded.origin,
+            SourceLine::new(Some("cell.adoc".to_owned()), 2)
+        );
         assert_eq!(
             recorded.warning,
             WarningType::IncludeFileNotFound("y.adoc".to_owned())
@@ -4608,7 +4615,7 @@ mod tests {
         let doc = parser.parse(":sp: not a space!");
 
         assert_eq!(
-            doc.warnings().next().unwrap().warning,
+            doc.warnings().next().unwrap().kind,
             WarningType::AttributeValueIsLocked("sp".to_owned())
         );
 
@@ -4653,7 +4660,7 @@ mod tests {
         let doc = parser.parse(":asciidoc-parser-version: 99.99.99");
 
         assert_eq!(
-            doc.warnings().next().unwrap().warning,
+            doc.warnings().next().unwrap().kind,
             WarningType::AttributeValueIsLocked("asciidoc-parser-version".to_owned())
         );
 
@@ -4703,7 +4710,7 @@ mod tests {
         let doc = parser.parse(":asciidoctor-version: 99.99.99");
 
         assert_eq!(
-            doc.warnings().next().unwrap().warning,
+            doc.warnings().next().unwrap().kind,
             WarningType::AttributeValueIsLocked("asciidoctor-version".to_owned())
         );
 
@@ -4758,7 +4765,7 @@ mod tests {
         let doc = parser.parse(":asciidoctor: 99.99.99");
 
         assert_eq!(
-            doc.warnings().next().unwrap().warning,
+            doc.warnings().next().unwrap().kind,
             WarningType::AttributeValueIsLocked("asciidoctor".to_owned())
         );
 
@@ -4854,7 +4861,7 @@ mod tests {
         let doc = parser.parse(concat!("= Title\n", ":backend: docbook5\n"));
 
         assert_eq!(
-            doc.warnings().next().unwrap().warning,
+            doc.warnings().next().unwrap().kind,
             WarningType::AttributeValueIsLocked("backend".to_owned())
         );
         assert_eq!(
@@ -4885,7 +4892,7 @@ mod tests {
         assert!(!catalog.is_empty());
         assert!(catalog.contains_id("my-block"));
 
-        let entry = catalog.get_ref("my-block").unwrap();
+        let entry = catalog.entry("my-block").unwrap();
         assert_eq!(entry.id, "my-block");
         assert_eq!(entry.ref_type, crate::document::RefType::Anchor);
     }
@@ -4905,16 +4912,12 @@ mod tests {
             }
         }
 
-        fn render_styled(
-            &self,
-            _type_: QuoteType,
-            _scope: QuoteScope,
-            _attrlist: &Attrlist<'_>,
-            _id: Option<String>,
-            body: &str,
-            dest: &mut String,
-        ) {
+        fn render_styled(&self, _styled: &Styled<'_>, body: &str, dest: &mut String) {
             dest.push_str(body);
+        }
+
+        fn render_stem(&self, stem: &Stem<'_>, dest: &mut String) {
+            dest.push_str(&stem.value);
         }
 
         fn render_character_replacement(
@@ -4950,8 +4953,8 @@ mod tests {
             dest.push_str("[LINK]");
         }
 
-        fn render_anchor(&self, id: &str, _reftext: Option<String>, dest: &mut String) {
-            dest.push_str(&format!("[ANCHOR:{}]", id));
+        fn render_anchor(&self, anchor: &Anchor<'_>, _reftext: Option<&str>, dest: &mut String) {
+            dest.push_str(&format!("[ANCHOR:{}]", anchor.id));
         }
 
         fn render_xref(&self, params: &XrefRenderParams, dest: &mut String) {

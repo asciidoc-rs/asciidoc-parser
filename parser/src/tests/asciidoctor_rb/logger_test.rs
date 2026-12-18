@@ -372,13 +372,13 @@ fn writes_message_prefixed_with_program_name_and_source_location_to_stderr() {
     let warnings: Vec<_> = doc.warnings().collect();
     assert_eq!(warnings.len(), 1);
     assert_eq!(
-        warnings[0].warning,
+        warnings[0].kind,
         WarningType::DuplicateId("first".to_string())
     );
 
     // The second `[#first]` anchor is on line 4 (Asciidoctor reports line 5;
     // see above).
-    assert_eq!(warnings[0].source.line(), 4);
+    assert_eq!(warnings[0].location.line(), 4);
 }
 
 // Closing `end`s for `context 'Logging'` and the outer `context 'Logger'`.

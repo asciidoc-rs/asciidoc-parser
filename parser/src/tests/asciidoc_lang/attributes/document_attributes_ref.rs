@@ -1884,42 +1884,42 @@ Since attributes can reference attributes, it's possible to create an output doc
 
     assert_default("max-include-depth", "64");
 
-    // `max-attribute-value-size` is only assigned its `4096` default in SECURE
-    // mode. `SafeMode::Secure` is the default mode, so a pristine parser
-    // resolves it to `4096`; a relaxed safe mode leaves it unset (see
-    // `SafeMode`-relaxed coverage below).
+    // `max-attribute-value-size` is assigned its `4096` default in SECURE mode
+    // (and, in this crate, in every other mode except UNSAFE; see coverage
+    // below). `SafeMode::Secure` is the default mode, so a pristine parser
+    // resolves it to `4096`.
     assert_default("max-attribute-value-size", "4096");
 
     assert_not_set_by_default("allow-uri-read");
 }
 
-/// The `max-attribute-value-size` default of `4096` is only assigned under
-/// `SafeMode::Secure`; relaxing the safe mode leaves the attribute unset (and
-/// so removes the attribute-value size limit).
+/// The `max-attribute-value-size` default of `4096` is assigned under every
+/// safe mode except `SafeMode::Unsafe`. Ruby Asciidoctor assigns it only under
+/// `SafeMode::Secure`; this crate extends it to `Safe` and `Server` so that a
+/// small document of nested attribute references cannot exhaust memory there
+/// (issue #1464). Relaxing the safe mode to `Unsafe` leaves the attribute
+/// unset (and so removes the attribute-value size limit).
 #[test]
-fn max_attribute_value_size_default_is_secure_only() {
-    // Secure is the default mode.
-    let secure = Parser::default();
-    assert_eq!(
-        secure
-            .attribute_value("max-attribute-value-size")
-            .as_maybe_str(),
-        Some("4096"),
-    );
-
-    for mode in [SafeMode::Unsafe, SafeMode::Safe, SafeMode::Server] {
+fn max_attribute_value_size_default_applies_above_unsafe() {
+    for mode in [SafeMode::Safe, SafeMode::Server, SafeMode::Secure] {
         let parser = Parser::default().with_safe_mode(mode);
-        assert!(
-            !parser.is_attribute_set("max-attribute-value-size"),
-            "`max-attribute-value-size` should be unset under {mode:?}"
+        assert_eq!(
+            parser
+                .attribute_value("max-attribute-value-size")
+                .as_maybe_str(),
+            Some("4096"),
+            "`max-attribute-value-size` should default to 4096 under {mode:?}"
         );
     }
 
-    // Selecting Secure explicitly restores the built-in default, even after a
-    // relaxed mode shadowed it.
+    let unsafe_parser = Parser::default().with_safe_mode(SafeMode::Unsafe);
+    assert!(!unsafe_parser.is_attribute_set("max-attribute-value-size"));
+
+    // Selecting a capped mode explicitly restores the built-in default, even
+    // after `Unsafe` shadowed it.
     let toggled = Parser::default()
         .with_safe_mode(SafeMode::Unsafe)
-        .with_safe_mode(SafeMode::Secure);
+        .with_safe_mode(SafeMode::Server);
     assert_eq!(
         toggled
             .attribute_value("max-attribute-value-size")
@@ -1928,9 +1928,47 @@ fn max_attribute_value_size_default_is_secure_only() {
     );
 }
 
+/// Regression test for issue #1464: a "billion laughs" document, in which each
+/// attribute entry references the previous one four times, must stay bounded
+/// under `SafeMode::Server` and `SafeMode::Safe`, not only under `Secure`.
+/// Uncapped, `{a14}` would expand to 10 × 4¹⁴ bytes (about 2.7 GB).
+#[test]
+fn nested_attribute_expansion_is_bounded_above_unsafe() {
+    let mut input = String::from(":a0: xxxxxxxxxx\n");
+    for n in 1..=14 {
+        let prev = format!("{{a{}}}", n - 1);
+        input.push_str(&format!(":a{n}: {}\n", prev.repeat(4)));
+    }
+    input.push_str("\n{a14}\n");
+
+    for mode in [SafeMode::Safe, SafeMode::Server, SafeMode::Secure] {
+        let doc = Parser::default().with_safe_mode(mode).parse(&input);
+        assert_eq!(
+            doc.attribute_value("a14").as_maybe_str().map(str::len),
+            Some(4096),
+            "`a14` should be capped at 4096 bytes under {mode:?}"
+        );
+
+        // The parsed document reports the same limit the parser applied.
+        assert_eq!(
+            doc.attribute_value("max-attribute-value-size")
+                .as_maybe_str(),
+            Some("4096"),
+        );
+    }
+
+    // `Unsafe` keeps Asciidoctor's unlimited default, so the parsed document
+    // reports no limit. (Not parsed with the input above, which would expand
+    // to gigabytes.)
+    let doc = Parser::default()
+        .with_safe_mode(SafeMode::Unsafe)
+        .parse("text");
+    assert!(!doc.is_attribute_set("max-attribute-value-size"));
+}
+
 /// A caller-supplied `max-attribute-value-size` is API-only, so it must take
 /// effect regardless of builder-call order and must never be discarded or
-/// weakened by a later (or earlier) `with_safe_mode` change. The Secure-only
+/// weakened by a later (or earlier) `with_safe_mode` change. The mode-aware
 /// `4096` default is resolved as a synthesized attribute, so it can only fill
 /// in when the caller has *not* configured a value of their own.
 #[test]
@@ -1973,7 +2011,7 @@ fn explicit_max_attribute_value_size_survives_safe_mode_change() {
         );
     assert_eq!(configured(&relax_then_set).as_deref(), Some("100"));
 
-    // The synthesized Secure default only fills in when the caller supplies no
+    // The synthesized default only fills in when the caller supplies no
     // value, and never overrides an explicit one.
     assert_eq!(configured(&Parser::default()).as_deref(), Some("4096"));
 }

@@ -2041,7 +2041,7 @@ mod tests {
         let warnings: Vec<_> = doc.warnings().collect();
         assert_eq!(warnings.len(), 1);
         assert_eq!(
-            warnings.first().unwrap().warning,
+            warnings.first().unwrap().kind,
             WarningType::DuplicateId("dup".to_string())
         );
     }
@@ -3519,12 +3519,12 @@ mod tests {
 
                 assert_eq!(warnings.len(), 1, "source: {source:?}");
                 assert_eq!(
-                    warnings[0].warning,
+                    warnings[0].kind,
                     WarningType::SkippingReferenceToMissingAttribute(attr_name.to_string()),
                     "source: {source:?}",
                 );
                 assert_eq!(
-                    warnings[0].source,
+                    warnings[0].location,
                     Span {
                         data: expected_data,
                         line,
@@ -3544,11 +3544,11 @@ mod tests {
 
             assert_eq!(warnings.len(), 1);
             assert_eq!(
-                warnings[0].warning,
+                warnings[0].kind,
                 WarningType::SkippingReferenceToMissingAttribute("subtitle".to_string()),
             );
             assert_eq!(
-                warnings[0].source,
+                warnings[0].location,
                 Span {
                     data: "{subtitle}",
                     line: 5,
@@ -3576,11 +3576,11 @@ mod tests {
 
             assert_eq!(warnings.len(), 1);
             assert_eq!(
-                warnings[0].warning,
+                warnings[0].kind,
                 WarningType::SkippingReferenceToMissingAttribute("version".to_string()),
             );
             assert_eq!(
-                warnings[0].source,
+                warnings[0].location,
                 Span {
                     data: "{version}",
                     line: 1,
@@ -3609,12 +3609,12 @@ mod tests {
 
                 assert_eq!(warnings.len(), 1, "source: {source:?}");
                 assert_eq!(
-                    warnings[0].warning,
+                    warnings[0].kind,
                     WarningType::UnsafeLinkSchemeRejected("javascript:alert(1)".to_string()),
                     "source: {source:?}",
                 );
                 assert_eq!(
-                    warnings[0].source,
+                    warnings[0].location,
                     Span {
                         data: expected_data,
                         line: 1,

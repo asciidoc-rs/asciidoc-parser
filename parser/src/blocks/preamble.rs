@@ -1,7 +1,7 @@
 use crate::{
     HasSpan, Span,
     attributes::Attrlist,
-    blocks::{Block, ChildBlocks, ContentModel, IsBlock},
+    blocks::{Block, ChildBlocks, ContentModel, IsBlock, IsBlockSealed},
     internal::debug::DebugSliceReference,
     strings::CowStr,
 };
@@ -45,6 +45,14 @@ impl<'src> Preamble<'src> {
     }
 }
 
+impl<'src> IsBlockSealed<'src> for Preamble<'src> {}
+
+impl<'src> Preamble<'src> {
+    pub(crate) fn child_blocks_mut(&mut self) -> &mut [Block<'src>] {
+        &mut self.blocks
+    }
+}
+
 impl<'src> IsBlock<'src> for Preamble<'src> {
     fn content_model(&self) -> ContentModel {
         ContentModel::Compound
@@ -52,10 +60,6 @@ impl<'src> IsBlock<'src> for Preamble<'src> {
 
     fn raw_context(&self) -> CowStr<'src> {
         "preamble".into()
-    }
-
-    fn child_blocks_mut(&mut self) -> &mut [Block<'src>] {
-        &mut self.blocks
     }
 
     fn title_source(&self) -> Option<Span<'src>> {

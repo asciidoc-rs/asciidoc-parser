@@ -61,7 +61,7 @@ See <<foobar>>.
     assert_eq!(doc_warnings.len(), 1);
 
     assert_eq!(
-        doc_warnings[0].warning,
+        doc_warnings[0].kind,
         WarningType::PossibleInvalidReference("foobar".to_string())
     );
 

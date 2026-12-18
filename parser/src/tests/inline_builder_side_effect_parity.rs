@@ -1251,7 +1251,7 @@ fn a_duplicate_id_warns_once_through_a_real_parse() {
 
     let duplicates: Vec<_> = doc
         .warnings()
-        .filter(|w| matches!(w.warning, WarningType::DuplicateId(_)))
+        .filter(|w| matches!(w.kind, WarningType::DuplicateId(_)))
         .collect();
 
     assert_eq!(
@@ -1326,7 +1326,7 @@ fn a_callout_list_validates_against_tree_registered_callouts() {
 
     let callout_warnings: Vec<_> = doc
         .warnings()
-        .filter(|w| matches!(w.warning, WarningType::NoCalloutFound(_)))
+        .filter(|w| matches!(w.kind, WarningType::NoCalloutFound(_)))
         .collect();
 
     assert!(
@@ -1347,7 +1347,7 @@ fn a_callout_list_validates_against_tree_registered_callouts() {
 
     let missing: Vec<_> = doc
         .warnings()
-        .filter(|w| matches!(w.warning, WarningType::NoCalloutFound(2)))
+        .filter(|w| matches!(w.kind, WarningType::NoCalloutFound(2)))
         .collect();
 
     assert_eq!(
@@ -1376,7 +1376,7 @@ fn an_auto_numbered_callout_registers_its_resolved_number() {
 
     let callout_warnings: Vec<_> = doc
         .warnings()
-        .filter(|w| matches!(w.warning, WarningType::NoCalloutFound(_)))
+        .filter(|w| matches!(w.kind, WarningType::NoCalloutFound(_)))
         .collect();
 
     assert!(

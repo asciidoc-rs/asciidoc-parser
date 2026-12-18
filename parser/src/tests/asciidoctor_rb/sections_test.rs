@@ -547,7 +547,7 @@ mod ids {
         assert_eq!(sec.section_title(), "Section One");
         assert_eq!(
             doc.catalog()
-                .get_ref("one")
+                .entry("one")
                 .and_then(|r| r.reftext.as_deref()),
             Some("Section Uno")
         );
@@ -566,13 +566,13 @@ mod ids {
         assert_eq!(sec.section_title(), "Install");
         assert_eq!(
             doc.catalog()
-                .get_ref("install")
+                .entry("install")
                 .and_then(|r| r.reftext.as_deref()),
             Some("Install on Linux")
         );
         assert_eq!(
             doc.catalog().resolve_id("Install on Linux"),
-            Some("install".to_string())
+            Some("install")
         );
     }
 
@@ -599,7 +599,7 @@ mod ids {
             sec.section_title(),
             r#"Section One [["one","Section Uno"]]"#
         );
-        assert!(doc.catalog().get_ref("one").is_none());
+        assert!(doc.catalog().entry("one").is_none());
     }
 
     #[test]
@@ -625,7 +625,7 @@ mod ids {
         assert_eq!(sec.section_title(), "Section One");
         assert_eq!(
             doc.catalog()
-                .get_ref("one")
+                .entry("one")
                 .and_then(|r| r.reftext.as_deref()),
             Some("Section,Uno")
         );
@@ -706,7 +706,7 @@ mod ids {
         let doc = Parser::default().parse(
             "= Document Title\n:foo: bar\n\nSee <<_section_baz>>.\n\n:foo: baz\n\n== Section {foo}\n\nThat's all, folks!\n",
         );
-        assert!(doc.catalog().get_ref("_section_baz").is_some());
+        assert!(doc.catalog().entry("_section_baz").is_some());
         assert_xpath(
             &doc,
             r##"//a[@href="#_section_baz"][text()="Section baz"]"##,
@@ -749,7 +749,7 @@ mod ids {
         let doc = Parser::default().parse(
             "= Document Title\n:foo: bar\n\nSee <<explicit>>.\n\n:foo: baz\n\n[#explicit]\n== Section {foo}\n\nThat's all, folks!\n",
         );
-        assert!(doc.catalog().get_ref("explicit").is_some());
+        assert!(doc.catalog().entry("explicit").is_some());
         assert_xpath(&doc, r##"//a[@href="#explicit"][text()="Section baz"]"##, 1);
         assert_xpath(&doc, r#"//h2[@id="explicit"][text()="Section baz"]"#, 1);
     }
@@ -851,12 +851,12 @@ mod ids {
         );
 
         let doc = Parser::default().parse("[[install,Install Procedure]]\n== Install\n\ncontent\n");
-        let reff = doc.catalog().get_ref("install");
+        let reff = doc.catalog().entry("install");
         assert!(reff.is_some());
         assert_eq!(reff.unwrap().reftext.as_deref(), Some("Install Procedure"));
         assert_eq!(
             doc.catalog().resolve_id("Install Procedure"),
-            Some("install".to_string())
+            Some("install")
         );
     }
 
@@ -884,12 +884,12 @@ mod ids {
 
         let doc =
             Parser::default().parse("[reftext=\"Install Procedure\"]\n== Install\n\ncontent\n");
-        let reff = doc.catalog().get_ref("_install");
+        let reff = doc.catalog().entry("_install");
         assert!(reff.is_some());
         assert_eq!(reff.unwrap().reftext.as_deref(), Some("Install Procedure"));
         assert_eq!(
             doc.catalog().resolve_id("Install Procedure"),
-            Some("_install".to_string())
+            Some("_install")
         );
     }
 
@@ -930,7 +930,7 @@ mod ids {
         let doc = Parser::default().parse(
             ":platform-id: linux\n:platform-name: Linux\n\n[#install-{platform-id}]\n== Install on {platform-name}\n\ncontent\n\n:platform-id: win32\n:platform-name: Windows\n\n[#install-{platform-id}]\n== Install on {platform-name}\n\ncontent\n",
         );
-        assert!(doc.catalog().get_ref("install-win32").is_some());
+        assert!(doc.catalog().entry("install-win32").is_some());
         // The crate's `RefEntry` does not store the target's title, so the
         // Ruby `ref.title` check is expressed here by locating the section.
         let sec = all_sections(&doc)
@@ -940,7 +940,7 @@ mod ids {
         assert_eq!(sec.section_title(), "Install on Windows");
         assert_eq!(
             doc.catalog().resolve_id("Install on Windows"),
-            Some("install-win32".to_string())
+            Some("install-win32")
         );
     }
 
@@ -978,14 +978,14 @@ mod ids {
         // The anchor reftext's `{platform-name}` reference is substituted using
         // the value in effect at the anchor (`Linux`), not the header value
         // (`n/a`), before the reftext is registered.
-        let reff = doc.catalog().get_ref("install").unwrap();
+        let reff = doc.catalog().entry("install").unwrap();
         assert_eq!(reff.reftext.as_deref(), Some("install on Linux"));
 
         // The resolved reftext is what a natural cross reference matches
         // against.
         assert_eq!(
             doc.catalog().resolve_id("install on Linux"),
-            Some("install".to_string())
+            Some("install")
         );
 
         // The raw, unsubstituted form no longer resolves.
@@ -1033,7 +1033,7 @@ mod ids {
         // `ref.reftext` nil and keeps the title separately in
         // `ref.title`), and the `DuplicateId` warning does
         // not distinguish "section" from "block" in its wording.
-        let reff = doc.catalog().get_ref("install");
+        let reff = doc.catalog().entry("install");
         assert!(reff.is_some());
         assert_eq!(reff.unwrap().reftext.as_deref(), Some("First Install"));
         let sec = all_sections(&doc)
@@ -1041,13 +1041,10 @@ mod ids {
             .find(|s| s.id() == Some("install"))
             .expect("section install");
         assert_eq!(sec.section_title(), "First Install");
-        assert_eq!(
-            doc.catalog().resolve_id("First Install"),
-            Some("install".to_string())
-        );
+        assert_eq!(doc.catalog().resolve_id("First Install"), Some("install"));
         let warnings: Vec<_> = doc.warnings().collect();
         assert_eq!(warnings.len(), 1);
-        assert!(matches!(&warnings[0].warning,
+        assert!(matches!(&warnings[0].kind,
             WarningType::DuplicateId(id) if id == "install"));
     }
 
@@ -1089,7 +1086,7 @@ mod ids {
         // explicit ID that collides with the auto-generated one is reported as
         // a `DuplicateId` warning, and both headings render with the
         // shared ID.
-        let reff = doc.catalog().get_ref("_do_not_repeat_yourself");
+        let reff = doc.catalog().entry("_do_not_repeat_yourself");
         assert!(reff.is_some());
         assert_eq!(
             reff.unwrap().reftext.as_deref(),
@@ -1102,11 +1099,11 @@ mod ids {
         assert_eq!(sec.section_title(), "Do Not Repeat Yourself");
         assert_eq!(
             doc.catalog().resolve_id("Do Not Repeat Yourself"),
-            Some("_do_not_repeat_yourself".to_string())
+            Some("_do_not_repeat_yourself")
         );
         let warnings: Vec<_> = doc.warnings().collect();
         assert_eq!(warnings.len(), 1);
-        assert!(matches!(&warnings[0].warning,
+        assert!(matches!(&warnings[0].kind,
             WarningType::DuplicateId(id) if id == "_do_not_repeat_yourself"));
         assert_css(&doc, r#"h2[id="_do_not_repeat_yourself"]"#, 2);
     }
@@ -1146,7 +1143,7 @@ mod ids {
         // section), and a `DuplicateId` warning is emitted — the normative
         // behavior. (The crate does not distinguish "section" from "block" in
         // the warning wording.)
-        let reff = doc.catalog().get_ref("install");
+        let reff = doc.catalog().entry("install");
         assert!(reff.is_some());
         let sec = all_sections(&doc)
             .into_iter()
@@ -1155,7 +1152,7 @@ mod ids {
         assert_eq!(sec.section_title(), "First Install");
         let warnings: Vec<_> = doc.warnings().collect();
         assert_eq!(warnings.len(), 1);
-        assert!(matches!(&warnings[0].warning,
+        assert!(matches!(&warnings[0].kind,
             WarningType::DuplicateId(id) if id == "install"));
     }
 }
@@ -1442,7 +1439,7 @@ mod levels {
         // A document title carrying an ID registers the document in the catalog
         // under that ID, with its reference text (the `[[id,reftext]]` reftext
         // here). This crate exposes the registration through
-        // [`Catalog::get_ref`](crate::document::Catalog::get_ref) rather than a
+        // [`Catalog::entry`](crate::document::Catalog::entry) rather than a
         // `doc` self-entry, so the `catalog[:refs]['manual'] == doc` identity
         // check becomes a lookup of the registered [`RefEntry`].
         #[test]
@@ -1478,7 +1475,7 @@ mod levels {
 
             let entry = doc
                 .catalog()
-                .get_ref("manual")
+                .entry("manual")
                 .expect("document registered in the catalog under its id");
             assert_eq!(entry.reftext.as_deref(), Some("Manual"));
         }
@@ -2163,7 +2160,7 @@ mod nesting {
         assert!(
             warnings
                 .iter()
-                .any(|w| matches!(&w.warning, WarningType::SectionHeadingLevelSkipped(1, 3)))
+                .any(|w| matches!(&w.kind, WarningType::SectionHeadingLevelSkipped(1, 3)))
         );
         let nested = all_sections(&doc)
             .into_iter()
@@ -2227,7 +2224,7 @@ mod nesting {
             .parse("= Document Title\n\n=== First Section\n\ncontent\n");
         assert!(
             doc.warnings()
-                .all(|w| !matches!(w.warning, WarningType::SectionHeadingLevelSkipped(..)))
+                .all(|w| !matches!(w.kind, WarningType::SectionHeadingLevelSkipped(..)))
         );
     }
 
@@ -2243,7 +2240,7 @@ mod nesting {
         let warnings: Vec<_> = doc.warnings().collect();
         assert_eq!(warnings.len(), 1);
         assert!(matches!(
-            warnings[0].warning,
+            warnings[0].kind,
             WarningType::SectionHeadingLevelSkipped(0, 2)
         ));
     }
@@ -2258,7 +2255,7 @@ mod nesting {
         assert_eq!(first_section(&doc).section_type(), SectionType::Discrete);
         assert!(
             doc.warnings()
-                .all(|w| !matches!(w.warning, WarningType::SectionHeadingLevelSkipped(..)))
+                .all(|w| !matches!(w.kind, WarningType::SectionHeadingLevelSkipped(..)))
         );
     }
 
@@ -2294,7 +2291,7 @@ mod nesting {
         assert!(
             warnings
                 .iter()
-                .any(|w| matches!(&w.warning, WarningType::SectionHeadingLevelSkipped(2, 4)))
+                .any(|w| matches!(&w.kind, WarningType::SectionHeadingLevelSkipped(2, 4)))
         );
     }
 
@@ -2359,7 +2356,7 @@ mod nesting {
 
         let special_warnings: Vec<&str> = warnings
             .iter()
-            .filter_map(|w| match &w.warning {
+            .filter_map(|w| match &w.kind {
                 WarningType::SpecialSectionCannotHaveNestedSections(style) => Some(style.as_str()),
                 _ => None,
             })
@@ -2384,7 +2381,7 @@ mod nesting {
             .iter()
             .find(|w| {
                 matches!(
-                    &w.warning,
+                    &w.kind,
                     WarningType::SpecialSectionCannotHaveNestedSections(style) if style == "glossary"
                 )
             })
@@ -2392,8 +2389,8 @@ mod nesting {
 
         // Line 8 is `=== Subsection of Glossary`; lines 6 and 7 are the anchor
         // and block title above it.
-        assert_eq!(nested_warning.source.line(), 8);
-        assert_eq!(nested_warning.source.data(), "Subsection of Glossary");
+        assert_eq!(nested_warning.location.line(), 8);
+        assert_eq!(nested_warning.location.data(), "Subsection of Glossary");
     }
 
     // NOTE: The book variant relies on the `book` doctype and its level-0 (`=`)
@@ -3044,12 +3041,12 @@ mod discrete_heading {
 
         let doc = Parser::default()
             .parse("[[install,Install Procedure]]\n[discrete]\n== Install\n\ncontent\n");
-        let reff = doc.catalog().get_ref("install");
+        let reff = doc.catalog().entry("install");
         assert!(reff.is_some());
         assert_eq!(reff.unwrap().reftext.as_deref(), Some("Install Procedure"));
         assert_eq!(
             doc.catalog().resolve_id("Install Procedure"),
-            Some("install".to_string())
+            Some("install")
         );
     }
 
@@ -3078,12 +3075,12 @@ mod discrete_heading {
 
         let doc = Parser::default()
             .parse("[reftext=\"Install Procedure\"]\n[discrete]\n== Install\n\ncontent\n");
-        let reff = doc.catalog().get_ref("_install");
+        let reff = doc.catalog().entry("_install");
         assert!(reff.is_some());
         assert_eq!(reff.unwrap().reftext.as_deref(), Some("Install Procedure"));
         assert_eq!(
             doc.catalog().resolve_id("Install Procedure"),
-            Some("_install".to_string())
+            Some("_install")
         );
     }
 
@@ -6337,9 +6334,9 @@ mod book_doctype {
         // level-0 section at the same line Ruby flags.
         let warnings: Vec<_> = doc.warnings().collect();
         assert!(warnings.iter().any(|w| matches!(
-            w.warning,
+            w.kind,
             WarningType::Level0SectionHeadingNotSupported
-        ) && w.source.line() == 7));
+        ) && w.location.line() == 7));
     }
 
     // NOTE: The remaining book-doctype tests all rely on book parts,

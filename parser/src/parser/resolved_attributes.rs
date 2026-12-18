@@ -425,9 +425,7 @@ impl ResolvedAttributes {
         // table (see [`Parser::effective_attribute`]). Consulted after the
         // per-parser map so a caller-supplied value still wins.
         if name == "max-attribute-value-size" {
-            return Some(max_attribute_value_size_default(
-                self.safe == SafeMode::Secure,
-            ));
+            return Some(max_attribute_value_size_default(self.safe));
         }
         if name == "user-home" {
             return Some(user_home_default(self.safe < SafeMode::Server));

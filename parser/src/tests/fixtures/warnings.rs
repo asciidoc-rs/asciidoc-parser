@@ -4,15 +4,15 @@ use crate::{tests::fixtures::span::Span, warnings::WarningType};
 
 #[derive(Eq, PartialEq)]
 pub(crate) struct Warning {
-    pub source: Span,
-    pub warning: WarningType,
+    pub location: Span,
+    pub kind: WarningType,
 }
 
 impl fmt::Debug for Warning {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_struct("Warning")
-            .field("source", &self.source)
-            .field("warning", &self.warning)
+            .field("location", &self.location)
+            .field("kind", &self.kind)
             .finish()
     }
 }
@@ -36,5 +36,5 @@ impl PartialEq<Warning> for &crate::warnings::Warning<'_> {
 }
 
 fn fixture_eq_observed(fixture: &Warning, observed: &crate::warnings::Warning) -> bool {
-    fixture.source == observed.source && fixture.warning == observed.warning
+    fixture.location == observed.location && fixture.kind == observed.kind
 }

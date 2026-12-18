@@ -588,11 +588,11 @@ mod tests {
             };
 
             assert_eq!(
-                w0.warning,
+                w0.kind,
                 WarningType::SkippingReferenceToMissingAttribute("rev".to_string()),
             );
             assert_eq!(
-                w0.source,
+                w0.location,
                 Span {
                     data: "{rev}",
                     line: 3,
@@ -601,11 +601,11 @@ mod tests {
                 },
             );
             assert_eq!(
-                w1.warning,
+                w1.kind,
                 WarningType::SkippingReferenceToMissingAttribute("date".to_string()),
             );
             assert_eq!(
-                w1.source,
+                w1.location,
                 Span {
                     data: "{date}",
                     line: 3,
@@ -614,11 +614,11 @@ mod tests {
                 },
             );
             assert_eq!(
-                w2.warning,
+                w2.kind,
                 WarningType::SkippingReferenceToMissingAttribute("remark".to_string()),
             );
             assert_eq!(
-                w2.source,
+                w2.location,
                 Span {
                     data: "{remark}",
                     line: 3,
@@ -643,11 +643,11 @@ mod tests {
             };
 
             assert_eq!(
-                warning.warning,
+                warning.kind,
                 WarningType::SkippingReferenceToMissingAttribute("date".to_string()),
             );
             assert_eq!(
-                warning.source,
+                warning.location,
                 Span {
                     data: "{date}",
                     line: 3,
