@@ -906,6 +906,12 @@ fn build_inline_link_node<'src>(
 
     let target = restored.map_or(target, |(restored, _)| restored);
 
+    // The node's own location first: the bracketed text (which an
+    // attribute-list parse below slices) lies after its start, and slicing in
+    // ascending order keeps `slicer` moving forward.
+    let consumed = scheme_m.start()..consumed_end;
+    let location = slicer.source_slice(pieces, consumed.clone());
+
     // The display text becomes the node's children, located at the bracketed
     // text (a formal link) or the node itself (a bare link).
     let text_location_range = raw_text_m.map(|m| m.start()..m.end());
@@ -986,9 +992,6 @@ fn build_inline_link_node<'src>(
     if bare {
         roles.push(CowStr::from("bare"));
     }
-
-    let consumed = scheme_m.start()..consumed_end;
-    let location = slicer.source_slice(pieces, consumed.clone());
 
     let text_location =
         text_location_range.map_or(location, |range| slicer.source_slice(pieces, range));

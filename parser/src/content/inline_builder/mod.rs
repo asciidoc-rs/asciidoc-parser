@@ -3086,6 +3086,7 @@ mod tests {
 
         let fixtures = [
             "https://a.b[x] <https://c.d> link:e[f,role=g] mailto:h@i.j[k] <l@m.n>\n",
+            "https://o.p[q,role=r] https://s.t[\"u, v\",window=_blank] ",
             "xref:a[b] <<c,d>> xref:e[] <<f>> ",
             "footnote:[x] footnote:a[y *z*] footnote:a[] ",
             "image:a.png[] icon:b[] image:c.png[d,10,20] ",
