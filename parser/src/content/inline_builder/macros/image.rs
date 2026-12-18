@@ -16,7 +16,7 @@ use crate::{
     },
     content::inline_builder::{
         fold::{fold_html, fold_stem, render_text},
-        quotes::{LevelContext, LevelSlicer, Piece, charref_entity},
+        quotes::{LevelContext, LevelSlicer, Piece, charref_entity, overlapping_pieces},
         special_chars::Masked,
     },
     inlines::{Image, InlineNode, RawForm, RawOrigin},
@@ -238,15 +238,7 @@ pub(in crate::content::inline_builder) fn range_is_verbatim(
     pieces: &[Piece],
     range: &std::ops::Range<usize>,
 ) -> bool {
-    for piece in pieces {
-        let p_start = piece.s_start;
-        let p_end = piece.s_start + piece.s_len;
-
-        // Skip pieces that do not overlap the range.
-        if p_end <= range.start || p_start >= range.end {
-            continue;
-        }
-
+    for piece in overlapping_pieces(pieces, range) {
         if piece.atomic || piece.synthesized {
             return false;
         }
@@ -275,15 +267,7 @@ pub(in crate::content::inline_builder) fn range_is_verbatim_or_synthesized(
     pieces: &[Piece],
     range: &std::ops::Range<usize>,
 ) -> bool {
-    for piece in pieces {
-        let p_start = piece.s_start;
-        let p_end = piece.s_start + piece.s_len;
-
-        // Skip pieces that do not overlap the range.
-        if p_end <= range.start || p_start >= range.end {
-            continue;
-        }
-
+    for piece in overlapping_pieces(pieces, range) {
         if piece.atomic {
             return false;
         }
@@ -328,15 +312,7 @@ pub(in crate::content::inline_builder) fn range_has_no_opaque_piece(
     pieces: &[Piece],
     range: &std::ops::Range<usize>,
 ) -> bool {
-    for piece in pieces {
-        let p_start = piece.s_start;
-        let p_end = piece.s_start + piece.s_len;
-
-        // Skip pieces that do not overlap the range.
-        if p_end <= range.start || p_start >= range.end {
-            continue;
-        }
-
+    for piece in overlapping_pieces(pieces, range) {
         if !piece.atomic {
             continue;
         }
@@ -404,14 +380,7 @@ pub(in crate::content::inline_builder) fn range_is_substitution_restorable(
     pieces: &[Piece],
     range: &std::ops::Range<usize>,
 ) -> bool {
-    for piece in pieces {
-        let p_end = piece.s_start + piece.s_len;
-
-        // Skip pieces that do not overlap the range.
-        if p_end <= range.start || piece.s_start >= range.end {
-            continue;
-        }
-
+    for piece in overlapping_pieces(pieces, range) {
         if !piece.atomic {
             continue;
         }
@@ -477,15 +446,7 @@ pub(in crate::content::inline_builder) fn range_is_restorable(
     pieces: &[Piece],
     range: &std::ops::Range<usize>,
 ) -> bool {
-    for piece in pieces {
-        let p_start = piece.s_start;
-        let p_end = piece.s_start + piece.s_len;
-
-        // Skip pieces that do not overlap the range.
-        if p_end <= range.start || p_start >= range.end {
-            continue;
-        }
-
+    for piece in overlapping_pieces(pieces, range) {
         if !piece.atomic {
             continue;
         }
@@ -867,14 +828,9 @@ fn masked_default_alt(
     // `range.start`.
     let mut cursor = range.start;
 
-    for piece in pieces {
+    for piece in overlapping_pieces(pieces, range) {
         let p_start = piece.s_start;
         let p_end = piece.s_start + piece.s_len;
-
-        // Skip pieces that do not overlap the range.
-        if p_end <= range.start || p_start >= range.end {
-            continue;
-        }
 
         let Some(value) = nodes
             .get(piece.node_index)
@@ -1083,14 +1039,9 @@ pub(in crate::content::inline_builder) fn tokened_bracket<'a, 'src>(
     // and `>` of a tag), which exist for *recognition* and stand for markup
     // the token already carries whole. Copying them would splice a stray `<`
     // and `>` into the parsed value beside the piece.
-    for piece in pieces {
+    for piece in overlapping_pieces(pieces, range) {
         let p_start = piece.s_start;
         let p_end = piece.s_start + piece.s_len;
-
-        // Skip pieces that do not overlap the range.
-        if p_end <= range.start || p_start >= range.end {
-            continue;
-        }
 
         let lo = p_start.max(range.start);
         let hi = p_end.min(range.end);

@@ -983,6 +983,38 @@ pub(super) struct Piece {
     pub(super) synthesized: bool,
 }
 
+/// The run of `pieces` that overlaps the match-string range `range` — exactly
+/// the pieces with `s_start + s_len > range.start && s_start < range.end`, in
+/// order — found by binary search rather than by walking the whole level.
+///
+/// The macro families' gates and value rebuilds (`range_is_restorable` and its
+/// siblings, `restore_masked_passthroughs`, the tokened-bracket walks) each
+/// ask about one match's own range, so a walk that visits every piece of the
+/// level and skips the ones outside that range makes a level of *n* matches
+/// cost O(*n*²). A paragraph dense with `<<id>>` shorthands is the worst case:
+/// each one contributes four [`CharRef`](InlineNode::CharRef) pieces
+/// (`&lt;&lt;` … `&gt;&gt;`) of its own, so the piece count grows with the
+/// match count.
+///
+/// Sound because a level's pieces are **ordered and disjoint** in the match
+/// string: [`build_match_string`] appends each at the string's current end
+/// (only an opaque span's boundary characters, which belong to no piece, ever
+/// fall between two), and every later rewrite — `LevelContext::shift`, the
+/// `image:` family's `widen_masked_pieces` — moves them in order. So both
+/// `s_start` and `s_start + s_len` are non-decreasing along the slice, and
+/// each half of the overlap test is a prefix predicate `partition_point`
+/// answers. That holds for an empty or inverted range too, so the result is
+/// always exactly the set the linear test selects — which
+/// [`emit_range_from`] and `emit_range_recursing_footnotes` rely on in the
+/// same way.
+pub(super) fn overlapping_pieces<'p>(pieces: &'p [Piece], range: &Range<usize>) -> &'p [Piece] {
+    let lo = pieces.partition_point(|piece| piece.s_start + piece.s_len <= range.start);
+    let rest = pieces.get(lo..).unwrap_or_default();
+
+    let hi = rest.partition_point(|piece| piece.s_start < range.end);
+    rest.get(..hi).unwrap_or_default()
+}
+
 /// Matches `sub` once at this level, wrapping each accepted match in a
 /// [`Styled`] span and leaving everything else in place. Returns whether the
 /// level changed.
@@ -1498,12 +1530,9 @@ pub(in crate::content::inline_builder) fn range_overlaps_synthesized(
     pieces: &[Piece],
     range: &std::ops::Range<usize>,
 ) -> bool {
-    pieces.iter().any(|piece| {
-        let p_start = piece.s_start;
-        let p_end = piece.s_start + piece.s_len;
-
-        piece.synthesized && p_end > range.start && p_start < range.end
-    })
+    overlapping_pieces(pieces, range)
+        .iter()
+        .any(|piece| piece.synthesized)
 }
 
 /// The canonical special-character entity a [`CharRef::Special`] contributes to
@@ -3543,6 +3572,75 @@ mod tests {
         assert_eq!(LevelContext::unshift(prefix, 3, 0..2), 0..1);
         assert_eq!(LevelContext::unshift(prefix, 3, 3..5), 2..3);
         assert_eq!(LevelContext::unshift(prefix, 3, 4..5), 3..3);
+    }
+
+    #[test]
+    fn overlapping_pieces_selects_exactly_what_the_linear_overlap_test_does() {
+        // The binary search must pick out the same pieces, in the same order,
+        // as the per-piece test the macro families used to apply to the whole
+        // level: `s_start + s_len > start && s_start < end`. Checked over every
+        // range, empty and inverted ones included, on a hand-built level with a
+        // zero-length piece, a byte that belongs to no piece (an opaque span's
+        // boundary character), and a range running past the end. Then on a
+        // real level the builder produced, both as built and once shifted.
+        use super::{LevelContext, Piece, build_match_string, overlapping_pieces};
+        use crate::Parser;
+
+        fn piece(s_start: usize, s_len: usize) -> Piece {
+            Piece {
+                node_index: s_start,
+                s_start,
+                s_len,
+                src_offset: s_start,
+                src_len: s_len,
+                atomic: false,
+                synthesized: false,
+            }
+        }
+
+        fn assert_agrees(pieces: &[Piece], len: usize) {
+            for start in 0..=len + 1 {
+                for end in 0..=len + 1 {
+                    let linear: Vec<(usize, usize)> = pieces
+                        .iter()
+                        .filter(|p| p.s_start + p.s_len > start && p.s_start < end)
+                        .map(|p| (p.s_start, p.s_len))
+                        .collect();
+
+                    let searched: Vec<(usize, usize)> = overlapping_pieces(pieces, &(start..end))
+                        .iter()
+                        .map(|p| (p.s_start, p.s_len))
+                        .collect();
+
+                    assert_eq!(searched, linear, "range {start}..{end}");
+                }
+            }
+        }
+
+        assert_agrees(&[], 3);
+
+        let hand_built = [
+            piece(0, 2),
+            piece(2, 0),
+            piece(2, 1),
+            piece(4, 1),
+            piece(5, 3),
+        ];
+        assert_agrees(&hand_built, 8);
+
+        let source = Span::new("x <<a>> *b* <<c,d>> `e` +f+ y");
+        let nodes = super::super::build(source, &Parser::default(), None);
+        let (s, pieces) = build_match_string(&nodes, Masked::UNKNOWN);
+        // A real multi-piece level, not a lone `Text` run.
+        assert!(pieces.len() > 5);
+        assert_agrees(&pieces, s.len());
+
+        let shifted_context = LevelContext {
+            before: Some('>'),
+            after: None,
+        };
+        let (s, pieces) = shifted_context.shift(s, pieces);
+        assert_agrees(&pieces, s.len());
     }
 
     #[test]
