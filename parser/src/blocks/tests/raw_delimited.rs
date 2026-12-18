@@ -2283,3 +2283,163 @@ mod source_linenums {
         assert_eq!(facts("[,py]\n```\nx\n```\n"), source(None, None));
     }
 }
+
+mod blank_edge_lines {
+    use crate::{
+        Document, Parser,
+        blocks::{Block, FindBlocks, IsBlock},
+        inlines::InlineNode,
+    };
+
+    fn first_block(doc: &Document) -> &Block<'_> {
+        doc.child_blocks().next().unwrap()
+    }
+
+    fn rendered(source: &str) -> String {
+        let doc = Parser::default().parse(source);
+        first_block(&doc)
+            .rendered_html_content()
+            .unwrap()
+            .to_string()
+    }
+
+    #[test]
+    fn literal_block_strips_leading_and_trailing_blank_lines() {
+        let doc = Parser::default().parse("....\n\n\n  first line\n\nlast line\n\n\n....\n");
+        let Block::RawDelimited(block) = first_block(&doc) else {
+            panic!("expected a raw delimited block");
+        };
+
+        assert_eq!(block.content().rendered_html(), "  first line\n\nlast line");
+
+        // The source span is unchanged: only the content's text is trimmed.
+        assert_eq!(
+            block.content().original().data(),
+            "\n\n  first line\n\nlast line\n\n"
+        );
+
+        // The tree is trimmed too, and a verbatim run's location follows it.
+        let [InlineNode::Text { value, location }] = block.content().inlines() else {
+            panic!(
+                "expected a single text node: {:?}",
+                block.content().inlines()
+            );
+        };
+        assert_eq!(value.as_str(), "  first line\n\nlast line");
+        assert_eq!(location.data(), "  first line\n\nlast line");
+        assert_eq!(location.line(), 4);
+    }
+
+    #[test]
+    fn line_emptied_by_substitution_is_stripped() {
+        assert_eq!(
+            rendered(
+                "[subs=\"attributes\"]\n....\n\n\n  first line\n\nlast line\n\n{empty}\n\n....\n"
+            ),
+            "  first line\n\nlast line"
+        );
+
+        assert_eq!(
+            rendered("[subs=\"attributes\"]\n....\n{empty}\n\nfirst line\n....\n"),
+            "first line"
+        );
+    }
+
+    #[test]
+    fn blank_line_inside_attribute_value_is_stripped() {
+        // The attribute value is `foo +\n`, so the trailing blank line comes
+        // from the expansion itself; the expanded text keeps its coarser
+        // `{a}` location.
+        let doc = Parser::default()
+            .parse(":a: foo + \\\n{empty}\n\n[subs=\"attributes\"]\n....\n{a}\n....\n");
+        let Block::RawDelimited(block) = first_block(&doc) else {
+            panic!("expected a raw delimited block");
+        };
+
+        assert_eq!(block.content().rendered_html(), "foo +");
+
+        let [InlineNode::Text { value, location }] = block.content().inlines() else {
+            panic!(
+                "expected a single text node: {:?}",
+                block.content().inlines()
+            );
+        };
+        assert_eq!(value.as_str(), "foo +");
+        assert_eq!(location.data(), "{a}");
+    }
+
+    #[test]
+    fn whitespace_only_lines_are_blank() {
+        assert_eq!(
+            rendered("[subs=\"attributes\"]\n....\n{sp}\nfoo\n{sp}{sp}\n....\n"),
+            "foo"
+        );
+    }
+
+    #[test]
+    fn indentation_of_first_content_line_is_kept() {
+        assert_eq!(
+            rendered("[subs=\"attributes\"]\n....\n{sp}\n{sp}{sp}foo\n....\n"),
+            "  foo"
+        );
+    }
+
+    #[test]
+    fn single_blank_line_is_kept() {
+        // As in Asciidoctor, a single line is never trimmed.
+        assert_eq!(rendered("[subs=\"attributes\"]\n....\n{sp}\n....\n"), " ");
+    }
+
+    #[test]
+    fn content_of_only_blank_lines_becomes_empty() {
+        let doc = Parser::default().parse("[subs=\"attributes\"]\n....\n{sp}\n\n{sp}\n....\n");
+        let Block::RawDelimited(block) = first_block(&doc) else {
+            panic!("expected a raw delimited block");
+        };
+
+        assert_eq!(block.content().rendered_html(), "");
+        assert!(block.content().inlines().is_empty());
+    }
+
+    #[test]
+    fn pass_block_strips_leading_and_trailing_blank_lines() {
+        assert_eq!(rendered("++++\n\n<p>x</p>\n\n++++"), "<p>x</p>");
+        assert_eq!(rendered("++++\n<p>\n\n\n++++"), "<p>");
+        assert_eq!(rendered("[pass]\n--\n\n<p>x</p>\n\n--\n"), "<p>x</p>");
+    }
+
+    #[test]
+    fn stem_block_strips_leading_and_trailing_blank_lines() {
+        assert_eq!(rendered("[stem]\n++++\n\nx^2\n\n++++\n"), "x^2");
+    }
+
+    #[test]
+    fn listing_block_keeps_callouts_at_edges() {
+        assert_eq!(
+            rendered("----\n\nx <1>\ny <2>\n\n----\n"),
+            "x <b class=\"conum\">(1)</b>\ny <b class=\"conum\">(2)</b>"
+        );
+    }
+
+    #[test]
+    fn comment_block_keeps_blank_lines() {
+        assert_eq!(rendered("////\n\nhidden\n\n////\n"), "\nhidden\n");
+    }
+
+    #[test]
+    fn trim_survives_cross_reference_resolution() {
+        let doc =
+            Parser::default().parse("[subs=\"+macros\"]\n----\n\n\n<<x>>\n\n----\n\n[#x]\n== X\n");
+        let Block::RawDelimited(block) = first_block(&doc) else {
+            panic!("expected a raw delimited block");
+        };
+
+        assert_eq!(block.content().rendered_html(), "<a href=\"#x\">X</a>");
+        assert_eq!(
+            block
+                .content()
+                .render_with(&crate::parser::HtmlInlineRenderer::new()),
+            "<a href=\"#x\">X</a>"
+        );
+    }
+}

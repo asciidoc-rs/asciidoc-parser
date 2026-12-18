@@ -2661,12 +2661,6 @@ mod preformatted_blocks {
         assert_eq!(pre_text(&doc), "line one\n\nline two\n\nline three");
     }
 
-    // NOTE: divergence from Asciidoctor. Asciidoctor strips the leading and
-    // trailing blank lines of a verbatim block (here yielding
-    // "  first line\n\nlast line"); this crate preserves them. Kept
-    // `#[ignore]`d with the Ruby-intended pre text.
-    // TODO(#1581): strip leading/trailing blank lines of verbatim blocks.
-    #[ignore]
     #[test]
     fn should_strip_leading_and_trailing_blank_lines_when_converting_verbatim_block() {
         verifies!(
@@ -3852,11 +3846,6 @@ mod passthrough_blocks {
         assert_xpath(&doc, "//a[@href=\"http://asciidoc.org\"]", 1);
     }
 
-    // NOTE: divergence from Asciidoctor. Asciidoctor strips the leading and
-    // trailing blank lines of a raw (passthrough) block; this crate preserves
-    // them. Kept `#[ignore]`d with the Ruby-intended converted result.
-    // TODO(#1581): strip leading/trailing blank lines of raw blocks.
-    #[ignore]
     #[test]
     fn should_strip_leading_and_trailing_blank_lines_when_converting_raw_block() {
         verifies!(

@@ -105,7 +105,7 @@ The remaining lines define a block's content.
                     col: 1,
                     offset: 5,
                 },
-                rendered: "\n\nThis text will be treated as verbatim content.\n\n",
+                rendered: "This text will be treated as verbatim content.",
             },
             content_model: ContentModel::Verbatim,
             context: "literal",

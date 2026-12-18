@@ -335,6 +335,15 @@ impl<'src> RawDelimitedBlock<'src> {
 
                 substitution_group.apply(&mut content, parser, attrlist.as_ref());
 
+                // As in Asciidoctor's `Block#content`, a verbatim or raw
+                // block's content loses its leading and trailing blank lines
+                // once the substitutions have run, so a line that only becomes
+                // empty through them (`{empty}`) goes too. A comment block is
+                // never rendered, so its retained text is left as written.
+                if context != "comment" {
+                    content.strip_blank_edge_lines(parser);
+                }
+
                 return Some(MatchAndWarnings {
                     item: Some(MatchedItem {
                         item: Self {
