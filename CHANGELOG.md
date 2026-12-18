@@ -7,6 +7,74 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 As of January 2026 and until the 1.0.0 version is released, I will only make minor version changes (incrementing the x in 0.x.0) if breaking changes are made (including changing the minimum supported Rust version). Features will now result in a patch version change (incrementing the y in 0.x.y). This brings us into closer compliance with typical SemVer practice (and follows the default behavior of release-plz).
 
+## [0.32.0](https://github.com/asciidoc-rs/asciidoc-parser/compare/v0.31.3...v0.32.0)
+_18 December 2026_
+
+### Added
+
+* [**breaking**] Pass inline nodes to render_styled, render_stem and render_anchor ([#1535](https://github.com/asciidoc-rs/asciidoc-parser/pull/1535))
+* [**breaking**] Mark all-public-field structs as #[non_exhaustive] (close #1447) ([#1531](https://github.com/asciidoc-rs/asciidoc-parser/pull/1531))
+* [**breaking**] Pass a context struct to IncludeFileHandler and DocinfoFileHandler ([#1532](https://github.com/asciidoc-rs/asciidoc-parser/pull/1532))
+* [**breaking**] Make public accessor naming consistent (close #1455) ([#1533](https://github.com/asciidoc-rs/asciidoc-parser/pull/1533))
+* [**breaking**] Seal the `IsBlock` trait ([#1529](https://github.com/asciidoc-rs/asciidoc-parser/pull/1529))
+* Add missing standard derives and Parser config getters ([#1534](https://github.com/asciidoc-rs/asciidoc-parser/pull/1534))
+* [**breaking**] Rename public types whose names collide across modules (close #1454) ([#1528](https://github.com/asciidoc-rs/asciidoc-parser/pull/1528))
+* [**breaking**] Make `CowStr` opaque (close #1501) ([#1526](https://github.com/asciidoc-rs/asciidoc-parser/pull/1526))
+* [**breaking**] Drop the parser argument from render_with and resolve_references ([#1525](https://github.com/asciidoc-rs/asciidoc-parser/pull/1525))
+* [**breaking**] Make `Parser` `Send` and require `Send + Sync` handlers ([#1513](https://github.com/asciidoc-rs/asciidoc-parser/pull/1513))
+* Implement Display and Error for StringTooLongError ([#1520](https://github.com/asciidoc-rs/asciidoc-parser/pull/1520))
+* [**breaking**] Mark public enums likely to grow as `#[non_exhaustive]` ([#1503](https://github.com/asciidoc-rs/asciidoc-parser/pull/1503))
+* Give HtmlInlineRenderer a constructor
+* [**breaking**] Remove the unused lifetime parameter from `Document` ([#1486](https://github.com/asciidoc-rs/asciidoc-parser/pull/1486))
+
+### Documented
+
+* Correct RenderContext::has_attribute doc comment ([#1542](https://github.com/asciidoc-rs/asciidoc-parser/pull/1542))
+* Correct when `Content` retains its render attributes ([#1521](https://github.com/asciidoc-rs/asciidoc-parser/pull/1521))
+* Remove internal details from public API docs ([#1508](https://github.com/asciidoc-rs/asciidoc-parser/pull/1508))
+
+### Fixed
+
+* Make a level dense with passthroughs parse in linear time ([#1544](https://github.com/asciidoc-rs/asciidoc-parser/pull/1544))
+* Make dense xref shorthands linear ([#1543](https://github.com/asciidoc-rs/asciidoc-parser/pull/1543))
+* Treat a bracketed line that cannot start an attribute list as text ([#1545](https://github.com/asciidoc-rs/asciidoc-parser/pull/1545))
+* Make dense quoted text and macro rebuilds linear ([#1541](https://github.com/asciidoc-rs/asciidoc-parser/pull/1541))
+* Treat a line starting with an inline anchor as paragraph text ([#1538](https://github.com/asciidoc-rs/asciidoc-parser/pull/1538))
+* Keep unclosed quote marks from making the quotes step quadratic ([#1539](https://github.com/asciidoc-rs/asciidoc-parser/pull/1539))
+* Make dense character replacements linear (close #1462) ([#1537](https://github.com/asciidoc-rs/asciidoc-parser/pull/1537))
+* Share attribute-table snapshots structurally to stop quadratic memory growth ([#1536](https://github.com/asciidoc-rs/asciidoc-parser/pull/1536))
+* Cap nested passthrough builds and document inline depth bounds ([#1530](https://github.com/asciidoc-rs/asciidoc-parser/pull/1530))
+* Cap attribute values by default in Safe and Server modes (close #1464) ([#1540](https://github.com/asciidoc-rs/asciidoc-parser/pull/1540))
+* Detect source blocks in test renderer from the resolved style ([#1524](https://github.com/asciidoc-rs/asciidoc-parser/pull/1524))
+* [**breaking**] Stop tying accessor receivers to the source lifetime ([#1519](https://github.com/asciidoc-rs/asciidoc-parser/pull/1519))
+* Deflake timing tests and keep invalid anchor lines in paragraphs ([#1523](https://github.com/asciidoc-rs/asciidoc-parser/pull/1523))
+* Honor the nowrap option and prewrap attribute on verbatim blocks ([#1517](https://github.com/asciidoc-rs/asciidoc-parser/pull/1517))
+* Reduce per-block memory overhead ([#1512](https://github.com/asciidoc-rs/asciidoc-parser/pull/1512))
+* Render listing block captions in the test HTML renderer ([#1516](https://github.com/asciidoc-rs/asciidoc-parser/pull/1516))
+* Make `AsciiDocCell` opaque and stop leaking `self_cell` types ([#1509](https://github.com/asciidoc-rs/asciidoc-parser/pull/1509))
+* Require both blocks from the combined parse in the metadata-scan test
+* Make the metadata-scan timing test independent of machine speed
+* Ship LICENSE-MIT and LICENSE-APACHE in the published crate ([#1507](https://github.com/asciidoc-rs/asciidoc-parser/pull/1507))
+* Roll back anchors registered while looking ahead
+* Evaluate counters and footnotes once when looking ahead in lists
+* Number out-of-sequence sections by nesting depth, not heading level ([#1495](https://github.com/asciidoc-rs/asciidoc-parser/pull/1495))
+* Include positional and quoted roles in `Styled::roles` ([#1490](https://github.com/asciidoc-rs/asciidoc-parser/pull/1490))
+* Number sections in an AsciiDoc cell independently of the parent ([#1493](https://github.com/asciidoc-rs/asciidoc-parser/pull/1493))
+* [**breaking**] Number special sections only when `sectnums` is `all` ([#1491](https://github.com/asciidoc-rs/asciidoc-parser/pull/1491))
+* Preserve document-relative spans during header substitution ([#1489](https://github.com/asciidoc-rs/asciidoc-parser/pull/1489))
+* Clamp a table's column count to bound memory use ([#1487](https://github.com/asciidoc-rs/asciidoc-parser/pull/1487))
+* Bound total include expansion with a budget and recursion check ([#1484](https://github.com/asciidoc-rs/asciidoc-parser/pull/1484))
+* Read link schemes as a browser does and check xref destinations ([#1483](https://github.com/asciidoc-rs/asciidoc-parser/pull/1483))
+* Clamp include indent and tabsize widths to prevent allocation abort ([#1482](https://github.com/asciidoc-rs/asciidoc-parser/pull/1482))
+* Make allow-uri-read and the safe-mode-* flags API-only ([#1481](https://github.com/asciidoc-rs/asciidoc-parser/pull/1481))
+
+### Other
+
+* Merge pull request #1515 from asciidoc-rs/claude/flaky-metadata-scan-test
+* Merge pull request #1510 from asciidoc-rs/claude/friendly-gauss-gsgug4
+* Merge remote-tracking branch 'origin/main' into claude/flaky-metadata-scan-test
+* Merge pull request #1511 from asciidoc-rs/claude/clever-albattani-58v3xc
+
 ## [0.31.3](https://github.com/asciidoc-rs/asciidoc-parser/compare/v0.31.2...v0.31.3)
 _15 December 2026_
 
