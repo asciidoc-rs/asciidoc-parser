@@ -512,7 +512,11 @@ fn parse_lines<'src>(
                 break;
             }
 
-            if interrupts_paragraph(&line) {
+            // A paragraph with an explicit verbatim style reads every line up
+            // to the next blank line (or `+`) as text, as Asciidoctor's
+            // `build_block` with the `:verbatim` content model does, so an
+            // attribute list, an anchor, or a delimiter line is kept.
+            if !explicit_verbatim_style && interrupts_paragraph(&line) {
                 break;
             }
         }

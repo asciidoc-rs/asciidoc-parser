@@ -2925,6 +2925,80 @@ mod verbatim_paragraph_block_starts {
     }
 
     #[test]
+    fn later_block_lines_stay_verbatim() {
+        // Past the first line, a delimiter, an attribute list, an anchor, a
+        // block title, a comment, or an attribute entry is text too: the
+        // paragraph runs to the next blank line. (The first lines are long
+        // enough that a delimiter below them can't be a setext section
+        // underline, which Asciidoctor would try first.)
+        assert_eq!(
+            verbatim("[source]\n* a long line\n----\ncode\n----"),
+            (
+                SimpleBlockStyle::Source,
+                "* a long line\n----\ncode\n----".to_string()
+            )
+        );
+        assert_eq!(
+            verbatim("[listing]\na long line\n====\nb\n===="),
+            (
+                SimpleBlockStyle::Listing,
+                "a long line\n====\nb\n====".to_string()
+            )
+        );
+        assert_eq!(
+            verbatim("[listing]\na long line\n--\nb"),
+            (SimpleBlockStyle::Listing, "a long line\n--\nb".to_string())
+        );
+        assert_eq!(
+            verbatim("[literal]\na\n....\nb\n...."),
+            (SimpleBlockStyle::Literal, "a\n....\nb\n....".to_string())
+        );
+        assert_eq!(
+            verbatim("[source]\na\n|===\n|x\n|==="),
+            (SimpleBlockStyle::Source, "a\n|===\n|x\n|===".to_string())
+        );
+        assert_eq!(
+            verbatim("[source]\na\n[foo]\nb"),
+            (SimpleBlockStyle::Source, "a\n[foo]\nb".to_string())
+        );
+        assert_eq!(
+            verbatim("[source]\na\n[[id]]\nb"),
+            (SimpleBlockStyle::Source, "a\n[[id]]\nb".to_string())
+        );
+        assert_eq!(
+            verbatim("[source]\na\n.Title\nb"),
+            (SimpleBlockStyle::Source, "a\n.Title\nb".to_string())
+        );
+        assert_eq!(
+            verbatim("[source]\na\n// c\nb"),
+            (SimpleBlockStyle::Source, "a\n// c\nb".to_string())
+        );
+        assert_eq!(
+            verbatim("[source]\na\n:foo: bar\nb"),
+            (SimpleBlockStyle::Source, "a\n:foo: bar\nb".to_string())
+        );
+    }
+
+    #[test]
+    fn list_continuation_line_still_ends_it() {
+        let doc = Parser::default().parse("[source]\na long line\n+\nb");
+        let blocks: Vec<_> = doc.child_blocks().collect();
+        assert_eq!(blocks.len(), 2);
+
+        let Block::Simple(listing) = blocks[0] else {
+            panic!("expected a simple block, got {:?}", blocks[0]);
+        };
+        assert_eq!(listing.style(), SimpleBlockStyle::Source);
+        assert_eq!(listing.content().rendered_html(), "a long line");
+
+        let Block::Simple(after) = blocks[1] else {
+            panic!("expected a simple block, got {:?}", blocks[1]);
+        };
+        assert_eq!(after.style(), SimpleBlockStyle::Paragraph);
+        assert_eq!(after.content().rendered_html(), "+\nb");
+    }
+
+    #[test]
     fn attached_to_list_item() {
         let doc = Parser::default().parse("* item\n+\n[source]\nNOTE: x\n- y");
         assert_eq!(doc.warnings().count(), 0);
