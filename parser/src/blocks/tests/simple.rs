@@ -3097,3 +3097,126 @@ mod verbatim_paragraph_block_starts {
         assert!(matches!(blocks[0], Block::List(_)));
     }
 }
+
+mod continuation_verbatim_paragraph_list_boundary {
+    //! A `[source]`, `[listing]`, or `[literal]` paragraph attached to a list
+    //! item by a `+` continuation ends at a flush-left sibling list marker,
+    //! because the list item ends there (asciidoc-rs/asciidoc-parser#1570).
+    //! Expected values were checked against Asciidoctor 2.0.26.
+
+    use pretty_assertions_sorted::assert_eq;
+
+    use crate::{
+        Parser,
+        blocks::{Block, FindBlocks, SimpleBlockStyle},
+    };
+
+    /// One simple block inside a list item: its style and rendered content.
+    type Item = Vec<(SimpleBlockStyle, String)>;
+
+    /// The items of the document's only block, which must be a list, after
+    /// checking that the parse recorded no warnings. Each item is the list of
+    /// the simple blocks it holds.
+    fn list_items(source: &str) -> Vec<Item> {
+        let doc = Parser::default().parse(source);
+        assert_eq!(doc.warnings().count(), 0, "warnings for {source:?}");
+
+        let blocks: Vec<_> = doc.child_blocks().collect();
+        assert_eq!(blocks.len(), 1, "blocks for {source:?}");
+        let Block::List(list) = blocks[0] else {
+            panic!("expected a list for {source:?}, got {:?}", blocks[0]);
+        };
+
+        list.child_blocks()
+            .map(|item| {
+                item.child_blocks()
+                    .map(|block| match block {
+                        Block::Simple(simple) => {
+                            (simple.style(), simple.content().rendered_html().to_string())
+                        }
+                        other => panic!("expected a simple block for {source:?}, got {other:?}"),
+                    })
+                    .collect()
+            })
+            .collect()
+    }
+
+    fn p(text: &str) -> (SimpleBlockStyle, String) {
+        (SimpleBlockStyle::Paragraph, text.to_string())
+    }
+
+    fn styled(style: SimpleBlockStyle, text: &str) -> (SimpleBlockStyle, String) {
+        (style, text.to_string())
+    }
+
+    #[test]
+    fn source_stops_at_sibling() {
+        assert_eq!(
+            list_items("* a\n+\n[source]\nx\n* b"),
+            vec![
+                vec![p("a"), styled(SimpleBlockStyle::Source, "x")],
+                vec![p("b")],
+            ]
+        );
+    }
+
+    #[test]
+    fn listing_stops_at_sibling() {
+        assert_eq!(
+            list_items("* a\n+\n[listing]\nx\n* b"),
+            vec![
+                vec![p("a"), styled(SimpleBlockStyle::Listing, "x")],
+                vec![p("b")],
+            ]
+        );
+    }
+
+    #[test]
+    fn literal_stops_at_sibling() {
+        assert_eq!(
+            list_items("* a\n+\n[literal]\nx\n* b"),
+            vec![
+                vec![p("a"), styled(SimpleBlockStyle::Literal, "x")],
+                vec![p("b")],
+            ]
+        );
+    }
+
+    #[test]
+    fn source_stops_at_sibling_term() {
+        assert_eq!(
+            list_items("t:: a\n+\n[source]\nx\nu:: b"),
+            vec![
+                vec![p("a"), styled(SimpleBlockStyle::Source, "x")],
+                vec![p("b")],
+            ]
+        );
+    }
+
+    #[test]
+    fn indented_content_keeps_sibling_marker() {
+        assert_eq!(
+            list_items("* a\n+\n[source]\n  x\n* b"),
+            vec![vec![p("a"), styled(SimpleBlockStyle::Source, "  x\n* b")]]
+        );
+    }
+
+    #[test]
+    fn deeper_marker_is_text() {
+        assert_eq!(
+            list_items("* a\n+\n[source]\nx\n** b"),
+            vec![vec![p("a"), styled(SimpleBlockStyle::Source, "x\n** b")]]
+        );
+    }
+
+    #[test]
+    fn blank_line_before_sibling() {
+        assert_eq!(
+            list_items("* a\n+\n[source]\nx\n\n* b"),
+            vec![
+                vec![p("a"), styled(SimpleBlockStyle::Source, "x")],
+                vec![p("b")],
+            ]
+        );
+    }
+}

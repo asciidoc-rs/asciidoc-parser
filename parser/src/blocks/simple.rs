@@ -574,6 +574,23 @@ fn parse_lines<'src>(
                 break;
             }
 
+            // A verbatim paragraph attached to a list item by a `+`
+            // continuation ends at a sibling or ancestor list marker, because
+            // the list item ends there: Asciidoctor's
+            // `read_lines_for_list_item` stops at that marker before the
+            // paragraph is read. Indented content is read as one literal run up
+            // to the next blank line, so a marker inside it is text.
+            if explicit_verbatim_style
+                && preserve_literal_indent
+                && first_line_indent == 0
+                && let Some(marker_mi) = ListItemMarker::parse(line, parser)
+                && parent_list_markers
+                    .iter()
+                    .any(|p| p.is_match_for(&marker_mi.item))
+            {
+                break;
+            }
+
             if line.data() == "+" {
                 break;
             }
