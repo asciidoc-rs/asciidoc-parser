@@ -573,6 +573,32 @@ impl<'src> ElementAttribute<'src> {
         shorthand.into_attribute(self.positional_index)
     }
 
+    /// Return a copy of this first-position attribute with its block style
+    /// set to `style`, retaining its ID, role, and option shorthand items.
+    /// Used to restyle a block that acquires a style implicitly, such as a
+    /// listing block promoted to a source block by the `source-language`
+    /// document attribute.
+    pub(crate) fn with_block_style(&self, style: &str) -> Self {
+        let mut shorthand = BlockStyleShorthand::of(self);
+        shorthand.set_block_style(style);
+        shorthand.into_attribute(self.positional_index)
+    }
+
+    /// Synthesize a named `language` attribute: the source language a source
+    /// block acquires from its fence or from the `source-language` document
+    /// attribute rather than from its own attribute list.
+    pub(crate) fn synthesized_language(value: CowStr<'src>) -> Self {
+        Self {
+            name: Some(CowStr::from("language")),
+            value,
+            shorthand_item_indices: vec![],
+            positional_index: None,
+            value_is_quoted: false,
+            value_content: None,
+            restored_value_ranges: vec![],
+        }
+    }
+
     /// Synthesize a named `role` attribute whose value is the space-separated
     /// list of resolved roles. Used while merging block attribute lines to
     /// record the roles resolved under Asciidoctor's running model (a formal
@@ -679,6 +705,11 @@ impl BlockStyleShorthand {
     /// Return the block style, if any.
     pub(crate) fn block_style(&self) -> Option<&str> {
         self.block_style.as_deref()
+    }
+
+    /// Replace the block style.
+    pub(crate) fn set_block_style(&mut self, block_style: &str) {
+        self.block_style = Some(block_style.to_string());
     }
 
     /// Merge the first-position attribute of a later block attribute line,

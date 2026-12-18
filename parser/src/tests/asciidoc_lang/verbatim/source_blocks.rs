@@ -193,12 +193,27 @@ include::example$source.adoc[tag=src-implied]
                 anchor_reftext: None,
                 attrlist: Some(Attrlist {
                     // The leading comma leaves position 1 blank (a `nil` slot),
-                    // so only the language (`ruby`, at position 2) is stored.
-                    attributes: &[ElementAttribute {
-                        name: None,
-                        value: "ruby",
-                        shorthand_items: &[],
-                    }],
+                    // so the language (`ruby`, at position 2) promotes the
+                    // listing block to a source block: a `source` style is
+                    // synthesized at position 1 and the language is recorded as
+                    // a named `language` attribute.
+                    attributes: &[
+                        ElementAttribute {
+                            name: None,
+                            value: "source",
+                            shorthand_items: &["source"],
+                        },
+                        ElementAttribute {
+                            name: None,
+                            value: "ruby",
+                            shorthand_items: &[],
+                        },
+                        ElementAttribute {
+                            name: Some("language"),
+                            value: "ruby",
+                            shorthand_items: &[],
+                        },
+                    ],
                     anchor: None,
                     source: Span {
                         data: ",ruby",
@@ -293,12 +308,27 @@ include::example$source.adoc[tag=src-inc]
             anchor_reftext: None,
             attrlist: Some(Attrlist {
                 // The leading comma leaves position 1 blank (a `nil` slot), so
-                // only the language (`ruby`, at position 2) is stored.
-                attributes: &[ElementAttribute {
-                    name: None,
-                    value: "ruby",
-                    shorthand_items: &[],
-                }],
+                // the language (`ruby`, at position 2) promotes the listing
+                // block to a source block: a `source` style is synthesized at
+                // position 1 and the language is recorded as a named
+                // `language` attribute.
+                attributes: &[
+                    ElementAttribute {
+                        name: None,
+                        value: "source",
+                        shorthand_items: &["source"],
+                    },
+                    ElementAttribute {
+                        name: None,
+                        value: "ruby",
+                        shorthand_items: &[],
+                    },
+                    ElementAttribute {
+                        name: Some("language"),
+                        value: "ruby",
+                        shorthand_items: &[],
+                    },
+                ],
                 anchor: None,
                 source: Span {
                     data: ",ruby",

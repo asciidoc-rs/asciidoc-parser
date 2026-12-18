@@ -477,6 +477,40 @@ impl<'src> Attrlist<'src> {
         }
     }
 
+    /// Return this list restyled as a source block's: the first positional
+    /// attribute's block style becomes `source` (its ID, role, and option
+    /// shorthand items are kept), or a `source` style attribute is inserted
+    /// when the list has no first positional attribute.
+    pub(crate) fn with_source_style(mut self) -> Self {
+        if let Some(first) = self
+            .attributes
+            .iter_mut()
+            .find(|attr| attr.positional_index() == Some(1))
+        {
+            *first = first.with_block_style("source");
+        } else {
+            self.attributes
+                .insert(0, ElementAttribute::synthesized_source_style());
+        }
+        self
+    }
+
+    /// Return this list with its `language` set to `language`: any named
+    /// `language` attribute is replaced by one carrying the new value, as
+    /// Asciidoctor assigns `attributes['language']`.
+    ///
+    /// A named attribute takes precedence over the second positional attribute
+    /// when the language is read (see
+    /// [`named_or_positional_attribute`](Self::named_or_positional_attribute)),
+    /// so the result reads back as `language` either way.
+    pub(crate) fn with_language(mut self, language: CowStr<'src>) -> Self {
+        self.attributes
+            .retain(|attr| attr.name_str() != Some("language"));
+        self.attributes
+            .push(ElementAttribute::synthesized_language(language));
+        self
+    }
+
     /// Return a mutable reference to the positional attribute at (1-based)
     /// Asciidoctor position `n` — the position recorded on each attribute, not
     /// its ordinal among stored positionals (the two differ once named entries

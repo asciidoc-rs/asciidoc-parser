@@ -2642,3 +2642,76 @@ fn source_paragraph_resolves_to_listing_context() {
     assert_eq!(block.resolved_context().as_ref(), "listing");
     assert_eq!(block.declared_style(), Some("source"));
 }
+
+mod source_language {
+    //! A `source` paragraph with no language of its own takes its language
+    //! from the `source-language` document attribute. A paragraph is never
+    //! promoted to a source block: an unstyled or `[listing]` paragraph stays
+    //! as it is. Expected values were checked against Asciidoctor 2.0.26.
+
+    use pretty_assertions_sorted::assert_eq;
+
+    use crate::{
+        Parser,
+        blocks::{Block, FindBlocks, IsBlock, SimpleBlockStyle},
+    };
+
+    /// The style and language of the document's last paragraph.
+    fn facts(source: &str) -> (SimpleBlockStyle, Option<String>) {
+        let doc = Parser::default().parse(source);
+        let block = doc
+            .descendant_blocks()
+            .filter(|block| matches!(block, Block::Simple(_)))
+            .last()
+            .unwrap();
+        let Block::Simple(simple) = block else {
+            unreachable!()
+        };
+        let language = block
+            .attrlist()
+            .and_then(|a| a.named_or_positional_attribute("language", 2))
+            .map(|a| a.value().to_string());
+        (simple.style(), language)
+    }
+
+    #[test]
+    fn source_paragraph_takes_source_language() {
+        assert_eq!(
+            facts(":source-language: ruby\n\n[source]\nx\n"),
+            (SimpleBlockStyle::Source, Some("ruby".to_string()))
+        );
+    }
+
+    #[test]
+    fn source_paragraph_keeps_its_own_language() {
+        assert_eq!(
+            facts(":source-language: ruby\n\n[source,py]\nx\n"),
+            (SimpleBlockStyle::Source, Some("py".to_string()))
+        );
+        assert_eq!(facts("[source]\nx\n"), (SimpleBlockStyle::Source, None));
+    }
+
+    #[test]
+    fn other_paragraphs_are_not_promoted() {
+        assert_eq!(
+            facts(":source-language: ruby\n\n[listing]\nx\n"),
+            (SimpleBlockStyle::Listing, None)
+        );
+        assert_eq!(
+            facts(":source-language: ruby\n\nx\n"),
+            (SimpleBlockStyle::Paragraph, None)
+        );
+        assert_eq!(
+            facts(":source-language: ruby\n\n.Title\nx\n"),
+            (SimpleBlockStyle::Paragraph, None)
+        );
+    }
+
+    #[test]
+    fn source_indent_applies_to_source_paragraph_under_source_language() {
+        let doc = Parser::default()
+            .parse(":source-language: ruby\n:source-indent: 1\n\n[source]\n    a\n");
+        let block = doc.child_blocks().next().unwrap();
+        assert_eq!(block.rendered_html_content(), Some(" a"));
+    }
+}
