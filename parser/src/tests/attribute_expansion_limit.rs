@@ -265,3 +265,110 @@ fn a_rolled_back_look_ahead_refunds_what_it_spent() {
         ExpansionCharge::Expand
     );
 }
+
+#[test]
+fn a_displayed_counter_is_charged_like_a_reference() {
+    // A counter advanced from an attribute value keeps that value's length,
+    // so it amplifies just as a plain reference to it does. The third
+    // five-byte value would pass the ten-byte limit, so that directive stays
+    // literal (`counter2`, which displays nothing, costs nothing).
+    let source = ":big: aaaaa\n\n{counter:big} {counter2:big} {counter:big} {counter:big}";
+    let doc = parser_with_limit("10").parse(source);
+
+    assert_eq!(rendered_paragraphs(&doc), ["aaaab  aaaad {counter:big}"]);
+
+    let refused = source.rfind("{counter:big}").unwrap();
+    assert_eq!(expansion_warnings(&doc), [(refused, 10)]);
+}
+
+#[test]
+fn a_displayed_counter_is_charged_through_the_string_pipeline() {
+    let source = ":big: aaaaa\n\n[role={counter:big}{counter:big}]\ntext";
+    let doc = parser_with_limit("5").parse(source);
+
+    let block = doc.child_blocks().next().unwrap();
+    assert_eq!(block.roles(), ["aaaab{counter:big}"]);
+
+    assert_eq!(expansion_warnings(&doc).len(), 1);
+}
+
+#[test]
+fn references_are_charged_in_source_order() {
+    // The inline builder rebuilds a span's content before the level that
+    // holds it, but the budget is spent in the order the references appear:
+    // the first `{a}` fits, and the later one, inside the span, does not.
+    let source = ":a: abc\n\n{a} *{a}*";
+    let doc = parser_with_limit("3").parse(source);
+
+    assert_eq!(rendered_paragraphs(&doc), ["abc <strong>{a}</strong>"]);
+
+    let second = source.rfind("{a}").unwrap();
+    assert_eq!(expansion_warnings(&doc), [(second, 3)]);
+}
+
+#[test]
+fn a_counter_nested_in_a_span_is_charged_in_source_order() {
+    let source = ":n: aaa\n\n*{counter:n}* {counter:n}";
+    let doc = parser_with_limit("3").parse(source);
+
+    assert_eq!(
+        rendered_paragraphs(&doc),
+        ["<strong>aab</strong> {counter:n}"]
+    );
+}
+
+#[test]
+fn a_refusal_while_substituting_docinfo_is_reported() {
+    use crate::{
+        document::DocinfoLocation,
+        parser::{DocinfoContext, DocinfoFileHandler},
+    };
+
+    #[derive(Debug)]
+    struct Head;
+
+    impl DocinfoFileHandler for Head {
+        fn resolve_docinfo(&self, context: &DocinfoContext<'_>) -> Option<String> {
+            (context.file_name() == "docinfo.html").then(|| "{name}".to_owned())
+        }
+    }
+
+    // Docinfo is substituted after the body, on the same budget, and keeps
+    // none of its warnings; the document still reports the refusal.
+    let doc = parser_with_limit("0")
+        .with_safe_mode(crate::SafeMode::Server)
+        .with_primary_file_name("mydoc.adoc")
+        .with_docinfo_file_handler(Head)
+        .parse("= Doc\n:name: Value\n:docinfo: shared-head\n\nBody.");
+
+    assert_eq!(doc.docinfo(DocinfoLocation::Head), "{name}");
+    assert_eq!(expansion_warnings(&doc), [(0, 0)]);
+}
+
+#[test]
+fn apply_substitutions_reads_the_current_limit() {
+    use crate::content::SubstitutionGroup;
+
+    let parser =
+        parser_with_limit("0").with_intrinsic_attribute("a", "abc", ModificationContext::ApiOnly);
+
+    // No parse has run, so nothing but the call itself resolves the limit.
+    assert_eq!(
+        parser.apply_substitutions("{a}", &SubstitutionGroup::Normal),
+        "{a}"
+    );
+
+    let parser = parser.with_intrinsic_attribute(
+        "max-attribute-expansion-size",
+        "3",
+        ModificationContext::ApiOnly,
+    );
+
+    // Each call has a budget of its own.
+    for _ in 0..2 {
+        assert_eq!(
+            parser.apply_substitutions("{a}", &SubstitutionGroup::Normal),
+            "abc"
+        );
+    }
+}

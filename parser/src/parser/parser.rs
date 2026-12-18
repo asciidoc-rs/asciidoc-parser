@@ -464,8 +464,10 @@ pub struct Parser {
     /// every resolved attribute reference, and the attribute is API-only, so
     /// it cannot change mid-parse. `None` means no limit. Seeded with the
     /// built-in default so a substitution run directly in a unit test
-    /// (bypassing `parse_deferred`) sees the same limit a parse would.
-    attribute_expansion_limit: Option<usize>,
+    /// (bypassing `parse_deferred`) sees the same limit a parse would;
+    /// [`apply_substitutions`](Self::apply_substitutions) resolves it afresh
+    /// for its own call.
+    attribute_expansion_limit: Cell<Option<usize>>,
 
     /// How much of [`attribute_expansion_limit`](Self::attribute_expansion_limit)
     /// this parse has spent — see [`AttributeExpansionBudget`] and
@@ -753,7 +755,7 @@ impl Default for Parser {
             include_budget: SharedIncludeBudget::default(),
             block_nesting_depth: 0,
             block_nesting_limit: Self::DEFAULT_MAX_BLOCK_NESTING,
-            attribute_expansion_limit: Some(DEFAULT_MAX_ATTRIBUTE_EXPANSION_SIZE),
+            attribute_expansion_limit: Cell::new(Some(DEFAULT_MAX_ATTRIBUTE_EXPANSION_SIZE)),
             attribute_expansion: Cell::new(AttributeExpansionBudget::default()),
             passthrough_nesting_depth: Cell::new(0),
             source_map: None,
@@ -985,7 +987,8 @@ impl Parser {
         // Likewise the attribute-expansion limit, and start each parse with the
         // whole of it available. (The preprocessor above ran on a clone of the
         // parser, so nothing it substituted was charged here.)
-        self.attribute_expansion_limit = self.max_attribute_expansion_size();
+        self.attribute_expansion_limit
+            .set(self.max_attribute_expansion_size());
         self.attribute_expansion
             .set(AttributeExpansionBudget::default());
 
@@ -1041,8 +1044,22 @@ impl Parser {
     /// ```
     #[must_use]
     pub fn apply_substitutions(&self, text: &str, group: &SubstitutionGroup) -> String {
+        // One call is one expansion: it reads `max-attribute-expansion-size`
+        // as the parser's attributes now give it, and spends a budget of its
+        // own, leaving the last parse's limit and budget as it found them.
+        let limit = self
+            .attribute_expansion_limit
+            .replace(self.max_attribute_expansion_size());
+        let budget = self
+            .attribute_expansion
+            .replace(AttributeExpansionBudget::default());
+
         let mut content = crate::content::Content::from(crate::Span::new(text));
         group.apply(&mut content, self, None);
+
+        self.attribute_expansion_limit.set(limit);
+        self.attribute_expansion.set(budget);
+
         content.rendered_owned()
     }
 
@@ -1159,13 +1176,28 @@ impl Parser {
     ///
     /// [document attribute]: https://docs.asciidoctor.org/asciidoc/latest/attributes/document-attributes/
     pub fn attribute_value<N: AsRef<str>>(&self, name: N) -> InterpretedValue {
-        let name = name.as_ref();
+        self.with_attribute_value(name.as_ref(), InterpretedValue::clone)
+    }
 
+    /// Resolves `name` exactly as [`attribute_value`](Self::attribute_value)
+    /// does, but hands the value to `f` by reference rather than returning a
+    /// copy of it. A stored value — the common case — is never copied, which
+    /// is what lets a caller that only needs to *measure* a value (the
+    /// attribute-expansion budget, which may see one many-megabyte value
+    /// referenced thousands of times) do so without allocating.
+    ///
+    /// `f` runs while the parser's counter overlay is borrowed, so it must not
+    /// call back into the parser.
+    pub(crate) fn with_attribute_value<R>(
+        &self,
+        name: &str,
+        f: impl FnOnce(&InterpretedValue) -> R,
+    ) -> R {
         // A counter's current value lives in the overlay and supersedes any
         // earlier value of the attribute of the same name (see
         // [`counter_values`](Self::counter_values)).
         if let Some(value) = self.counter_values.borrow().get(name) {
-            return InterpretedValue::Value(value.clone());
+            return f(&InterpretedValue::Value(value.clone()));
         }
 
         // An unset `relfilesuffix` reads as the *effective* value of
@@ -1173,7 +1205,7 @@ impl Parser {
         // `outfilesuffix` counter overlay is honored too (see
         // [`tracks_outfilesuffix`](Self::tracks_outfilesuffix)).
         if self.tracks_outfilesuffix(name) {
-            return self.attribute_value("outfilesuffix");
+            return self.with_attribute_value("outfilesuffix", f);
         }
 
         // Under `SafeMode::Server` or greater, `docdir` reads as empty and
@@ -1187,7 +1219,7 @@ impl Parser {
         if self.safe >= SafeMode::Server
             && let Some(masked) = masked_doc_path(name, |n| self.raw_set_value(n))
         {
-            return masked;
+            return f(&masked);
         }
 
         // `basebackend` / `filetype` are derived on the fly from the current
@@ -1195,7 +1227,7 @@ impl Parser {
         // are read-only intrinsics, so no per-parser entry ever shadows
         // this.
         if let Some(value) = derived_backend_value(name, &self.attribute_values) {
-            return value;
+            return f(&value);
         }
 
         match self.effective_attribute(name) {
@@ -1203,17 +1235,17 @@ impl Parser {
                 if let InterpretedValue::Set = av.value
                     && let Some(default) = self.default_attribute_values.get(name)
                 {
-                    InterpretedValue::Value(default.clone())
+                    f(&InterpretedValue::Value(default.clone()))
                 } else {
-                    av.value.clone()
+                    f(&av.value)
                 }
             }
 
             // A time-dependent attribute is not materialized in either table;
             // it is resolved on demand from the captured reference instant.
-            None => self
+            None => f(&self
                 .resolve_datetime_attribute(name)
-                .unwrap_or(InterpretedValue::Unset),
+                .unwrap_or(InterpretedValue::Unset)),
         }
     }
 
@@ -1446,14 +1478,14 @@ impl Parser {
     /// short numbers or letters, never an attribute's text.
     pub(crate) fn charge_attribute_expansion(&self, bytes: usize) -> ExpansionCharge {
         let mut budget = self.attribute_expansion.get();
-        let charge = budget.charge(self.attribute_expansion_limit, bytes);
+        let charge = budget.charge(self.attribute_expansion_limit.get(), bytes);
         self.attribute_expansion.set(budget);
         charge
     }
 
     /// The attribute-expansion limit resolved for this parse, if any.
     pub(crate) fn attribute_expansion_limit(&self) -> Option<usize> {
-        self.attribute_expansion_limit
+        self.attribute_expansion_limit.get()
     }
 
     /// Whether this parse has refused any attribute reference for want of

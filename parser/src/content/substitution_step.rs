@@ -318,6 +318,27 @@ impl<'p> AttributeReplacer<'p> {
 
         self.fallback_source.slice(range)
     }
+
+    /// Charges `len` bytes of expansion for the reference `caps` matched
+    /// against the parse's attribute-expansion budget, and reports whether it
+    /// may be expanded. When it may not, the reference's own text has already
+    /// been written to `dest`, and the first refusal recorded its warning.
+    fn admit(&self, caps: &Captures<'_>, len: usize, dest: &mut String) -> bool {
+        match self.parser.charge_attribute_expansion(len) {
+            ExpansionCharge::Expand => true,
+
+            ExpansionCharge::Refuse(warning) => {
+                dest.push_str(&caps[0]);
+
+                if let Some(warning) = warning {
+                    self.parser
+                        .record_substitution_warning(self.warning_source(caps), warning);
+                }
+
+                false
+            }
+        }
+    }
 }
 
 impl Replacer for AttributeReplacer<'_> {
@@ -372,7 +393,11 @@ impl Replacer for AttributeReplacer<'_> {
                 self.parser.counter_reporting_provenance(name, seed);
 
             // `counter` displays the new value; `counter2` advances silently.
-            if directive.as_str() == "counter" {
+            // A displayed value is charged like any other expansion: a counter
+            // advanced from a long attribute value keeps its length, so it
+            // amplifies exactly as a plain reference does. Refused, the
+            // directive stays literal (the counter has still advanced).
+            if directive.as_str() == "counter" && self.admit(caps, value.len(), dest) {
                 if from_persisted_state {
                     // Advanced from the counter's own persisted state — a
                     // prior counter value, or a plain document attribute of
@@ -447,17 +472,8 @@ impl Replacer for AttributeReplacer<'_> {
         if let InterpretedValue::Value(value) = value {
             // Charged against the parse's attribute-expansion budget; over it,
             // the reference stays literal, as a skipped missing one does.
-            match self.parser.charge_attribute_expansion(value.len()) {
-                ExpansionCharge::Expand => dest.push_str(&self.spliced(value.as_ref())),
-
-                ExpansionCharge::Refuse(warning) => {
-                    dest.push_str(&caps[0]);
-
-                    if let Some(warning) = warning {
-                        self.parser
-                            .record_substitution_warning(self.warning_source(caps), warning);
-                    }
-                }
+            if self.admit(caps, value.len(), dest) {
+                dest.push_str(&self.spliced(value.as_ref()));
             }
         }
     }
