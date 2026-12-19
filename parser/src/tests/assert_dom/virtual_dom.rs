@@ -22,6 +22,7 @@ use crate::{
         TableColumn, TableRow, VerticalAlignment,
     },
     document::{InterpretedValue, TocMode, first_inline_candidate},
+    inlines::StemNotation,
 };
 
 /// The document-wide `icons` mode, which controls how callouts and callout
@@ -51,6 +52,39 @@ thread_local! {
     /// virtual DOM builder has no document context threaded through it, and
     /// read by [`verbatim_pre`].
     static PREWRAP: Cell<bool> = const { Cell::new(true) };
+
+    /// The notation a `[stem]` block without an explicit notation uses, from
+    /// the document-wide `stem` attribute. Captured once at the top of
+    /// [`Document::to_virtual_dom`], since the virtual DOM builder has no
+    /// document context threaded through it, and read by [`stem_notation`].
+    static DOC_STEM_NOTATION: Cell<StemNotation> = const { Cell::new(StemNotation::AsciiMath) };
+}
+
+/// Restores [`DOC_STEM_NOTATION`] to its previous value when dropped, so a
+/// nested AsciiDoc cell can apply its own `stem` setting and reinstate the
+/// enclosing document's afterward.
+struct StemNotationScopeGuard(StemNotation);
+
+impl Drop for StemNotationScopeGuard {
+    fn drop(&mut self) {
+        DOC_STEM_NOTATION.with(|n| n.set(self.0));
+    }
+}
+
+/// Sets [`DOC_STEM_NOTATION`] to `value` for the current scope, returning a
+/// guard that restores the previous value on drop.
+fn scoped_stem_notation(value: StemNotation) -> StemNotationScopeGuard {
+    StemNotationScopeGuard(DOC_STEM_NOTATION.with(|n| n.replace(value)))
+}
+
+/// Maps a STEM notation name to its notation as Asciidoctor's
+/// `STEM_TYPE_ALIASES` does: `latexmath`, `latex`, and `tex` are LaTeX; any
+/// other value (including an empty or unrecognized one) is AsciiMath.
+fn stem_notation_from_name(name: Option<&str>) -> StemNotation {
+    match name {
+        Some("latexmath" | "latex" | "tex") => StemNotation::LatexMath,
+        _ => StemNotation::AsciiMath,
+    }
 }
 
 /// Restores [`PREWRAP`] to its previous value when dropped, so a nested
@@ -344,7 +378,10 @@ fn parse_html_content(text: &str) -> Vec<VirtualNode> {
                 continue;
             }
         }
-        i += 1;
+
+        // Advance by a whole character so the next slice starts on a UTF-8
+        // boundary.
+        i += text[i..].chars().next().map_or(1, char::len_utf8);
     }
 
     // Add any remaining text.
@@ -585,6 +622,11 @@ impl ToVirtualDom for Document {
         // any document context) can render an icon table when appropriate.
         ICONS_MODE.with(|m| m.set(icons_mode_from_document(self)));
         PREWRAP.with(|p| p.set(self.is_attribute_set("prewrap")));
+        DOC_STEM_NOTATION.with(|n| {
+            n.set(stem_notation_from_name(
+                self.attribute_value("stem").as_maybe_str(),
+            ))
+        });
 
         let mut node = VirtualNode::new("div").with_class("document");
 
@@ -1656,11 +1698,78 @@ fn raw_delimited_to_node<'a>(raw: &'a RawDelimitedBlock<'a>) -> VirtualNode {
         node.children.push(title_node);
     }
 
-    if tag != "comment" {
+    if context.as_ref() == "stem" {
+        node.children.push(stem_content_pre(raw));
+    } else if tag != "comment" {
         node.children.push(verbatim_content_pre(raw));
     }
 
     node
+}
+
+/// Resolves the notation of a stem block as Asciidoctor does: a
+/// `[latexmath]` or `[asciimath]` block uses that notation, and a `[stem]`
+/// block uses its second positional attribute if present, else the
+/// document's `stem` attribute.
+fn stem_notation(raw: &RawDelimitedBlock<'_>) -> StemNotation {
+    match raw.declared_style() {
+        Some("latexmath") => StemNotation::LatexMath,
+        Some("asciimath") => StemNotation::AsciiMath,
+        _ => match raw
+            .attrlist()
+            .and_then(|attrlist| attrlist.nth_attribute(2))
+        {
+            Some(attr) => stem_notation_from_name(Some(attr.value())),
+            None => DOC_STEM_NOTATION.with(Cell::get),
+        },
+    }
+}
+
+/// Matches the breaks at which Asciidoctor splits an AsciiMath block into
+/// separate equations: an escaped newline (optionally followed by further
+/// newlines, escaped or not) or a sequence of two or more newlines.
+static STEM_BREAK: LazyLock<Regex> = LazyLock::new(|| {
+    #[allow(clippy::unwrap_used)]
+    Regex::new(r" *\\\n(?:\\?\n)*|\n\n+").unwrap()
+});
+
+/// Creates the `<pre>` element for a stem block, with its content wrapped in
+/// the MathJax delimiters for its notation (`\[…\]` for LaTeX, `\$…\$` for
+/// AsciiMath), as Asciidoctor's HTML converter does.
+///
+/// AsciiMath content is first split into one delimited equation per
+/// [`STEM_BREAK`], with a `<br>` for each newline in a break beyond the
+/// first. Content that already starts and ends with its delimiters is left
+/// as is.
+fn stem_content_pre(raw: &RawDelimitedBlock<'_>) -> VirtualNode {
+    let pre = verbatim_pre(raw, false);
+    let equation = raw.rendered_html_content().unwrap_or_default();
+    if equation.is_empty() {
+        return pre;
+    }
+
+    let notation = stem_notation(raw);
+    let (open, close) = match notation {
+        StemNotation::LatexMath => (r"\[", r"\]"),
+        StemNotation::AsciiMath => (r"\$", r"\$"),
+    };
+
+    let mut equation = if notation == StemNotation::AsciiMath {
+        STEM_BREAK
+            .replace_all(equation, |caps: &regex::Captures| {
+                let newlines = caps[0].matches('\n').count();
+                format!("{close}{}\n{open}", "\n<br>".repeat(newlines - 1))
+            })
+            .into_owned()
+    } else {
+        equation.to_owned()
+    };
+
+    if !(equation.starts_with(open) && equation.ends_with(close)) {
+        equation = format!("{open}{equation}{close}");
+    }
+
+    pre.with_html_content(equation)
 }
 
 /// Creates the `<pre>` element, with the block's rendered content, for a
@@ -2556,6 +2665,12 @@ fn table_row_to_node(row: &TableRow<'_>, header_row: bool, wrap_in_paragraph: bo
                 // The cell's own `prewrap` setting governs its verbatim blocks.
                 let _prewrap_scope = scoped_prewrap(cell.is_attribute_set("prewrap"));
 
+                // Likewise, the cell's own `stem` setting governs its bare
+                // `[stem]` blocks.
+                let _stem_scope = scoped_stem_notation(stem_notation_from_name(
+                    cell.attribute_value("stem").as_maybe_str(),
+                ));
+
                 if cell.is_inline() {
                     // An `inline` doctype renders block content as bare inline
                     // content, without the `<div class="paragraph"><p>`
@@ -3111,6 +3226,50 @@ mod tests {
             assert_css(&doc, "pre", 2);
             assert_css(&doc, ".literalblock pre.nowrap", 1);
             assert_css(&doc, "pre.nowrap", 1);
+        }
+    }
+
+    mod stem_block {
+        use crate::tests::{
+            assert_dom::{query_xpath, virtual_dom::ToVirtualDom},
+            prelude::*,
+        };
+
+        /// Text of each stem block's `<pre>`, in document order, with any
+        /// `<br>` written as `<br>`.
+        fn stem_pre_texts(doc: &crate::Document) -> Vec<String> {
+            let vdom = doc.to_virtual_dom();
+            query_xpath(&vdom, "//pre")
+                .into_iter()
+                .map(|pre| match pre.children.is_empty() {
+                    true => pre.text.clone().unwrap_or_default(),
+                    false => pre
+                        .children
+                        .iter()
+                        .map(|child| match child.tag.as_str() {
+                            "br" => "<br>".to_owned(),
+                            _ => child.text.clone().unwrap_or_default(),
+                        })
+                        .collect(),
+                })
+                .collect()
+        }
+
+        #[test]
+        fn splits_asciimath_equation_with_non_ascii_text() {
+            let doc = Parser::default().parse("[asciimath]\n++++\nα\n\nβ\n++++\n");
+            assert_eq!(stem_pre_texts(&doc), vec!["\\$α\\$\n<br>\n\\$β\\$"]);
+        }
+
+        #[test]
+        fn asciidoc_cell_uses_its_own_stem_attribute() {
+            // The parent unsets `stem`, so the cell may set it. The cell's bare
+            // `[stem]` block follows the cell's `stem` (LaTeX), and the outer
+            // one after the table still follows the parent's (AsciiMath).
+            let doc = Parser::default().parse(
+                ":stem!:\n\n|===\na|\n:stem: latexmath\n\n[stem]\n++++\nx\n++++\n|===\n\n[stem]\n++++\ny\n++++\n",
+            );
+            assert_eq!(stem_pre_texts(&doc), vec!["\\[x\\]", "\\$y\\$"]);
         }
     }
 
