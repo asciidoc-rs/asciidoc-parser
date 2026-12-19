@@ -77,7 +77,7 @@ fn last_paragraph(doc: &Document) -> &str {
         .last()
         .expect("expected at least one simple block")
         .content()
-        .rendered_html()
+        .rendered()
 }
 
 #[test]
@@ -786,7 +786,7 @@ fn last_paragraph_and_warnings(source: &str) -> (String, usize) {
     let mut rendered = String::new();
     for block in doc.descendant_blocks() {
         if let Block::Simple(simple) = block {
-            rendered = simple.content().rendered_html().to_string();
+            rendered = simple.content().rendered().to_string();
         }
     }
 

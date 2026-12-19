@@ -1194,7 +1194,7 @@ mod tests {
             .parse(":experimental:\n:view: View\n\nChoose menu:{view}[Zoom > Reset].");
 
         let blocks: Vec<_> = doc.descendant_blocks().collect();
-        let rendered = blocks[0].rendered_html_content().unwrap();
+        let rendered = blocks[0].rendered_content().unwrap();
         let inlines = blocks[0].inlines().unwrap();
 
         assert!(
@@ -1232,7 +1232,7 @@ mod tests {
         );
 
         let blocks: Vec<_> = doc.descendant_blocks().collect();
-        let rendered = blocks[0].rendered_html_content().unwrap();
+        let rendered = blocks[0].rendered_content().unwrap();
         let inlines = blocks[0].inlines().unwrap();
 
         assert!(rendered.contains("Ctrl&amp;C"), "rendered: {rendered}");

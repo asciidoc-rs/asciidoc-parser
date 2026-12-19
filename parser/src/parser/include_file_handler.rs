@@ -58,7 +58,7 @@ use crate::{Parser, attributes::Attrlist, document::InterpretedValue, parser::Sa
 /// // The included text is parsed as though it were part of the document.
 /// let html: Vec<_> = doc
 ///     .child_blocks()
-///     .filter_map(|b| b.rendered_html_content())
+///     .filter_map(|b| b.rendered_content())
 ///     .collect();
 /// assert_eq!(html[0], "Welcome to the <strong>guide</strong>.");
 ///

@@ -330,7 +330,7 @@
 //! group — over the pre-substitution content value, against a counter-safe
 //! clone of the parser, and stores the result on
 //! [`Content::inlines`](crate::content::Content::inlines).
-//! [`Content::rendered_html`](crate::content::Content::rendered_html) is
+//! [`Content::rendered`](crate::content::Content::rendered) is
 //! itself a fold of that tree, through [`fold_html`]. A form documented as
 //! deferred elsewhere in this module is left as literal text in the tree
 //! (never a wrong node), so the fold-parity guarantee is scoped to the
@@ -995,7 +995,7 @@ mod tests {
     /// produced by the crate's retired string-substitution implementation.
     /// The fold is never what a recording
     /// is written from, which is what keeps this corpus honest now that
-    /// `rendered_html()` is itself a fold of the tree
+    /// `rendered()` is itself a fold of the tree
     /// (see [`snapshot`](super::snapshot)).
     fn assert_parity_in(corpus: &str, source: &str, configure: impl Fn() -> Parser) {
         super::snapshot::assert_recorded(corpus, source, &built(source, &configure()));
@@ -1114,7 +1114,7 @@ mod tests {
                 // The pair diverges exactly when the fold differs from the
                 // recorded known-good rendering. Reading the recording rather
                 // than re-deriving the golden is what keeps this sweep from
-                // collapsing to "no pairs diverge" once `rendered_html()` is
+                // collapsing to "no pairs diverge" once `rendered()` is
                 // itself a fold — see [`snapshot`](super::snapshot).
                 if !super::snapshot::matches_recording(
                     "cross_product",

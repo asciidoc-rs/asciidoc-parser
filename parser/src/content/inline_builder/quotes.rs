@@ -4381,7 +4381,7 @@ mod tests {
         let mut folded_blocks = 0;
 
         for block in doc.descendant_blocks() {
-            let (Some(rendered), Some(inlines)) = (block.rendered_html_content(), block.inlines())
+            let (Some(rendered), Some(inlines)) = (block.rendered_content(), block.inlines())
             else {
                 continue;
             };
@@ -4428,7 +4428,7 @@ mod tests {
         let mut folded_blocks = 0;
 
         for block in doc.descendant_blocks() {
-            let (Some(rendered), Some(inlines)) = (block.rendered_html_content(), block.inlines())
+            let (Some(rendered), Some(inlines)) = (block.rendered_content(), block.inlines())
             else {
                 continue;
             };
@@ -4476,7 +4476,7 @@ mod tests {
         let mut folded_blocks = 0;
 
         for block in doc.descendant_blocks() {
-            let (Some(rendered), Some(inlines)) = (block.rendered_html_content(), block.inlines())
+            let (Some(rendered), Some(inlines)) = (block.rendered_content(), block.inlines())
             else {
                 continue;
             };
@@ -6250,7 +6250,7 @@ mod tests {
                 let html = doc
                     .child_blocks()
                     .next()
-                    .and_then(|block| block.rendered_html_content())
+                    .and_then(|block| block.rendered_content())
                     .unwrap_or_default();
                 let spans = ["<strong>", "<em>", "<span class=\"r\">"]
                     .iter()

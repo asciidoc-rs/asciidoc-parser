@@ -1518,7 +1518,7 @@ mod tests {
 
             let folded = fold_html(&nodes, &HtmlInlineRenderer::new(), &parser.render_context());
 
-            assert_eq!(folded, content.rendered_html(), "{source:?}");
+            assert_eq!(folded, content.rendered(), "{source:?}");
             assert!(folded.contains(expected), "{source:?}: {folded:?}");
         }
     }

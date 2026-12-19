@@ -32,7 +32,7 @@ fn outline<'a>(blocks: impl Iterator<Item = &'a Block<'a>>) -> String {
 
             format!(
                 "{context}({content}{children})",
-                content = block.rendered_html_content().unwrap_or_default(),
+                content = block.rendered_content().unwrap_or_default(),
                 children = outline(block.child_blocks())
             )
         })

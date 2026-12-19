@@ -27,7 +27,7 @@ Unicode sentinel characters:
 The inline AST migration ([#1059](https://github.com/asciidoc-rs/asciidoc-parser/pull/1059))
 replaced that model with a first-class inline AST (`InlineNode`, in `parser/src/inlines/`),
 built directly from source in a single forward pass by the builder in
-`parser/src/content/inline_builder/`. Rendering (`rendered_html()`) is now a pure fold
+`parser/src/content/inline_builder/`. Rendering (`rendered()`) is now a pure fold
 over that tree, not something that happens during parsing. Each of the three sentinel systems
 became an ordinary node instead of a string hack: a passthrough is a `Raw` node, a deferred
 cross-reference is a `Ref { variant: Xref, resolved: None }` node that resolution fills in

@@ -22,7 +22,7 @@ the tree in place rather than recovering it after the fact from a rendered strin
 are `Raw` nodes, a deferred cross-reference is a `Ref` node resolution fills in **in place**, and
 a footnote marker is a `Footnote` node — no sentinel encoding is left in production code.
 `SubstitutionGroup::apply` (`parser/src/content/substitution_group.rs`) builds this tree once per
-content, and both `Content::rendered_html()` and every macro family's catalog/warning
+content, and both `Content::rendered()` and every macro family's catalog/warning
 registration are derived from it: the tree is the single source of truth, not a second
 implementation running alongside a string-based one.
 

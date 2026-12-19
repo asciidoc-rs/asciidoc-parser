@@ -2452,7 +2452,7 @@ mod tests {
         // finish into the restored bytes the rendered string carries — the
         // `src` and the masked-derived default alt alike — so a tree that kept
         // it literal, or restored it differently, would regress
-        // `rendered_html()`.
+        // `rendered()`.
         use crate::blocks::{FindBlocks, IsBlock};
 
         let doc = Parser::default().parse(concat!(
@@ -2469,7 +2469,7 @@ mod tests {
         let mut folded_blocks = 0;
 
         for block in doc.descendant_blocks() {
-            let (Some(rendered), Some(inlines)) = (block.rendered_html_content(), block.inlines())
+            let (Some(rendered), Some(inlines)) = (block.rendered_content(), block.inlines())
             else {
                 continue;
             };

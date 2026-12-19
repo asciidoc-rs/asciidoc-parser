@@ -30,11 +30,11 @@ fn describe(doc: &Document) -> Vec<String> {
         match block {
             Block::ListItem(item) => {
                 if let ListItemMarker::DefinedTerm { term, .. } = item.list_item_marker() {
-                    lines.push(format!("term: {}", term.rendered_html()));
+                    lines.push(format!("term: {}", term.rendered()));
                 }
             }
             Block::Simple(simple) => {
-                lines.push(format!("text: {}", simple.content().rendered_html()));
+                lines.push(format!("text: {}", simple.content().rendered()));
             }
             _ => {}
         }

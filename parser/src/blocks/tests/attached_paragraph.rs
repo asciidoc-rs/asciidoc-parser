@@ -23,7 +23,7 @@ fn outline<'a>(blocks: impl Iterator<Item = &'a crate::blocks::Block<'a>>) -> St
             format!(
                 "{context}({content}{children})",
                 context = block.raw_context(),
-                content = block.rendered_html_content().unwrap_or_default(),
+                content = block.rendered_content().unwrap_or_default(),
                 children = outline(block.child_blocks())
             )
         })
