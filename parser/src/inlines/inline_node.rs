@@ -368,27 +368,34 @@ mod tests {
 /// [`PassthroughOrigin`].
 ///
 /// This enum is `non_exhaustive`: a later release may record a further origin
-/// for raw output. Every `Raw` node's bytes are unescaped by design whatever
-/// its origin says — the origin is provenance, not a safety verdict — so code
-/// that audits raw output should treat an origin it does not recognize the way
-/// it treats [`Substitution`](Self::Substitution), as raw output whose source
-/// it cannot vouch for, rather than letting a catch-all arm skip it:
+/// for raw output. Whether a `Raw` node's bytes reach the output unescaped is
+/// decided by its [`form`](InlineNode::Raw) ([`RawForm::AsIs`]), not by its
+/// origin: the origin is provenance, not a safety verdict. So code that audits
+/// unescaped output should select nodes by `form`, then treat an origin it
+/// does not recognize the way it treats [`Substitution`](Self::Substitution),
+/// as raw output whose source it cannot vouch for, rather than letting a
+/// catch-all arm skip it:
 ///
 /// ```
-/// use asciidoc_parser::inlines::{InlineNode, RawOrigin};
+/// use asciidoc_parser::inlines::{InlineNode, RawForm, RawOrigin};
 ///
-/// /// Is this node raw output the author asked for explicitly?
-/// fn is_explicit_passthrough(node: &InlineNode<'_>) -> bool {
+/// /// Is this node unescaped output that the author asked for explicitly?
+/// fn is_explicit_raw_output(node: &InlineNode<'_>) -> bool {
 ///     match node {
-///         InlineNode::Raw { origin, .. } => match origin {
+///         InlineNode::Raw {
+///             form: RawForm::AsIs,
+///             origin,
+///             ..
+///         } => match origin {
 ///             RawOrigin::Passthrough(_) => true,
 ///             // `Substitution`, and any origin added later: not vouched for.
 ///             _ => false,
 ///         },
+///         // Escaped `Raw` nodes and every other node kind: not raw output.
 ///         _ => false,
 ///     }
 /// }
-/// # let _ = is_explicit_passthrough;
+/// # let _ = is_explicit_raw_output;
 /// ```
 #[derive(Clone, Debug, Eq, Hash, PartialEq)]
 #[non_exhaustive]
