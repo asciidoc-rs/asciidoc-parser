@@ -74,7 +74,10 @@ impl<'src> HasSpan<'src> for Stem<'src> {
 }
 
 /// The notation of an inline [`Stem`] expression.
+///
+/// This enum is `non_exhaustive`: a host matching on it needs a catch-all arm.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[non_exhaustive]
 pub enum StemNotation {
     /// AsciiMath notation (the default, and `asciimath:[…]`).
     AsciiMath,

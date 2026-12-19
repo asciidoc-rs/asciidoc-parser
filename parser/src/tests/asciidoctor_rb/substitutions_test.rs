@@ -6734,7 +6734,9 @@ mod macros {
             assert_eq!(warnings.len(), 1);
             assert_eq!(
                 warnings[0].kind,
-                WarningType::InvalidFootnoteReference("ex1".to_string())
+                WarningType::InvalidFootnoteReference {
+                    id: "ex1".to_string()
+                }
             );
         }
 
@@ -6761,9 +6763,9 @@ mod macros {
             assert_eq!(warnings.len(), 1);
             assert_eq!(
                 warnings[0].kind,
-                WarningType::DeprecatedFootnoterefMacro(
-                    "footnoteref:[fn1,Commentary on this sentence.]".to_string()
-                )
+                WarningType::DeprecatedFootnoterefMacro {
+                    macro_text: "footnoteref:[fn1,Commentary on this sentence.]".to_string()
+                }
             );
         }
 
@@ -9377,7 +9379,9 @@ mod passthroughs {
         assert_eq!(warnings.len(), 1);
         assert_eq!(
             warnings[0].kind,
-            WarningType::InvalidSubstitutionTypeForPassthroughMacro("bogus".to_string())
+            WarningType::InvalidSubstitutionTypeForPassthroughMacro {
+                subs: "bogus".to_string()
+            }
         );
     }
 
@@ -10800,7 +10804,9 @@ mod passthroughs {
             assert_eq!(warnings.len(), 1);
             assert_eq!(
                 warnings[0].kind,
-                WarningType::InvalidSubstitutionTypeForStemMacro("bogus".to_string())
+                WarningType::InvalidSubstitutionTypeForStemMacro {
+                    subs: "bogus".to_string()
+                }
             );
         }
 

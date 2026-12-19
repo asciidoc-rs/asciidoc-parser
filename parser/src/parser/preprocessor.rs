@@ -686,7 +686,9 @@ impl<'p> PreprocessorState<'p> {
             // recorded.
             self.emit_unresolved_directive(
                 line_data,
-                WarningType::IncludeDroppedDueToMissingAttribute(line_data.to_owned()),
+                WarningType::IncludeDroppedDueToMissingAttribute {
+                    directive: line_data.to_owned(),
+                },
                 file_name,
                 source_line_number,
                 has_reported_file,
@@ -750,7 +752,9 @@ impl<'p> PreprocessorState<'p> {
             self.warnings.push(DeferredWarning {
                 offset: self.output.len(),
                 len: line_data.len(),
-                warning: WarningType::MaxIncludeDepthExceeded(max_depth.rel),
+                warning: WarningType::MaxIncludeDepthExceeded {
+                    limit: max_depth.rel,
+                },
                 origin: None,
             });
 
@@ -865,7 +869,9 @@ impl<'p> PreprocessorState<'p> {
             && self.include_path.contains(key)
         {
             self.refuse_include(
-                Some(WarningType::RecursiveInclude(nested_name)),
+                Some(WarningType::RecursiveInclude {
+                    target: nested_name,
+                }),
                 line_data,
                 file_name,
                 source_line_number,
@@ -885,7 +891,7 @@ impl<'p> PreprocessorState<'p> {
             self.parser.include_budget.set(budget);
 
             self.refuse_include(
-                Some(WarningType::MaxIncludeCountExceeded(max)),
+                Some(WarningType::MaxIncludeCountExceeded { limit: max }),
                 line_data,
                 file_name,
                 source_line_number,
@@ -926,14 +932,26 @@ impl<'p> PreprocessorState<'p> {
         // `WarningType` constructor (a `fn(String) -> WarningType`) used
         // to build its warning below, once the target is available to
         // move in. The constructor paired with `Found` is never used.
+        fn not_found(target: String) -> WarningType {
+            WarningType::IncludeFileNotFound { target }
+        }
+
+        fn not_readable(target: String) -> WarningType {
+            WarningType::IncludeFileNotReadable { target }
+        }
+
+        fn not_decodable(target: String) -> WarningType {
+            WarningType::IncludeFileNotDecodable { target }
+        }
+
         let (include_content, failure_warning): (_, fn(String) -> WarningType) = match resolution {
-            IncludeResolution::Found(content) => (Some(content), WarningType::IncludeFileNotFound),
+            IncludeResolution::Found(content) => (Some(content), not_found),
 
-            IncludeResolution::NotReadable => (None, WarningType::IncludeFileNotReadable),
+            IncludeResolution::NotReadable => (None, not_readable),
 
-            IncludeResolution::NotDecodable => (None, WarningType::IncludeFileNotDecodable),
+            IncludeResolution::NotDecodable => (None, not_decodable),
 
-            IncludeResolution::NotFound => (None, WarningType::IncludeFileNotFound),
+            IncludeResolution::NotFound => (None, not_found),
         };
 
         if let Some(include_content) = include_content {
@@ -959,7 +977,7 @@ impl<'p> PreprocessorState<'p> {
                 self.parser.include_budget.set(budget);
 
                 self.refuse_include(
-                    Some(WarningType::MaxIncludeSizeExceeded(max)),
+                    Some(WarningType::MaxIncludeSizeExceeded { limit: max }),
                     line_data,
                     file_name,
                     source_line_number,
@@ -1140,7 +1158,9 @@ impl<'p> PreprocessorState<'p> {
                 self.warnings.push(DeferredWarning {
                     offset: content_start,
                     len,
-                    warning: WarningType::NonUtf8IncludeEncoding(encoding.to_string()),
+                    warning: WarningType::NonUtf8IncludeEncoding {
+                        encoding: encoding.to_string(),
+                    },
                     origin: None,
                 });
             }
@@ -1511,10 +1531,10 @@ impl<'p> PreprocessorState<'p> {
             if !content.is_empty() {
                 if !already_skipping {
                     self.emit_conditional_warning(
-                        WarningType::MalformedConditionalDirective(
-                            "text not permitted".to_owned(),
-                            directive_text(keyword, target, content),
-                        ),
+                        WarningType::MalformedConditionalDirective {
+                            reason: "text not permitted".to_owned(),
+                            directive: directive_text(keyword, target, content),
+                        },
                         file_name,
                         source_line_number,
                     );
@@ -1529,9 +1549,9 @@ impl<'p> PreprocessorState<'p> {
                 Some(_) => {
                     if !already_skipping {
                         self.emit_conditional_warning(
-                            WarningType::MismatchedConditionalDirective(directive_text(
-                                keyword, target, content,
-                            )),
+                            WarningType::MismatchedConditionalDirective {
+                                directive: directive_text(keyword, target, content),
+                            },
                             file_name,
                             source_line_number,
                         );
@@ -1540,9 +1560,9 @@ impl<'p> PreprocessorState<'p> {
                 None => {
                     // The stack is empty, so nothing is skipping: always warn.
                     self.emit_conditional_warning(
-                        WarningType::UnmatchedConditionalDirective(directive_text(
-                            keyword, target, content,
-                        )),
+                        WarningType::UnmatchedConditionalDirective {
+                            directive: directive_text(keyword, target, content),
+                        },
                         file_name,
                         source_line_number,
                     );
@@ -1570,10 +1590,10 @@ impl<'p> PreprocessorState<'p> {
             if let Some(reason) = malformed_reason {
                 if !already_skipping {
                     self.emit_conditional_warning(
-                        WarningType::MalformedConditionalDirective(
-                            reason.to_owned(),
-                            directive_text(keyword, target, content),
-                        ),
+                        WarningType::MalformedConditionalDirective {
+                            reason: reason.to_owned(),
+                            directive: directive_text(keyword, target, content),
+                        },
                         file_name,
                         source_line_number,
                     );
@@ -1598,10 +1618,10 @@ impl<'p> PreprocessorState<'p> {
             // an error logged unless already skipping.
             if !already_skipping {
                 self.emit_conditional_warning(
-                    WarningType::MalformedConditionalDirective(
-                        "missing target".to_owned(),
-                        directive_text(keyword, target, content),
-                    ),
+                    WarningType::MalformedConditionalDirective {
+                        reason: "missing target".to_owned(),
+                        directive: directive_text(keyword, target, content),
+                    },
                     file_name,
                     source_line_number,
                 );
@@ -1671,20 +1691,22 @@ impl<'p> PreprocessorState<'p> {
             let warning = match diagnostic {
                 TagFilterDiagnostic::NotFound(names) => {
                     let word = if names.len() > 1 { "tags" } else { "tag" };
-                    WarningType::IncludeTagNotFound(format!("{word} '{}'", names.join(", ")))
+                    WarningType::IncludeTagNotFound {
+                        tags: format!("{word} '{}'", names.join(", ")),
+                    }
                 }
-                TagFilterDiagnostic::Unclosed(name) => {
-                    WarningType::IncludeTagUnclosed(format!("'{name}'"))
-                }
+                TagFilterDiagnostic::Unclosed(name) => WarningType::IncludeTagUnclosed {
+                    tag: format!("'{name}'"),
+                },
                 TagFilterDiagnostic::MismatchedEnd { expected, found } => {
-                    WarningType::IncludeTagMismatchedEnd(
-                        format!("'{expected}'"),
-                        format!("'{found}'"),
-                    )
+                    WarningType::IncludeTagMismatchedEnd {
+                        expected: format!("'{expected}'"),
+                        found: format!("'{found}'"),
+                    }
                 }
-                TagFilterDiagnostic::UnexpectedEnd(name) => {
-                    WarningType::IncludeTagUnexpectedEnd(format!("'{name}'"))
-                }
+                TagFilterDiagnostic::UnexpectedEnd(name) => WarningType::IncludeTagUnexpectedEnd {
+                    tag: format!("'{name}'"),
+                },
             };
 
             self.warnings.push(DeferredWarning {
@@ -1711,7 +1733,9 @@ impl<'p> PreprocessorState<'p> {
             self.warnings.push(DeferredWarning {
                 offset: self.output.len(),
                 len: 0,
-                warning: WarningType::UnterminatedConditionalDirective(conditional.directive_text),
+                warning: WarningType::UnterminatedConditionalDirective {
+                    directive: conditional.directive_text,
+                },
                 origin: Some(SourceLine::new(
                     conditional.file_name,
                     conditional.source_line,
@@ -2869,10 +2893,10 @@ pub(crate) fn clamp_width(name: &str, width: i64, clamped: &mut Vec<WarningType>
     match usize::try_from(width) {
         Ok(width) if width <= MAX_INDENT_WIDTH => width,
         _ => {
-            clamped.push(WarningType::IndentWidthClamped(
-                name.to_string(),
-                MAX_INDENT_WIDTH,
-            ));
+            clamped.push(WarningType::IndentWidthClamped {
+                attribute: name.to_string(),
+                maximum: MAX_INDENT_WIDTH,
+            });
 
             MAX_INDENT_WIDTH
         }
@@ -3451,7 +3475,9 @@ mod tests {
         assert_eq!(warnings.len(), 1);
         assert_eq!(
             warnings[0].warning,
-            WarningType::IncludeFileNotFound("missing.adoc".to_owned())
+            WarningType::IncludeFileNotFound {
+                target: "missing.adoc".to_owned()
+            }
         );
         assert_eq!(
             &processed_source[warnings[0].offset..warnings[0].offset + warnings[0].len],
@@ -3526,7 +3552,9 @@ mod tests {
         assert_eq!(warnings.len(), 1);
         assert_eq!(
             warnings[0].warning,
-            WarningType::IncludeFileNotFound("missing.adoc".to_owned())
+            WarningType::IncludeFileNotFound {
+                target: "missing.adoc".to_owned()
+            }
         );
 
         assert_eq!(
@@ -3707,7 +3735,9 @@ mod tests {
 
         assert_eq!(
             warnings[0].warning,
-            WarningType::IncludeFileNotFound("{foodir}/partial.adoc".to_owned())
+            WarningType::IncludeFileNotFound {
+                target: "{foodir}/partial.adoc".to_owned()
+            }
         );
     }
 
@@ -3778,9 +3808,9 @@ mod tests {
 
         assert_eq!(
             warnings[0].warning,
-            WarningType::IncludeDroppedDueToMissingAttribute(
-                "include::{foodir}/partial.adoc[]".to_owned()
-            )
+            WarningType::IncludeDroppedDueToMissingAttribute {
+                directive: "include::{foodir}/partial.adoc[]".to_owned()
+            }
         );
     }
 
@@ -5036,7 +5066,9 @@ mod tests {
         assert_eq!(warnings.len(), 1);
         assert_eq!(
             warnings[0].warning,
-            WarningType::NonUtf8IncludeEncoding("iso-8859-1".to_owned())
+            WarningType::NonUtf8IncludeEncoding {
+                encoding: "iso-8859-1".to_owned()
+            }
         );
 
         // The warning points at the first line of the included content.
@@ -5225,10 +5257,10 @@ mod tests {
 
         assert_eq!(
             warnings,
-            vec![WarningType::IndentWidthClamped(
-                "indent".to_string(),
-                MAX_INDENT_WIDTH
-            )]
+            vec![WarningType::IndentWidthClamped {
+                attribute: "indent".to_string(),
+                maximum: MAX_INDENT_WIDTH
+            }]
         );
     }
 
@@ -5243,10 +5275,10 @@ mod tests {
 
         assert_eq!(
             warnings,
-            vec![WarningType::IndentWidthClamped(
-                "indent".to_string(),
-                MAX_INDENT_WIDTH
-            )]
+            vec![WarningType::IndentWidthClamped {
+                attribute: "indent".to_string(),
+                maximum: MAX_INDENT_WIDTH
+            }]
         );
 
         // Hugely negative still disables normalization, silently.
@@ -5286,10 +5318,10 @@ mod tests {
 
         assert_eq!(
             warnings,
-            vec![WarningType::IndentWidthClamped(
-                "indent".to_string(),
-                MAX_INDENT_WIDTH
-            )]
+            vec![WarningType::IndentWidthClamped {
+                attribute: "indent".to_string(),
+                maximum: MAX_INDENT_WIDTH
+            }]
         );
     }
 
@@ -5314,10 +5346,10 @@ mod tests {
 
         assert_eq!(
             warnings,
-            vec![WarningType::IndentWidthClamped(
-                "tabsize".to_string(),
-                MAX_INDENT_WIDTH
-            )]
+            vec![WarningType::IndentWidthClamped {
+                attribute: "tabsize".to_string(),
+                maximum: MAX_INDENT_WIDTH
+            }]
         );
     }
 
@@ -5349,8 +5381,14 @@ mod tests {
         assert_eq!(
             warnings,
             vec![
-                WarningType::IndentWidthClamped("tabsize".to_string(), MAX_INDENT_WIDTH),
-                WarningType::IndentWidthClamped("indent".to_string(), MAX_INDENT_WIDTH),
+                WarningType::IndentWidthClamped {
+                    attribute: "tabsize".to_string(),
+                    maximum: MAX_INDENT_WIDTH
+                },
+                WarningType::IndentWidthClamped {
+                    attribute: "indent".to_string(),
+                    maximum: MAX_INDENT_WIDTH
+                },
             ]
         );
     }
@@ -5368,10 +5406,10 @@ mod tests {
 
         assert_eq!(
             warnings,
-            vec![WarningType::IndentWidthClamped(
-                "indent".to_string(),
-                MAX_INDENT_WIDTH
-            )]
+            vec![WarningType::IndentWidthClamped {
+                attribute: "indent".to_string(),
+                maximum: MAX_INDENT_WIDTH
+            }]
         );
     }
 
@@ -5397,7 +5435,9 @@ mod tests {
         assert_eq!(warnings.len(), 1);
         assert_eq!(
             warnings[0].warning,
-            WarningType::RecursiveInclude("loop.adoc".to_owned())
+            WarningType::RecursiveInclude {
+                target: "loop.adoc".to_owned()
+            }
         );
     }
 
@@ -5462,7 +5502,10 @@ mod tests {
 
         assert_eq!(output, "include::c.adoc[]\n");
         assert_eq!(warnings.len(), 1);
-        assert_eq!(warnings[0].warning, WarningType::MaxIncludeDepthExceeded(2));
+        assert_eq!(
+            warnings[0].warning,
+            WarningType::MaxIncludeDepthExceeded { limit: 2 }
+        );
     }
 
     #[test]
@@ -5511,7 +5554,10 @@ mod tests {
 
             assert_eq!(output, "include::b.adoc[]\n");
             assert_eq!(warnings.len(), 1);
-            assert_eq!(warnings[0].warning, WarningType::MaxIncludeDepthExceeded(1));
+            assert_eq!(
+                warnings[0].warning,
+                WarningType::MaxIncludeDepthExceeded { limit: 1 }
+            );
         }
     }
 
@@ -5925,8 +5971,12 @@ mod tests {
             assert_eq!(
                 warnings,
                 vec![
-                    WarningType::RecursiveInclude("a.adoc".to_owned()),
-                    WarningType::RecursiveInclude("a.adoc".to_owned()),
+                    WarningType::RecursiveInclude {
+                        target: "a.adoc".to_owned()
+                    },
+                    WarningType::RecursiveInclude {
+                        target: "a.adoc".to_owned()
+                    },
                 ]
             );
         }
@@ -5952,7 +6002,7 @@ mod tests {
 
             let count_warnings = doc
                 .warnings()
-                .filter(|w| w.kind == WarningType::MaxIncludeCountExceeded(10000))
+                .filter(|w| w.kind == WarningType::MaxIncludeCountExceeded { limit: 10000 })
                 .count();
 
             assert_eq!(count_warnings, 1);
@@ -5974,7 +6024,10 @@ mod tests {
             let doc = parser.parse(source);
 
             let warnings: Vec<_> = doc.warnings().map(|w| w.kind.clone()).collect();
-            assert_eq!(warnings, vec![WarningType::MaxIncludeCountExceeded(1)]);
+            assert_eq!(
+                warnings,
+                vec![WarningType::MaxIncludeCountExceeded { limit: 1 }]
+            );
 
             // A reused parser starts the next document with a fresh budget.
             let doc = parser.parse("include::a.adoc[]\n");
@@ -5999,7 +6052,10 @@ mod tests {
 
             assert_eq!(output, "include::a.adoc[]\ninclude::a.adoc[]\n");
             assert_eq!(warnings.len(), 1);
-            assert_eq!(warnings[0].warning, WarningType::MaxIncludeCountExceeded(0));
+            assert_eq!(
+                warnings[0].warning,
+                WarningType::MaxIncludeCountExceeded { limit: 0 }
+            );
         }
 
         #[test]
@@ -6025,7 +6081,10 @@ mod tests {
 
             assert_eq!(output, "aaaaa\ninclude::b.adoc[]\ninclude::c.adoc[]\n");
             assert_eq!(warnings.len(), 1);
-            assert_eq!(warnings[0].warning, WarningType::MaxIncludeSizeExceeded(9));
+            assert_eq!(
+                warnings[0].warning,
+                WarningType::MaxIncludeSizeExceeded { limit: 9 }
+            );
         }
 
         #[test]
@@ -6067,7 +6126,7 @@ mod tests {
 
             assert!(
                 doc.warnings()
-                    .any(|w| w.kind == WarningType::MaxIncludeCountExceeded(1))
+                    .any(|w| w.kind == WarningType::MaxIncludeCountExceeded { limit: 1 })
             );
         }
 
@@ -6096,7 +6155,9 @@ mod tests {
             assert_eq!(warnings.len(), 2);
             assert_eq!(
                 warnings[0].warning,
-                WarningType::RecursiveInclude("a.adoc".to_owned())
+                WarningType::RecursiveInclude {
+                    target: "a.adoc".to_owned()
+                }
             );
         }
 

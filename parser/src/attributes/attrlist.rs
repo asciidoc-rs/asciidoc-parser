@@ -2470,7 +2470,7 @@ mod tests {
     #[test]
     fn whitespace_only_shorthand_ids_do_not_collide_in_the_catalog() {
         // Each whitespace-only ID used to be registered in the ID catalog as
-        // the empty string, so a second one reported `DuplicateId("")`.
+        // the empty string, so a second one reported `DuplicateId { id: "" }`.
         // See https://github.com/asciidoc-rs/asciidoc-parser/issues/1273.
         let mut p = Parser::default();
         let doc = p.parse("[x#\t]\nhello\n\n[y#\t]\nworld");
@@ -2479,7 +2479,7 @@ mod tests {
 
         assert!(
             !doc.warnings()
-                .any(|w| matches!(w.kind, WarningType::DuplicateId(_)))
+                .any(|w| matches!(w.kind, WarningType::DuplicateId { .. }))
         );
 
         assert_eq!(

@@ -738,7 +738,9 @@ mod error_cases {
                     col: 1,
                     offset: 18,
                 },
-                kind: WarningType::DuplicateId("this_one".to_owned(),),
+                kind: WarningType::DuplicateId {
+                    id: "this_one".to_owned()
+                },
             }
         );
 
@@ -765,7 +767,9 @@ mod error_cases {
                     col: 1,
                     offset: 20,
                 },
-                kind: WarningType::DuplicateId("dup".to_owned()),
+                kind: WarningType::DuplicateId {
+                    id: "dup".to_owned()
+                },
             }
         );
 

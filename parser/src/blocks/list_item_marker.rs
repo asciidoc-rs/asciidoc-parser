@@ -26,7 +26,13 @@ static TERM_SUBSTITUTIONS: LazyLock<SubstitutionGroup> = LazyLock::new(|| {
 });
 
 /// A list item is signaled by one of several designated marker sequences.
+///
+/// This enum is `non_exhaustive`: further marker kinds may be recognized as
+/// the parser grows, so a host matching on it needs a catch-all arm. The
+/// [`DefinedTerm`](Self::DefinedTerm) variant is `non_exhaustive` too, so a
+/// pattern outside this crate that destructures it ends with `..`.
 #[derive(Clone, Eq, Hash, PartialEq)]
+#[non_exhaustive]
 pub enum ListItemMarker<'src> {
     /// Unordered list (hyphen).
     Hyphen(Span<'src>),
@@ -60,6 +66,7 @@ pub enum ListItemMarker<'src> {
     Callout(Span<'src>),
 
     /// A term to be defined.
+    #[non_exhaustive]
     DefinedTerm {
         /// The name of the term being defined.
         term: Content<'src>,

@@ -515,7 +515,9 @@ mod assignment {
         assert_eq!(warnings.len(), 1);
         assert_eq!(
             warnings[0].kind,
-            WarningType::SkippingReferenceToMissingAttribute("version".to_string())
+            WarningType::SkippingReferenceToMissingAttribute {
+                name: "version".to_string()
+            }
         );
     }
 
@@ -556,7 +558,9 @@ mod assignment {
         assert_eq!(warnings.len(), 1);
         assert_eq!(
             warnings[0].kind,
-            WarningType::SkippingReferenceToMissingAttribute("version".to_string())
+            WarningType::SkippingReferenceToMissingAttribute {
+                name: "version".to_string()
+            }
         );
     }
 
@@ -1923,7 +1927,9 @@ mod interpolation {
         assert_eq!(warnings.len(), 1);
         assert_eq!(
             warnings[0].kind,
-            WarningType::SkippingReferenceToMissingAttribute("foobarbaz".to_string())
+            WarningType::SkippingReferenceToMissingAttribute {
+                name: "foobarbaz".to_string()
+            }
         );
         assert_eq!(warnings[0].location.line(), 4);
     }

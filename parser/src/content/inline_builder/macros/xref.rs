@@ -153,7 +153,9 @@ fn xref_target_and_derived(
                 // `Ref` node to hang the diagnostic on afterward.
                 parser.record_builder_diagnostic(
                     root,
-                    WarningType::UnsafeLinkSchemeRejected(derived.href),
+                    WarningType::UnsafeLinkSchemeRejected {
+                        target: derived.href,
+                    },
                 );
 
                 return None;

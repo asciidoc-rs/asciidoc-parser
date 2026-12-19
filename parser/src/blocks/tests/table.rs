@@ -1491,7 +1491,7 @@ fn column_clamp_sources<'src>(warnings: &[crate::warnings::Warning<'src>]) -> Ve
     warnings
         .iter()
         .filter_map(|w| match w.kind {
-            crate::warnings::WarningType::TableColumnCountClamped(limit) => {
+            crate::warnings::WarningType::TableColumnCountClamped { limit } => {
                 assert_eq!(limit, 1_000);
                 Some(w.location.data())
             }
@@ -1656,7 +1656,7 @@ fn huge_cols_count_on_nested_table_is_clamped_issue_1444() {
 
     assert!(doc.warnings().any(|w| matches!(
         w.kind,
-        crate::warnings::WarningType::TableColumnCountClamped(1_000)
+        crate::warnings::WarningType::TableColumnCountClamped { limit: 1_000 }
     )));
 }
 
