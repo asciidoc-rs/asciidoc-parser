@@ -2656,7 +2656,7 @@ mod preformatted_blocks {
     // trailing blank lines of a verbatim block (here yielding
     // "  first line\n\nlast line"); this crate preserves them. Kept
     // `#[ignore]`d with the Ruby-intended pre text.
-    // TODO: strip leading/trailing blank lines of verbatim blocks.
+    // TODO(#1581): strip leading/trailing blank lines of verbatim blocks.
     #[ignore]
     #[test]
     fn should_strip_leading_and_trailing_blank_lines_when_converting_verbatim_block() {
@@ -2697,7 +2697,7 @@ mod preformatted_blocks {
     // NOTE: divergence from Asciidoctor. This crate does not normalize CRLF
     // line endings to LF in verbatim content, so the `<pre>` text retains the
     // carriage returns. Kept `#[ignore]`d with the Ruby-intended text.
-    // TODO: normalize CRLF line endings in verbatim blocks.
+    // TODO(#1582): normalize CRLF line endings in verbatim blocks.
     #[ignore]
     #[test]
     fn should_process_block_with_crlf_line_endings() {
@@ -3157,11 +3157,10 @@ mod preformatted_blocks {
         assert_eq!(pre_text(&doc), pre_text(&doc2));
     }
 
-    // NOTE: divergence from Asciidoctor. This crate does not treat a block
-    // title whose first character is a period (`..gitignore`) as a title;
-    // Asciidoctor renders the title ".gitignore". Kept `#[ignore]`d.
-    // TODO: allow a leading period in a block title when not followed by a
-    // space.
+    // NOTE: The title `..gitignore` already parses as ".gitignore", but the
+    // test renderer emits a listing block's title twice, so the
+    // `//*[@class="title"]` count is 2 rather than 1. Kept `#[ignore]`d.
+    // TODO(#1585): render a raw delimited block's title only once.
     #[ignore]
     #[test]
     fn first_character_of_block_title_may_be_a_period_if_not_followed_by_space() {
@@ -3847,7 +3846,7 @@ mod passthrough_blocks {
     // NOTE: divergence from Asciidoctor. Asciidoctor strips the leading and
     // trailing blank lines of a raw (passthrough) block; this crate preserves
     // them. Kept `#[ignore]`d with the Ruby-intended converted result.
-    // TODO: strip leading/trailing blank lines of raw blocks.
+    // TODO(#1581): strip leading/trailing blank lines of raw blocks.
     #[ignore]
     #[test]
     fn should_strip_leading_and_trailing_blank_lines_when_converting_raw_block() {
@@ -3971,7 +3970,7 @@ mod math_blocks {
         }
     }
 
-    // TODO: wrap latexmath content in `\[..\]` delimiters.
+    // TODO(#1587): wrap latexmath content in `\[..\]` delimiters.
     #[ignore]
     #[test]
     fn should_add_latex_math_delimiters_around_latexmath_block_content() {
@@ -3999,8 +3998,6 @@ mod math_blocks {
         assert_eq!(stem_pre_text(&doc), "\\[\\sqrt{3x-1}+(1+x)^2 < y\\]");
     }
 
-    // TODO: recognize existing `\[..\]` delimiters in latexmath content.
-    #[ignore]
     #[test]
     fn should_not_add_latex_math_delimiters_around_latexmath_block_content_if_already_present() {
         verifies!(
@@ -4174,7 +4171,7 @@ mod math_blocks {
         assert_rendered_contains(&doc, "TeX: { equationNumbers: { autoNumber: \"all\" } }");
     }
 
-    // TODO: add AsciiMath `\$..\$` delimiters and equation splitting.
+    // TODO(#1587): add AsciiMath `\$..\$` delimiters and equation splitting.
     #[ignore]
     #[test]
     fn should_not_split_equation_in_asciimath_block_at_single_newline() {
@@ -4211,7 +4208,7 @@ mod math_blocks {
         );
     }
 
-    // TODO: add AsciiMath `\$..\$` delimiters and equation splitting.
+    // TODO(#1587): add AsciiMath `\$..\$` delimiters and equation splitting.
     #[ignore]
     #[test]
     fn should_split_equation_in_asciimath_block_at_escaped_newline() {
@@ -4244,7 +4241,7 @@ mod math_blocks {
         assert_css(&doc, ".stemblock", 1);
     }
 
-    // TODO: add AsciiMath `\$..\$` delimiters and equation splitting.
+    // TODO(#1587): add AsciiMath `\$..\$` delimiters and equation splitting.
     #[ignore]
     #[test]
     fn should_split_equation_in_asciimath_block_at_sequence_of_escaped_newlines() {
@@ -4279,7 +4276,7 @@ mod math_blocks {
         assert_css(&doc, ".stemblock", 1);
     }
 
-    // TODO: add AsciiMath `\$..\$` delimiters and equation splitting.
+    // TODO(#1587): add AsciiMath `\$..\$` delimiters and equation splitting.
     #[ignore]
     #[test]
     fn should_split_equation_in_asciimath_block_at_newline_sequence_and_preserve_breaks() {
@@ -4316,7 +4313,7 @@ mod math_blocks {
         assert_css(&doc, ".stemblock", 1);
     }
 
-    // TODO: wrap asciimath content in `\$..\$` delimiters.
+    // TODO(#1587): wrap asciimath content in `\$..\$` delimiters.
     #[ignore]
     #[test]
     fn should_add_asciimath_delimiters_around_asciimath_block_content() {
@@ -4344,8 +4341,6 @@ mod math_blocks {
         assert_eq!(stem_pre_text(&doc), "\\$sqrt(3x-1)+(1+x)^2 < y\\$");
     }
 
-    // TODO: recognize existing `\$..\$` delimiters in asciimath content.
-    #[ignore]
     #[test]
     fn should_not_add_asciimath_delimiters_around_asciimath_block_content_if_already_present() {
         verifies!(
@@ -4419,11 +4414,11 @@ mod math_blocks {
         // Backend-specific test omitted: DocBook (MathML conversion).
     }
 
-    // NOTE: divergence from Asciidoctor. This crate renders the title of a stem
-    // block twice (once as a sibling of the `div.stemblock` and once inside
-    // it), so the document-wide `//*[@class="title"]` count is 2 rather than 1.
-    // Kept `#[ignore]`d with the Ruby-intended assertions.
-    // TODO: render a stem block's title only once.
+    // NOTE: The test renderer emits the title of a stem block twice (once as a
+    // sibling of the `div.stemblock` and once inside it), so the
+    // document-wide `//*[@class="title"]` count is 2 rather than 1. Kept
+    // `#[ignore]`d with the Ruby-intended assertions.
+    // TODO(#1585): render a stem block's title only once.
     #[ignore]
     #[test]
     fn should_output_title_for_latexmath_block_if_defined() {
@@ -4465,7 +4460,7 @@ mod math_blocks {
 
     // NOTE: divergence from Asciidoctor (duplicate stem-block title; see
     // `should_output_title_for_latexmath_block_if_defined`).
-    // TODO: render a stem block's title only once.
+    // TODO(#1585): render a stem block's title only once.
     #[ignore]
     #[test]
     fn should_output_title_for_asciimath_block_if_defined() {
@@ -4495,7 +4490,8 @@ mod math_blocks {
         assert_xpath(&doc, "//*[@class=\"title\"][text()=\"Simple fraction\"]", 1);
     }
 
-    // TODO: wrap stem content in AsciiMath delimiters per the `stem` attribute.
+    // TODO(#1587): wrap stem content in AsciiMath delimiters per the `stem`
+    // attribute.
     #[ignore]
     #[test]
     fn should_add_asciimath_delimiters_around_stem_block_content_if_stem_attribute_is_asciimath_empty_or_not_set()
@@ -4531,7 +4527,8 @@ mod math_blocks {
         assert_eq!(stem_pre_text(&doc), "\\$sqrt(3x-1)+(1+x)^2 < y\\$");
     }
 
-    // TODO: wrap stem content in LaTeX delimiters per the `stem` attribute.
+    // TODO(#1587): wrap stem content in LaTeX delimiters per the `stem`
+    // attribute.
     #[ignore]
     #[test]
     fn should_add_latex_math_delimiters_around_stem_block_content_if_stem_attribute_is_latexmath_latex_or_tex()
@@ -4575,7 +4572,7 @@ mod math_blocks {
     // NOTE: divergence from Asciidoctor. The stem-style delimiter wrapping is
     // not modeled (see the delimiter tests above). The style is recorded on the
     // block as its declared style.
-    // TODO: wrap stem content per the style set by the second positional
+    // TODO(#1587): wrap stem content per the style set by the second positional
     // attribute.
     #[ignore]
     #[test]
@@ -4916,11 +4913,11 @@ mod metadata {
         );
     }
 
-    // NOTE: divergence from Asciidoctor. This crate does not render a macro
-    // link inside a block title (nor were the referenced attributes supplied),
-    // so `.title a[href]` is absent. Kept `#[ignore]`d with the Ruby-intended
-    // assertions.
-    // TODO: apply the normal substitutions (including macros) to a block title.
+    // NOTE: The parser renders the title as Asciidoctor does (`<a
+    // href="https://acme.com">ACME</a>&#8482;`), but the test renderer emits
+    // a block title as text, so `.title a[href]` is absent. Kept `#[ignore]`d
+    // with the Ruby-intended assertions.
+    // TODO(#1586): parse inline markup in block titles in the test renderer.
     #[ignore]
     #[test]
     fn should_apply_substitutions_to_a_block_title_in_normal_order() {
@@ -5295,13 +5292,6 @@ mod images {
         );
     }
 
-    // NOTE: divergence from Asciidoctor. This crate recognizes an image macro
-    // whose target has a leading or trailing space and renders it as an image
-    // block; Asciidoctor does not treat such a line as a block image. Kept
-    // `#[ignore]`d with the Ruby-intended assertion (no `<img>`).
-    // TODO: reject a block image macro whose target has leading/trailing
-    // spaces.
-    #[ignore]
     #[test]
     fn should_not_recognize_block_image_if_target_has_leading_or_trailing_spaces() {
         verifies!(
@@ -5479,7 +5469,7 @@ mod images {
     // specialcharacters and replacement substitutions to image alt text, so the
     // alt attribute retains the raw characters. Kept `#[ignore]`d with the
     // Ruby-intended (substituted) alt text.
-    // TODO: apply specialchars/replacement subs to image alt text.
+    // TODO(#1584): apply specialchars/replacement subs to image alt text.
     #[ignore]
     #[test]
     fn should_apply_specialcharacters_and_replacement_substitutions_to_alt_text() {
@@ -5980,15 +5970,10 @@ mod images {
         );
     }
 
-    // NOTE: divergence from Asciidoctor. This crate percent-encodes only spaces
-    // in an image target; Asciidoctor applies fuller URI encoding. Kept
-    // `#[ignore]`d with the Ruby-intended src.
-    // TODO: apply full URI encoding to image targets that are URIs.
-    #[ignore]
-    #[test]
-    fn should_encode_spaces_in_image_target_if_value_is_a_uri() {
-        verifies!(
-            r##"
+    // Out of scope: URI-encoding a block image target is part of asset
+    // resolution in block-level markup, which is left to the caller.
+    non_normative!(
+        r##"
     test 'should encode spaces in image target if value is a URI' do
       input = 'image::http://example.org/svg?digraph=digraph G { a -> b; }[diagram]'
       output = convert_string_to_embedded input
@@ -5996,27 +5981,12 @@ mod images {
     end
 
 "##
-        );
+    );
 
-        let doc = Parser::default()
-            .parse("image::http://example.org/svg?digraph=digraph G { a -> b; }[diagram]");
-        assert_xpath(
-            &doc,
-            "/*[@class=\"imageblock\"]//img[@src=\"http://example.org/svg?digraph=digraph%20G%20{%20a%20-%3E%20b;%20}\"]",
-            1,
-        );
-    }
-
-    // NOTE: divergence from Asciidoctor. This crate's rendered `src` is the
-    // macro target verbatim; it does not resolve the target relative to the
-    // `imagesdir` document attribute. Kept `#[ignore]`d with the Ruby-intended
-    // (imagesdir-prefixed) src.
-    // TODO: resolve image targets relative to `imagesdir`.
-    #[ignore]
-    #[test]
-    fn can_resolve_image_relative_to_imagesdir() {
-        verifies!(
-            r#"
+    // Out of scope: resolving a block media target against `imagesdir` is
+    // part of block-level markup, which is left to the caller.
+    non_normative!(
+        r#"
     test 'can resolve image relative to imagesdir' do
       input = <<~'EOS'
       :imagesdir: images
@@ -6029,15 +5999,7 @@ mod images {
     end
 
 "#
-        );
-
-        let doc = Parser::default().parse(":imagesdir: images\n\nimage::tiger.png[Tiger]\n");
-        assert_xpath(
-            &doc,
-            "/*[@class=\"imageblock\"]//img[@src=\"images/tiger.png\"][@alt=\"Tiger\"]",
-            1,
-        );
-    }
+    );
 
     // The data-uri embedding and remote-image tests below require reading image
     // files from disk (or over the network) and base64-encoding them, plus safe
@@ -6493,15 +6455,10 @@ mod media {
         assert_xpath(&doc, "//video[@src=\"cats-vs-dogs.avi#t=30,60\"]", 1);
     }
 
-    // NOTE: divergence from Asciidoctor. This crate's context-free rendering
-    // does not resolve the video target/poster relative to `imagesdir`. Kept
-    // `#[ignore]`d with the Ruby-intended (imagesdir-prefixed) attributes.
-    // TODO: resolve video target and poster relative to `imagesdir`.
-    #[ignore]
-    #[test]
-    fn video_macro_should_use_imagesdir_attribute_to_resolve_target_and_poster() {
-        verifies!(
-            r#"
+    // Out of scope: resolving a block media target against `imagesdir` is
+    // part of block-level markup, which is left to the caller.
+    non_normative!(
+        r#"
     test 'video macro should use imagesdir attribute to resolve target and poster' do
       input = <<~'EOS'
       :imagesdir: assets
@@ -6518,13 +6475,7 @@ mod media {
     end
 
 "#
-        );
-
-        let doc = Parser::default()
-            .parse(":imagesdir: assets\n\nvideo::cats-vs-dogs.avi[cats-and-dogs.png, 200, 300]\n");
-        assert_css(&doc, "video[src=\"assets/cats-vs-dogs.avi\"]", 1);
-        assert_css(&doc, "video[poster=\"assets/cats-and-dogs.png\"]", 1);
-    }
+    );
 
     #[test]
     fn video_macro_should_not_use_imagesdir_attribute_to_resolve_target_if_target_is_a_url() {
@@ -6700,15 +6651,10 @@ mod media {
         assert_css(&doc, "audio[src=\"podcast.mp3\"]", 1);
     }
 
-    // NOTE: divergence from Asciidoctor (see
-    // `video_macro_should_use_imagesdir_attribute_to_resolve_target_and_poster`):
-    // the audio target is not resolved relative to `imagesdir`.
-    // TODO: resolve audio target relative to `imagesdir`.
-    #[ignore]
-    #[test]
-    fn audio_macro_should_use_imagesdir_attribute_to_resolve_target() {
-        verifies!(
-            r#"
+    // Out of scope: resolving a block media target against `imagesdir` is
+    // part of block-level markup, which is left to the caller.
+    non_normative!(
+        r#"
     test 'audio macro should use imagesdir attribute to resolve target' do
       input = <<~'EOS'
       :imagesdir: assets
@@ -6722,11 +6668,7 @@ mod media {
     end
 
 "#
-        );
-
-        let doc = Parser::default().parse(":imagesdir: assets\n\naudio::podcast.mp3[]\n");
-        assert_css(&doc, "audio[src=\"assets/podcast.mp3\"]", 1);
-    }
+    );
 
     #[test]
     fn audio_macro_should_not_use_imagesdir_attribute_to_resolve_target_if_target_is_a_url() {
@@ -6815,21 +6757,16 @@ mod admonition_icons {
 "#
     );
 
-    // NOTE: divergence from Asciidoctor pervasive to the image-based icon tests
-    // below. This crate renders font-based admonition icons (`:icons: font` →
-    // `<i class="fa icon-...">`) but does not render image-based icons
-    // (`:icons:` / `:icons: image` → `<img src=".../tip.png">`); it emits the
-    // admonition label as a `.icon > .title` instead. The image-icon tests are
-    // kept `#[ignore]`d with the Ruby-intended assertions; the ones that also
-    // require reading icon files (data-uri) or emitting document-head asset
-    // links are reproduced as `non_normative`.
+    // Out of scope: image-based admonition icons. This crate renders
+    // font-based admonition icons (`:icons: font` → `<i class="fa
+    // icon-...">`) but not image-based ones (`:icons:` / `:icons: image` →
+    // `<img src=".../tip.png">`): resolving an icon image against `iconsdir`
+    // is an icon-font/asset-resolution concern, which is out of scope for
+    // this crate. The image-icon tests below are therefore reproduced as
+    // `non_normative`.
 
-    // TODO: render image-based admonition icons.
-    #[ignore]
-    #[test]
-    fn can_resolve_icon_relative_to_default_iconsdir() {
-        verifies!(
-            r#"
+    non_normative!(
+        r#"
     test 'can resolve icon relative to default iconsdir' do
       input = <<~'EOS'
       :icons:
@@ -6843,24 +6780,10 @@ mod admonition_icons {
     end
 
 "#
-        );
+    );
 
-        let doc = Parser::default().parse(
-            ":icons:\n\n[TIP]\nYou can use icons for admonitions by setting the 'icons' attribute.\n",
-        );
-        assert_xpath(
-            &doc,
-            "//*[@class=\"admonitionblock tip\"]//*[@class=\"icon\"]/img[@src=\"./images/icons/tip.png\"][@alt=\"Tip\"]",
-            1,
-        );
-    }
-
-    // TODO: render image-based admonition icons with a custom iconsdir.
-    #[ignore]
-    #[test]
-    fn can_resolve_icon_relative_to_custom_iconsdir() {
-        verifies!(
-            r#"
+    non_normative!(
+        r#"
     test 'can resolve icon relative to custom iconsdir' do
       input = <<~'EOS'
       :icons:
@@ -6875,24 +6798,10 @@ mod admonition_icons {
     end
 
 "#
-        );
+    );
 
-        let doc = Parser::default().parse(
-            ":icons:\n:iconsdir: icons\n\n[TIP]\nYou can use icons for admonitions by setting the 'icons' attribute.\n",
-        );
-        assert_xpath(
-            &doc,
-            "//*[@class=\"admonitionblock tip\"]//*[@class=\"icon\"]/img[@src=\"icons/tip.png\"][@alt=\"Tip\"]",
-            1,
-        );
-    }
-
-    // TODO: render image-based admonition icons.
-    #[ignore]
-    #[test]
-    fn should_add_file_extension_to_custom_icon_if_not_specified() {
-        verifies!(
-            r#"
+    non_normative!(
+        r#"
     test 'should add file extension to custom icon if not specified' do
       input = <<~'EOS'
       :icons: font
@@ -6907,24 +6816,10 @@ mod admonition_icons {
     end
 
 "#
-        );
+    );
 
-        let doc = Parser::default().parse(
-            ":icons: font\n:iconsdir: images/icons\n\n[TIP,icon=a]\nOverride the icon of an admonition block using an attribute\n",
-        );
-        assert_xpath(
-            &doc,
-            "//*[@class=\"admonitionblock tip\"]//*[@class=\"icon\"]/img[@src=\"images/icons/a.png\"]",
-            1,
-        );
-    }
-
-    // TODO: render image-based admonition icons (icontype variations).
-    #[ignore]
-    #[test]
-    fn should_allow_icontype_to_be_specified_when_using_built_in_admonition_icon() {
-        verifies!(
-            r##"
+    non_normative!(
+        r##"
     test 'should allow icontype to be specified when using built-in admonition icon' do
       input = 'TIP: Set the icontype using either the icontype attribute on the icons attribute.'
       [
@@ -6940,27 +6835,10 @@ mod admonition_icons {
     end
 
 "##
-        );
+    );
 
-        let doc = Parser::default()
-            .with_intrinsic_attribute("icons", "", crate::parser::ModificationContext::ApiOnly)
-            .parse(
-                "TIP: Set the icontype using either the icontype attribute on the icons attribute.",
-            );
-        assert_xpath(
-            &doc,
-            "//*[@class=\"admonitionblock tip\"]//*[@class=\"icon\"]/img[@src=\"./images/icons/tip.png\"]",
-            1,
-        );
-    }
-
-    // TODO: render image-based admonition icons (custom icon, icontype
-    // variations).
-    #[ignore]
-    #[test]
-    fn should_allow_icontype_to_be_specified_when_using_custom_admonition_icon() {
-        verifies!(
-            r##"
+    non_normative!(
+        r##"
     test 'should allow icontype to be specified when using custom admonition icon' do
       input = <<~'EOS'
       [TIP,icon=hint]
@@ -6979,17 +6857,7 @@ mod admonition_icons {
     end
 
 "##
-        );
-
-        let doc = Parser::default().with_intrinsic_attribute("icons", "", crate::parser::ModificationContext::ApiOnly).parse(
-            "[TIP,icon=hint]\nSet the icontype using either the icontype attribute on the icons attribute.\n",
-        );
-        assert_xpath(
-            &doc,
-            "//*[@class=\"admonitionblock tip\"]//*[@class=\"icon\"]/img[@src=\"./images/icons/hint.png\"]",
-            1,
-        );
-    }
+    );
 
     // The data-uri icon tests require reading icon files from disk and
     // base64-encoding them; out of scope for this crate.
@@ -7027,12 +6895,8 @@ mod admonition_icons {
 "#
     );
 
-    // TODO: render image-based admonition icons.
-    #[ignore]
-    #[test]
-    fn does_not_embed_base64_encoded_data_uri_of_icon_when_safe_mode_level_is_secure_or_greater() {
-        verifies!(
-            r#"
+    non_normative!(
+        r#"
     test 'does not embed base64-encoded data uri of icon when safe mode level is SECURE or greater' do
       input = <<~'EOS'
       :icons:
@@ -7049,17 +6913,7 @@ mod admonition_icons {
     end
 
 "#
-        );
-
-        let doc = Parser::default().parse(
-            ":icons:\n:iconsdir: fixtures\n:icontype: gif\n:data-uri:\n\n[TIP]\nYou can use icons for admonitions by setting the 'icons' attribute.\n",
-        );
-        assert_xpath(
-            &doc,
-            "//*[@class=\"admonitionblock tip\"]//*[@class=\"icon\"]/img[@src=\"fixtures/tip.gif\"][@alt=\"Tip\"]",
-            1,
-        );
-    }
+    );
 
     // Safe-mode ancestor-directory cleaning during icon data-uri reads is out
     // of scope.
@@ -7116,15 +6970,8 @@ mod admonition_icons {
         );
     }
 
-    // NOTE: divergence from Asciidoctor. When `:icons: font` is set, this crate
-    // always renders the font icon; it does not fall back to an `<img>` when a
-    // custom image icon is specified on the block. Kept `#[ignore]`d.
-    // TODO: honor a custom image icon over a font icon.
-    #[ignore]
-    #[test]
-    fn font_based_icon_should_not_override_icon_specified_on_admonition() {
-        verifies!(
-            r#"
+    non_normative!(
+        r#"
     test 'font-based icon should not override icon specified on admonition' do
       input = <<~'EOS'
       :icons: font
@@ -7140,22 +6987,7 @@ mod admonition_icons {
     end
 
 "#
-        );
-
-        let doc = Parser::default().parse(
-            ":icons: font\n:iconsdir: images/icons\n\n[TIP,icon=a.png]\nOverride the icon of an admonition block using an attribute\n",
-        );
-        assert_xpath(
-            &doc,
-            "//*[@class=\"admonitionblock tip\"]//*[@class=\"icon\"]/i[@class=\"fa icon-tip\"]",
-            0,
-        );
-        assert_xpath(
-            &doc,
-            "//*[@class=\"admonitionblock tip\"]//*[@class=\"icon\"]/img[@src=\"images/icons/a.png\"]",
-            1,
-        );
-    }
+    );
 
     // The asset-uri-scheme tests assert document-head `<link>`/`<script>` CDN
     // asset URLs (Font Awesome, highlight.js) in standalone output, which this
@@ -7918,7 +7750,7 @@ mod substitutions {
     // substitution list includes `Callouts`, so appending to it yields
     // `[specialcharacters, callouts, attributes, macros]` rather than Ruby's
     // `[specialcharacters, attributes, macros]`. Kept `#[ignore]`d.
-    // TODO: reconcile the default verbatim subs list with Asciidoctor.
+    // TODO(#1583): reconcile the default verbatim subs list with Asciidoctor.
     #[ignore]
     #[test]
     fn should_be_able_to_append_subs_to_default_block_substitution_list() {
@@ -7958,7 +7790,7 @@ mod substitutions {
     // NOTE: divergence from Asciidoctor (default verbatim subs include
     // `Callouts`; see
     // `should_be_able_to_append_subs_to_default_block_substitution_list`).
-    // TODO: reconcile the default verbatim subs list with Asciidoctor.
+    // TODO(#1583): reconcile the default verbatim subs list with Asciidoctor.
     #[ignore]
     #[test]
     fn should_be_able_to_prepend_subs_to_default_block_substitution_list() {
@@ -8026,12 +7858,6 @@ mod substitutions {
         );
     }
 
-    // NOTE: divergence from Asciidoctor. The combined prepend/append/remove
-    // modifiers do not yield Asciidoctor's exact list here, and the `+macros`
-    // sub does not produce the expected inline link in the rendered output.
-    // Kept `#[ignore]`d with the Ruby-intended assertions.
-    // TODO: reconcile combined subs modifiers and verbatim macro substitution.
-    #[ignore]
     #[test]
     fn should_be_able_to_prepend_append_and_remove_subs_from_default_block_substitution_list() {
         verifies!(
@@ -8297,12 +8123,13 @@ mod references {
         assert_eq!(doc.catalog().resolve_id("Debian, Ubuntu"), Some("debian"));
     }
 
-    // NOTE: divergence from Asciidoctor. This test exercises resolving an
-    // attribute reference in a block title against the attribute value in
-    // effect at the block's location, a discrete heading, and cross-reference
-    // rendering. This crate does not resolve the attribute reference in the
-    // registered title, so the assertions do not hold. Kept `#[ignore]`d.
-    // TODO: resolve attribute references in block titles at the block location.
+    // NOTE: The parser resolves each attribute reference against the value in
+    // effect at the block's location, as Asciidoctor does (title `foo is bar`,
+    // xref text `foo is still bar`). But the test renderer draws the discrete
+    // heading as a section rather than `<h2 class="discrete">`, so the Ruby
+    // `<h2>` assertion does not hold. Kept `#[ignore]`d.
+    // TODO(#1589): render discrete headings as `h2.discrete` in the test
+    // renderer, then port the remaining Ruby assertions.
     #[ignore]
     #[test]
     fn should_resolve_attribute_reference_in_title_using_attribute_defined_at_location_of_block() {
@@ -8348,12 +8175,6 @@ mod references {
         assert_eq!(entry.reftext.as_deref(), Some("foo is bar"));
     }
 
-    // NOTE: divergence from Asciidoctor. This crate does not substitute
-    // attribute references in a block reference's reftext when registering it,
-    // so the reftext is stored verbatim ("Evolution of the {label-tiger}").
-    // Kept `#[ignore]`d with the Ruby-intended (substituted) reftext.
-    // TODO: substitute attribute references in a block reftext at registration.
-    #[ignore]
     #[test]
     fn should_substitute_attribute_references_in_reftext_when_registering_block_reference() {
         verifies!(
