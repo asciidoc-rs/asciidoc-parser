@@ -7,8 +7,10 @@ use crate::{
     attributes::Attrlist,
     blocks::{
         Block, ChildBlocks, CommonMetadata, ContentModel, IsBlock, IsBlockSealed, SectionNumber,
-        SectionType, caption::assign_block_caption, metadata::BlockMetadata,
-        parse_utils::parse_blocks_until,
+        SectionType,
+        caption::assign_block_caption,
+        metadata::BlockMetadata,
+        parse_utils::{normalize_line_endings, parse_blocks_until},
     },
     content::{Content, SubstitutionGroup},
     document::{FootnoteEntry, InterpretedValue, TocConfig, TocMode},
@@ -2057,10 +2059,12 @@ fn process_content<'src>(
         parser.sectnumlevels = saved_sectnumlevels;
         TableCellContent::AsciiDoc(cell)
     } else {
-        let mut content = match replacement {
-            Some(replacement) => Content::from_filtered(trimmed, replacement),
-            None => Content::from(trimmed),
-        };
+        // Line endings are normalized to LF, as Asciidoctor's reader does for
+        // every line it reads, so a cell read from a CRLF source carries no
+        // carriage returns. (An AsciiDoc cell needs no such step: its content
+        // is parsed as a nested document, whose reader normalizes them.)
+        let text = replacement.as_deref().unwrap_or(trimmed.data());
+        let mut content = Content::from_filtered(trimmed, normalize_line_endings(text));
 
         let substitutions = if style == ColumnStyle::Literal {
             SubstitutionGroup::Verbatim
@@ -3401,20 +3405,13 @@ fn trim_cell_content(s: Span<'_>, style: ColumnStyle) -> Span<'_> {
     match style {
         ColumnStyle::Literal => {
             let end = data.trim_end().len();
-            let mut start = 0;
-            while data[start..end].starts_with('\n') {
-                start += 1;
-            }
-            s.slice(start..end)
+            s.slice(leading_line_ends_len(&data[..end])..end)
         }
 
         ColumnStyle::AsciiDoc => {
             let end = data.trim_end().len();
-            if data[..end].starts_with('\n') {
-                let mut start = 0;
-                while data[start..end].starts_with('\n') {
-                    start += 1;
-                }
+            let start = leading_line_ends_len(&data[..end]);
+            if start > 0 {
                 s.slice(start..end)
             } else {
                 let start = end - data[..end].trim_start().len();
@@ -3424,6 +3421,27 @@ fn trim_cell_content(s: Span<'_>, style: ColumnStyle) -> Span<'_> {
 
         _ => s.trim_surrounding_whitespace(),
     }
+}
+
+/// Returns the length of the run of line endings (`\n` or `\r\n`) at the
+/// start of `data`, i.e. of the empty lines that lead it.
+///
+/// Asciidoctor's reader has already removed each line's line ending (CRLF or
+/// LF) and joined the lines with LF, so a leading `\r\n` counts as one line
+/// ending, just as a leading `\n` does. A `\r` that is not followed by `\n`
+/// is content and ends the run.
+fn leading_line_ends_len(data: &str) -> usize {
+    let mut start = 0;
+    while let Some(rest) = data.get(start..) {
+        if rest.starts_with('\n') {
+            start += 1;
+        } else if rest.starts_with("\r\n") {
+            start += 2;
+        } else {
+            break;
+        }
+    }
+    start
 }
 
 /// Returns the first non-blank line in `rest`, or `None` when every remaining

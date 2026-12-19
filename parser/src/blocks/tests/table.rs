@@ -1806,3 +1806,97 @@ fn asciidoc_cell_in_special_section_numbers_its_own_sections_issue_1488() {
 
     assert_eq!(alpha.section_number().unwrap().to_string(), "1");
 }
+
+mod crlf_line_endings_issue_1601 {
+    //! A cell read from a CRLF source has its line endings normalized to LF,
+    //! as Asciidoctor's reader removes each line's line ending before the
+    //! table is parsed.
+
+    use super::{parse_table, row_text};
+    use crate::{
+        Parser,
+        blocks::{Block, FindBlocks, SimpleBlockStyle, TableCellContent},
+    };
+
+    #[test]
+    fn default_cell() {
+        let table = parse_table("|===\r\n|a\r\nb\r\n|===\r\n");
+        assert_eq!(row_text(&table.body_rows()[0]), ["a\nb"]);
+    }
+
+    #[test]
+    fn header_cell() {
+        let table = parse_table("[%header]\r\n|===\r\n|h\r\ni\r\n|b\r\n|===\r\n");
+        assert_eq!(row_text(table.header_row().unwrap()), ["h\ni"]);
+        assert_eq!(row_text(&table.body_rows()[0]), ["b"]);
+    }
+
+    #[test]
+    fn literal_cell() {
+        let table = parse_table("[cols=1l]\r\n|===\r\n|a\r\nb\r\n|===\r\n");
+        assert_eq!(row_text(&table.body_rows()[0]), ["a\nb"]);
+    }
+
+    #[test]
+    fn literal_cell_strips_leading_blank_lines() {
+        // The leading blank lines are stripped but the first content line keeps
+        // its indentation.
+        let table = parse_table("[cols=1l]\r\n|===\r\n|\r\n\r\n  a\r\nb\r\n|===\r\n");
+        assert_eq!(row_text(&table.body_rows()[0]), ["  a\nb"]);
+    }
+
+    #[test]
+    fn literal_cell_keeps_carriage_return_in_content() {
+        // Each line loses exactly one line ending; a carriage return that is
+        // not part of a line ending is content and is kept.
+        let table = parse_table("[cols=1l]\r\n|===\r\n|a\r\rx\r\nb\r\n|===\r\n");
+        assert_eq!(row_text(&table.body_rows()[0]), ["a\r\rx\nb"]);
+    }
+
+    #[test]
+    fn escaped_separator() {
+        let table = parse_table("|===\r\n|a \\| b\r\nc\r\n|===\r\n");
+        assert_eq!(row_text(&table.body_rows()[0]), ["a | b\nc"]);
+    }
+
+    #[test]
+    fn csv_quoted_multiline_value() {
+        let table = parse_table("[format=csv]\r\n|===\r\n\"a\r\nb\",c\r\n|===\r\n");
+        assert_eq!(row_text(&table.body_rows()[0]), ["a\nb", "c"]);
+    }
+
+    #[test]
+    fn csv_quoted_multiline_value_with_escaped_quote() {
+        let table = parse_table("[format=csv]\r\n|===\r\n\"a\"\"\r\nb\",c\r\n|===\r\n");
+        assert_eq!(row_text(&table.body_rows()[0]), ["a\"\nb", "c"]);
+    }
+
+    #[test]
+    fn asciidoc_cell_with_leading_blank_line_keeps_indentation() {
+        // A leading blank line preserves the indentation of the first content
+        // line, which is therefore parsed as a literal block.
+        let doc = Parser::default().parse("[cols=1a]\r\n|===\r\n|\r\n  indented\r\n|===\r\n");
+
+        let table = doc
+            .child_blocks()
+            .find_map(|block| match block {
+                Block::Table(table) => Some(table),
+                _ => None,
+            })
+            .unwrap();
+
+        match table.body_rows()[0].cells()[0].content() {
+            TableCellContent::AsciiDoc(cell) => {
+                let blocks = cell.blocks();
+                assert_eq!(blocks.len(), 1);
+                match &blocks[0] {
+                    Block::Simple(block) => {
+                        assert_eq!(block.style(), SimpleBlockStyle::Literal);
+                    }
+                    other => panic!("expected a simple block, got {other:?}"),
+                }
+            }
+            TableCellContent::Simple(_) => panic!("expected AsciiDoc cell content"),
+        }
+    }
+}
