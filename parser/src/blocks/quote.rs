@@ -8,8 +8,9 @@ use crate::{
     blocks::{
         Block, ChildBlocks, CommonMetadata, CompoundDelimitedBlock, ContentModel, IsBlock,
         IsBlockSealed, ListItemMarker, RawDelimitedBlock, SimpleBlock, TableBlock,
-        metadata::BlockMetadata, parse_utils::parse_blocks_until,
-        raw_delimited::normalize_line_endings, simple::interrupts_paragraph,
+        metadata::BlockMetadata,
+        parse_utils::{normalize_line_endings, parse_blocks_until},
+        simple::interrupts_paragraph,
     },
     content::{Content, OwnedContent, SubstitutionGroup},
     inlines::InlineNode,

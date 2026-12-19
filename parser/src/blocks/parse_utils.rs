@@ -128,6 +128,30 @@ where
     }
 }
 
+/// Splits `text` into lines and joins them with LF, removing each line's line
+/// ending as Asciidoctor's reader does (`String#chomp` on each line).
+///
+/// Each line loses one trailing `\n`, `\r\n`, or (on a last line with no
+/// `\n`) `\r`, and nothing else: a carriage return before that line ending,
+/// or elsewhere in a line, is content and is kept. The result therefore has no
+/// line ending after its last line. When `text` has no carriage return, the
+/// result is borrowed from it.
+pub(crate) fn normalize_line_endings(text: &str) -> std::borrow::Cow<'_, str> {
+    if !text.contains('\r') {
+        return std::borrow::Cow::Borrowed(text.strip_suffix('\n').unwrap_or(text));
+    }
+
+    std::borrow::Cow::Owned(
+        text.split_inclusive('\n')
+            .map(|line| {
+                let line = line.strip_suffix('\n').unwrap_or(line);
+                line.strip_suffix('\r').unwrap_or(line)
+            })
+            .collect::<Vec<_>>()
+            .join("\n"),
+    )
+}
+
 /// Reports whether `block` is a standalone line comment: a paragraph made of
 /// nothing but comment lines, with no metadata (title, anchor, or attribute
 /// list) of its own.
