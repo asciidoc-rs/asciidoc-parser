@@ -705,8 +705,8 @@ fn add_block_with_title<'a>(parent: &mut VirtualNode, block: &'a Block<'a>) {
     // renders it as the `<summary>` toggle text; a sidebar renders it as
     // the first child of its `div.content` wrapper; an example block
     // renders it as a numbered caption before its `div.content` wrapper; a
-    // raw delimited block (listing, literal, pass, stem, …) and a media block
-    // (image, video, audio) render it, with any caption prefix, inside their
+    // raw delimited block (listing, literal, pass, …) and a media block
+    // (image, video, audio) render it, prefixed by its caption, inside their
     // own wrapper.
     let handles_title_internally = is_collapsible(block)
         || is_sidebar(block)
@@ -2976,41 +2976,6 @@ mod tests {
     }
 
     #[test]
-    fn titled_raw_delimited_block_renders_title_once() {
-        let doc = Parser::default().parse(".Title\n----\nx\n----\n");
-        let vdom = doc.to_virtual_dom();
-
-        // The title is not emitted as a sibling of the block…
-        assert_eq!(vdom.children.len(), 1);
-
-        // …only inside the block wrapper, before the `<pre>`.
-        let listing = &vdom.children[0];
-        assert!(listing.classes.contains(&"listingblock".to_string()));
-        assert_eq!(listing.children.len(), 2);
-
-        let title = &listing.children[0];
-        assert!(title.classes.contains(&"title".to_string()));
-        assert_eq!(title.text.as_deref(), Some("Title"));
-        assert_eq!(listing.children[1].tag, "pre");
-
-        assert_xpath(&doc, "//*[@class=\"title\"]", 1);
-    }
-
-    #[test]
-    fn titled_media_block_renders_title_once() {
-        let doc = Parser::default().parse(".Title\nimage::a.png[]\n");
-        let vdom = doc.to_virtual_dom();
-
-        assert_eq!(vdom.children.len(), 1);
-
-        let image = &vdom.children[0];
-        assert!(image.classes.contains(&"imageblock".to_string()));
-
-        assert_xpath(&doc, "//*[@class=\"title\"][text()=\"Figure 1. Title\"]", 1);
-        assert_xpath(&doc, "//*[@class=\"title\"]", 1);
-    }
-
-    #[test]
     fn description_list_uses_dt_and_dd_tags() {
         let doc = Parser::default().parse("term1:: definition1\nterm2:: definition2");
         let vdom = doc.to_virtual_dom();
@@ -3303,6 +3268,68 @@ mod tests {
                 "//*[@class=\"title\"][text()=\"Listing 1. Title\"]",
                 1,
             );
+        }
+    }
+
+    mod block_titles {
+        use crate::tests::{assert_dom::css::query_css, prelude::*};
+
+        /// Each titled block renders exactly one `.title` node, carrying the
+        /// title's inline markup and any caption prefix, inside the block's
+        /// own wrapper rather than also as a preceding sibling.
+        #[test]
+        fn render_exactly_one_title_per_block() {
+            for (input, wrapper, expected) in [
+                (
+                    ".Listing *title*\n----\ncode\n----\n",
+                    "listingblock",
+                    "Listing <strong>title</strong>",
+                ),
+                (
+                    ".Literal *title*\n....\ncode\n....\n",
+                    "literalblock",
+                    "Literal <strong>title</strong>",
+                ),
+                (
+                    ":listing-caption: Listing\n\n.Captioned *title*\n----\ncode\n----\n",
+                    "listingblock",
+                    "Listing 1. Captioned <strong>title</strong>",
+                ),
+                (
+                    ".Image *title*\nimage::a.png[]\n",
+                    "imageblock",
+                    "Figure 1. Image <strong>title</strong>",
+                ),
+                (
+                    ".Video *title*\nvideo::a.mp4[]\n",
+                    "videoblock",
+                    "Video <strong>title</strong>",
+                ),
+                (
+                    ".Audio *title*\naudio::a.mp3[]\n",
+                    "audioblock",
+                    "Audio <strong>title</strong>",
+                ),
+            ] {
+                let doc = Parser::default().parse(input);
+                let vdom = doc.to_virtual_dom();
+
+                let titles = query_css(&vdom, ".title");
+                assert_eq!(titles.len(), 1, "input: {input:?}");
+                assert_eq!(
+                    titles[0].text.as_deref(),
+                    Some(expected),
+                    "input: {input:?}"
+                );
+
+                // The title lives inside the block's wrapper, not beside it.
+                assert_eq!(vdom.children.len(), 1, "input: {input:?}");
+                assert_eq!(
+                    query_css(&vdom, &format!(".{wrapper} > .title")).len(),
+                    1,
+                    "input: {input:?}"
+                );
+            }
         }
     }
 
