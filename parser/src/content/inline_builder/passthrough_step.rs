@@ -969,9 +969,9 @@ fn build_passthrough_node<'src>(
         if !invalid.is_empty() {
             parser.record_builder_diagnostic(
                 slicer.root(),
-                crate::warnings::WarningType::InvalidSubstitutionTypeForPassthroughMacro(
-                    invalid.join(", "),
-                ),
+                crate::warnings::WarningType::InvalidSubstitutionTypeForPassthroughMacro {
+                    subs: invalid.join(", "),
+                },
             );
         }
 
@@ -1319,7 +1319,9 @@ fn enter_nested_build<'p>(
     if outer >= Parser::MAX_PASSTHROUGH_NESTING {
         parser.record_builder_diagnostic(
             location,
-            WarningType::MaxPassthroughNestingExceeded(Parser::MAX_PASSTHROUGH_NESTING),
+            WarningType::MaxPassthroughNestingExceeded {
+                limit: Parser::MAX_PASSTHROUGH_NESTING,
+            },
         );
 
         return NestedBuild::WithoutMacros(SubstitutionGroup::Custom(

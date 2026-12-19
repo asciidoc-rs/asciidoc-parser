@@ -3632,7 +3632,10 @@ mod custom {
                     col: 1,
                     offset: 6,
                 },
-                kind: WarningType::UnknownBlockStyle("paragraph".to_string(), "foo".to_string()),
+                kind: WarningType::UnknownBlockStyle {
+                    context: "paragraph".to_string(),
+                    style: "foo".to_string()
+                },
             }
         );
         assert_eq!(doc.warnings().count(), 1);

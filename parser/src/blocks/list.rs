@@ -196,7 +196,10 @@ impl<'src> ListBlock<'src> {
                         ) {
                             warnings.push(Warning::new(
                                 this_item_marker.span(),
-                                WarningType::ListItemOutOfSequence(expected_text, actual_text),
+                                WarningType::ListItemOutOfSequence {
+                                    expected: expected_text,
+                                    actual: actual_text,
+                                },
                             ));
                         }
                     }
@@ -301,17 +304,19 @@ impl<'src> ListBlock<'src> {
                 {
                     warnings.push(Warning::new(
                         item.span(),
-                        WarningType::CalloutListItemOutOfSequence(
-                            position as usize,
-                            marker_number as usize,
-                        ),
+                        WarningType::CalloutListItemOutOfSequence {
+                            expected: position as usize,
+                            actual: marker_number as usize,
+                        },
                     ));
                 }
 
                 if !parser.callout_defined(position) {
                     warnings.push(Warning::new(
                         item.span(),
-                        WarningType::NoCalloutFound(position as usize),
+                        WarningType::NoCalloutFound {
+                            number: position as usize,
+                        },
                     ));
                 }
             }
@@ -875,8 +880,8 @@ mod tests {
         assert_eq!(
             warning_types,
             vec![
-                &WarningType::NoCalloutFound(1),
-                &WarningType::NoCalloutFound(2),
+                &WarningType::NoCalloutFound { number: 1 },
+                &WarningType::NoCalloutFound { number: 2 },
             ]
         );
     }

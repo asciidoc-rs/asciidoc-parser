@@ -123,8 +123,12 @@ mod description_list_term {
         assert_eq!(
             warnings,
             [
-                &WarningType::SkippingReferenceToMissingAttribute("missing".to_owned()),
-                &WarningType::SkippingReferenceToMissingAttribute("missing".to_owned()),
+                &WarningType::SkippingReferenceToMissingAttribute {
+                    name: "missing".to_owned()
+                },
+                &WarningType::SkippingReferenceToMissingAttribute {
+                    name: "missing".to_owned()
+                },
             ]
         );
     }
@@ -251,9 +255,9 @@ mod block_metadata {
 
         assert_eq!(
             warnings,
-            [&WarningType::SkippingReferenceToMissingAttribute(
-                "missing".to_owned()
-            )]
+            [&WarningType::SkippingReferenceToMissingAttribute {
+                name: "missing".to_owned()
+            }]
         );
     }
 }

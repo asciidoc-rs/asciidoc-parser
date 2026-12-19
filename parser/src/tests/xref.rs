@@ -861,7 +861,9 @@ mod unresolved_reference_warnings {
 
         assert_eq!(
             warnings[0].kind,
-            WarningType::PossibleInvalidReference("nope".to_string())
+            WarningType::PossibleInvalidReference {
+                target: "nope".to_string()
+            }
         );
 
         assert_eq!(warnings[0].location.line(), 3);
@@ -881,7 +883,9 @@ mod unresolved_reference_warnings {
 
         assert_eq!(
             warnings[0].kind,
-            WarningType::PossibleInvalidReference("nope".to_string())
+            WarningType::PossibleInvalidReference {
+                target: "nope".to_string()
+            }
         );
         assert_eq!(warnings[0].location.line(), 1);
 
@@ -905,7 +909,9 @@ mod unresolved_reference_warnings {
 
         assert_eq!(
             warnings[0].kind,
-            WarningType::PossibleInvalidReference("nope".to_string())
+            WarningType::PossibleInvalidReference {
+                target: "nope".to_string()
+            }
         );
 
         assert_eq!(warnings[0].location.line(), 3);
@@ -925,13 +931,17 @@ mod unresolved_reference_warnings {
 
         assert_eq!(
             warnings[0].kind,
-            WarningType::PossibleInvalidReference("nope-a".to_string())
+            WarningType::PossibleInvalidReference {
+                target: "nope-a".to_string()
+            }
         );
         assert_eq!(warnings[0].location.line(), 1);
 
         assert_eq!(
             warnings[1].kind,
-            WarningType::PossibleInvalidReference("nope-b".to_string())
+            WarningType::PossibleInvalidReference {
+                target: "nope-b".to_string()
+            }
         );
         assert_eq!(warnings[1].location.line(), 3);
     }
@@ -956,7 +966,9 @@ mod unresolved_reference_warnings {
 
         assert_eq!(
             warnings[0].kind,
-            WarningType::PossibleInvalidReference("nope".to_string())
+            WarningType::PossibleInvalidReference {
+                target: "nope".to_string()
+            }
         );
 
         // The fallback anchor is the whole document, which begins at line 1.
@@ -975,7 +987,9 @@ mod unresolved_reference_warnings {
 
         assert_eq!(
             warnings[0].kind,
-            WarningType::PossibleInvalidReference("nope".to_string())
+            WarningType::PossibleInvalidReference {
+                target: "nope".to_string()
+            }
         );
 
         assert_eq!(warnings[0].location.line(), 3);
@@ -997,7 +1011,9 @@ mod unresolved_reference_warnings {
 
         assert_eq!(
             warnings[0].kind,
-            WarningType::PossibleInvalidReference("nope".to_string())
+            WarningType::PossibleInvalidReference {
+                target: "nope".to_string()
+            }
         );
 
         assert_eq!(warnings[0].location.line(), 2);

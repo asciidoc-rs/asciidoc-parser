@@ -1056,7 +1056,9 @@ mod tests {
             assert_eq!(warnings.len(), 1);
             assert_eq!(
                 warnings[0].warning,
-                WarningType::SkippingReferenceToMissingAttribute("missing".to_string())
+                WarningType::SkippingReferenceToMissingAttribute {
+                    name: "missing".to_string()
+                }
             );
         }
 
@@ -1091,7 +1093,9 @@ mod tests {
             assert_eq!(warnings.len(), 1);
             assert_eq!(
                 warnings[0].warning,
-                WarningType::SkippingReferenceToMissingAttribute("missing".to_string())
+                WarningType::SkippingReferenceToMissingAttribute {
+                    name: "missing".to_string()
+                }
             );
         }
 

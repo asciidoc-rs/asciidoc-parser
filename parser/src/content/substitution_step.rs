@@ -288,7 +288,9 @@ impl<'p> AttributeReplacer<'p> {
     fn record_missing_reference(&self, caps: &Captures<'_>, attr_name: &str) {
         self.parser.record_substitution_warning(
             self.warning_source(caps),
-            WarningType::SkippingReferenceToMissingAttribute(attr_name.to_string()),
+            WarningType::SkippingReferenceToMissingAttribute {
+                name: attr_name.to_string(),
+            },
         );
     }
 
@@ -1091,7 +1093,9 @@ mod tests {
                 assert_eq!(warnings.len(), 1);
                 assert_eq!(
                     warnings[0].warning,
-                    WarningType::SkippingReferenceToMissingAttribute("name".to_string())
+                    WarningType::SkippingReferenceToMissingAttribute {
+                        name: "name".to_string()
+                    }
                 );
             }
 
@@ -1120,7 +1124,9 @@ mod tests {
                 assert_eq!(warnings.len(), 1);
                 assert_eq!(
                     warnings[0].warning,
-                    WarningType::SkippingReferenceToMissingAttribute("missing".to_string())
+                    WarningType::SkippingReferenceToMissingAttribute {
+                        name: "missing".to_string()
+                    }
                 );
             }
 
@@ -1166,7 +1172,9 @@ mod tests {
                 assert_eq!(warnings.len(), 1);
                 assert_eq!(
                     warnings[0].warning,
-                    WarningType::SkippingReferenceToMissingAttribute("name".to_string())
+                    WarningType::SkippingReferenceToMissingAttribute {
+                        name: "name".to_string()
+                    }
                 );
             }
 

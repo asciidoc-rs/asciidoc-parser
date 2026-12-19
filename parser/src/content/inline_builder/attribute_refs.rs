@@ -215,7 +215,7 @@ fn record_missing_reference_warnings(mut diagnostics: Vec<(Span<'_>, String)>, p
     for (source, name) in diagnostics {
         parser.record_builder_diagnostic(
             source,
-            WarningType::SkippingReferenceToMissingAttribute(name),
+            WarningType::SkippingReferenceToMissingAttribute { name },
         );
     }
 }

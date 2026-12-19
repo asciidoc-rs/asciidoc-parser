@@ -1182,7 +1182,9 @@ pub(crate) fn apply_image_side_effects(
                 if let Some(rejected) = rejected_link_target(image, parser) {
                     parser.record_substitution_warning(
                         source,
-                        WarningType::UnsafeLinkSchemeRejected(rejected.to_owned()),
+                        WarningType::UnsafeLinkSchemeRejected {
+                            target: rejected.to_owned(),
+                        },
                     );
                 }
             }
@@ -2924,7 +2926,9 @@ mod tests {
         assert_eq!(warnings.len(), 1);
         assert_eq!(
             warnings[0].warning,
-            WarningType::UnsafeLinkSchemeRejected("javascript:alert(1)".to_string())
+            WarningType::UnsafeLinkSchemeRejected {
+                target: "javascript:alert(1)".to_string()
+            }
         );
     }
 
@@ -2941,7 +2945,9 @@ mod tests {
         assert_eq!(warnings.len(), 1);
         assert_eq!(
             warnings[0].warning,
-            WarningType::UnsafeLinkSchemeRejected("javascript:alert(1)".to_string())
+            WarningType::UnsafeLinkSchemeRejected {
+                target: "javascript:alert(1)".to_string()
+            }
         );
     }
 
@@ -2986,7 +2992,9 @@ mod tests {
         assert_eq!(warnings.len(), 1);
         assert_eq!(
             warnings[0].warning,
-            WarningType::UnsafeLinkSchemeRejected("javascript:alert(1)".to_string())
+            WarningType::UnsafeLinkSchemeRejected {
+                target: "javascript:alert(1)".to_string()
+            }
         );
     }
 
@@ -3023,7 +3031,9 @@ mod tests {
         assert_eq!(warnings.len(), 1);
         assert_eq!(
             warnings[0].warning,
-            WarningType::UnsafeLinkSchemeRejected("javascript:alert(1)".to_string())
+            WarningType::UnsafeLinkSchemeRejected {
+                target: "javascript:alert(1)".to_string()
+            }
         );
     }
 

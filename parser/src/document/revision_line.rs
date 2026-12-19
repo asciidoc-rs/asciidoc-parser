@@ -589,7 +589,9 @@ mod tests {
 
             assert_eq!(
                 w0.kind,
-                WarningType::SkippingReferenceToMissingAttribute("rev".to_string()),
+                WarningType::SkippingReferenceToMissingAttribute {
+                    name: "rev".to_string()
+                },
             );
             assert_eq!(
                 w0.location,
@@ -602,7 +604,9 @@ mod tests {
             );
             assert_eq!(
                 w1.kind,
-                WarningType::SkippingReferenceToMissingAttribute("date".to_string()),
+                WarningType::SkippingReferenceToMissingAttribute {
+                    name: "date".to_string()
+                },
             );
             assert_eq!(
                 w1.location,
@@ -615,7 +619,9 @@ mod tests {
             );
             assert_eq!(
                 w2.kind,
-                WarningType::SkippingReferenceToMissingAttribute("remark".to_string()),
+                WarningType::SkippingReferenceToMissingAttribute {
+                    name: "remark".to_string()
+                },
             );
             assert_eq!(
                 w2.location,
@@ -644,7 +650,9 @@ mod tests {
 
             assert_eq!(
                 warning.kind,
-                WarningType::SkippingReferenceToMissingAttribute("date".to_string()),
+                WarningType::SkippingReferenceToMissingAttribute {
+                    name: "date".to_string()
+                },
             );
             assert_eq!(
                 warning.location,

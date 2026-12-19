@@ -34,7 +34,7 @@ fn parser_with_limit(limit: &str) -> Parser {
 fn expansion_warnings(doc: &crate::Document) -> Vec<(usize, usize)> {
     doc.warnings()
         .filter_map(|w| match &w.kind {
-            WarningType::MaxAttributeExpansionExceeded(limit) => {
+            WarningType::MaxAttributeExpansionExceeded { limit } => {
                 Some((w.location.byte_offset(), *limit))
             }
             _ => None,
@@ -176,7 +176,7 @@ fn a_document_cannot_raise_or_remove_its_own_limit() {
 
         assert!(
             doc.warnings()
-                .any(|w| matches!(w.kind, WarningType::AttributeValueIsLocked(_))),
+                .any(|w| matches!(w.kind, WarningType::AttributeValueIsLocked { .. })),
             "entry {entry:?}"
         );
     }
@@ -185,7 +185,7 @@ fn a_document_cannot_raise_or_remove_its_own_limit() {
     let doc = Parser::default().parse(":max-attribute-expansion-size!:\n\ntext");
     assert!(
         doc.warnings()
-            .any(|w| matches!(w.kind, WarningType::AttributeValueIsLocked(_)))
+            .any(|w| matches!(w.kind, WarningType::AttributeValueIsLocked { .. }))
     );
 }
 

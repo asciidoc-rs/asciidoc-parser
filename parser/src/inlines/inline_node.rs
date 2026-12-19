@@ -21,7 +21,12 @@ use crate::{
 /// blocks do.
 ///
 /// This enum is `non_exhaustive`: further inline node kinds may be recognized
-/// as the parser grows, so a host matching on it needs a catch-all arm.
+/// as the parser grows, so a host matching on it needs a catch-all arm. The
+/// variants with inline fields ([`Text`](Self::Text),
+/// [`CharRef`](Self::CharRef), [`Raw`](Self::Raw), and
+/// [`LineBreak`](Self::LineBreak)) are `non_exhaustive` too, so a pattern
+/// outside this crate that destructures one ends with `..` (for example
+/// `InlineNode::Text { value, .. }`).
 #[derive(Clone, Debug, Eq, PartialEq)]
 #[non_exhaustive]
 pub enum InlineNode<'src> {
@@ -32,6 +37,7 @@ pub enum InlineNode<'src> {
     /// derives from; for a verbatim run `value` borrows the very slice
     /// `location.data()` covers, and the two coincide. ASG: `inlineLiteral`
     /// with `name="text"`.
+    #[non_exhaustive]
     Text {
         /// The reader's text, with attribute references expanded but no
         /// HTML-escaping applied.
@@ -47,6 +53,7 @@ pub enum InlineNode<'src> {
     /// logical character(s); the fold decides the concrete output entity.
     /// `location` is the source that produced it (for example the `(C)` span).
     /// ASG: `inlineLiteral` with `name="charref"`.
+    #[non_exhaustive]
     CharRef {
         /// The logical character reference; the renderer chooses its encoding.
         value: CharRef<'src>,
@@ -68,6 +75,7 @@ pub enum InlineNode<'src> {
     /// two — but only one is "raw HTML by design", and conflating them made
     /// a passthrough's escaping a function of whichever renderer the
     /// *parse* carried rather than of the one the fold is given.
+    #[non_exhaustive]
     Raw {
         /// The content this node contributes, in the shape [`form`](Self::Raw)
         /// names.
@@ -122,6 +130,7 @@ pub enum InlineNode<'src> {
     Stem(Box<Stem<'src>>),
 
     /// An explicit line break (a trailing `+` at the end of a line).
+    #[non_exhaustive]
     LineBreak {
         /// The source location of the line break.
         location: Span<'src>,
@@ -357,7 +366,39 @@ mod tests {
 /// substitution group its body is restored under, and — for the one form whose
 /// [`value`](InlineNode::Raw) is *not* the author's own bytes — that body. See
 /// [`PassthroughOrigin`].
+///
+/// This enum is `non_exhaustive`: a later release may record a further origin
+/// for raw output. Whether a `Raw` node's bytes reach the output unescaped is
+/// decided by its [`form`](InlineNode::Raw) ([`RawForm::AsIs`]), not by its
+/// origin: the origin is provenance, not a safety verdict. So code that audits
+/// unescaped output should select nodes by `form`, then treat an origin it
+/// does not recognize the way it treats [`Substitution`](Self::Substitution),
+/// as raw output whose source it cannot vouch for, rather than letting a
+/// catch-all arm skip it:
+///
+/// ```
+/// use asciidoc_parser::inlines::{InlineNode, RawForm, RawOrigin};
+///
+/// /// Is this node unescaped output that the author asked for explicitly?
+/// fn is_explicit_raw_output(node: &InlineNode<'_>) -> bool {
+///     match node {
+///         InlineNode::Raw {
+///             form: RawForm::AsIs,
+///             origin,
+///             ..
+///         } => match origin {
+///             RawOrigin::Passthrough(_) => true,
+///             // `Substitution`, and any origin added later: not vouched for.
+///             _ => false,
+///         },
+///         // Escaped `Raw` nodes and every other node kind: not raw output.
+///         _ => false,
+///     }
+/// }
+/// # let _ = is_explicit_raw_output;
+/// ```
 #[derive(Clone, Debug, Eq, Hash, PartialEq)]
+#[non_exhaustive]
 pub enum RawOrigin {
     /// An explicit passthrough the extraction pass pulled out before any step
     /// ran: `+++…+++`, `++…++`, `$$…$$`, `pass:[…]`, or an inline STEM body.

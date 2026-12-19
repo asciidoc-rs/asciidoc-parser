@@ -1647,7 +1647,9 @@ impl Parser {
     ) {
         warnings.push(Warning::new(
             source,
-            WarningType::MaxBlockNestingExceeded(self.block_nesting_limit),
+            WarningType::MaxBlockNestingExceeded {
+                limit: self.block_nesting_limit,
+            },
         ));
     }
 
@@ -1770,7 +1772,7 @@ impl Parser {
         {
             warnings.push(Warning::new(
                 span,
-                WarningType::LeveloffsetExcludesAllHeadingLevels(offset),
+                WarningType::LeveloffsetExcludesAllHeadingLevels { offset },
             ));
         }
 
@@ -3263,7 +3265,7 @@ impl Parser {
             if !existing_attr.silent_when_locked {
                 warnings.push(Warning::new(
                     attr.span(),
-                    WarningType::AttributeValueIsLocked(attr_name),
+                    WarningType::AttributeValueIsLocked { name: attr_name },
                 ));
             }
             return;
@@ -3468,7 +3470,7 @@ impl Parser {
             if !existing_attr.silent_when_locked {
                 warnings.push(Warning::new(
                     attr.span(),
-                    WarningType::AttributeValueIsLocked(attr_name),
+                    WarningType::AttributeValueIsLocked { name: attr_name },
                 ));
             }
             return;
@@ -4379,7 +4381,9 @@ mod tests {
         assert!(!p.is_in_owned_cell_source());
         p.record_owned_cell_warning(
             1,
-            WarningType::IncludeFileNotFound("x.adoc".to_owned()),
+            WarningType::IncludeFileNotFound {
+                target: "x.adoc".to_owned(),
+            },
             None,
         );
         assert!(p.take_owned_cell_warnings().is_empty());
@@ -4387,7 +4391,9 @@ mod tests {
         // An explicit origin override is queued even without a cell source map.
         p.record_owned_cell_warning(
             1,
-            WarningType::UnterminatedConditionalDirective("ifdef::foo[]".to_owned()),
+            WarningType::UnterminatedConditionalDirective {
+                directive: "ifdef::foo[]".to_owned(),
+            },
             Some(SourceLine::new(Some("inc.adoc".to_owned()), 3)),
         );
         let overridden = p.take_owned_cell_warnings();
@@ -4411,7 +4417,9 @@ mod tests {
         // warning with that pre-resolved (file, line).
         p.record_owned_cell_warning(
             1,
-            WarningType::IncludeFileNotFound("y.adoc".to_owned()),
+            WarningType::IncludeFileNotFound {
+                target: "y.adoc".to_owned(),
+            },
             None,
         );
         let recorded = p.take_owned_cell_warnings();
@@ -4424,7 +4432,9 @@ mod tests {
         );
         assert_eq!(
             recorded.warning,
-            WarningType::IncludeFileNotFound("y.adoc".to_owned())
+            WarningType::IncludeFileNotFound {
+                target: "y.adoc".to_owned()
+            }
         );
 
         // Taking drains the buffer, and popping restores the not-in-owned-cell
@@ -4780,7 +4790,9 @@ mod tests {
 
         assert_eq!(
             doc.warnings().next().unwrap().kind,
-            WarningType::AttributeValueIsLocked("sp".to_owned())
+            WarningType::AttributeValueIsLocked {
+                name: "sp".to_owned()
+            }
         );
 
         assert_eq!(parser.attribute_value("sp"), InterpretedValue::Value(" "));
@@ -4825,7 +4837,9 @@ mod tests {
 
         assert_eq!(
             doc.warnings().next().unwrap().kind,
-            WarningType::AttributeValueIsLocked("asciidoc-parser-version".to_owned())
+            WarningType::AttributeValueIsLocked {
+                name: "asciidoc-parser-version".to_owned()
+            }
         );
 
         assert_eq!(
@@ -4875,7 +4889,9 @@ mod tests {
 
         assert_eq!(
             doc.warnings().next().unwrap().kind,
-            WarningType::AttributeValueIsLocked("asciidoctor-version".to_owned())
+            WarningType::AttributeValueIsLocked {
+                name: "asciidoctor-version".to_owned()
+            }
         );
 
         assert_eq!(
@@ -4930,7 +4946,9 @@ mod tests {
 
         assert_eq!(
             doc.warnings().next().unwrap().kind,
-            WarningType::AttributeValueIsLocked("asciidoctor".to_owned())
+            WarningType::AttributeValueIsLocked {
+                name: "asciidoctor".to_owned()
+            }
         );
 
         assert_eq!(parser.attribute_value("asciidoctor"), InterpretedValue::Set);
@@ -5026,7 +5044,9 @@ mod tests {
 
         assert_eq!(
             doc.warnings().next().unwrap().kind,
-            WarningType::AttributeValueIsLocked("backend".to_owned())
+            WarningType::AttributeValueIsLocked {
+                name: "backend".to_owned()
+            }
         );
         assert_eq!(
             parser.attribute_value("backend"),
