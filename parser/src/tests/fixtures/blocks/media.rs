@@ -8,7 +8,7 @@ use crate::{
 
 #[derive(Eq, PartialEq)]
 pub(crate) struct MediaBlock {
-    pub type_: MediaType,
+    pub kind: MediaType,
     pub target: Span,
     pub macro_attrlist: Attrlist,
     pub source: Span,
@@ -24,7 +24,7 @@ pub(crate) struct MediaBlock {
 impl fmt::Debug for MediaBlock {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_struct("MediaBlock")
-            .field("type_", &self.type_)
+            .field("kind", &self.kind)
             .field("target", &self.target)
             .field("macro_attrlist", &self.macro_attrlist)
             .field("source", &self.source)
@@ -52,7 +52,7 @@ impl PartialEq<MediaBlock> for crate::blocks::MediaBlock<'_> {
 }
 
 fn fixture_eq_observed(fixture: &MediaBlock, observed: &crate::blocks::MediaBlock) -> bool {
-    if fixture.type_ != observed.type_() {
+    if fixture.kind != observed.kind() {
         return false;
     }
 

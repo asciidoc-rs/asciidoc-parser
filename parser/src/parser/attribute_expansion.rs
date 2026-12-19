@@ -8,7 +8,7 @@
 //! of input can emit up to that cap, so a few hundred kilobytes of source turn
 //! into hundreds of megabytes of output. This budget bounds the total.
 
-use crate::warnings::WarningType;
+use crate::warnings::WarningKind;
 
 /// The built-in default of `max-attribute-expansion-size`: 64 MiB, the same
 /// generous figure as `max-include-size`. Real documents splice in a tiny
@@ -52,7 +52,7 @@ pub(crate) enum ExpansionCharge {
     /// Leave the reference as literal text. The warning is present only for
     /// the reference that exhausted the budget, so a document is warned once
     /// however many references it then holds.
-    Refuse(Option<WarningType>),
+    Refuse(Option<WarningKind>),
 }
 
 impl AttributeExpansionBudget {
@@ -81,7 +81,7 @@ impl AttributeExpansionBudget {
 
             _ => {
                 self.exhausted = true;
-                ExpansionCharge::Refuse(Some(WarningType::MaxAttributeExpansionExceeded(limit)))
+                ExpansionCharge::Refuse(Some(WarningKind::MaxAttributeExpansionExceeded(limit)))
             }
         }
     }
@@ -95,7 +95,7 @@ impl AttributeExpansionBudget {
 #[cfg(test)]
 mod tests {
     use super::{AttributeExpansionBudget, ExpansionCharge};
-    use crate::warnings::WarningType;
+    use crate::warnings::WarningKind;
 
     #[test]
     fn expands_until_the_limit_then_refuses_everything_with_one_warning() {
@@ -107,7 +107,7 @@ mod tests {
 
         assert_eq!(
             budget.charge(Some(10), 1),
-            ExpansionCharge::Refuse(Some(WarningType::MaxAttributeExpansionExceeded(10)))
+            ExpansionCharge::Refuse(Some(WarningKind::MaxAttributeExpansionExceeded(10)))
         );
         assert!(budget.is_exhausted());
 
@@ -122,7 +122,7 @@ mod tests {
         assert_eq!(budget.charge(Some(10), 8), ExpansionCharge::Expand);
         assert_eq!(
             budget.charge(Some(10), 3),
-            ExpansionCharge::Refuse(Some(WarningType::MaxAttributeExpansionExceeded(10)))
+            ExpansionCharge::Refuse(Some(WarningKind::MaxAttributeExpansionExceeded(10)))
         );
 
         // A smaller value that would still have fit is refused too.
@@ -140,7 +140,7 @@ mod tests {
         assert_eq!(budget.charge(Some(0), 0), ExpansionCharge::Expand);
         assert_eq!(
             budget.charge(Some(0), 1),
-            ExpansionCharge::Refuse(Some(WarningType::MaxAttributeExpansionExceeded(0)))
+            ExpansionCharge::Refuse(Some(WarningKind::MaxAttributeExpansionExceeded(0)))
         );
         assert_eq!(budget.charge(Some(0), 0), ExpansionCharge::Expand);
     }
@@ -152,7 +152,7 @@ mod tests {
         assert_eq!(budget.charge(Some(usize::MAX), 5), ExpansionCharge::Expand);
         assert_eq!(
             budget.charge(Some(usize::MAX), usize::MAX),
-            ExpansionCharge::Refuse(Some(WarningType::MaxAttributeExpansionExceeded(usize::MAX)))
+            ExpansionCharge::Refuse(Some(WarningKind::MaxAttributeExpansionExceeded(usize::MAX)))
         );
     }
 }

@@ -436,7 +436,7 @@ mod error_cases {
         assert!(blocks[0].title().is_none());
         assert_eq!(
             doc.warnings().map(|w| w.kind.clone()).collect::<Vec<_>>(),
-            vec![WarningType::MissingBlockAfterTitleOrAttributeList]
+            vec![WarningKind::MissingBlockAfterTitleOrAttributeList]
         );
     }
 
@@ -637,7 +637,7 @@ mod error_cases {
                     col: 2,
                     offset: 1,
                 },
-                kind: WarningType::MissingCommaAfterQuotedAttributeValue,
+                kind: WarningKind::MissingCommaAfterQuotedAttributeValue,
             },]
         );
     }
@@ -653,7 +653,7 @@ mod error_cases {
         assert_eq!(
             mi.item,
             Block::List(ListBlock {
-                type_: ListType::Ordered,
+                kind: ListType::Ordered,
                 items: &[Block::ListItem(ListItem {
                     marker: ListItemMarker::Dots(Span {
                         data: ".",
@@ -738,7 +738,7 @@ mod error_cases {
                     col: 1,
                     offset: 18,
                 },
-                kind: WarningType::DuplicateId("this_one".to_owned(),),
+                kind: WarningKind::DuplicateId("this_one".to_owned(),),
             }
         );
 
@@ -765,7 +765,7 @@ mod error_cases {
                     col: 1,
                     offset: 20,
                 },
-                kind: WarningType::DuplicateId("dup".to_owned()),
+                kind: WarningKind::DuplicateId("dup".to_owned()),
             }
         );
 
@@ -809,14 +809,14 @@ mod dangling_metadata {
             warnings,
             vec![
                 (
-                    WarningType::MissingBlockAfterTitleOrAttributeList,
+                    WarningKind::MissingBlockAfterTitleOrAttributeList,
                     "[.a]\n[.b]\n[.c]\n"
                 ),
                 (
-                    WarningType::MissingBlockAfterTitleOrAttributeList,
+                    WarningKind::MissingBlockAfterTitleOrAttributeList,
                     "[.b]\n[.c]\n"
                 ),
-                (WarningType::MissingBlockAfterTitleOrAttributeList, "[.c]\n"),
+                (WarningKind::MissingBlockAfterTitleOrAttributeList, "[.c]\n"),
             ]
         );
     }
@@ -832,7 +832,7 @@ mod dangling_metadata {
 
         assert_eq!(
             doc.warnings()
-                .filter(|w| w.kind == WarningType::EmptyShorthandName)
+                .filter(|w| w.kind == WarningKind::EmptyShorthandName)
                 .count(),
             1
         );
@@ -879,7 +879,7 @@ mod dangling_metadata {
 
         assert_eq!(
             doc.warnings()
-                .filter(|w| w.kind == WarningType::MissingBlockAfterTitleOrAttributeList)
+                .filter(|w| w.kind == WarningKind::MissingBlockAfterTitleOrAttributeList)
                 .count(),
             2
         );
@@ -900,7 +900,7 @@ mod dangling_metadata {
 
         assert_eq!(
             doc.warnings()
-                .filter(|w| w.kind == WarningType::MissingBlockAfterTitleOrAttributeList)
+                .filter(|w| w.kind == WarningKind::MissingBlockAfterTitleOrAttributeList)
                 .count(),
             2
         );

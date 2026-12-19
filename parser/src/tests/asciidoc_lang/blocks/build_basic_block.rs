@@ -143,7 +143,7 @@ This is more content in the sidebar block.
                             attrlist: None,
                         },),
                         Block::Media(MediaBlock {
-                            type_: MediaType::Image,
+                            kind: MediaType::Image,
                             target: Span {
                                 data: "name.png",
                                 line: 6,
@@ -339,7 +339,7 @@ However, note that the lines of a styled paragraph are first parsed like a parag
     assert_eq!(
         mi.item,
         Block::Quote(QuoteBlock {
-            type_: QuoteBlockType::Quote,
+            kind: QuoteBlockType::Quote,
             content_model: ContentModel::Simple,
             content: Some(Content {
                 original: Span {

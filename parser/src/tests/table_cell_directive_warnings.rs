@@ -10,7 +10,7 @@
 
 use crate::{
     Parser, SafeMode, parser::SourceLine, tests::prelude::inline_file_handler::InlineFileHandler,
-    warnings::WarningType,
+    warnings::WarningKind,
 };
 
 #[test]
@@ -29,7 +29,7 @@ fn conditional_warning_in_cell_included_content_keeps_its_origin() {
         .filter(|w| {
             matches!(
                 &w.kind,
-                WarningType::UnmatchedConditionalDirective(d) if d == "endif::foo[]"
+                WarningKind::UnmatchedConditionalDirective(d) if d == "endif::foo[]"
             )
         })
         .collect();
@@ -47,7 +47,7 @@ fn conditional_warning_in_cell_included_content_keeps_its_origin() {
 /// The warnings of a parse that matches `kind`, with each one's origin.
 fn origins_of(
     doc: &crate::Document,
-    kind: impl Fn(&WarningType) -> bool,
+    kind: impl Fn(&WarningKind) -> bool,
 ) -> Vec<Option<SourceLine>> {
     doc.warnings()
         .filter(|w| kind(&w.kind))
@@ -55,8 +55,8 @@ fn origins_of(
         .collect()
 }
 
-fn is_unterminated(warning: &WarningType) -> bool {
-    matches!(warning, WarningType::UnterminatedDelimitedBlock)
+fn is_unterminated(warning: &WarningKind) -> bool {
+    matches!(warning, WarningKind::UnterminatedDelimitedBlock)
 }
 
 /// A cell that holds a directive is parsed from its own preprocessed copy, and
@@ -108,7 +108,7 @@ fn substitution_warning_in_preprocessed_cell_has_document_origin_issue_1441() {
         ":attribute-missing: warn\n\n|===\na|include::\n{nope}\n\n!===\na!include::\n{nope2}\n!===\n|===",
     );
 
-    let missing = |name: &'static str| move |w: &WarningType| matches!(w, WarningType::SkippingReferenceToMissingAttribute(n) if n == name);
+    let missing = |name: &'static str| move |w: &WarningKind| matches!(w, WarningKind::SkippingReferenceToMissingAttribute(n) if n == name);
 
     assert_eq!(
         origins_of(&doc, missing("nope")),

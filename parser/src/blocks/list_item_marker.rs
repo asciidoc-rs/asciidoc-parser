@@ -213,7 +213,7 @@ impl<'src> ListItemMarker<'src> {
 
         let term_len = captures[1].len();
         let term = source.slice(0..term_len);
-        let mut term: Content<'src> = term.into();
+        let mut term = Content::from_span(term);
 
         // Apply attribute substitution to the term so that attribute
         // references like `{blank}` are resolved before

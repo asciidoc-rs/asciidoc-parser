@@ -29,7 +29,7 @@ fn uri_parser(safe: SafeMode) -> Parser {
 
 fn locked_warnings(doc: &crate::Document, name: &str) -> usize {
     doc.warnings()
-        .filter(|w| w.kind == WarningType::AttributeValueIsLocked(name.to_owned()))
+        .filter(|w| w.kind == WarningKind::AttributeValueIsLocked(name.to_owned()))
         .count()
 }
 

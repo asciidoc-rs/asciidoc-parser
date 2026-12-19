@@ -33,7 +33,7 @@ use crate::{Parser, attributes::Attrlist, document::InterpretedValue, parser::Sa
 ///     Parser, SafeMode,
 ///     blocks::{FindBlocks, IsBlock},
 ///     parser::{IncludeContent, IncludeContext, IncludeFileHandler, IncludeResolution},
-///     warnings::WarningType,
+///     warnings::WarningKind,
 /// };
 ///
 /// #[derive(Debug)]
@@ -65,7 +65,7 @@ use crate::{Parser, attributes::Attrlist, document::InterpretedValue, parser::Sa
 /// // A target the handler cannot find is reported as a warning.
 /// assert!(
 ///     doc.warnings()
-///         .any(|w| matches!(w.kind, WarningType::IncludeFileNotFound(_)))
+///         .any(|w| matches!(w.kind, WarningKind::IncludeFileNotFound(_)))
 /// );
 /// ```
 pub trait IncludeFileHandler: Debug + Send + Sync {
@@ -84,23 +84,23 @@ pub trait IncludeFileHandler: Debug + Send + Sync {
     /// - [`IncludeResolution::Found`] carries the content of the include file
     ///   (wrapped in [`IncludeContent`]).
     /// - [`IncludeResolution::NotFound`] signals that no such file exists; the
-    ///   parser records a [`WarningType::IncludeFileNotFound`] warning.
+    ///   parser records a [`WarningKind::IncludeFileNotFound`] warning.
     /// - [`IncludeResolution::NotReadable`] signals that the file exists but
     ///   could not be read (for example a permission or other IO error); the
-    ///   parser records a [`WarningType::IncludeFileNotReadable`] warning.
+    ///   parser records a [`WarningKind::IncludeFileNotReadable`] warning.
     /// - [`IncludeResolution::NotDecodable`] signals that the file exists and
     ///   was read but is not valid UTF-8 and the handler could not transcode it
     ///   (see the `# Encoding` section); the parser records a
-    ///   [`WarningType::IncludeFileNotDecodable`] warning.
+    ///   [`WarningKind::IncludeFileNotDecodable`] warning.
     ///
     /// The rendered replacement (`Unresolved directive …`) is identical for the
     /// three failure reasons; only the warning differs, mirroring Asciidoctor's
     /// separate `include file not found`, `include file not readable`, and
     /// `invalid byte sequence in UTF-8` messages.
     ///
-    /// [`WarningType::IncludeFileNotFound`]: crate::warnings::WarningType::IncludeFileNotFound
-    /// [`WarningType::IncludeFileNotReadable`]: crate::warnings::WarningType::IncludeFileNotReadable
-    /// [`WarningType::IncludeFileNotDecodable`]: crate::warnings::WarningType::IncludeFileNotDecodable
+    /// [`WarningKind::IncludeFileNotFound`]: crate::warnings::WarningKind::IncludeFileNotFound
+    /// [`WarningKind::IncludeFileNotReadable`]: crate::warnings::WarningKind::IncludeFileNotReadable
+    /// [`WarningKind::IncludeFileNotDecodable`]: crate::warnings::WarningKind::IncludeFileNotDecodable
     ///
     /// # Options
     /// With the exception of `encoding` (see below), the implementation should
@@ -130,9 +130,9 @@ pub trait IncludeFileHandler: Debug + Send + Sync {
     /// parser can name the real cause. Asciidoctor treats this condition as
     /// fatal (`invalid byte sequence in UTF-8`); this crate favors recoverable
     /// warnings, so it instead drops the include and records a
-    /// [`WarningType::IncludeFileNotDecodable`] warning.
+    /// [`WarningKind::IncludeFileNotDecodable`] warning.
     ///
-    /// [`WarningType::IncludeFileNotDecodable`]: crate::warnings::WarningType::IncludeFileNotDecodable
+    /// [`WarningKind::IncludeFileNotDecodable`]: crate::warnings::WarningKind::IncludeFileNotDecodable
     fn resolve_target(&self, context: &IncludeContext<'_>) -> IncludeResolution;
 }
 
@@ -269,28 +269,28 @@ pub enum IncludeResolution {
     Found(IncludeContent),
 
     /// No file could be found for the directive's target. The parser records a
-    /// [`WarningType::IncludeFileNotFound`] warning.
+    /// [`WarningKind::IncludeFileNotFound`] warning.
     ///
-    /// [`WarningType::IncludeFileNotFound`]: crate::warnings::WarningType::IncludeFileNotFound
+    /// [`WarningKind::IncludeFileNotFound`]: crate::warnings::WarningKind::IncludeFileNotFound
     NotFound,
 
     /// A file was found for the directive's target but could not be read (for
     /// example a permission or other IO error). The parser records a
-    /// [`WarningType::IncludeFileNotReadable`] warning.
+    /// [`WarningKind::IncludeFileNotReadable`] warning.
     ///
-    /// [`WarningType::IncludeFileNotReadable`]: crate::warnings::WarningType::IncludeFileNotReadable
+    /// [`WarningKind::IncludeFileNotReadable`]: crate::warnings::WarningKind::IncludeFileNotReadable
     NotReadable,
 
     /// A file was found and read for the directive's target but is not valid
     /// UTF-8, and the handler was unable to transcode it (no `encoding`
     /// attribute, or one it does not support). The parser records a
-    /// [`WarningType::IncludeFileNotDecodable`] warning.
+    /// [`WarningKind::IncludeFileNotDecodable`] warning.
     ///
     /// See the `# Encoding` section of [`IncludeFileHandler::resolve_target`]
     /// for how a handler that *can* transcode should instead return
     /// [`IncludeContent::transcoded`].
     ///
-    /// [`WarningType::IncludeFileNotDecodable`]: crate::warnings::WarningType::IncludeFileNotDecodable
+    /// [`WarningKind::IncludeFileNotDecodable`]: crate::warnings::WarningKind::IncludeFileNotDecodable
     NotDecodable,
 }
 

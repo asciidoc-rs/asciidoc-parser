@@ -352,7 +352,7 @@ include::example$source.adoc[tag=src-inc]
     assert_eq!(warnings.len(), 1);
     assert_eq!(
         warnings[0].kind,
-        WarningType::IncludeFileNotFound("app.rb".to_owned())
+        WarningKind::IncludeFileNotFound("app.rb".to_owned())
     );
     assert_eq!(
         warnings[0].location.data(),

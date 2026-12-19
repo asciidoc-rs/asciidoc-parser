@@ -21,7 +21,7 @@ use crate::{
     },
     span::MatchedItem,
     strings::CowStr,
-    warnings::{MatchAndWarnings, Warning, WarningType},
+    warnings::{MatchAndWarnings, Warning, WarningKind},
 };
 
 /// Resolve the absolute originating `(file, line)` for a no-output
@@ -290,7 +290,7 @@ impl<'src> TableBlock<'src> {
                 if clamped {
                     warnings.push(Warning::new(
                         attrlist.span(),
-                        WarningType::TableColumnCountClamped(MAX_COLUMNS),
+                        WarningKind::TableColumnCountClamped(MAX_COLUMNS),
                     ));
                 }
                 columns
@@ -427,7 +427,7 @@ impl<'src> TableBlock<'src> {
         if closing_delimiter.is_empty() {
             warnings.push(Warning::new(
                 delimiter.item,
-                WarningType::UnterminatedDelimitedBlock,
+                WarningKind::UnterminatedDelimitedBlock,
             ));
         }
 
@@ -1214,7 +1214,7 @@ fn build_psv_table<'src>(
     if ncols_clamped {
         warnings.push(Warning::new(
             first_line,
-            WarningType::TableColumnCountClamped(MAX_COLUMNS),
+            WarningKind::TableColumnCountClamped(MAX_COLUMNS),
         ));
     }
 
@@ -1241,7 +1241,7 @@ fn build_psv_table<'src>(
     if let Some(source) = recovered_first_cell {
         warnings.push(Warning::new(
             source,
-            WarningType::TableMissingLeadingSeparator,
+            WarningKind::TableMissingLeadingSeparator,
         ));
     }
 
@@ -1304,7 +1304,7 @@ fn build_psv_table<'src>(
                     current_row.clear();
                     warnings.push(Warning::new(
                         cell_source,
-                        WarningType::TableCellExceedsColumnCount,
+                        WarningKind::TableCellExceedsColumnCount,
                     ));
                 }
                 column_visits = 0;
@@ -1322,7 +1322,7 @@ fn build_psv_table<'src>(
         if let Some(last) = current_row.last() {
             warnings.push(Warning::new(
                 last.content,
-                WarningType::TableIncompleteRowAtEndOfTable,
+                WarningKind::TableIncompleteRowAtEndOfTable,
             ));
         }
     }
@@ -1543,7 +1543,7 @@ fn make_csv_field<'src>(
     let content = if data == "\"" {
         warnings.push(Warning::new(
             trimmed,
-            WarningType::TableCsvDataHasUnclosedQuote,
+            WarningKind::TableCsvDataHasUnclosedQuote,
         ));
         trimmed.slice(0..0)
     } else if data.len() >= 2 && data.starts_with('"') && data.ends_with('"') {
@@ -2217,7 +2217,7 @@ fn parse_asciidoc_cell_body<'src>(
     // enabled.
     let title = if parser.resolve_show_title(false) {
         title_source.map(|span| {
-            let mut content = Content::from(span);
+            let mut content = Content::from_span(span);
             SubstitutionGroup::Header.apply(&mut content, parser, None);
             content.rendered_html().to_string()
         })
@@ -3040,7 +3040,7 @@ const MAX_DUPLICATION_FACTOR: usize = 1_000;
 /// as `cols="100000000*"`, or a first-row cell spanning `100000000+` columns
 /// would otherwise request a multi-gigabyte allocation from a few source bytes.
 /// A count above this limit is clamped, with a
-/// [`TableColumnCountClamped`](WarningType::TableColumnCountClamped) warning.
+/// [`TableColumnCountClamped`](WarningKind::TableColumnCountClamped) warning.
 /// No realistic table comes near it. (Asciidoctor, by contrast, expands the
 /// literal count however large.)
 const MAX_COLUMNS: usize = 1_000;
@@ -3647,7 +3647,7 @@ mod tests {
             assert_eq!(warnings.len(), 1);
             assert_eq!(
                 warnings[0].kind,
-                WarningType::IncludeFileNotFound("does-not-exist.adoc".to_string())
+                WarningKind::IncludeFileNotFound("does-not-exist.adoc".to_string())
             );
 
             // The directive is on line 2 of the primary document.
@@ -3676,7 +3676,7 @@ mod tests {
             assert_eq!(warnings.len(), 1);
             assert_eq!(
                 warnings[0].kind,
-                WarningType::IncludeFileNotFound("does-not-exist.adoc".to_string())
+                WarningKind::IncludeFileNotFound("does-not-exist.adoc".to_string())
             );
 
             // The inner directive is on line 4 of the primary document.
@@ -3707,7 +3707,7 @@ mod tests {
             assert_eq!(warnings.len(), 1);
             assert_eq!(
                 warnings[0].kind,
-                WarningType::IncludeFileNotFound("does-not-exist.adoc".to_string())
+                WarningKind::IncludeFileNotFound("does-not-exist.adoc".to_string())
             );
 
             // The inner directive is on line 4 of `outer.adoc`.
@@ -3807,7 +3807,7 @@ mod tests {
             assert_eq!(warnings.len(), 1);
             assert_eq!(
                 warnings[0].kind,
-                WarningType::IncludeFileNotFound("does-not-exist.adoc".to_string())
+                WarningKind::IncludeFileNotFound("does-not-exist.adoc".to_string())
             );
 
             // The directive lives in privately-expanded cell content that no
@@ -3844,7 +3844,7 @@ mod tests {
             assert_eq!(warnings.len(), 1);
             assert_eq!(
                 warnings[0].kind,
-                WarningType::DuplicateId("in-use".to_string())
+                WarningKind::DuplicateId("in-use".to_string())
             );
             assert_eq!(
                 doc.source_map()
@@ -3874,7 +3874,7 @@ mod tests {
             assert_eq!(warnings.len(), 1);
             assert_eq!(
                 warnings[0].kind,
-                WarningType::DuplicateId("in-use".to_string())
+                WarningKind::DuplicateId("in-use".to_string())
             );
             assert_eq!(
                 warnings[0].origin,

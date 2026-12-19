@@ -36,7 +36,7 @@ impl OwnedContent {
     /// [normal substitution group]: SubstitutionGroup::Normal
     pub(crate) fn substituted(text: String, parser: &Parser) -> Self {
         Self::new(text, |text| {
-            let mut content = Content::from(Span::new(text));
+            let mut content = Content::from_span(Span::new(text));
             SubstitutionGroup::Normal.apply(&mut content, parser, None);
             content
         })
@@ -49,7 +49,7 @@ impl OwnedContent {
     pub(crate) fn literal(text: String) -> Self {
         Self::new(text, |text| {
             let span = Span::new(text);
-            let mut content = Content::from(span);
+            let mut content = Content::from_span(span);
 
             if !text.is_empty() {
                 content.set_inlines(vec![InlineNode::Text {

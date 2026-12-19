@@ -576,7 +576,7 @@ fn with_block_anchor_trailing_comma() {
                 col: 3,
                 offset: 2,
             },
-            kind: WarningType::InvalidBlockAnchorName,
+            kind: WarningKind::InvalidBlockAnchorName,
         }]
     );
 
@@ -672,7 +672,7 @@ fn with_block_anchor_invalid_id_before_comma() {
                 col: 3,
                 offset: 2,
             },
-            kind: WarningType::InvalidBlockAnchorName,
+            kind: WarningKind::InvalidBlockAnchorName,
         }]
     );
 
@@ -810,7 +810,7 @@ fn err_empty_block_anchor() {
                 col: 3,
                 offset: 2,
             },
-            kind: WarningType::EmptyBlockAnchorName,
+            kind: WarningKind::EmptyBlockAnchorName,
         },]
     );
 
@@ -936,7 +936,7 @@ fn err_invalid_block_anchor() {
                 col: 3,
                 offset: 2,
             },
-            kind: WarningType::InvalidBlockAnchorName,
+            kind: WarningKind::InvalidBlockAnchorName,
         },]
     );
 
@@ -2246,7 +2246,7 @@ mod bracketed_line_below_paragraph_text {
 
         assert_eq!(
             doc.warnings()
-                .filter(|w| w.kind == WarningType::InvalidBlockAnchorName)
+                .filter(|w| w.kind == WarningKind::InvalidBlockAnchorName)
                 .count(),
             1
         );
@@ -2484,12 +2484,12 @@ mod verbatim_indent {
         Parser,
         blocks::{Block, FindBlocks, SimpleBlockStyle},
         tests::assert_dom::{ToVirtualDom, query_xpath},
-        warnings::{Warning, WarningType},
+        warnings::{Warning, WarningKind},
     };
 
     /// The rendered content of the document's last paragraph, plus the kinds
     /// of every warning the parse recorded.
-    fn parse(source: &str) -> (String, Vec<WarningType>) {
+    fn parse(source: &str) -> (String, Vec<WarningKind>) {
         let doc = Parser::default().parse(source);
 
         let content = doc
@@ -2651,7 +2651,7 @@ mod verbatim_indent {
         assert_eq!(content, format!("{}a", " ".repeat(256)));
         assert_eq!(
             warnings,
-            vec![WarningType::IndentWidthClamped("indent".to_string(), 256)]
+            vec![WarningKind::IndentWidthClamped("indent".to_string(), 256)]
         );
     }
 
@@ -2665,8 +2665,8 @@ mod verbatim_indent {
         assert_eq!(
             warnings,
             vec![
-                WarningType::IndentWidthClamped("tabsize".to_string(), 256),
-                WarningType::IndentWidthClamped("indent".to_string(), 256),
+                WarningKind::IndentWidthClamped("tabsize".to_string(), 256),
+                WarningKind::IndentWidthClamped("indent".to_string(), 256),
             ]
         );
     }
@@ -2685,13 +2685,13 @@ mod verbatim_indent {
         let (_, warnings) = parse("* item\n** sub\n+\n[source,indent=99999]\n a\n");
         assert_eq!(
             warnings,
-            vec![WarningType::IndentWidthClamped("indent".to_string(), 256)]
+            vec![WarningKind::IndentWidthClamped("indent".to_string(), 256)]
         );
 
         let (_, warnings) = parse("term::\n+\n[literal,tabsize=99999]\n\ta\nterm2:: x\n");
         assert_eq!(
             warnings,
-            vec![WarningType::IndentWidthClamped("tabsize".to_string(), 256)]
+            vec![WarningKind::IndentWidthClamped("tabsize".to_string(), 256)]
         );
     }
 }

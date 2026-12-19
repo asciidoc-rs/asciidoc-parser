@@ -48,7 +48,7 @@
 //!   override an API-supplied value?) is modeled by
 //!   [`ModificationContext`](crate::parser::ModificationContext) — `Anywhere`
 //!   is accessible, `ApiOnly` is inaccessible (a rejected override is reported
-//!   as [`WarningType::AttributeValueIsLocked`]).
+//!   as [`WarningKind::AttributeValueIsLocked`]).
 //! * **`sanitize_attribute_name`** — an attribute entry is stored under its
 //!   sanitized name (lower-cased, characters outside `[a-z0-9_-]` dropped), so
 //!   the tests define a `:Raw Name:` entry and read it back through
@@ -264,7 +264,7 @@ fn sanitize_attribute_name() {
 // (whether a later document entry may override the stored value) is modeled by
 // [`ModificationContext`](crate::parser::ModificationContext) — `Anywhere` is
 // accessible, `ApiOnly` is inaccessible (and a rejected override is reported as
-// [`WarningType::AttributeValueIsLocked`]). The Ruby helper's return tuple and
+// [`WarningKind::AttributeValueIsLocked`]). The Ruby helper's return tuple and
 // its `:attribute_entries` accumulator are Ruby-internal bookkeeping and are
 // not asserted.
 
@@ -415,7 +415,7 @@ fn store_inaccessible_attribute_on_document_with_value() {
     );
     assert!(
         doc.warnings()
-            .any(|w| w.kind == WarningType::AttributeValueIsLocked("foo".to_string()))
+            .any(|w| w.kind == WarningKind::AttributeValueIsLocked("foo".to_string()))
     );
 }
 
@@ -479,7 +479,7 @@ fn store_inaccessible_attribute_on_document_with_negated_value() {
         );
         assert!(
             doc.warnings()
-                .any(|w| w.kind == WarningType::AttributeValueIsLocked("foo".to_string()))
+                .any(|w| w.kind == WarningKind::AttributeValueIsLocked("foo".to_string()))
         );
     }
 }

@@ -75,7 +75,7 @@ fn thematic_break_triple_apostrophe() {
     assert_eq!(
         mi.item,
         Block::Break(Break {
-            type_: BreakType::Thematic,
+            kind: BreakType::Thematic,
             source: Span {
                 data: "'''",
                 line: 1,
@@ -132,7 +132,7 @@ fn thematic_break_triple_hyphen() {
     assert_eq!(
         mi.item,
         Block::Break(Break {
-            type_: BreakType::Thematic,
+            kind: BreakType::Thematic,
             source: Span {
                 data: "---",
                 line: 1,
@@ -162,7 +162,7 @@ fn thematic_break_spaced_hyphen() {
     assert_eq!(
         mi.item,
         Block::Break(Break {
-            type_: BreakType::Thematic,
+            kind: BreakType::Thematic,
             source: Span {
                 data: "- - -",
                 line: 1,
@@ -192,7 +192,7 @@ fn thematic_break_triple_asterisk() {
     assert_eq!(
         mi.item,
         Block::Break(Break {
-            type_: BreakType::Thematic,
+            kind: BreakType::Thematic,
             source: Span {
                 data: "***",
                 line: 1,
@@ -222,7 +222,7 @@ fn thematic_break_spaced_asterisk() {
     assert_eq!(
         mi.item,
         Block::Break(Break {
-            type_: BreakType::Thematic,
+            kind: BreakType::Thematic,
             source: Span {
                 data: "* * *",
                 line: 1,
@@ -252,7 +252,7 @@ fn page_break() {
     assert_eq!(
         mi.item,
         Block::Break(Break {
-            type_: BreakType::Page,
+            kind: BreakType::Page,
             source: Span {
                 data: "<<<",
                 line: 1,
@@ -299,7 +299,7 @@ fn thematic_break_with_trailing_whitespace() {
     assert_eq!(
         mi.item,
         Block::Break(Break {
-            type_: BreakType::Thematic,
+            kind: BreakType::Thematic,
             source: Span {
                 data: "'''",
                 line: 1,
@@ -327,7 +327,7 @@ fn page_break_with_trailing_whitespace() {
     assert_eq!(
         mi.item,
         Block::Break(Break {
-            type_: BreakType::Page,
+            kind: BreakType::Page,
             source: Span {
                 data: "<<<",
                 line: 1,
@@ -355,7 +355,7 @@ fn thematic_break_with_title() {
     assert_eq!(
         mi.item,
         Block::Break(Break {
-            type_: BreakType::Thematic,
+            kind: BreakType::Thematic,
             source: Span {
                 data: ".My Break Title\n'''",
                 line: 1,
@@ -406,7 +406,7 @@ fn page_break_with_title() {
     assert_eq!(
         mi.item,
         Block::Break(Break {
-            type_: BreakType::Page,
+            kind: BreakType::Page,
             source: Span {
                 data: ".Page Break\n<<<",
                 line: 1,
@@ -440,7 +440,7 @@ fn break_with_anchor() {
     assert_eq!(
         mi.item,
         Block::Break(Break {
-            type_: BreakType::Thematic,
+            kind: BreakType::Thematic,
             source: Span {
                 data: "[[my-break]]\n'''",
                 line: 1,
@@ -480,7 +480,7 @@ fn break_with_attrlist() {
 
     // Verify it's a Break block and check its type.
     if let crate::blocks::Block::Break(ref brk) = mi.item {
-        assert_eq!(brk.type_(), BreakType::Thematic);
+        assert_eq!(brk.kind(), BreakType::Thematic);
     } else {
         panic!("Expected Break block");
     }

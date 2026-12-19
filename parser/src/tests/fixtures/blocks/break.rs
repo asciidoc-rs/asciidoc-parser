@@ -8,7 +8,7 @@ use crate::{
 
 #[derive(Eq, PartialEq)]
 pub(crate) struct Break {
-    pub type_: BreakType,
+    pub kind: BreakType,
     pub source: Span,
     pub title_source: Option<Span>,
     pub title: Option<String>,
@@ -19,7 +19,7 @@ pub(crate) struct Break {
 impl fmt::Debug for Break {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_struct("Break")
-            .field("type_", &self.type_)
+            .field("kind", &self.kind)
             .field("source", &self.source)
             .field("title_source", &self.title_source)
             .field("title", &self.title)
@@ -42,7 +42,7 @@ impl PartialEq<Break> for crate::blocks::Break<'_> {
 }
 
 fn fixture_eq_observed(fixture: &Break, observed: &crate::blocks::Break) -> bool {
-    if fixture.type_ != observed.type_() {
+    if fixture.kind != observed.kind() {
         return false;
     }
 

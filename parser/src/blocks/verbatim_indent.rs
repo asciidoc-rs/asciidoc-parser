@@ -6,7 +6,7 @@ use crate::{
     attributes::Attrlist,
     document::InterpretedValue,
     parser::preprocessor::{clamp_width, expand_tabs, parse_width},
-    warnings::WarningType,
+    warnings::WarningKind,
 };
 
 /// The leading characters Ruby's `String#lstrip` removes, which Asciidoctor
@@ -27,13 +27,13 @@ const LEADING_WHITESPACE: &[char] = &[' ', '\t', '\n', '\u{0B}', '\u{0C}', '\r']
 /// [`IndentWidthClamped`] warning for each width that exceeded the cap and was
 /// actually used.
 ///
-/// [`IndentWidthClamped`]: WarningType::IndentWidthClamped
+/// [`IndentWidthClamped`]: WarningKind::IndentWidthClamped
 pub(crate) fn adjust_verbatim_indentation(
     text: &str,
     attrlist: Option<&Attrlist<'_>>,
     is_source: bool,
     parser: &Parser,
-) -> Option<(String, Vec<WarningType>)> {
+) -> Option<(String, Vec<WarningKind>)> {
     let block_attr = |name: &str| {
         attrlist
             .and_then(|a| a.named_attribute(name))
@@ -130,7 +130,7 @@ mod tests {
         attributes::Attrlist,
         blocks::verbatim_indent::adjust_verbatim_indentation,
         parser::{ModificationContext, preprocessor::MAX_INDENT_WIDTH},
-        warnings::WarningType,
+        warnings::WarningKind,
     };
 
     fn attrlist(source: &str) -> Attrlist<'_> {
@@ -292,7 +292,7 @@ mod tests {
         assert_eq!(text, format!("{}a", " ".repeat(MAX_INDENT_WIDTH)));
         assert_eq!(
             warnings,
-            vec![WarningType::IndentWidthClamped(
+            vec![WarningKind::IndentWidthClamped(
                 "indent".to_string(),
                 MAX_INDENT_WIDTH
             )]
@@ -308,7 +308,7 @@ mod tests {
         assert_eq!(text, format!("{}a", " ".repeat(MAX_INDENT_WIDTH)));
         assert_eq!(
             warnings,
-            vec![WarningType::IndentWidthClamped(
+            vec![WarningKind::IndentWidthClamped(
                 "tabsize".to_string(),
                 MAX_INDENT_WIDTH
             )]

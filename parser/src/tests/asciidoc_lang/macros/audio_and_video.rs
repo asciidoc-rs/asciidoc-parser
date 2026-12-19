@@ -64,7 +64,7 @@ include::example$audio.adoc[tag=basic]
                     },
                 },
                 blocks: &[Block::Media(MediaBlock {
-                    type_: MediaType::Audio,
+                    kind: MediaType::Audio,
                     target: Span {
                         data: "ocean-waves.wav",
                         line: 1,
@@ -144,7 +144,7 @@ include::example$audio.adoc[tag=attrs]
                     },
                 },
                 blocks: &[Block::Media(MediaBlock {
-                    type_: MediaType::Audio,
+                    kind: MediaType::Audio,
                     target: Span {
                         data: "ocean-waves.wav",
                         line: 1,
@@ -235,7 +235,7 @@ include::example$audio.adoc[tag=caption]
                     },
                 },
                 blocks: &[Block::Media(MediaBlock {
-                    type_: MediaType::Audio,
+                    kind: MediaType::Audio,
                     target: Span {
                         data: "ocean-waves.wav",
                         line: 2,
@@ -348,7 +348,7 @@ include::example$video.adoc[tag=base]
                     },
                 },
                 blocks: &[Block::Media(MediaBlock {
-                    type_: MediaType::Video,
+                    kind: MediaType::Video,
                     target: Span {
                         data: "video-file.mp4",
                         line: 1,
@@ -430,7 +430,7 @@ include::example$video.adoc[tag=attr]
                     },
                 },
                 blocks: &[Block::Media(MediaBlock {
-                    type_: MediaType::Video,
+                    kind: MediaType::Video,
                     target: Span {
                         data: "video-file.mp4",
                         line: 1,
@@ -526,7 +526,7 @@ include::example$video.adoc[tag=caption]
                     },
                 },
                 blocks: &[Block::Media(MediaBlock {
-                    type_: MediaType::Video,
+                    kind: MediaType::Video,
                     target: Span {
                         data: "video-file.mp4",
                         line: 2,
@@ -622,7 +622,7 @@ include::example$video.adoc[tag=vimeo]
             panic!("expected a media block");
         };
 
-        assert_eq!(media.type_(), MediaType::Video);
+        assert_eq!(media.kind(), MediaType::Video);
         assert_eq!(media.target().unwrap().data(), "67480300");
 
         let macro_attrlist = media.macro_attrlist();
@@ -649,7 +649,7 @@ include::example$video.adoc[tag=youtube]
             panic!("expected a media block");
         };
 
-        assert_eq!(media.type_(), MediaType::Video);
+        assert_eq!(media.kind(), MediaType::Video);
         assert_eq!(media.target().unwrap().data(), "RvRhUHTV_8k");
 
         let macro_attrlist = media.macro_attrlist();

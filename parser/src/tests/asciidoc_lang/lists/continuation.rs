@@ -61,7 +61,7 @@ Multiple lines are combined into a single paragraph and wrap as regular paragrap
                     },
                 },
                 blocks: &[Block::List(ListBlock {
-                    type_: ListType::Unordered,
+                    kind: ListType::Unordered,
                     items: &[Block::ListItem(ListItem {
                         marker: ListItemMarker::Asterisks(Span {
                             data: "*",
@@ -169,7 +169,7 @@ include::example$complex.adoc[tag=indent]
                     },
                 },
                 blocks: &[Block::List(ListBlock {
-                    type_: ListType::Unordered,
+                    kind: ListType::Unordered,
                     items: &[
                         Block::ListItem(ListItem {
                             marker: ListItemMarker::Asterisks(Span {
@@ -375,7 +375,7 @@ For ordered lists, this means the numbering will be continuous rather than resta
                         },
                     },
                     blocks: &[Block::List(ListBlock {
-                        type_: ListType::Ordered,
+                        kind: ListType::Ordered,
                         items: &[
                             Block::ListItem(ListItem {
                                 marker: ListItemMarker::ArabicNumeral(Span {
@@ -563,7 +563,7 @@ For ordered lists, that means the numbering will restart (at 1).
                     },
                     blocks: &[
                         Block::List(ListBlock {
-                            type_: ListType::Unordered,
+                            kind: ListType::Unordered,
                             items: &[
                                 Block::ListItem(ListItem {
                                     marker: ListItemMarker::Asterisks(Span {
@@ -776,7 +776,7 @@ include::example$complex.adoc[tag=cont]
                     },
                 },
                 blocks: &[Block::List(ListBlock {
-                    type_: ListType::Unordered,
+                    kind: ListType::Unordered,
                     items: &[Block::ListItem(ListItem {
                         marker: ListItemMarker::Asterisks(Span {
                             data: "*",
@@ -919,7 +919,7 @@ include::example$complex.adoc[tag=complex]
                     },
                 },
                 blocks: &[Block::List(ListBlock {
-                    type_: ListType::Unordered,
+                    kind: ListType::Unordered,
                     items: &[
                         Block::ListItem(ListItem {
                             marker: ListItemMarker::Asterisks(Span {
@@ -1147,7 +1147,7 @@ That's because only a sibling list item can interrupt a paragraph.
                     },
                 },
                 blocks: &[Block::List(ListBlock {
-                    type_: ListType::Unordered,
+                    kind: ListType::Unordered,
                     items: &[
                         Block::ListItem(ListItem {
                             marker: ListItemMarker::Asterisks(Span {
@@ -1375,7 +1375,7 @@ Otherwise, the nested list marker and text would have just become the next line 
                     },
                 },
                 blocks: &[Block::List(ListBlock {
-                    type_: ListType::Unordered,
+                    kind: ListType::Unordered,
                     items: &[Block::ListItem(ListItem {
                         marker: ListItemMarker::Asterisks(Span {
                             data: "*",
@@ -1585,7 +1585,7 @@ include::example$complex.adoc[tag=complex-o]
                     },
                 },
                 blocks: &[Block::List(ListBlock {
-                    type_: ListType::Unordered,
+                    kind: ListType::Unordered,
                     items: &[Block::ListItem(ListItem {
                         marker: ListItemMarker::Asterisks(Span {
                             data: "*",
@@ -1807,7 +1807,7 @@ The only limitation of this technique is that the content itself may not contain
                     },
                 },
                 blocks: &[Block::List(ListBlock {
-                    type_: ListType::Unordered,
+                    kind: ListType::Unordered,
                     items: &[Block::ListItem(ListItem {
                         marker: ListItemMarker::Asterisks(Span {
                             data: "*",
@@ -1986,7 +1986,7 @@ include::example$complex.adoc[tag=complex-only]
                     },
                 },
                 blocks: &[Block::List(ListBlock {
-                    type_: ListType::Ordered,
+                    kind: ListType::Ordered,
                     items: &[
                         Block::ListItem(ListItem {
                             marker: ListItemMarker::Dots(Span {
@@ -2201,7 +2201,7 @@ If you require more control, then you must use the ancestor list continuation.
                     },
                 },
                 blocks: &[Block::List(ListBlock {
-                    type_: ListType::Unordered,
+                    kind: ListType::Unordered,
                     items: &[Block::ListItem(ListItem {
                         marker: ListItemMarker::Asterisks(Span {
                             data: "*",
@@ -2237,7 +2237,7 @@ If you require more control, then you must use the ancestor list continuation.
                             },),
                             Block::CompoundDelimited(CompoundDelimitedBlock {
                                 blocks: &[Block::List(ListBlock {
-                                    type_: ListType::Unordered,
+                                    kind: ListType::Unordered,
                                     items: &[Block::ListItem(ListItem {
                                         marker: ListItemMarker::Asterisks(Span {
                                             data: "**",
@@ -2272,7 +2272,7 @@ If you require more control, then you must use the ancestor list continuation.
                                                 attrlist: None,
                                             },),
                                             Block::List(ListBlock {
-                                                type_: ListType::Unordered,
+                                                kind: ListType::Unordered,
                                                 items: &[Block::ListItem(ListItem {
                                                     marker: ListItemMarker::Asterisks(Span {
                                                         data: "***",
@@ -2493,7 +2493,7 @@ include::example$complex.adoc[tag=complex-parent]
                     },
                 },
                 blocks: &[Block::List(ListBlock {
-                    type_: ListType::Unordered,
+                    kind: ListType::Unordered,
                     items: &[Block::ListItem(ListItem {
                         marker: ListItemMarker::Asterisks(Span {
                             data: "*",
@@ -2528,7 +2528,7 @@ include::example$complex.adoc[tag=complex-parent]
                                 attrlist: None,
                             },),
                             Block::List(ListBlock {
-                                type_: ListType::Unordered,
+                                kind: ListType::Unordered,
                                 items: &[Block::ListItem(ListItem {
                                     marker: ListItemMarker::Asterisks(Span {
                                         data: "**",
@@ -2691,7 +2691,7 @@ include::example$complex.adoc[tag=complex-grandparent]
                     },
                 },
                 blocks: &[Block::List(ListBlock {
-                    type_: ListType::Unordered,
+                    kind: ListType::Unordered,
                     items: &[Block::ListItem(ListItem {
                         marker: ListItemMarker::Asterisks(Span {
                             data: "*",
@@ -2726,7 +2726,7 @@ include::example$complex.adoc[tag=complex-grandparent]
                                 attrlist: None,
                             },),
                             Block::List(ListBlock {
-                                type_: ListType::Unordered,
+                                kind: ListType::Unordered,
                                 items: &[Block::ListItem(ListItem {
                                     marker: ListItemMarker::Asterisks(Span {
                                         data: "**",
@@ -2761,7 +2761,7 @@ include::example$complex.adoc[tag=complex-grandparent]
                                             attrlist: None,
                                         },),
                                         Block::List(ListBlock {
-                                            type_: ListType::Unordered,
+                                            kind: ListType::Unordered,
                                             items: &[Block::ListItem(ListItem {
                                                 marker: ListItemMarker::Asterisks(Span {
                                                     data: "***",

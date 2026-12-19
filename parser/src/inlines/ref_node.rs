@@ -97,11 +97,10 @@ pub struct Ref<'src> {
     /// text, whose `window`/`role`/`xrefstyle` the plain fields above already
     /// cover in full.
     ///
-    /// [`Attrlist::empty`](crate::attributes::Attrlist::empty) when the link
-    /// carries no attribute-list text (or the `=` was incidental — see
-    /// `extract_attributes_from_text`), and always empty for an
-    /// [`Xref`](RefVariant::Xref), whose own attribute-list text is fully
-    /// covered by the plain fields.
+    /// An empty list (no attributes) when the link carries no attribute-list
+    /// text (or the `=` was incidental — see `extract_attributes_from_text`),
+    /// and always empty for an [`Xref`](RefVariant::Xref), whose own
+    /// attribute-list text is fully covered by the plain fields.
     pub attrs: Attrlist<'src>,
 
     /// For a [`Link`](RefVariant::Link), which of AsciiDoc's three link

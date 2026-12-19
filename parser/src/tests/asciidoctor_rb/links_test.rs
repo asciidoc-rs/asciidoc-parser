@@ -2737,7 +2737,7 @@ fn xref_with_path_which_has_been_included_in_this_document() {
     assert_eq!(warnings.len(), 1);
     assert_eq!(
         warnings[0].kind,
-        WarningType::PossibleInvalidReference("about".to_string())
+        WarningKind::PossibleInvalidReference("about".to_string())
     );
 }
 
@@ -2779,7 +2779,7 @@ fn xref_with_nested_path_which_has_been_included_in_this_document() {
     assert_eq!(warnings.len(), 1);
     assert_eq!(
         warnings[0].kind,
-        WarningType::PossibleInvalidReference("about".to_string())
+        WarningKind::PossibleInvalidReference("about".to_string())
     );
 }
 
@@ -3153,7 +3153,7 @@ non_normative!(
 
 // NOTE: Asciidoctor emits the `possible invalid reference` message only in
 // verbose (pedantic) mode. This crate has no such mode: an unresolved reference
-// is always reported as a `WarningType::PossibleInvalidReference` warning on
+// is always reported as a `WarningKind::PossibleInvalidReference` warning on
 // the document, which a host is free to ignore.
 #[test]
 fn should_warn_and_create_link_if_verbose_flag_is_set_and_reference_is_not_found() {
@@ -3192,7 +3192,7 @@ fn should_warn_and_create_link_if_verbose_flag_is_set_and_reference_is_not_found
 
     assert_eq!(
         warnings[0].kind,
-        WarningType::PossibleInvalidReference("foobaz".to_string())
+        WarningKind::PossibleInvalidReference("foobaz".to_string())
     );
 
     assert_eq!(warnings[0].location.line(), 6);
@@ -3262,7 +3262,7 @@ fn should_warn_and_create_link_if_verbose_flag_is_set_and_reference_using_hash_n
 
     assert_eq!(
         warnings[0].kind,
-        WarningType::PossibleInvalidReference("foobaz".to_string())
+        WarningKind::PossibleInvalidReference("foobaz".to_string())
     );
 
     assert_eq!(warnings[0].location.line(), 6);
@@ -3449,7 +3449,7 @@ fn internal_anchor_for_inter_document_xref_to_file_included_fully_and_partially(
 
 // NOTE: Asciidoctor emits the `possible invalid reference` message only in
 // verbose (pedantic) mode. This crate has no such mode: an unresolved reference
-// is always reported as a `WarningType::PossibleInvalidReference` warning on
+// is always reported as a `WarningKind::PossibleInvalidReference` warning on
 // the document, which a host is free to ignore.
 #[test]
 fn should_warn_and_create_link_if_debug_mode_is_enabled_inter_document_xref_points_to_current_doc_and_reference_not_found()
@@ -3494,7 +3494,7 @@ fn should_warn_and_create_link_if_debug_mode_is_enabled_inter_document_xref_poin
 
     assert_eq!(
         warnings[0].kind,
-        WarningType::PossibleInvalidReference("foobaz".to_string())
+        WarningKind::PossibleInvalidReference("foobaz".to_string())
     );
 
     assert_eq!(warnings[0].location.line(), 6);

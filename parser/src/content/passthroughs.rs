@@ -455,7 +455,7 @@ mod tests {
 
             assert_eq!(
                 warnings,
-                [WarningType::SkippingReferenceToMissingAttribute(
+                [WarningKind::SkippingReferenceToMissingAttribute(
                     "missing".to_string()
                 )],
                 "the body's own missing-reference warning was lost for {source:?} under {mode}"
@@ -548,11 +548,11 @@ mod tests {
                 located,
                 [
                     (
-                        WarningType::SkippingReferenceToMissingAttribute("alpha".to_string()),
+                        WarningKind::SkippingReferenceToMissingAttribute("alpha".to_string()),
                         11
                     ),
                     (
-                        WarningType::SkippingReferenceToMissingAttribute("beta".to_string()),
+                        WarningKind::SkippingReferenceToMissingAttribute("beta".to_string()),
                         30
                     ),
                 ],

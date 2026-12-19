@@ -37,7 +37,7 @@ If a term has an anchor, the anchor must be defined at the start of the same lin
     let doc: crate::Document = Parser::default().parse("[[cpu]]CPU:: The brain of the computer.");
 
     let list = top_list(&doc);
-    assert_eq!(list.type_(), ListType::Description);
+    assert_eq!(list.kind(), ListType::Description);
 
     let items: Vec<&crate::blocks::Block<'_>> = list.child_blocks().collect();
     assert_eq!(items.len(), 1);
@@ -81,7 +81,7 @@ The terms for the remaining entries at that level must use the same delimiter.
         Parser::default().parse("Spring:: A season.\nSummer:: Another season.");
 
     let list = top_list(&doc);
-    assert_eq!(list.type_(), ListType::Description);
+    assert_eq!(list.kind(), ListType::Description);
 
     // Two entries that reuse the same delimiter form a single list of siblings
     // at one level, rather than nesting.
@@ -106,7 +106,7 @@ The available term delimiters you can use for this purpose are as follows:
         Parser::default().parse("Term:: A definition.\nNested;; A nested definition.");
 
     let list = top_list(&doc);
-    assert_eq!(list.type_(), ListType::Description);
+    assert_eq!(list.kind(), ListType::Description);
 
     // Changing the delimiter means the second term is not a sibling; it begins
     // a new description list nested inside the first item.
@@ -115,7 +115,7 @@ The available term delimiters you can use for this purpose are as follows:
     assert_eq!(term_delimiter(outer[0]), "::");
 
     let inner = nested_list(outer[0]);
-    assert_eq!(inner.type_(), ListType::Description);
+    assert_eq!(inner.kind(), ListType::Description);
 
     let inner_items: Vec<&crate::blocks::Block<'_>> = inner.child_blocks().collect();
     assert_eq!(inner_items.len(), 1);
@@ -145,7 +145,7 @@ fn valid_term_delimiters() {
         let doc: crate::Document = Parser::default().parse(src);
 
         let list = top_list(&doc);
-        assert_eq!(list.type_(), ListType::Description);
+        assert_eq!(list.kind(), ListType::Description);
 
         let items: Vec<&crate::blocks::Block<'_>> = list.child_blocks().collect();
         assert_eq!(items.len(), 1);
@@ -173,14 +173,14 @@ It's customary to use the delimiters in the order shown above to provide a hint 
         Parser::default().parse("Outer:::: A definition.\nInner:: A nested definition.");
 
     let list = top_list(&doc);
-    assert_eq!(list.type_(), ListType::Description);
+    assert_eq!(list.kind(), ListType::Description);
 
     let outer: Vec<&crate::blocks::Block<'_>> = list.child_blocks().collect();
     assert_eq!(outer.len(), 1);
     assert_eq!(term_delimiter(outer[0]), "::::");
 
     let inner = nested_list(outer[0]);
-    assert_eq!(inner.type_(), ListType::Description);
+    assert_eq!(inner.kind(), ListType::Description);
 
     let inner_items: Vec<&crate::blocks::Block<'_>> = inner.child_blocks().collect();
     assert_eq!(inner_items.len(), 1);
@@ -236,7 +236,7 @@ include::example$description.adoc[tag=base]
                 },
             },
             blocks: &[Block::List(ListBlock {
-                type_: ListType::Description,
+                kind: ListType::Description,
                 items: &[
                     Block::ListItem(ListItem {
                         marker: ListItemMarker::DefinedTerm {
@@ -667,7 +667,7 @@ include::example$description.adoc[tag=base-mix]
                 },
             },
             blocks: &[Block::List(ListBlock {
-                type_: ListType::Description,
+                kind: ListType::Description,
                 items: &[
                     Block::ListItem(ListItem {
                         marker: ListItemMarker::DefinedTerm {
@@ -694,7 +694,7 @@ include::example$description.adoc[tag=base-mix]
                             },
                         },
                         blocks: &[Block::List(ListBlock {
-                            type_: ListType::Unordered,
+                            kind: ListType::Unordered,
                             items: &[
                                 Block::ListItem(ListItem {
                                     marker: ListItemMarker::Asterisks(Span {
@@ -828,7 +828,7 @@ include::example$description.adoc[tag=base-mix]
                             },
                         },
                         blocks: &[Block::List(ListBlock {
-                            type_: ListType::Unordered,
+                            kind: ListType::Unordered,
                             items: &[Block::ListItem(ListItem {
                                 marker: ListItemMarker::Asterisks(Span {
                                     data: "*",
@@ -918,7 +918,7 @@ include::example$description.adoc[tag=base-mix]
                             },
                         },
                         blocks: &[Block::List(ListBlock {
-                            type_: ListType::Unordered,
+                            kind: ListType::Unordered,
                             items: &[Block::ListItem(ListItem {
                                 marker: ListItemMarker::Asterisks(Span {
                                     data: "*",
@@ -1047,7 +1047,7 @@ include::example$description.adoc[tag=base-mix-alt]
                 },
             },
             blocks: &[Block::List(ListBlock {
-                type_: ListType::Description,
+                kind: ListType::Description,
                 items: &[
                     Block::ListItem(ListItem {
                         marker: ListItemMarker::DefinedTerm {
@@ -1074,7 +1074,7 @@ include::example$description.adoc[tag=base-mix-alt]
                             },
                         },
                         blocks: &[Block::List(ListBlock {
-                            type_: ListType::Unordered,
+                            kind: ListType::Unordered,
                             items: &[
                                 Block::ListItem(ListItem {
                                     marker: ListItemMarker::Asterisks(Span {
@@ -1208,7 +1208,7 @@ include::example$description.adoc[tag=base-mix-alt]
                             },
                         },
                         blocks: &[Block::List(ListBlock {
-                            type_: ListType::Unordered,
+                            kind: ListType::Unordered,
                             items: &[Block::ListItem(ListItem {
                                 marker: ListItemMarker::Asterisks(Span {
                                     data: "*",
@@ -1298,7 +1298,7 @@ include::example$description.adoc[tag=base-mix-alt]
                             },
                         },
                         blocks: &[Block::List(ListBlock {
-                            type_: ListType::Unordered,
+                            kind: ListType::Unordered,
                             items: &[Block::ListItem(ListItem {
                                 marker: ListItemMarker::Asterisks(Span {
                                     data: "*",
@@ -1443,7 +1443,7 @@ You can include more xref:continuation.adoc[compound content in a list item] as 
             blocks: &[
                 Block::List(
                     ListBlock {
-                        type_: ListType::Description,
+                        kind: ListType::Description,
                         items: &[
                             Block::ListItem(
                                 ListItem {
@@ -1473,7 +1473,7 @@ You can include more xref:continuation.adoc[compound content in a list item] as 
                                     blocks: &[
                                         Block::List(
                                             ListBlock {
-                                                type_: ListType::Description,
+                                                kind: ListType::Description,
                                                 items: &[
                                                     Block::ListItem(
                                                         ListItem {
@@ -1503,7 +1503,7 @@ You can include more xref:continuation.adoc[compound content in a list item] as 
                                                             blocks: &[
                                                                 Block::List(
                                                                     ListBlock {
-                                                                        type_: ListType::Ordered,
+                                                                        kind: ListType::Ordered,
                                                                         items: &[
                                                                             Block::ListItem(
                                                                                 ListItem {
@@ -1545,7 +1545,7 @@ You can include more xref:continuation.adoc[compound content in a list item] as 
                                                                                         ),
                                                                                         Block::List(
                                                                                             ListBlock {
-                                                                                                type_: ListType::Unordered,
+                                                                                                kind: ListType::Unordered,
                                                                                                 items: &[
                                                                                                     Block::ListItem(
                                                                                                         ListItem {
@@ -1663,7 +1663,7 @@ You can include more xref:continuation.adoc[compound content in a list item] as 
                                                                                         ),
                                                                                         Block::List(
                                                                                             ListBlock {
-                                                                                                type_: ListType::Unordered,
+                                                                                                kind: ListType::Unordered,
                                                                                                 items: &[
                                                                                                     Block::ListItem(
                                                                                                         ListItem {
@@ -1845,7 +1845,7 @@ You can include more xref:continuation.adoc[compound content in a list item] as 
                                                             blocks: &[
                                                                 Block::List(
                                                                     ListBlock {
-                                                                        type_: ListType::Ordered,
+                                                                        kind: ListType::Ordered,
                                                                         items: &[
                                                                             Block::ListItem(
                                                                                 ListItem {
@@ -2027,7 +2027,7 @@ You can include more xref:continuation.adoc[compound content in a list item] as 
                                     blocks: &[
                                         Block::List(
                                             ListBlock {
-                                                type_: ListType::Description,
+                                                kind: ListType::Description,
                                                 items: &[
                                                     Block::ListItem(
                                                         ListItem {
@@ -2057,7 +2057,7 @@ You can include more xref:continuation.adoc[compound content in a list item] as 
                                                             blocks: &[
                                                                 Block::List(
                                                                     ListBlock {
-                                                                        type_: ListType::Ordered,
+                                                                        kind: ListType::Ordered,
                                                                         items: &[
                                                                             Block::ListItem(
                                                                                 ListItem {
@@ -2213,7 +2213,7 @@ You can include more xref:continuation.adoc[compound content in a list item] as 
                                                             blocks: &[
                                                                 Block::List(
                                                                     ListBlock {
-                                                                        type_: ListType::Ordered,
+                                                                        kind: ListType::Ordered,
                                                                         items: &[
                                                                             Block::ListItem(
                                                                                 ListItem {
@@ -2423,7 +2423,7 @@ fn ordered_list_nests_under_second_level_term() {
     // The `. Fedora` / `. Ubuntu` items form an ordered list nested inside the
     // `Linux` term rather than becoming siblings of it.
     let ordered = nested_list(inner_items[0]);
-    assert_eq!(ordered.type_(), crate::blocks::ListType::Ordered);
+    assert_eq!(ordered.kind(), crate::blocks::ListType::Ordered);
 
     let ordered_items: Vec<_> = ordered.child_blocks().collect();
     assert_eq!(ordered_items.len(), 2);
@@ -2464,7 +2464,7 @@ fn blank_separated_unindented_list_still_nests_under_empty_term() {
 
     // The ordered list is the `Linux` term's content, not a sibling of it.
     let ordered = nested_list(inner_items[0]);
-    assert_eq!(ordered.type_(), crate::blocks::ListType::Ordered);
+    assert_eq!(ordered.kind(), crate::blocks::ListType::Ordered);
     assert_eq!(ordered.child_blocks().count(), 2);
 }
 

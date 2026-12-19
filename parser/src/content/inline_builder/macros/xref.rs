@@ -30,7 +30,7 @@ use crate::{
     inlines::{InlineNode, Ref, RefVariant},
     parser::{DerivedReference, XrefStyle, has_dangerous_scheme},
     strings::CowStr,
-    warnings::WarningType,
+    warnings::WarningKind,
 };
 
 /// Matches a cross-reference, in either the double-angle-bracket shorthand or
@@ -102,7 +102,7 @@ fn document_xrefstyle(parser: &Parser) -> Option<XrefStyle> {
 /// inter-document reference.
 ///
 /// Returns `None` — and records an
-/// [`UnsafeLinkSchemeRejected`](WarningType::UnsafeLinkSchemeRejected)
+/// [`UnsafeLinkSchemeRejected`](WarningKind::UnsafeLinkSchemeRejected)
 /// warning against `root` — when the destination derived for another document
 /// would begin with a scheme that can execute script (see
 /// [`has_dangerous_scheme`]). The path is used verbatim, so a target such as
@@ -153,7 +153,7 @@ fn xref_target_and_derived(
                 // `Ref` node to hang the diagnostic on afterward.
                 parser.record_builder_diagnostic(
                     root,
-                    WarningType::UnsafeLinkSchemeRejected(derived.href),
+                    WarningKind::UnsafeLinkSchemeRejected(derived.href),
                 );
 
                 return None;

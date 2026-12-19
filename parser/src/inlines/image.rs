@@ -38,9 +38,9 @@ pub struct Image<'src> {
     /// The requested height, if any. Not validated as a number.
     pub height: Option<CowStr<'src>>,
 
-    /// The image macro's full attribute list —
-    /// [`Attrlist::empty`](crate::attributes::Attrlist::empty) when it carried
-    /// none, so a consumer reads attributes the same way either way.
+    /// The image macro's full attribute list — an empty list (no attributes)
+    /// when it carried none, so a consumer reads attributes the same way
+    /// either way.
     pub attrs: Attrlist<'src>,
 
     /// The source location of the whole image macro.

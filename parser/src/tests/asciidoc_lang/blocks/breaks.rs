@@ -20,23 +20,23 @@ include::partial$thematic-breaks.adoc[]
 
     let doc = Parser::default().parse("'''");
     let brk = first_break(&doc);
-    assert_eq!(brk.type_(), BreakType::Thematic);
+    assert_eq!(brk.kind(), BreakType::Thematic);
 
     let doc = Parser::default().parse("---");
     let brk = first_break(&doc);
-    assert_eq!(brk.type_(), BreakType::Thematic);
+    assert_eq!(brk.kind(), BreakType::Thematic);
 
     let doc = Parser::default().parse("- - -");
     let brk = first_break(&doc);
-    assert_eq!(brk.type_(), BreakType::Thematic);
+    assert_eq!(brk.kind(), BreakType::Thematic);
 
     let doc = Parser::default().parse("***");
     let brk = first_break(&doc);
-    assert_eq!(brk.type_(), BreakType::Thematic);
+    assert_eq!(brk.kind(), BreakType::Thematic);
 
     let doc = Parser::default().parse("* * *");
     let brk = first_break(&doc);
-    assert_eq!(brk.type_(), BreakType::Thematic);
+    assert_eq!(brk.kind(), BreakType::Thematic);
 }
 
 #[test]
@@ -49,7 +49,7 @@ include::partial$page-breaks.adoc[]
 
     let doc = Parser::default().parse("<<<");
     let brk = first_break(&doc);
-    assert_eq!(brk.type_(), BreakType::Page);
+    assert_eq!(brk.kind(), BreakType::Page);
 
     // Forced page break.
     let doc = Parser::default().parse("[%always]\n<<<");
@@ -72,7 +72,7 @@ include::partial$page-breaks.adoc[]
                 },
             },
             blocks: &[Block::Break(Break {
-                type_: BreakType::Page,
+                kind: BreakType::Page,
                 source: Span {
                     data: "[%always]\n<<<",
                     line: 1,
@@ -133,7 +133,7 @@ include::partial$page-breaks.adoc[]
                 },
             },
             blocks: &[Block::Break(Break {
-                type_: BreakType::Page,
+                kind: BreakType::Page,
                 source: Span {
                     data: "[page-layout=landscape]\n<<<",
                     line: 1,
@@ -220,7 +220,7 @@ include::partial$page-breaks.adoc[]
                     attrlist: None,
                 },),
                 Block::Break(Break {
-                    type_: BreakType::Page,
+                    kind: BreakType::Page,
                     source: Span {
                         data: "[.column]\n<<<",
                         line: 3,

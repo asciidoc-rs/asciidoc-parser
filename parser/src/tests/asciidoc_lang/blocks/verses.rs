@@ -32,7 +32,7 @@ Verses are defined by setting `verse` on a paragraph or an excerpt block delimit
     let doc = Parser::default().parse("[verse]\nRoses are red,\n  violets are blue.");
     let block = doc.child_blocks().next().unwrap();
     let quote = as_quote(block);
-    assert_eq!(quote.type_(), QuoteBlockType::Verse);
+    assert_eq!(quote.kind(), QuoteBlockType::Verse);
     assert_css(&doc, ".verseblock", 1);
     assert_css(&doc, ".verseblock > pre.content", 1);
     assert_eq!(
@@ -45,7 +45,7 @@ Verses are defined by setting `verse` on a paragraph or an excerpt block delimit
     let doc = Parser::default().parse("[verse]\n____\nRoses are red,\n\nviolets are blue.\n____");
     let block = doc.child_blocks().next().unwrap();
     let quote = as_quote(block);
-    assert_eq!(quote.type_(), QuoteBlockType::Verse);
+    assert_eq!(quote.kind(), QuoteBlockType::Verse);
     assert_css(&doc, ".verseblock", 1);
 }
 
@@ -85,7 +85,7 @@ include::example$verse.adoc[tag=para]
 
     let block = doc.child_blocks().next().unwrap();
     let quote = as_quote(block);
-    assert_eq!(quote.type_(), QuoteBlockType::Verse);
+    assert_eq!(quote.kind(), QuoteBlockType::Verse);
 
     // The verse renders inside `<pre class="content">`, preserving the line
     // break between the two lines verbatim.
@@ -143,7 +143,7 @@ include::example$verse.adoc[tag=bl]
 
     let block = doc.child_blocks().next().unwrap();
     let quote = as_quote(block);
-    assert_eq!(quote.type_(), QuoteBlockType::Verse);
+    assert_eq!(quote.kind(), QuoteBlockType::Verse);
 
     // The verse content is rendered verbatim inside `<pre class="content">`,
     // including the empty line that separates the two stanzas.

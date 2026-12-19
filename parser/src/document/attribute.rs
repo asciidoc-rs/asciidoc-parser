@@ -260,7 +260,7 @@ impl std::fmt::Debug for InterpretedValue {
 
 impl InterpretedValue {
     fn from_raw_value(raw_value: &Span<'_>, parser: &Parser) -> Self {
-        let mut content = Content::from(*raw_value);
+        let mut content = Content::from_span(*raw_value);
 
         // Fold any soft-wrap (`\`) or legacy (`+`) line continuation. When
         // there is no continuation marker, the value is a plain single
@@ -294,9 +294,9 @@ impl InterpretedValue {
                 Some(subs) => {
                     let (group, _invalid) = SubstitutionGroup::from_custom_string(None, subs);
                     let mut inner_content = if folded.is_none() {
-                        Content::from(raw_value.slice(inner_match.range()))
+                        Content::from_span(raw_value.slice(inner_match.range()))
                     } else {
-                        let mut content = Content::from(*raw_value);
+                        let mut content = Content::from_span(*raw_value);
                         content.rendered = CowStr::from(inner.to_owned());
                         content
                     };
@@ -1396,7 +1396,7 @@ mod tests {
 
         assert_eq!(
             warning1.kind,
-            WarningType::AttributeValueIsLocked("agreed".to_owned(),)
+            WarningKind::AttributeValueIsLocked("agreed".to_owned(),)
         );
 
         assert!(warnings.next().is_none());
@@ -1583,7 +1583,7 @@ mod tests {
 
         assert_eq!(
             warning.kind,
-            WarningType::SkippingReferenceToMissingAttribute("x".to_string()),
+            WarningKind::SkippingReferenceToMissingAttribute("x".to_string()),
         );
         assert_eq!(
             warning.location,
@@ -1612,7 +1612,7 @@ mod tests {
 
         assert_eq!(
             warning.kind,
-            WarningType::SkippingReferenceToMissingAttribute("x".to_string()),
+            WarningKind::SkippingReferenceToMissingAttribute("x".to_string()),
         );
         assert_eq!(
             warning.location,

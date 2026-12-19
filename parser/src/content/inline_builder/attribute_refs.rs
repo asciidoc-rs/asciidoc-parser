@@ -17,7 +17,7 @@ use crate::{
     inlines::{InlineNode, RawForm, RawOrigin},
     parser::{ExpansionCharge, attribute_lookup_name},
     strings::CowStr,
-    warnings::WarningType,
+    warnings::WarningKind,
 };
 
 /// The attribute-references substitution, as a node transducer: descends into
@@ -109,7 +109,7 @@ use crate::{
 /// [`AttributeMissing::Skip`]: crate::content::AttributeMissing::Skip
 /// [`AttributeMissing::Warn`]: crate::content::AttributeMissing::Warn
 /// [`attribute-missing`]: https://docs.asciidoctor.org/asciidoc/latest/attributes/unresolved-references/#missing
-/// [`SkippingReferenceToMissingAttribute`]: crate::warnings::WarningType::SkippingReferenceToMissingAttribute
+/// [`SkippingReferenceToMissingAttribute`]: crate::warnings::WarningKind::SkippingReferenceToMissingAttribute
 ///
 /// A `counter`/`counter2` directive's advance must happen in true left-to-right
 /// *document* order even though the splicing recursion below visits a
@@ -215,7 +215,7 @@ fn record_missing_reference_warnings(mut diagnostics: Vec<(Span<'_>, String)>, p
     for (source, name) in diagnostics {
         parser.record_builder_diagnostic(
             source,
-            WarningType::SkippingReferenceToMissingAttribute(name),
+            WarningKind::SkippingReferenceToMissingAttribute(name),
         );
     }
 }
