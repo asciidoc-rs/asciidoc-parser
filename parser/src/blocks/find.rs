@@ -44,6 +44,22 @@ use crate::{
 ///   `std::iter::once(block).chain(block.descendant_blocks())`.
 /// * **`traverse_documents` is off by default** (as in Asciidoctor).
 ///
+/// # Lifetimes
+///
+/// The iterators this trait returns yield `&'a Block<'a>`: the source lifetime
+/// of each yielded block is the lifetime of the borrow of the receiver, not the
+/// receiver's own source lifetime. That is not an oversight. Some blocks keep
+/// their children in source the block itself owns rather than in the document
+/// source — the children of a Markdown-style blockquote, and the blocks of an
+/// AsciiDoc table cell — so a block reached by a walk can borrow source that
+/// lives only as long as its parent does. The one lifetime that every block
+/// reachable from the receiver outlives is the borrow of the receiver.
+///
+/// To keep the source lifetime across a traversal step, go through the
+/// inherent `child_blocks()` of a block type whose children always borrow its
+/// own source (e.g. [`SectionBlock::child_blocks`], which returns
+/// [`ChildBlocks<'_, 'src>`](ChildBlocks)).
+///
 /// # Examples
 ///
 /// ```
@@ -84,6 +100,7 @@ use crate::{
 /// ```
 ///
 /// [block-finding API]: https://docs.asciidoctor.org/asciidoctor/latest/api/find-blocks/
+/// [`SectionBlock::child_blocks`]: crate::blocks::SectionBlock::child_blocks
 /// [`descendant_blocks`]: Self::descendant_blocks
 /// [`find_blocks`]: Self::find_blocks
 /// [`traverse_blocks`]: Self::traverse_blocks
@@ -102,8 +119,8 @@ pub trait FindBlocks<'a>: sealed::Sealed<'a> {
     ///
     /// [`find_blocks`]: Self::find_blocks
     /// [`descendant_blocks`]: Self::descendant_blocks
-    fn child_blocks(&'a self) -> ChildBlocks<'a> {
-        ChildBlocks(self.seed_children(false))
+    fn child_blocks(&'a self) -> ChildBlocks<'a, 'a> {
+        self.direct_children()
     }
 
     /// Returns a depth-first, document-order iterator over every descendant
@@ -175,25 +192,40 @@ impl<'a> FindBlocks<'a> for Document {}
 impl<'a> FindBlocks<'a> for Block<'a> {}
 
 mod sealed {
-    use super::{ChildBlocksInner, children_of};
+    use super::{ChildBlocks, ChildBlocksInner, children_of, direct_children_of};
     use crate::Document;
 
-    /// Seals [`FindBlocks`](super::FindBlocks) and supplies the traversal seed:
-    /// the receiver's direct child blocks.
+    /// Seals [`FindBlocks`](super::FindBlocks) and supplies the traversal
+    /// seeds: the receiver's direct child blocks.
     pub trait Sealed<'a> {
+        /// The receiver's direct child blocks, as [`FindBlocks::child_blocks`]
+        /// reports them (AsciiDoc table cells are not entered).
+        ///
+        /// [`FindBlocks::child_blocks`]: super::FindBlocks::child_blocks
+        fn direct_children(&'a self) -> ChildBlocks<'a, 'a>;
+
+        /// The first traversal frame of a walk from the receiver.
         fn seed_children(&'a self, traverse_documents: bool) -> ChildBlocksInner<'a>;
     }
 
     impl<'a> Sealed<'a> for Document {
+        fn direct_children(&'a self) -> ChildBlocks<'a, 'a> {
+            ChildBlocks::from_slice(self.top_level_blocks())
+        }
+
         fn seed_children(&'a self, _traverse_documents: bool) -> ChildBlocksInner<'a> {
             // A document's direct children are never table cells, so the flag
             // does not affect the seed; any tables among the children are
             // expanded with the flag during the walk itself.
-            ChildBlocksInner::Slice(self.top_level_blocks().iter())
+            ChildBlocksInner::Slice(self.direct_children().0)
         }
     }
 
     impl<'a> Sealed<'a> for super::Block<'a> {
+        fn direct_children(&'a self) -> ChildBlocks<'a, 'a> {
+            direct_children_of(self)
+        }
+
         fn seed_children(&'a self, traverse_documents: bool) -> ChildBlocksInner<'a> {
             children_of(self, traverse_documents)
         }
@@ -427,41 +459,64 @@ where
 /// A document-order iterator over the direct child blocks of a single node.
 ///
 /// This is the return type of [`FindBlocks::child_blocks`] and of each block
-/// type's inherent `child_blocks()` accessor. It yields `&Block` for the
-/// receiver's immediate children only (it does not recurse — use
+/// type's inherent `child_blocks()` accessor. It yields `&'a Block<'src>` for
+/// the receiver's immediate children only (it does not recurse — use
 /// [`FindBlocks::descendant_blocks`] for the full subtree). Unlike a raw
 /// structural walk, it reaches the children of a Markdown-style blockquote
 /// (which borrow the block's own owned source); AsciiDoc table cells are
 /// separate nested documents and are not entered.
 ///
+/// The two lifetimes keep the borrow of the parent (`'a`) apart from the
+/// lifetime of the source the children borrow (`'src`), so data the children
+/// hand out with the source lifetime (such as [`HasSpan::span`]) can outlive
+/// the borrow of the parent. The inherent `child_blocks()` of a block whose
+/// children borrow the document source (e.g. [`SectionBlock::child_blocks`])
+/// returns `ChildBlocks<'_, 'src>`:
+///
+/// ```
+/// use asciidoc_parser::{HasSpan, Span, blocks::SectionBlock};
+///
+/// fn first_child_span<'src>(section: &SectionBlock<'src>) -> Option<Span<'src>> {
+///     section.child_blocks().next().map(|child| child.span())
+/// }
+/// ```
+///
+/// Where the children may instead borrow source the parent owns — a
+/// [`QuoteBlock`] (Markdown-style blockquote), or any [`Block`] or [`Document`]
+/// reached through [`FindBlocks`] — the two lifetimes coincide and the item is
+/// `&'a Block<'a>`; see [`FindBlocks`] for why.
+///
 /// The concrete container behind this iterator is deliberately hidden so it can
 /// change without breaking callers.
-pub struct ChildBlocks<'a>(ChildBlocksInner<'a>);
+///
+/// [`SectionBlock::child_blocks`]: crate::blocks::SectionBlock::child_blocks
+/// [`QuoteBlock`]: crate::blocks::QuoteBlock
+/// [`HasSpan::span`]: crate::HasSpan::span
+pub struct ChildBlocks<'a, 'src>(Iter<'a, Block<'src>>);
 
-impl<'a> ChildBlocks<'a> {
+impl<'a, 'src> ChildBlocks<'a, 'src> {
     /// Builds a child-block iterator over a contiguous slice of blocks.
-    pub(crate) fn from_slice(blocks: &'a [Block<'a>]) -> Self {
-        ChildBlocks(ChildBlocksInner::Slice(blocks.iter()))
+    pub(crate) fn from_slice(blocks: &'a [Block<'src>]) -> Self {
+        ChildBlocks(blocks.iter())
     }
 
     /// Builds an empty child-block iterator, for block types that never have
     /// children.
     pub(crate) fn empty() -> Self {
-        ChildBlocks(ChildBlocksInner::Empty)
+        ChildBlocks(Iter::default())
     }
 }
 
-impl std::fmt::Debug for ChildBlocks<'_> {
+impl std::fmt::Debug for ChildBlocks<'_, '_> {
     /// Formats the iterator opaquely: the container behind it is deliberately
-    /// hidden (and may hold an unprintable boxed iterator), so only the type
-    /// name is shown.
+    /// hidden, so only the type name is shown.
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("ChildBlocks").finish_non_exhaustive()
     }
 }
 
-impl<'a> Iterator for ChildBlocks<'a> {
-    type Item = &'a Block<'a>;
+impl<'a, 'src> Iterator for ChildBlocks<'a, 'src> {
+    type Item = &'a Block<'src>;
 
     fn next(&mut self) -> Option<Self::Item> {
         self.0.next()
@@ -470,11 +525,11 @@ impl<'a> Iterator for ChildBlocks<'a> {
 
 /// An iterator over the direct child blocks of a single node.
 ///
-/// This is the traversal frame the depth-first walkers push and pop, and the
-/// value wrapped by the public [`ChildBlocks`]. It is not part of the public
-/// API surface: it appears only in the signature of the sealed `Sealed` trait
-/// (hence `pub` to satisfy the privacy lint), and the enclosing `find` module
-/// is private, so it cannot be named from outside this crate.
+/// This is the traversal frame the depth-first walkers push and pop. It is not
+/// part of the public API surface: it appears only in the signature of the
+/// sealed `Sealed` trait (hence `pub` to satisfy the privacy lint), and the
+/// enclosing `find` module is private, so it cannot be named from outside this
+/// crate.
 #[doc(hidden)]
 pub enum ChildBlocksInner<'a> {
     /// Children stored contiguously in a slice (the common case).
@@ -484,9 +539,6 @@ pub enum ChildBlocksInner<'a> {
     /// flattened iterator type cannot be named. Allocated only when actually
     /// descending into a table with `traverse_documents` enabled.
     Boxed(Box<dyn Iterator<Item = &'a Block<'a>> + 'a>),
-
-    /// No children.
-    Empty,
 }
 
 impl<'a> Iterator for ChildBlocksInner<'a> {
@@ -496,67 +548,70 @@ impl<'a> Iterator for ChildBlocksInner<'a> {
         match self {
             ChildBlocksInner::Slice(iter) => iter.next(),
             ChildBlocksInner::Boxed(iter) => iter.next(),
-            ChildBlocksInner::Empty => None,
         }
     }
 }
 
-/// Returns the direct child blocks of `block`, in document order.
+/// Returns the direct child blocks of `block`, in document order, as
+/// [`FindBlocks::child_blocks`] reports them.
 ///
-/// This is the one place that knows how to reach the children the plain
-/// per-type accessors cannot, or that depend on `traverse_documents`:
-///
-/// * An AsciiDoc table cell is a nested document; its blocks are reached only
-///   when `traverse_documents` is set. A table's own inherent
-///   [`child_blocks`](crate::blocks::TableBlock::child_blocks) reports no
-///   children, so the cell walk lives here.
-/// * Every other block type defers to its inherent
-///   [`child_blocks`](FindBlocks::child_blocks)-style accessor, which already
-///   handles the Markdown-blockquote case (whose children borrow the block's
-///   own owned source and are read through [`QuoteBlock::blocks`]).
+/// Every block type defers to its inherent `child_blocks()` accessor, which
+/// already handles the Markdown-blockquote case (whose children borrow the
+/// block's own owned source and are read through [`QuoteBlock::blocks`]). A
+/// table reports no children here; its AsciiDoc cells are reached only by
+/// [`children_of`] with `traverse_documents` set.
 ///
 /// [`QuoteBlock::blocks`]: crate::blocks::QuoteBlock::blocks
-fn children_of<'a>(block: &'a Block<'a>, traverse_documents: bool) -> ChildBlocksInner<'a> {
+fn direct_children_of<'a>(block: &'a Block<'a>) -> ChildBlocks<'a, 'a> {
     match block {
-        Block::Table(table) => {
-            if traverse_documents {
-                let blocks = table
-                    .header_row()
-                    .into_iter()
-                    .chain(table.body_rows().iter())
-                    .chain(table.footer_row())
-                    .flat_map(|row| row.cells().iter())
-                    .filter_map(|cell| match cell.content() {
-                        TableCellContent::AsciiDoc(cell) => Some(cell.blocks().iter()),
-                        TableCellContent::Simple(_) => None,
-                    })
-                    .flatten();
+        Block::Quote(quote) => quote.child_blocks(),
+        Block::Admonition(admonition) => admonition.child_blocks(),
+        Block::Section(section) => section.child_blocks(),
+        Block::List(list) => list.child_blocks(),
+        Block::ListItem(list_item) => list_item.child_blocks(),
+        Block::Preamble(preamble) => preamble.child_blocks(),
+        Block::CompoundDelimited(compound) => compound.child_blocks(),
 
-                ChildBlocksInner::Boxed(Box::new(blocks))
-            } else {
-                ChildBlocksInner::Empty
-            }
-        }
-
-        Block::Quote(quote) => quote.child_blocks().0,
-        Block::Admonition(admonition) => admonition.child_blocks().0,
-        Block::Section(section) => section.child_blocks().0,
-        Block::List(list) => list.child_blocks().0,
-        Block::ListItem(list_item) => list_item.child_blocks().0,
-        Block::Preamble(preamble) => preamble.child_blocks().0,
-        Block::CompoundDelimited(compound) => compound.child_blocks().0,
-
-        Block::Simple(_)
+        Block::Table(_)
+        | Block::Simple(_)
         | Block::Media(_)
         | Block::RawDelimited(_)
         | Block::Break(_)
         | Block::Toc(_)
-        | Block::DocumentAttribute(_) => ChildBlocksInner::Empty,
+        | Block::DocumentAttribute(_) => ChildBlocks::empty(),
     }
+}
+
+/// Returns the traversal frame for the direct child blocks of `block`.
+///
+/// This is [`direct_children_of`] plus the one kind of child that depends on
+/// `traverse_documents`: an AsciiDoc table cell is a nested document, and its
+/// blocks are reached only when `traverse_documents` is set. A table's own
+/// inherent [`child_blocks`](crate::blocks::TableBlock::child_blocks) reports
+/// no children, so the cell walk lives here.
+fn children_of<'a>(block: &'a Block<'a>, traverse_documents: bool) -> ChildBlocksInner<'a> {
+    if traverse_documents && let Block::Table(table) = block {
+        let blocks = table
+            .header_row()
+            .into_iter()
+            .chain(table.body_rows().iter())
+            .chain(table.footer_row())
+            .flat_map(|row| row.cells().iter())
+            .filter_map(|cell| match cell.content() {
+                TableCellContent::AsciiDoc(cell) => Some(cell.blocks().iter()),
+                TableCellContent::Simple(_) => None,
+            })
+            .flatten();
+
+        return ChildBlocksInner::Boxed(Box::new(blocks));
+    }
+
+    ChildBlocksInner::Slice(direct_children_of(block).0)
 }
 
 #[cfg(test)]
 mod tests {
+    #![allow(clippy::panic)]
     #![allow(clippy::unwrap_used)]
 
     use crate::{
@@ -951,5 +1006,47 @@ mod tests {
 
         let para = doc.child_blocks().next().unwrap();
         assert_eq!(format!("{:?}", para.child_blocks()), "ChildBlocks { .. }");
+    }
+
+    #[test]
+    fn inherent_child_blocks_keep_the_source_lifetime() {
+        use crate::{
+            HasSpan, Span,
+            blocks::{CompoundDelimitedBlock, ListBlock, SectionBlock},
+        };
+
+        // These helpers return source-lifetime data from a child without
+        // requiring the caller to borrow the parent for the whole source
+        // lifetime (#1607). That they compile is the point of the test.
+        fn first_child_span<'src>(section: &SectionBlock<'src>) -> Option<Span<'src>> {
+            section.child_blocks().next().map(|child| child.span())
+        }
+
+        fn first_item_span<'src>(list: &ListBlock<'src>) -> Option<Span<'src>> {
+            list.child_blocks().next().map(|item| item.span())
+        }
+
+        fn first_nested_span<'src>(compound: &CompoundDelimitedBlock<'src>) -> Option<Span<'src>> {
+            compound.child_blocks().next().map(|child| child.span())
+        }
+
+        let doc = Parser::default().parse("== Section\n\nPara.\n\n* item\n\n====\nInside.\n====\n");
+
+        let Block::Section(section) = doc.child_blocks().next().unwrap() else {
+            panic!("expected a section");
+        };
+        assert_eq!(first_child_span(section).unwrap().data(), "Para.");
+
+        let mut children = section.child_blocks().skip(1);
+
+        let Block::List(list) = children.next().unwrap() else {
+            panic!("expected a list");
+        };
+        assert_eq!(first_item_span(list).unwrap().data(), "* item");
+
+        let Block::CompoundDelimited(example) = children.next().unwrap() else {
+            panic!("expected an example block");
+        };
+        assert_eq!(first_nested_span(example).unwrap().data(), "Inside.");
     }
 }
