@@ -3300,8 +3300,8 @@ mod tests {
     mod block_titles {
         use crate::tests::{assert_dom::css::query_css, prelude::*};
 
-        /// Each titled block renders exactly one `.title` node, carrying the
-        /// title's inline markup and any caption prefix, inside the block's
+        /// Each titled block renders exactly one `.title` node, carrying any
+        /// caption prefix and the title's inline markup, inside the block's
         /// own wrapper rather than also as a preceding sibling.
         #[test]
         fn render_exactly_one_title_per_block() {
@@ -3309,42 +3309,41 @@ mod tests {
                 (
                     ".Listing *title*\n----\ncode\n----\n",
                     "listingblock",
-                    "Listing <strong>title</strong>",
+                    "Listing ",
                 ),
                 (
                     ".Literal *title*\n....\ncode\n....\n",
                     "literalblock",
-                    "Literal <strong>title</strong>",
+                    "Literal ",
                 ),
                 (
                     ":listing-caption: Listing\n\n.Captioned *title*\n----\ncode\n----\n",
                     "listingblock",
-                    "Listing 1. Captioned <strong>title</strong>",
+                    "Listing 1. Captioned ",
                 ),
                 (
                     ".Image *title*\nimage::a.png[]\n",
                     "imageblock",
-                    "Figure 1. Image <strong>title</strong>",
+                    "Figure 1. Image ",
                 ),
-                (
-                    ".Video *title*\nvideo::a.mp4[]\n",
-                    "videoblock",
-                    "Video <strong>title</strong>",
-                ),
-                (
-                    ".Audio *title*\naudio::a.mp3[]\n",
-                    "audioblock",
-                    "Audio <strong>title</strong>",
-                ),
+                (".Video *title*\nvideo::a.mp4[]\n", "videoblock", "Video "),
+                (".Audio *title*\naudio::a.mp3[]\n", "audioblock", "Audio "),
             ] {
                 let doc = Parser::default().parse(input);
                 let vdom = doc.to_virtual_dom();
 
                 let titles = query_css(&vdom, ".title");
                 assert_eq!(titles.len(), 1, "input: {input:?}");
+                // The title's inline markup is parsed into child elements: the
+                // caption prefix and plain text, then `<strong>title</strong>`.
+                let children: Vec<_> = titles[0]
+                    .children
+                    .iter()
+                    .map(|c| (c.tag.as_str(), c.text.as_deref()))
+                    .collect();
                 assert_eq!(
-                    titles[0].text.as_deref(),
-                    Some(expected),
+                    children,
+                    [("text", Some(expected)), ("strong", Some("title"))],
                     "input: {input:?}"
                 );
 
@@ -3645,10 +3644,9 @@ mod tests {
     #[test]
     fn block_titles_keep_inline_markup() {
         // Each kind of block title is parsed into child elements, so inline
-        // markup produced by the title's substitutions is queryable. Some block
-        // kinds currently emit their title node more than once (see the PR for
-        // #1586); every copy is selected by its full text and must keep the
-        // markup, so a copy rendered as plain text would fail here.
+        // markup produced by the title's substitutions is queryable. Every
+        // title node is selected by its full text and must keep the markup, so
+        // a stray copy rendered as plain text would fail here.
         let doc = Parser::default().parse(concat!(
             ".Paragraph *title*\nText\n\n",
             ".Café *title*\nNon-ASCII text before the markup\n\n",
