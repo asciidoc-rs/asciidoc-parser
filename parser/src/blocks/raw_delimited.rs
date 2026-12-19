@@ -441,7 +441,7 @@ struct FenceInfo<'src> {
 /// or elsewhere in a line, is content and is kept. The result therefore has no
 /// line ending after its last line. When `text` has no carriage return, the
 /// result is borrowed from it.
-fn normalize_line_endings(text: &str) -> std::borrow::Cow<'_, str> {
+pub(crate) fn normalize_line_endings(text: &str) -> std::borrow::Cow<'_, str> {
     if !text.contains('\r') {
         return std::borrow::Cow::Borrowed(text.strip_suffix('\n').unwrap_or(text));
     }
