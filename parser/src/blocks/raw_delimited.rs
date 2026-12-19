@@ -334,7 +334,9 @@ impl<'src> RawDelimitedBlock<'src> {
             let substitution_group = if context == "comment" {
                 substitution_group.clone()
             } else {
-                substitution_group.override_via_attrlist(attrlist.as_ref(), Some(parser))
+                substitution_group
+                    .override_via_attrlist(attrlist.as_ref(), Some(parser))
+                    .without_unused_callouts(&content.rendered)
             };
 
             substitution_group.apply(&mut content, parser, attrlist.as_ref());
@@ -1899,6 +1901,67 @@ mod tests {
             assert_eq!(block.raw_context().as_ref(), "stem");
             assert_eq!(block.rendered_html_content(), Some("a < b"));
             assert_eq!(block.substitution_group(), SubstitutionGroup::None);
+        }
+    }
+
+    /// A modified substitution list drops `callouts` when the block's text has
+    /// no callout, as Asciidoctor's parser does (issue #1583).
+    mod unused_callouts {
+        use crate::{content::SubstitutionStep, tests::prelude::*};
+
+        #[test]
+        fn literal_block_without_callouts_drops_the_step() {
+            let doc = Parser::default().parse("[subs=\"+macros\"]\n....\na < b\n....\n");
+            let block = doc.child_blocks().next().unwrap();
+
+            assert_eq!(
+                block.substitution_group(),
+                SubstitutionGroup::Custom(vec![
+                    SubstitutionStep::SpecialCharacters,
+                    SubstitutionStep::Macros,
+                ])
+            );
+            assert_eq!(block.rendered_html_content(), Some("a &lt; b"));
+        }
+
+        #[test]
+        fn listing_block_with_a_callout_keeps_the_step() {
+            let doc = Parser::default().parse("[subs=\"+macros\"]\n----\nputs 1 # <1>\n----\n");
+            let block = doc.child_blocks().next().unwrap();
+
+            assert_eq!(
+                block.substitution_group(),
+                SubstitutionGroup::Custom(vec![
+                    SubstitutionStep::SpecialCharacters,
+                    SubstitutionStep::Callouts,
+                    SubstitutionStep::Macros,
+                ])
+            );
+            assert!(
+                block
+                    .rendered_html_content()
+                    .unwrap()
+                    .contains("class=\"conum\"")
+            );
+        }
+
+        #[test]
+        fn explicit_callouts_list_without_callouts_drops_the_step() {
+            let doc = Parser::default().parse("[subs=\"callouts,quotes\"]\n....\n*a*\n....\n");
+            let block = doc.child_blocks().next().unwrap();
+
+            assert_eq!(
+                block.substitution_group(),
+                SubstitutionGroup::Custom(vec![SubstitutionStep::Quotes])
+            );
+        }
+
+        #[test]
+        fn unmodified_verbatim_group_is_kept() {
+            let doc = Parser::default().parse("....\na < b\n....\n");
+            let block = doc.child_blocks().next().unwrap();
+
+            assert_eq!(block.substitution_group(), SubstitutionGroup::Verbatim);
         }
     }
 
