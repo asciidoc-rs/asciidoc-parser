@@ -533,7 +533,7 @@ mod comments {
         );
         let warnings: Vec<_> = doc.warnings().collect();
         assert_eq!(warnings.len(), 1);
-        assert_eq!(warnings[0].kind, WarningType::UnterminatedDelimitedBlock);
+        assert_eq!(warnings[0].kind, WarningKind::UnterminatedDelimitedBlock);
         assert_eq!(warnings[0].location.line(), 3);
     }
 
@@ -565,7 +565,7 @@ mod comments {
         );
         let unterminated: Vec<_> = doc
             .warnings()
-            .filter(|w| w.kind == WarningType::UnterminatedDelimitedBlock)
+            .filter(|w| w.kind == WarningKind::UnterminatedDelimitedBlock)
             .collect();
         assert_eq!(unterminated.len(), 1);
         assert_eq!(unterminated[0].location.line(), 4);
@@ -1635,7 +1635,7 @@ mod quote_and_verse_blocks {
         assert_xpath(&doc, "//pre[text()=\"La la la <1>\"]", 1);
         let warnings: Vec<_> = doc
             .warnings()
-            .filter(|w| matches!(w.kind, WarningType::NoCalloutFound { .. }))
+            .filter(|w| matches!(w.kind, WarningKind::NoCalloutFound { .. }))
             .collect();
         assert_eq!(warnings.len(), 1);
         assert_eq!(warnings[0].location.line(), 5);
@@ -2295,7 +2295,7 @@ mod example_blocks {
         assert_xpath(&doc, "/*[@class=\"exampleblock\"]", 1);
         let warnings: Vec<_> = doc
             .warnings()
-            .filter(|w| w.kind == WarningType::UnterminatedDelimitedBlock)
+            .filter(|w| w.kind == WarningKind::UnterminatedDelimitedBlock)
             .collect();
         assert_eq!(warnings.len(), 1);
         assert_eq!(warnings[0].location.line(), 3);
@@ -2492,7 +2492,7 @@ mod preformatted_blocks {
         // text.
         let warnings: Vec<_> = doc
             .warnings()
-            .filter(|w| w.kind == WarningType::UnterminatedDelimitedBlock)
+            .filter(|w| w.kind == WarningKind::UnterminatedDelimitedBlock)
             .collect();
         assert_eq!(warnings.len(), 1);
         assert_eq!(warnings[0].location.line(), 3);
@@ -4691,7 +4691,7 @@ mod custom_blocks {
                     col: 1,
                     offset: 6,
                 },
-                kind: WarningType::UnknownBlockStyle {
+                kind: WarningKind::UnknownBlockStyle {
                     context: "open".to_string(),
                     style: "foo".to_string()
                 },
@@ -4825,7 +4825,7 @@ mod metadata {
         // anchored at the `= Section Title` line.
         let warnings: Vec<_> = doc
             .warnings()
-            .filter(|w| w.kind == WarningType::Level0SectionHeadingNotSupported)
+            .filter(|w| w.kind == WarningKind::Level0SectionHeadingNotSupported)
             .collect();
 
         assert_eq!(warnings.len(), 1);
@@ -4878,7 +4878,7 @@ mod metadata {
         // not raised.
         assert!(
             !doc.warnings()
-                .any(|w| w.kind == WarningType::Level0SectionHeadingNotSupported)
+                .any(|w| w.kind == WarningKind::Level0SectionHeadingNotSupported)
         );
 
         // `= Document Title` is modeled as a level-0 section (`sect0`) that
@@ -7451,7 +7451,7 @@ mod abstract_and_part_intro {
         assert_eq!(warnings.len(), 1);
         assert!(matches!(
             warnings[0].kind,
-            WarningType::AbstractBlockInBookWithoutDoctitle
+            WarningKind::AbstractBlockInBookWithoutDoctitle
         ));
     }
 

@@ -135,7 +135,7 @@ impl<'src> HasSpan<'src> for RevisionLine<'src> {
 }
 
 fn apply_header_subs(source: Span<'_>, parser: &Parser) -> String {
-    let mut content = Content::from(source);
+    let mut content = Content::from_span(source);
     SubstitutionGroup::Header.apply(&mut content, parser, None);
 
     content.rendered().to_string()
@@ -589,7 +589,7 @@ mod tests {
 
             assert_eq!(
                 w0.kind,
-                WarningType::SkippingReferenceToMissingAttribute {
+                WarningKind::SkippingReferenceToMissingAttribute {
                     name: "rev".to_string()
                 },
             );
@@ -604,7 +604,7 @@ mod tests {
             );
             assert_eq!(
                 w1.kind,
-                WarningType::SkippingReferenceToMissingAttribute {
+                WarningKind::SkippingReferenceToMissingAttribute {
                     name: "date".to_string()
                 },
             );
@@ -619,7 +619,7 @@ mod tests {
             );
             assert_eq!(
                 w2.kind,
-                WarningType::SkippingReferenceToMissingAttribute {
+                WarningKind::SkippingReferenceToMissingAttribute {
                     name: "remark".to_string()
                 },
             );
@@ -650,7 +650,7 @@ mod tests {
 
             assert_eq!(
                 warning.kind,
-                WarningType::SkippingReferenceToMissingAttribute {
+                WarningKind::SkippingReferenceToMissingAttribute {
                     name: "date".to_string()
                 },
             );

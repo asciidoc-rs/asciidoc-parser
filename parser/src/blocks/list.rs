@@ -10,7 +10,7 @@ use crate::{
     internal::debug::DebugSliceReference,
     span::MatchedItem,
     strings::CowStr,
-    warnings::{Warning, WarningType},
+    warnings::{Warning, WarningKind},
 };
 
 /// A list contains a sequence of items prefixed with symbol, such as a disc
@@ -20,7 +20,7 @@ use crate::{
 /// [`ListItem`]: crate::blocks::ListItem
 #[derive(Clone, Eq, Hash, PartialEq)]
 pub struct ListBlock<'src> {
-    type_: ListType,
+    kind: ListType,
     items: Vec<Block<'src>>,
     source: Span<'src>,
     meta: CommonMetadata<'src>,
@@ -196,7 +196,7 @@ impl<'src> ListBlock<'src> {
                         ) {
                             warnings.push(Warning::new(
                                 this_item_marker.span(),
-                                WarningType::ListItemOutOfSequence {
+                                WarningKind::ListItemOutOfSequence {
                                     expected: expected_text,
                                     actual: actual_text,
                                 },
@@ -267,7 +267,7 @@ impl<'src> ListBlock<'src> {
         }
 
         let first_marker = first_marker?;
-        let type_ = match first_marker {
+        let kind = match first_marker {
             ListItemMarker::Asterisks(_) => ListType::Unordered,
             ListItemMarker::Hyphen(_) => ListType::Unordered,
             ListItemMarker::Bullet(_) => ListType::Unordered,
@@ -293,7 +293,7 @@ impl<'src> ListBlock<'src> {
         // matching callout. Both mirror Asciidoctor's `parse_callout_list`
         // warnings. The list is then closed so the next block's callouts start
         // fresh.
-        if type_ == ListType::Callout {
+        if kind == ListType::Callout {
             for (index, item) in items.iter().enumerate() {
                 let position = (index + 1) as u32;
 
@@ -304,7 +304,7 @@ impl<'src> ListBlock<'src> {
                 {
                     warnings.push(Warning::new(
                         item.span(),
-                        WarningType::CalloutListItemOutOfSequence {
+                        WarningKind::CalloutListItemOutOfSequence {
                             expected: position as usize,
                             actual: marker_number as usize,
                         },
@@ -314,7 +314,7 @@ impl<'src> ListBlock<'src> {
                 if !parser.callout_defined(position) {
                     warnings.push(Warning::new(
                         item.span(),
-                        WarningType::NoCalloutFound {
+                        WarningKind::NoCalloutFound {
                             number: position as usize,
                         },
                     ));
@@ -327,7 +327,7 @@ impl<'src> ListBlock<'src> {
         // of its items has checkbox syntax. This mirrors Asciidoctor,
         // which sets the `checklist` option on the list once any item
         // carries a checkbox.
-        let is_checklist = type_ == ListType::Unordered
+        let is_checklist = kind == ListType::Unordered
             && items.iter().any(|item| {
                 item.as_list_item()
                     .is_some_and(|li| li.checkbox().is_some())
@@ -337,7 +337,7 @@ impl<'src> ListBlock<'src> {
         // style inherited from a section applies only to unordered
         // lists.
         let is_bibliography = own_style_bibliography
-            || (section_propagated_bibliography && type_ == ListType::Unordered);
+            || (section_propagated_bibliography && kind == ListType::Unordered);
 
         // The items were pushed one at a time, so the vector can hold up to
         // twice as many as it does; give the slack back now that it is final.
@@ -345,7 +345,7 @@ impl<'src> ListBlock<'src> {
 
         Some(MatchedItem {
             item: Self {
-                type_,
+                kind,
                 items,
                 source: metadata
                     .source
@@ -361,8 +361,8 @@ impl<'src> ListBlock<'src> {
     }
 
     /// Returns the type of this list.
-    pub fn type_(&self) -> ListType {
-        self.type_
+    pub fn kind(&self) -> ListType {
+        self.kind
     }
 
     /// Returns `true` if this list is a checklist (i.e. task list).
@@ -438,7 +438,7 @@ impl<'src> ListBlock<'src> {
     /// non-default `start="n"`, mirroring the `ordinal != 1` guard in this
     /// crate's own reference renderer.
     pub fn start(&self) -> Option<i64> {
-        if self.type_ != ListType::Ordered {
+        if self.kind != ListType::Ordered {
             return None;
         }
 
@@ -530,7 +530,7 @@ impl<'src> HasSpan<'src> for ListBlock<'src> {
 impl std::fmt::Debug for ListBlock<'_> {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("ListBlock")
-            .field("type_", &self.type_)
+            .field("kind", &self.kind)
             .field("items", &DebugSliceReference(&self.items))
             .field("source", &self.source)
             .field("title_source", &self.meta.title_source())
@@ -655,7 +655,7 @@ mod tests {
         assert_eq!(
             list.item,
             ListBlock {
-                type_: ListType::Unordered,
+                kind: ListType::Unordered,
                 items: &[Block::ListItem(ListItem {
                     marker: ListItemMarker::Hyphen(Span {
                         data: "-",
@@ -712,7 +712,7 @@ mod tests {
             }
         );
 
-        assert_eq!(list.item.type_(), ListType::Unordered);
+        assert_eq!(list.item.kind(), ListType::Unordered);
         assert_eq!(list.item.content_model(), ContentModel::Compound);
         assert_eq!(list.item.raw_context().as_ref(), "list");
 
@@ -827,7 +827,7 @@ mod tests {
 
         assert_eq!(
             format!("{:#?}", list.item),
-            "ListBlock {\n    type_: ListType::Unordered,\n    items: &[\n        Block::ListItem(\n            ListItem {\n                marker: ListItemMarker::Hyphen(\n                    Span {\n                        data: \"-\",\n                        line: 1,\n                        col: 1,\n                        offset: 0,\n                    },\n                ),\n                blocks: &[\n                    Block::Simple(\n                        SimpleBlock {\n                            content: Content {\n                                original: Span {\n                                    data: \"blah\",\n                                    line: 1,\n                                    col: 3,\n                                    offset: 2,\n                                },\n                                rendered: \"blah\",\n                            },\n                            source: Span {\n                                data: \"blah\",\n                                line: 1,\n                                col: 3,\n                                offset: 2,\n                            },\n                            style: SimpleBlockStyle::Paragraph,\n                            title_source: None,\n                            title: None,\n                            caption: None,\n                            number: None,\n                            anchor: None,\n                            anchor_reftext: None,\n                            attrlist: None,\n                        },\n                    ),\n                ],\n                source: Span {\n                    data: \"- blah\",\n                    line: 1,\n                    col: 1,\n                    offset: 0,\n                },\n                anchor: None,\n                anchor_reftext: None,\n                attrlist: None,\n                checkbox: None,\n                has_empty_principal_text: false,\n            },\n        ),\n    ],\n    source: Span {\n        data: \"- blah\",\n        line: 1,\n        col: 1,\n        offset: 0,\n    },\n    title_source: None,\n    title: None,\n    anchor: None,\n    anchor_reftext: None,\n    attrlist: None,\n    is_checklist: false,\n    is_bibliography: false,\n}"
+            "ListBlock {\n    kind: ListType::Unordered,\n    items: &[\n        Block::ListItem(\n            ListItem {\n                marker: ListItemMarker::Hyphen(\n                    Span {\n                        data: \"-\",\n                        line: 1,\n                        col: 1,\n                        offset: 0,\n                    },\n                ),\n                blocks: &[\n                    Block::Simple(\n                        SimpleBlock {\n                            content: Content {\n                                original: Span {\n                                    data: \"blah\",\n                                    line: 1,\n                                    col: 3,\n                                    offset: 2,\n                                },\n                                rendered: \"blah\",\n                            },\n                            source: Span {\n                                data: \"blah\",\n                                line: 1,\n                                col: 3,\n                                offset: 2,\n                            },\n                            style: SimpleBlockStyle::Paragraph,\n                            title_source: None,\n                            title: None,\n                            caption: None,\n                            number: None,\n                            anchor: None,\n                            anchor_reftext: None,\n                            attrlist: None,\n                        },\n                    ),\n                ],\n                source: Span {\n                    data: \"- blah\",\n                    line: 1,\n                    col: 1,\n                    offset: 0,\n                },\n                anchor: None,\n                anchor_reftext: None,\n                attrlist: None,\n                checkbox: None,\n                has_empty_principal_text: false,\n            },\n        ),\n    ],\n    source: Span {\n        data: \"- blah\",\n        line: 1,\n        col: 1,\n        offset: 0,\n    },\n    title_source: None,\n    title: None,\n    anchor: None,\n    anchor_reftext: None,\n    attrlist: None,\n    is_checklist: false,\n    is_bibliography: false,\n}"
         );
 
         assert_eq!(
@@ -861,7 +861,7 @@ mod tests {
         let (list, warnings) = list_parse_with_warnings("<1> First\n<2> Second\n");
         let list = list.unwrap();
 
-        assert_eq!(list.item.type_(), ListType::Callout);
+        assert_eq!(list.item.kind(), ListType::Callout);
         assert_eq!(list.item.marker_style(), Some("arabic"));
 
         let items: Vec<_> = list.item.child_blocks().collect();
@@ -880,8 +880,8 @@ mod tests {
         assert_eq!(
             warning_types,
             vec![
-                &WarningType::NoCalloutFound { number: 1 },
-                &WarningType::NoCalloutFound { number: 2 },
+                &WarningKind::NoCalloutFound { number: 1 },
+                &WarningKind::NoCalloutFound { number: 2 },
             ]
         );
     }
@@ -892,7 +892,7 @@ mod tests {
         let (list, warnings) = list_parse_with_warnings("<.> First\n<.> Second\n<.> Third\n");
         let list = list.unwrap();
 
-        assert_eq!(list.item.type_(), ListType::Callout);
+        assert_eq!(list.item.kind(), ListType::Callout);
         assert_eq!(list.item.child_blocks().count(), 3);
 
         // No preceding verbatim block defines these callouts.
@@ -912,7 +912,7 @@ mod tests {
         assert_eq!(
             list.item,
             ListBlock {
-                type_: ListType::Unordered,
+                kind: ListType::Unordered,
                 items: &[
                     Block::ListItem(ListItem {
                         marker: ListItemMarker::Asterisks(Span {
@@ -948,7 +948,7 @@ mod tests {
                                 attrlist: None,
                             },),
                             Block::List(ListBlock {
-                                type_: ListType::Ordered,
+                                kind: ListType::Ordered,
                                 items: &[Block::ListItem(ListItem {
                                     marker: ListItemMarker::Dots(Span {
                                         data: ".",
@@ -1104,7 +1104,7 @@ mod tests {
         assert_eq!(
             list.item,
             ListBlock {
-                type_: ListType::Unordered,
+                kind: ListType::Unordered,
                 items: &[
                     Block::ListItem(ListItem {
                         marker: ListItemMarker::Asterisks(Span {
@@ -1140,7 +1140,7 @@ mod tests {
                                 attrlist: None,
                             },),
                             Block::List(ListBlock {
-                                type_: ListType::Ordered,
+                                kind: ListType::Ordered,
                                 items: &[Block::ListItem(ListItem {
                                     marker: ListItemMarker::Dots(Span {
                                         data: ".",
@@ -1296,7 +1296,7 @@ mod tests {
 
         // Outer list has two * items.
         assert_eq!(list.item.child_blocks().count(), 2);
-        assert_eq!(list.item.type_(), ListType::Unordered);
+        assert_eq!(list.item.kind(), ListType::Unordered);
 
         let mut outer_items = list.item.child_blocks();
 
@@ -1870,7 +1870,7 @@ mod tests {
         #[test]
         fn unordered_list_has_no_start() {
             let mi = list_parse("* one\n* two").unwrap();
-            assert_eq!(mi.item.type_(), ListType::Unordered);
+            assert_eq!(mi.item.kind(), ListType::Unordered);
             assert_eq!(mi.item.start(), None);
         }
 
@@ -1879,14 +1879,14 @@ mod tests {
             // Implicit `.` markers with no `[start]` attribute default to 1,
             // reported as `None`.
             let mi = list_parse(". one\n. two").unwrap();
-            assert_eq!(mi.item.type_(), ListType::Ordered);
+            assert_eq!(mi.item.kind(), ListType::Ordered);
             assert_eq!(mi.item.start(), None);
         }
 
         #[test]
         fn explicit_arabic_first_marker_sets_start() {
             let mi = list_parse("7. one\n8. two").unwrap();
-            assert_eq!(mi.item.type_(), ListType::Ordered);
+            assert_eq!(mi.item.kind(), ListType::Ordered);
             assert_eq!(mi.item.start(), Some(7));
         }
 
@@ -1909,7 +1909,7 @@ mod tests {
         #[test]
         fn start_attribute_takes_precedence() {
             let mi = list_parse("[start=5]\n. one\n. two").unwrap();
-            assert_eq!(mi.item.type_(), ListType::Ordered);
+            assert_eq!(mi.item.kind(), ListType::Ordered);
             assert_eq!(mi.item.start(), Some(5));
         }
 

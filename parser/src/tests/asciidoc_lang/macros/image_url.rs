@@ -61,7 +61,7 @@ include::example$image.adoc[tag=url]
                     },
                 },
                 blocks: &[Block::Media(MediaBlock {
-                    type_: MediaType::Image,
+                    kind: MediaType::Image,
                     target: Span {
                         data: "https://upload.wikimedia.org/wikipedia/commons/3/35/Tux.svg",
                         line: 1,

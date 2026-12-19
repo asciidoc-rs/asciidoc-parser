@@ -56,7 +56,7 @@ include::example$description.adoc[tag=qa]
                 },
             },
             blocks: &[Block::List(ListBlock {
-                type_: ListType::Description,
+                kind: ListType::Description,
                 items: &[
                     Block::ListItem(ListItem {
                         marker: ListItemMarker::DefinedTerm {

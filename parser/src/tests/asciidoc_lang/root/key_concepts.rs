@@ -118,7 +118,7 @@ image::sunset.jpg[Sunset]
                     }
                 },
                 blocks: &[Block::Media(MediaBlock {
-                    type_: MediaType::Image,
+                    kind: MediaType::Image,
                     target: Span {
                         data: "sunset.jpg",
                         line: 1,

@@ -573,7 +573,7 @@ mod psv {
         // The recovery logs an error pointing at the offending line (line 2).
         let warnings: Vec<_> = doc.warnings().collect();
         assert_eq!(warnings.len(), 1);
-        assert_eq!(warnings[0].kind, WarningType::TableMissingLeadingSeparator);
+        assert_eq!(warnings[0].kind, WarningKind::TableMissingLeadingSeparator);
         assert_eq!(warnings[0].location.line(), 2);
     }
 
@@ -2506,7 +2506,7 @@ mod psv {
 
         let warnings: Vec<_> = doc.warnings().collect();
         assert_eq!(warnings.len(), 1);
-        assert_eq!(warnings[0].kind, WarningType::TableCellExceedsColumnCount);
+        assert_eq!(warnings[0].kind, WarningKind::TableCellExceedsColumnCount);
         assert_eq!(warnings[0].location.line(), 3);
     }
 
@@ -2540,7 +2540,7 @@ mod psv {
 
         let warnings: Vec<_> = doc.warnings().collect();
         assert_eq!(warnings.len(), 1);
-        assert_eq!(warnings[0].kind, WarningType::TableCellExceedsColumnCount);
+        assert_eq!(warnings[0].kind, WarningKind::TableCellExceedsColumnCount);
         assert_eq!(warnings[0].location.line(), 3);
     }
 
@@ -2576,7 +2576,7 @@ mod psv {
 
         let warnings: Vec<_> = doc.warnings().collect();
         assert_eq!(warnings.len(), 1);
-        assert_eq!(warnings[0].kind, WarningType::TableCellExceedsColumnCount);
+        assert_eq!(warnings[0].kind, WarningKind::TableCellExceedsColumnCount);
         assert_eq!(warnings[0].location.line(), 3);
     }
 
@@ -2613,7 +2613,7 @@ mod psv {
 
         let warnings: Vec<_> = doc.warnings().collect();
         assert_eq!(warnings.len(), 1);
-        assert_eq!(warnings[0].kind, WarningType::TableCellExceedsColumnCount);
+        assert_eq!(warnings[0].kind, WarningKind::TableCellExceedsColumnCount);
 
         // The warning is logged against the overrunning first row (line 3).
         assert_eq!(warnings[0].location.line(), 3);
@@ -2654,7 +2654,7 @@ mod psv {
         assert_eq!(warnings.len(), 1);
         assert_eq!(
             warnings[0].kind,
-            WarningType::TableIncompleteRowAtEndOfTable
+            WarningKind::TableIncompleteRowAtEndOfTable
         );
         assert_eq!(warnings[0].location.line(), 5);
     }
@@ -3668,7 +3668,7 @@ mod psv {
         assert_eq!(warnings.len(), 1);
         assert_eq!(
             warnings[0].kind,
-            WarningType::IncludeFileNotFound {
+            WarningKind::IncludeFileNotFound {
                 target: "does-not-exist.adoc".to_string()
             }
         );
@@ -4479,7 +4479,7 @@ mod psv {
 
         let warnings: Vec<_> = doc.warnings().collect();
         assert_eq!(warnings.len(), 1);
-        assert_eq!(warnings[0].kind, WarningType::UnterminatedDelimitedBlock);
+        assert_eq!(warnings[0].kind, WarningKind::UnterminatedDelimitedBlock);
         assert_eq!(warnings[0].location.line(), 3);
     }
 
@@ -4529,7 +4529,7 @@ mod psv {
         // attributed to line 9 (where `====` opens inside the cell).
         let warnings: Vec<_> = doc.warnings().collect();
         assert_eq!(warnings.len(), 1);
-        assert_eq!(warnings[0].kind, WarningType::UnterminatedDelimitedBlock);
+        assert_eq!(warnings[0].kind, WarningKind::UnterminatedDelimitedBlock);
         assert_eq!(warnings[0].location.line(), 9);
     }
 
@@ -4887,7 +4887,7 @@ mod csv {
 
         let warnings: Vec<_> = doc.warnings().collect();
         assert_eq!(warnings.len(), 1);
-        assert_eq!(warnings[0].kind, WarningType::TableCsvDataHasUnclosedQuote);
+        assert_eq!(warnings[0].kind, WarningKind::TableCsvDataHasUnclosedQuote);
         assert_eq!(warnings[0].location.line(), 3);
     }
 

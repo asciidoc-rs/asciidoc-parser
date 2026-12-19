@@ -1045,7 +1045,7 @@ mod ids {
         let warnings: Vec<_> = doc.warnings().collect();
         assert_eq!(warnings.len(), 1);
         assert!(matches!(&warnings[0].kind,
-            WarningType::DuplicateId { id } if id == "install"));
+            WarningKind::DuplicateId { id } if id == "install"));
     }
 
     #[test]
@@ -1104,7 +1104,7 @@ mod ids {
         let warnings: Vec<_> = doc.warnings().collect();
         assert_eq!(warnings.len(), 1);
         assert!(matches!(&warnings[0].kind,
-            WarningType::DuplicateId { id } if id == "_do_not_repeat_yourself"));
+            WarningKind::DuplicateId { id } if id == "_do_not_repeat_yourself"));
         assert_css(&doc, r#"h2[id="_do_not_repeat_yourself"]"#, 2);
     }
 
@@ -1153,7 +1153,7 @@ mod ids {
         let warnings: Vec<_> = doc.warnings().collect();
         assert_eq!(warnings.len(), 1);
         assert!(matches!(&warnings[0].kind,
-            WarningType::DuplicateId { id } if id == "install"));
+            WarningKind::DuplicateId { id } if id == "install"));
     }
 }
 
@@ -2159,7 +2159,7 @@ mod nesting {
         let warnings: Vec<_> = doc.warnings().collect();
         assert!(warnings.iter().any(|w| matches!(
             &w.kind,
-            WarningType::SectionHeadingLevelSkipped {
+            WarningKind::SectionHeadingLevelSkipped {
                 expected: 1,
                 found: 3
             }
@@ -2226,7 +2226,7 @@ mod nesting {
             .parse("= Document Title\n\n=== First Section\n\ncontent\n");
         assert!(
             doc.warnings()
-                .all(|w| !matches!(w.kind, WarningType::SectionHeadingLevelSkipped { .. }))
+                .all(|w| !matches!(w.kind, WarningKind::SectionHeadingLevelSkipped { .. }))
         );
     }
 
@@ -2243,7 +2243,7 @@ mod nesting {
         assert_eq!(warnings.len(), 1);
         assert!(matches!(
             warnings[0].kind,
-            WarningType::SectionHeadingLevelSkipped {
+            WarningKind::SectionHeadingLevelSkipped {
                 expected: 0,
                 found: 2
             }
@@ -2260,7 +2260,7 @@ mod nesting {
         assert_eq!(first_section(&doc).section_type(), SectionType::Discrete);
         assert!(
             doc.warnings()
-                .all(|w| !matches!(w.kind, WarningType::SectionHeadingLevelSkipped { .. }))
+                .all(|w| !matches!(w.kind, WarningKind::SectionHeadingLevelSkipped { .. }))
         );
     }
 
@@ -2295,7 +2295,7 @@ mod nesting {
         let warnings: Vec<_> = doc.warnings().collect();
         assert!(warnings.iter().any(|w| matches!(
             &w.kind,
-            WarningType::SectionHeadingLevelSkipped {
+            WarningKind::SectionHeadingLevelSkipped {
                 expected: 2,
                 found: 4
             }
@@ -2364,7 +2364,7 @@ mod nesting {
         let special_warnings: Vec<&str> = warnings
             .iter()
             .filter_map(|w| match &w.kind {
-                WarningType::SpecialSectionCannotHaveNestedSections { style } => {
+                WarningKind::SpecialSectionCannotHaveNestedSections { style } => {
                     Some(style.as_str())
                 }
                 _ => None,
@@ -2391,7 +2391,7 @@ mod nesting {
             .find(|w| {
                 matches!(
                     &w.kind,
-                    WarningType::SpecialSectionCannotHaveNestedSections { style } if style == "glossary"
+                    WarningKind::SpecialSectionCannotHaveNestedSections { style } if style == "glossary"
                 )
             })
             .expect("special-section warning");
@@ -6416,7 +6416,7 @@ mod book_doctype {
         let warnings: Vec<_> = doc.warnings().collect();
         assert!(warnings.iter().any(|w| matches!(
             w.kind,
-            WarningType::Level0SectionHeadingNotSupported
+            WarningKind::Level0SectionHeadingNotSupported
         ) && w.location.line() == 7));
     }
 

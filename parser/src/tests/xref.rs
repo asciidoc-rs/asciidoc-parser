@@ -861,7 +861,7 @@ mod unresolved_reference_warnings {
 
         assert_eq!(
             warnings[0].kind,
-            WarningType::PossibleInvalidReference {
+            WarningKind::PossibleInvalidReference {
                 target: "nope".to_string()
             }
         );
@@ -883,7 +883,7 @@ mod unresolved_reference_warnings {
 
         assert_eq!(
             warnings[0].kind,
-            WarningType::PossibleInvalidReference {
+            WarningKind::PossibleInvalidReference {
                 target: "nope".to_string()
             }
         );
@@ -891,7 +891,7 @@ mod unresolved_reference_warnings {
 
         assert_eq!(
             warnings[1].kind,
-            WarningType::MissingBlockAfterTitleOrAttributeList
+            WarningKind::MissingBlockAfterTitleOrAttributeList
         );
         assert_eq!(warnings[1].location.line(), 5);
     }
@@ -909,7 +909,7 @@ mod unresolved_reference_warnings {
 
         assert_eq!(
             warnings[0].kind,
-            WarningType::PossibleInvalidReference {
+            WarningKind::PossibleInvalidReference {
                 target: "nope".to_string()
             }
         );
@@ -931,7 +931,7 @@ mod unresolved_reference_warnings {
 
         assert_eq!(
             warnings[0].kind,
-            WarningType::PossibleInvalidReference {
+            WarningKind::PossibleInvalidReference {
                 target: "nope-a".to_string()
             }
         );
@@ -939,7 +939,7 @@ mod unresolved_reference_warnings {
 
         assert_eq!(
             warnings[1].kind,
-            WarningType::PossibleInvalidReference {
+            WarningKind::PossibleInvalidReference {
                 target: "nope-b".to_string()
             }
         );
@@ -966,7 +966,7 @@ mod unresolved_reference_warnings {
 
         assert_eq!(
             warnings[0].kind,
-            WarningType::PossibleInvalidReference {
+            WarningKind::PossibleInvalidReference {
                 target: "nope".to_string()
             }
         );
@@ -987,7 +987,7 @@ mod unresolved_reference_warnings {
 
         assert_eq!(
             warnings[0].kind,
-            WarningType::PossibleInvalidReference {
+            WarningKind::PossibleInvalidReference {
                 target: "nope".to_string()
             }
         );
@@ -1011,7 +1011,7 @@ mod unresolved_reference_warnings {
 
         assert_eq!(
             warnings[0].kind,
-            WarningType::PossibleInvalidReference {
+            WarningKind::PossibleInvalidReference {
                 target: "nope".to_string()
             }
         );

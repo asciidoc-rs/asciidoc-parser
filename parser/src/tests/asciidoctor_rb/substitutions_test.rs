@@ -262,7 +262,7 @@ mod quotes {
         );
 
         let mut content =
-            crate::content::Content::from(crate::Span::new(r#""`a few quoted words`""#));
+            crate::content::Content::from_span(crate::Span::new(r#""`a few quoted words`""#));
 
         let p = Parser::default();
         SubstitutionGroup::Custom(vec![SubstitutionStep::Quotes]).apply(&mut content, &p, None);
@@ -296,7 +296,7 @@ mod quotes {
         );
 
         let mut content =
-            crate::content::Content::from(crate::Span::new(r#"\"`a few quoted words`""#));
+            crate::content::Content::from_span(crate::Span::new(r#"\"`a few quoted words`""#));
 
         let p = Parser::default();
         SubstitutionGroup::Custom(vec![SubstitutionStep::Quotes]).apply(&mut content, &p, None);
@@ -324,7 +324,7 @@ mod quotes {
         );
 
         let mut content =
-            crate::content::Content::from(crate::Span::new("\"`a few\nquoted words`\""));
+            crate::content::Content::from_span(crate::Span::new("\"`a few\nquoted words`\""));
 
         let p = Parser::default();
         SubstitutionGroup::Custom(vec![SubstitutionStep::Quotes]).apply(&mut content, &p, None);
@@ -351,7 +351,8 @@ mod quotes {
 "#
         );
 
-        let mut content = crate::content::Content::from(crate::Span::new(r#""`Here's Johnny!`""#));
+        let mut content =
+            crate::content::Content::from_span(crate::Span::new(r#""`Here's Johnny!`""#));
         let p = Parser::default();
         SubstitutionGroup::Custom(vec![SubstitutionStep::Quotes]).apply(&mut content, &p, None);
         assert!(!content.is_empty());
@@ -377,7 +378,8 @@ mod quotes {
 "#
         );
 
-        let mut content = crate::content::Content::from(crate::Span::new(r#""`Here`s Johnny!`""#));
+        let mut content =
+            crate::content::Content::from_span(crate::Span::new(r#""`Here`s Johnny!`""#));
         let p = Parser::default();
         SubstitutionGroup::Custom(vec![SubstitutionStep::Quotes]).apply(&mut content, &p, None);
         assert!(!content.is_empty());
@@ -403,8 +405,9 @@ mod quotes {
 "#
         );
 
-        let mut content =
-            crate::content::Content::from(crate::Span::new(r#""```E=mc^2^`` is the solution!`""#));
+        let mut content = crate::content::Content::from_span(crate::Span::new(
+            r#""```E=mc^2^`` is the solution!`""#,
+        ));
 
         let p = Parser::default();
         SubstitutionGroup::Custom(vec![SubstitutionStep::Quotes]).apply(&mut content, &p, None);
@@ -420,8 +423,9 @@ mod quotes {
 
     #[test]
     fn double_quoted_string_around_almost_monospaced_text() {
-        let mut content =
-            crate::content::Content::from(crate::Span::new(r#""``E=mc^2^` is the solution!`""#));
+        let mut content = crate::content::Content::from_span(crate::Span::new(
+            r#""``E=mc^2^` is the solution!`""#,
+        ));
 
         let p = Parser::default();
         SubstitutionGroup::Custom(vec![SubstitutionStep::Quotes]).apply(&mut content, &p, None);
@@ -452,7 +456,7 @@ mod quotes {
         );
 
         let mut content =
-            crate::content::Content::from(crate::Span::new(r#"'`a few quoted words`'"#));
+            crate::content::Content::from_span(crate::Span::new(r#"'`a few quoted words`'"#));
 
         let p = Parser::default();
         SubstitutionGroup::Custom(vec![SubstitutionStep::Quotes]).apply(&mut content, &p, None);
@@ -480,7 +484,7 @@ mod quotes {
         );
 
         let mut content =
-            crate::content::Content::from(crate::Span::new(r#"\'`a few quoted words`'"#));
+            crate::content::Content::from_span(crate::Span::new(r#"\'`a few quoted words`'"#));
 
         let p = Parser::default();
         SubstitutionGroup::Custom(vec![SubstitutionStep::Quotes]).apply(&mut content, &p, None);
@@ -508,7 +512,7 @@ mod quotes {
         );
 
         let mut content =
-            crate::content::Content::from(crate::Span::new("'`a few\nquoted words`'"));
+            crate::content::Content::from_span(crate::Span::new("'`a few\nquoted words`'"));
 
         let p = Parser::default();
         SubstitutionGroup::Custom(vec![SubstitutionStep::Quotes]).apply(&mut content, &p, None);
@@ -536,7 +540,7 @@ mod quotes {
         );
 
         let mut content =
-            crate::content::Content::from(crate::Span::new(r#"'`That isn't what I did.`'"#));
+            crate::content::Content::from_span(crate::Span::new(r#"'`That isn't what I did.`'"#));
 
         let p = Parser::default();
         SubstitutionGroup::Custom(vec![SubstitutionStep::Quotes]).apply(&mut content, &p, None);
@@ -563,7 +567,8 @@ mod quotes {
 "#
         );
 
-        let mut content = crate::content::Content::from(crate::Span::new(r#"'`Here`s Johnny!`'"#));
+        let mut content =
+            crate::content::Content::from_span(crate::Span::new(r#"'`Here`s Johnny!`'"#));
 
         let p = Parser::default();
         SubstitutionGroup::Custom(vec![SubstitutionStep::Quotes]).apply(&mut content, &p, None);
@@ -590,7 +595,7 @@ mod quotes {
 "#
         );
 
-        let mut content = crate::content::Content::from(crate::Span::new(r#"#a few words#"#));
+        let mut content = crate::content::Content::from_span(crate::Span::new(r#"#a few words#"#));
 
         let p = Parser::default();
         SubstitutionGroup::Custom(vec![SubstitutionStep::Quotes]).apply(&mut content, &p, None);
@@ -614,7 +619,7 @@ mod quotes {
 "#
         );
 
-        let mut content = crate::content::Content::from(crate::Span::new(r#"\#a few words#"#));
+        let mut content = crate::content::Content::from_span(crate::Span::new(r#"\#a few words#"#));
 
         let p = Parser::default();
         SubstitutionGroup::Custom(vec![SubstitutionStep::Quotes]).apply(&mut content, &p, None);
@@ -641,7 +646,7 @@ mod quotes {
 "#
         );
 
-        let mut content = crate::content::Content::from(crate::Span::new("#a few\nwords#"));
+        let mut content = crate::content::Content::from_span(crate::Span::new("#a few\nwords#"));
 
         let p = Parser::default();
         SubstitutionGroup::Custom(vec![SubstitutionStep::Quotes]).apply(&mut content, &p, None);
@@ -665,7 +670,7 @@ mod quotes {
 "#
         );
 
-        let mut content = crate::content::Content::from(crate::Span::new(
+        let mut content = crate::content::Content::from_span(crate::Span::new(
             r##"111 #mark a# 222 "`quote a`" 333 #mark b# 444"##,
         ));
 
@@ -695,7 +700,7 @@ mod quotes {
         );
 
         let mut content =
-            crate::content::Content::from(crate::Span::new(r###"##--anything goes ##"###));
+            crate::content::Content::from_span(crate::Span::new(r###"##--anything goes ##"###));
 
         let p = Parser::default();
         SubstitutionGroup::Custom(vec![SubstitutionStep::Quotes]).apply(&mut content, &p, None);
@@ -720,7 +725,7 @@ mod quotes {
         );
 
         let mut content =
-            crate::content::Content::from(crate::Span::new(r###"\\##--anything goes ##"###));
+            crate::content::Content::from_span(crate::Span::new(r###"\\##--anything goes ##"###));
 
         let p = Parser::default();
         SubstitutionGroup::Custom(vec![SubstitutionStep::Quotes]).apply(&mut content, &p, None);
@@ -747,7 +752,8 @@ mod quotes {
 "#
         );
 
-        let mut content = crate::content::Content::from(crate::Span::new("##--anything\ngoes ##"));
+        let mut content =
+            crate::content::Content::from_span(crate::Span::new("##--anything\ngoes ##"));
 
         let p = Parser::default();
         SubstitutionGroup::Custom(vec![SubstitutionStep::Quotes]).apply(&mut content, &p, None);
@@ -772,7 +778,7 @@ mod quotes {
         );
 
         let mut content =
-            crate::content::Content::from(crate::Span::new(r##"[statement]#a few words#"##));
+            crate::content::Content::from_span(crate::Span::new(r##"[statement]#a few words#"##));
 
         let p = Parser::default();
         SubstitutionGroup::Custom(vec![SubstitutionStep::Quotes]).apply(&mut content, &p, None);
@@ -797,7 +803,7 @@ mod quotes {
         );
 
         let mut content =
-            crate::content::Content::from(crate::Span::new(r#"*a few strong words*"#));
+            crate::content::Content::from_span(crate::Span::new(r#"*a few strong words*"#));
 
         let p = Parser::default();
         SubstitutionGroup::Custom(vec![SubstitutionStep::Quotes]).apply(&mut content, &p, None);
@@ -822,7 +828,7 @@ mod quotes {
         );
 
         let mut content =
-            crate::content::Content::from(crate::Span::new(r#"\*a few strong words*"#));
+            crate::content::Content::from_span(crate::Span::new(r#"\*a few strong words*"#));
 
         let p = Parser::default();
         SubstitutionGroup::Custom(vec![SubstitutionStep::Quotes]).apply(&mut content, &p, None);
@@ -846,7 +852,8 @@ mod quotes {
 "#
         );
 
-        let mut content = crate::content::Content::from(crate::Span::new("*a few\nstrong words*"));
+        let mut content =
+            crate::content::Content::from_span(crate::Span::new("*a few\nstrong words*"));
         let p = Parser::default();
         SubstitutionGroup::Custom(vec![SubstitutionStep::Quotes]).apply(&mut content, &p, None);
         assert!(!content.is_empty());
@@ -869,7 +876,7 @@ mod quotes {
 "#
         );
 
-        let mut content = crate::content::Content::from(crate::Span::new("*bl*ck*-eye"));
+        let mut content = crate::content::Content::from_span(crate::Span::new("*bl*ck*-eye"));
 
         let p = Parser::default();
         SubstitutionGroup::Custom(vec![SubstitutionStep::Quotes]).apply(&mut content, &p, None);
@@ -892,7 +899,7 @@ mod quotes {
 "#
         );
 
-        let mut content = crate::content::Content::from(crate::Span::new("*黑*眼圈*"));
+        let mut content = crate::content::Content::from_span(crate::Span::new("*黑*眼圈*"));
 
         let p = Parser::default();
         SubstitutionGroup::Custom(vec![SubstitutionStep::Quotes]).apply(&mut content, &p, None);
@@ -917,7 +924,7 @@ mod quotes {
         );
 
         let mut content =
-            crate::content::Content::from(crate::Span::new("_a few emphasized words_"));
+            crate::content::Content::from_span(crate::Span::new("_a few emphasized words_"));
 
         let p = Parser::default();
         SubstitutionGroup::Custom(vec![SubstitutionStep::Quotes]).apply(&mut content, &p, None);
@@ -942,7 +949,7 @@ mod quotes {
         );
 
         let mut content =
-            crate::content::Content::from(crate::Span::new("\\_a few emphasized words_"));
+            crate::content::Content::from_span(crate::Span::new("\\_a few emphasized words_"));
 
         let p = Parser::default();
         SubstitutionGroup::Custom(vec![SubstitutionStep::Quotes]).apply(&mut content, &p, None);
@@ -968,7 +975,7 @@ mod quotes {
         );
 
         let mut content =
-            crate::content::Content::from(crate::Span::new(r#"\'a few emphasized words'"#));
+            crate::content::Content::from_span(crate::Span::new(r#"\'a few emphasized words'"#));
 
         let p = Parser::default();
         SubstitutionGroup::Custom(vec![SubstitutionStep::Quotes]).apply(&mut content, &p, None);
@@ -993,7 +1000,7 @@ mod quotes {
         );
 
         let mut content =
-            crate::content::Content::from(crate::Span::new("_a few\nemphasized words_"));
+            crate::content::Content::from_span(crate::Span::new("_a few\nemphasized words_"));
 
         let p = Parser::default();
         SubstitutionGroup::Custom(vec![SubstitutionStep::Quotes]).apply(&mut content, &p, None);
@@ -1020,8 +1027,9 @@ mod quotes {
 "#
         );
 
-        let mut content =
-            crate::content::Content::from(crate::Span::new(r#"'`I told him, 'Just go for it!'`'"#));
+        let mut content = crate::content::Content::from_span(crate::Span::new(
+            r#"'`I told him, 'Just go for it!'`'"#,
+        ));
 
         let p = Parser::default();
         SubstitutionGroup::Custom(vec![SubstitutionStep::Quotes]).apply(&mut content, &p, None);
@@ -1048,7 +1056,8 @@ mod quotes {
 "#
         );
 
-        let mut content = crate::content::Content::from(crate::Span::new(r#"'Here\'s Johnny!'"#));
+        let mut content =
+            crate::content::Content::from_span(crate::Span::new(r#"'Here\'s Johnny!'"#));
         let p = Parser::default();
         SubstitutionGroup::Normal.apply(&mut content, &p, None);
         assert!(!content.is_empty());
@@ -1068,7 +1077,7 @@ mod quotes {
         );
 
         let mut content =
-            crate::content::Content::from(crate::Span::new(r#"_a few emphasized words_"#));
+            crate::content::Content::from_span(crate::Span::new(r#"_a few emphasized words_"#));
 
         let p = Parser::default();
         SubstitutionGroup::Custom(vec![SubstitutionStep::Quotes]).apply(&mut content, &p, None);
@@ -1093,7 +1102,7 @@ mod quotes {
         );
 
         let mut content =
-            crate::content::Content::from(crate::Span::new(r#"\_a few emphasized words_"#));
+            crate::content::Content::from_span(crate::Span::new(r#"\_a few emphasized words_"#));
 
         let p = Parser::default();
         SubstitutionGroup::Custom(vec![SubstitutionStep::Quotes]).apply(&mut content, &p, None);
@@ -1118,7 +1127,7 @@ mod quotes {
         );
 
         let mut content =
-            crate::content::Content::from(crate::Span::new("_a few\nemphasized words_"));
+            crate::content::Content::from_span(crate::Span::new("_a few\nemphasized words_"));
 
         let p = Parser::default();
         SubstitutionGroup::Custom(vec![SubstitutionStep::Quotes]).apply(&mut content, &p, None);
@@ -1806,7 +1815,7 @@ mod quotes {
 "#
         );
 
-        let mut content = crate::content::Content::from(crate::Span::new(r#"**Git**Hub"#));
+        let mut content = crate::content::Content::from_span(crate::Span::new(r#"**Git**Hub"#));
 
         let p = Parser::default();
         SubstitutionGroup::Custom(vec![SubstitutionStep::Quotes]).apply(&mut content, &p, None);
@@ -1827,7 +1836,7 @@ mod quotes {
 "#
         );
 
-        let mut content = crate::content::Content::from(crate::Span::new(r#"\**Git**Hub"#));
+        let mut content = crate::content::Content::from_span(crate::Span::new(r#"\**Git**Hub"#));
 
         let p = Parser::default();
         SubstitutionGroup::Custom(vec![SubstitutionStep::Quotes]).apply(&mut content, &p, None);
@@ -1848,7 +1857,7 @@ mod quotes {
 "#
         );
 
-        let mut content = crate::content::Content::from(crate::Span::new("**G\ni\nt\n**Hub"));
+        let mut content = crate::content::Content::from_span(crate::Span::new("**G\ni\nt\n**Hub"));
 
         let p = Parser::default();
         SubstitutionGroup::Custom(vec![SubstitutionStep::Quotes]).apply(&mut content, &p, None);
@@ -1872,7 +1881,7 @@ mod quotes {
 "#
         );
 
-        let mut content = crate::content::Content::from(crate::Span::new("**bl*ck**-eye"));
+        let mut content = crate::content::Content::from_span(crate::Span::new("**bl*ck**-eye"));
 
         let p = Parser::default();
         SubstitutionGroup::Custom(vec![SubstitutionStep::Quotes]).apply(&mut content, &p, None);
@@ -1893,7 +1902,7 @@ mod quotes {
 "#
         );
 
-        let mut content = crate::content::Content::from(crate::Span::new("Git[blue]**Hub**"));
+        let mut content = crate::content::Content::from_span(crate::Span::new("Git[blue]**Hub**"));
 
         let p = Parser::default();
         SubstitutionGroup::Custom(vec![SubstitutionStep::Quotes]).apply(&mut content, &p, None);
@@ -1923,7 +1932,8 @@ mod quotes {
 "#
         );
 
-        let mut content = crate::content::Content::from(crate::Span::new(r#"Git\[blue]**Hub**"#));
+        let mut content =
+            crate::content::Content::from_span(crate::Span::new(r#"Git\[blue]**Hub**"#));
 
         let p = Parser::default();
         SubstitutionGroup::Custom(vec![SubstitutionStep::Quotes]).apply(&mut content, &p, None);
@@ -1947,7 +1957,7 @@ mod quotes {
 "#
         );
 
-        let mut content = crate::content::Content::from(crate::Span::new("__Git__Hub"));
+        let mut content = crate::content::Content::from_span(crate::Span::new("__Git__Hub"));
         let p = Parser::default();
         SubstitutionGroup::Custom(vec![SubstitutionStep::Quotes]).apply(&mut content, &p, None);
         assert!(!content.is_empty());
@@ -1966,7 +1976,7 @@ mod quotes {
 "#
         );
 
-        let mut content = crate::content::Content::from(crate::Span::new(r#"\__Git__Hub"#));
+        let mut content = crate::content::Content::from_span(crate::Span::new(r#"\__Git__Hub"#));
         let p = Parser::default();
         SubstitutionGroup::Custom(vec![SubstitutionStep::Quotes]).apply(&mut content, &p, None);
         assert!(!content.is_empty());
@@ -1985,7 +1995,7 @@ mod quotes {
 "#
         );
 
-        let mut content = crate::content::Content::from(crate::Span::new(r#"\\__GitHub__"#));
+        let mut content = crate::content::Content::from_span(crate::Span::new(r#"\\__GitHub__"#));
         let p = Parser::default();
         SubstitutionGroup::Custom(vec![SubstitutionStep::Quotes]).apply(&mut content, &p, None);
         assert!(!content.is_empty());
@@ -2004,7 +2014,7 @@ mod quotes {
 "#
         );
 
-        let mut content = crate::content::Content::from(crate::Span::new("__G\ni\nt\n__Hub"));
+        let mut content = crate::content::Content::from_span(crate::Span::new("__G\ni\nt\n__Hub"));
         let p = Parser::default();
         SubstitutionGroup::Custom(vec![SubstitutionStep::Quotes]).apply(&mut content, &p, None);
         assert!(!content.is_empty());
@@ -2023,7 +2033,7 @@ mod quotes {
 "#
         );
 
-        let mut content = crate::content::Content::from(crate::Span::new("[gray]__Git__Hub"));
+        let mut content = crate::content::Content::from_span(crate::Span::new("[gray]__Git__Hub"));
 
         let p = Parser::default();
         SubstitutionGroup::Custom(vec![SubstitutionStep::Quotes]).apply(&mut content, &p, None);
@@ -2047,7 +2057,8 @@ mod quotes {
 "#
         );
 
-        let mut content = crate::content::Content::from(crate::Span::new("\\[gray]__Git__Hub"));
+        let mut content =
+            crate::content::Content::from_span(crate::Span::new("\\[gray]__Git__Hub"));
         let p = Parser::default();
         SubstitutionGroup::Custom(vec![SubstitutionStep::Quotes]).apply(&mut content, &p, None);
         assert!(!content.is_empty());
@@ -2072,7 +2083,7 @@ mod quotes {
 "#
         );
 
-        let mut content = crate::content::Content::from(crate::Span::new(
+        let mut content = crate::content::Content::from_span(crate::Span::new(
             "call [x-]+save()+ to persist the changes",
         ));
 
@@ -2088,8 +2099,9 @@ mod quotes {
 
     #[test]
     fn single_line_constrained_monospaced_chars_2() {
-        let mut content =
-            crate::content::Content::from(crate::Span::new("call `save()` to persist the changes"));
+        let mut content = crate::content::Content::from_span(crate::Span::new(
+            "call `save()` to persist the changes",
+        ));
 
         let p = Parser::default();
         SubstitutionGroup::Custom(vec![SubstitutionStep::Quotes]).apply(&mut content, &p, None);
@@ -2119,7 +2131,7 @@ mod quotes {
 "#
         );
 
-        let mut content = crate::content::Content::from(crate::Span::new(
+        let mut content = crate::content::Content::from_span(crate::Span::new(
             "call [method x-]+save()+ to persist the changes",
         ));
 
@@ -2135,7 +2147,7 @@ mod quotes {
 
     #[test]
     fn single_line_constrained_monospaced_chars_with_role_2() {
-        let mut content = crate::content::Content::from(crate::Span::new(
+        let mut content = crate::content::Content::from_span(crate::Span::new(
             "call [method]`save()` to persist the changes",
         ));
 
@@ -2164,7 +2176,7 @@ mod quotes {
 "#
         );
 
-        let mut content = crate::content::Content::from(crate::Span::new(
+        let mut content = crate::content::Content::from_span(crate::Span::new(
             r#"call \`save()` to persist the changes"#,
         ));
 
@@ -2193,7 +2205,7 @@ mod quotes {
 "#
         );
 
-        let mut content = crate::content::Content::from(crate::Span::new(
+        let mut content = crate::content::Content::from_span(crate::Span::new(
             r#"call [method]\`save()` to persist the changes"#,
         ));
 
@@ -2222,7 +2234,7 @@ mod quotes {
 "#
         );
 
-        let mut content = crate::content::Content::from(crate::Span::new(
+        let mut content = crate::content::Content::from_span(crate::Span::new(
             r#"call \[method]`save()` to persist the changes"#,
         ));
 
@@ -2251,7 +2263,7 @@ mod quotes {
 "#
         );
 
-        let mut content = crate::content::Content::from(crate::Span::new(
+        let mut content = crate::content::Content::from_span(crate::Span::new(
             r#"call \[method]\`save()` to persist the changes"#,
         ));
 
@@ -2284,7 +2296,7 @@ mod quotes {
         );
 
         let mut content =
-            crate::content::Content::from(crate::Span::new(r#"[x-]\+leave it alone+"#));
+            crate::content::Content::from_span(crate::Span::new(r#"[x-]\+leave it alone+"#));
 
         let p = Parser::default();
         SubstitutionGroup::Normal.apply(&mut content, &p, None);
@@ -2311,7 +2323,7 @@ mod quotes {
 "#
         );
 
-        let mut content = crate::content::Content::from(crate::Span::new("Git[x-]++Hub++"));
+        let mut content = crate::content::Content::from_span(crate::Span::new("Git[x-]++Hub++"));
         let p = Parser::default();
         SubstitutionGroup::Normal.apply(&mut content, &p, None);
         assert!(!content.is_empty());
@@ -2320,7 +2332,7 @@ mod quotes {
 
     #[test]
     fn single_line_unconstrained_monospaced_chars_2() {
-        let mut content = crate::content::Content::from(crate::Span::new("Git``Hub``"));
+        let mut content = crate::content::Content::from_span(crate::Span::new("Git``Hub``"));
         let p = Parser::default();
         SubstitutionGroup::Custom(vec![SubstitutionStep::Quotes]).apply(&mut content, &p, None);
         assert!(!content.is_empty());
@@ -2330,7 +2342,8 @@ mod quotes {
     #[test]
     fn single_line_unconstrained_monospaced_chars_with_old_behavior_and_role() {
         // NOTE: Not in the Ruby test suite.
-        let mut content = crate::content::Content::from(crate::Span::new("Git[test x-]++Hub++"));
+        let mut content =
+            crate::content::Content::from_span(crate::Span::new("Git[test x-]++Hub++"));
 
         let p = Parser::default();
         SubstitutionGroup::Normal.apply(&mut content, &p, None);
@@ -2360,7 +2373,7 @@ mod quotes {
 "#
         );
 
-        let mut content = crate::content::Content::from(crate::Span::new(r#"Git\``Hub``"#));
+        let mut content = crate::content::Content::from_span(crate::Span::new(r#"Git\``Hub``"#));
         let p = Parser::default();
         SubstitutionGroup::Custom(vec![SubstitutionStep::Quotes]).apply(&mut content, &p, None);
         assert!(!content.is_empty());
@@ -2385,7 +2398,8 @@ mod quotes {
 "#
         );
 
-        let mut content = crate::content::Content::from(crate::Span::new("Git[x-]++\nH\nu\nb++"));
+        let mut content =
+            crate::content::Content::from_span(crate::Span::new("Git[x-]++\nH\nu\nb++"));
 
         let p = Parser::default();
         SubstitutionGroup::Normal.apply(&mut content, &p, None);
@@ -2396,7 +2410,7 @@ mod quotes {
 
     #[test]
     fn multi_line_unconstrained_monospaced_chars_2() {
-        let mut content = crate::content::Content::from(crate::Span::new("Git``\nH\nu\nb``"));
+        let mut content = crate::content::Content::from_span(crate::Span::new("Git``\nH\nu\nb``"));
 
         let p = Parser::default();
         SubstitutionGroup::Custom(vec![SubstitutionStep::Quotes]).apply(&mut content, &p, None);
@@ -2417,7 +2431,7 @@ mod quotes {
 "#
         );
 
-        let mut content = crate::content::Content::from(crate::Span::new(
+        let mut content = crate::content::Content::from_span(crate::Span::new(
             "x^2^ = x * x, e = mc^2^, there's a 1^st^ time for everything",
         ));
 
@@ -2445,7 +2459,7 @@ mod quotes {
 "#
         );
 
-        let mut content = crate::content::Content::from(crate::Span::new(r#"x\^2^ = x * x"#));
+        let mut content = crate::content::Content::from_span(crate::Span::new(r#"x\^2^ = x * x"#));
         let p = Parser::default();
         SubstitutionGroup::Custom(vec![SubstitutionStep::Quotes]).apply(&mut content, &p, None);
         assert!(!content.is_empty());
@@ -2464,7 +2478,7 @@ mod quotes {
 "#
         );
 
-        let mut content = crate::content::Content::from(crate::Span::new("x^(n\n-\n1)^"));
+        let mut content = crate::content::Content::from_span(crate::Span::new("x^(n\n-\n1)^"));
         let p = Parser::default();
         SubstitutionGroup::Custom(vec![SubstitutionStep::Quotes]).apply(&mut content, &p, None);
         assert!(!content.is_empty());
@@ -2483,7 +2497,7 @@ mod quotes {
 "#
         );
 
-        let mut content = crate::content::Content::from(crate::Span::new(
+        let mut content = crate::content::Content::from_span(crate::Span::new(
             "Night ^A{sp}poem{sp}by{sp}Jane{sp}Kondo^.",
         ));
 
@@ -2510,7 +2524,7 @@ mod quotes {
         );
 
         let mut content =
-            crate::content::Content::from(crate::Span::new("Night ^+A poem by Jane Kondo+^."));
+            crate::content::Content::from_span(crate::Span::new("Night ^+A poem by Jane Kondo+^."));
 
         let p = Parser::default();
         SubstitutionGroup::Normal.apply(&mut content, &p, None);
@@ -2534,7 +2548,7 @@ mod quotes {
 "#
         );
 
-        let mut content = crate::content::Content::from(crate::Span::new("a ^^ b"));
+        let mut content = crate::content::Content::from_span(crate::Span::new("a ^^ b"));
         let p = Parser::default();
         SubstitutionGroup::Custom(vec![SubstitutionStep::Quotes]).apply(&mut content, &p, None);
         assert!(!content.is_empty());
@@ -2553,7 +2567,7 @@ mod quotes {
 "#
         );
 
-        let mut content = crate::content::Content::from(crate::Span::new(
+        let mut content = crate::content::Content::from_span(crate::Span::new(
             "http://localhost[Text^] on the 21^st^ and 22^nd^",
         ));
 
@@ -2582,7 +2596,7 @@ mod quotes {
 "#
         );
 
-        let mut content = crate::content::Content::from(crate::Span::new("H~2~O"));
+        let mut content = crate::content::Content::from_span(crate::Span::new("H~2~O"));
         let p = Parser::default();
         SubstitutionGroup::Custom(vec![SubstitutionStep::Quotes]).apply(&mut content, &p, None);
         assert!(!content.is_empty());
@@ -2601,7 +2615,7 @@ mod quotes {
 "#
         );
 
-        let mut content = crate::content::Content::from(crate::Span::new(r#"H\~2~O"#));
+        let mut content = crate::content::Content::from_span(crate::Span::new(r#"H\~2~O"#));
         let p = Parser::default();
         SubstitutionGroup::Custom(vec![SubstitutionStep::Quotes]).apply(&mut content, &p, None);
         assert!(!content.is_empty());
@@ -2621,7 +2635,7 @@ mod quotes {
         );
 
         let mut content =
-            crate::content::Content::from(crate::Span::new("project~ view\non\nGitHub~"));
+            crate::content::Content::from_span(crate::Span::new("project~ view\non\nGitHub~"));
 
         let p = Parser::default();
         SubstitutionGroup::Custom(vec![SubstitutionStep::Quotes]).apply(&mut content, &p, None);
@@ -2642,7 +2656,7 @@ mod quotes {
 "#
         );
 
-        let mut content = crate::content::Content::from(crate::Span::new("a ~~ b"));
+        let mut content = crate::content::Content::from_span(crate::Span::new("a ~~ b"));
         let p = Parser::default();
         SubstitutionGroup::Custom(vec![SubstitutionStep::Quotes]).apply(&mut content, &p, None);
         assert!(!content.is_empty());
@@ -2661,7 +2675,7 @@ mod quotes {
 "#
         );
 
-        let mut content = crate::content::Content::from(crate::Span::new(
+        let mut content = crate::content::Content::from_span(crate::Span::new(
             "http://www.abc.com/~def[DEF] and http://www.abc.com/~ghi[GHI]",
         ));
 
@@ -2688,7 +2702,7 @@ mod quotes {
         );
 
         let mut content =
-            crate::content::Content::from(crate::Span::new("[.white.red-background]#alert#"));
+            crate::content::Content::from_span(crate::Span::new("[.white.red-background]#alert#"));
 
         let p = Parser::default();
         SubstitutionGroup::Custom(vec![SubstitutionStep::Quotes]).apply(&mut content, &p, None);
@@ -2712,7 +2726,7 @@ mod quotes {
 "#
         );
 
-        let mut content = crate::content::Content::from(crate::Span::new("[#bond]#007#"));
+        let mut content = crate::content::Content::from_span(crate::Span::new("[#bond]#007#"));
 
         let p = Parser::default();
         SubstitutionGroup::Custom(vec![SubstitutionStep::Quotes]).apply(&mut content, &p, None);
@@ -2736,8 +2750,9 @@ mod quotes {
 "#
         );
 
-        let mut content =
-            crate::content::Content::from(crate::Span::new("[#bond.white.red-background]#007#"));
+        let mut content = crate::content::Content::from_span(crate::Span::new(
+            "[#bond.white.red-background]#007#",
+        ));
 
         let p = Parser::default();
         SubstitutionGroup::Custom(vec![SubstitutionStep::Quotes]).apply(&mut content, &p, None);
@@ -2761,8 +2776,9 @@ mod quotes {
 "#
         );
 
-        let mut content =
-            crate::content::Content::from(crate::Span::new("[.white.red-background#bond]#007#"));
+        let mut content = crate::content::Content::from_span(crate::Span::new(
+            "[.white.red-background#bond]#007#",
+        ));
 
         let p = Parser::default();
         SubstitutionGroup::Custom(vec![SubstitutionStep::Quotes]).apply(&mut content, &p, None);
@@ -2786,8 +2802,9 @@ mod quotes {
 "#
         );
 
-        let mut content =
-            crate::content::Content::from(crate::Span::new("[.white#bond.red-background]#007#"));
+        let mut content = crate::content::Content::from_span(crate::Span::new(
+            "[.white#bond.red-background]#007#",
+        ));
 
         let p = Parser::default();
         SubstitutionGroup::Custom(vec![SubstitutionStep::Quotes]).apply(&mut content, &p, None);
@@ -2824,7 +2841,7 @@ mod quotes {
 "#
         );
 
-        let mut content = crate::content::Content::from(crate::Span::new("[#idname]*blah*"));
+        let mut content = crate::content::Content::from_span(crate::Span::new("[#idname]*blah*"));
 
         let p = Parser::default();
         SubstitutionGroup::Custom(vec![SubstitutionStep::Quotes]).apply(&mut content, &p, None);
@@ -2848,7 +2865,8 @@ mod quotes {
 "#
         );
 
-        let mut content = crate::content::Content::from(crate::Span::new("[.rolename ]*blah*"));
+        let mut content =
+            crate::content::Content::from_span(crate::Span::new("[.rolename ]*blah*"));
 
         let p = Parser::default();
         SubstitutionGroup::Custom(vec![SubstitutionStep::Quotes]).apply(&mut content, &p, None);
@@ -2872,7 +2890,8 @@ mod quotes {
 "#
         );
 
-        let mut content = crate::content::Content::from(crate::Span::new("[red, foobar]#alert#"));
+        let mut content =
+            crate::content::Content::from_span(crate::Span::new("[red, foobar]#alert#"));
 
         let p = Parser::default();
         SubstitutionGroup::Custom(vec![SubstitutionStep::Quotes]).apply(&mut content, &p, None);
@@ -2897,7 +2916,8 @@ mod quotes {
 "#
         );
 
-        let mut content = crate::content::Content::from(crate::Span::new("[ red , foobar]#alert#"));
+        let mut content =
+            crate::content::Content::from_span(crate::Span::new("[ red , foobar]#alert#"));
 
         let p = Parser::default();
         SubstitutionGroup::Custom(vec![SubstitutionStep::Quotes]).apply(&mut content, &p, None);
@@ -2921,7 +2941,7 @@ mod quotes {
 "#
         );
 
-        let mut content = crate::content::Content::from(crate::Span::new("[,]#anonymous#"));
+        let mut content = crate::content::Content::from_span(crate::Span::new("[,]#anonymous#"));
 
         let p = Parser::default();
         SubstitutionGroup::Custom(vec![SubstitutionStep::Quotes]).apply(&mut content, &p, None);
@@ -2944,7 +2964,7 @@ mod quotes {
         );
 
         let mut content =
-            crate::content::Content::from(crate::Span::new("[#idname.rolename]+pass+"));
+            crate::content::Content::from_span(crate::Span::new("[#idname.rolename]+pass+"));
 
         let p = Parser::default();
         SubstitutionGroup::Normal.apply(&mut content, &p, None);
@@ -2959,7 +2979,7 @@ mod quotes {
     #[test]
     fn inline_passthrough_with_id_and_role_set_using_shorthand_2() {
         let mut content =
-            crate::content::Content::from(crate::Span::new("[.rolename#idname]+pass+"));
+            crate::content::Content::from_span(crate::Span::new("[.rolename#idname]+pass+"));
 
         let p = Parser::default();
         SubstitutionGroup::Normal.apply(&mut content, &p, None);
@@ -2973,7 +2993,7 @@ mod quotes {
 
     #[test]
     fn does_not_recognize_attribute_list_with_left_square_bracket_on_formatted_text() {
-        let mut content = crate::content::Content::from(crate::Span::new(
+        let mut content = crate::content::Content::from_span(crate::Span::new(
             r##"key: [ *before [.redacted]#redacted# after* ]"##,
         ));
 
@@ -3030,7 +3050,8 @@ mod quotes {
 
     #[test]
     fn should_allow_role_to_be_defined_using_attribute_reference() {
-        let mut content = crate::content::Content::from(crate::Span::new("[{rolename}]#phrase#"));
+        let mut content =
+            crate::content::Content::from_span(crate::Span::new("[{rolename}]#phrase#"));
 
         let p = Parser::default().with_intrinsic_attribute(
             "rolename",
@@ -4990,7 +5011,7 @@ mod macros {
             "PSIyNTAiIHI9IjIwMCIvPjwvc3ZnPg==",
         );
 
-        let mut content = crate::content::Content::from(crate::Span::new(
+        let mut content = crate::content::Content::from_span(crate::Span::new(
             "image:circle.svg[Tiger,100,link=self]",
         ));
 
@@ -5909,7 +5930,7 @@ mod macros {
 "#
         );
 
-        let mut content = crate::content::Content::from(crate::Span::new("icon:github[]"));
+        let mut content = crate::content::Content::from_span(crate::Span::new("icon:github[]"));
 
         let expected =
             r#"<span class="icon"><img src="./images/icons/github.png" alt="github"></span>"#;
@@ -5936,7 +5957,7 @@ mod macros {
 "#
         );
 
-        let mut content = crate::content::Content::from(crate::Span::new("icon:github[]"));
+        let mut content = crate::content::Content::from_span(crate::Span::new("icon:github[]"));
 
         let expected = r#"<span class="icon">[github&#93;</span>"#;
 
@@ -5958,8 +5979,9 @@ mod macros {
 "#
         );
 
-        let mut content =
-            crate::content::Content::from(crate::Span::new("icon:github[link=https://github.com]"));
+        let mut content = crate::content::Content::from_span(crate::Span::new(
+            "icon:github[link=https://github.com]",
+        ));
 
         let expected = r#"<span class="icon"><a class="image" href="https://github.com">[github&#93;</a></span>"#;
 
@@ -5981,7 +6003,7 @@ mod macros {
 "#
         );
 
-        let mut content = crate::content::Content::from(crate::Span::new(
+        let mut content = crate::content::Content::from_span(crate::Span::new(
             "https://github.com[icon:github[] GitHub]",
         ));
 
@@ -6007,7 +6029,7 @@ mod macros {
         );
 
         let mut content =
-            crate::content::Content::from(crate::Span::new(r#"icon:github[alt="GitHub"]"#));
+            crate::content::Content::from_span(crate::Span::new(r#"icon:github[alt="GitHub"]"#));
 
         let expected = r#"<span class="icon">[GitHub&#93;</span>"#;
 
@@ -6029,7 +6051,7 @@ mod macros {
 "#
         );
 
-        let mut content = crate::content::Content::from(crate::Span::new(r#"icon:github[]"#));
+        let mut content = crate::content::Content::from_span(crate::Span::new(r#"icon:github[]"#));
 
         let expected = r#"<span class="icon"><i class="fa fa-github"></i></span>"#;
 
@@ -6056,7 +6078,8 @@ mod macros {
 "#
         );
 
-        let mut content = crate::content::Content::from(crate::Span::new(r#"icon:github[4x]"#));
+        let mut content =
+            crate::content::Content::from_span(crate::Span::new(r#"icon:github[4x]"#));
 
         let expected = r#"<span class="icon"><i class="fa fa-github fa-4x"></i></span>"#;
 
@@ -6083,8 +6106,9 @@ mod macros {
 "#
         );
 
-        let mut content =
-            crate::content::Content::from(crate::Span::new(r#"icon:shield[fw,flip=horizontal]"#));
+        let mut content = crate::content::Content::from_span(crate::Span::new(
+            r#"icon:shield[fw,flip=horizontal]"#,
+        ));
 
         let expected =
             r#"<span class="icon"><i class="fa fa-shield fa-fw fa-flip-horizontal"></i></span>"#;
@@ -6113,7 +6137,7 @@ mod macros {
         );
 
         let mut content =
-            crate::content::Content::from(crate::Span::new(r#"icon:shield[fw,rotate=90]"#));
+            crate::content::Content::from_span(crate::Span::new(r#"icon:shield[fw,rotate=90]"#));
 
         let expected =
             r#"<span class="icon"><i class="fa fa-shield fa-fw fa-rotate-90"></i></span>"#;
@@ -6141,7 +6165,7 @@ mod macros {
 "#
         );
 
-        let mut content = crate::content::Content::from(crate::Span::new(
+        let mut content = crate::content::Content::from_span(crate::Span::new(
             r#"icon:heart[role="red", title="Heart me"]"#,
         ));
 
@@ -6734,7 +6758,7 @@ mod macros {
             assert_eq!(warnings.len(), 1);
             assert_eq!(
                 warnings[0].kind,
-                WarningType::InvalidFootnoteReference {
+                WarningKind::InvalidFootnoteReference {
                     id: "ex1".to_string()
                 }
             );
@@ -6763,7 +6787,7 @@ mod macros {
             assert_eq!(warnings.len(), 1);
             assert_eq!(
                 warnings[0].kind,
-                WarningType::DeprecatedFootnoterefMacro {
+                WarningKind::DeprecatedFootnoterefMacro {
                     macro_text: "footnoteref:[fn1,Commentary on this sentence.]".to_string()
                 }
             );
@@ -7093,7 +7117,7 @@ mod macros {
             // sits at the end of an already-rendered link's text) is left
             // untouched rather than being processed a second time.
             let mut content =
-                crate::content::Content::from(crate::Span::new("x footnote:[note]</a>"));
+                crate::content::Content::from_span(crate::Span::new("x footnote:[note]</a>"));
             let parser = Parser::default();
             crate::content::SubstitutionGroup::Custom(vec![
                 crate::content::SubstitutionStep::Macros,
@@ -8555,7 +8579,7 @@ mod macros {
     #[test]
     fn an_icon_macro_with_width_should_be_interpreted_as_an_icon_with_width_if_icons_are_enabled() {
         let mut content =
-            crate::content::Content::from(crate::Span::new(r#"icon:github[width=32]"#));
+            crate::content::Content::from_span(crate::Span::new(r#"icon:github[width=32]"#));
 
         let expected = r#"<span class="icon"><img src="./images/icons/github.png" alt="github" width="32"></span>"#;
 
@@ -8573,7 +8597,7 @@ mod macros {
     fn an_icon_macro_with_height_should_be_interpreted_as_an_icon_with_height_if_icons_are_enabled()
     {
         let mut content =
-            crate::content::Content::from(crate::Span::new(r#"icon:github[height=24]"#));
+            crate::content::Content::from_span(crate::Span::new(r#"icon:github[height=24]"#));
 
         let expected = r#"<span class="icon"><img src="./images/icons/github.png" alt="github" height="24"></span>"#;
 
@@ -8589,8 +8613,9 @@ mod macros {
 
     #[test]
     fn an_icon_macro_with_title_should_be_interpreted_as_an_icon_with_title_if_icons_are_enabled() {
-        let mut content =
-            crate::content::Content::from(crate::Span::new(r#"icon:github[title="GitHub Icon"]"#));
+        let mut content = crate::content::Content::from_span(crate::Span::new(
+            r#"icon:github[title="GitHub Icon"]"#,
+        ));
 
         let expected = r#"<span class="icon"><img src="./images/icons/github.png" alt="github" title="GitHub Icon"></span>"#;
 
@@ -9379,7 +9404,7 @@ mod passthroughs {
         assert_eq!(warnings.len(), 1);
         assert_eq!(
             warnings[0].kind,
-            WarningType::InvalidSubstitutionTypeForPassthroughMacro {
+            WarningKind::InvalidSubstitutionTypeForPassthroughMacro {
                 subs: "bogus".to_string()
             }
         );
@@ -10804,7 +10829,7 @@ mod passthroughs {
             assert_eq!(warnings.len(), 1);
             assert_eq!(
                 warnings[0].kind,
-                WarningType::InvalidSubstitutionTypeForStemMacro {
+                WarningKind::InvalidSubstitutionTypeForStemMacro {
                     subs: "bogus".to_string()
                 }
             );
@@ -10966,7 +10991,7 @@ mod replacements {
 "#
         );
 
-        let mut content = crate::content::Content::from(crate::Span::new(
+        let mut content = crate::content::Content::from_span(crate::Span::new(
             r#"-- foo foo--bar foo\--bar foo -- bar foo \-- bar
 stuff in between
 -- foo
@@ -11005,7 +11030,7 @@ foo&#8201;&#8212;&#8201;"#;
 "#
         );
 
-        let mut content = crate::content::Content::from(crate::Span::new("富--巴"));
+        let mut content = crate::content::Content::from_span(crate::Span::new("富--巴"));
 
         let p = Parser::default();
         SubstitutionGroup::Custom(vec![SubstitutionStep::CharacterReplacements]).apply(
@@ -11032,7 +11057,7 @@ foo&#8201;&#8212;&#8201;"#;
         );
 
         let mut content =
-            crate::content::Content::from(crate::Span::new(r#"(C) (R) (TM) \(C) \(R) \(TM)"#));
+            crate::content::Content::from_span(crate::Span::new(r#"(C) (R) (TM) \(C) \(R) \(TM)"#));
 
         let p = Parser::default();
         SubstitutionGroup::Custom(vec![SubstitutionStep::CharacterReplacements]).apply(
@@ -11062,7 +11087,7 @@ foo&#8201;&#8212;&#8201;"#;
 
         let input = "&amp; &#169; &#10004; &#128512; &#x2022; &#x1f600;";
 
-        let mut content = crate::content::Content::from(crate::Span::new(input));
+        let mut content = crate::content::Content::from_span(crate::Span::new(input));
         let p = Parser::default();
         SubstitutionGroup::Custom(vec![SubstitutionStep::CharacterReplacements]).apply(
             &mut content,
@@ -11087,7 +11112,7 @@ foo&#8201;&#8212;&#8201;"#;
 
         let input = "&amp; &a; &gt;";
 
-        let mut content = crate::content::Content::from(crate::Span::new(input));
+        let mut content = crate::content::Content::from_span(crate::Span::new(input));
         let p = Parser::default();
         SubstitutionGroup::Custom(vec![SubstitutionStep::CharacterReplacements]).apply(
             &mut content,
@@ -11213,7 +11238,7 @@ foo&#8201;&#8212;&#8201;"#;
         let p = Parser::default();
 
         for (given, expected) in cases {
-            let mut content = crate::content::Content::from(crate::Span::new(given));
+            let mut content = crate::content::Content::from_span(crate::Span::new(given));
             SubstitutionGroup::Custom(vec![SubstitutionStep::CharacterReplacements]).apply(
                 &mut content,
                 &p,

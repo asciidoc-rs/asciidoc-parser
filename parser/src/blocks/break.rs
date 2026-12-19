@@ -12,7 +12,7 @@ use crate::{
 /// A break block is used to represent a thematic or page break macro.
 #[derive(Clone, Eq, Hash, PartialEq)]
 pub struct Break<'src> {
-    type_: BreakType,
+    kind: BreakType,
     source: Span<'src>,
     meta: CommonMetadata<'src>,
 }
@@ -20,7 +20,7 @@ pub struct Break<'src> {
 impl std::fmt::Debug for Break<'_> {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("Break")
-            .field("type_", &self.type_)
+            .field("kind", &self.kind)
             .field("source", &self.source)
             .field("title_source", &self.meta.title_source())
             .field("title", &self.meta.title())
@@ -111,14 +111,14 @@ impl<'src> Break<'src> {
         _parser: &mut Parser,
     ) -> Option<MatchedItem<'src, Self>> {
         let line = metadata.block_start.take_normalized_line();
-        let type_ = BreakType::from_line(line.item.data())?;
+        let kind = BreakType::from_line(line.item.data())?;
 
         let source: Span = metadata.source.trim_remainder(line.after);
         let source = source.slice(0..source.trim().len());
 
         Some(MatchedItem {
             item: Self {
-                type_,
+                kind,
                 source,
                 meta: CommonMetadata::new(
                     metadata.title_source,
@@ -134,8 +134,8 @@ impl<'src> Break<'src> {
     }
 
     /// Return the type of break detected.
-    pub fn type_(&self) -> BreakType {
-        self.type_
+    pub fn kind(&self) -> BreakType {
+        self.kind
     }
 }
 
@@ -147,7 +147,7 @@ impl<'src> IsBlock<'src> for Break<'src> {
     }
 
     fn raw_context(&self) -> CowStr<'src> {
-        match self.type_ {
+        match self.kind {
             BreakType::Thematic => "thematic_break",
             BreakType::Page => "page_break",
         }
@@ -239,7 +239,7 @@ mod tests {
         assert_eq!(
             mi.item,
             Break {
-                type_: BreakType::Thematic,
+                kind: BreakType::Thematic,
                 source: Span {
                     data: "'''",
                     line: 1,
@@ -265,7 +265,7 @@ mod tests {
 
         assert_eq!(mi.item.content_model(), ContentModel::Empty);
         assert_eq!(mi.item.raw_context().deref(), "thematic_break");
-        assert_eq!(mi.item.type_(), BreakType::Thematic);
+        assert_eq!(mi.item.kind(), BreakType::Thematic);
         assert!(mi.item.child_blocks().next().is_none());
         assert!(mi.item.title_source().is_none());
         assert!(mi.item.title().is_none());
@@ -283,7 +283,7 @@ mod tests {
             let mut parser = Parser::default();
             let mi = crate::blocks::Break::parse(&BlockMetadata::new(line), &mut parser).unwrap();
             assert_eq!(
-                mi.item.type_(),
+                mi.item.kind(),
                 BreakType::Thematic,
                 "{line:?} should be a thematic break"
             );
@@ -304,7 +304,7 @@ mod tests {
         assert_eq!(
             mi.item,
             Break {
-                type_: BreakType::Thematic,
+                kind: BreakType::Thematic,
                 source: Span {
                     data: "---",
                     line: 1,
@@ -330,7 +330,7 @@ mod tests {
 
         assert_eq!(mi.item.content_model(), ContentModel::Empty);
         assert_eq!(mi.item.raw_context().deref(), "thematic_break");
-        assert_eq!(mi.item.type_(), BreakType::Thematic);
+        assert_eq!(mi.item.kind(), BreakType::Thematic);
     }
 
     #[test]
@@ -342,7 +342,7 @@ mod tests {
         assert_eq!(
             mi.item,
             Break {
-                type_: BreakType::Thematic,
+                kind: BreakType::Thematic,
                 source: Span {
                     data: "- - -",
                     line: 1,
@@ -356,7 +356,7 @@ mod tests {
             }
         );
 
-        assert_eq!(mi.item.type_(), BreakType::Thematic);
+        assert_eq!(mi.item.kind(), BreakType::Thematic);
     }
 
     #[test]
@@ -368,7 +368,7 @@ mod tests {
         assert_eq!(
             mi.item,
             Break {
-                type_: BreakType::Thematic,
+                kind: BreakType::Thematic,
                 source: Span {
                     data: "***",
                     line: 1,
@@ -384,7 +384,7 @@ mod tests {
 
         assert_eq!(mi.item.content_model(), ContentModel::Empty);
         assert_eq!(mi.item.raw_context().deref(), "thematic_break");
-        assert_eq!(mi.item.type_(), BreakType::Thematic);
+        assert_eq!(mi.item.kind(), BreakType::Thematic);
     }
 
     #[test]
@@ -396,7 +396,7 @@ mod tests {
         assert_eq!(
             mi.item,
             Break {
-                type_: BreakType::Thematic,
+                kind: BreakType::Thematic,
                 source: Span {
                     data: "* * *",
                     line: 1,
@@ -410,7 +410,7 @@ mod tests {
             }
         );
 
-        assert_eq!(mi.item.type_(), BreakType::Thematic);
+        assert_eq!(mi.item.kind(), BreakType::Thematic);
     }
 
     #[test]
@@ -425,7 +425,7 @@ mod tests {
         assert_eq!(
             mi.item,
             Break {
-                type_: BreakType::Thematic,
+                kind: BreakType::Thematic,
                 source: Span {
                     data: "___",
                     line: 1,
@@ -441,7 +441,7 @@ mod tests {
 
         assert_eq!(mi.item.content_model(), ContentModel::Empty);
         assert_eq!(mi.item.raw_context().deref(), "thematic_break");
-        assert_eq!(mi.item.type_(), BreakType::Thematic);
+        assert_eq!(mi.item.kind(), BreakType::Thematic);
     }
 
     #[test]
@@ -453,7 +453,7 @@ mod tests {
         assert_eq!(
             mi.item,
             Break {
-                type_: BreakType::Thematic,
+                kind: BreakType::Thematic,
                 source: Span {
                     data: "_ _ _",
                     line: 1,
@@ -467,7 +467,7 @@ mod tests {
             }
         );
 
-        assert_eq!(mi.item.type_(), BreakType::Thematic);
+        assert_eq!(mi.item.kind(), BreakType::Thematic);
     }
 
     #[test]
@@ -491,7 +491,7 @@ mod tests {
         assert_eq!(
             mi.item,
             Break {
-                type_: BreakType::Page,
+                kind: BreakType::Page,
                 source: Span {
                     data: "<<<",
                     line: 1,
@@ -517,7 +517,7 @@ mod tests {
 
         assert_eq!(mi.item.content_model(), ContentModel::Empty);
         assert_eq!(mi.item.raw_context().deref(), "page_break");
-        assert_eq!(mi.item.type_(), BreakType::Page);
+        assert_eq!(mi.item.kind(), BreakType::Page);
         assert!(mi.item.child_blocks().next().is_none());
         assert!(mi.item.title_source().is_none());
         assert!(mi.item.title().is_none());
@@ -536,7 +536,7 @@ mod tests {
         assert_eq!(
             mi.item,
             Break {
-                type_: BreakType::Thematic,
+                kind: BreakType::Thematic,
                 source: Span {
                     data: "'''",
                     line: 1,
@@ -550,7 +550,7 @@ mod tests {
             }
         );
 
-        assert_eq!(mi.item.type_(), BreakType::Thematic);
+        assert_eq!(mi.item.kind(), BreakType::Thematic);
     }
 
     #[test]
@@ -562,7 +562,7 @@ mod tests {
         assert_eq!(
             mi.item,
             Break {
-                type_: BreakType::Page,
+                kind: BreakType::Page,
                 source: Span {
                     data: "<<<",
                     line: 1,
@@ -576,7 +576,7 @@ mod tests {
             }
         );
 
-        assert_eq!(mi.item.type_(), BreakType::Page);
+        assert_eq!(mi.item.kind(), BreakType::Page);
     }
 
     mod break_type {

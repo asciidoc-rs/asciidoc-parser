@@ -8,7 +8,7 @@ use crate::{
     document::Attribute,
     internal::chars::is_word_char,
     span::MatchedItem,
-    warnings::{MatchAndWarnings, Warning, WarningType},
+    warnings::{MatchAndWarnings, Warning, WarningKind},
 };
 
 /// `BlockMetadata` represents the common elements that can precede any block
@@ -293,7 +293,7 @@ impl<'src> BlockMetadata<'src> {
                         } else {
                             warnings.push(Warning::new(
                                 anchor_span,
-                                WarningType::InvalidBlockAnchorName,
+                                WarningKind::InvalidBlockAnchorName,
                             ));
                         }
                     } else {
@@ -312,7 +312,7 @@ impl<'src> BlockMetadata<'src> {
                         } else {
                             warnings.push(Warning::new(
                                 anchor_content,
-                                WarningType::InvalidBlockAnchorName,
+                                WarningKind::InvalidBlockAnchorName,
                             ));
                         }
                     }
@@ -421,9 +421,9 @@ impl<'src> BlockMetadata<'src> {
         let title: Option<Content<'src>> = match title_source.as_ref() {
             // A look-ahead only asks whether there is a title, so it is left
             // unsubstituted (see `BlockMetadata::parse`).
-            Some(span) if mode == Mode::LookAhead => Some(Content::from(*span)),
+            Some(span) if mode == Mode::LookAhead => Some(Content::from_span(*span)),
             Some(span) => {
-                let mut content = Content::from(*span);
+                let mut content = Content::from_span(*span);
                 SubstitutionGroup::Normal.apply(&mut content, parser, None);
                 Some(content)
             }
@@ -450,7 +450,7 @@ impl<'src> BlockMetadata<'src> {
                     let rendered = if value_is_substituted || mode == Mode::LookAhead {
                         value.to_string()
                     } else {
-                        let mut content = Content::from(Span::new(value));
+                        let mut content = Content::from_span(Span::new(value));
                         SubstitutionGroup::Normal.apply(&mut content, parser, None);
                         content.rendered.into_string()
                     };
@@ -508,7 +508,7 @@ impl<'src> BlockMetadata<'src> {
 /// block below it, remembered so that its lines are not scanned again.
 ///
 /// Such metadata is reported with
-/// [`MissingBlockAfterTitleOrAttributeList`](WarningType::MissingBlockAfterTitleOrAttributeList)
+/// [`MissingBlockAfterTitleOrAttributeList`](WarningKind::MissingBlockAfterTitleOrAttributeList)
 /// and its first line is then read as a paragraph. The block parse that follows
 /// starts on the run's next line, which is itself dangling metadata running to
 /// the same end. Scanning the rest of the run again for every line (and merging
@@ -803,7 +803,7 @@ fn parse_maybe_block_anchor(
                 item: None,
                 after: block_start,
             }),
-            warnings: vec![Warning::new(anchor_src, WarningType::EmptyBlockAnchorName)],
+            warnings: vec![Warning::new(anchor_src, WarningKind::EmptyBlockAnchorName)],
         };
     }
 

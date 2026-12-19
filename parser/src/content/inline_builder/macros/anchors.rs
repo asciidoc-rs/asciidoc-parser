@@ -23,7 +23,7 @@ use crate::{
     document::RefType,
     inlines::{Anchor, InlineNode},
     strings::CowStr,
-    warnings::WarningType,
+    warnings::WarningKind,
 };
 
 /// Matches a bibliography anchor that prefixes a bibliography list item.
@@ -687,7 +687,7 @@ pub(crate) fn apply_ref_side_effects(
                     {
                         parser.record_substitution_warning(
                             source,
-                            WarningType::DuplicateId {
+                            WarningKind::DuplicateId {
                                 id: anchor.id.to_string(),
                             },
                         );
@@ -788,7 +788,7 @@ pub(crate) fn apply_biblio_side_effects(
     {
         parser.record_substitution_warning(
             source,
-            WarningType::DuplicateId {
+            WarningKind::DuplicateId {
                 id: anchor.id.to_string(),
             },
         );
@@ -991,7 +991,7 @@ mod tests {
             assert_eq!(warnings.len(), 1);
             assert_eq!(
                 warnings.first().unwrap().kind,
-                WarningType::DuplicateId {
+                WarningKind::DuplicateId {
                     id: "in-use".to_string()
                 }
             );
@@ -2094,7 +2094,7 @@ mod tests {
     // ---- `apply_ref_side_effects` -------
 
     use super::apply_ref_side_effects;
-    use crate::{content::inline_builder::build, document::RefType, warnings::WarningType};
+    use crate::{content::inline_builder::build, document::RefType, warnings::WarningKind};
 
     /// Builds the single-pass tree for `source` against `parser` (unlike
     /// [`build_src`], which always uses its own fresh default parser).
@@ -2146,7 +2146,7 @@ mod tests {
         assert_eq!(warnings.len(), 1);
         assert_eq!(
             warnings[0].warning,
-            WarningType::DuplicateId {
+            WarningKind::DuplicateId {
                 id: "a".to_string()
             }
         );
@@ -2273,7 +2273,7 @@ mod tests {
         assert_eq!(warnings.len(), 1);
         assert_eq!(
             warnings[0].warning,
-            WarningType::DuplicateId {
+            WarningKind::DuplicateId {
                 id: "install".to_string()
             }
         );
@@ -2761,7 +2761,7 @@ mod tests {
         assert_eq!(warnings.len(), 1);
         assert_eq!(
             warnings[0].warning,
-            WarningType::DuplicateId {
+            WarningKind::DuplicateId {
                 id: "gof".to_string()
             }
         );

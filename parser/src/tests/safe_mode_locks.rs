@@ -31,7 +31,7 @@ fn locked_warnings(doc: &crate::Document, name: &str) -> usize {
     doc.warnings()
         .filter(|w| {
             w.kind
-                == WarningType::AttributeValueIsLocked {
+                == WarningKind::AttributeValueIsLocked {
                     name: name.to_owned(),
                 }
         })

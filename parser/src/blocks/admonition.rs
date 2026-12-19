@@ -694,7 +694,7 @@ mod tests {
         assert_eq!(maw.warnings.len(), 1);
         assert_eq!(
             maw.warnings.first().unwrap().kind,
-            crate::warnings::WarningType::UnterminatedDelimitedBlock
+            crate::warnings::WarningKind::UnterminatedDelimitedBlock
         );
     }
 
@@ -785,7 +785,7 @@ mod tests {
         assert_eq!(maw.warnings.len(), 1);
         assert_eq!(
             maw.warnings.first().unwrap().kind,
-            crate::warnings::WarningType::MissingBlockAfterTitleOrAttributeList
+            crate::warnings::WarningKind::MissingBlockAfterTitleOrAttributeList
         );
     }
 

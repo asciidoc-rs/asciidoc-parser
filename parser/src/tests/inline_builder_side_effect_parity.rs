@@ -49,7 +49,7 @@ use crate::{
     },
     document::RefType,
     parser::ModificationContext,
-    warnings::WarningType,
+    warnings::WarningKind,
 };
 
 /// The recording this corpus's golden side is frozen into.
@@ -69,7 +69,7 @@ struct SideEffects {
     refs: Vec<(String, Option<String>, RefType)>,
 
     /// Substitution warnings, in the order the one shared list received them,
-    /// each as its [`WarningType`] `Debug` spelling.
+    /// each as its [`WarningKind`] `Debug` spelling.
     ///
     /// A spelling rather than the value because the enum has fifty-odd
     /// variants and a recording has to be able to reconstruct whichever of
@@ -430,9 +430,9 @@ fn decode_location(field: &str) -> Option<(usize, usize)> {
     Some((parse(offset), parse(len)))
 }
 
-/// [`WarningType`] values in the spelling [`SideEffects::warnings`] records,
+/// [`WarningKind`] values in the spelling [`SideEffects::warnings`] records,
 /// for an assertion that names the values rather than their encoding.
-fn spellings(warnings: &[WarningType]) -> Vec<String> {
+fn spellings(warnings: &[WarningKind]) -> Vec<String> {
     warnings
         .iter()
         .map(|warning| format!("{warning:?}"))
@@ -1174,15 +1174,15 @@ fn the_replay_is_not_a_no_op_for_any_family() {
     assert_eq!(builder.links, ["y.html"]);
     assert_eq!(builder.refs, [("dup".to_string(), None, RefType::Anchor)]);
     // Through the same `Debug` spelling `SideEffects::warnings` records, so
-    // what is asserted stays the two `WarningType` values themselves rather
+    // what is asserted stays the two `WarningKind` values themselves rather
     // than a pair of hand-written strings that could drift from them.
     assert_eq!(
         builder.warnings,
         spellings(&[
-            WarningType::UnsafeLinkSchemeRejected {
+            WarningKind::UnsafeLinkSchemeRejected {
                 target: "javascript:alert(1)".to_string()
             },
-            WarningType::DuplicateId {
+            WarningKind::DuplicateId {
                 id: "dup".to_string()
             },
         ])
@@ -1255,7 +1255,7 @@ fn a_duplicate_id_warns_once_through_a_real_parse() {
 
     let duplicates: Vec<_> = doc
         .warnings()
-        .filter(|w| matches!(w.kind, WarningType::DuplicateId { .. }))
+        .filter(|w| matches!(w.kind, WarningKind::DuplicateId { .. }))
         .collect();
 
     assert_eq!(
@@ -1330,7 +1330,7 @@ fn a_callout_list_validates_against_tree_registered_callouts() {
 
     let callout_warnings: Vec<_> = doc
         .warnings()
-        .filter(|w| matches!(w.kind, WarningType::NoCalloutFound { .. }))
+        .filter(|w| matches!(w.kind, WarningKind::NoCalloutFound { .. }))
         .collect();
 
     assert!(
@@ -1351,7 +1351,7 @@ fn a_callout_list_validates_against_tree_registered_callouts() {
 
     let missing: Vec<_> = doc
         .warnings()
-        .filter(|w| matches!(w.kind, WarningType::NoCalloutFound { number: 2 }))
+        .filter(|w| matches!(w.kind, WarningKind::NoCalloutFound { number: 2 }))
         .collect();
 
     assert_eq!(
@@ -1380,7 +1380,7 @@ fn an_auto_numbered_callout_registers_its_resolved_number() {
 
     let callout_warnings: Vec<_> = doc
         .warnings()
-        .filter(|w| matches!(w.kind, WarningType::NoCalloutFound { .. }))
+        .filter(|w| matches!(w.kind, WarningKind::NoCalloutFound { .. }))
         .collect();
 
     assert!(
@@ -1433,10 +1433,10 @@ fn the_record_codec_round_trips_every_shape() {
             ),
         ],
         warnings: spellings(&[
-            WarningType::DuplicateId {
+            WarningKind::DuplicateId {
                 id: "dup".to_string(),
             },
-            WarningType::UnsafeLinkSchemeRejected {
+            WarningKind::UnsafeLinkSchemeRejected {
                 target: "javascript:alert(1)".to_string(),
             },
         ]),

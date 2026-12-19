@@ -567,7 +567,7 @@ mod bulleted_lists {
                             rendered: "Lists",
                         },
                         blocks: &[Block::List(ListBlock {
-                            type_: ListType::Unordered,
+                            kind: ListType::Unordered,
                             items: &[
                                 Block::ListItem(ListItem {
                                     marker: ListItemMarker::Hyphen(Span {
@@ -4766,7 +4766,7 @@ mod ordered_lists {
 
             assert_eq!(
                 warnings[0].kind,
-                crate::warnings::WarningType::ListItemOutOfSequence {
+                crate::warnings::WarningKind::ListItemOutOfSequence {
                     expected: "y".to_string(),
                     actual: "z".to_string()
                 }
@@ -4810,7 +4810,7 @@ mod ordered_lists {
 
         assert_eq!(
             warnings[0].kind,
-            crate::warnings::WarningType::ListItemOutOfSequence {
+            crate::warnings::WarningKind::ListItemOutOfSequence {
                 expected: "II".to_string(),
                 actual: "III".to_string()
             }
@@ -4847,7 +4847,7 @@ mod ordered_lists {
 
         assert_eq!(
             warnings[0].kind,
-            crate::warnings::WarningType::ListItemOutOfSequence {
+            crate::warnings::WarningKind::ListItemOutOfSequence {
                 expected: "ii".to_string(),
                 actual: "iii".to_string()
             }
@@ -6669,7 +6669,7 @@ mod description_lists_dlist {
                         },
                     },
                     blocks: &[Block::List(ListBlock {
-                        type_: ListType::Description,
+                        kind: ListType::Description,
                         items: &[Block::ListItem(ListItem {
                             marker: ListItemMarker::DefinedTerm {
                                 term: Content {
@@ -7983,7 +7983,7 @@ mod description_lists_dlist {
             assert_eq!(warnings.len(), 1);
             assert_eq!(
                 warnings[0].kind,
-                WarningType::DuplicateId {
+                WarningKind::DuplicateId {
                     id: "Fowler".to_string()
                 }
             );
@@ -11496,7 +11496,7 @@ mod callout_lists {
         // this via its memory logger; this crate surfaces it as a document
         // warning instead.
         let warnings: Vec<_> = doc.warnings().map(|w| &w.kind).collect();
-        assert_eq!(warnings, vec![&WarningType::NoCalloutFound { number: 1 }]);
+        assert_eq!(warnings, vec![&WarningKind::NoCalloutFound { number: 1 }]);
     }
 
     #[test]
@@ -11537,7 +11537,7 @@ mod callout_lists {
         // ...but it points at a callout that does not exist (surfaced as a
         // document warning in place of Asciidoctor's memory logger).
         let warnings: Vec<_> = doc.warnings().map(|w| &w.kind).collect();
-        assert_eq!(warnings, vec![&WarningType::NoCalloutFound { number: 1 }]);
+        assert_eq!(warnings, vec![&WarningKind::NoCalloutFound { number: 1 }]);
     }
 
     #[test]
@@ -11581,11 +11581,11 @@ mod callout_lists {
         assert_eq!(
             warnings,
             vec![
-                &WarningType::CalloutListItemOutOfSequence {
+                &WarningKind::CalloutListItemOutOfSequence {
                     expected: 2,
                     actual: 3
                 },
-                &WarningType::NoCalloutFound { number: 2 },
+                &WarningKind::NoCalloutFound { number: 2 },
             ]
         );
     }
@@ -12248,7 +12248,7 @@ mod checklists {
             let doc = Parser::default().parse(&input);
 
             let list = first_list(&doc);
-            assert_eq!(list.type_(), ListType::Unordered);
+            assert_eq!(list.kind(), ListType::Unordered);
             assert!(!list.is_checklist());
         }
     }
@@ -12340,7 +12340,7 @@ mod lists_model {
                     },
                 },
                 blocks: &[Block::List(ListBlock {
-                    type_: ListType::Unordered,
+                    kind: ListType::Unordered,
                     items: &[
                         Block::ListItem(ListItem {
                             marker: ListItemMarker::Asterisks(Span {
@@ -12542,7 +12542,7 @@ mod lists_model {
                     },
                 },
                 blocks: &[Block::List(ListBlock {
-                    type_: ListType::Unordered,
+                    kind: ListType::Unordered,
                     items: &[Block::ListItem(ListItem {
                         marker: ListItemMarker::Asterisks(Span {
                             data: "*",
@@ -12901,7 +12901,7 @@ mod lists_model {
                     },
                 },
                 blocks: &[Block::List(ListBlock {
-                    type_: ListType::Unordered,
+                    kind: ListType::Unordered,
                     items: &[
                         Block::ListItem(ListItem {
                             marker: ListItemMarker::Asterisks(Span {
@@ -12937,7 +12937,7 @@ mod lists_model {
                                     attrlist: None,
                                 },),
                                 Block::List(ListBlock {
-                                    type_: ListType::Unordered,
+                                    kind: ListType::Unordered,
                                     items: &[Block::ListItem(ListItem {
                                         marker: ListItemMarker::Asterisks(Span {
                                             data: "**",
@@ -12972,7 +12972,7 @@ mod lists_model {
                                                 attrlist: None,
                                             },),
                                             Block::List(ListBlock {
-                                                type_: ListType::Unordered,
+                                                kind: ListType::Unordered,
                                                 items: &[Block::ListItem(ListItem {
                                                     marker: ListItemMarker::Asterisks(Span {
                                                         data: "***",

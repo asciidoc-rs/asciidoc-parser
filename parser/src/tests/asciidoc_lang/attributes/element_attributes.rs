@@ -204,7 +204,7 @@ If the text cannot be parsed, an error message will be emitted to the log.
                     col: 1,
                     offset: 49,
                 },
-                kind: WarningType::UnknownBlockStyle {
+                kind: WarningKind::UnknownBlockStyle {
                     context: "paragraph".to_string(),
                     style: "style".to_string()
                 },

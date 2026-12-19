@@ -1,5 +1,5 @@
 pub(crate) fn is_built_in_context(context: &str) -> bool {
-    BuiltInContext::from_str(context).is_some()
+    BuiltInContext::from_name(context).is_some()
 }
 
 /// The set of built-in block contexts defined by the AsciiDoc language.
@@ -13,7 +13,7 @@ pub(crate) fn is_built_in_context(context: &str) -> bool {
 /// against a shared definition rather than hard-coding and maintaining its own
 /// copy of the context strings.
 ///
-/// Use [`from_str`](Self::from_str) to classify a context string (such as the
+/// Use [`from_name`](Self::from_name) to classify a context string (such as the
 /// value returned by
 /// [`resolved_context`](crate::blocks::IsBlock::resolved_context)) and
 /// [`as_str`](Self::as_str) to recover the canonical string for a variant.
@@ -188,11 +188,10 @@ impl BuiltInContext {
     /// if the string is not a built-in context.
     ///
     /// The match is case-sensitive: built-in contexts are always lowercase.
-    // This is deliberately an inherent method returning `Option` (rather than an
-    // implementation of `std::str::FromStr`, which would return `Result`): a
-    // non-built-in context is an ordinary, expected outcome here, not an error.
-    #[allow(clippy::should_implement_trait)]
-    pub fn from_str(context: &str) -> Option<Self> {
+    // This deliberately returns `Option` rather than implementing
+    // `std::str::FromStr` (which would return `Result`): a non-built-in context
+    // is an ordinary, expected outcome here, not an error.
+    pub fn from_name(context: &str) -> Option<Self> {
         Some(match context {
             "admonition" => Self::Admonition,
             "audio" => Self::Audio,
@@ -370,7 +369,7 @@ mod tests {
             // Every variant's `as_str` must resolve back to the same variant,
             // and each canonical string is recognized as a built-in context.
             for &context in BuiltInContext::ALL {
-                assert_eq!(BuiltInContext::from_str(context.as_str()), Some(context));
+                assert_eq!(BuiltInContext::from_name(context.as_str()), Some(context));
                 assert!(is_built_in_context(context.as_str()));
             }
         }
@@ -389,7 +388,7 @@ mod tests {
         #[test]
         fn known_contexts() {
             assert_eq!(
-                BuiltInContext::from_str("paragraph"),
+                BuiltInContext::from_name("paragraph"),
                 Some(BuiltInContext::Paragraph)
             );
             assert_eq!(BuiltInContext::Listing.as_str(), "listing");
@@ -398,10 +397,10 @@ mod tests {
 
         #[test]
         fn unknown_context_is_none() {
-            assert_eq!(BuiltInContext::from_str("verbatim"), None);
+            assert_eq!(BuiltInContext::from_name("verbatim"), None);
 
             // The match is case-sensitive.
-            assert_eq!(BuiltInContext::from_str("Paragraph"), None);
+            assert_eq!(BuiltInContext::from_name("Paragraph"), None);
             assert!(!is_built_in_context("not-a-context"));
         }
 

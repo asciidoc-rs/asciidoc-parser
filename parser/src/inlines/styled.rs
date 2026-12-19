@@ -29,9 +29,9 @@ pub struct Styled<'src> {
     /// attribute taken verbatim (`["q"]#y#` gives `"q"`).
     pub roles: Vec<CowStr<'src>>,
 
-    /// The span's full attribute list —
-    /// [`Attrlist::empty`](crate::attributes::Attrlist::empty) when the span
-    /// carried none, so a consumer reads attributes the same way either way.
+    /// The span's full attribute list — an empty list (no attributes) when
+    /// the span carried none, so a consumer reads attributes the same way
+    /// either way.
     pub attrs: Attrlist<'src>,
 
     /// The span's content, as child inline nodes.

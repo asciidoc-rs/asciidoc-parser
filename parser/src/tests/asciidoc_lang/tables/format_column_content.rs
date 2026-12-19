@@ -419,7 +419,7 @@ The AsciiDoc block style effectively creates a nested, standalone AsciiDoc docum
             body_rows: &[TableRow {
                 cells: &[TableCell {
                     content: TableCellContent::AsciiDoc(&[Block::List(ListBlock {
-                        type_: ListType::Unordered,
+                        kind: ListType::Unordered,
                         items: &[Block::ListItem(ListItem {
                             marker: ListItemMarker::Asterisks(Span {
                                 data: "*",

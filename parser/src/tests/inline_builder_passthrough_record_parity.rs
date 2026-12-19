@@ -175,7 +175,7 @@ fn view(content: &Content<'_>) -> Vec<Record> {
 
 /// Parses `source` under the normal substitutions and returns both sides.
 fn both(source: &str, parser: &Parser) -> (Vec<Record>, Vec<Record>) {
-    let mut content = Content::from(Span::new(source));
+    let mut content = Content::from_span(Span::new(source));
     SubstitutionGroup::Normal.apply(&mut content, parser, None);
 
     (golden(source, parser), view(&content))
@@ -292,7 +292,7 @@ fn a_group_that_does_not_extract_reports_nothing() {
             "a stem:[p < q] x",
             "a [x-]++attr++ x",
         ] {
-            let mut content = Content::from(Span::new(source));
+            let mut content = Content::from_span(Span::new(source));
             group.apply(&mut content, &parser, None);
 
             assert!(
@@ -306,7 +306,7 @@ fn a_group_that_does_not_extract_reports_nothing() {
     // And the two groups that *do* extract still report, so the loop above is
     // not passing because the fixtures stopped containing passthroughs.
     for group in [SubstitutionGroup::Normal, SubstitutionGroup::Header] {
-        let mut content = Content::from(Span::new("a ++lit++ and +++raw+++ x"));
+        let mut content = Content::from_span(Span::new("a ++lit++ and +++raw+++ x"));
         group.apply(&mut content, &parser, None);
 
         assert_eq!(

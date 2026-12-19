@@ -62,7 +62,7 @@ image::logo.png[Logo]
                     },
                 },
                 blocks: &[Block::Media(MediaBlock {
-                    type_: MediaType::Image,
+                    kind: MediaType::Image,
                     target: Span {
                         data: "logo.png",
                         line: 2,
@@ -156,7 +156,7 @@ image::logo.png[Logo,link=https://example.org]
                     },
                 },
                 blocks: &[Block::Media(MediaBlock {
-                    type_: MediaType::Image,
+                    kind: MediaType::Image,
                     target: Span {
                         data: "logo.png",
                         line: 1,
@@ -337,7 +337,7 @@ image::logo.png[Logo,link=https://example.org,window=_blank,opts=nofollow]
                     },
                 },
                 blocks: &[Block::Media(MediaBlock {
-                    type_: MediaType::Image,
+                    kind: MediaType::Image,
                     target: Span {
                         data: "logo.png",
                         line: 1,

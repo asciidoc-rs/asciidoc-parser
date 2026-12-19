@@ -10,13 +10,13 @@ use crate::{
     },
     span::MatchedItem,
     strings::CowStr,
-    warnings::{MatchAndWarnings, Warning, WarningType},
+    warnings::{MatchAndWarnings, Warning, WarningKind},
 };
 
 /// A media block is used to represent an image, video, or audio block macro.
 #[derive(Clone, Eq, Hash, PartialEq)]
 pub struct MediaBlock<'src> {
-    type_: MediaType,
+    kind: MediaType,
     target: Span<'src>,
     resolved_target: CowStr<'src>,
     alt: Option<String>,
@@ -28,7 +28,7 @@ pub struct MediaBlock<'src> {
 impl std::fmt::Debug for MediaBlock<'_> {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("MediaBlock")
-            .field("type_", &self.type_)
+            .field("kind", &self.kind)
             .field("target", &self.target)
             .field("resolved_target", &self.resolved_target)
             .field("alt", &self.alt)
@@ -128,7 +128,7 @@ impl<'src> MediaBlock<'src> {
             };
         };
 
-        let type_ = match name.item.data() {
+        let kind = match name.item.data() {
             "image" => MediaType::Image,
             "video" => MediaType::Video,
             "audio" => MediaType::Audio,
@@ -143,7 +143,7 @@ impl<'src> MediaBlock<'src> {
         let Some(colons) = name.after.take_prefix("::") else {
             return MatchAndWarnings {
                 item: None,
-                warnings: vec![Warning::new(name.after, WarningType::MacroMissingSeparator)],
+                warnings: vec![Warning::new(name.after, WarningKind::MacroMissingSeparator)],
             };
         };
 
@@ -155,7 +155,7 @@ impl<'src> MediaBlock<'src> {
                 item: None,
                 warnings: vec![Warning::new(
                     target.after,
-                    WarningType::MediaMacroMissingTarget,
+                    WarningKind::MediaMacroMissingTarget,
                 )],
             };
         }
@@ -182,7 +182,7 @@ impl<'src> MediaBlock<'src> {
                 item: None,
                 warnings: vec![Warning::new(
                     target.after,
-                    WarningType::MacroMissingAttributeList,
+                    WarningKind::MacroMissingAttributeList,
                 )],
             };
         };
@@ -199,7 +199,7 @@ impl<'src> MediaBlock<'src> {
         MatchAndWarnings {
             item: Some(MatchedItem {
                 item: Self {
-                    type_,
+                    kind,
                     target: target.item,
 
                     // Attribute references in the target are resolved later, in
@@ -231,8 +231,8 @@ impl<'src> MediaBlock<'src> {
     }
 
     /// Return a [`Span`] describing the macro name.
-    pub fn type_(&self) -> MediaType {
-        self.type_
+    pub fn kind(&self) -> MediaType {
+        self.kind
     }
 
     /// Return a [`Span`] describing the macro target.
@@ -276,7 +276,7 @@ impl<'src> MediaBlock<'src> {
             Some(resolved) => {
                 self.resolved_target = resolved;
 
-                if self.type_ == MediaType::Image {
+                if self.kind == MediaType::Image {
                     self.alt = Some(self.resolve_alt(parser));
 
                     parser.register_image(
@@ -362,7 +362,7 @@ impl<'src> MediaBlock<'src> {
     ///
     /// [`resolve_target`]: Self::resolve_target
     pub(crate) fn assign_caption(&mut self, parser: &mut Parser) {
-        if self.type_ != MediaType::Image {
+        if self.kind != MediaType::Image {
             return;
         }
 
@@ -408,7 +408,7 @@ impl<'src> IsBlock<'src> for MediaBlock<'src> {
     }
 
     fn raw_context(&self) -> CowStr<'src> {
-        match self.type_ {
+        match self.kind {
             MediaType::Audio => "audio",
             MediaType::Image => "image",
             MediaType::Video => "video",
@@ -549,7 +549,7 @@ mod tests {
                     col: 6,
                     offset: 5,
                 },
-                kind: WarningType::MacroMissingSeparator,
+                kind: WarningKind::MacroMissingSeparator,
             }]
         );
     }
@@ -573,7 +573,7 @@ mod tests {
                     col: 21,
                     offset: 20,
                 },
-                kind: WarningType::MacroMissingAttributeList,
+                kind: WarningKind::MacroMissingAttributeList,
             }]
         );
     }
@@ -637,7 +637,7 @@ mod tests {
                     col: 8,
                     offset: 7,
                 },
-                kind: WarningType::MediaMacroMissingTarget,
+                kind: WarningKind::MediaMacroMissingTarget,
             }]
         );
     }
@@ -653,7 +653,7 @@ mod tests {
         assert_eq!(
             mi.item,
             MediaBlock {
-                type_: MediaType::Image,
+                kind: MediaType::Image,
                 target: Span {
                     data: "bar",
                     line: 1,
@@ -719,7 +719,7 @@ mod tests {
         assert_eq!(
             mi.item,
             MediaBlock {
-                type_: MediaType::Image,
+                kind: MediaType::Image,
                 target: Span {
                     data: "bar",
                     line: 1,
@@ -778,7 +778,7 @@ mod tests {
         assert_eq!(
             mi.item,
             MediaBlock {
-                type_: MediaType::Audio,
+                kind: MediaType::Audio,
                 target: Span {
                     data: "bar",
                     line: 1,
@@ -843,7 +843,7 @@ mod tests {
         assert_eq!(
             mi.item,
             MediaBlock {
-                type_: MediaType::Video,
+                kind: MediaType::Video,
                 target: Span {
                     data: "bar",
                     line: 1,
@@ -910,7 +910,7 @@ mod tests {
         assert_eq!(
             mi.item,
             MediaBlock {
-                type_: MediaType::Image,
+                kind: MediaType::Image,
                 target: Span {
                     data: "bar",
                     line: 1,
@@ -973,7 +973,7 @@ mod tests {
                     col: 12,
                     offset: 11,
                 },
-                kind: WarningType::EmptyAttributeValue,
+                kind: WarningKind::EmptyAttributeValue,
             }]
         );
     }
@@ -985,7 +985,7 @@ mod tests {
             blocks::{MediaBlock, media::TargetResolution, metadata::BlockMetadata},
             parser::ModificationContext,
             tests::prelude::*,
-            warnings::WarningType,
+            warnings::WarningKind,
         };
 
         /// Parses `input` as a media block and resolves its target against
@@ -1056,7 +1056,7 @@ mod tests {
             assert_eq!(warnings.len(), 1);
             assert_eq!(
                 warnings[0].warning,
-                WarningType::SkippingReferenceToMissingAttribute {
+                WarningKind::SkippingReferenceToMissingAttribute {
                     name: "missing".to_string()
                 }
             );
@@ -1093,7 +1093,7 @@ mod tests {
             assert_eq!(warnings.len(), 1);
             assert_eq!(
                 warnings[0].warning,
-                WarningType::SkippingReferenceToMissingAttribute {
+                WarningKind::SkippingReferenceToMissingAttribute {
                     name: "missing".to_string()
                 }
             );

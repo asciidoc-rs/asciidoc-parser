@@ -11,7 +11,7 @@ use crate::{
     internal::{debug::DebugSliceReference, opaque_iter::opaque_slice_iter},
     span::MatchedItem,
     strings::CowStr,
-    warnings::{MatchAndWarnings, Warning, WarningType},
+    warnings::{MatchAndWarnings, Warning, WarningKind},
 };
 
 opaque_slice_iter! {
@@ -269,7 +269,7 @@ impl<'src> Attrlist<'src> {
 
         // Apply attribute value substitutions before parsing attrlist content.
         let source_cow = if source.contains('{') && source.contains('}') {
-            let mut content = Content::from(source);
+            let mut content = Content::from_span(source);
             apply_attributes(&mut content, parser, escaping);
             CowStr::from(content.rendered.to_string())
         } else {
@@ -382,7 +382,7 @@ impl<'src> Attrlist<'src> {
                     after = comma.after.take_whitespace().after;
 
                     if after.starts_with(',') {
-                        warnings.push(Warning::new(source, WarningType::EmptyAttributeValue));
+                        warnings.push(Warning::new(source, WarningKind::EmptyAttributeValue));
 
                         // Consume the blank slot between consecutive commas
                         // here, advancing the position
@@ -404,7 +404,7 @@ impl<'src> Attrlist<'src> {
         if after_index < source_cow.len() {
             warnings.push(Warning::new(
                 source,
-                WarningType::MissingCommaAfterQuotedAttributeValue,
+                WarningKind::MissingCommaAfterQuotedAttributeValue,
             ));
         }
 
@@ -422,6 +422,26 @@ impl<'src> Attrlist<'src> {
         }
     }
 
+    /// An attribute list with no attributes, located at `source`.
+    ///
+    /// This is what "the node carried no attribute list" looks like. The
+    /// inline nodes that can carry one — [`Image`](crate::inlines::Image),
+    /// [`Styled`](crate::inlines::Styled) and [`Ref`](crate::inlines::Ref) —
+    /// hold an `Attrlist` outright rather than an `Option<Attrlist>`, so every
+    /// consumer reads attributes the same way whether the author wrote a list
+    /// or not; the ones written without a list get this. `source` should be a
+    /// zero-length slice of the node's own location, so the empty list's
+    /// lifetime and position match the node it belongs to.
+    #[must_use]
+    pub(crate) fn empty(source: Span<'src>) -> Self {
+        Self {
+            attributes: vec![],
+            anchor: None,
+            source,
+            source_text: None,
+        }
+    }
+
     /// Build the attribute list implied by a language-aware fenced code block
     /// (`` ```lang ``).
     ///
@@ -434,32 +454,6 @@ impl<'src> Attrlist<'src> {
     /// language via [`nth_attribute(2)`](Self::nth_attribute) — without
     /// this parser performing any syntax highlighting itself.
     ///
-    /// An attribute list with no attributes, located at `source`.
-    ///
-    /// This is what "the node carried no attribute list" looks like. The
-    /// inline nodes that can carry one — [`Image`](crate::inlines::Image),
-    /// [`Styled`](crate::inlines::Styled) and [`Ref`](crate::inlines::Ref) —
-    /// hold an `Attrlist` outright rather than an `Option<Attrlist>`, so every
-    /// consumer reads attributes the same way whether the author wrote a list
-    /// or not; the ones written without a list get this. `source` should be a
-    /// zero-length slice of the node's own location, so the empty list's
-    /// lifetime and position match the node it belongs to.
-    ///
-    /// It is public because those node fields are: a caller building a node by
-    /// hand needs to be able to say "no attributes", and every other route to
-    /// an `Attrlist` goes through parsing — which would cost an
-    /// attribute-reference substitution pass and, more to the point, require a
-    /// [`Parser`] where only a `Span` is at hand.
-    #[must_use]
-    pub fn empty(source: Span<'src>) -> Self {
-        Self {
-            attributes: vec![],
-            anchor: None,
-            source,
-            source_text: None,
-        }
-    }
-
     /// The language is recorded both as the second positional attribute and as
     /// the named `language` attribute, which is where every source block
     /// records its resolved language.
@@ -2360,7 +2354,7 @@ mod tests {
                     col: 1,
                     offset: 0,
                 },
-                kind: WarningType::MissingCommaAfterQuotedAttributeValue,
+                kind: WarningKind::MissingCommaAfterQuotedAttributeValue,
             }]
         );
     }
@@ -2414,7 +2408,7 @@ mod tests {
                     col: 1,
                     offset: 0,
                 },
-                kind: WarningType::EmptyShorthandName,
+                kind: WarningKind::EmptyShorthandName,
             }]
         );
     }
@@ -2434,7 +2428,7 @@ mod tests {
 
         let empty_shorthand_name_warnings = doc
             .warnings()
-            .filter(|w| w.kind == WarningType::EmptyShorthandName)
+            .filter(|w| w.kind == WarningKind::EmptyShorthandName)
             .count();
 
         // Six delimiters name nothing: the four leading `%`, the `%` followed
@@ -2444,7 +2438,7 @@ mod tests {
         assert_eq!(empty_shorthand_name_warnings, 6);
 
         assert!(doc.warnings().all(|w| w.location.data() == "%%%%\t\t%%%f"
-            || w.kind == WarningType::MissingBlockAfterTitleOrAttributeList));
+            || w.kind == WarningKind::MissingBlockAfterTitleOrAttributeList));
     }
 
     #[test]
@@ -2461,7 +2455,7 @@ mod tests {
 
         assert_eq!(
             doc.warnings()
-                .filter(|w| w.kind == WarningType::EmptyShorthandName)
+                .filter(|w| w.kind == WarningKind::EmptyShorthandName)
                 .count(),
             1
         );
@@ -2479,12 +2473,12 @@ mod tests {
 
         assert!(
             !doc.warnings()
-                .any(|w| matches!(w.kind, WarningType::DuplicateId { .. }))
+                .any(|w| matches!(w.kind, WarningKind::DuplicateId { .. }))
         );
 
         assert_eq!(
             doc.warnings()
-                .filter(|w| w.kind == WarningType::EmptyShorthandName)
+                .filter(|w| w.kind == WarningKind::EmptyShorthandName)
                 .count(),
             2
         );
@@ -4143,7 +4137,7 @@ mod tests {
                     col: 1,
                     offset: 0,
                 },
-                kind: WarningType::EmptyAttributeValue,
+                kind: WarningKind::EmptyAttributeValue,
             }]
         );
     }

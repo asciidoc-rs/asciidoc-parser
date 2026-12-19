@@ -8,7 +8,7 @@ use crate::{
 
 #[derive(Eq, PartialEq)]
 pub(crate) struct QuoteBlock {
-    pub type_: QuoteBlockType,
+    pub kind: QuoteBlockType,
     pub content_model: ContentModel,
     pub content: Option<Content>,
     pub blocks: &'static [Block],
@@ -25,7 +25,7 @@ pub(crate) struct QuoteBlock {
 impl fmt::Debug for QuoteBlock {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_struct("QuoteBlock")
-            .field("type_", &self.type_)
+            .field("kind", &self.kind)
             .field("content_model", &self.content_model)
             .field("content", &self.content)
             .field("blocks", &self.blocks)
@@ -54,7 +54,7 @@ impl PartialEq<QuoteBlock> for crate::blocks::QuoteBlock<'_> {
 }
 
 fn fixture_eq_observed(fixture: &QuoteBlock, observed: &crate::blocks::QuoteBlock) -> bool {
-    if fixture.type_ != observed.type_() {
+    if fixture.kind != observed.kind() {
         return false;
     }
 

@@ -20,7 +20,7 @@ use crate::{
     parser::{RenderSnapshot, ResolvedReference, XrefSignifier},
     span::MatchedItem,
     strings::CowStr,
-    warnings::{Warning, WarningType},
+    warnings::{Warning, WarningKind},
 };
 
 /// Sections partition the document into a content hierarchy. A section is an
@@ -98,7 +98,7 @@ impl<'src> SectionBlock<'src> {
         if !discrete && level == 0 && !is_book_doctype(parser) {
             warnings.push(Warning::new(
                 source.take_normalized_line().item,
-                WarningType::Level0SectionHeadingNotSupported,
+                WarningKind::Level0SectionHeadingNotSupported,
             ));
         }
 
@@ -313,7 +313,7 @@ impl<'src> SectionBlock<'src> {
         // counters and attribute-expanded footnotes are
         // processed exactly once — which is what the sentinel pair this
         // replaces used to buy.
-        let mut section_title = Content::from(title_span);
+        let mut section_title = Content::from_span(title_span);
         SubstitutionGroup::Title.apply(&mut section_title, parser, metadata.attrlist.as_ref());
 
         // A fully-owned snapshot of the title's own deferred cross-references,
@@ -481,7 +481,7 @@ impl<'src> SectionBlock<'src> {
                             .section_title_source()
                             .take_normalized_line()
                             .item,
-                        WarningType::SpecialSectionCannotHaveNestedSections {
+                        WarningKind::SpecialSectionCannotHaveNestedSections {
                             style: style.to_string(),
                         },
                     ));
@@ -546,7 +546,7 @@ impl<'src> SectionBlock<'src> {
                     Err(_duplicate_error) => {
                         warnings.push(Warning::new(
                             metadata.source.trim_remainder(level_and_title.after),
-                            WarningType::DuplicateId {
+                            WarningKind::DuplicateId {
                                 id: manual_id.to_string(),
                             },
                         ));
@@ -1080,7 +1080,7 @@ fn match_embedded_section_anchor<'src>(
 /// * A bare `=` (syntactic level 0) that no positive offset lifts to level 1 or
 ///   beyond is modeled as a level-0 section (Asciidoctor's `sect0`): a body
 ///   document title / book part. The caller ([`SectionBlock::parse`]) raises
-///   [`WarningType::Level0SectionHeadingNotSupported`] for it under any doctype
+///   [`WarningKind::Level0SectionHeadingNotSupported`] for it under any doctype
 ///   other than `book`. A `discrete` heading may likewise occupy level 0 (an
 ///   `<h1>` floating title).
 /// * Any other heading whose effective level falls outside the
@@ -1119,7 +1119,7 @@ fn parse_title_line<'src>(
     if count > 6 {
         warnings.push(Warning::new(
             source.take_normalized_line().item,
-            WarningType::SectionHeadingLevelExceedsMaximum { level: count - 1 },
+            WarningKind::SectionHeadingLevelExceedsMaximum { level: count - 1 },
         ));
 
         return None;
@@ -1147,7 +1147,7 @@ fn parse_title_line<'src>(
     // class="sect0">`, a book part under `:doctype: book`. It is carried
     // through with level 0 so the block model can represent it;
     // `SectionBlock::parse` raises
-    // [`WarningType::Level0SectionHeadingNotSupported`] for it under any
+    // [`WarningKind::Level0SectionHeadingNotSupported`] for it under any
     // doctype other than `book`, where it knows the doctype.
     //
     // A `discrete`/`float` heading is likewise valid at level 0: it renders as
@@ -1168,7 +1168,7 @@ fn parse_title_line<'src>(
     // A bare `=` (syntactic level 0) whose effective level a negative offset
     // pushes below 0 still floors at level 0 — the level-0 case — rather than
     // being reported as an out-of-range clamp. Its diagnostic is the
-    // doctype-gated [`WarningType::Level0SectionHeadingNotSupported`] that
+    // doctype-gated [`WarningKind::Level0SectionHeadingNotSupported`] that
     // `SectionBlock::parse` raises, so no clamp warning is added for it here.
     let is_level_0_heading = syntactic_level == 0 && !discrete;
 
@@ -1176,7 +1176,7 @@ fn parse_title_line<'src>(
         if !is_level_0_heading {
             warnings.push(Warning::new(
                 source.take_normalized_line().item,
-                WarningType::SectionHeadingLevelOutOfRange {
+                WarningKind::SectionHeadingLevelOutOfRange {
                     level: effective_level,
                     clamped: min_level as usize,
                 },
@@ -1187,7 +1187,7 @@ fn parse_title_line<'src>(
     } else if effective_level > MAX_SECTION_LEVEL {
         warnings.push(Warning::new(
             source.take_normalized_line().item,
-            WarningType::SectionHeadingLevelOutOfRange {
+            WarningKind::SectionHeadingLevelOutOfRange {
                 level: effective_level,
                 clamped: MAX_SECTION_LEVEL as usize,
             },
@@ -1298,7 +1298,7 @@ fn peer_or_ancestor_section<'src>(
         if found_level > *most_recent_level + 1 {
             warnings.push(Warning::new(
                 source.take_normalized_line().item,
-                WarningType::SectionHeadingLevelSkipped {
+                WarningKind::SectionHeadingLevelSkipped {
                     expected: *most_recent_level,
                     found: found_level,
                 },
@@ -1360,7 +1360,7 @@ pub(crate) fn root_section_sequence_warnings<'src>(blocks: &[Block<'src>]) -> Ve
         if found_level > most_recent_level + 1 {
             warnings.push(Warning::new(
                 section.span().take_normalized_line().item,
-                WarningType::SectionHeadingLevelSkipped {
+                WarningKind::SectionHeadingLevelSkipped {
                     expected: most_recent_level,
                     found: found_level,
                 },
@@ -1884,7 +1884,7 @@ mod tests {
                         rendered: "Section Title",
                     },
                     blocks: &[Block::Media(MediaBlock {
-                        type_: MediaType::Image,
+                        kind: MediaType::Image,
                         target: Span {
                             data: "bar",
                             line: 3,
@@ -2002,7 +2002,7 @@ mod tests {
                         rendered: "Section Title",
                     },
                     blocks: &[Block::Media(MediaBlock {
-                        type_: MediaType::Image,
+                        kind: MediaType::Image,
                         target: Span {
                             data: "bar",
                             line: 3,
@@ -2086,7 +2086,7 @@ mod tests {
                         col: 12,
                         offset: 29,
                     },
-                    kind: WarningType::EmptyAttributeValue,
+                    kind: WarningKind::EmptyAttributeValue,
                 }]
             );
         }
@@ -2544,7 +2544,7 @@ mod tests {
                         col: 1,
                         offset: 0,
                     },
-                    kind: WarningType::Level0SectionHeadingNotSupported,
+                    kind: WarningKind::Level0SectionHeadingNotSupported,
                 }]
             );
         }
@@ -2571,7 +2571,7 @@ mod tests {
                         col: 1,
                         offset: 0,
                     },
-                    kind: WarningType::SectionHeadingLevelExceedsMaximum { level: 6 },
+                    kind: WarningKind::SectionHeadingLevelExceedsMaximum { level: 6 },
                 }]
             );
         }
@@ -2623,7 +2623,7 @@ mod tests {
                         col: 1,
                         offset: 12,
                     },
-                    kind: WarningType::SectionHeadingLevelSkipped {
+                    kind: WarningKind::SectionHeadingLevelSkipped {
                         expected: 1,
                         found: 3
                     },
@@ -2859,7 +2859,7 @@ mod tests {
                         rendered: "Section Title",
                     },
                     blocks: &[Block::Media(MediaBlock {
-                        type_: MediaType::Image,
+                        kind: MediaType::Image,
                         target: Span {
                             data: "bar",
                             line: 3,
@@ -2977,7 +2977,7 @@ mod tests {
                         rendered: "Section Title",
                     },
                     blocks: &[Block::Media(MediaBlock {
-                        type_: MediaType::Image,
+                        kind: MediaType::Image,
                         target: Span {
                             data: "bar",
                             line: 3,
@@ -3061,7 +3061,7 @@ mod tests {
                         col: 12,
                         offset: 29,
                     },
-                    kind: WarningType::EmptyAttributeValue,
+                    kind: WarningKind::EmptyAttributeValue,
                 }]
             );
         }
@@ -3488,7 +3488,7 @@ mod tests {
                         col: 1,
                         offset: 0,
                     },
-                    kind: WarningType::Level0SectionHeadingNotSupported,
+                    kind: WarningKind::Level0SectionHeadingNotSupported,
                 }]
             );
         }
@@ -3515,7 +3515,7 @@ mod tests {
                         col: 1,
                         offset: 0,
                     },
-                    kind: WarningType::SectionHeadingLevelExceedsMaximum { level: 6 },
+                    kind: WarningKind::SectionHeadingLevelExceedsMaximum { level: 6 },
                 }]
             );
         }
@@ -3567,7 +3567,7 @@ mod tests {
                         col: 1,
                         offset: 12,
                     },
-                    kind: WarningType::SectionHeadingLevelSkipped {
+                    kind: WarningKind::SectionHeadingLevelSkipped {
                         expected: 1,
                         found: 3
                     },
@@ -3603,7 +3603,7 @@ mod tests {
                     col: 1,
                     offset: 12,
                 },
-                kind: WarningType::SectionHeadingLevelSkipped {
+                kind: WarningKind::SectionHeadingLevelSkipped {
                     expected: 1,
                     found: 4
                 },
@@ -3779,7 +3779,7 @@ mod tests {
                     col: 1,
                     offset: 27,
                 },
-                kind: WarningType::DuplicateId {
+                kind: WarningKind::DuplicateId {
                     id: "my_id".to_owned()
                 },
             }

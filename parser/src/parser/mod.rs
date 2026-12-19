@@ -8,8 +8,8 @@ mod attribute_expansion;
 pub(crate) use attribute_expansion::ExpansionCharge;
 
 mod attribute_value;
-pub(crate) use attribute_value::AttributeValue;
-pub use attribute_value::{AllowableValue, IntrinsicAttributeOptions, ModificationContext};
+pub(crate) use attribute_value::{AllowableValue, AttributeValue};
+pub use attribute_value::{IntrinsicAttributeOptions, ModificationContext};
 
 mod built_in_attrs;
 pub(crate) use built_in_attrs::{built_in_attr, built_in_attrs_iter};

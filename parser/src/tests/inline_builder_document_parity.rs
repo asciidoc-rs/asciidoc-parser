@@ -950,7 +950,7 @@ fn render_with_returns_the_literal_text_of_a_content_with_no_tree() {
     // A `Content` built straight from a span — the public `From<Span>` impl —
     // has never been substituted: there is no tree to fold, and no retained
     // attributes to fold it under. Its literal text is the honest answer.
-    let content = crate::content::Content::from(crate::Span::new("Not interpreted *at all*."));
+    let content = crate::content::Content::from_span(crate::Span::new("Not interpreted *at all*."));
 
     assert!(content.inlines().is_empty());
 

@@ -4,7 +4,7 @@ use crate::{
     content::{Content, Passthrough, SubstitutionStep, inline_builder::source_has_callouts},
     document::RefType,
     inlines::InlineNode,
-    warnings::{Warning, WarningType},
+    warnings::{Warning, WarningKind},
 };
 
 /// Each block and inline element has a default substitution group that is
@@ -518,7 +518,7 @@ impl SubstitutionGroup {
         {
             warnings.push(Warning::new(
                 content.original(),
-                WarningType::DuplicateId {
+                WarningKind::DuplicateId {
                     id: anchor.id.to_string(),
                 },
             ));
@@ -577,7 +577,7 @@ impl SubstitutionGroup {
                 {
                     parser.record_substitution_warning(
                         attrlist.span(),
-                        WarningType::InvalidSubstitutionTypeForBlock {
+                        WarningKind::InvalidSubstitutionTypeForBlock {
                             subs: invalid.join(", "),
                         },
                     );
@@ -659,7 +659,7 @@ mod tests {
             // substitution: `<` is escaped, but quotes (`*bold*`)
             // and attribute references (`{color}`) are left
             // untouched.
-            let mut content = Content::from(crate::Span::new("*a* < {color}"));
+            let mut content = Content::from_span(crate::Span::new("*a* < {color}"));
             let p = Parser::default();
             SubstitutionGroup::Stem.apply(&mut content, &p, None);
             assert_eq!(
@@ -1250,7 +1250,7 @@ mod tests {
         fn custom_group_with_macros_preserves_passthroughs() {
             let custom_group = SubstitutionGroup::from_custom_string(None, "q,m").0;
 
-            let mut content = Content::from(crate::Span::new(
+            let mut content = Content::from_span(crate::Span::new(
                 "Text with +++pass<through>+++ icon:github[] content.",
             ));
             let p = Parser::default();
@@ -1421,7 +1421,7 @@ mod tests {
             assert_eq!(warnings.len(), 1);
             assert_eq!(
                 warnings.first().unwrap().kind,
-                crate::warnings::WarningType::InvalidSubstitutionTypeForBlock {
+                crate::warnings::WarningKind::InvalidSubstitutionTypeForBlock {
                     subs: "bogus".to_owned()
                 }
             );
@@ -1446,7 +1446,7 @@ mod tests {
 
         #[test]
         fn empty() {
-            let mut content = Content::from(crate::Span::default());
+            let mut content = Content::from_span(crate::Span::default());
             let p = Parser::default();
             SubstitutionGroup::Normal.apply(&mut content, &p, None);
             assert!(content.is_empty());
@@ -1455,7 +1455,7 @@ mod tests {
 
         #[test]
         fn basic_non_empty_span() {
-            let mut content = Content::from(crate::Span::new("blah"));
+            let mut content = Content::from_span(crate::Span::new("blah"));
             let p = Parser::default();
             SubstitutionGroup::Normal.apply(&mut content, &p, None);
             assert!(!content.is_empty());
@@ -1464,7 +1464,7 @@ mod tests {
 
         #[test]
         fn match_lt_and_gt() {
-            let mut content = Content::from(crate::Span::new("bl<ah>"));
+            let mut content = Content::from_span(crate::Span::new("bl<ah>"));
             let p = Parser::default();
             SubstitutionGroup::Normal.apply(&mut content, &p, None);
             assert!(!content.is_empty());
@@ -1473,7 +1473,7 @@ mod tests {
 
         #[test]
         fn match_amp() {
-            let mut content = Content::from(crate::Span::new("bl<a&h>"));
+            let mut content = Content::from_span(crate::Span::new("bl<a&h>"));
             let p = Parser::default();
             SubstitutionGroup::Normal.apply(&mut content, &p, None);
             assert!(!content.is_empty());
@@ -1485,7 +1485,7 @@ mod tests {
 
         #[test]
         fn strong_word() {
-            let mut content = Content::from(crate::Span::new("One *word* is strong."));
+            let mut content = Content::from_span(crate::Span::new("One *word* is strong."));
             let p = Parser::default();
             SubstitutionGroup::Normal.apply(&mut content, &p, None);
             assert!(!content.is_empty());
@@ -1497,7 +1497,7 @@ mod tests {
 
         #[test]
         fn strong_word_with_special_chars() {
-            let mut content = Content::from(crate::Span::new("One *wo<r>d* is strong."));
+            let mut content = Content::from_span(crate::Span::new("One *wo<r>d* is strong."));
             let p = Parser::default();
             SubstitutionGroup::Normal.apply(&mut content, &p, None);
             assert!(!content.is_empty());
@@ -1509,7 +1509,7 @@ mod tests {
 
         #[test]
         fn marked_string_with_id() {
-            let mut content = Content::from(crate::Span::new(r#"[#id]#a few words#"#));
+            let mut content = Content::from_span(crate::Span::new(r#"[#id]#a few words#"#));
             let p = Parser::default();
             SubstitutionGroup::Normal.apply(&mut content, &p, None);
             assert!(!content.is_empty());
@@ -1527,7 +1527,7 @@ mod tests {
 
         #[test]
         fn empty() {
-            let mut content = Content::from(crate::Span::default());
+            let mut content = Content::from_span(crate::Span::default());
             let p = Parser::default();
             SubstitutionGroup::AttributeEntryValue.apply(&mut content, &p, None);
             assert!(content.is_empty());
@@ -1536,7 +1536,7 @@ mod tests {
 
         #[test]
         fn basic_non_empty_span() {
-            let mut content = Content::from(crate::Span::new("blah"));
+            let mut content = Content::from_span(crate::Span::new("blah"));
             let p = Parser::default();
             SubstitutionGroup::AttributeEntryValue.apply(&mut content, &p, None);
             assert!(!content.is_empty());
@@ -1545,7 +1545,7 @@ mod tests {
 
         #[test]
         fn match_lt_and_gt() {
-            let mut content = Content::from(crate::Span::new("bl<ah>"));
+            let mut content = Content::from_span(crate::Span::new("bl<ah>"));
             let p = Parser::default();
             SubstitutionGroup::Normal.apply(&mut content, &p, None);
             assert!(!content.is_empty());
@@ -1554,7 +1554,7 @@ mod tests {
 
         #[test]
         fn match_amp() {
-            let mut content = Content::from(crate::Span::new("bl<a&h>"));
+            let mut content = Content::from_span(crate::Span::new("bl<a&h>"));
             let p = Parser::default();
             SubstitutionGroup::AttributeEntryValue.apply(&mut content, &p, None);
             assert!(!content.is_empty());
@@ -1566,7 +1566,7 @@ mod tests {
 
         #[test]
         fn ignores_strong_word() {
-            let mut content = Content::from(crate::Span::new("One *word* is strong."));
+            let mut content = Content::from_span(crate::Span::new("One *word* is strong."));
             let p = Parser::default();
             SubstitutionGroup::AttributeEntryValue.apply(&mut content, &p, None);
             assert!(!content.is_empty());
@@ -1578,7 +1578,7 @@ mod tests {
 
         #[test]
         fn special_chars_and_attributes() {
-            let mut content = Content::from(crate::Span::new("bl<ah> {color}"));
+            let mut content = Content::from_span(crate::Span::new("bl<ah> {color}"));
 
             let p = Parser::default().with_intrinsic_attribute(
                 "color",
@@ -1600,7 +1600,7 @@ mod tests {
 
         #[test]
         fn empty() {
-            let mut content = Content::from(crate::Span::default());
+            let mut content = Content::from_span(crate::Span::default());
             let p = Parser::default();
             SubstitutionGroup::Header.apply(&mut content, &p, None);
             assert!(content.is_empty());
@@ -1609,7 +1609,7 @@ mod tests {
 
         #[test]
         fn basic_non_empty_span() {
-            let mut content = Content::from(crate::Span::new("blah"));
+            let mut content = Content::from_span(crate::Span::new("blah"));
             let p = Parser::default();
             SubstitutionGroup::Header.apply(&mut content, &p, None);
             assert!(!content.is_empty());
@@ -1618,7 +1618,7 @@ mod tests {
 
         #[test]
         fn match_lt_and_gt() {
-            let mut content = Content::from(crate::Span::new("bl<ah>"));
+            let mut content = Content::from_span(crate::Span::new("bl<ah>"));
             let p = Parser::default();
             SubstitutionGroup::Header.apply(&mut content, &p, None);
             assert!(!content.is_empty());
@@ -1627,7 +1627,7 @@ mod tests {
 
         #[test]
         fn match_amp() {
-            let mut content = Content::from(crate::Span::new("bl<a&h>"));
+            let mut content = Content::from_span(crate::Span::new("bl<a&h>"));
             let p = Parser::default();
             SubstitutionGroup::Header.apply(&mut content, &p, None);
             assert!(!content.is_empty());
@@ -1639,7 +1639,7 @@ mod tests {
 
         #[test]
         fn ignores_strong_word() {
-            let mut content = Content::from(crate::Span::new("One *word* is strong."));
+            let mut content = Content::from_span(crate::Span::new("One *word* is strong."));
             let p = Parser::default();
             SubstitutionGroup::Header.apply(&mut content, &p, None);
             assert!(!content.is_empty());
@@ -1648,7 +1648,7 @@ mod tests {
 
         #[test]
         fn ignores_strong_word_with_special_chars() {
-            let mut content = Content::from(crate::Span::new("One *wo<r>d* is strong."));
+            let mut content = Content::from_span(crate::Span::new("One *wo<r>d* is strong."));
             let p = Parser::default();
             SubstitutionGroup::Header.apply(&mut content, &p, None);
             assert!(!content.is_empty());
@@ -1660,7 +1660,7 @@ mod tests {
 
         #[test]
         fn ignores_marked_string_with_id() {
-            let mut content = Content::from(crate::Span::new(r#"[#id]#a few words#"#));
+            let mut content = Content::from_span(crate::Span::new(r#"[#id]#a few words#"#));
             let p = Parser::default();
             SubstitutionGroup::Header.apply(&mut content, &p, None);
             assert!(!content.is_empty());
@@ -1673,7 +1673,7 @@ mod tests {
 
         #[test]
         fn empty() {
-            let mut content = Content::from(crate::Span::default());
+            let mut content = Content::from_span(crate::Span::default());
             let p = Parser::default();
             SubstitutionGroup::Title.apply(&mut content, &p, None);
             assert!(content.is_empty());
@@ -1682,7 +1682,7 @@ mod tests {
 
         #[test]
         fn basic_non_empty_span() {
-            let mut content = Content::from(crate::Span::new("blah"));
+            let mut content = Content::from_span(crate::Span::new("blah"));
             let p = Parser::default();
             SubstitutionGroup::Title.apply(&mut content, &p, None);
             assert!(!content.is_empty());
@@ -1691,7 +1691,7 @@ mod tests {
 
         #[test]
         fn match_lt_and_gt() {
-            let mut content = Content::from(crate::Span::new("bl<ah>"));
+            let mut content = Content::from_span(crate::Span::new("bl<ah>"));
             let p = Parser::default();
             SubstitutionGroup::Title.apply(&mut content, &p, None);
             assert!(!content.is_empty());
@@ -1700,7 +1700,7 @@ mod tests {
 
         #[test]
         fn match_amp() {
-            let mut content = Content::from(crate::Span::new("bl<a&h>"));
+            let mut content = Content::from_span(crate::Span::new("bl<a&h>"));
             let p = Parser::default();
             SubstitutionGroup::Title.apply(&mut content, &p, None);
             assert!(!content.is_empty());
@@ -1712,7 +1712,7 @@ mod tests {
 
         #[test]
         fn strong_word() {
-            let mut content = Content::from(crate::Span::new("One *word* is strong."));
+            let mut content = Content::from_span(crate::Span::new("One *word* is strong."));
             let p = Parser::default();
             SubstitutionGroup::Title.apply(&mut content, &p, None);
             assert!(!content.is_empty());
@@ -1724,7 +1724,7 @@ mod tests {
 
         #[test]
         fn strong_word_with_special_chars() {
-            let mut content = Content::from(crate::Span::new("One *wo<r>d* is strong."));
+            let mut content = Content::from_span(crate::Span::new("One *wo<r>d* is strong."));
             let p = Parser::default();
             SubstitutionGroup::Title.apply(&mut content, &p, None);
             assert!(!content.is_empty());
@@ -1736,7 +1736,7 @@ mod tests {
 
         #[test]
         fn marked_string_with_id() {
-            let mut content = Content::from(crate::Span::new(r#"[#id]#a few words#"#));
+            let mut content = Content::from_span(crate::Span::new(r#"[#id]#a few words#"#));
             let p = Parser::default();
             SubstitutionGroup::Title.apply(&mut content, &p, None);
             assert!(!content.is_empty());
@@ -1750,8 +1750,8 @@ mod tests {
         fn title_behaves_same_as_normal() {
             let test_input = "One *wo<r>d* is strong with [#id]#marked text#.";
 
-            let mut title_content = Content::from(crate::Span::new(test_input));
-            let mut normal_content = Content::from(crate::Span::new(test_input));
+            let mut title_content = Content::from_span(crate::Span::new(test_input));
+            let mut normal_content = Content::from_span(crate::Span::new(test_input));
             let p = Parser::default();
 
             SubstitutionGroup::Title.apply(&mut title_content, &p, None);

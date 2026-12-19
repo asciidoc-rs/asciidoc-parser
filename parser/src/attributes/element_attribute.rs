@@ -2,7 +2,7 @@ use std::{borrow::Cow, sync::Arc};
 
 use crate::{
     Parser, Span, attributes::AttrlistContext, content::OwnedContent, span::MatchedItem,
-    strings::CowStr, warnings::WarningType,
+    strings::CowStr, warnings::WarningKind,
 };
 
 /// This struct represents a single element attribute.
@@ -172,8 +172,8 @@ impl<'src> ElementAttribute<'src> {
         parser: &Parser,
         mut parse_shorthand: ParseShorthand,
         attrlist_context: AttrlistContext,
-    ) -> (Self, usize, Vec<WarningType>) {
-        let mut warnings: Vec<WarningType> = vec![];
+    ) -> (Self, usize, Vec<WarningKind>) {
+        let mut warnings: Vec<WarningKind> = vec![];
 
         let (name, value, shorthand_item_indices, value_is_quoted, value_content, offset) = {
             let mut source = Span::new(source_text.as_ref());
@@ -227,7 +227,7 @@ impl<'src> ElementAttribute<'src> {
                         v
                     }
                     None => {
-                        warnings.push(WarningType::AttributeValueMissingTerminatingQuote);
+                        warnings.push(WarningKind::AttributeValueMissingTerminatingQuote);
                         after.take_while(|c| c != ',').trim_item_trailing_spaces()
                     }
                 },
@@ -366,7 +366,7 @@ impl<'src> ElementAttribute<'src> {
 
             // Trim before testing for a bare delimiter: an item such as `#\t`
             // carries no name (`parse_shorthand_items` reports it as
-            // `WarningType::EmptyShorthandName`) and must be discarded here
+            // `WarningKind::EmptyShorthandName`) and must be discarded here
             // just as `#` is, rather than surfacing as an empty ID, role, or
             // option — and, in the case of an ID, shadowing a real one
             // declared later in the same attrlist.
@@ -794,7 +794,7 @@ fn to_strings(items: Vec<&str>) -> Vec<String> {
 /// An empty component is elided rather than written out as a delimiter with
 /// nothing following it. A run of delimiters in the source (`[%%%%]`) yields
 /// components with empty names — reported as
-/// [`WarningType::EmptyShorthandName`] when that line was parsed — and every
+/// [`WarningKind::EmptyShorthandName`] when that line was parsed — and every
 /// shorthand accessor already discards a bare `#`, `.`, or `%`, so writing
 /// them back out would re-encode a defect that nothing reads and that
 /// re-parsing the result would warn about a second time.
@@ -840,7 +840,7 @@ fn synthesize_shorthand(
     (value, shorthand_item_indices)
 }
 
-fn parse_shorthand_items(source: &str, warnings: &mut Vec<WarningType>) -> Vec<usize> {
+fn parse_shorthand_items(source: &str, warnings: &mut Vec<WarningKind>) -> Vec<usize> {
     let mut shorthand_item_indices: Vec<usize> = vec![];
     let mut span = Span::new(source);
 
@@ -875,7 +875,7 @@ fn parse_shorthand_items(source: &str, warnings: &mut Vec<WarningType>) -> Vec<u
         // name through unreported and then surface it as an empty ID, role, or
         // option.
         if name.data().trim().is_empty() {
-            warnings.push(WarningType::EmptyShorthandName);
+            warnings.push(WarningKind::EmptyShorthandName);
         }
 
         span = after;
@@ -1621,7 +1621,7 @@ mod tests {
 
             assert_eq!(
                 warning_types,
-                vec![WarningType::AttributeValueMissingTerminatingQuote]
+                vec![WarningKind::AttributeValueMissingTerminatingQuote]
             );
         }
 
@@ -1655,7 +1655,7 @@ mod tests {
             assert_eq!(offset, 4);
             assert_eq!(
                 warning_types,
-                vec![WarningType::AttributeValueMissingTerminatingQuote]
+                vec![WarningKind::AttributeValueMissingTerminatingQuote]
             );
         }
 
@@ -1786,7 +1786,7 @@ mod tests {
 
             assert_eq!(
                 warning_types,
-                vec![WarningType::AttributeValueMissingTerminatingQuote]
+                vec![WarningKind::AttributeValueMissingTerminatingQuote]
             );
         }
 
@@ -1820,7 +1820,7 @@ mod tests {
             assert_eq!(offset, 4);
             assert_eq!(
                 warning_types,
-                vec![WarningType::AttributeValueMissingTerminatingQuote]
+                vec![WarningKind::AttributeValueMissingTerminatingQuote]
             );
         }
 
@@ -2255,7 +2255,7 @@ mod tests {
             );
 
             assert_eq!(offset, 4);
-            assert_eq!(warning_types, vec![WarningType::EmptyShorthandName]);
+            assert_eq!(warning_types, vec![WarningKind::EmptyShorthandName]);
         }
 
         #[test]
@@ -2280,7 +2280,7 @@ mod tests {
             );
 
             assert_eq!(offset, 7);
-            assert_eq!(warning_types, vec![WarningType::EmptyShorthandName]);
+            assert_eq!(warning_types, vec![WarningKind::EmptyShorthandName]);
         }
 
         #[test]
@@ -2314,7 +2314,7 @@ mod tests {
             assert!(element_attr.options().is_empty());
 
             assert_eq!(offset, 5);
-            assert_eq!(warning_types, vec![WarningType::EmptyShorthandName]);
+            assert_eq!(warning_types, vec![WarningKind::EmptyShorthandName]);
         }
 
         #[test]
@@ -2347,7 +2347,7 @@ mod tests {
             assert!(element_attr.options().is_empty());
 
             assert_eq!(offset, 12);
-            assert_eq!(warning_types, vec![WarningType::EmptyShorthandName]);
+            assert_eq!(warning_types, vec![WarningKind::EmptyShorthandName]);
         }
 
         #[test]
@@ -2378,7 +2378,7 @@ mod tests {
             assert!(element_attr.options().is_empty());
 
             assert_eq!(offset, 5);
-            assert_eq!(warning_types, vec![WarningType::EmptyShorthandName]);
+            assert_eq!(warning_types, vec![WarningKind::EmptyShorthandName]);
         }
 
         #[test]
@@ -2412,7 +2412,7 @@ mod tests {
             assert!(element_attr.options().is_empty());
 
             assert_eq!(offset, 6);
-            assert_eq!(warning_types, vec![WarningType::EmptyShorthandName]);
+            assert_eq!(warning_types, vec![WarningKind::EmptyShorthandName]);
         }
 
         #[test]

@@ -11,7 +11,7 @@ use crate::{
     inlines::InlineNode,
     span::MatchedItem,
     strings::CowStr,
-    warnings::{MatchAndWarnings, Warning, WarningType},
+    warnings::{MatchAndWarnings, Warning, WarningKind},
 };
 
 /// A delimited block that contains verbatim, raw, or comment text. The content
@@ -395,7 +395,7 @@ impl<'src> RawDelimitedBlock<'src> {
 
         warnings.insert(
             0,
-            Warning::new(delimiter.item, WarningType::UnterminatedDelimitedBlock),
+            Warning::new(delimiter.item, WarningKind::UnterminatedDelimitedBlock),
         );
 
         Some(MatchAndWarnings {
@@ -942,7 +942,7 @@ mod tests {
                         col: 1,
                         offset: 0,
                     },
-                    kind: WarningType::UnterminatedDelimitedBlock,
+                    kind: WarningKind::UnterminatedDelimitedBlock,
                 }]
             );
         }

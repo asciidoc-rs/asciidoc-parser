@@ -102,7 +102,7 @@ fn warn_records_a_warning_but_leaves_the_line_alone() {
     assert_eq!(warnings.len(), 1);
     assert_eq!(
         warnings[0].kind,
-        WarningType::SkippingReferenceToMissingAttribute {
+        WarningKind::SkippingReferenceToMissingAttribute {
             name: "name".to_string()
         }
     );
@@ -126,7 +126,7 @@ fn warn_locates_each_reference_across_multiple_lines() {
 
     assert_eq!(
         warnings[0].kind,
-        WarningType::SkippingReferenceToMissingAttribute {
+        WarningKind::SkippingReferenceToMissingAttribute {
             name: "alpha".to_string()
         }
     );
@@ -134,7 +134,7 @@ fn warn_locates_each_reference_across_multiple_lines() {
 
     assert_eq!(
         warnings[1].kind,
-        WarningType::SkippingReferenceToMissingAttribute {
+        WarningKind::SkippingReferenceToMissingAttribute {
             name: "beta".to_string()
         }
     );
@@ -142,7 +142,7 @@ fn warn_locates_each_reference_across_multiple_lines() {
 
     assert_eq!(
         warnings[2].kind,
-        WarningType::SkippingReferenceToMissingAttribute {
+        WarningKind::SkippingReferenceToMissingAttribute {
             name: "gamma".to_string()
         }
     );
@@ -199,7 +199,7 @@ fn warn_still_fires_for_a_doctitle_reference_that_is_never_defined() {
     assert_eq!(warnings.len(), 1);
     assert_eq!(
         warnings[0].kind,
-        WarningType::SkippingReferenceToMissingAttribute {
+        WarningKind::SkippingReferenceToMissingAttribute {
             name: "never-defined".to_string()
         }
     );

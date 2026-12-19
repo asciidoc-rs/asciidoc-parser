@@ -15,7 +15,7 @@ use crate::{
     parser::{InlineRenderer, ReferenceResolver, ReferenceWarnings, XrefSignifier},
     span::MatchedItem,
     strings::CowStr,
-    warnings::{MatchAndWarnings, Warning, WarningType},
+    warnings::{MatchAndWarnings, Warning, WarningKind},
 };
 
 /// **Block elements** form the main structure of an AsciiDoc document, starting
@@ -844,7 +844,7 @@ impl<'src> Block<'src> {
 
                 warnings.push(Warning::new(
                     metadata.source,
-                    WarningType::MissingBlockAfterTitleOrAttributeList,
+                    WarningKind::MissingBlockAfterTitleOrAttributeList,
                 ));
 
                 // If only blank lines follow the metadata, every later line
@@ -971,7 +971,7 @@ impl<'src> Block<'src> {
 
         let warnings = vec![Warning::new(
             source,
-            WarningType::MissingBlockAfterTitleOrAttributeList,
+            WarningKind::MissingBlockAfterTitleOrAttributeList,
         )];
 
         let item = SimpleBlock::parse(&metadata, parser).map_or(BlockParseOutcome::NoMatch, |mi| {
@@ -1105,7 +1105,7 @@ impl<'src> Block<'src> {
                     // warning.
                     warnings.push(Warning::new(
                         span,
-                        WarningType::DuplicateId { id: id.to_string() },
+                        WarningKind::DuplicateId { id: id.to_string() },
                     ));
                 }
             }
@@ -1668,7 +1668,7 @@ const STYLED_BLOCK_CONTEXTS: &[&str] = &[
 ];
 
 /// Diagnose a block that declared a style this parser does not recognize for
-/// its context, returning the [`WarningType`] to record or `None` when the
+/// its context, returning the [`WarningKind`] to record or `None` when the
 /// block has no style, the style is recognized, or the block's context is not
 /// one for which an unknown style is reported.
 ///
@@ -1676,7 +1676,7 @@ const STYLED_BLOCK_CONTEXTS: &[&str] = &[
 /// diagnostic only reports that the declared style had no effect. This mirrors
 /// Asciidoctor, which logs `unknown style for <context> block: <style>` at
 /// debug level and falls back to the block's context.
-fn unknown_block_style_warning(block: &Block<'_>) -> Option<WarningType> {
+fn unknown_block_style_warning(block: &Block<'_>) -> Option<WarningKind> {
     let style = block.declared_style()?;
     let context = block.raw_context();
     let context = context.as_ref();
@@ -1706,7 +1706,7 @@ fn unknown_block_style_warning(block: &Block<'_>) -> Option<WarningType> {
         return None;
     }
 
-    Some(WarningType::UnknownBlockStyle {
+    Some(WarningKind::UnknownBlockStyle {
         context: context.to_string(),
         style: style.to_string(),
     })
@@ -1775,11 +1775,11 @@ mod tests {
     mod unknown_block_style {
         use crate::{
             Parser,
-            warnings::{WarningSeverity, WarningType},
+            warnings::{WarningKind, WarningSeverity},
         };
 
         /// The single warning a parse produced, or `None` if there were none.
-        fn only_warning(input: &str) -> Option<(WarningSeverity, WarningType)> {
+        fn only_warning(input: &str) -> Option<(WarningSeverity, WarningKind)> {
             let doc = Parser::default().parse(input);
             let mut warnings = doc.warnings();
             let warning = warnings.next()?;
@@ -1797,7 +1797,7 @@ mod tests {
                 only_warning("[foo]\n--\nbar\n--\n"),
                 Some((
                     WarningSeverity::Debug,
-                    WarningType::UnknownBlockStyle {
+                    WarningKind::UnknownBlockStyle {
                         context: "open".to_string(),
                         style: "foo".to_string()
                     }
@@ -1811,7 +1811,7 @@ mod tests {
                 only_warning("[foo]\nbar\n"),
                 Some((
                     WarningSeverity::Debug,
-                    WarningType::UnknownBlockStyle {
+                    WarningKind::UnknownBlockStyle {
                         context: "paragraph".to_string(),
                         style: "foo".to_string()
                     }
@@ -1825,7 +1825,7 @@ mod tests {
                 only_warning("====\n[bar]\n--\nx\n--\n====\n"),
                 Some((
                     WarningSeverity::Debug,
-                    WarningType::UnknownBlockStyle {
+                    WarningKind::UnknownBlockStyle {
                         context: "open".to_string(),
                         style: "bar".to_string()
                     }

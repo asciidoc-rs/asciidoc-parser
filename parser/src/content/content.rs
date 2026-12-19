@@ -1858,8 +1858,10 @@ impl std::fmt::Debug for FootnoteDeferred {
     }
 }
 
-impl<'src> From<Span<'src>> for Content<'src> {
-    fn from(span: Span<'src>) -> Self {
+impl<'src> Content<'src> {
+    /// Builds a `Content` whose rendered text is `span`'s source text,
+    /// unchanged — i.e. content that has not been through substitution yet.
+    pub(crate) fn from_span(span: Span<'src>) -> Self {
         Self {
             original: span,
             rendered: CowStr::from(span.data()),
@@ -2094,13 +2096,13 @@ mod tests {
     mod is_empty {
         #[test]
         fn basic_empty_span() {
-            let content = crate::content::Content::from(crate::Span::default());
+            let content = crate::content::Content::from_span(crate::Span::default());
             assert!(content.is_empty());
         }
 
         #[test]
         fn basic_non_empty_span() {
-            let content = crate::content::Content::from(crate::Span::new("blah"));
+            let content = crate::content::Content::from_span(crate::Span::new("blah"));
             assert!(!content.is_empty());
         }
     }
@@ -2135,7 +2137,7 @@ mod tests {
 
         #[test]
         fn shows_the_deferred_state_only_when_there_is_one() {
-            let mut content = Content::from(Span::new("see <<a>>"));
+            let mut content = Content::from_span(Span::new("see <<a>>"));
 
             // The cross-reference-free case (the overwhelming majority) debugs
             // as a plain `original` + `rendered` pair.

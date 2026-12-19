@@ -54,7 +54,7 @@ include::example$ordered.adoc[tag=base-num]
                     },
                 },
                 blocks: &[Block::List(ListBlock {
-                    type_: ListType::Ordered,
+                    kind: ListType::Ordered,
                     items: &[
                         Block::ListItem(ListItem {
                             marker: ListItemMarker::ArabicNumeral(Span {
@@ -248,7 +248,7 @@ include::example$ordered.adoc[tag=base]
                     },
                 },
                 blocks: &[Block::List(ListBlock {
-                    type_: ListType::Ordered,
+                    kind: ListType::Ordered,
                     items: &[
                         Block::ListItem(ListItem {
                             marker: ListItemMarker::Dots(Span {
@@ -444,7 +444,7 @@ include::example$ordered.adoc[tag=base-num-start]
                     },
                 },
                 blocks: &[Block::List(ListBlock {
-                    type_: ListType::Ordered,
+                    kind: ListType::Ordered,
                     items: &[
                         Block::ListItem(ListItem {
                             marker: ListItemMarker::ArabicNumeral(Span {
@@ -637,7 +637,7 @@ The start value is always a positive integer value, even when using a different 
                     },
                 },
                 blocks: &[Block::List(ListBlock {
-                    type_: ListType::Ordered,
+                    kind: ListType::Ordered,
                     items: &[
                         Block::ListItem(ListItem {
                             marker: ListItemMarker::Dots(Span {
@@ -863,7 +863,7 @@ include::example$ordered.adoc[tag=reversed]
                     },
                 },
                 blocks: &[Block::List(ListBlock {
-                    type_: ListType::Ordered,
+                    kind: ListType::Ordered,
                     items: &[
                         Block::ListItem(ListItem {
                             marker: ListItemMarker::Dots(Span {
@@ -1077,7 +1077,7 @@ include::example$ordered.adoc[tag=base-t]
                     },
                 },
                 blocks: &[Block::List(ListBlock {
-                    type_: ListType::Ordered,
+                    kind: ListType::Ordered,
                     items: &[
                         Block::ListItem(ListItem {
                             marker: ListItemMarker::Dots(Span {
@@ -1294,7 +1294,7 @@ include::example$ordered.adoc[tag=nest]
                     },
                 },
                 blocks: &[Block::List(ListBlock {
-                    type_: ListType::Ordered,
+                    kind: ListType::Ordered,
                     items: &[
                         Block::ListItem(ListItem {
                             marker: ListItemMarker::Dots(Span {
@@ -1350,7 +1350,7 @@ include::example$ordered.adoc[tag=nest]
                                         offset: 11,
                                     }, style: SimpleBlockStyle::Paragraph, title_source: None, title: None, caption: None, number: None, anchor: None, anchor_reftext: None, attrlist: None, },),
                                 Block::List(ListBlock {
-                                    type_: ListType::Ordered,
+                                    kind: ListType::Ordered,
                                     items: &[
                                         Block::ListItem(ListItem {
                                             marker: ListItemMarker::Dots(Span {
@@ -1554,7 +1554,7 @@ include::example$ordered.adoc[tag=mix]
                     },
                 },
                 blocks: &[Block::List(ListBlock {
-                    type_: ListType::Ordered,
+                    kind: ListType::Ordered,
                     items: &[
                         Block::ListItem(ListItem {
                             marker: ListItemMarker::Dots(Span {
@@ -1579,7 +1579,7 @@ include::example$ordered.adoc[tag=mix]
                                         offset: 2,
                                     }, style: SimpleBlockStyle::Paragraph, title_source: None, title: None, caption: None, number: None, anchor: None, anchor_reftext: None, attrlist: None, },),
                                 Block::List(ListBlock {
-                                    type_: ListType::Unordered,
+                                    kind: ListType::Unordered,
                                     items: &[
                                         Block::ListItem(ListItem {
                                             marker: ListItemMarker::Asterisks(Span {
@@ -1721,7 +1721,7 @@ include::example$ordered.adoc[tag=mix]
                                         offset: 40,
                                     }, style: SimpleBlockStyle::Paragraph, title_source: None, title: None, caption: None, number: None, anchor: None, anchor_reftext: None, attrlist: None, },),
                                 Block::List(ListBlock {
-                                    type_: ListType::Unordered,
+                                    kind: ListType::Unordered,
                                     items: &[
                                         Block::ListItem(ListItem {
                                             marker: ListItemMarker::Asterisks(Span {
@@ -1874,7 +1874,7 @@ The description list page demonstrates how to xref:description.adoc#three-hybrid
                     },
                 },
                 blocks: &[Block::List(ListBlock {
-                    type_: ListType::Ordered,
+                    kind: ListType::Ordered,
                     items: &[
                         Block::ListItem(ListItem {
                             marker: ListItemMarker::Dots(Span {
@@ -1899,7 +1899,7 @@ The description list page demonstrates how to xref:description.adoc#three-hybrid
                                         offset: 2,
                                     }, style: SimpleBlockStyle::Paragraph, title_source: None, title: None, caption: None, number: None, anchor: None, anchor_reftext: None, attrlist: None, },),
                                 Block::List(ListBlock {
-                                    type_: ListType::Unordered,
+                                    kind: ListType::Unordered,
                                     items: &[
                                         Block::ListItem(ListItem {
                                             marker: ListItemMarker::Asterisks(Span {
@@ -2041,7 +2041,7 @@ The description list page demonstrates how to xref:description.adoc#three-hybrid
                                         offset: 48,
                                     }, style: SimpleBlockStyle::Paragraph, title_source: None, title: None, caption: None, number: None, anchor: None, anchor_reftext: None, attrlist: None, },),
                                 Block::List(ListBlock {
-                                    type_: ListType::Unordered,
+                                    kind: ListType::Unordered,
                                     items: &[
                                         Block::ListItem(ListItem {
                                             marker: ListItemMarker::Asterisks(Span {

@@ -102,7 +102,7 @@ fn macro_attrlist_warning_is_surfaced() {
                 col: 7,
                 offset: 6,
             },
-            kind: WarningType::EmptyAttributeValue,
+            kind: WarningKind::EmptyAttributeValue,
         }]
     );
 }

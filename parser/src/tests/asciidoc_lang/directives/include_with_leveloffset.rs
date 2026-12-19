@@ -317,8 +317,8 @@ fn absolute_offset_near_i32_max_does_not_overflow() {
     assert_eq!(
         warnings,
         vec![
-            WarningType::LeveloffsetExcludesAllHeadingLevels { offset: i32::MAX },
-            WarningType::SectionHeadingLevelOutOfRange {
+            WarningKind::LeveloffsetExcludesAllHeadingLevels { offset: i32::MAX },
+            WarningKind::SectionHeadingLevelOutOfRange {
                 level: i32::MAX,
                 clamped: 5
             },
@@ -346,9 +346,9 @@ fn relative_offset_accumulation_near_i32_max_does_not_overflow() {
     assert_eq!(
         warnings,
         vec![
-            WarningType::LeveloffsetExcludesAllHeadingLevels { offset: i32::MAX },
-            WarningType::LeveloffsetExcludesAllHeadingLevels { offset: i32::MAX },
-            WarningType::SectionHeadingLevelOutOfRange {
+            WarningKind::LeveloffsetExcludesAllHeadingLevels { offset: i32::MAX },
+            WarningKind::LeveloffsetExcludesAllHeadingLevels { offset: i32::MAX },
+            WarningKind::SectionHeadingLevelOutOfRange {
                 level: i32::MAX,
                 clamped: 5
             },
@@ -356,8 +356,8 @@ fn relative_offset_accumulation_near_i32_max_does_not_overflow() {
     );
 }
 
-// Collects the `WarningType` of every warning a parse produced, in order.
-fn warning_types(doc: &crate::Document) -> Vec<crate::warnings::WarningType> {
+// Collects the `WarningKind` of every warning a parse produced, in order.
+fn warning_types(doc: &crate::Document) -> Vec<crate::warnings::WarningKind> {
     doc.warnings().map(|w| w.kind.clone()).collect()
 }
 
@@ -383,7 +383,7 @@ fn positive_offset_clamps_overshooting_child_heading_once() {
 
     assert_eq!(
         warning_types(&doc),
-        vec![WarningType::SectionHeadingLevelOutOfRange {
+        vec![WarningKind::SectionHeadingLevelOutOfRange {
             level: 7,
             clamped: 5
         }]
@@ -405,7 +405,7 @@ fn negative_offset_clamps_real_section_up_to_one() {
     assert_eq!(section_levels(&doc), vec![(1, "Pulled Up".to_string())]);
     assert_eq!(
         warning_types(&doc),
-        vec![WarningType::SectionHeadingLevelOutOfRange {
+        vec![WarningKind::SectionHeadingLevelOutOfRange {
             level: -1,
             clamped: 1
         }]
@@ -430,7 +430,7 @@ fn document_title_with_nonpositive_offset_models_a_level_0_section() {
     assert_eq!(section_levels(&doc), vec![(0, "Orphan Title".to_string())]);
     assert_eq!(
         warning_types(&doc),
-        vec![WarningType::Level0SectionHeadingNotSupported]
+        vec![WarningKind::Level0SectionHeadingNotSupported]
     );
 }
 
@@ -465,8 +465,8 @@ fn offset_outside_usable_range_warns_when_set() {
     assert_eq!(
         warning_types(&high),
         vec![
-            WarningType::LeveloffsetExcludesAllHeadingLevels { offset: 6 },
-            WarningType::SectionHeadingLevelOutOfRange {
+            WarningKind::LeveloffsetExcludesAllHeadingLevels { offset: 6 },
+            WarningKind::SectionHeadingLevelOutOfRange {
                 level: 6,
                 clamped: 5
             },
@@ -482,8 +482,8 @@ fn offset_outside_usable_range_warns_when_set() {
     assert_eq!(
         warning_types(&low),
         vec![
-            WarningType::LeveloffsetExcludesAllHeadingLevels { offset: -5 },
-            WarningType::SectionHeadingLevelOutOfRange {
+            WarningKind::LeveloffsetExcludesAllHeadingLevels { offset: -5 },
+            WarningKind::SectionHeadingLevelOutOfRange {
                 level: 0,
                 clamped: 1
             },
@@ -501,8 +501,8 @@ fn impossible_offset_set_in_header_warns() {
     assert_eq!(
         warning_types(&doc),
         vec![
-            WarningType::LeveloffsetExcludesAllHeadingLevels { offset: 9 },
-            WarningType::SectionHeadingLevelOutOfRange {
+            WarningKind::LeveloffsetExcludesAllHeadingLevels { offset: 9 },
+            WarningKind::SectionHeadingLevelOutOfRange {
                 level: 10,
                 clamped: 5
             },
@@ -531,6 +531,6 @@ fn extreme_negative_relative_offset_is_applied_not_stored_as_absolute() {
     // is usable, so no impossible-offset or clamp warning follows.
     assert_eq!(
         warning_types(&doc),
-        vec![WarningType::LeveloffsetExcludesAllHeadingLevels { offset: i32::MAX }]
+        vec![WarningKind::LeveloffsetExcludesAllHeadingLevels { offset: i32::MAX }]
     );
 }

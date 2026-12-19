@@ -197,7 +197,7 @@ mod assignment {
         let crate::blocks::Block::List(list) = block else {
             panic!("Expected a list block, got {block:#?}");
         };
-        assert_eq!(list.type_(), crate::blocks::ListType::Description);
+        assert_eq!(list.kind(), crate::blocks::ListType::Description);
         assert!(blocks.next().is_none());
     }
 
@@ -515,7 +515,7 @@ mod assignment {
         assert_eq!(warnings.len(), 1);
         assert_eq!(
             warnings[0].kind,
-            WarningType::SkippingReferenceToMissingAttribute {
+            WarningKind::SkippingReferenceToMissingAttribute {
                 name: "version".to_string()
             }
         );
@@ -558,7 +558,7 @@ mod assignment {
         assert_eq!(warnings.len(), 1);
         assert_eq!(
             warnings[0].kind,
-            WarningType::SkippingReferenceToMissingAttribute {
+            WarningKind::SkippingReferenceToMissingAttribute {
                 name: "version".to_string()
             }
         );
@@ -1927,7 +1927,7 @@ mod interpolation {
         assert_eq!(warnings.len(), 1);
         assert_eq!(
             warnings[0].kind,
-            WarningType::SkippingReferenceToMissingAttribute {
+            WarningKind::SkippingReferenceToMissingAttribute {
                 name: "foobarbaz".to_string()
             }
         );
@@ -2335,7 +2335,7 @@ mod interpolation {
 
         let warnings: Vec<_> = doc.warnings().collect();
         assert_eq!(warnings.len(), 1);
-        assert_eq!(warnings[0].kind, WarningType::UnterminatedDelimitedBlock);
+        assert_eq!(warnings[0].kind, WarningKind::UnterminatedDelimitedBlock);
         assert_eq!(warnings[0].location.line(), 3);
     }
 

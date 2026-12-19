@@ -230,7 +230,7 @@ fn the_three_non_specialcharacters_bodies_still_consult_the_renderer() {
 /// being substituted an extra *time* rather than an extra *way*.
 fn renderer_calls_while_applying(source: &str) -> usize {
     let parser = Parser::default().with_inline_renderer(OrdinalRenderer::default());
-    let mut content = crate::content::Content::from(crate::Span::new(source));
+    let mut content = crate::content::Content::from_span(crate::Span::new(source));
 
     crate::content::SubstitutionGroup::Normal.apply(&mut content, &parser, None);
 
@@ -1988,7 +1988,7 @@ fn strong_over(children: Vec<InlineNode<'static>>) -> InlineNode<'static> {
 
 /// A `Content` carrying `inlines` as its inline tree.
 fn content_with(inlines: Vec<InlineNode<'static>>) -> Content<'static> {
-    let mut content = Content::from(Span::new("source"));
+    let mut content = Content::from_span(Span::new("source"));
     content.set_inlines(inlines);
     content
 }
@@ -2228,7 +2228,7 @@ fn a_passthrough_body_renders_under_every_order_its_own_list_can_name() {
         // The empty list, which renders the body untouched.
         ("pass:[]", ""),
     ] {
-        let mut content = crate::content::Content::from(crate::Span::new(source));
+        let mut content = crate::content::Content::from_span(crate::Span::new(source));
         crate::content::SubstitutionGroup::Normal.apply(&mut content, &parser, None);
 
         assert_eq!(content.rendered_str(), expected, "for {source:?}");

@@ -14,7 +14,7 @@
 use crate::{
     Span,
     document::Catalog,
-    warnings::{Warning, WarningType},
+    warnings::{Warning, WarningKind},
 };
 
 /// The cross-reference text style selected by the `xrefstyle` attribute.
@@ -307,7 +307,7 @@ impl<'src> ReferenceWarnings<'src> {
 
         self.doc.push(Warning::new(
             source,
-            WarningType::PossibleInvalidReference {
+            WarningKind::PossibleInvalidReference {
                 target: target.to_string(),
             },
         ));

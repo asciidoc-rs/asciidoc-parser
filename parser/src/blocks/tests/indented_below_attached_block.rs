@@ -21,7 +21,7 @@ fn outline<'a>(blocks: impl Iterator<Item = &'a Block<'a>>) -> String {
                 Block::Simple(simple) if simple.style() == SimpleBlockStyle::Literal => {
                     "literal".into()
                 }
-                Block::List(list) => match list.type_() {
+                Block::List(list) => match list.kind() {
                     ListType::Unordered => "ulist".into(),
                     ListType::Ordered => "olist".into(),
                     ListType::Description => "dlist".into(),

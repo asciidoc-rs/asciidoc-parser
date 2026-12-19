@@ -1675,7 +1675,7 @@ pub(super) fn build_link_node<'src>(
         // possible.
         parser.record_builder_diagnostic(
             slicer.root(),
-            crate::warnings::WarningType::UnsafeLinkSchemeRejected { target },
+            crate::warnings::WarningKind::UnsafeLinkSchemeRejected { target },
         );
 
         return None;

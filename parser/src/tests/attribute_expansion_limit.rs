@@ -8,7 +8,7 @@
 //! 64 MiB, API-only) bounds the total number of bytes attribute references
 //! splice into one parse. Past it, a reference — and every one after it — stays
 //! literal, with one
-//! [`MaxAttributeExpansionExceeded`](WarningType::MaxAttributeExpansionExceeded)
+//! [`MaxAttributeExpansionExceeded`](WarningKind::MaxAttributeExpansionExceeded)
 //! warning at the first reference refused.
 
 use crate::{
@@ -16,7 +16,7 @@ use crate::{
     blocks::{FindBlocks, IsBlock},
     parser::{ExpansionCharge, ModificationContext},
     tests::prelude::rendered_paragraphs,
-    warnings::WarningType,
+    warnings::WarningKind,
 };
 
 /// A parser whose attribute-expansion limit is `limit` bytes.
@@ -29,12 +29,12 @@ fn parser_with_limit(limit: &str) -> Parser {
 }
 
 /// The byte offset of every
-/// [`MaxAttributeExpansionExceeded`](WarningType::MaxAttributeExpansionExceeded)
+/// [`MaxAttributeExpansionExceeded`](WarningKind::MaxAttributeExpansionExceeded)
 /// warning in `doc`, paired with the limit it reports.
 fn expansion_warnings(doc: &crate::Document) -> Vec<(usize, usize)> {
     doc.warnings()
         .filter_map(|w| match &w.kind {
-            WarningType::MaxAttributeExpansionExceeded { limit } => {
+            WarningKind::MaxAttributeExpansionExceeded { limit } => {
                 Some((w.location.byte_offset(), *limit))
             }
             _ => None,
@@ -176,7 +176,7 @@ fn a_document_cannot_raise_or_remove_its_own_limit() {
 
         assert!(
             doc.warnings()
-                .any(|w| matches!(w.kind, WarningType::AttributeValueIsLocked { .. })),
+                .any(|w| matches!(w.kind, WarningKind::AttributeValueIsLocked { .. })),
             "entry {entry:?}"
         );
     }
@@ -185,7 +185,7 @@ fn a_document_cannot_raise_or_remove_its_own_limit() {
     let doc = Parser::default().parse(":max-attribute-expansion-size!:\n\ntext");
     assert!(
         doc.warnings()
-            .any(|w| matches!(w.kind, WarningType::AttributeValueIsLocked { .. }))
+            .any(|w| matches!(w.kind, WarningKind::AttributeValueIsLocked { .. }))
     );
 }
 

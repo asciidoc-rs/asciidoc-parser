@@ -309,7 +309,7 @@ fn has_target() {
     assert_eq!(
         mi.item,
         Block::Media(MediaBlock {
-            type_: MediaType::Image,
+            kind: MediaType::Image,
             target: Span {
                 data: "bar",
                 line: 1,
@@ -385,7 +385,7 @@ fn has_target_and_macro_attrlist() {
     assert_eq!(
         mi.item,
         Block::Media(MediaBlock {
-            type_: MediaType::Image,
+            kind: MediaType::Image,
             target: Span {
                 data: "bar",
                 line: 1,
@@ -457,7 +457,7 @@ fn warn_macro_attrlist_has_extra_comma() {
     assert_eq!(
         mi.item,
         Block::Media(MediaBlock {
-            type_: MediaType::Image,
+            kind: MediaType::Image,
             target: Span {
                 data: "bar",
                 line: 1,
@@ -534,7 +534,7 @@ fn warn_macro_attrlist_has_extra_comma() {
                 col: 12,
                 offset: 11,
             },
-            kind: WarningType::EmptyAttributeValue,
+            kind: WarningKind::EmptyAttributeValue,
         }]
     );
 }
@@ -553,7 +553,7 @@ fn has_title() {
     assert_eq!(
         mi.item,
         Block::Media(MediaBlock {
-            type_: MediaType::Image,
+            kind: MediaType::Image,
             target: Span {
                 data: "bar",
                 line: 2,
@@ -629,7 +629,7 @@ fn rejects_image_with_leading_space_in_target() {
     assert_eq!(
         mi.item,
         Block::List(ListBlock {
-            type_: ListType::Description,
+            kind: ListType::Description,
             items: &[Block::ListItem(ListItem {
                 marker: ListItemMarker::DefinedTerm {
                     term: Content {

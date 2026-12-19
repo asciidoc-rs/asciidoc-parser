@@ -21,7 +21,7 @@ use crate::{
         ReferenceWarning, ReferenceWarnings, ResolvedAttributes, SourceMap,
     },
     strings::CowStr,
-    warnings::{Warning, WarningType},
+    warnings::{Warning, WarningKind},
 };
 
 opaque_slice_iter! {
@@ -299,7 +299,7 @@ impl Document {
                     {
                         warnings.push(Warning::new(
                             block.span(),
-                            WarningType::AbstractBlockInBookWithoutDoctitle,
+                            WarningKind::AbstractBlockInBookWithoutDoctitle,
                         ));
                     }
                 }
@@ -325,7 +325,7 @@ impl Document {
             {
                 warnings.push(Warning::new(
                     first.span(),
-                    WarningType::NoInlineDoctypeCandidate,
+                    WarningKind::NoInlineDoctypeCandidate,
                 ));
             }
 
@@ -367,11 +367,11 @@ impl Document {
             if parser.attribute_expansion_exhausted()
                 && !warnings
                     .iter()
-                    .any(|w| matches!(w.kind, WarningType::MaxAttributeExpansionExceeded { .. }))
+                    .any(|w| matches!(w.kind, WarningKind::MaxAttributeExpansionExceeded { .. }))
             {
                 warnings.push(Warning::new(
                     root.slice(0..0),
-                    WarningType::MaxAttributeExpansionExceeded {
+                    WarningKind::MaxAttributeExpansionExceeded {
                         limit: parser.attribute_expansion_limit().unwrap_or_default(),
                     },
                 ));
@@ -525,14 +525,14 @@ impl Document {
     /// `showtitle`/`notitle` [document attribute] pair (which are
     /// complements), as of the end of parsing.
     ///
-    /// This mirrors [`Parser::resolve_show_title`] and is the accessor to use
-    /// on the *embed* path -- rendering a [`Document`] you already hold,
-    /// without a [`Parser`] in hand. Use it instead of reading `notitle` or
-    /// `showtitle` directly: `notitle` and `showtitle` are two spellings of
-    /// one toggle (assigning either updates the other, per
-    /// [Asciidoctor#3804]), and precedence between the two default-then-decide
-    /// how a raw read of just one name resolves. Re-deriving that precedence
-    /// from a direct attribute read is easy to get subtly wrong.
+    /// This is the accessor to use on the *embed* path -- rendering a
+    /// [`Document`] you already hold, without a [`Parser`] in hand. Use it
+    /// instead of reading `notitle` or `showtitle` directly: `notitle` and
+    /// `showtitle` are two spellings of one toggle (assigning either updates
+    /// the other, per [Asciidoctor#3804]), and precedence between the two
+    /// default-then-decide how a raw read of just one name resolves.
+    /// Re-deriving that precedence from a direct attribute read is easy to get
+    /// subtly wrong.
     ///
     /// `default_shown` decides the outcome when neither attribute is present:
     /// a standalone document shows its title by default, while embedded
@@ -540,7 +540,6 @@ impl Document {
     ///
     /// [document attribute]: https://docs.asciidoctor.org/asciidoc/latest/attributes/document-attributes/
     /// [Asciidoctor#3804]: https://github.com/asciidoctor/asciidoctor/issues/3804
-    /// [`Parser::resolve_show_title`]: crate::Parser::resolve_show_title
     pub fn show_title(&self, default_shown: bool) -> bool {
         self.internal
             .borrow_dependent()
@@ -738,7 +737,7 @@ impl Document {
     /// [`Parser::parse_deferred`], which does not auto-resolve.
     ///
     /// Each unresolved target is also recorded on the document as a
-    /// [`WarningType::PossibleInvalidReference`] warning, so a host that reads
+    /// [`WarningKind::PossibleInvalidReference`] warning, so a host that reads
     /// [`warnings()`](Self::warnings) sees it alongside every other parse-time
     /// diagnostic. Because each sweep is independent, those warnings replace
     /// (rather than accumulate on top of) any left by an earlier sweep.
@@ -867,7 +866,7 @@ fn replace_reference_warnings<'src>(
     sweep_warnings: &mut Vec<Warning<'src>>,
 ) {
     document_warnings
-        .retain(|warning| !matches!(warning.kind, WarningType::PossibleInvalidReference { .. }));
+        .retain(|warning| !matches!(warning.kind, WarningKind::PossibleInvalidReference { .. }));
 
     document_warnings.append(sweep_warnings);
 
@@ -1737,7 +1736,7 @@ mod tests {
                         col: 1,
                         offset: 53,
                     },
-                    kind: WarningType::DocumentHeaderNotTerminated,
+                    kind: WarningKind::DocumentHeaderNotTerminated,
                 },],
                 source_map: SourceMap(&[]),
                 catalog: Catalog::default(),
@@ -1840,7 +1839,7 @@ mod tests {
                             rendered: "Section Title",
                         },
                         blocks: &[Block::Media(MediaBlock {
-                            type_: MediaType::Image,
+                            kind: MediaType::Image,
                             target: Span {
                                 data: "bar",
                                 line: 8,
@@ -1918,7 +1917,7 @@ mod tests {
                             col: 1,
                             offset: 53,
                         },
-                        kind: WarningType::DocumentHeaderNotTerminated,
+                        kind: WarningKind::DocumentHeaderNotTerminated,
                     },
                     Warning {
                         location: Span {
@@ -1927,7 +1926,7 @@ mod tests {
                             col: 12,
                             offset: 100,
                         },
-                        kind: WarningType::EmptyAttributeValue,
+                        kind: WarningKind::EmptyAttributeValue,
                     },
                 ],
                 source_map: SourceMap(&[]),

@@ -148,7 +148,7 @@ Roads? Where we're going, we don't need roads.
     assert_eq!(
         block,
         Block::Quote(QuoteBlock {
-            type_: QuoteBlockType::Quote,
+            kind: QuoteBlockType::Quote,
             content_model: ContentModel::Simple,
             content: Some(Content {
                 original: Span {
@@ -221,7 +221,7 @@ Roads? Where we're going, we don't need roads.
     assert_eq!(
         block,
         Block::Quote(QuoteBlock {
-            type_: QuoteBlockType::Quote,
+            kind: QuoteBlockType::Quote,
             content_model: ContentModel::Simple,
             content: Some(Content {
                 original: Span {

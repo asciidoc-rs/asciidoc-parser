@@ -15,7 +15,7 @@ use crate::{
     parser::DeferredWarning,
     span::MatchedItem,
     strings::CowStr,
-    warnings::{MatchAndWarnings, Warning, WarningType},
+    warnings::{MatchAndWarnings, Warning, WarningKind},
 };
 
 opaque_slice_iter! {
@@ -129,7 +129,7 @@ impl<'src> Header<'src> {
                 // delimiter. This mirrors the body-level comment block path,
                 // which reports the same `UnterminatedDelimitedBlock` warning.
                 if !terminated {
-                    warnings.push(Warning::new(line, WarningType::UnterminatedDelimitedBlock));
+                    warnings.push(Warning::new(line, WarningKind::UnterminatedDelimitedBlock));
                 }
 
                 source = after;
@@ -328,7 +328,7 @@ impl<'src> Header<'src> {
                 // and the `= …` heading is modeled as a level-0 section
                 // (Asciidoctor's `sect0`, rendered as an `<h1>`). Under any
                 // doctype other than `book`, `SectionBlock::parse` also raises
-                // `WarningType::Level0SectionHeadingNotSupported` for it.
+                // `WarningKind::Level0SectionHeadingNotSupported` for it.
                 //
                 // `source` is left pointing at the block-title line (it is not
                 // advanced), so the header span ends above it and the body
@@ -408,7 +408,7 @@ impl<'src> Header<'src> {
                 source = line_mi.after;
             } else {
                 if title.is_some() {
-                    warnings.push(Warning::new(line, WarningType::DocumentHeaderNotTerminated));
+                    warnings.push(Warning::new(line, WarningKind::DocumentHeaderNotTerminated));
                 }
                 break;
             }
@@ -1465,7 +1465,7 @@ fn build_title<'src>(location: Span<'src>, parser: &Parser) -> BuiltTitle<'src> 
     let render_context = parser.render_context();
     let text = inline_builder::fold_html(&tree, &*parser.renderer, &render_context);
 
-    let mut content = Content::from(location);
+    let mut content = Content::from_span(location);
     content.set_rendered(text);
     content.set_inlines(tree);
 
@@ -2046,7 +2046,7 @@ mod tests {
         assert_eq!(warnings.len(), 1);
         assert_eq!(
             warnings.first().unwrap().kind,
-            WarningType::DuplicateId {
+            WarningKind::DuplicateId {
                 id: "dup".to_string()
             }
         );
@@ -3543,7 +3543,7 @@ mod tests {
                 assert_eq!(warnings.len(), 1, "source: {source:?}");
                 assert_eq!(
                     warnings[0].kind,
-                    WarningType::SkippingReferenceToMissingAttribute {
+                    WarningKind::SkippingReferenceToMissingAttribute {
                         name: attr_name.to_string()
                     },
                     "source: {source:?}",
@@ -3570,7 +3570,7 @@ mod tests {
             assert_eq!(warnings.len(), 1);
             assert_eq!(
                 warnings[0].kind,
-                WarningType::SkippingReferenceToMissingAttribute {
+                WarningKind::SkippingReferenceToMissingAttribute {
                     name: "subtitle".to_string()
                 },
             );
@@ -3604,7 +3604,7 @@ mod tests {
             assert_eq!(warnings.len(), 1);
             assert_eq!(
                 warnings[0].kind,
-                WarningType::SkippingReferenceToMissingAttribute {
+                WarningKind::SkippingReferenceToMissingAttribute {
                     name: "version".to_string()
                 },
             );
@@ -3639,7 +3639,7 @@ mod tests {
                 assert_eq!(warnings.len(), 1, "source: {source:?}");
                 assert_eq!(
                     warnings[0].kind,
-                    WarningType::UnsafeLinkSchemeRejected {
+                    WarningKind::UnsafeLinkSchemeRejected {
                         target: "javascript:alert(1)".to_string()
                     },
                     "source: {source:?}",

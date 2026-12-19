@@ -260,7 +260,7 @@ impl std::fmt::Debug for InterpretedValue {
 
 impl InterpretedValue {
     fn from_raw_value(raw_value: &Span<'_>, parser: &Parser) -> Self {
-        let mut content = Content::from(*raw_value);
+        let mut content = Content::from_span(*raw_value);
 
         // Fold any soft-wrap (`\`) or legacy (`+`) line continuation. When
         // there is no continuation marker, the value is a plain single
@@ -294,9 +294,9 @@ impl InterpretedValue {
                 Some(subs) => {
                     let (group, _invalid) = SubstitutionGroup::from_custom_string(None, subs);
                     let mut inner_content = if folded.is_none() {
-                        Content::from(raw_value.slice(inner_match.range()))
+                        Content::from_span(raw_value.slice(inner_match.range()))
                     } else {
-                        let mut content = Content::from(*raw_value);
+                        let mut content = Content::from_span(*raw_value);
                         content.rendered = CowStr::from(inner.to_owned());
                         content
                     };
@@ -1396,7 +1396,7 @@ mod tests {
 
         assert_eq!(
             warning1.kind,
-            WarningType::AttributeValueIsLocked {
+            WarningKind::AttributeValueIsLocked {
                 name: "agreed".to_owned()
             }
         );
@@ -1585,7 +1585,7 @@ mod tests {
 
         assert_eq!(
             warning.kind,
-            WarningType::SkippingReferenceToMissingAttribute {
+            WarningKind::SkippingReferenceToMissingAttribute {
                 name: "x".to_string()
             },
         );
@@ -1616,7 +1616,7 @@ mod tests {
 
         assert_eq!(
             warning.kind,
-            WarningType::SkippingReferenceToMissingAttribute {
+            WarningKind::SkippingReferenceToMissingAttribute {
                 name: "x".to_string()
             },
         );

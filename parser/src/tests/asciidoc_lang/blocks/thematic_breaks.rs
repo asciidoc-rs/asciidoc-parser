@@ -32,7 +32,7 @@ The result of <<ex-rule>> is displayed below.
 
     // A line of three single quotation marks inserts a thematic break.
     let doc = Parser::default().parse("'''");
-    assert_eq!(first_break(&doc).type_(), BreakType::Thematic);
+    assert_eq!(first_break(&doc).kind(), BreakType::Thematic);
 }
 
 #[test]
@@ -70,7 +70,7 @@ As with Markdown, spaces between the characters is optional.
     for src in ["---", "- - -", "***", "* * *"] {
         let doc = Parser::default().parse(src);
         assert_eq!(
-            first_break(&doc).type_(),
+            first_break(&doc).kind(),
             BreakType::Thematic,
             "{src:?} should be a thematic break"
         );

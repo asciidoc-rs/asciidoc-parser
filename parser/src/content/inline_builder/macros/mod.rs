@@ -1321,7 +1321,7 @@ mod tests {
         inlines::{CharRef, InlineNode, Ref, RefVariant},
         parser::{HtmlInlineRenderer, ModificationContext},
         strings::CowStr,
-        warnings::WarningType,
+        warnings::WarningKind,
     };
 
     // Several tests below call `build_for_group` directly rather than going
@@ -1505,7 +1505,7 @@ mod tests {
             ("xref:sec[{product} < y,role=hl] here", "Widget < y"),
             ("xref:sec[{product} &lt; y,role=hl] here", "Widget &lt; y"),
         ] {
-            let mut content = Content::from(Span::new(source));
+            let mut content = Content::from_span(Span::new(source));
             escaping_last.apply(&mut content, &parser, None);
 
             let nodes = build_for_group(
@@ -1859,10 +1859,10 @@ mod tests {
         assert_eq!(
             builder_warnings,
             [
-                WarningType::UnsafeLinkSchemeRejected {
+                WarningKind::UnsafeLinkSchemeRejected {
                     target: "javascript:alert(1)".to_string()
                 },
-                WarningType::DuplicateId {
+                WarningKind::DuplicateId {
                     id: "dup".to_string()
                 },
             ]
@@ -1900,10 +1900,10 @@ mod tests {
         assert_eq!(
             builder_warnings,
             [
-                WarningType::DuplicateId {
+                WarningKind::DuplicateId {
                     id: "dup".to_string()
                 },
-                WarningType::UnsafeLinkSchemeRejected {
+                WarningKind::UnsafeLinkSchemeRejected {
                     target: "javascript:alert(1)".to_string()
                 },
             ]

@@ -479,7 +479,7 @@ include::example$section.adoc[tag=content]
                         col: 1,
                         offset: 18,
                     },
-                    kind: WarningType::Level0SectionHeadingNotSupported,
+                    kind: WarningKind::Level0SectionHeadingNotSupported,
                 },
                 Warning {
                     location: Span {
@@ -488,7 +488,7 @@ include::example$section.adoc[tag=content]
                         col: 1,
                         offset: 82,
                     },
-                    kind: WarningType::SectionHeadingLevelSkipped {
+                    kind: WarningKind::SectionHeadingLevelSkipped {
                         expected: 1,
                         found: 3
                     },

@@ -11,7 +11,7 @@ use crate::{
         ExpansionCharge, InlineRenderer, RenderContext, SpecialCharacter, attribute_lookup_name,
     },
     strings::CowStr,
-    warnings::WarningType,
+    warnings::WarningKind,
 };
 
 /// Each substitution type replaces characters, markup, attribute references,
@@ -288,7 +288,7 @@ impl<'p> AttributeReplacer<'p> {
     fn record_missing_reference(&self, caps: &Captures<'_>, attr_name: &str) {
         self.parser.record_substitution_warning(
             self.warning_source(caps),
-            WarningType::SkippingReferenceToMissingAttribute {
+            WarningKind::SkippingReferenceToMissingAttribute {
                 name: attr_name.to_string(),
             },
         );
@@ -633,7 +633,7 @@ pub(crate) fn substitute_attributes_in_reftext<'src>(
         return reftext.data().into();
     }
 
-    let mut content = Content::from(reftext);
+    let mut content = Content::from_span(reftext);
     apply_attributes(&mut content, parser, SplicedValueEscaping::Verbatim);
     CowStr::from(content.rendered.to_string())
 }
@@ -651,7 +651,7 @@ mod tests {
 
         #[test]
         fn empty() {
-            let mut content = Content::from(crate::Span::default());
+            let mut content = Content::from_span(crate::Span::default());
             let p = Parser::default();
             apply_special_characters(&mut content, &*p.renderer, &p.render_context());
             assert!(content.is_empty());
@@ -660,7 +660,7 @@ mod tests {
 
         #[test]
         fn basic_non_empty_span() {
-            let mut content = Content::from(crate::Span::new("blah"));
+            let mut content = Content::from_span(crate::Span::new("blah"));
             let p = Parser::default();
             apply_special_characters(&mut content, &*p.renderer, &p.render_context());
             assert!(!content.is_empty());
@@ -669,7 +669,7 @@ mod tests {
 
         #[test]
         fn match_lt_and_gt() {
-            let mut content = Content::from(crate::Span::new("bl<ah>"));
+            let mut content = Content::from_span(crate::Span::new("bl<ah>"));
             let p = Parser::default();
             apply_special_characters(&mut content, &*p.renderer, &p.render_context());
             assert!(!content.is_empty());
@@ -678,7 +678,7 @@ mod tests {
 
         #[test]
         fn match_amp() {
-            let mut content = Content::from(crate::Span::new("bl<a&h>"));
+            let mut content = Content::from_span(crate::Span::new("bl<a&h>"));
             let p = Parser::default();
             apply_special_characters(&mut content, &*p.renderer, &p.render_context());
             assert!(!content.is_empty());
@@ -698,7 +698,7 @@ mod tests {
 
         #[test]
         fn empty() {
-            let mut content = Content::from(crate::Span::default());
+            let mut content = Content::from_span(crate::Span::default());
             let p = Parser::default();
             SubstitutionGroup::Custom(vec![SubstitutionStep::Quotes]).apply(&mut content, &p, None);
             assert!(content.is_empty());
@@ -707,7 +707,7 @@ mod tests {
 
         #[test]
         fn basic_non_empty_span() {
-            let mut content = Content::from(crate::Span::new("blah"));
+            let mut content = Content::from_span(crate::Span::new("blah"));
             let p = Parser::default();
             SubstitutionGroup::Custom(vec![SubstitutionStep::Quotes]).apply(&mut content, &p, None);
             assert!(!content.is_empty());
@@ -716,7 +716,7 @@ mod tests {
 
         #[test]
         fn ignore_lt_and_gt() {
-            let mut content = Content::from(crate::Span::new("bl<ah>"));
+            let mut content = Content::from_span(crate::Span::new("bl<ah>"));
             let p = Parser::default();
             SubstitutionGroup::Custom(vec![SubstitutionStep::Quotes]).apply(&mut content, &p, None);
             assert!(!content.is_empty());
@@ -725,7 +725,7 @@ mod tests {
 
         #[test]
         fn strong_word() {
-            let mut content = Content::from(crate::Span::new("One *word* is strong."));
+            let mut content = Content::from_span(crate::Span::new("One *word* is strong."));
             let p = Parser::default();
             SubstitutionGroup::Custom(vec![SubstitutionStep::Quotes]).apply(&mut content, &p, None);
             assert!(!content.is_empty());
@@ -737,7 +737,7 @@ mod tests {
 
         #[test]
         fn marked_string_with_id() {
-            let mut content = Content::from(crate::Span::new(r#"[#id]#a few words#"#));
+            let mut content = Content::from_span(crate::Span::new(r#"[#id]#a few words#"#));
             let p = Parser::default();
             SubstitutionGroup::Custom(vec![SubstitutionStep::Quotes]).apply(&mut content, &p, None);
             assert!(!content.is_empty());
@@ -775,7 +775,7 @@ mod tests {
             // rather than assuming a single byte.
             for leading in ["€", "中", "🎉"] {
                 let source = format!("{leading}`code``");
-                let mut content = Content::from(crate::Span::new(&source));
+                let mut content = Content::from_span(crate::Span::new(&source));
                 let p = Parser::default();
 
                 // Must not panic on the multi-byte leading character.
@@ -795,7 +795,7 @@ mod tests {
             // look-ahead skips the backslash plus the following backtick (both
             // ASCII, so two bytes). Exercises the escape branch of the skip
             // width and confirms the escaped text is preserved verbatim.
-            let mut content = Content::from(crate::Span::new(r"\`code``"));
+            let mut content = Content::from_span(crate::Span::new(r"\`code``"));
             let p = Parser::default();
 
             SubstitutionGroup::Custom(vec![SubstitutionStep::Quotes]).apply(&mut content, &p, None);
@@ -814,7 +814,7 @@ mod tests {
 
         #[test]
         fn empty() {
-            let mut content = Content::from(crate::Span::default());
+            let mut content = Content::from_span(crate::Span::default());
             let p = Parser::default();
             apply_attributes(&mut content, &p, SplicedValueEscaping::Verbatim);
             assert!(content.is_empty());
@@ -823,7 +823,7 @@ mod tests {
 
         #[test]
         fn basic_non_empty_span() {
-            let mut content = Content::from(crate::Span::new("blah"));
+            let mut content = Content::from_span(crate::Span::new("blah"));
             let p = Parser::default();
             apply_attributes(&mut content, &p, SplicedValueEscaping::Verbatim);
             assert!(!content.is_empty());
@@ -832,7 +832,7 @@ mod tests {
 
         #[test]
         fn ignore_non_match() {
-            let mut content = Content::from(crate::Span::new("bl{ah}"));
+            let mut content = Content::from_span(crate::Span::new("bl{ah}"));
             let p = Parser::default();
             apply_attributes(&mut content, &p, SplicedValueEscaping::Verbatim);
             assert!(!content.is_empty());
@@ -844,7 +844,7 @@ mod tests {
             // `ah` is a valid attribute name but is unset. An escaped reference
             // still has its backslash removed and is passed through literally,
             // matching Asciidoctor (see issue #667).
-            let mut content = Content::from(crate::Span::new("bl\\{ah}"));
+            let mut content = Content::from_span(crate::Span::new("bl\\{ah}"));
             let p = Parser::default();
             apply_attributes(&mut content, &p, SplicedValueEscaping::Verbatim);
             assert!(!content.is_empty());
@@ -853,7 +853,7 @@ mod tests {
 
         #[test]
         fn replace_sp_match() {
-            let mut content = Content::from(crate::Span::new("bl{sp}ah"));
+            let mut content = Content::from_span(crate::Span::new("bl{sp}ah"));
             let p = Parser::default();
             apply_attributes(&mut content, &p, SplicedValueEscaping::Verbatim);
             assert!(!content.is_empty());
@@ -862,7 +862,7 @@ mod tests {
 
         #[test]
         fn ignore_escaped_sp_match() {
-            let mut content = Content::from(crate::Span::new("bl\\{sp}ah"));
+            let mut content = Content::from_span(crate::Span::new("bl\\{sp}ah"));
             let p = Parser::default();
             apply_attributes(&mut content, &p, SplicedValueEscaping::Verbatim);
             assert!(!content.is_empty());
@@ -871,7 +871,7 @@ mod tests {
 
         #[test]
         fn counter_directive_displays_and_advances() {
-            let mut content = Content::from(crate::Span::new("{counter:n}-{counter:n}"));
+            let mut content = Content::from_span(crate::Span::new("{counter:n}-{counter:n}"));
             let p = Parser::default();
             apply_attributes(&mut content, &p, SplicedValueEscaping::Verbatim);
             assert_eq!(content.rendered, CowStr::from("1-2".to_string()));
@@ -879,7 +879,7 @@ mod tests {
 
         #[test]
         fn counter2_directive_advances_silently() {
-            let mut content = Content::from(crate::Span::new("{counter2:n}{counter:n}"));
+            let mut content = Content::from_span(crate::Span::new("{counter2:n}{counter:n}"));
             let p = Parser::default();
             apply_attributes(&mut content, &p, SplicedValueEscaping::Verbatim);
             assert_eq!(content.rendered, CowStr::from("2".to_string()));
@@ -887,7 +887,7 @@ mod tests {
 
         #[test]
         fn escaped_counter_directive_is_literal_and_does_not_advance() {
-            let mut content = Content::from(crate::Span::new("\\{counter:n} {counter:n}"));
+            let mut content = Content::from_span(crate::Span::new("\\{counter:n} {counter:n}"));
             let p = Parser::default();
             apply_attributes(&mut content, &p, SplicedValueEscaping::Verbatim);
             assert_eq!(content.rendered, CowStr::from("{counter:n} 1".to_string()));
@@ -905,7 +905,7 @@ mod tests {
                 crate::parser::ModificationContext::Anywhere,
             );
 
-            let mut content = Content::from(crate::Span::new("\\{group-id\\}"));
+            let mut content = Content::from_span(crate::Span::new("\\{group-id\\}"));
             apply_attributes(&mut content, &p, SplicedValueEscaping::Verbatim);
             assert_eq!(content.rendered, CowStr::from("{group-id}".to_string()));
         }
@@ -921,7 +921,7 @@ mod tests {
                 crate::parser::ModificationContext::Anywhere,
             );
 
-            let mut content = Content::from(crate::Span::new("{group-id\\}"));
+            let mut content = Content::from_span(crate::Span::new("{group-id\\}"));
             apply_attributes(&mut content, &p, SplicedValueEscaping::Verbatim);
             assert_eq!(content.rendered, CowStr::from("{group-id}".to_string()));
         }
@@ -932,7 +932,7 @@ mod tests {
             // (`{counter:n\}`) emits the reference literally
             // (without the backslash) and does not advance the
             // counter, so the following unescaped reference is `1`.
-            let mut content = Content::from(crate::Span::new("{counter:n\\} {counter:n}"));
+            let mut content = Content::from_span(crate::Span::new("{counter:n\\} {counter:n}"));
             let p = Parser::default();
             apply_attributes(&mut content, &p, SplicedValueEscaping::Verbatim);
             assert_eq!(content.rendered, CowStr::from("{counter:n} 1".to_string()));
@@ -947,7 +947,7 @@ mod tests {
                 content::{Content, SubstitutionGroup, apply_attributes},
                 parser::ModificationContext,
                 tests::prelude::*,
-                warnings::WarningType,
+                warnings::WarningKind,
             };
 
             fn parser_with_mode(mode: &str) -> Parser {
@@ -959,7 +959,7 @@ mod tests {
             }
 
             fn render(text: &str, parser: &Parser) -> String {
-                let mut content = Content::from(crate::Span::new(text));
+                let mut content = Content::from_span(crate::Span::new(text));
                 apply_attributes(&mut content, parser, SplicedValueEscaping::Verbatim);
                 content.rendered.to_string()
             }
@@ -1093,7 +1093,7 @@ mod tests {
                 assert_eq!(warnings.len(), 1);
                 assert_eq!(
                     warnings[0].warning,
-                    WarningType::SkippingReferenceToMissingAttribute {
+                    WarningKind::SkippingReferenceToMissingAttribute {
                         name: "name".to_string()
                     }
                 );
@@ -1124,7 +1124,7 @@ mod tests {
                 assert_eq!(warnings.len(), 1);
                 assert_eq!(
                     warnings[0].warning,
-                    WarningType::SkippingReferenceToMissingAttribute {
+                    WarningKind::SkippingReferenceToMissingAttribute {
                         name: "missing".to_string()
                     }
                 );
@@ -1137,7 +1137,7 @@ mod tests {
                 // line.
                 let p = parser_with_mode("drop-line");
                 let text = "first {alpha} line\nsecond {beta} line";
-                let mut content = Content::from(Span::new(text));
+                let mut content = Content::from_span(Span::new(text));
                 SubstitutionGroup::Normal.apply(&mut content, &p, None);
 
                 let warnings = p.take_substitution_warnings();
@@ -1154,7 +1154,7 @@ mod tests {
                 // misreporting a location.
                 let p = parser_with_mode("drop-line");
                 let text = "x {foo} y";
-                let mut content = Content::from(Span::new(text));
+                let mut content = Content::from_span(Span::new(text));
                 apply_attributes(&mut content, &p, SplicedValueEscaping::Verbatim);
 
                 let warnings = p.take_substitution_warnings();
@@ -1172,7 +1172,7 @@ mod tests {
                 assert_eq!(warnings.len(), 1);
                 assert_eq!(
                     warnings[0].warning,
-                    WarningType::SkippingReferenceToMissingAttribute {
+                    WarningKind::SkippingReferenceToMissingAttribute {
                         name: "name".to_string()
                     }
                 );
@@ -1211,7 +1211,7 @@ mod tests {
             fn warn_points_at_the_precise_reference() {
                 let p = parser_with_mode("warn");
                 let text = "Hello, {name}!";
-                let mut content = Content::from(Span::new(text));
+                let mut content = Content::from_span(Span::new(text));
                 SubstitutionGroup::Normal.apply(&mut content, &p, None);
 
                 let warnings = p.take_substitution_warnings();
@@ -1223,7 +1223,7 @@ mod tests {
             fn warn_locates_multiple_references_on_one_line() {
                 let p = parser_with_mode("warn");
                 let text = "a {x} b {y} c";
-                let mut content = Content::from(Span::new(text));
+                let mut content = Content::from_span(Span::new(text));
                 SubstitutionGroup::Normal.apply(&mut content, &p, None);
 
                 let warnings = p.take_substitution_warnings();
@@ -1243,7 +1243,7 @@ mod tests {
                 // the shared whole-block span.
                 let p = parser_with_mode("warn");
                 let text = "first {alpha} line\nsecond {beta} line\nthird {gamma} line";
-                let mut content = Content::from(Span::new(text));
+                let mut content = Content::from_span(Span::new(text));
                 SubstitutionGroup::Normal.apply(&mut content, &p, None);
 
                 let warnings = p.take_substitution_warnings();
@@ -1257,7 +1257,7 @@ mod tests {
             fn warn_distinguishes_repeated_reference_occurrences() {
                 let p = parser_with_mode("warn");
                 let text = "{dup} and again {dup}";
-                let mut content = Content::from(Span::new(text));
+                let mut content = Content::from_span(Span::new(text));
                 SubstitutionGroup::Normal.apply(&mut content, &p, None);
 
                 let warnings = p.take_substitution_warnings();
@@ -1279,7 +1279,7 @@ mod tests {
                 // reference's *original* source offset.
                 let p = parser_with_mode("warn");
                 let text = "a < b {foo} c";
-                let mut content = Content::from(Span::new(text));
+                let mut content = Content::from_span(Span::new(text));
                 SubstitutionGroup::Normal.apply(&mut content, &p, None);
 
                 // Sanity check that the earlier step really did shift offsets.
@@ -1297,7 +1297,7 @@ mod tests {
                 // `*bold*` in markup ahead of the attributes step.
                 let p = parser_with_mode("warn");
                 let text = "*bold* {foo}";
-                let mut content = Content::from(Span::new(text));
+                let mut content = Content::from_span(Span::new(text));
                 SubstitutionGroup::Normal.apply(&mut content, &p, None);
 
                 assert!(content.rendered().contains("<strong>"));
@@ -1315,7 +1315,7 @@ mod tests {
                 // misreporting a location.
                 let p = parser_with_mode("warn");
                 let text = "x {foo} y";
-                let mut content = Content::from(Span::new(text));
+                let mut content = Content::from_span(Span::new(text));
                 apply_attributes(&mut content, &p, SplicedValueEscaping::Verbatim);
 
                 let warnings = p.take_substitution_warnings();
@@ -1338,7 +1338,7 @@ mod tests {
         /// characters had already been substituted), applies the callouts step,
         /// and returns the resulting rendered text.
         fn render_callouts(text: &str, parser: &Parser) -> String {
-            let mut content = Content::from(crate::Span::new(text));
+            let mut content = Content::from_span(crate::Span::new(text));
 
             // `Content::from` copies the source verbatim into `rendered`, which
             // is exactly the post-special-characters state we want to exercise.
@@ -1352,7 +1352,7 @@ mod tests {
 
         #[test]
         fn empty() {
-            let mut content = Content::from(crate::Span::default());
+            let mut content = Content::from_span(crate::Span::default());
             let p = Parser::default();
             SubstitutionGroup::Custom(vec![SubstitutionStep::Callouts]).apply(
                 &mut content,
@@ -1486,7 +1486,7 @@ mod tests {
         #[test]
         fn custom_line_comment_prefix() {
             // `line-comment=%` (Erlang). Only `%` is recognized as a prefix.
-            let mut content = Content::from(crate::Span::new("hello() -> % &lt;1&gt;"));
+            let mut content = Content::from_span(crate::Span::new("hello() -> % &lt;1&gt;"));
             let attrlist = crate::attributes::Attrlist::parse(
                 crate::Span::new("source,erlang,line-comment=%"),
                 &Parser::default(),
@@ -1510,7 +1510,7 @@ mod tests {
         fn disabled_line_comment_preserves_leading_chars() {
             // `line-comment=` (empty) disables prefix recognition, so the `--`
             // before the callout is preserved verbatim.
-            let mut content = Content::from(crate::Span::new("-- &lt;1&gt;"));
+            let mut content = Content::from_span(crate::Span::new("-- &lt;1&gt;"));
             let attrlist = crate::attributes::Attrlist::parse(
                 crate::Span::new("source,asciidoc,line-comment="),
                 &Parser::default(),

@@ -219,12 +219,6 @@ impl<'a> From<CowStr<'a>> for Cow<'a, str> {
     }
 }
 
-impl<'a> From<Cow<'a, char>> for CowStr<'a> {
-    fn from(s: Cow<'a, char>) -> Self {
-        (*s).into()
-    }
-}
-
 impl Deref for CowStr<'_> {
     type Target = str;
 
@@ -599,23 +593,6 @@ mod tests {
             let expected: Cow<str> = Cow::Owned(s.to_string());
             assert_eq!(actual, expected);
             assert!(variant_eq(&actual, &expected));
-        }
-
-        #[test]
-        fn cow_char_to_cow_str() {
-            let c = 'c';
-            let cow: Cow<char> = Cow::Owned(c);
-            let actual = CowStr::from(cow);
-            let expected = CowStr::from(c);
-            assert_eq!(actual, expected);
-            assert!(variant_eq(&actual.0, &expected.0));
-
-            let c = 'c';
-            let cow: Cow<char> = Cow::Borrowed(&c);
-            let actual = CowStr::from(cow);
-            let expected = CowStr::from(c);
-            assert_eq!(actual, expected);
-            assert!(variant_eq(&actual.0, &expected.0));
         }
 
         fn variant_eq<T>(a: &T, b: &T) -> bool {
