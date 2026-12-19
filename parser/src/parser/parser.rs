@@ -1158,6 +1158,12 @@ impl Parser {
         parser.attribute_values = attribute_values.clone();
         *parser.counter_values.get_mut() = counter_values.clone();
 
+        // A counter on a locked attribute runs on state of its own (see
+        // `locked_counter_values`) that the document does not snapshot. Start
+        // it empty, as a parse does, rather than from whatever this parser
+        // last parsed, so a later parse cannot change this fragment's output.
+        parser.locked_counter_values.get_mut().clear();
+
         // A time-dependent attribute (`{docdate}` and family) is read afresh
         // here, as `Document::attribute_value` reads it, rather than from the
         // instant this parser captured for whatever it last parsed.

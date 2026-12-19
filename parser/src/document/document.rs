@@ -2319,5 +2319,30 @@ mod tests {
                 "O&#8217;Brien &#169;"
             );
         }
+
+        #[test]
+        fn locked_counter_is_unaffected_by_a_later_parse() {
+            // A counter whose attribute is locked runs on parser-private state
+            // the document does not snapshot; a later parse must not advance
+            // where a fragment's counter starts.
+            let mut parser = Parser::default().with_intrinsic_attribute(
+                "step",
+                "0",
+                ModificationContext::ApiOnly,
+            );
+            let doc = parser.parse("Body.");
+
+            assert_eq!(
+                doc.apply_substitutions(&parser, "{counter:step}", &SubstitutionGroup::Normal),
+                "1"
+            );
+
+            let _ = parser.parse("{counter:step}\n");
+
+            assert_eq!(
+                doc.apply_substitutions(&parser, "{counter:step}", &SubstitutionGroup::Normal),
+                "1"
+            );
+        }
     }
 }
