@@ -7,6 +7,36 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 As of January 2026 and until the 1.0.0 version is released, I will only make minor version changes (incrementing the x in 0.x.0) if breaking changes are made (including changing the minimum supported Rust version). Features will now result in a patch version change (incrementing the y in 0.x.y). This brings us into closer compliance with typical SemVer practice (and follows the default behavior of release-plz).
 
+## [0.32.1](https://github.com/asciidoc-rs/asciidoc-parser/compare/v0.32.0...v0.32.1)
+_19 December 2026_
+
+### Added
+
+* Add Display for Warning and ReferenceWarning ([#1617](https://github.com/asciidoc-rs/asciidoc-parser/pull/1617))
+* Resolve linenums and language precedence on source blocks ([#1573](https://github.com/asciidoc-rs/asciidoc-parser/pull/1573))
+
+### Fixed
+
+* Drop callouts from a block's modified subs when it has none ([#1594](https://github.com/asciidoc-rs/asciidoc-parser/pull/1594))
+* Make the linear-time tests robust to load on the test runner ([#1605](https://github.com/asciidoc-rs/asciidoc-parser/pull/1605))
+* Normalize CRLF line endings in delimited verse block content ([#1603](https://github.com/asciidoc-rs/asciidoc-parser/pull/1603))
+* Apply specialcharacters and replacements subs to block image alt text ([#1591](https://github.com/asciidoc-rs/asciidoc-parser/pull/1591))
+* Apply substitutions to the content of an unterminated raw block ([#1602](https://github.com/asciidoc-rs/asciidoc-parser/pull/1602))
+* Normalize CRLF line endings in table cell content ([#1604](https://github.com/asciidoc-rs/asciidoc-parser/pull/1604))
+* Strip leading and trailing blank lines from verbatim and raw blocks ([#1595](https://github.com/asciidoc-rs/asciidoc-parser/pull/1595))
+* Keep inline markup in block titles in the test renderer ([#1593](https://github.com/asciidoc-rs/asciidoc-parser/pull/1593))
+* Drop a standalone line comment instead of an empty paragraph ([#1592](https://github.com/asciidoc-rs/asciidoc-parser/pull/1592))
+* Render discrete headings as bare hN.discrete in the test DOM ([#1590](https://github.com/asciidoc-rs/asciidoc-parser/pull/1590))
+* Normalize CRLF line endings in verbatim block content ([#1598](https://github.com/asciidoc-rs/asciidoc-parser/pull/1598))
+* Add MathJax delimiters to stem block content in the test renderer ([#1597](https://github.com/asciidoc-rs/asciidoc-parser/pull/1597))
+* Render raw delimited and media block titles once in the test virtual DOM ([#1599](https://github.com/asciidoc-rs/asciidoc-parser/pull/1599))
+* Strip indentation like Asciidoctor in paragraphs and list text ([#1578](https://github.com/asciidoc-rs/asciidoc-parser/pull/1578))
+* Stop a continuation verbatim paragraph at a sibling list marker ([#1577](https://github.com/asciidoc-rs/asciidoc-parser/pull/1577))
+* End an indented block below an attached list block at list items ([#1576](https://github.com/asciidoc-rs/asciidoc-parser/pull/1576))
+* Keep a line that follows an attached block inside its list item ([#1575](https://github.com/asciidoc-rs/asciidoc-parser/pull/1575))
+* Render source/listing paragraphs and pre.highlight in the test virtual DOM ([#1571](https://github.com/asciidoc-rs/asciidoc-parser/pull/1571))
+* Parse fenced code block info string like Asciidoctor ([#1572](https://github.com/asciidoc-rs/asciidoc-parser/pull/1572))
+
 ## [0.32.0](https://github.com/asciidoc-rs/asciidoc-parser/compare/v0.31.3...v0.32.0)
 _18 December 2026_
 
