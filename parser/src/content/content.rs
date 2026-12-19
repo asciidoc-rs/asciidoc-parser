@@ -2341,6 +2341,51 @@ mod tests {
         }
 
         #[test]
+        fn render_uses_the_snapshot_taken_where_the_footnote_was_written() {
+            use crate::parser::{
+                InlineRenderer, ModificationContext, RenderContext, XrefRenderParams,
+            };
+
+            // Shows the `marker` attribute the renderer is handed.
+            #[derive(Debug)]
+            struct MarkerXrefs;
+
+            impl InlineRenderer for MarkerXrefs {
+                fn render_xref(
+                    &self,
+                    params: &XrefRenderParams,
+                    context: &RenderContext,
+                    dest: &mut String,
+                ) {
+                    dest.push_str(&format!(
+                        "[{} {:?}]",
+                        params.target,
+                        context.attribute_value("marker").as_maybe_str()
+                    ));
+                }
+            }
+
+            let written_under = crate::Parser::default().with_intrinsic_attribute(
+                "marker",
+                "one",
+                ModificationContext::Anywhere,
+            );
+
+            let deferred = FootnoteDeferred::new(
+                vec![
+                    XrefTemplatePiece::Literal("see ".to_string()),
+                    XrefTemplatePiece::Xref(0),
+                ],
+                vec![segment("a")],
+                written_under.render_snapshot(),
+            );
+
+            // `render` takes no parser and no context: the state it renders
+            // under is the snapshot the footnote kept.
+            assert_eq!(deferred.render(&MarkerXrefs), r#"see [a Some("one")]"#);
+        }
+
+        #[test]
         fn debug_includes_template_and_xrefs() {
             let deferred = FootnoteDeferred::new(
                 vec![XrefTemplatePiece::Literal("t".to_string())],

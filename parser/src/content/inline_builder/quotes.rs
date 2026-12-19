@@ -1775,9 +1775,13 @@ pub(crate) fn find_matches(sub: &QuoteSub, s: &str) -> Vec<QuoteMatch> {
         // match could structurally have — including one whose attribute list
         // *contains* this candidate's bytes, which is the one way a match can
         // begin well before the delimiter that anchors it.
+        // One searcher for the whole scan rather than one per hop:
+        // `memmem::find` builds a fresh searcher on every call, which over a
+        // long run of candidates costs as much as the searches themselves.
+        let delim_finder = memchr::memmem::Finder::new(delim);
+
         'candidates: while at < haystack.len() {
-            let Some(found) = memchr::memmem::find(bytes.get(at..).unwrap_or_default(), delim)
-            else {
+            let Some(found) = delim_finder.find(bytes.get(at..).unwrap_or_default()) else {
                 break;
             };
 
@@ -2126,7 +2130,11 @@ fn next_closer(sub: &QuoteSub, haystack: &str, close: &[u8], min: usize) -> Opti
     let look = regex_automata::util::look::LookMatcher::new();
     let mut from = min;
 
-    while let Some(found) = memchr::memmem::find(bytes.get(from..).unwrap_or_default(), close) {
+    // One searcher for every hop below, as `match_level`'s candidate scan
+    // keeps one for its delimiter.
+    let close_finder = memchr::memmem::Finder::new(close);
+
+    while let Some(found) = close_finder.find(bytes.get(from..).unwrap_or_default()) {
         let p = from + found;
 
         if sub.form == SpanForm::Unconstrained

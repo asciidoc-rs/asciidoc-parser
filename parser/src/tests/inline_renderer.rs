@@ -330,3 +330,107 @@ fn an_empty_renderer_matches_the_html_renderer_for_cross_references() {
         rendered_paragraphs(&default_doc)
     );
 }
+
+/// A renderer whose cross-references show the `marker` document attribute as
+/// the [`RenderContext`] it is handed reports it, so a test can see *which*
+/// document state a deferred rendering ran under.
+#[derive(Debug)]
+struct MarkerXrefs;
+
+impl InlineRenderer for MarkerXrefs {
+    fn render_xref(
+        &self,
+        params: &crate::parser::XrefRenderParams,
+        context: &RenderContext,
+        dest: &mut String,
+    ) {
+        dest.push_str(&format!(
+            "[xref {} marker={}]",
+            params.target,
+            context
+                .attribute_value("marker")
+                .as_maybe_str()
+                .unwrap_or("none")
+        ));
+    }
+}
+
+/// Every footnote's text in `doc`'s catalog, in order.
+fn footnote_texts(doc: &crate::Document) -> Vec<String> {
+    doc.catalog()
+        .footnotes()
+        .iter()
+        .map(|footnote| footnote.text.clone())
+        .collect()
+}
+
+#[test]
+fn a_footnotes_cross_reference_renders_under_the_state_where_it_was_written() {
+    // A footnote's cross-reference is rendered again once references are
+    // resolved, after the parse has moved past the `:marker: two` below. It
+    // must still see the attributes in effect where the footnote was written.
+    let source = concat!(
+        ":marker: one\n",
+        "\n",
+        "See footnote:[the <<_section>> section].\n",
+        "\n",
+        ":marker: two\n",
+        "\n",
+        "== Section\n",
+        "\n",
+        "Body.\n",
+    );
+
+    let expected = vec!["the [xref _section marker=one] section".to_owned()];
+
+    let doc = Parser::default()
+        .with_inline_renderer(MarkerXrefs)
+        .parse(source);
+
+    assert_eq!(footnote_texts(&doc), expected);
+
+    // And again through an explicit resolution sweep after the parse, with no
+    // parser left to read state from.
+    let mut doc = Parser::default()
+        .with_inline_renderer(MarkerXrefs)
+        .parse_deferred(source);
+
+    let catalog = doc.catalog().clone();
+    let resolver = crate::parser::CatalogResolver::new(&catalog);
+    doc.resolve_references(&resolver, &MarkerXrefs);
+
+    assert_eq!(footnote_texts(&doc), expected);
+}
+
+#[test]
+fn a_carried_titles_cross_reference_renders_under_the_state_where_it_was_written() {
+    // A block title carried across a section heading loses its inline tree on
+    // the way, so it is rendered from its saved template when references are
+    // resolved — after the parse has reached `:marker: two`. The template must
+    // still render under the attributes in effect where the title was written.
+    let doc = Parser::default()
+        .with_inline_renderer(MarkerXrefs)
+        .parse(concat!(
+            ":marker: one\n",
+            "\n",
+            ".See <<_section>>\n",
+            "== Section\n",
+            "\n",
+            "Body.\n",
+            "\n",
+            ":marker: two\n",
+        ));
+
+    let Some(crate::blocks::Block::Section(section)) = doc.child_blocks().next() else {
+        panic!("expected a section block");
+    };
+
+    let title = section
+        .child_blocks()
+        .next()
+        .expect("expected the section's first child block")
+        .title()
+        .expect("expected the carried title");
+
+    assert_eq!(title, "See [xref _section marker=one]");
+}
