@@ -777,8 +777,6 @@ mod error_cases {
 }
 
 mod dangling_metadata {
-    use std::time::Instant;
-
     use crate::{
         blocks::{ContentModel, IsBlock},
         tests::{
@@ -991,32 +989,14 @@ mod dangling_metadata {
     ///
     /// A large passthrough block after each run makes that cost plain: with
     /// the quadratic comparison, every line of the run pays for the whole
-    /// block. Rather than a fixed time budget, which only measures how fast
-    /// the machine is (a coverage build on a slow CI runner took longer than
-    /// 10 seconds for the linear case; see issue #1498), the test compares
-    /// times measured in the same process. Parsing the run
-    /// followed by the block must take little more than parsing the run alone
-    /// plus parsing the block alone. The quadratic comparison makes it take
-    /// many times longer.
+    /// block. The test grows the run and the block together, so the quadratic
+    /// comparison makes the parse grow with the square of the input, which
+    /// [`assert_roughly_linear`] tells apart from linear growth whatever the
+    /// speed of the machine. (A fixed time budget measured the machine: a
+    /// coverage build on a slow CI runner took longer than 10 seconds for the
+    /// linear case; see issue #1498.)
     #[test]
     fn metadata_scan_does_not_compare_the_rest_of_the_document() {
-        let lines = 20_000;
-
-        let tail = format!("++++\n{}\n++++\n", "x".repeat(16 * 1024 * 1024));
-
-        // Times one parse of `source`, checking that it produced at least
-        // `min_blocks` blocks so that a parse that dropped content cannot pass
-        // as a fast one.
-        let time_to_parse = |source: &str, min_blocks: usize| {
-            let start = Instant::now();
-            let doc = Parser::default().parse(source);
-            let elapsed = start.elapsed();
-            assert!(doc.child_blocks().count() >= min_blocks);
-            elapsed
-        };
-
-        let tail_alone = time_to_parse(&tail, 1);
-
         // Each run exercises one comparison: metadata looked past from a
         // comment, comment lines looked past from metadata, and anchor lines
         // that name no valid ID. Such an anchor line is paragraph text, so
@@ -1027,29 +1007,29 @@ mod dangling_metadata {
             ("[.r]\n", "// c\n"),
             ("", "[[1bad]]\n\n"),
         ] {
-            let mut run = String::from(head);
-            run.push_str(&line.repeat(lines));
-            run.push_str("para\n\n");
+            assert_roughly_linear(
+                &format!("lines of {line:?} before a large block"),
+                5_000,
+                |lines| {
+                    // 16 MiB of block for 20,000 lines.
+                    let tail = "x".repeat(lines * 840);
 
-            let run_alone = time_to_parse(&run, 1);
+                    let mut source = String::from(head);
+                    source.push_str(&line.repeat(lines));
+                    source.push_str("para\n\n++++\n");
+                    source.push_str(&tail);
+                    source.push_str("\n++++\n");
 
-            // Linear time puts the combined parse close to `run_alone +
-            // tail_alone`; the factor of 2 leaves room for noise between
-            // measurements.
-            let limit = 2 * (run_alone + tail_alone);
+                    let (doc, elapsed) = timed_parse(&source);
 
-            // One slow parse on a loaded machine should not decide the result,
-            // so the combined parse is measured twice and the faster time
-            // counts. The combined input must keep both the paragraph and the
-            // passthrough block.
-            let source = format!("{run}{tail}");
-            let together = time_to_parse(&source, 2).min(time_to_parse(&source, 2));
+                    // A parse that dropped content must not pass as a fast one:
+                    // the paragraph and the passthrough block are both there.
+                    let last = doc.child_blocks().last().unwrap();
+                    assert_eq!(last.raw_context().as_ref(), "pass");
+                    assert!(doc.child_blocks().count() >= 2);
 
-            assert!(
-                together < limit,
-                "parsing {lines} lines of {line:?} before a large block took {together:?}, \
-                 more than twice the {run_alone:?} for the lines alone plus the {tail_alone:?} \
-                 for the block alone"
+                    elapsed
+                },
             );
         }
     }
