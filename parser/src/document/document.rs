@@ -98,7 +98,7 @@ opaque_slice_iter! {
 /// // Each content-bearing block carries its inline content rendered to HTML.
 /// let html: Vec<_> = doc
 ///     .descendant_blocks()
-///     .filter_map(|b| b.rendered_html_content())
+///     .filter_map(|b| b.rendered_content())
 ///     .collect();
 /// assert_eq!(html, ["Run the <em>installer</em>.", "Run it again."]);
 /// ```
@@ -434,6 +434,10 @@ impl Document {
     /// If the title contains a subtitle, this returns the full, combined title.
     /// Use [`Header::main_title`] and [`Header::subtitle`] (via [`header`]) to
     /// access the partitioned section title.
+    ///
+    /// The title is the output of the parser's inline renderer (HTML by
+    /// default; see
+    /// [`Parser::with_inline_renderer`](crate::Parser::with_inline_renderer)).
     ///
     /// [attribute entry]: https://docs.asciidoctor.org/asciidoc/latest/attributes/document-attributes/
     /// [`header`]: Self::header

@@ -135,7 +135,7 @@ The risk of this approach is that you have to keep track of which numbers are be
     crate::content::SubstitutionGroup::Custom(vec![crate::content::SubstitutionStep::Callouts])
         .apply(&mut content, &parser, None);
     assert_eq!(
-        content.rendered_html(),
+        content.rendered(),
         "first <b class=\"conum\">(1)</b>\nsecond <b class=\"conum\">(2)</b>\nrepeat <b class=\"conum\">(1)</b>"
     );
 }

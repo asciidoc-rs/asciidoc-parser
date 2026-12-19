@@ -31,7 +31,7 @@ fn title_then_attribute_entry() {
     assert_attribute_entry(blocks[0], "foo", "bar");
 
     assert_eq!(blocks[1].title(), Some("T"));
-    assert_eq!(blocks[1].rendered_html_content(), Some("bar"));
+    assert_eq!(blocks[1].rendered_content(), Some("bar"));
 
     assert!(doc.warnings().next().is_none());
 }
@@ -48,7 +48,7 @@ fn anchor_and_attrlist_interleaved_with_attribute_entries() {
 
     assert_eq!(blocks[2].id(), Some("x"));
     assert_eq!(blocks[2].roles(), vec!["r"]);
-    assert_eq!(blocks[2].rendered_html_content(), Some("barq"));
+    assert_eq!(blocks[2].rendered_content(), Some("barq"));
 
     assert!(doc.catalog().contains_id("x"));
     assert!(doc.warnings().next().is_none());
@@ -67,7 +67,7 @@ fn later_metadata_sees_attribute_entry() {
 
     assert_eq!(blocks[1].title(), Some("T"));
     assert_eq!(blocks[1].roles(), vec!["myrole"]);
-    assert_eq!(blocks[1].rendered_html_content(), Some("para"));
+    assert_eq!(blocks[1].rendered_content(), Some("para"));
 }
 
 #[test]
@@ -80,7 +80,7 @@ fn blank_lines_around_attribute_entry() {
     assert_attribute_entry(blocks[0], "foo", "bar");
 
     assert_eq!(blocks[1].title(), Some("T"));
-    assert_eq!(blocks[1].rendered_html_content(), Some("bar"));
+    assert_eq!(blocks[1].rendered_content(), Some("bar"));
 
     assert!(doc.warnings().next().is_none());
 }
@@ -100,7 +100,7 @@ fn metadata_and_attribute_entry_before_list() {
 
     let item = list.child_blocks().next().unwrap();
     let paragraph = item.child_blocks().next().unwrap();
-    assert_eq!(paragraph.rendered_html_content(), Some("li bar"));
+    assert_eq!(paragraph.rendered_content(), Some("li bar"));
 }
 
 #[test]
@@ -122,7 +122,7 @@ fn metadata_and_attribute_entry_before_section() {
     assert_eq!(section_b.id(), Some("s"));
 
     let paragraph = section_b.child_blocks().next().unwrap();
-    assert_eq!(paragraph.rendered_html_content(), Some("bar"));
+    assert_eq!(paragraph.rendered_content(), Some("bar"));
 
     assert!(doc.catalog().contains_id("s"));
 }
@@ -182,10 +182,10 @@ fn attribute_entry_in_list_continuation() {
     let item_blocks: Vec<_> = item.child_blocks().collect();
     assert_eq!(item_blocks.len(), 2);
 
-    assert_eq!(item_blocks[0].rendered_html_content(), Some("item"));
+    assert_eq!(item_blocks[0].rendered_content(), Some("item"));
 
     assert_eq!(item_blocks[1].title(), Some("T"));
-    assert_eq!(item_blocks[1].rendered_html_content(), Some("bar"));
+    assert_eq!(item_blocks[1].rendered_content(), Some("bar"));
 
     assert_eq!(
         doc.attribute_value("foo"),
@@ -243,5 +243,5 @@ fn attribute_entry_without_metadata_is_unchanged() {
     assert_attribute_entry(blocks[1], "foo", "bar");
 
     assert!(blocks[2].title().is_none());
-    assert_eq!(blocks[2].rendered_html_content(), Some("bar"));
+    assert_eq!(blocks[2].rendered_content(), Some("bar"));
 }

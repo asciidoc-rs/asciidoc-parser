@@ -252,7 +252,7 @@ mod comment {
         );
 
         assert_eq!(mi.item.content_model(), ContentModel::Raw);
-        assert_eq!(mi.item.rendered_html_content(), Some(""));
+        assert_eq!(mi.item.rendered_content(), Some(""));
         assert_eq!(mi.item.raw_context().as_ref(), "comment");
         assert_eq!(mi.item.resolved_context().as_ref(), "comment");
         assert!(mi.item.declared_style().is_none());
@@ -315,7 +315,7 @@ mod comment {
         );
 
         assert_eq!(mi.item.content_model(), ContentModel::Raw);
-        assert_eq!(mi.item.rendered_html_content(), Some("line1  \nline2"));
+        assert_eq!(mi.item.rendered_content(), Some("line1  \nline2"));
         assert_eq!(mi.item.raw_context().as_ref(), "comment");
         assert_eq!(mi.item.resolved_context().as_ref(), "comment");
         assert!(mi.item.declared_style().is_none());
@@ -385,7 +385,7 @@ mod comment {
         );
 
         assert_eq!(mi.item.content_model(), ContentModel::Raw);
-        assert_eq!(mi.item.rendered_html_content(), Some("line1  \nline2"));
+        assert_eq!(mi.item.rendered_content(), Some("line1  \nline2"));
         assert_eq!(mi.item.raw_context().as_ref(), "comment");
         assert_eq!(mi.item.resolved_context().as_ref(), "comment");
         assert!(mi.item.declared_style().is_none());
@@ -443,10 +443,7 @@ mod comment {
         );
 
         assert_eq!(mi.item.content_model(), ContentModel::Raw);
-        assert_eq!(
-            mi.item.rendered_html_content(),
-            Some("line1  \n/////\nline2")
-        );
+        assert_eq!(mi.item.rendered_content(), Some("line1  \n/////\nline2"));
         assert_eq!(mi.item.raw_context().as_ref(), "comment");
         assert_eq!(mi.item.resolved_context().as_ref(), "comment");
         assert!(mi.item.declared_style().is_none());
@@ -508,7 +505,7 @@ mod listing {
         );
 
         assert_eq!(mi.item.content_model(), ContentModel::Verbatim);
-        assert_eq!(mi.item.rendered_html_content(), Some(""));
+        assert_eq!(mi.item.rendered_content(), Some(""));
         assert_eq!(mi.item.raw_context().as_ref(), "listing");
         assert_eq!(mi.item.resolved_context().as_ref(), "listing");
         assert!(mi.item.declared_style().is_none());
@@ -566,7 +563,7 @@ mod listing {
         );
 
         assert_eq!(mi.item.content_model(), ContentModel::Verbatim);
-        assert_eq!(mi.item.rendered_html_content(), Some("line1  \nline2"));
+        assert_eq!(mi.item.rendered_content(), Some("line1  \nline2"));
         assert_eq!(mi.item.raw_context().as_ref(), "listing");
         assert_eq!(mi.item.resolved_context().as_ref(), "listing");
         assert!(mi.item.declared_style().is_none());
@@ -640,7 +637,7 @@ mod listing {
         );
 
         assert_eq!(mi.item.content_model(), ContentModel::Verbatim);
-        assert_eq!(mi.item.rendered_html_content(), Some("line1  \nline2"));
+        assert_eq!(mi.item.rendered_content(), Some("line1  \nline2"));
         assert_eq!(mi.item.raw_context().as_ref(), "listing");
         assert_eq!(mi.item.resolved_context().as_ref(), "listing");
         assert!(mi.item.declared_style().is_none());
@@ -721,10 +718,7 @@ mod listing {
         );
 
         assert_eq!(mi.item.content_model(), ContentModel::Verbatim);
-        assert_eq!(
-            mi.item.rendered_html_content(),
-            Some("line1  \n----/\nline2")
-        );
+        assert_eq!(mi.item.rendered_content(), Some("line1  \n----/\nline2"));
         assert_eq!(mi.item.raw_context().as_ref(), "listing");
         assert_eq!(mi.item.resolved_context().as_ref(), "listing");
         assert!(mi.item.declared_style().is_none());
@@ -815,7 +809,7 @@ mod fenced {
         // A fenced code block resolves to the same context and content model as
         // a `----` listing block.
         assert_eq!(mi.item.content_model(), ContentModel::Verbatim);
-        assert_eq!(mi.item.rendered_html_content(), Some(""));
+        assert_eq!(mi.item.rendered_content(), Some(""));
         assert_eq!(mi.item.raw_context().as_ref(), "listing");
         assert_eq!(mi.item.resolved_context().as_ref(), "listing");
         assert_eq!(mi.item.declared_style(), Some("source"));
@@ -879,7 +873,7 @@ mod fenced {
         );
 
         assert_eq!(mi.item.content_model(), ContentModel::Verbatim);
-        assert_eq!(mi.item.rendered_html_content(), Some("line1  \nline2"));
+        assert_eq!(mi.item.rendered_content(), Some("line1  \nline2"));
         assert_eq!(mi.item.raw_context().as_ref(), "listing");
         assert_eq!(mi.item.resolved_context().as_ref(), "listing");
         assert_eq!(mi.item.substitution_group(), SubstitutionGroup::Verbatim);
@@ -913,7 +907,7 @@ mod fenced {
         assert_eq!(mi.item.raw_context().as_ref(), "listing");
         assert_eq!(mi.item.resolved_context().as_ref(), "listing");
         assert_eq!(mi.item.declared_style(), Some("source"));
-        assert_eq!(mi.item.rendered_html_content(), Some("puts 'hi'"));
+        assert_eq!(mi.item.rendered_content(), Some("puts 'hi'"));
     }
 
     #[test]
@@ -994,7 +988,7 @@ mod fenced {
         assert_eq!(mi.item.raw_context().as_ref(), "listing");
         assert_eq!(mi.item.resolved_context().as_ref(), "listing");
         assert_eq!(mi.item.declared_style(), Some("source"));
-        assert_eq!(mi.item.rendered_html_content(), Some("puts 'hi'"));
+        assert_eq!(mi.item.rendered_content(), Some("puts 'hi'"));
 
         assert_eq!(
             mi.item
@@ -1019,7 +1013,7 @@ mod fenced {
 
         assert_eq!(mi.item.resolved_context().as_ref(), "listing");
         assert_eq!(mi.item.declared_style(), Some("source"));
-        assert_eq!(mi.item.rendered_html_content(), Some("let x = 1;"));
+        assert_eq!(mi.item.rendered_content(), Some("let x = 1;"));
 
         assert_eq!(
             mi.item
@@ -1046,7 +1040,7 @@ mod fenced {
 
         assert_eq!(mi.item.resolved_context().as_ref(), "listing");
         assert_eq!(mi.item.declared_style(), Some("source"));
-        assert_eq!(mi.item.rendered_html_content(), Some("print('hi')"));
+        assert_eq!(mi.item.rendered_content(), Some("print('hi')"));
 
         assert_eq!(
             mi.item
@@ -1069,7 +1063,7 @@ mod fenced {
 
         assert_eq!(mi.item.raw_context().as_ref(), "listing");
         assert_eq!(mi.item.declared_style(), Some("source"));
-        assert_eq!(mi.item.rendered_html_content(), Some("puts 'hi'"));
+        assert_eq!(mi.item.rendered_content(), Some("puts 'hi'"));
 
         assert_eq!(
             maw.warnings,
@@ -1112,7 +1106,7 @@ mod fenced {
 
         assert_eq!(mi.item.raw_context().as_ref(), "listing");
         assert_eq!(mi.item.content_model(), ContentModel::Verbatim);
-        assert_eq!(mi.item.rendered_html_content(), Some("source code"));
+        assert_eq!(mi.item.rendered_content(), Some("source code"));
 
         assert_eq!(
             maw.warnings,
@@ -1157,7 +1151,7 @@ mod fenced {
         let mi = maw.item.unwrap().clone();
 
         assert_eq!(mi.item.raw_context().as_ref(), "listing");
-        assert_eq!(mi.item.rendered_html_content(), Some("source code\n````"));
+        assert_eq!(mi.item.rendered_content(), Some("source code\n````"));
         assert_eq!(
             maw.warnings,
             vec![Warning {
@@ -1216,7 +1210,7 @@ mod pass {
         );
 
         assert_eq!(mi.item.content_model(), ContentModel::Raw);
-        assert_eq!(mi.item.rendered_html_content(), Some(""));
+        assert_eq!(mi.item.rendered_content(), Some(""));
         assert_eq!(mi.item.raw_context().as_ref(), "pass");
         assert_eq!(mi.item.resolved_context().as_ref(), "pass");
         assert!(mi.item.declared_style().is_none());
@@ -1285,7 +1279,7 @@ mod pass {
         );
 
         assert_eq!(mi.item.content_model(), ContentModel::Raw);
-        assert_eq!(mi.item.rendered_html_content(), Some("line1  \nline2"));
+        assert_eq!(mi.item.rendered_content(), Some("line1  \nline2"));
         assert_eq!(mi.item.raw_context().as_ref(), "pass");
         assert_eq!(mi.item.resolved_context().as_ref(), "pass");
         assert!(mi.item.declared_style().is_none());
@@ -1359,7 +1353,7 @@ mod pass {
         );
 
         assert_eq!(mi.item.content_model(), ContentModel::Raw);
-        assert_eq!(mi.item.rendered_html_content(), Some("line1  \nline2"));
+        assert_eq!(mi.item.rendered_content(), Some("line1  \nline2"));
         assert_eq!(mi.item.raw_context().as_ref(), "pass");
         assert_eq!(mi.item.resolved_context().as_ref(), "pass");
         assert!(mi.item.declared_style().is_none());
@@ -1440,10 +1434,7 @@ mod pass {
         );
 
         assert_eq!(mi.item.content_model(), ContentModel::Raw);
-        assert_eq!(
-            mi.item.rendered_html_content(),
-            Some("line1  \n++++/\nline2")
-        );
+        assert_eq!(mi.item.rendered_content(), Some("line1  \n++++/\nline2"));
         assert_eq!(mi.item.raw_context().as_ref(), "pass");
         assert_eq!(mi.item.resolved_context().as_ref(), "pass");
         assert!(mi.item.declared_style().is_none());
@@ -1484,7 +1475,7 @@ mod verbatim_indent {
     fn parse(source: &str) -> (String, Vec<WarningType>) {
         let doc = Parser::default().parse(source);
         let block = doc.child_blocks().next().unwrap();
-        let content = block.rendered_html_content().unwrap().to_string();
+        let content = block.rendered_content().unwrap().to_string();
         let warnings = doc
             .warnings()
             .map(|w: &Warning<'_>| w.kind.clone())
@@ -1631,7 +1622,7 @@ mod source_language {
         (
             block.declared_style().map(str::to_string),
             language(block),
-            block.rendered_html_content().unwrap().to_string(),
+            block.rendered_content().unwrap().to_string(),
         )
     }
 
@@ -1645,7 +1636,7 @@ mod source_language {
         (
             block.declared_style().map(str::to_string),
             language(block),
-            block.rendered_html_content().unwrap().to_string(),
+            block.rendered_content().unwrap().to_string(),
         )
     }
 
@@ -1749,7 +1740,7 @@ mod source_language {
         assert_eq!(block.id(), Some("foo"));
         assert_eq!(block.roles(), vec!["bar"]);
         assert_eq!(block.options(), vec!["nowrap"]);
-        assert_eq!(block.rendered_html_content(), Some("<strong>x</strong>"));
+        assert_eq!(block.rendered_content(), Some("<strong>x</strong>"));
         assert_css(
             &doc,
             "#foo.listingblock.bar pre.nowrap > code.language-ruby[data-lang=\"ruby\"]",
@@ -2018,7 +2009,7 @@ mod fenced_code_info_string {
     fn closing_fence_is_bare() {
         let doc = Parser::default().parse("```ruby,numbered\nputs 1\n```\nafter\n");
         let block = doc.child_blocks().next().unwrap();
-        assert_eq!(block.rendered_html_content(), Some("puts 1"));
+        assert_eq!(block.rendered_content(), Some("puts 1"));
         assert_eq!(doc.child_blocks().count(), 2);
     }
 }
@@ -2297,10 +2288,7 @@ mod blank_edge_lines {
 
     fn rendered(source: &str) -> String {
         let doc = Parser::default().parse(source);
-        first_block(&doc)
-            .rendered_html_content()
-            .unwrap()
-            .to_string()
+        first_block(&doc).rendered_content().unwrap().to_string()
     }
 
     #[test]
@@ -2310,7 +2298,7 @@ mod blank_edge_lines {
             panic!("expected a raw delimited block");
         };
 
-        assert_eq!(block.content().rendered_html(), "  first line\n\nlast line");
+        assert_eq!(block.content().rendered(), "  first line\n\nlast line");
 
         // The source span is unchanged: only the content's text is trimmed.
         assert_eq!(
@@ -2356,7 +2344,7 @@ mod blank_edge_lines {
             panic!("expected a raw delimited block");
         };
 
-        assert_eq!(block.content().rendered_html(), "foo +");
+        assert_eq!(block.content().rendered(), "foo +");
 
         let [InlineNode::Text { value, location }] = block.content().inlines() else {
             panic!(
@@ -2397,7 +2385,7 @@ mod blank_edge_lines {
             panic!("expected a raw delimited block");
         };
 
-        assert_eq!(block.content().rendered_html(), "");
+        assert_eq!(block.content().rendered(), "");
         assert!(block.content().inlines().is_empty());
     }
 
@@ -2434,7 +2422,7 @@ mod blank_edge_lines {
             panic!("expected a raw delimited block");
         };
 
-        assert_eq!(block.content().rendered_html(), "<a href=\"#x\">X</a>");
+        assert_eq!(block.content().rendered(), "<a href=\"#x\">X</a>");
         assert_eq!(
             block
                 .content()
@@ -2468,7 +2456,7 @@ mod unterminated {
         };
 
         (
-            block.rendered_html_content().unwrap().to_string(),
+            block.rendered_content().unwrap().to_string(),
             block.substitution_group(),
             doc.warnings().map(|w| w.kind.clone()).collect(),
         )
@@ -2481,7 +2469,7 @@ mod unterminated {
             panic!("expected a raw delimited block");
         };
 
-        assert_eq!(block.content().rendered_html(), "&lt;a&gt; &amp; b");
+        assert_eq!(block.content().rendered(), "&lt;a&gt; &amp; b");
 
         // The content has an inline tree, as a closed block's does, with each
         // special character a character reference.

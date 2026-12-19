@@ -10,7 +10,7 @@
 //! ASG-legal nodes when emitting conformant ASG.
 //!
 //! This tree is the crate's single inline representation, built directly from
-//! source; both [`Content::rendered_html`] and every macro family's
+//! source; both [`Content::rendered`] and every macro family's
 //! catalog/warning registration are derived from it.
 //!
 //! # Logical text, not output text
@@ -21,7 +21,7 @@
 //! [`InlineNode::Text`], [`InlineNode::CharRef`], and [`InlineNode::Raw`].
 //!
 //! [Abstract Semantic Graph (ASG)]: https://gitlab.eclipse.org/eclipse/asciidoc-lang/asciidoc-lang/-/blob/main/asg/schema.json
-//! [`Content::rendered_html`]: crate::content::Content::rendered_html
+//! [`Content::rendered`]: crate::content::Content::rendered
 
 mod anchor;
 pub use anchor::Anchor;

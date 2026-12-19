@@ -41,7 +41,7 @@ fn exercise_document(doc: &Document) {
 }
 
 fn exercise_block(block: &Block<'_>) {
-    let _ = block.rendered_html_content();
+    let _ = block.rendered_content();
     let _ = block.inlines();
     let _ = block.resolved_context();
     let _ = block.resolved_style();
@@ -98,7 +98,7 @@ fn exercise_block(block: &Block<'_>) {
 }
 
 fn exercise_content(content: &Content<'_>) {
-    let _ = content.rendered_html();
+    let _ = content.rendered();
     let _ = content.inlines();
     let _ = content.render_with(&HtmlInlineRenderer::new());
 }

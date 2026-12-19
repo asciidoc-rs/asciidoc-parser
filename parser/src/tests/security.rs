@@ -48,7 +48,7 @@ fn render_paragraph(src: &str) -> String {
     walk(doc.child_blocks())
         .expect("expected at least one simple block")
         .content()
-        .rendered_html()
+        .rendered()
         .to_string()
 }
 
@@ -67,7 +67,7 @@ fn render_icon(src: &str, icons: &str) -> String {
     ])
     .apply(&mut content, &parser, None);
 
-    content.rendered_html().to_string()
+    content.rendered().to_string()
 }
 
 /// Renders `src` through the special-characters and macros substitution steps
@@ -84,7 +84,7 @@ fn render_macros(src: &str) -> String {
     ])
     .apply(&mut content, &parser, None);
 
-    content.rendered_html().to_string()
+    content.rendered().to_string()
 }
 
 // ---- Link target escaping --------------------------------------------------

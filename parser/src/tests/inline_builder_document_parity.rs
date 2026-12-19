@@ -50,7 +50,7 @@ fn locations<'src>(doc: &'src Document) -> Vec<Location<'src, 'src>> {
             if let TableCellContent::Simple(content) = cell.content() {
                 out.push(Location {
                     what: "table cell".to_string(),
-                    rendered: content.rendered_html().to_string(),
+                    rendered: content.rendered().to_string(),
                     inlines: content.inlines(),
                 });
             }
@@ -60,14 +60,14 @@ fn locations<'src>(doc: &'src Document) -> Vec<Location<'src, 'src>> {
     fn walk<'src>(block: &'src Block<'src>, out: &mut Vec<Location<'src, 'src>>) {
         // Every block kind that directly carries content, taken through the
         // one pair of accessors that answers for all of them
-        // ([`IsBlock::rendered_html_content`] and [`IsBlock::inlines`], the
+        // ([`IsBlock::rendered_content`] and [`IsBlock::inlines`], the
         // structured counterpart of the first — "the same blocks carry each").
         // Reading them rather than matching per variant is what keeps this
         // walk from silently narrowing: a block kind added later, or one this
         // sweep's author did not think of (a quote, an admonition, a raw
         // delimited block, a list item), is covered because it implements the
         // trait, not because it was named here.
-        if let (Some(rendered), Some(inlines)) = (block.rendered_html_content(), block.inlines()) {
+        if let (Some(rendered), Some(inlines)) = (block.rendered_content(), block.inlines()) {
             out.push(Location {
                 what: block.raw_context().to_string(),
                 rendered: rendered.to_string(),
@@ -83,7 +83,7 @@ fn locations<'src>(doc: &'src Document) -> Vec<Location<'src, 'src>> {
         if let Some(title) = block.title_content() {
             out.push(Location {
                 what: "block title".to_string(),
-                rendered: title.rendered_html().to_string(),
+                rendered: title.rendered().to_string(),
                 inlines: title.inlines(),
             });
         }
@@ -172,7 +172,7 @@ fn parser() -> Parser {
 }
 
 /// Parses `source` once and asserts that folding each content location's tree
-/// reproduces that location's own `rendered_html()` string — cross-references
+/// reproduces that location's own `rendered()` string — cross-references
 /// resolved, section titles included, footnote texts included.
 fn check_document(source: &str) -> Vec<String> {
     let mut parser = parser();
@@ -205,7 +205,7 @@ fn check_document(source: &str) -> Vec<String> {
     }
 
     // A footnote's text is extracted out of the block it was written in, so it
-    // reaches no `rendered_html()` string above; it is nonetheless substituted
+    // reaches no `rendered()` string above; it is nonetheless substituted
     // inline content, and the source of a footnote node's subtree, so it folds
     // under the same invariant. The catalog's entries are in document order,
     // and so is this walk.
@@ -345,7 +345,7 @@ fn fold_matches_the_rendered_string_after_resolution() {
         // own compound block. A preamble is only synthesized when the
         // document has a title (`Document::parse`), which every other
         // fixture above omits. `Preamble` carries no content and no title
-        // directly (its own `IsBlock::rendered_html_content`/`inlines`/
+        // directly (its own `IsBlock::rendered_content`/`inlines`/
         // `title_content` all return `None`), so it contributes no location of
         // its own — but this is still the only fixture that reaches that arm
         // of the walk's dispatch. The intro paragraph inside it is what still
@@ -781,7 +781,7 @@ impl InlineRenderer for BracketStrong {
 
 #[test]
 fn render_with_reproduces_the_built_in_html_rendering() {
-    // `rendered_html()` is the cached default-HTML fold of the same tree, so
+    // `rendered()` is the cached default-HTML fold of the same tree, so
     // folding it again through the built-in renderer must agree byte for byte.
     let mut parser = crate::Parser::default();
     let doc = parser.parse("A *bold* word and a https://example.org[link].");
@@ -792,7 +792,7 @@ fn render_with_reproduces_the_built_in_html_rendering() {
 
     assert_eq!(
         simple.content().render_with(&HtmlInlineRenderer::new()),
-        simple.content().rendered_html()
+        simple.content().rendered()
     );
 }
 
@@ -814,10 +814,7 @@ fn render_with_drives_a_caller_supplied_backend() {
     );
 
     // The cached default rendering is untouched by the custom fold.
-    assert_eq!(
-        simple.content().rendered_html(),
-        "A <strong>bold</strong> word."
-    );
+    assert_eq!(simple.content().rendered(), "A <strong>bold</strong> word.");
 }
 
 /// A backend that renders each anchor and STEM expression from the node it is

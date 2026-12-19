@@ -7098,7 +7098,7 @@ mod macros {
             ])
             .apply(&mut content, &parser, None);
 
-            assert_eq!(content.rendered_html(), "x footnote:[note]</a>");
+            assert_eq!(content.rendered(), "x footnote:[note]</a>");
         }
     }
 
@@ -8638,7 +8638,7 @@ mod passthroughs {
 
         (
             block.content().passthroughs().to_vec(),
-            block.content().rendered_html().to_string(),
+            block.content().rendered().to_string(),
         )
     }
 
@@ -8893,7 +8893,7 @@ mod passthroughs {
                 panic!("expected a simple block");
             };
 
-            block.content().rendered_html().to_string()
+            block.content().rendered().to_string()
         };
 
         // Unquoted role via the normal block-style path.
@@ -9369,7 +9369,7 @@ mod passthroughs {
         );
         let doc = p.parse("pass:bogus[++]");
         assert_eq!(
-            doc.child_blocks().next().unwrap().rendered_html_content(),
+            doc.child_blocks().next().unwrap().rendered_content(),
             Some("++")
         );
 
@@ -10282,7 +10282,7 @@ mod passthroughs {
             let mut parser = parser;
             let doc = parser.parse(input);
             assert_eq!(
-                doc.child_blocks().next().unwrap().rendered_html_content(),
+                doc.child_blocks().next().unwrap().rendered_content(),
                 Some(expected),
                 "input = {input:?}"
             );
@@ -10792,7 +10792,7 @@ mod passthroughs {
             );
             let doc = p.parse("stem:bogus[x^2]");
             assert_eq!(
-                doc.child_blocks().next().unwrap().rendered_html_content(),
+                doc.child_blocks().next().unwrap().rendered_content(),
                 Some(r"\$x^2\$")
             );
 

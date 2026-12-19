@@ -273,7 +273,7 @@ mod tests {
         let folds: Vec<(String, String)> = doc
             .descendant_blocks()
             .filter_map(|block| {
-                let (rendered, inlines) = (block.rendered_html_content()?, block.inlines()?);
+                let (rendered, inlines) = (block.rendered_content()?, block.inlines()?);
 
                 Some((
                     rendered.to_string(),
@@ -290,7 +290,7 @@ mod tests {
                     r##"<a id="tgt"></a>Target."##.to_string(),
                     r##"<a id="tgt"></a>Target."##.to_string()
                 ),
-                // The cross-reference, now at parity: `rendered_html()` is the
+                // The cross-reference, now at parity: `rendered()` is the
                 // fold, so its display text gets the same `<br>` the link's
                 // does. Before the retirement the left side read `pre z +`.
                 (
