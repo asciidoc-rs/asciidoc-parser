@@ -5,7 +5,9 @@ use crate::{
         ChildBlocks, CommonMetadata, ContentModel, IsBlock, IsBlockSealed, caption,
         metadata::BlockMetadata,
     },
-    content::{Content, substitute_attributes_in_macro_target},
+    content::{
+        Content, SubstitutionGroup, SubstitutionStep, substitute_attributes_in_macro_target,
+    },
     span::MatchedItem,
     strings::CowStr,
     warnings::{MatchAndWarnings, Warning, WarningType},
@@ -17,6 +19,7 @@ pub struct MediaBlock<'src> {
     type_: MediaType,
     target: Span<'src>,
     resolved_target: CowStr<'src>,
+    alt: Option<String>,
     macro_attrlist: Attrlist<'src>,
     source: Span<'src>,
     meta: CommonMetadata<'src>,
@@ -28,6 +31,7 @@ impl std::fmt::Debug for MediaBlock<'_> {
             .field("type_", &self.type_)
             .field("target", &self.target)
             .field("resolved_target", &self.resolved_target)
+            .field("alt", &self.alt)
             .field("macro_attrlist", &self.macro_attrlist)
             .field("source", &self.source)
             .field("title_source", &self.meta.title_source())
@@ -203,6 +207,11 @@ impl<'src> MediaBlock<'src> {
                     // reference should drop the whole block); until then, the
                     // resolved target mirrors the raw target verbatim.
                     resolved_target: target.item.data().into(),
+
+                    // The alt text depends on the resolved target (an alt
+                    // auto-generated from its base name), so it is computed
+                    // alongside it, in `resolve_target`.
+                    alt: None,
                     macro_attrlist: macro_attrlist.item.item,
                     source,
 
@@ -268,6 +277,8 @@ impl<'src> MediaBlock<'src> {
                 self.resolved_target = resolved;
 
                 if self.type_ == MediaType::Image {
+                    self.alt = Some(self.resolve_alt(parser));
+
                     parser.register_image(
                         self.resolved_target.to_string(),
                         parser
@@ -281,6 +292,58 @@ impl<'src> MediaBlock<'src> {
             }
             None => TargetResolution::Drop,
         }
+    }
+
+    /// Return the image's alt text, as Asciidoctor's `Block#alt` reads it.
+    ///
+    /// The alt text is the macro's `alt` attribute (named or first
+    /// positional), else a positional alt on the block attribute list above
+    /// the macro, else one auto-generated from the base name of the
+    /// [resolved target](Self::resolved_target) (extension dropped, `-` and
+    /// `_` turned into spaces).
+    ///
+    /// The specialcharacters substitution is applied to it, and so is the
+    /// replacements substitution, except to an auto-generated alt. So
+    /// `image::tiger.png[A tiger's "roar" is < a bear's]` has the alt
+    /// text `A tiger&#8217;s "roar" is &lt; a bear&#8217;s`. Double quotes are
+    /// left as is: escaping them for an HTML attribute value is the
+    /// converter's job.
+    ///
+    /// Returns `None` for a video or audio block, which has no alt text.
+    pub fn alt(&self) -> Option<&str> {
+        self.alt.as_deref()
+    }
+
+    /// Resolve this image's alt text (see [`alt()`](Self::alt)).
+    fn resolve_alt(&self, parser: &Parser) -> String {
+        let explicit_alt = self
+            .macro_attrlist
+            .named_or_positional_attribute("alt", 1)
+            .map(|attr| attr.value())
+            .filter(|alt| !alt.is_empty())
+            .or_else(|| {
+                self.meta
+                    .attrlist()
+                    .and_then(|attrlist| attrlist.nth_attribute(1))
+                    .map(|attr| attr.value())
+                    .filter(|alt| !alt.is_empty())
+            });
+
+        if let Some(alt) = explicit_alt {
+            let subs = SubstitutionGroup::Custom(vec![
+                SubstitutionStep::SpecialCharacters,
+                SubstitutionStep::CharacterReplacements,
+            ]);
+            return parser.apply_substitutions(alt, &subs);
+        }
+
+        let target = self.resolved_target();
+        let base = target.rsplit('/').next().unwrap_or(target);
+        let stem = base.rsplit_once('.').map_or(base, |(name, _)| name);
+        let default_alt = stem.replace(['-', '_'], " ");
+
+        let subs = SubstitutionGroup::Custom(vec![SubstitutionStep::SpecialCharacters]);
+        parser.apply_substitutions(&default_alt, &subs)
     }
 
     /// Assign this block's caption (and number) from its context.
@@ -1077,6 +1140,90 @@ mod tests {
             let block = resolve("image::a\\{missing}b.png[]", &mut p).unwrap();
             assert_eq!(block.resolved_target(), "a{missing}b.png");
             assert!(p.take_substitution_warnings().is_empty());
+        }
+    }
+
+    mod alt {
+        #![allow(clippy::panic)]
+
+        use crate::{
+            Parser,
+            blocks::{Block, FindBlocks},
+        };
+
+        /// Parses `input` and returns the alt text of its first (media) block.
+        fn alt_of(input: &str) -> Option<String> {
+            let doc = Parser::default().parse(input);
+            match doc.child_blocks().next() {
+                Some(Block::Media(media)) => media.alt().map(str::to_owned),
+                other => panic!("expected a media block, got {other:?}"),
+            }
+        }
+
+        #[test]
+        fn applies_special_characters_and_replacements() {
+            assert_eq!(
+                alt_of("image::tiger-roar.png[A tiger's \"roar\" is < a bear's \"growl\"]")
+                    .as_deref(),
+                Some("A tiger&#8217;s \"roar\" is &lt; a bear&#8217;s \"growl\"")
+            );
+        }
+
+        #[test]
+        fn named_alt() {
+            assert_eq!(
+                alt_of("image::tiger.png[alt=Fish & Chips (C)]").as_deref(),
+                Some("Fish &amp; Chips &#169;")
+            );
+        }
+
+        #[test]
+        fn alt_from_block_attrlist() {
+            assert_eq!(
+                alt_of("[It's a tiger]\nimage::tiger.png[]").as_deref(),
+                Some("It&#8217;s a tiger")
+            );
+        }
+
+        #[test]
+        fn macro_alt_wins_over_block_attrlist() {
+            assert_eq!(
+                alt_of("[Block alt]\nimage::tiger.png[Macro alt]").as_deref(),
+                Some("Macro alt")
+            );
+        }
+
+        #[test]
+        fn empty_macro_alt_falls_back_to_block_attrlist() {
+            assert_eq!(
+                alt_of("[Block alt]\nimage::tiger.png[alt=\"\"]").as_deref(),
+                Some("Block alt")
+            );
+            assert_eq!(
+                alt_of("[Block alt]\nimage::tiger.png[,200]").as_deref(),
+                Some("Block alt")
+            );
+        }
+
+        #[test]
+        fn default_alt_gets_special_characters_only() {
+            // An alt auto-generated from the target's base name gets the
+            // specialcharacters substitution but not the replacements one,
+            // mirroring Asciidoctor's `default-alt` handling.
+            assert_eq!(
+                alt_of("image::images/tom's_cats-&-dogs.png[]").as_deref(),
+                Some("tom's cats &amp; dogs")
+            );
+        }
+
+        #[test]
+        fn default_alt_without_extension() {
+            assert_eq!(alt_of("image::tiger[]").as_deref(), Some("tiger"));
+        }
+
+        #[test]
+        fn video_has_no_alt() {
+            assert_eq!(alt_of("video::movie.mp4[A movie]"), None);
         }
     }
 

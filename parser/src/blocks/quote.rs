@@ -8,7 +8,9 @@ use crate::{
     blocks::{
         Block, ChildBlocks, CommonMetadata, CompoundDelimitedBlock, ContentModel, IsBlock,
         IsBlockSealed, ListItemMarker, RawDelimitedBlock, SimpleBlock, TableBlock,
-        metadata::BlockMetadata, parse_utils::parse_blocks_until, simple::interrupts_paragraph,
+        metadata::BlockMetadata,
+        parse_utils::{normalize_line_endings, parse_blocks_until},
+        simple::interrupts_paragraph,
     },
     content::{Content, OwnedContent, SubstitutionGroup},
     inlines::InlineNode,
@@ -743,9 +745,14 @@ pub(crate) fn is_quote_verse_delimiter(line: &Span<'_>) -> bool {
 
 /// Builds a verse block's verbatim content: the text between the delimiters
 /// with normal substitutions applied and line breaks preserved.
+///
+/// Line endings are normalized to LF, as Asciidoctor's reader does for every
+/// line it reads, so the content of a verse block read from a CRLF source
+/// carries no carriage returns. The trailing whitespace trim has already
+/// dropped the last line's line ending, so each line loses exactly one.
 fn render_verbatim<'src>(inside: Span<'src>, parser: &Parser) -> Content<'src> {
     let trimmed = inside.discard_empty_lines().trim_trailing_whitespace();
-    let mut content = Content::from(trimmed);
+    let mut content = Content::from_filtered(trimmed, normalize_line_endings(trimmed.data()));
     SubstitutionGroup::Normal.apply(&mut content, parser, None);
     content
 }
@@ -1173,6 +1180,25 @@ mod tests {
             "A verse\ndelimited block"
         );
         assert!(quote.child_blocks().next().is_none());
+    }
+
+    #[test]
+    fn verse_delimited_normalizes_crlf_line_endings() {
+        let block = parse_one("[verse]\r\n____\r\na\r\nb\r\n____\r\n");
+        let quote = as_quote(&block);
+
+        assert_eq!(quote.type_(), QuoteBlockType::Verse);
+        assert_eq!(quote.content().unwrap().rendered_html(), "a\nb");
+    }
+
+    #[test]
+    fn verse_delimited_crlf_keeps_content_carriage_return() {
+        // Each line loses exactly one line ending (Ruby's `String#chomp`), so a
+        // carriage return before a line's CRLF is content and is kept.
+        let block = parse_one("[verse]\r\n____\r\na\r\r\nb\r\n____\r\n");
+        let quote = as_quote(&block);
+
+        assert_eq!(quote.content().unwrap().rendered_html(), "a\r\nb");
     }
 
     #[test]
