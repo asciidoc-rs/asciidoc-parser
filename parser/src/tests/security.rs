@@ -56,7 +56,7 @@ fn render_paragraph(src: &str) -> String {
 /// (the two steps relevant to icon rendering) with the given `icons` attribute
 /// value, mirroring the real pipeline's pre-escaping of `< > &`.
 fn render_icon(src: &str, icons: &str) -> String {
-    let mut content = Content::from(crate::Span::new(src));
+    let mut content = Content::from_span(crate::Span::new(src));
 
     let parser =
         Parser::default().with_intrinsic_attribute("icons", icons, ModificationContext::ApiOnly);
@@ -75,7 +75,7 @@ fn render_icon(src: &str, icons: &str) -> String {
 /// `< > &`. Used for the `image:` macro, whose `src`/`link` handling needs no
 /// document attribute.
 fn render_macros(src: &str) -> String {
-    let mut content = Content::from(crate::Span::new(src));
+    let mut content = Content::from_span(crate::Span::new(src));
     let parser = Parser::default();
 
     SubstitutionGroup::Custom(vec![

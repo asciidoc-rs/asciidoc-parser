@@ -1505,7 +1505,7 @@ mod tests {
             ("xref:sec[{product} < y,role=hl] here", "Widget < y"),
             ("xref:sec[{product} &lt; y,role=hl] here", "Widget &lt; y"),
         ] {
-            let mut content = Content::from(Span::new(source));
+            let mut content = Content::from_span(Span::new(source));
             escaping_last.apply(&mut content, &parser, None);
 
             let nodes = build_for_group(

@@ -881,7 +881,7 @@ fn apply_author_subs(source: Span<'_>, parser: &Parser) -> String {
 
     let with_special_characters = apply_author_special_characters(source.data(), parser);
 
-    let mut content = Content::from(source);
+    let mut content = Content::from_span(source);
     content.rendered = CowStr::from(with_special_characters);
 
     apply_attributes(&mut content, parser, SplicedValueEscaping::Verbatim);
@@ -908,7 +908,7 @@ fn resolve_attribute_references(source: &str, parser: &Parser) -> String {
     let warnings_before = parser.substitution_warnings_len();
 
     let span = Span::new(source);
-    let mut content = Content::from(span);
+    let mut content = Content::from_span(span);
 
     apply_attributes(&mut content, parser, SplicedValueEscaping::Verbatim);
 
@@ -948,7 +948,7 @@ fn escape_special_characters(source: &str, parser: &Parser) -> String {
     }
 
     let span = Span::new(source);
-    let mut content = Content::from(span);
+    let mut content = Content::from_span(span);
 
     apply_special_characters(&mut content, &*parser.renderer);
 

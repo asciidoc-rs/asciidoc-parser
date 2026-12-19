@@ -313,7 +313,7 @@ impl<'src> SectionBlock<'src> {
         // counters and attribute-expanded footnotes are
         // processed exactly once — which is what the sentinel pair this
         // replaces used to buy.
-        let mut section_title = Content::from(title_span);
+        let mut section_title = Content::from_span(title_span);
         SubstitutionGroup::Title.apply(&mut section_title, parser, metadata.attrlist.as_ref());
 
         // A fully-owned snapshot of the title's own deferred cross-references,

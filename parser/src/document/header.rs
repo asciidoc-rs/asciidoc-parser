@@ -1465,7 +1465,7 @@ fn build_title<'src>(location: Span<'src>, parser: &Parser) -> BuiltTitle<'src> 
     let render_context = parser.render_context();
     let text = inline_builder::fold_html(&tree, &*parser.renderer, &render_context);
 
-    let mut content = Content::from(location);
+    let mut content = Content::from_span(location);
     content.set_rendered(text);
     content.set_inlines(tree);
 

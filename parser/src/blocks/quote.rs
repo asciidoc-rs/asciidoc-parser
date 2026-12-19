@@ -399,7 +399,7 @@ impl<'src> QuoteBlock<'src> {
         // blockquote content. Build a span that points just past the opening
         // quote so source positions stay meaningful.
         let inner_span = para.slice(1..1 + inner.len());
-        let mut content = Content::from(inner_span);
+        let mut content = Content::from_span(inner_span);
         SubstitutionGroup::Normal.apply(&mut content, parser, None);
 
         // The attribution line provides the attribution and (optional)
@@ -760,7 +760,7 @@ fn render_verbatim<'src>(inside: Span<'src>, parser: &Parser) -> Content<'src> {
 /// Builds the content of a fragment of an attribution line (the attribution or
 /// citation) by applying normal inline substitutions.
 fn render_inline<'src>(parser: &Parser, span: Span<'src>) -> AttributionText<'src> {
-    let mut content = Content::from(span);
+    let mut content = Content::from_span(span);
     SubstitutionGroup::Normal.apply(&mut content, parser, None);
     AttributionText::Line(Box::new(content))
 }

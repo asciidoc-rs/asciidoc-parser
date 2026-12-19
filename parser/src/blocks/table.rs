@@ -2217,7 +2217,7 @@ fn parse_asciidoc_cell_body<'src>(
     // enabled.
     let title = if parser.resolve_show_title(false) {
         title_source.map(|span| {
-            let mut content = Content::from(span);
+            let mut content = Content::from_span(span);
             SubstitutionGroup::Header.apply(&mut content, parser, None);
             content.rendered_html().to_string()
         })

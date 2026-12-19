@@ -520,9 +520,8 @@ impl Document {
     /// `showtitle`/`notitle` [document attribute] pair (which are
     /// complements), as of the end of parsing.
     ///
-    /// This mirrors [`Parser::resolve_show_title`] and is the accessor to use
-    /// on the *embed* path -- rendering a [`Document`] you already hold,
-    /// without a [`Parser`] in hand. Use it instead of reading `notitle` or
+    /// This is the accessor to use on the *embed* path -- rendering a
+    /// [`Document`] you already hold, without a [`Parser`] in hand. Use it instead of reading `notitle` or
     /// `showtitle` directly: `notitle` and `showtitle` are two spellings of
     /// one toggle (assigning either updates the other, per
     /// [Asciidoctor#3804]), and precedence between the two default-then-decide
@@ -535,7 +534,6 @@ impl Document {
     ///
     /// [document attribute]: https://docs.asciidoctor.org/asciidoc/latest/attributes/document-attributes/
     /// [Asciidoctor#3804]: https://github.com/asciidoctor/asciidoctor/issues/3804
-    /// [`Parser::resolve_show_title`]: crate::Parser::resolve_show_title
     pub fn show_title(&self, default_shown: bool) -> bool {
         self.internal
             .borrow_dependent()

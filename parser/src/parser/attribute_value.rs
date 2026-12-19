@@ -37,25 +37,13 @@ pub(crate) struct AttributeValue {
 
 /// Allowable values for the attribute.
 #[derive(Clone, Debug, Eq, Hash, PartialEq)]
-pub enum AllowableValue {
+pub(crate) enum AllowableValue {
     /// Any value is accepted.
     Any,
 
     /// Indicates the attribute doesn't require an explicit value. The
     /// attribute is simply turned on by being set.
     Empty,
-
-    /// In some cases, an empty value is interpreted by the processor as one of
-    /// the allowable non-empty values. This effective value is prefixed with an
-    /// equals sign and enclosed in square brackets (e.g., `[=auto]`). An
-    /// attribute reference will resolve to an empty value rather than the
-    /// effective value.
-    Effective(InterpretedValue),
-
-    /// Built-in attributes that are not set may have an implied value. The
-    /// implied value is enclosed in parentheses (e.g., (attributes)). An
-    /// implied value can't be resolved using an attribute reference.
-    Implied(&'static str),
 }
 
 /// Allowable context(s) for modification of this attribute value.

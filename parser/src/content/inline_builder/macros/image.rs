@@ -1276,7 +1276,7 @@ mod tests {
         };
 
         fn apply_macros(source: &'static str) -> Content<'static> {
-            let mut content = Content::from(crate::Span::new(source));
+            let mut content = Content::from_span(crate::Span::new(source));
             SubstitutionGroup::Custom(vec![SubstitutionStep::Macros]).apply(
                 &mut content,
                 &Parser::default(),

@@ -421,9 +421,9 @@ impl<'src> BlockMetadata<'src> {
         let title: Option<Content<'src>> = match title_source.as_ref() {
             // A look-ahead only asks whether there is a title, so it is left
             // unsubstituted (see `BlockMetadata::parse`).
-            Some(span) if mode == Mode::LookAhead => Some(Content::from(*span)),
+            Some(span) if mode == Mode::LookAhead => Some(Content::from_span(*span)),
             Some(span) => {
-                let mut content = Content::from(*span);
+                let mut content = Content::from_span(*span);
                 SubstitutionGroup::Normal.apply(&mut content, parser, None);
                 Some(content)
             }
@@ -450,7 +450,7 @@ impl<'src> BlockMetadata<'src> {
                     let rendered = if value_is_substituted || mode == Mode::LookAhead {
                         value.to_string()
                     } else {
-                        let mut content = Content::from(Span::new(value));
+                        let mut content = Content::from_span(Span::new(value));
                         SubstitutionGroup::Normal.apply(&mut content, parser, None);
                         content.rendered.into_string()
                     };

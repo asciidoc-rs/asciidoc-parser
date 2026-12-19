@@ -128,7 +128,7 @@ The risk of this approach is that you have to keep track of which numbers are be
     // markers are numbered 1 and 2 in sequence, while the explicit `<1>`
     // repeats callout number 1. Asserted at the substitution level for an
     // exact match.
-    let mut content = crate::content::Content::from(crate::Span::new(
+    let mut content = crate::content::Content::from_span(crate::Span::new(
         "first &lt;.&gt;\nsecond &lt;.&gt;\nrepeat &lt;1&gt;",
     ));
     let parser = Parser::default();

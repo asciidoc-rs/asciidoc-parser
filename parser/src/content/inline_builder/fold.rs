@@ -909,7 +909,7 @@ mod tests {
             // Two independent parsers, since a footnote's number is document
             // state: one for each side of the comparison.
             let golden_parser = Parser::default();
-            let mut golden = crate::content::Content::from(Span::new(fixture));
+            let mut golden = crate::content::Content::from_span(Span::new(fixture));
             crate::content::SubstitutionGroup::Title.apply(&mut golden, &golden_parser, None);
 
             // The `golden` side above went through `SubstitutionGroup::apply`

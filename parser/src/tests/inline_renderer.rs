@@ -210,7 +210,7 @@ fn assert_inherits_html(
     configure: impl Fn(Parser) -> Parser,
 ) {
     let render = |parser: &Parser| {
-        let mut content = Content::from(Span::new(source));
+        let mut content = Content::from_span(Span::new(source));
         crate::content::SubstitutionGroup::Custom(vec![step]).apply(&mut content, parser, None);
         content.rendered_html().to_string()
     };

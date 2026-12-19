@@ -1090,7 +1090,7 @@ impl Parser {
             .attribute_expansion
             .replace(AttributeExpansionBudget::default());
 
-        let mut content = crate::content::Content::from(crate::Span::new(text));
+        let mut content = crate::content::Content::from_span(crate::Span::new(text));
         group.apply(&mut content, self, None);
 
         self.attribute_expansion_limit.set(limit);
@@ -1793,14 +1793,10 @@ impl Parser {
     /// shows its title, while embedded output does not. A nested AsciiDoc
     /// table cell is embedded output, so it passes `default_shown = false`.
     ///
-    /// Use this rather than reading `notitle` or `showtitle` directly:
-    /// re-deriving this precedence from a raw attribute read is easy to get
-    /// subtly wrong, as the pair's mirroring can leave one spelling's stored
-    /// value looking inconsistent with the toggle's true, resolved state.
-    /// After parsing, prefer
-    /// [`Document::show_title`](crate::Document::show_title), which mirrors
-    /// this method and needs no [`Parser`] in hand.
-    pub fn resolve_show_title(&self, default_shown: bool) -> bool {
+    /// Callers outside the crate use
+    /// [`Document::show_title`](crate::Document::show_title), which applies the
+    /// same precedence to the document's attributes after parsing.
+    pub(crate) fn resolve_show_title(&self, default_shown: bool) -> bool {
         if self.is_attribute_set("showtitle") {
             true
         } else if self.has_attribute("notitle") {

@@ -269,7 +269,7 @@ impl<'src> Attrlist<'src> {
 
         // Apply attribute value substitutions before parsing attrlist content.
         let source_cow = if source.contains('{') && source.contains('}') {
-            let mut content = Content::from(source);
+            let mut content = Content::from_span(source);
             apply_attributes(&mut content, parser, escaping);
             CowStr::from(content.rendered.to_string())
         } else {
@@ -422,6 +422,26 @@ impl<'src> Attrlist<'src> {
         }
     }
 
+    /// An attribute list with no attributes, located at `source`.
+    ///
+    /// This is what "the node carried no attribute list" looks like. The
+    /// inline nodes that can carry one — [`Image`](crate::inlines::Image),
+    /// [`Styled`](crate::inlines::Styled) and [`Ref`](crate::inlines::Ref) —
+    /// hold an `Attrlist` outright rather than an `Option<Attrlist>`, so every
+    /// consumer reads attributes the same way whether the author wrote a list
+    /// or not; the ones written without a list get this. `source` should be a
+    /// zero-length slice of the node's own location, so the empty list's
+    /// lifetime and position match the node it belongs to.
+    #[must_use]
+    pub(crate) fn empty(source: Span<'src>) -> Self {
+        Self {
+            attributes: vec![],
+            anchor: None,
+            source,
+            source_text: None,
+        }
+    }
+
     /// Build the attribute list implied by a language-aware fenced code block
     /// (`` ```lang ``).
     ///
@@ -434,32 +454,6 @@ impl<'src> Attrlist<'src> {
     /// language via [`nth_attribute(2)`](Self::nth_attribute) — without
     /// this parser performing any syntax highlighting itself.
     ///
-    /// An attribute list with no attributes, located at `source`.
-    ///
-    /// This is what "the node carried no attribute list" looks like. The
-    /// inline nodes that can carry one — [`Image`](crate::inlines::Image),
-    /// [`Styled`](crate::inlines::Styled) and [`Ref`](crate::inlines::Ref) —
-    /// hold an `Attrlist` outright rather than an `Option<Attrlist>`, so every
-    /// consumer reads attributes the same way whether the author wrote a list
-    /// or not; the ones written without a list get this. `source` should be a
-    /// zero-length slice of the node's own location, so the empty list's
-    /// lifetime and position match the node it belongs to.
-    ///
-    /// It is public because those node fields are: a caller building a node by
-    /// hand needs to be able to say "no attributes", and every other route to
-    /// an `Attrlist` goes through parsing — which would cost an
-    /// attribute-reference substitution pass and, more to the point, require a
-    /// [`Parser`] where only a `Span` is at hand.
-    #[must_use]
-    pub fn empty(source: Span<'src>) -> Self {
-        Self {
-            attributes: vec![],
-            anchor: None,
-            source,
-            source_text: None,
-        }
-    }
-
     /// The language is recorded both as the second positional attribute and as
     /// the named `language` attribute, which is where every source block
     /// records its resolved language.
