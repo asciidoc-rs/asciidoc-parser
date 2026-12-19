@@ -3157,11 +3157,6 @@ mod preformatted_blocks {
         assert_eq!(pre_text(&doc), pre_text(&doc2));
     }
 
-    // NOTE: The title `..gitignore` already parses as ".gitignore", but the
-    // test renderer emits a listing block's title twice, so the
-    // `//*[@class="title"]` count is 2 rather than 1. Kept `#[ignore]`d.
-    // TODO(#1585): render a raw delimited block's title only once.
-    #[ignore]
     #[test]
     fn first_character_of_block_title_may_be_a_period_if_not_followed_by_space() {
         verifies!(
@@ -4414,12 +4409,6 @@ mod math_blocks {
         // Backend-specific test omitted: DocBook (MathML conversion).
     }
 
-    // NOTE: The test renderer emits the title of a stem block twice (once as a
-    // sibling of the `div.stemblock` and once inside it), so the
-    // document-wide `//*[@class="title"]` count is 2 rather than 1. Kept
-    // `#[ignore]`d with the Ruby-intended assertions.
-    // TODO(#1585): render a stem block's title only once.
-    #[ignore]
     #[test]
     fn should_output_title_for_latexmath_block_if_defined() {
         verifies!(
@@ -4458,10 +4447,6 @@ mod math_blocks {
         );
     }
 
-    // NOTE: divergence from Asciidoctor (duplicate stem-block title; see
-    // `should_output_title_for_latexmath_block_if_defined`).
-    // TODO(#1585): render a stem block's title only once.
-    #[ignore]
     #[test]
     fn should_output_title_for_asciimath_block_if_defined() {
         verifies!(
