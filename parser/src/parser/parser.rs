@@ -2334,11 +2334,17 @@ impl Parser {
             // literal run — cheap enough to do directly, with no
             // `FootnoteDeferred` to construct or ever resolve again.
             (
-                crate::content::render_xref_template(&template, &xrefs, &*self.renderer),
+                crate::content::render_xref_template(
+                    &template,
+                    &xrefs,
+                    &*self.renderer,
+                    &self.render_context(),
+                ),
                 None,
             )
         } else {
-            let deferred = crate::content::FootnoteDeferred::new(template, xrefs);
+            let deferred =
+                crate::content::FootnoteDeferred::new(template, xrefs, self.render_snapshot());
 
             let rendered = deferred.render(&*self.renderer);
 
@@ -4005,12 +4011,11 @@ mod tests {
 
     use crate::{
         blocks::Block,
-        inlines::{Anchor, Callout, Footnote, Image, IndexTerm, Ref, Stem, Styled},
+        inlines::{Anchor, Callout, Footnote, Image, IndexTerm, Ref, Stem, Styled, Ui, UiKind},
         parser::{
             CharacterReplacementType, InlineRenderer, IntrinsicAttributeOptions, SpecialCharacter,
             XrefRenderParams,
         },
-        strings::CowStr,
         tests::prelude::*,
     };
 
@@ -5062,7 +5067,12 @@ mod tests {
     struct TestRenderer;
 
     impl InlineRenderer for TestRenderer {
-        fn render_special_character(&self, type_: SpecialCharacter, dest: &mut String) {
+        fn render_special_character(
+            &self,
+            type_: SpecialCharacter,
+            _context: &RenderContext,
+            dest: &mut String,
+        ) {
             // Custom rendering: wrap special characters in brackets.
             match type_ {
                 SpecialCharacter::Lt => dest.push_str("[LT]"),
@@ -5071,23 +5081,30 @@ mod tests {
             }
         }
 
-        fn render_styled(&self, _styled: &Styled<'_>, body: &str, dest: &mut String) {
+        fn render_styled(
+            &self,
+            _styled: &Styled<'_>,
+            body: &str,
+            _context: &RenderContext,
+            dest: &mut String,
+        ) {
             dest.push_str(body);
         }
 
-        fn render_stem(&self, stem: &Stem<'_>, dest: &mut String) {
+        fn render_stem(&self, stem: &Stem<'_>, _context: &RenderContext, dest: &mut String) {
             dest.push_str(&stem.value);
         }
 
         fn render_character_replacement(
             &self,
             _type_: CharacterReplacementType,
+            _context: &RenderContext,
             dest: &mut String,
         ) {
             dest.push_str("[CHAR]");
         }
 
-        fn render_line_break(&self, dest: &mut String) {
+        fn render_line_break(&self, _context: &RenderContext, dest: &mut String) {
             dest.push_str("[BR]");
         }
 
@@ -5098,8 +5115,8 @@ mod tests {
         fn image_uri(
             &self,
             target_image_path: &str,
-            _context: &RenderContext,
             _asset_dir_key: Option<&str>,
+            _context: &RenderContext,
         ) -> String {
             target_image_path.to_string()
         }
@@ -5108,15 +5125,32 @@ mod tests {
             dest.push_str("[ICON]");
         }
 
-        fn render_link(&self, _link: &Ref<'_>, _text: &str, dest: &mut String) {
+        fn render_link(
+            &self,
+            _link: &Ref<'_>,
+            _text: &str,
+            _context: &RenderContext,
+            dest: &mut String,
+        ) {
             dest.push_str("[LINK]");
         }
 
-        fn render_anchor(&self, anchor: &Anchor<'_>, _reftext: Option<&str>, dest: &mut String) {
+        fn render_anchor(
+            &self,
+            anchor: &Anchor<'_>,
+            _reftext: Option<&str>,
+            _context: &RenderContext,
+            dest: &mut String,
+        ) {
             dest.push_str(&format!("[ANCHOR:{}]", anchor.id));
         }
 
-        fn render_xref(&self, params: &XrefRenderParams, dest: &mut String) {
+        fn render_xref(
+            &self,
+            params: &XrefRenderParams,
+            _context: &RenderContext,
+            dest: &mut String,
+        ) {
             dest.push_str(&format!("[XREF:{}]", params.target));
         }
 
@@ -5133,6 +5167,7 @@ mod tests {
             &self,
             _index_term: &IndexTerm<'_>,
             visible_term: Option<&str>,
+            _context: &RenderContext,
             dest: &mut String,
         ) {
             match visible_term {
@@ -5141,27 +5176,25 @@ mod tests {
             }
         }
 
-        fn render_button(&self, text: &str, dest: &mut String) {
-            dest.push_str(&format!("[BUTTON:{text}]"));
+        fn render_ui(&self, ui: &Ui<'_>, _context: &RenderContext, dest: &mut String) {
+            match &ui.kind {
+                UiKind::Button(text) => dest.push_str(&format!("[BUTTON:{text}]")),
+
+                UiKind::Keyboard(keys) => {
+                    let keys: Vec<&str> = keys.iter().map(|k| k.as_ref()).collect();
+                    dest.push_str(&format!("[KBD:{}]", keys.join("+")));
+                }
+
+                UiKind::Menu { menu, .. } => dest.push_str(&format!("[MENU:{menu}]")),
+            }
         }
 
-        fn render_keyboard(&self, keys: &[CowStr<'_>], dest: &mut String) {
-            let keys: Vec<&str> = keys.iter().map(|k| k.as_ref()).collect();
-            dest.push_str(&format!("[KBD:{}]", keys.join("+")));
-        }
-
-        fn render_menu(
+        fn render_footnote(
             &self,
-            menu: &str,
-            _submenus: &[CowStr<'_>],
-            _menuitem: Option<&str>,
+            footnote: &Footnote<'_>,
             _context: &RenderContext,
             dest: &mut String,
         ) {
-            dest.push_str(&format!("[MENU:{menu}]"));
-        }
-
-        fn render_footnote(&self, footnote: &Footnote<'_>, dest: &mut String) {
             match footnote.number.as_deref() {
                 Some(index) => dest.push_str(&format!("[FOOTNOTE:{index}]")),
                 None => dest.push_str(&format!(

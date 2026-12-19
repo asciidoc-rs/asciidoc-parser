@@ -96,7 +96,9 @@ use std::collections::{HashMap, HashSet};
 use crate::{
     Parser,
     content::{XrefSegment, XrefTemplatePiece, render_xref_template, resolved_destinations},
-    parser::{CatalogResolver, ReferenceResolver, ResolutionContext, ResolvedReference},
+    parser::{
+        CatalogResolver, ReferenceResolver, RenderSnapshot, ResolutionContext, ResolvedReference,
+    },
 };
 
 /// The resolved outcome of one title: its final rendering, plus the resolved
@@ -142,6 +144,11 @@ pub(crate) struct RecomputableTitle {
     /// The deferred template this title renders from — see the module docs'
     /// "Only a top-level splice" section.
     pub(crate) template: Vec<XrefTemplatePiece>,
+
+    /// The document state where the title was written, which its
+    /// cross-references are rendered under when it is computed — later in the
+    /// parse, once a section's demand reaches it.
+    pub(crate) render_snapshot: RenderSnapshot,
 }
 
 /// The titles frozen during one parse, keyed by section id — the
@@ -337,7 +344,12 @@ pub(crate) fn resolve_now(
 
     let block_ordered = resolved_destinations(&block);
     let footnote_ordered = resolved_destinations(&footnote);
-    let rendered = render_xref_template(&node.template, &block, &*parser.renderer);
+    let rendered = render_xref_template(
+        &node.template,
+        &block,
+        &*parser.renderer,
+        &node.render_snapshot.context(),
+    );
 
     (
         Resolution {

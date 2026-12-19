@@ -809,6 +809,7 @@ mod tests {
                 deferred: Some(Box::new(FootnoteDeferred::new(
                     vec![XrefTemplatePiece::Literal("the template".to_string())],
                     vec![],
+                    crate::Parser::default().render_snapshot(),
                 ))),
                 location: None,
             }

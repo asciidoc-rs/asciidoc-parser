@@ -330,15 +330,21 @@ impl<'src> SectionBlock<'src> {
         // never needs one) — `to_owned_title` is what synthesizes one from
         // the tree, which the snapshot needs since it cannot keep the tree
         // itself (see `title_freeze`'s own docs).
-        let recomputable_title =
-            section_title
-                .to_owned_title(parser)
-                .deferred_parts()
-                .map(|deferred| title_freeze::RecomputableTitle {
-                    block: deferred.block.to_vec(),
-                    footnote: deferred.footnote.to_vec(),
-                    template: deferred.template.to_vec(),
-                });
+        //
+        // The title's render snapshot travels with it, so the demand renders
+        // the title under the document state where it was written. A title
+        // with deferred parts always has one: both are recorded by the one
+        // substitution pass that builds its tree.
+        let recomputable_title = section_title
+            .to_owned_title(parser)
+            .deferred_parts()
+            .zip(section_title.render_snapshot())
+            .map(|(deferred, snapshot)| title_freeze::RecomputableTitle {
+                block: deferred.block.to_vec(),
+                footnote: deferred.footnote.to_vec(),
+                template: deferred.template.to_vec(),
+                render_snapshot: snapshot.clone(),
+            });
 
         // Whether this section is about to auto-generate its own id: the one
         // parse-time trigger for eagerly converting a title before the whole

@@ -20,7 +20,9 @@ use crate::{
         special_chars::Masked,
     },
     inlines::{Image, InlineNode, RawForm, RawOrigin},
-    parser::{InlineRenderer, has_dangerous_scheme, has_dangerous_self_href, is_uri_ish},
+    parser::{
+        InlineRenderer, RenderContext, has_dangerous_scheme, has_dangerous_self_href, is_uri_ish,
+    },
     strings::CowStr,
     warnings::WarningType,
 };
@@ -523,6 +525,7 @@ pub(in crate::content::inline_builder) fn node_is_restorable(node: &InlineNode<'
 pub(in crate::content::inline_builder) fn restorable_body<'a>(
     node: &'a InlineNode<'_>,
     renderer: &dyn InlineRenderer,
+    context: &RenderContext,
 ) -> Option<Cow<'a, str>> {
     match node {
         InlineNode::Raw {
@@ -541,13 +544,13 @@ pub(in crate::content::inline_builder) fn restorable_body<'a>(
             ..
         } => {
             let mut out = String::with_capacity(value.len());
-            render_text(value, renderer, &mut out);
+            render_text(value, renderer, context, &mut out);
             Some(Cow::Owned(out))
         }
 
         InlineNode::Stem(stem) => {
             let mut out = String::new();
-            fold_stem(stem, renderer, &mut out);
+            fold_stem(stem, renderer, context, &mut out);
             Some(Cow::Owned(out))
         }
 
@@ -641,7 +644,7 @@ fn build_image_node<'src>(
             &(m.start()..m.end()),
             nodes,
             pieces,
-            parser.renderer.as_ref(),
+            parser,
         ) {
             Some((restored, ranges)) => (CowStr::from(restored), ranges),
 
@@ -665,13 +668,7 @@ fn build_image_node<'src>(
     // passthrough or STEM placeholder there), with the masked bodies restored
     // into whatever survives the arithmetic.
     let default_alt = caps.get(1).map_or_else(String::new, |m| {
-        masked_default_alt(
-            m.as_str(),
-            &(m.start()..m.end()),
-            nodes,
-            pieces,
-            parser.renderer.as_ref(),
-        )
+        masked_default_alt(m.as_str(), &(m.start()..m.end()), nodes, pieces, parser)
     });
 
     // Pre-extract the resolved alt/width/height into owned values, ending the
@@ -818,8 +815,11 @@ fn masked_default_alt(
     range: &std::ops::Range<usize>,
     nodes: &[InlineNode<'_>],
     pieces: &[Piece],
-    renderer: &dyn InlineRenderer,
+    parser: &Parser,
 ) -> String {
+    let renderer = parser.renderer.as_ref();
+    let context = parser.render_context();
+
     let mut tokened = String::new();
     let mut values: Vec<Cow<'_, str>> = Vec::new();
 
@@ -833,7 +833,7 @@ fn masked_default_alt(
 
         let Some(value) = nodes
             .get(piece.node_index)
-            .and_then(|node| restorable_body(node, renderer))
+            .and_then(|node| restorable_body(node, renderer, &context))
         else {
             continue;
         };
@@ -1027,6 +1027,7 @@ pub(in crate::content::inline_builder) fn tokened_bracket<'a, 'src>(
     admits: Tokened,
 ) -> (String, Vec<MaskedPiece<'a, 'src>>) {
     let renderer = parser.renderer.as_ref();
+    let context = parser.render_context();
 
     let mut tokened = String::new();
     let mut masked_pieces: Vec<MaskedPiece<'a, 'src>> = Vec::new();
@@ -1056,7 +1057,7 @@ pub(in crate::content::inline_builder) fn tokened_bracket<'a, 'src>(
             .then(|| nodes.get(piece.node_index))
             .flatten()
             .and_then(|node| {
-                if let Some(body) = restorable_body(node, renderer) {
+                if let Some(body) = restorable_body(node, renderer, &context) {
                     return Some(MaskedPiece { node, body });
                 }
 
@@ -2659,6 +2660,7 @@ mod tests {
         // piece whose body *can* be would keep a construct needlessly
         // literal. Pinned over one node of every kind the two decide between.
         let renderer = HtmlInlineRenderer::new();
+        let context = crate::Parser::default().render_context();
         let root = Span::new("x");
 
         let restorable = [
@@ -2684,7 +2686,7 @@ mod tests {
         for node in &restorable {
             assert!(node_is_restorable(node), "expected restorable: {node:?}");
             assert!(
-                restorable_body(node, &renderer).is_some(),
+                restorable_body(node, &renderer, &context).is_some(),
                 "expected a body: {node:?}"
             );
         }
@@ -2704,7 +2706,7 @@ mod tests {
         for node in &opaque {
             assert!(!node_is_restorable(node), "expected opaque: {node:?}");
             assert!(
-                restorable_body(node, &renderer).is_none(),
+                restorable_body(node, &renderer, &context).is_none(),
                 "expected no body: {node:?}"
             );
         }

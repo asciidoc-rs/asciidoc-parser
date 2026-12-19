@@ -28,7 +28,7 @@ use crate::{
     blocks::{Block, FindBlocks, IsBlock, TableCellContent, TableRow},
     content::{Content, inline_builder::fold_html},
     inlines::{Anchor, InlineNode, Stem, StyleVariant, Styled},
-    parser::{HtmlInlineRenderer, InlineRenderer, ModificationContext},
+    parser::{HtmlInlineRenderer, InlineRenderer, ModificationContext, RenderContext},
 };
 
 /// One content location: its rendered string, and the tree the builder produced
@@ -618,10 +618,15 @@ fn resolution_renders_a_deferred_content_once() {
     }
 
     impl InlineRenderer for CountingRenderer {
-        fn render_xref(&self, params: &XrefRenderParams, dest: &mut String) {
+        fn render_xref(
+            &self,
+            params: &XrefRenderParams,
+            context: &RenderContext,
+            dest: &mut String,
+        ) {
             self.xrefs
                 .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-            HtmlInlineRenderer::new().render_xref(params, dest);
+            HtmlInlineRenderer::new().render_xref(params, context, dest);
         }
     }
 
@@ -729,10 +734,15 @@ fn the_title_pass_renders_each_title_once() {
     }
 
     impl InlineRenderer for CountingRenderer {
-        fn render_xref(&self, params: &XrefRenderParams, dest: &mut String) {
+        fn render_xref(
+            &self,
+            params: &XrefRenderParams,
+            context: &RenderContext,
+            dest: &mut String,
+        ) {
             self.xrefs
                 .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-            HtmlInlineRenderer::new().render_xref(params, dest);
+            HtmlInlineRenderer::new().render_xref(params, context, dest);
         }
     }
 
@@ -767,7 +777,13 @@ fn the_title_pass_renders_each_title_once() {
 struct BracketStrong;
 
 impl InlineRenderer for BracketStrong {
-    fn render_styled(&self, styled: &Styled<'_>, body: &str, dest: &mut String) {
+    fn render_styled(
+        &self,
+        styled: &Styled<'_>,
+        body: &str,
+        context: &RenderContext,
+        dest: &mut String,
+    ) {
         if styled.variant == StyleVariant::Strong {
             dest.push_str("**");
             dest.push_str(body);
@@ -775,7 +791,7 @@ impl InlineRenderer for BracketStrong {
             return;
         }
 
-        HtmlInlineRenderer::new().render_styled(styled, body, dest);
+        HtmlInlineRenderer::new().render_styled(styled, body, context, dest);
     }
 }
 
@@ -823,18 +839,30 @@ fn render_with_drives_a_caller_supplied_backend() {
 struct NodeEcho;
 
 impl InlineRenderer for NodeEcho {
-    fn render_anchor(&self, anchor: &Anchor<'_>, reftext: Option<&str>, dest: &mut String) {
+    fn render_anchor(
+        &self,
+        anchor: &Anchor<'_>,
+        reftext: Option<&str>,
+        _context: &RenderContext,
+        dest: &mut String,
+    ) {
         dest.push_str(&format!(
             "[anchor {} {:?} biblio={}]",
             &*anchor.id, reftext, anchor.is_bibliography
         ));
     }
 
-    fn render_stem(&self, stem: &Stem<'_>, dest: &mut String) {
+    fn render_stem(&self, stem: &Stem<'_>, _context: &RenderContext, dest: &mut String) {
         dest.push_str(&format!("[{:?} {}]", stem.notation, &*stem.value));
     }
 
-    fn render_styled(&self, styled: &Styled<'_>, body: &str, dest: &mut String) {
+    fn render_styled(
+        &self,
+        styled: &Styled<'_>,
+        body: &str,
+        _context: &RenderContext,
+        dest: &mut String,
+    ) {
         dest.push_str(&format!(
             "[{:?}/{:?} id={:?} roles={:?} {body}]",
             styled.variant,
