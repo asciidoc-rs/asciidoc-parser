@@ -10,6 +10,7 @@ use crate::{
     blocks::{
         Block, ContentModel, IsBlock, IsBlockSealed, Preamble, parse_utils::parse_blocks_until,
     },
+    content::SubstitutionGroup,
     document::{
         Author, Catalog, Docinfo, DocinfoLocation, Header, InterpretedValue, TocConfig, TocMode,
         title_freeze::FrozenTitles,
@@ -472,13 +473,13 @@ impl Document {
     /// Returns the resolved interpreted value of the named [document
     /// attribute], as of the end of parsing.
     ///
-    /// This mirrors [`Parser::attribute_value`] and is the accessor to use on
-    /// the *embed* path — rendering a [`Document`] you already hold, without a
-    /// [`Parser`] in hand. The value reflects the document's final attribute
-    /// state: built-in defaults, values set in the header or body, and the
-    /// current value of any counter of the same name. An attribute that is not
-    /// present, or is present but explicitly [unset], resolves to
-    /// [`InterpretedValue::Unset`].
+    /// This mirrors [`Parser::attribute_value`] and is the accessor to use for
+    /// a parsed document's attributes: the parser reports only its configured
+    /// attributes, and this needs no [`Parser`] in hand. The value reflects the
+    /// document's final attribute state: built-in defaults, values set in the
+    /// header or body, and the current value of any counter of the same name.
+    /// An attribute that is not present, or is present but explicitly [unset],
+    /// resolves to [`InterpretedValue::Unset`].
     ///
     /// [document attribute]: https://docs.asciidoctor.org/asciidoc/latest/attributes/document-attributes/
     /// [unset]: https://docs.asciidoctor.org/asciidoc/latest/attributes/unset-attributes/
@@ -545,6 +546,57 @@ impl Document {
             .borrow_dependent()
             .attributes
             .resolve_show_title(default_shown)
+    }
+
+    /// Applies a substitution group to a bare string, resolving `{name}`
+    /// references against this document's attributes, and returns the
+    /// substituted result.
+    ///
+    /// This is [`Parser::apply_substitutions`] for a parsed document: the
+    /// attribute-references step sees this document's final attribute state —
+    /// the same values [`attribute_value`](Self::attribute_value) reports,
+    /// including attributes the document defined in its header or body and the
+    /// current value of any counter — rather than the parser's configured
+    /// attributes. A converter uses it to substitute a fragment the way the
+    /// document's own content was substituted, for example a byline or a
+    /// caption it assembles itself.
+    ///
+    /// Everything other than the attributes comes from `parser`: its inline
+    /// renderer, safe mode, path resolver and file handlers. Pass the parser
+    /// this document was parsed with (or one configured the same way). Neither
+    /// `parser` nor this document is modified, and the parser may have parsed
+    /// other documents since.
+    ///
+    /// # Example
+    ///
+    /// ```
+    /// use asciidoc_parser::{Parser, content::SubstitutionGroup};
+    ///
+    /// let mut parser = Parser::default();
+    /// let doc = parser.parse("= Release Notes\n:product: Widget\n\nBody.\n");
+    ///
+    /// assert_eq!(
+    ///     doc.apply_substitutions(&parser, "{product} & more", &SubstitutionGroup::Normal),
+    ///     "Widget &amp; more"
+    /// );
+    ///
+    /// // Parsing another document does not change what this one substitutes.
+    /// let _other = parser.parse(":product: Gadget\n\nBody.\n");
+    /// assert_eq!(
+    ///     doc.apply_substitutions(&parser, "{product}", &SubstitutionGroup::Normal),
+    ///     "Widget"
+    /// );
+    /// ```
+    ///
+    /// [`Parser::apply_substitutions`]: crate::Parser::apply_substitutions
+    #[must_use]
+    pub fn apply_substitutions(
+        &self,
+        parser: &Parser,
+        text: &str,
+        group: &SubstitutionGroup,
+    ) -> String {
+        parser.apply_substitutions_with(&self.internal.borrow_dependent().attributes, text, group)
     }
 
     /// Return where (and whether) this document's table of contents is
@@ -2230,6 +2282,149 @@ mod tests {
 
             assert_eq!(doc.show_title(false), parser.resolve_show_title(false));
             assert_eq!(doc.show_title(true), parser.resolve_show_title(true));
+        }
+    }
+
+    mod apply_substitutions {
+        use crate::{
+            Parser,
+            content::{SubstitutionGroup, SubstitutionStep},
+            parser::ModificationContext,
+        };
+
+        #[test]
+        fn resolves_attributes_the_document_defined() {
+            let mut parser = Parser::default();
+            let doc = parser.parse(":product: Widget\n\nBody.");
+
+            assert_eq!(
+                doc.apply_substitutions(&parser, "{product} & more", &SubstitutionGroup::Normal),
+                "Widget &amp; more"
+            );
+        }
+
+        #[test]
+        fn sees_the_configured_baseline_too() {
+            let mut parser = Parser::default().with_intrinsic_attribute(
+                "vendor",
+                "Acme",
+                ModificationContext::Anywhere,
+            );
+            let doc = parser.parse(":product: Widget\n\nBody.");
+
+            assert_eq!(
+                doc.apply_substitutions(&parser, "{vendor} {product}", &SubstitutionGroup::Normal),
+                "Acme Widget"
+            );
+        }
+
+        #[test]
+        fn is_unaffected_by_a_later_parse() {
+            let mut parser = Parser::default();
+            let first = parser.parse(":product: Widget\n\nBody.");
+            let second = parser.parse(":product: Gadget\n\nBody.");
+
+            assert_eq!(
+                first.apply_substitutions(&parser, "{product}", &SubstitutionGroup::Normal),
+                "Widget"
+            );
+            assert_eq!(
+                second.apply_substitutions(&parser, "{product}", &SubstitutionGroup::Normal),
+                "Gadget"
+            );
+        }
+
+        #[test]
+        fn does_not_need_the_parser_that_parsed_it() {
+            let doc = Parser::default().parse(":product: Widget\n\nBody.");
+
+            assert_eq!(
+                doc.apply_substitutions(
+                    &Parser::default(),
+                    "{product}",
+                    &SubstitutionGroup::Normal
+                ),
+                "Widget"
+            );
+        }
+
+        #[test]
+        fn sees_the_document_counter_values() {
+            let mut parser = Parser::default();
+            let doc = parser.parse("{counter:step}{counter:step}\n");
+
+            assert_eq!(
+                doc.apply_substitutions(&parser, "{step}", &SubstitutionGroup::Normal),
+                "2"
+            );
+
+            // Advancing a counter in the fragment changes neither the
+            // document nor the parser.
+            assert_eq!(
+                doc.apply_substitutions(&parser, "{counter:step}", &SubstitutionGroup::Normal),
+                "3"
+            );
+            assert_eq!(
+                doc.apply_substitutions(&parser, "{counter:step}", &SubstitutionGroup::Normal),
+                "3"
+            );
+            assert_eq!(
+                doc.attribute_value("step"),
+                crate::document::InterpretedValue::Value("2".to_owned())
+            );
+        }
+
+        #[test]
+        fn does_not_modify_the_parser() {
+            let mut parser = Parser::default();
+            let doc = parser.parse("= Title\n\nBody.");
+            let other = Parser::default().parse(":product: Widget\n\nBody.");
+
+            assert_eq!(
+                other.apply_substitutions(&parser, "{product}", &SubstitutionGroup::Normal),
+                "Widget"
+            );
+            assert!(!parser.has_attribute("product"));
+            assert!(!doc.has_attribute("product"));
+        }
+
+        #[test]
+        fn uses_the_parser_configuration_for_the_steps() {
+            let doc = Parser::default().parse(":name: O'Brien (C)\n\nBody.");
+            let replacements = SubstitutionGroup::Custom(vec![
+                SubstitutionStep::AttributeReferences,
+                SubstitutionStep::CharacterReplacements,
+            ]);
+
+            assert_eq!(
+                doc.apply_substitutions(&Parser::default(), "{name}", &replacements),
+                "O&#8217;Brien &#169;"
+            );
+        }
+
+        #[test]
+        fn locked_counter_is_unaffected_by_a_later_parse() {
+            // A counter whose attribute is locked runs on parser-private state
+            // the document does not snapshot; a later parse must not advance
+            // where a fragment's counter starts.
+            let mut parser = Parser::default().with_intrinsic_attribute(
+                "step",
+                "0",
+                ModificationContext::ApiOnly,
+            );
+            let doc = parser.parse("Body.");
+
+            assert_eq!(
+                doc.apply_substitutions(&parser, "{counter:step}", &SubstitutionGroup::Normal),
+                "1"
+            );
+
+            let _ = parser.parse("{counter:step}\n");
+
+            assert_eq!(
+                doc.apply_substitutions(&parser, "{counter:step}", &SubstitutionGroup::Normal),
+                "1"
+            );
         }
     }
 }
