@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 As of January 2026 and until the 1.0.0 version is released, I will only make minor version changes (incrementing the x in 0.x.0) if breaking changes are made (including changing the minimum supported Rust version). Features will now result in a patch version change (incrementing the y in 0.x.y). This brings us into closer compliance with typical SemVer practice (and follows the default behavior of release-plz).
 
+From 1.0.0 on, see the "Stability and versioning" section of the [README](README.md#stability-and-versioning) for what the semver guarantee covers (the Rust API) and what it does not (parse output, warnings, resource-limit defaults and text formats), and for the MSRV policy.
+
 ## [0.32.0](https://github.com/asciidoc-rs/asciidoc-parser/compare/v0.31.3...v0.32.0)
 _18 December 2026_
 
