@@ -247,7 +247,7 @@ In the shorthand syntax, you prefix the name with a hash (`#`) in the first posi
         assert_eq!(
             mi.item,
             Block::List(ListBlock {
-                type_: ListType::Unordered,
+                kind: ListType::Unordered,
                 items: &[
                     Block::ListItem(ListItem {
                         marker: ListItemMarker::Asterisks(Span {
@@ -390,7 +390,7 @@ In the longhand syntax, you use a standard named attribute.
         assert_eq!(
             mi.item,
             Block::List(ListBlock {
-                type_: ListType::Unordered,
+                kind: ListType::Unordered,
                 items: &[
                     Block::ListItem(ListItem {
                         marker: ListItemMarker::Asterisks(Span {
@@ -533,7 +533,7 @@ In the block anchor syntax, you surround the name with double square brackets:
         assert_eq!(
             mi.item,
             Block::List(ListBlock {
-                type_: ListType::Unordered,
+                kind: ListType::Unordered,
                 items: &[
                     Block::ListItem(ListItem {
                         marker: ListItemMarker::Asterisks(Span {
@@ -667,7 +667,7 @@ ____
         assert_eq!(
             mi.item,
             Block::Quote(QuoteBlock {
-                type_: QuoteBlockType::Quote,
+                kind: QuoteBlockType::Quote,
                 content_model: ContentModel::Compound,
                 content: None,
                 blocks: &[Block::Simple(SimpleBlock {

@@ -1853,7 +1853,7 @@ mod tests {
                         rendered: "Section Title",
                     },
                     blocks: &[Block::Media(MediaBlock {
-                        type_: MediaType::Image,
+                        kind: MediaType::Image,
                         target: Span {
                             data: "bar",
                             line: 3,
@@ -1971,7 +1971,7 @@ mod tests {
                         rendered: "Section Title",
                     },
                     blocks: &[Block::Media(MediaBlock {
-                        type_: MediaType::Image,
+                        kind: MediaType::Image,
                         target: Span {
                             data: "bar",
                             line: 3,
@@ -2825,7 +2825,7 @@ mod tests {
                         rendered: "Section Title",
                     },
                     blocks: &[Block::Media(MediaBlock {
-                        type_: MediaType::Image,
+                        kind: MediaType::Image,
                         target: Span {
                             data: "bar",
                             line: 3,
@@ -2943,7 +2943,7 @@ mod tests {
                         rendered: "Section Title",
                     },
                     blocks: &[Block::Media(MediaBlock {
-                        type_: MediaType::Image,
+                        kind: MediaType::Image,
                         target: Span {
                             data: "bar",
                             line: 3,

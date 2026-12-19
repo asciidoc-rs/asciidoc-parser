@@ -64,7 +64,7 @@ This technique works for separating any type of list.
             },
             blocks: &[
                 Block::List(ListBlock {
-                    type_: ListType::Unordered,
+                    kind: ListType::Unordered,
                     items: &[
                         Block::ListItem(ListItem {
                             marker: ListItemMarker::Asterisks(Span {
@@ -164,7 +164,7 @@ This technique works for separating any type of list.
                     attrlist: None,
                 },),
                 Block::List(ListBlock {
-                    type_: ListType::Unordered,
+                    kind: ListType::Unordered,
                     items: &[
                         Block::ListItem(ListItem {
                             marker: ListItemMarker::Asterisks(Span {
@@ -328,7 +328,7 @@ This technique works for separating any type of list.
             },
             blocks: &[
                 Block::List(ListBlock {
-                    type_: ListType::Unordered,
+                    kind: ListType::Unordered,
                     items: &[
                         Block::ListItem(ListItem {
                             marker: ListItemMarker::Asterisks(Span {
@@ -428,7 +428,7 @@ This technique works for separating any type of list.
                     attrlist: None,
                 },),
                 Block::List(ListBlock {
-                    type_: ListType::Ordered,
+                    kind: ListType::Ordered,
                     items: &[
                         Block::ListItem(ListItem {
                             marker: ListItemMarker::Dots(Span {

@@ -979,7 +979,7 @@ fn simple_block_to_node<'a>(block: &'a SimpleBlock<'a>) -> VirtualNode {
 fn list_block_to_node<'a>(list: &'a ListBlock<'a>) -> VirtualNode {
     // When icons are enabled, a callout list renders as an icon table rather
     // than an ordered list (matching Asciidoctor's `convert_colist`).
-    if list.type_() == ListType::Callout {
+    if list.kind() == ListType::Callout {
         let icons = ICONS_MODE.with(|m| m.get());
         if icons != IconsMode::None {
             return colist_icon_table_to_node(list, icons);
@@ -988,9 +988,9 @@ fn list_block_to_node<'a>(list: &'a ListBlock<'a>) -> VirtualNode {
 
     // Horizontal description lists render as tables instead of dl elements.
     let is_horizontal =
-        list.type_() == ListType::Description && list.declared_style() == Some("horizontal");
+        list.kind() == ListType::Description && list.declared_style() == Some("horizontal");
 
-    let (list_tag, base_class) = match list.type_() {
+    let (list_tag, base_class) = match list.kind() {
         ListType::Unordered => ("ul", "ulist"),
         ListType::Ordered => ("ol", "olist"),
         ListType::Description => {
@@ -1018,7 +1018,7 @@ fn list_block_to_node<'a>(list: &'a ListBlock<'a>) -> VirtualNode {
 
     // For ordered lists, add style class to the list element based on marker
     // length, but only if no explicit style is declared.
-    if list.type_() == ListType::Ordered
+    if list.kind() == ListType::Ordered
         && list.declared_style().is_none()
         && let Some(style) = list.marker_style()
     {
@@ -1027,7 +1027,7 @@ fn list_block_to_node<'a>(list: &'a ListBlock<'a>) -> VirtualNode {
 
     // For ordered lists whose explicit numbering does not start at 1, emit the
     // implicit `start` attribute (matching Asciidoctor).
-    if list.type_() == ListType::Ordered
+    if list.kind() == ListType::Ordered
         && let Some(Block::ListItem(first)) = list.child_blocks().next()
         && let Some(ordinal) = first.list_item_marker().ordinal_value()
         && ordinal != 1
@@ -1060,7 +1060,7 @@ fn list_block_to_node<'a>(list: &'a ListBlock<'a>) -> VirtualNode {
     for item in list.child_blocks() {
         // For description lists, we need to create two peer nodes: dt and dd
         // (or tr/td for horizontal lists).
-        if list.type_() == ListType::Description {
+        if list.kind() == ListType::Description {
             if let Block::ListItem(list_item) = item {
                 // Create dt node for the term.
                 if let ListItemMarker::DefinedTerm { term, .. } = list_item.list_item_marker() {
@@ -1186,7 +1186,7 @@ fn list_block_to_node<'a>(list: &'a ListBlock<'a>) -> VirtualNode {
 
     // For ordered and callout lists, add style class to the wrapper based on
     // marker length, but only if no explicit style is declared.
-    if matches!(list.type_(), ListType::Ordered | ListType::Callout)
+    if matches!(list.kind(), ListType::Ordered | ListType::Callout)
         && list.declared_style().is_none()
         && let Some(style) = list.marker_style()
     {
@@ -1503,7 +1503,7 @@ fn media_to_node<'a>(media: &'a MediaBlock<'a>) -> VirtualNode {
 
     // Only images grow a rendered `<img>` (inside a `div.content`, optionally
     // wrapped in a link). Video and audio are left as the bare container.
-    if media.type_() == MediaType::Image {
+    if media.kind() == MediaType::Image {
         let macro_attrlist = media.macro_attrlist();
 
         let mut img = VirtualNode::new("img")
@@ -1563,7 +1563,7 @@ fn media_to_node<'a>(media: &'a MediaBlock<'a>) -> VirtualNode {
                 .with_class("content")
                 .with_child(content_child),
         );
-    } else if media.type_() == MediaType::Video {
+    } else if media.kind() == MediaType::Video {
         let macro_attrlist = media.macro_attrlist();
 
         let mut video =
@@ -1610,7 +1610,7 @@ fn media_to_node<'a>(media: &'a MediaBlock<'a>) -> VirtualNode {
                 .with_class("content")
                 .with_child(video),
         );
-    } else if media.type_() == MediaType::Audio {
+    } else if media.kind() == MediaType::Audio {
         let macro_attrlist = media.macro_attrlist();
 
         let mut audio =
@@ -2317,7 +2317,7 @@ fn admonition_to_node<'a>(admonition: &'a AdmonitionBlock<'a>) -> VirtualNode {
 
 fn quote_to_node<'a>(quote: &'a QuoteBlock<'a>) -> VirtualNode {
     // The outer wrapper carries `quoteblock` or `verseblock`, then any roles.
-    let block_class = format!("{}block", quote.type_().as_str());
+    let block_class = format!("{}block", quote.kind().as_str());
     let mut node = VirtualNode::new("div").with_class(block_class);
 
     for role in quote.roles() {
@@ -2338,7 +2338,7 @@ fn quote_to_node<'a>(quote: &'a QuoteBlock<'a>) -> VirtualNode {
         );
     }
 
-    match quote.type_() {
+    match quote.kind() {
         // A verse renders its content verbatim inside `<pre class="content">`.
         QuoteBlockType::Verse => {
             let rendered = quote

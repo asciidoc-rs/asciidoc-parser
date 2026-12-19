@@ -28,7 +28,7 @@ A page break is only relevant for page-oriented / printable output formats such 
 
     // A line of three less-than characters is a page break.
     let doc = Parser::default().parse("<<<");
-    assert_eq!(first_break(&doc).type_(), BreakType::Page);
+    assert_eq!(first_break(&doc).kind(), BreakType::Page);
 }
 
 #[test]
@@ -51,7 +51,7 @@ This behavior can be overridden by setting the `always` option on the macro as s
     // The `always` option is captured on the page break block.
     let doc = Parser::default().parse("[%always]\n<<<");
     let brk = first_break(&doc);
-    assert_eq!(brk.type_(), BreakType::Page);
+    assert_eq!(brk.kind(), BreakType::Page);
     assert!(brk.has_option("always"));
 
     non_normative!(

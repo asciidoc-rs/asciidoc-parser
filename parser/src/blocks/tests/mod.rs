@@ -653,7 +653,7 @@ mod error_cases {
         assert_eq!(
             mi.item,
             Block::List(ListBlock {
-                type_: ListType::Ordered,
+                kind: ListType::Ordered,
                 items: &[Block::ListItem(ListItem {
                     marker: ListItemMarker::Dots(Span {
                         data: ".",

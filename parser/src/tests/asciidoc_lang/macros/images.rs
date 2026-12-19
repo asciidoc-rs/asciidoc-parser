@@ -98,7 +98,7 @@ include::example$image.adoc[tag=base]
                         attrlist: None,
                     },),
                     Block::Media(MediaBlock {
-                        type_: MediaType::Image,
+                        kind: MediaType::Image,
                         target: Span {
                             data: "sunset.jpg",
                             line: 3,
@@ -211,7 +211,7 @@ include::example$image.adoc[tag=alt]
                     },
                 },
                 blocks: &[Block::Media(MediaBlock {
-                    type_: MediaType::Image,
+                    kind: MediaType::Image,
                     target: Span {
                         data: "sunset.jpg",
                         line: 1,
@@ -301,7 +301,7 @@ You can also give the image an ID, title, set its dimensions and make it a link.
                     },
                 },
                 blocks: &[Block::Media(MediaBlock {
-                    type_: MediaType::Image,
+                    kind: MediaType::Image,
                     target: Span {
                         data: "sunset.jpg",
                         line: 1,
@@ -401,7 +401,7 @@ include::example$image.adoc[tag=attr]
                     },
                 },
                 blocks: &[Block::Media(MediaBlock {
-                    type_: MediaType::Image,
+                    kind: MediaType::Image,
                     target: Span {
                         data: "sunset.jpg",
                         line: 3,

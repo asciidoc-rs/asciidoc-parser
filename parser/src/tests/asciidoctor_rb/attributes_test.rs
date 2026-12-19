@@ -197,7 +197,7 @@ mod assignment {
         let crate::blocks::Block::List(list) = block else {
             panic!("Expected a list block, got {block:#?}");
         };
-        assert_eq!(list.type_(), crate::blocks::ListType::Description);
+        assert_eq!(list.kind(), crate::blocks::ListType::Description);
         assert!(blocks.next().is_none());
     }
 

@@ -799,7 +799,7 @@ include::lists:example$complex.adoc[tag=b-complex]
     let Some(Block::List(list)) = doc.child_blocks().next() else {
         panic!("expected a list");
     };
-    assert_eq!(list.type_(), ListType::Unordered);
+    assert_eq!(list.kind(), ListType::Unordered);
     assert_eq!(list.declared_style(), Some("square"));
 
     // Ordered lists support numeration styles (e.g. `lowergreek`), captured as
@@ -808,7 +808,7 @@ include::lists:example$complex.adoc[tag=b-complex]
     let Some(Block::List(list)) = doc.child_blocks().next() else {
         panic!("expected a list");
     };
-    assert_eq!(list.type_(), ListType::Ordered);
+    assert_eq!(list.kind(), ListType::Ordered);
     assert_eq!(list.declared_style(), Some("lowergreek"));
 
     // Lists can be indented; leading whitespace is not significant, so these
@@ -831,7 +831,7 @@ include::lists:example$complex.adoc[tag=b-complex]
     let Some(Block::List(list)) = doc.child_blocks().next() else {
         panic!("expected a list");
     };
-    assert_eq!(list.type_(), ListType::Description);
+    assert_eq!(list.kind(), ListType::Description);
 
     // Question-and-answer lists are description lists carrying the `qanda`
     // style.
@@ -839,7 +839,7 @@ include::lists:example$complex.adoc[tag=b-complex]
     let Some(Block::List(list)) = doc.child_blocks().next() else {
         panic!("expected a list");
     };
-    assert_eq!(list.type_(), ListType::Description);
+    assert_eq!(list.kind(), ListType::Description);
 }
 
 #[test]
@@ -944,7 +944,7 @@ You can also pass it as a command line argument using `-a data-uri`.
     let Some(Block::Media(m)) = doc.child_blocks().next() else {
         panic!("expected a media block");
     };
-    assert_eq!(m.type_(), MediaType::Image);
+    assert_eq!(m.kind(), MediaType::Image);
 
     // ... whereas `image:` (one colon) is an inline image within a line of
     // text.
@@ -980,7 +980,7 @@ You can control the audio settings using xref:macros:audio-and-video.adoc[additi
     let Some(Block::Media(m)) = doc.child_blocks().next() else {
         panic!("expected a media block");
     };
-    assert_eq!(m.type_(), MediaType::Audio);
+    assert_eq!(m.kind(), MediaType::Audio);
     assert_eq!(m.target().unwrap().data(), "ocean-waves.wav");
 }
 
@@ -1022,13 +1022,13 @@ You can control the video settings using xref:macros:audio-and-video.adoc[additi
     let Some(Block::Media(m)) = doc.child_blocks().next() else {
         panic!("expected a media block");
     };
-    assert_eq!(m.type_(), MediaType::Video);
+    assert_eq!(m.kind(), MediaType::Video);
 
     let doc = Parser::default().parse("video::RvRhUHTV_8k[youtube]");
     let Some(Block::Media(m)) = doc.child_blocks().next() else {
         panic!("expected a media block");
     };
-    assert_eq!(m.type_(), MediaType::Video);
+    assert_eq!(m.kind(), MediaType::Video);
     assert_eq!(
         m.macro_attrlist().nth_attribute(1).unwrap().value(),
         "youtube"
@@ -1891,11 +1891,11 @@ after
 
     // A thematic break and a page break.
     assert_eq!(
-        first_break(&Parser::default().parse("'''")).type_(),
+        first_break(&Parser::default().parse("'''")).kind(),
         BreakType::Thematic
     );
     assert_eq!(
-        first_break(&Parser::default().parse("<<<")).type_(),
+        first_break(&Parser::default().parse("<<<")).kind(),
         BreakType::Page
     );
 }
@@ -2352,7 +2352,7 @@ Line breaks within a paragraph are not displayed.
     // Markdown-style thematic breaks.
     for src in ["---", "- - -", "***", "* * *"] {
         assert_eq!(
-            first_break(&Parser::default().parse(src)).type_(),
+            first_break(&Parser::default().parse(src)).kind(),
             BreakType::Thematic
         );
     }

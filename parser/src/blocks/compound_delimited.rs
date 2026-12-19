@@ -1446,7 +1446,7 @@ mod tests {
                             attrlist: None,
                         },),
                         Block::Break(Break {
-                            type_: BreakType::Thematic,
+                            kind: BreakType::Thematic,
                             source: Span {
                                 data: "---",
                                 line: 4,
@@ -1548,7 +1548,7 @@ mod tests {
             assert_eq!(
                 blocks.next().unwrap(),
                 &Block::Break(Break {
-                    type_: BreakType::Thematic,
+                    kind: BreakType::Thematic,
                     source: Span {
                         data: "---",
                         line: 4,

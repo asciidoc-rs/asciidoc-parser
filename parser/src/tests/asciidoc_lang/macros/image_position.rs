@@ -75,7 +75,7 @@ include::example$image.adoc[tag=float]
                     },
                 },
                 blocks: &[Block::Media(MediaBlock {
-                    type_: MediaType::Image,
+                    kind: MediaType::Image,
                     target: Span {
                         data: "tiger.png",
                         line: 1,
@@ -275,7 +275,7 @@ include::example$image.adoc[tag=role]
                     },
                 },
                 blocks: &[Block::Media(MediaBlock {
-                    type_: MediaType::Image,
+                    kind: MediaType::Image,
                     target: Span {
                         data: "tiger.png",
                         line: 2,

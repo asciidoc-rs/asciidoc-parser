@@ -567,7 +567,7 @@ mod bulleted_lists {
                             rendered: "Lists",
                         },
                         blocks: &[Block::List(ListBlock {
-                            type_: ListType::Unordered,
+                            kind: ListType::Unordered,
                             items: &[
                                 Block::ListItem(ListItem {
                                     marker: ListItemMarker::Hyphen(Span {
@@ -6669,7 +6669,7 @@ mod description_lists_dlist {
                         },
                     },
                     blocks: &[Block::List(ListBlock {
-                        type_: ListType::Description,
+                        kind: ListType::Description,
                         items: &[Block::ListItem(ListItem {
                             marker: ListItemMarker::DefinedTerm {
                                 term: Content {
@@ -12243,7 +12243,7 @@ mod checklists {
             let doc = Parser::default().parse(&input);
 
             let list = first_list(&doc);
-            assert_eq!(list.type_(), ListType::Unordered);
+            assert_eq!(list.kind(), ListType::Unordered);
             assert!(!list.is_checklist());
         }
     }
@@ -12335,7 +12335,7 @@ mod lists_model {
                     },
                 },
                 blocks: &[Block::List(ListBlock {
-                    type_: ListType::Unordered,
+                    kind: ListType::Unordered,
                     items: &[
                         Block::ListItem(ListItem {
                             marker: ListItemMarker::Asterisks(Span {
@@ -12537,7 +12537,7 @@ mod lists_model {
                     },
                 },
                 blocks: &[Block::List(ListBlock {
-                    type_: ListType::Unordered,
+                    kind: ListType::Unordered,
                     items: &[Block::ListItem(ListItem {
                         marker: ListItemMarker::Asterisks(Span {
                             data: "*",
@@ -12896,7 +12896,7 @@ mod lists_model {
                     },
                 },
                 blocks: &[Block::List(ListBlock {
-                    type_: ListType::Unordered,
+                    kind: ListType::Unordered,
                     items: &[
                         Block::ListItem(ListItem {
                             marker: ListItemMarker::Asterisks(Span {
@@ -12932,7 +12932,7 @@ mod lists_model {
                                     attrlist: None,
                                 },),
                                 Block::List(ListBlock {
-                                    type_: ListType::Unordered,
+                                    kind: ListType::Unordered,
                                     items: &[Block::ListItem(ListItem {
                                         marker: ListItemMarker::Asterisks(Span {
                                             data: "**",
@@ -12967,7 +12967,7 @@ mod lists_model {
                                                 attrlist: None,
                                             },),
                                             Block::List(ListBlock {
-                                                type_: ListType::Unordered,
+                                                kind: ListType::Unordered,
                                                 items: &[Block::ListItem(ListItem {
                                                     marker: ListItemMarker::Asterisks(Span {
                                                         data: "***",

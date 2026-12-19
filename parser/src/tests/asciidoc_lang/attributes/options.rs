@@ -612,7 +612,7 @@ The role and options attributes can be set in either order, i.e., `[horizontal%s
         assert_eq!(
             mi.item,
             Block::List(ListBlock {
-                type_: ListType::Description,
+                kind: ListType::Description,
                 items: &[
                     Block::ListItem(ListItem {
                         marker: ListItemMarker::DefinedTerm {
@@ -810,7 +810,7 @@ property 2:: does different stuff
         assert_eq!(
             mi.item,
             Block::List(ListBlock {
-                type_: ListType::Description,
+                kind: ListType::Description,
                 items: &[
                     Block::ListItem(ListItem {
                         marker: ListItemMarker::DefinedTerm {

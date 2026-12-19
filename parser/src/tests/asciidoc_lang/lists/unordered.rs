@@ -71,7 +71,7 @@ include::example$unordered.adoc[tag=base]
                     },
                 },
                 blocks: &[Block::List(ListBlock {
-                    type_: ListType::Unordered,
+                    kind: ListType::Unordered,
                     items: &[
                         Block::ListItem(ListItem {
                             marker: ListItemMarker::Asterisks(Span {
@@ -268,7 +268,7 @@ include::example$unordered.adoc[tag=base-t]
                     },
                 },
                 blocks: &[Block::List(ListBlock {
-                    type_: ListType::Unordered,
+                    kind: ListType::Unordered,
                     items: &[
                         Block::ListItem(ListItem {
                             marker: ListItemMarker::Asterisks(Span {
@@ -466,7 +466,7 @@ You should reserve the hyphen for lists that only have a single level because th
                     },
                 },
                 blocks: &[Block::List(ListBlock {
-                    type_: ListType::Unordered,
+                    kind: ListType::Unordered,
                     items: &[
                         Block::ListItem(ListItem {
                             marker: ListItemMarker::Hyphen(Span {
@@ -673,7 +673,7 @@ See xref:separating.adoc[] for more details.
                 },
                 blocks: &[
                     Block::List(ListBlock {
-                        type_: ListType::Unordered,
+                        kind: ListType::Unordered,
                         items: &[
                             Block::ListItem(ListItem {
                                 marker: ListItemMarker::Asterisks(Span {
@@ -773,7 +773,7 @@ See xref:separating.adoc[] for more details.
                         attrlist: None,
                     },),
                     Block::List(ListBlock {
-                        type_: ListType::Unordered,
+                        kind: ListType::Unordered,
                         items: &[
                             Block::ListItem(ListItem {
                                 marker: ListItemMarker::Asterisks(Span {
@@ -940,7 +940,7 @@ include::example$unordered.adoc[tag=nest]
                     },
                 },
                 blocks: &[Block::List(ListBlock {
-                    type_: ListType::Unordered,
+                    kind: ListType::Unordered,
                     items: &[
                         Block::ListItem(ListItem {
                             marker: ListItemMarker::Asterisks(Span {
@@ -965,7 +965,7 @@ include::example$unordered.adoc[tag=nest]
                                         offset: 36,
                                     }, style: SimpleBlockStyle::Paragraph, title_source: None, title: None, caption: None, number: None, anchor: None, anchor_reftext: None, attrlist: None, },),
                                 Block::List(ListBlock {
-                                    type_: ListType::Unordered,
+                                    kind: ListType::Unordered,
                                     items: &[
                                         Block::ListItem(ListItem {
                                             marker: ListItemMarker::Asterisks(Span {
@@ -990,7 +990,7 @@ include::example$unordered.adoc[tag=nest]
                                                         offset: 54,
                                                     }, style: SimpleBlockStyle::Paragraph, title_source: None, title: None, caption: None, number: None, anchor: None, anchor_reftext: None, attrlist: None, },),
                                                 Block::List(ListBlock {
-                                                    type_: ListType::Unordered,
+                                                    kind: ListType::Unordered,
                                                     items: &[Block::ListItem(ListItem {
                                                         marker: ListItemMarker::Asterisks(Span {
                                                             data: "***",
@@ -1196,7 +1196,7 @@ The indentation is not significant and may aid in visualizing the nesting level.
                     },
                 },
                 blocks: &[Block::List(ListBlock {
-                    type_: ListType::Unordered,
+                    kind: ListType::Unordered,
                     items: &[
                         Block::ListItem(ListItem {
                             marker: ListItemMarker::Asterisks(Span {
@@ -1362,7 +1362,7 @@ include::example$unordered.adoc[tag=max]
             blocks: &[
                 Block::List(
                     ListBlock {
-                        type_: ListType::Unordered,
+                        kind: ListType::Unordered,
                         items: &[
                             Block::ListItem(
                                 ListItem {
@@ -1393,7 +1393,7 @@ include::example$unordered.adoc[tag=max]
                                         ),
                                         Block::List(
                                             ListBlock {
-                                                type_: ListType::Unordered,
+                                                kind: ListType::Unordered,
                                                 items: &[
                                                     Block::ListItem(
                                                         ListItem {
@@ -1424,7 +1424,7 @@ include::example$unordered.adoc[tag=max]
                                                                 ),
                                                                 Block::List(
                                                                     ListBlock {
-                                                                        type_: ListType::Unordered,
+                                                                        kind: ListType::Unordered,
                                                                         items: &[
                                                                             Block::ListItem(
                                                                                 ListItem {
@@ -1455,7 +1455,7 @@ include::example$unordered.adoc[tag=max]
                                                                                         ),
                                                                                         Block::List(
                                                                                             ListBlock {
-                                                                                                type_: ListType::Unordered,
+                                                                                                kind: ListType::Unordered,
                                                                                                 items: &[
                                                                                                     Block::ListItem(
                                                                                                         ListItem {
@@ -1486,7 +1486,7 @@ include::example$unordered.adoc[tag=max]
                                                                                                                 ),
                                                                                                                 Block::List(
                                                                                                                     ListBlock {
-                                                                                                                        type_: ListType::Unordered,
+                                                                                                                        kind: ListType::Unordered,
                                                                                                                         items: &[
                                                                                                                             Block::ListItem(
                                                                                                                                 ListItem {
@@ -1517,7 +1517,7 @@ include::example$unordered.adoc[tag=max]
                                                                                                                                         ),
                                                                                                                                         Block::List(
                                                                                                                                             ListBlock {
-                                                                                                                                                type_: ListType::Unordered,
+                                                                                                                                                kind: ListType::Unordered,
                                                                                                                                                 items: &[
                                                                                                                                                     Block::ListItem(
                                                                                                                                                         ListItem {
@@ -1803,7 +1803,7 @@ After all, we're shooting for plain text markup that is readable _as is_.
                     },
                 },
                 blocks: &[Block::List(ListBlock {
-                    type_: ListType::Unordered,
+                    kind: ListType::Unordered,
                     items: &[
                         Block::ListItem(ListItem {
                             marker: ListItemMarker::Asterisks(Span {
@@ -1828,7 +1828,7 @@ After all, we're shooting for plain text markup that is readable _as is_.
                                         offset: 2,
                                     }, style: SimpleBlockStyle::Paragraph, title_source: None, title: None, caption: None, number: None, anchor: None, anchor_reftext: None, attrlist: None, },),
                                 Block::List(ListBlock {
-                                    type_: ListType::Unordered,
+                                    kind: ListType::Unordered,
                                     items: &[Block::ListItem(ListItem {
                                         marker: ListItemMarker::Hyphen(Span {
                                             data: "-",

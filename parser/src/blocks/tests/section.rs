@@ -580,7 +580,7 @@ fn warn_child_attrlist_has_extra_comma() {
                 rendered: "Section Title",
             },
             blocks: &[Block::Media(MediaBlock {
-                type_: MediaType::Image,
+                kind: MediaType::Image,
                 target: Span {
                     data: "bar",
                     line: 3,
