@@ -2541,7 +2541,6 @@ mod quotes {
         assert_eq!(content.rendered, CowStr::from("a ^^ b"));
     }
 
-    #[ignore]
     #[test]
     fn does_not_confuse_superscript_and_links_with_blank_window_shorthand() {
         verifies!(
@@ -2554,15 +2553,12 @@ mod quotes {
 "#
         );
 
-        // TO DO: Enable when macro substitution is implemented.
         let mut content = crate::content::Content::from(crate::Span::new(
             "http://localhost[Text^] on the 21^st^ and 22^nd^",
         ));
 
         let p = Parser::default();
-        SubstitutionGroup::Custom(vec![SubstitutionStep::Quotes]).apply(&mut content, &p, None);
-        // ^^^ TO DO: This needs to be the full substitution group, not just the
-        // Quotes substition.
+        SubstitutionGroup::Normal.apply(&mut content, &p, None);
 
         assert!(!content.is_empty());
 
@@ -4835,20 +4831,16 @@ mod macros {
 "#
     );
 
-    #[ignore]
-    #[test]
-    fn docbook_support_for_image() {
-        // The following tests from Ruby have not been ported because Docbook is
-        // not in scope for this crate.
-        //
-        // * test 'a single-line image macro with text and dimensions should be
-        //   interpreted as an image with alt text and dimensions in docbook'
-        // * test 'a single-line image macro with scaledwidth attribute should
-        //   be supported in docbook'
-        // * test 'a single-line image macro with scaled attribute should be
-        //   supported in docbook'
-        // * test 'should pass through role on image macro to DocBook output'
-    }
+    // Backend-specific tests omitted: DocBook. The following Ruby tests are not
+    // ported because DocBook is not in scope for this crate:
+    //
+    // * test 'a single-line image macro with text and dimensions should be
+    //   interpreted as an image with alt text and dimensions in docbook'
+    // * test 'a single-line image macro with scaledwidth attribute should be
+    //   supported in docbook'
+    // * test 'a single-line image macro with scaled attribute should be
+    //   supported in docbook'
+    // * test 'should pass through role on image macro to DocBook output'
 
     #[test]
     fn a_single_line_image_macro_with_text_and_link_should_be_interpreted_as_a_linked_image_with_alt_text()
@@ -5977,7 +5969,6 @@ mod macros {
         assert_eq!(content.rendered, CowStr::from(expected.to_string()));
     }
 
-    #[ignore]
     #[test]
     fn should_not_mangle_icon_inside_link_if_icons_are_disabled() {
         verifies!(
@@ -5990,7 +5981,6 @@ mod macros {
 "#
         );
 
-        // TO DO: Enable this test once http: links are supported.
         let mut content = crate::content::Content::from(crate::Span::new(
             "https://github.com[icon:github[] GitHub]",
         ));
@@ -9204,7 +9194,6 @@ mod passthroughs {
         );
     }
 
-    #[ignore]
     #[test]
     fn should_find_and_replace_placeholder_duplicated_by_substitution() {
         verifies!(
@@ -9217,8 +9206,6 @@ mod passthroughs {
 
 "#
         );
-
-        // TO DO: Restore test when macros are supported.
 
         let mut p = Parser::default();
         let maw = crate::blocks::Block::parse(
@@ -9299,7 +9286,6 @@ mod passthroughs {
         assert_eq!(rendered, "<strong><html5></strong>");
     }
 
-    #[ignore]
     #[test]
     fn inline_pass_macro_supports_incremental_subs() {
         verifies!(
@@ -9316,8 +9302,6 @@ mod passthroughs {
 "#
         );
 
-        // TO DO: Restore this test once incremental substitutions are
-        // implemented.
         let (passthroughs, rendered) = passthroughs_of("pass:n,-a[<{backend}>]");
 
         assert_eq!(passthroughs.len(), 1);
@@ -9542,7 +9526,6 @@ mod passthroughs {
         );
     }
 
-    #[ignore]
     #[test]
     fn should_not_fail_to_restore_remaining_passthroughs_after_processing_inline_passthrough_with_macro_substitution()
      {
@@ -9556,7 +9539,6 @@ mod passthroughs {
 "#
         );
 
-        // TO DO: Enable this test when macro substitution is implemented.
         let mut p = Parser::default();
         let maw = crate::blocks::Block::parse(crate::Span::new("pass:m[.] pass:[.]"), &mut p);
 
