@@ -18,8 +18,8 @@ use crate::{
         AdmonitionBlock, Block, Break, ColumnStyle, CompoundDelimitedBlock, ContentModel,
         FindBlocks, Frame, Grid, HorizontalAlignment, IsBlock, ListBlock, ListItem, ListItemMarker,
         ListType, MediaBlock, MediaType, Preamble, QuoteBlock, QuoteBlockType, RawDelimitedBlock,
-        SectionBlock, SimpleBlock, SimpleBlockStyle, Stripes, TableBlock, TableCellContent,
-        TableColumn, TableRow, VerticalAlignment,
+        SectionBlock, SectionType, SimpleBlock, SimpleBlockStyle, Stripes, TableBlock,
+        TableCellContent, TableColumn, TableRow, VerticalAlignment,
     },
     document::{InterpretedValue, TocMode, first_inline_candidate},
     inlines::StemNotation,
@@ -749,12 +749,14 @@ fn add_block_with_title<'a>(parent: &mut VirtualNode, block: &'a Block<'a>) {
     // renders it as a numbered caption before its `div.content` wrapper; a
     // raw delimited block (listing, literal, pass, …) and a media block
     // (image, video, audio) render it, prefixed by its caption, inside their
-    // own wrapper.
+    // own wrapper. A discrete heading renders no block title at all:
+    // Asciidoctor replaces it with the heading text.
     let handles_title_internally = is_collapsible(block)
         || is_sidebar(block)
         || is_example(block)
         || is_open(block)
         || matches!(block, Block::Simple(simple) if is_listing_paragraph(simple))
+        || matches!(block, Block::Section(section) if section.section_type() == SectionType::Discrete)
         || matches!(
             block,
             Block::List(_)
@@ -883,6 +885,10 @@ impl ToVirtualDom for Block<'_> {
 
             Block::List(list) => list_block_to_node(list),
             Block::ListItem(item) => list_item_to_node(item),
+
+            Block::Section(section) if section.section_type() == SectionType::Discrete => {
+                discrete_heading_to_node(section)
+            }
 
             Block::Section(section) => {
                 let mut node = section_to_node(section);
@@ -1412,6 +1418,25 @@ fn checklist_marker_nodes(checked: bool, interactive: bool, icons_font: bool) ->
         glyph.text = Some(if checked { "\u{2713} " } else { "\u{274f} " }.to_string());
         vec![glyph]
     }
+}
+
+/// Renders a discrete (floating) heading as a bare `<hN>`, matching
+/// Asciidoctor's `floating_title` converter: no `div.sectN` wrapper and no
+/// nested content. Its classes are the block style (`discrete` or `float`,
+/// one of which always marks a discrete heading) followed by any roles.
+fn discrete_heading_to_node<'a>(section: &'a SectionBlock<'a>) -> VirtualNode {
+    // Heading levels 0-5 map to h1-h6, as for a section.
+    let heading_tag = format!("h{}", (section.level() + 1).min(6));
+    let mut node = VirtualNode::new(heading_tag)
+        .with_classes(section.declared_style())
+        .with_classes(section.roles())
+        .with_text(section.section_title());
+
+    if let Some(id) = section.id() {
+        node = node.with_id(id);
+    }
+
+    node
 }
 
 fn section_to_node<'a>(section: &'a SectionBlock<'a>) -> VirtualNode {
@@ -3425,6 +3450,71 @@ mod tests {
             assert_xpath(
                 &doc,
                 "//*[@class=\"title\"][text()=\"Listing 1. Title\"]",
+                1,
+            );
+        }
+    }
+
+    mod discrete_heading {
+        //! A discrete (floating) heading renders as a bare `<hN>` carrying
+        //! its block style and roles as classes, with no `div.sectN`
+        //! wrapper, matching Asciidoctor's `floating_title` converter.
+
+        use crate::tests::{
+            assert_dom::{assert_css, assert_xpath},
+            prelude::*,
+        };
+
+        #[test]
+        fn renders_bare_heading_not_section() {
+            let doc = Parser::default().parse("[discrete]\n== Heading\n\nnot in section\n");
+            let vdom = doc.to_virtual_dom();
+
+            assert_eq!(vdom.children.len(), 2);
+            let heading = &vdom.children[0];
+            assert_eq!(heading.tag, "h2");
+            assert_eq!(heading.id.as_deref(), Some("_heading"));
+            assert_eq!(heading.classes, vec!["discrete".to_string()]);
+            assert_eq!(heading.text.as_deref(), Some("Heading"));
+            assert!(heading.children.is_empty());
+
+            assert_css(&doc, ".sect1", 0);
+            assert_xpath(
+                &doc,
+                r#"/h2/following-sibling::*[@class="paragraph"]/p[text()="not in section"]"#,
+                1,
+            );
+        }
+
+        #[test]
+        fn float_style_and_roles_become_classes() {
+            let doc = Parser::default().parse("[float.one.two]\n=== Heading\n");
+            assert_xpath(&doc, r#"/h3[@class="float one two"][text()="Heading"]"#, 1);
+        }
+
+        #[test]
+        fn level_beyond_five_caps_at_h6() {
+            let doc = Parser::default().parse("[discrete]\n====== Deep\n");
+            assert_xpath(&doc, r#"/h6[@class="discrete"][text()="Deep"]"#, 1);
+        }
+
+        #[test]
+        fn block_title_is_not_rendered() {
+            // Asciidoctor discards a block title on a discrete heading in
+            // favor of the heading text, so no `div.title` precedes it.
+            let doc = Parser::default().parse(".Block Title\n[discrete]\n== Heading\n");
+            let heading = doc.find_block_by_id("_heading").expect("heading block");
+            assert_eq!(heading.title(), Some("Block Title"));
+            assert_css(&doc, ".title", 0);
+            assert_xpath(&doc, r#"/h2[@class="discrete"][text()="Heading"]"#, 1);
+        }
+
+        #[test]
+        fn nested_in_a_section() {
+            let doc = Parser::default().parse("== Section\n\n[discrete]\n=== Heading\n");
+            assert_xpath(
+                &doc,
+                r#"/div[@class="sect1"]/h3[@class="discrete"][@id="_heading"]"#,
                 1,
             );
         }
