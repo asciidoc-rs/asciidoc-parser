@@ -537,7 +537,6 @@ mod bulleted_lists {
             //
             // Looks like we're not having that problem in the Rust port. Use
             // this detailed comparison to ensure that remains true.
-            // todo!("xmlnodes_at_xpath check for 3 lines");
 
             assert_eq!(
                 doc,
