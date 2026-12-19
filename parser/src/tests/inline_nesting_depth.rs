@@ -197,7 +197,7 @@ fn first_closing_delimiter_wins() {
         let doc = Parser::default().parse(source);
         let block = doc.child_blocks().next().expect("one block");
         block
-            .rendered_html_content()
+            .rendered_content()
             .expect("a paragraph has content")
             .to_string()
     }
@@ -368,7 +368,7 @@ fn passthrough_outcome(source: String) -> (String, Vec<usize>) {
             let html = doc
                 .child_blocks()
                 .next()
-                .and_then(|block| block.rendered_html_content())
+                .and_then(|block| block.rendered_content())
                 .unwrap_or_default()
                 .to_string();
 

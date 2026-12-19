@@ -1298,7 +1298,7 @@ mod tests {
         // `indexterm2:[…]` whose argument is an attribute list must show the
         // same term the rendered string carries — in a heading's own title as
         // well as in block content — so a tree that left the macro literal
-        // would regress `rendered_html()`.
+        // would regress `rendered()`.
         use crate::blocks::{FindBlocks, IsBlock};
 
         let doc = crate::Parser::default().parse(concat!(
@@ -1313,7 +1313,7 @@ mod tests {
         let mut folded_blocks = 0;
 
         for block in doc.descendant_blocks() {
-            let (Some(rendered), Some(inlines)) = (block.rendered_html_content(), block.inlines())
+            let (Some(rendered), Some(inlines)) = (block.rendered_content(), block.inlines())
             else {
                 continue;
             };
@@ -1454,7 +1454,7 @@ mod tests {
         let mut folded = 0;
 
         for block in doc.descendant_blocks() {
-            let (Some(rendered), Some(inlines)) = (block.rendered_html_content(), block.inlines())
+            let (Some(rendered), Some(inlines)) = (block.rendered_content(), block.inlines())
             else {
                 continue;
             };
@@ -1758,7 +1758,7 @@ mod tests {
         // End-to-end, through the real parse path, on this shape: an escaped
         // paren-wrapped shorthand renders as its nested term between two
         // literal parens, so a tree that left the whole match literal would
-        // regress `rendered_html()`. Driven in block content and in a heading's
+        // regress `rendered()`. Driven in block content and in a heading's
         // own title, whose `Title` group runs the same macros step.
         use crate::blocks::{FindBlocks, IsBlock};
 
@@ -1772,7 +1772,7 @@ mod tests {
         let mut folded_blocks = 0;
 
         for block in doc.descendant_blocks() {
-            let (Some(rendered), Some(inlines)) = (block.rendered_html_content(), block.inlines())
+            let (Some(rendered), Some(inlines)) = (block.rendered_content(), block.inlines())
             else {
                 continue;
             };
@@ -1823,7 +1823,7 @@ mod tests {
     fn a_real_documents_span_enclosing_terms_fold_to_their_rendered_strings() {
         // End-to-end, through the real parse path, on this shape: a visible
         // term enclosing a rendered span shows that span's markup, so a tree
-        // that left the whole match literal would regress `rendered_html()`.
+        // that left the whole match literal would regress `rendered()`.
         // Driven in block content and in a heading's own title, whose `Title`
         // group runs the same macros step.
         use crate::blocks::{FindBlocks, IsBlock};
@@ -1838,7 +1838,7 @@ mod tests {
         let mut folded_blocks = 0;
 
         for block in doc.descendant_blocks() {
-            let (Some(rendered), Some(inlines)) = (block.rendered_html_content(), block.inlines())
+            let (Some(rendered), Some(inlines)) = (block.rendered_content(), block.inlines())
             else {
                 continue;
             };

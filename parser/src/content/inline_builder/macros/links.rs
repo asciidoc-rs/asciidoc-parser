@@ -3063,7 +3063,7 @@ mod tests {
                 .child_blocks()
                 .next()
                 .unwrap()
-                .rendered_html_content()
+                .rendered_content()
                 .unwrap();
 
             assert_eq!(
@@ -3085,7 +3085,7 @@ mod tests {
                 .child_blocks()
                 .next()
                 .unwrap()
-                .rendered_html_content()
+                .rendered_content()
                 .unwrap();
 
             assert_eq!(
@@ -3107,7 +3107,7 @@ mod tests {
                 .child_blocks()
                 .next()
                 .unwrap()
-                .rendered_html_content()
+                .rendered_content()
                 .unwrap();
 
             assert_eq!(
@@ -4013,7 +4013,7 @@ mod tests {
         let mut folded_blocks = 0;
 
         for block in doc.descendant_blocks() {
-            let (Some(rendered), Some(inlines)) = (block.rendered_html_content(), block.inlines())
+            let (Some(rendered), Some(inlines)) = (block.rendered_content(), block.inlines())
             else {
                 continue;
             };
@@ -5183,7 +5183,7 @@ mod tests {
         // text that carries both an attribute list and a masked construct must
         // finish into the same bytes the rendered string carries, so a tree
         // that kept it literal — or restored it into text the fold escapes
-        // again — would regress `rendered_html()`.
+        // again — would regress `rendered()`.
         use crate::blocks::{FindBlocks, IsBlock};
 
         let doc = Parser::default().parse(concat!(
@@ -5199,7 +5199,7 @@ mod tests {
         let mut folded_blocks = 0;
 
         for block in doc.descendant_blocks() {
-            let (Some(rendered), Some(inlines)) = (block.rendered_html_content(), block.inlines())
+            let (Some(rendered), Some(inlines)) = (block.rendered_content(), block.inlines())
             else {
                 continue;
             };
@@ -5226,7 +5226,7 @@ mod tests {
         // auto-link or formal-URL target crossing a passthrough must finish
         // into the restored bytes the rendered string carries — the `href` and
         // the bare link's shown text alike — so a tree that kept it literal, or
-        // restored it differently, would regress `rendered_html()`.
+        // restored it differently, would regress `rendered()`.
         use crate::blocks::{FindBlocks, IsBlock};
 
         let doc = Parser::default().parse(concat!(
@@ -5240,7 +5240,7 @@ mod tests {
         let mut folded_blocks = 0;
 
         for block in doc.descendant_blocks() {
-            let (Some(rendered), Some(inlines)) = (block.rendered_html_content(), block.inlines())
+            let (Some(rendered), Some(inlines)) = (block.rendered_content(), block.inlines())
             else {
                 continue;
             };
@@ -7484,7 +7484,7 @@ mod tests {
         // whose trailing-punctuation strip lands on an escaped special's own
         // `;` must build the same split link the rendered string carries, so a
         // tree that left it literal — or emitted the whole entity on either
-        // side of the cut — would regress `rendered_html()`.
+        // side of the cut — would regress `rendered()`.
         use crate::blocks::{FindBlocks, IsBlock};
 
         let doc = Parser::default().parse(concat!(
@@ -7498,7 +7498,7 @@ mod tests {
         let mut folded_blocks = 0;
 
         for block in doc.descendant_blocks() {
-            let (Some(rendered), Some(inlines)) = (block.rendered_html_content(), block.inlines())
+            let (Some(rendered), Some(inlines)) = (block.rendered_content(), block.inlines())
             else {
                 continue;
             };
@@ -7525,7 +7525,7 @@ mod tests {
         // `link:`/`mailto:` target wrapped in (or crossing) a passthrough must
         // finish into the restored bytes the rendered string carries, so a tree
         // that kept it literal — or restored it differently — would regress
-        // `rendered_html()`.
+        // `rendered()`.
         use crate::blocks::{FindBlocks, IsBlock};
 
         let doc = Parser::default().parse(concat!(
@@ -7541,7 +7541,7 @@ mod tests {
         let mut folded_blocks = 0;
 
         for block in doc.descendant_blocks() {
-            let (Some(rendered), Some(inlines)) = (block.rendered_html_content(), block.inlines())
+            let (Some(rendered), Some(inlines)) = (block.rendered_content(), block.inlines())
             else {
                 continue;
             };
@@ -7568,7 +7568,7 @@ mod tests {
         // address written beside a transparent span must read that span's own
         // body — linking where it ends in a space and staying literal where it
         // ends in a word character — so a tree that decided either the other
-        // way would regress `rendered_html()`.
+        // way would regress `rendered()`.
         use crate::blocks::{FindBlocks, IsBlock};
 
         let doc = Parser::default().parse(concat!(
@@ -7582,7 +7582,7 @@ mod tests {
         let mut folded_blocks = 0;
 
         for block in doc.descendant_blocks() {
-            let (Some(rendered), Some(inlines)) = (block.rendered_html_content(), block.inlines())
+            let (Some(rendered), Some(inlines)) = (block.rendered_content(), block.inlines())
             else {
                 continue;
             };
@@ -7608,7 +7608,7 @@ mod tests {
         // End-to-end, through the real parse path, on these shapes: an address
         // written against a span's own edge must stay literal and one written
         // against a smart quote's must link, so a tree that decided either the
-        // other way would regress `rendered_html()`.
+        // other way would regress `rendered()`.
         use crate::blocks::{FindBlocks, IsBlock};
 
         let doc = Parser::default().parse(concat!(
@@ -7624,7 +7624,7 @@ mod tests {
         let mut folded_blocks = 0;
 
         for block in doc.descendant_blocks() {
-            let (Some(rendered), Some(inlines)) = (block.rendered_html_content(), block.inlines())
+            let (Some(rendered), Some(inlines)) = (block.rendered_content(), block.inlines())
             else {
                 continue;
             };

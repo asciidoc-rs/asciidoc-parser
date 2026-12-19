@@ -1606,7 +1606,7 @@ mod tests {
         let doc = Parser::default().parse("<<tigers,>>\n\n[#tigers]\n== Tigers");
 
         let blocks: Vec<_> = doc.descendant_blocks().collect();
-        let rendered = blocks[0].rendered_html_content().unwrap();
+        let rendered = blocks[0].rendered_content().unwrap();
         let inlines = blocks[0].inlines().unwrap();
 
         // The empty explicit text falls back to the target's own reference
@@ -3033,12 +3033,12 @@ mod tests {
         let block = doc
             .descendant_blocks()
             .find(|b| {
-                b.rendered_html_content()
+                b.rendered_content()
                     .is_some_and(|c| c.contains("install steps"))
             })
             .unwrap();
 
-        let rendered = block.rendered_html_content().unwrap();
+        let rendered = block.rendered_content().unwrap();
         let inlines = block.inlines().unwrap();
 
         assert!(
@@ -3066,12 +3066,12 @@ mod tests {
         let block = doc
             .descendant_blocks()
             .find(|b| {
-                b.rendered_html_content()
+                b.rendered_content()
                     .is_some_and(|c| c.contains("for details"))
             })
             .unwrap();
 
-        let rendered = block.rendered_html_content().unwrap();
+        let rendered = block.rendered_content().unwrap();
         let inlines = block.inlines().unwrap();
 
         assert!(rendered.contains("Tom &amp; Jerry"), "rendered: {rendered}");
@@ -3104,12 +3104,12 @@ mod tests {
         let block = doc
             .descendant_blocks()
             .find(|b| {
-                b.rendered_html_content()
+                b.rendered_content()
                     .is_some_and(|c| c.contains("for details"))
             })
             .unwrap();
 
-        let rendered = block.rendered_html_content().unwrap();
+        let rendered = block.rendered_content().unwrap();
         let inlines = block.inlines().unwrap();
 
         assert!(

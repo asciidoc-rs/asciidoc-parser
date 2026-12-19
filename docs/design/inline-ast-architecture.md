@@ -314,7 +314,7 @@ targets).
 
 ## 5. Rendering
 
-`Content::rendered_html()` returns the HTML rendering stored on `Content`: a fold of
+`Content::rendered()` returns the HTML rendering stored on `Content`: a fold of
 `inlines()` through the crate's built-in `HtmlInlineRenderer`, computed once during parsing and
 stored eagerly, not computed lazily on first read. A content carrying a deferred
 cross-reference is folded again after each resolution pass, so the stored output picks up the
@@ -333,7 +333,7 @@ is the seam: an AST-walking backend invoked by the fold, with one method per nod
 to render (`render_xref`, `render_image`, `render_styled`, …). Each method receives the
 relevant node (or its fields) and appends to the output.
 
-Reading `rendered_html()` before cross-reference resolution has run is legal and defined — it
+Reading `rendered()` before cross-reference resolution has run is legal and defined — it
 reflects the unresolved-fallback HTML the initial fold produced — and once resolution runs and
 re-folds, a subsequent read reflects the resolved destinations.
 
@@ -351,7 +351,7 @@ re-folds, a subsequent read reflects the resolved destinations.
 
 ## 7. Testing
 
-Golden-HTML string assertions (`.rendered_html()` compared against literal expected output)
+Golden-HTML string assertions (`.rendered()` compared against literal expected output)
 are the crate's primary correctness oracle for inline content: any internal change that alters
 observable HTML output fails one. Where a differential comparison against the crate's retired
 string-substitution implementation was once useful during development, those comparisons are
@@ -404,7 +404,7 @@ stand as the crate's own settled decisions.
    `Macro{kind, text}` that loses structure.
 3. **Owned vs. borrowed strings?** → **`CowStr<'src>`**, borrowed by default.
 4. **Spans from day one?** → **Yes**, as a field on every node (§3.3).
-5. **Retain a rendered-string accessor?** → **Yes** — `rendered_html()`, storing the default
+5. **Retain a rendered-string accessor?** → **Yes** — `rendered()`, storing the default
    HTML fold on `Content` (§5); custom backends go through `render_with`.
 6. **Which downstream tool pins the API?** → the Ruby-to-Rust `asciidoctor` port, the crate's
    most demanding consumer: it walks and renders the entire inline vocabulary, so it exercises

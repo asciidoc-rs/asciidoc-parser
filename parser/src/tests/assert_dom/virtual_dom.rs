@@ -651,7 +651,7 @@ impl ToVirtualDom for Document {
             InterpretedValue::Value(ref v) if v == "inline"
         ) {
             if let Some(rendered) =
-                first_inline_candidate(self.child_blocks()).and_then(|b| b.rendered_html_content())
+                first_inline_candidate(self.child_blocks()).and_then(|b| b.rendered_content())
             {
                 node.children.extend(parse_html_content(rendered));
             }
@@ -882,9 +882,8 @@ impl ToVirtualDom for Block<'_> {
                     } else {
                         VirtualNode::new("pre")
                     };
-                    node = node.with_child(
-                        pre_node.with_text(simple.content().rendered_html().to_string()),
-                    );
+                    node = node
+                        .with_child(pre_node.with_text(simple.content().rendered().to_string()));
                 }
                 node
             }
@@ -970,7 +969,7 @@ fn simple_block_to_node<'a>(block: &'a SimpleBlock<'a>) -> VirtualNode {
 
     // Extract text content for paragraphs (only for <p> tags).
     if tag == "p" {
-        node = node.with_html_content(block.content().rendered_html().to_string());
+        node = node.with_html_content(block.content().rendered().to_string());
     }
 
     node
@@ -1070,7 +1069,7 @@ fn list_block_to_node<'a>(list: &'a ListBlock<'a>) -> VirtualNode {
 
                         let td_term = VirtualNode::new("td")
                             .with_class("hdlist1")
-                            .with_html_content(term.rendered_html().to_string());
+                            .with_html_content(term.rendered().to_string());
                         tr_node.children.push(td_term);
 
                         let mut td_def = VirtualNode::new("td").with_class("hdlist2");
@@ -1093,7 +1092,7 @@ fn list_block_to_node<'a>(list: &'a ListBlock<'a>) -> VirtualNode {
                         }
 
                         // Set the term text.
-                        dt_node = dt_node.with_html_content(term.rendered_html().to_string());
+                        dt_node = dt_node.with_html_content(term.rendered().to_string());
                         list_element.children.push(dt_node);
 
                         // Create dd node for the definition, but only if the
@@ -1283,7 +1282,7 @@ fn colist_icon_table_to_node<'a>(list: &'a ListBlock<'a>, icons: IconsMode) -> V
         if let Some(text) = item
             .child_blocks()
             .next()
-            .and_then(|b| b.rendered_html_content())
+            .and_then(|b| b.rendered_content())
         {
             text_cell = text_cell.with_html_content(text);
         }
@@ -1755,7 +1754,7 @@ static STEM_BREAK: LazyLock<Regex> = LazyLock::new(|| {
 /// as is.
 fn stem_content_pre(raw: &RawDelimitedBlock<'_>) -> VirtualNode {
     let pre = verbatim_pre(raw, false);
-    let equation = raw.rendered_html_content().unwrap_or_default();
+    let equation = raw.rendered_content().unwrap_or_default();
     if equation.is_empty() {
         return pre;
     }
@@ -1814,14 +1813,14 @@ fn verbatim_content_pre<'src, B: IsBlock<'src>>(block: &'src B) -> VirtualNode {
 
         // Add the block's rendered content to the code element, parsing any
         // inline HTML (e.g. callout conums) into child nodes.
-        if let Some(content) = block.rendered_html_content() {
+        if let Some(content) = block.rendered_content() {
             code = code.with_html_content(content);
         }
 
         verbatim_pre(block, true).with_child(code)
     } else {
         let mut pre = verbatim_pre(block, false);
-        if let Some(content) = block.rendered_html_content() {
+        if let Some(content) = block.rendered_content() {
             pre = pre.with_html_content(content);
         }
         pre
@@ -1944,7 +1943,7 @@ fn open_paragraph_to_node<'a>(block: &'a Block<'a>) -> VirtualNode {
     }
 
     let mut content = VirtualNode::new("div").with_class("content");
-    if let Some(rendered) = block.rendered_html_content() {
+    if let Some(rendered) = block.rendered_content() {
         content = content.with_html_content(rendered);
     }
     node.children.push(content);
@@ -2004,7 +2003,7 @@ fn abstract_to_node<'a>(block: &'a Block<'a>) -> VirtualNode {
         // An abstract paragraph holds inline content, rendered directly inside
         // the blockquote without a wrapping paragraph.
         _ => {
-            if let Some(rendered) = block.rendered_html_content() {
+            if let Some(rendered) = block.rendered_content() {
                 blockquote = blockquote.with_html_content(rendered);
             }
         }
@@ -2075,7 +2074,7 @@ fn collapsible_to_node<'a>(block: &'a Block<'a>) -> VirtualNode {
         // inside the content wrapper without a wrapping paragraph (matching
         // Asciidoctor's output for the example paragraph style).
         _ => {
-            if let Some(rendered) = block.rendered_html_content() {
+            if let Some(rendered) = block.rendered_content() {
                 content = content.with_html_content(rendered);
             }
         }
@@ -2144,7 +2143,7 @@ fn sidebar_to_node<'a>(block: &'a Block<'a>) -> VirtualNode {
         // the content wrapper without a wrapping paragraph (matching
         // Asciidoctor's output for the sidebar paragraph style).
         _ => {
-            if let Some(rendered) = block.rendered_html_content() {
+            if let Some(rendered) = block.rendered_content() {
                 content = content.with_html_content(rendered);
             }
         }
@@ -2230,7 +2229,7 @@ fn example_to_node<'a>(block: &'a Block<'a>) -> VirtualNode {
         // An example paragraph holds inline content, rendered directly inside
         // the content wrapper without a wrapping paragraph.
         _ => {
-            if let Some(rendered) = block.rendered_html_content() {
+            if let Some(rendered) = block.rendered_content() {
                 content = content.with_html_content(rendered);
             }
         }
@@ -2298,7 +2297,7 @@ fn admonition_to_node<'a>(admonition: &'a AdmonitionBlock<'a>) -> VirtualNode {
         // paragraph), matching Asciidoctor's HTML output.
         _ => {
             if let Some(content) = admonition.content() {
-                let rendered = content.rendered_html();
+                let rendered = content.rendered();
                 if rendered.contains('<') {
                     content_cell.children.extend(parse_html_content(rendered));
                 } else {
@@ -2343,7 +2342,7 @@ fn quote_to_node<'a>(quote: &'a QuoteBlock<'a>) -> VirtualNode {
         QuoteBlockType::Verse => {
             let rendered = quote
                 .content()
-                .map(|c| c.rendered_html().to_string())
+                .map(|c| c.rendered().to_string())
                 .unwrap_or_default();
             node.children.push(
                 VirtualNode::new("pre")
@@ -2373,7 +2372,7 @@ fn quote_to_node<'a>(quote: &'a QuoteBlock<'a>) -> VirtualNode {
 
                 _ => {
                     if let Some(content) = quote.content() {
-                        let rendered = content.rendered_html();
+                        let rendered = content.rendered();
                         if rendered.contains('<') {
                             blockquote.children.extend(parse_html_content(rendered));
                         } else {
@@ -2575,7 +2574,7 @@ fn table_row_to_node(row: &TableRow<'_>, header_row: bool, wrap_in_paragraph: bo
 
         match cell.content() {
             TableCellContent::Simple(content) => {
-                let rendered = content.rendered_html().to_string();
+                let rendered = content.rendered().to_string();
 
                 match cell.style() {
                     // A literal cell renders its content verbatim inside a
@@ -2620,10 +2619,9 @@ fn table_row_to_node(row: &TableRow<'_>, header_row: bool, wrap_in_paragraph: bo
                         // matching Asciidoctor (the parser stores them as one
                         // cell with embedded blank lines).
                         None => {
-                            for para in split_cell_paragraphs(
-                                content.original().data(),
-                                content.rendered_html(),
-                            ) {
+                            for para in
+                                split_cell_paragraphs(content.original().data(), content.rendered())
+                            {
                                 cell_node.children.push(
                                     VirtualNode::new("p")
                                         .with_class("tableblock")
@@ -2704,7 +2702,7 @@ fn table_row_to_node(row: &TableRow<'_>, header_row: bool, wrap_in_paragraph: bo
                     // content, without the `<div class="paragraph"><p>`
                     // wrapper.
                     for block in cell.blocks() {
-                        match block.rendered_html_content() {
+                        match block.rendered_content() {
                             Some(rendered) => {
                                 content.children.extend(parse_html_content(rendered));
                             }

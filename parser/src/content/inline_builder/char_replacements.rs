@@ -904,7 +904,7 @@ mod tests {
         };
 
         assert_eq!(
-            principal.content().rendered_html(),
+            principal.content().rendered(),
             "<em>x</em>&#8201;&#8212;&#8201;<code>y</code>\nb"
         );
     }
