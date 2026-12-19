@@ -3668,7 +3668,9 @@ mod psv {
         assert_eq!(warnings.len(), 1);
         assert_eq!(
             warnings[0].kind,
-            WarningType::IncludeFileNotFound("does-not-exist.adoc".to_string())
+            WarningType::IncludeFileNotFound {
+                target: "does-not-exist.adoc".to_string()
+            }
         );
         assert_eq!(
             doc.source_map()

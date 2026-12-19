@@ -373,7 +373,9 @@ fn writes_message_prefixed_with_program_name_and_source_location_to_stderr() {
     assert_eq!(warnings.len(), 1);
     assert_eq!(
         warnings[0].kind,
-        WarningType::DuplicateId("first".to_string())
+        WarningType::DuplicateId {
+            id: "first".to_string()
+        }
     );
 
     // The second `[#first]` anchor is on line 4 (Asciidoctor reports line 5;

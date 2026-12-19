@@ -23,7 +23,7 @@ use crate::{
 fn nesting_warning_limits(doc: &crate::Document) -> Vec<usize> {
     doc.warnings()
         .filter_map(|w| match &w.kind {
-            WarningType::MaxBlockNestingExceeded(limit) => Some(*limit),
+            WarningType::MaxBlockNestingExceeded { limit } => Some(*limit),
             _ => None,
         })
         .collect()
@@ -251,7 +251,7 @@ fn limit_cannot_be_raised_by_the_document() {
     assert!(
         doc.warnings().any(|w| matches!(
             &w.kind,
-            WarningType::AttributeValueIsLocked(name) if name == "max-block-nesting"
+            WarningType::AttributeValueIsLocked { name } if name == "max-block-nesting"
         )),
         "expected a locked-attribute warning for the rejected assignment"
     );

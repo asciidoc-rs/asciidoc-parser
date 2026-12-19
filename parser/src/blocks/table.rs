@@ -290,7 +290,7 @@ impl<'src> TableBlock<'src> {
                 if clamped {
                     warnings.push(Warning::new(
                         attrlist.span(),
-                        WarningType::TableColumnCountClamped(MAX_COLUMNS),
+                        WarningType::TableColumnCountClamped { limit: MAX_COLUMNS },
                     ));
                 }
                 columns
@@ -1214,7 +1214,7 @@ fn build_psv_table<'src>(
     if ncols_clamped {
         warnings.push(Warning::new(
             first_line,
-            WarningType::TableColumnCountClamped(MAX_COLUMNS),
+            WarningType::TableColumnCountClamped { limit: MAX_COLUMNS },
         ));
     }
 
@@ -3647,7 +3647,9 @@ mod tests {
             assert_eq!(warnings.len(), 1);
             assert_eq!(
                 warnings[0].kind,
-                WarningType::IncludeFileNotFound("does-not-exist.adoc".to_string())
+                WarningType::IncludeFileNotFound {
+                    target: "does-not-exist.adoc".to_string()
+                }
             );
 
             // The directive is on line 2 of the primary document.
@@ -3676,7 +3678,9 @@ mod tests {
             assert_eq!(warnings.len(), 1);
             assert_eq!(
                 warnings[0].kind,
-                WarningType::IncludeFileNotFound("does-not-exist.adoc".to_string())
+                WarningType::IncludeFileNotFound {
+                    target: "does-not-exist.adoc".to_string()
+                }
             );
 
             // The inner directive is on line 4 of the primary document.
@@ -3707,7 +3711,9 @@ mod tests {
             assert_eq!(warnings.len(), 1);
             assert_eq!(
                 warnings[0].kind,
-                WarningType::IncludeFileNotFound("does-not-exist.adoc".to_string())
+                WarningType::IncludeFileNotFound {
+                    target: "does-not-exist.adoc".to_string()
+                }
             );
 
             // The inner directive is on line 4 of `outer.adoc`.
@@ -3807,7 +3813,9 @@ mod tests {
             assert_eq!(warnings.len(), 1);
             assert_eq!(
                 warnings[0].kind,
-                WarningType::IncludeFileNotFound("does-not-exist.adoc".to_string())
+                WarningType::IncludeFileNotFound {
+                    target: "does-not-exist.adoc".to_string()
+                }
             );
 
             // The directive lives in privately-expanded cell content that no
@@ -3844,7 +3852,9 @@ mod tests {
             assert_eq!(warnings.len(), 1);
             assert_eq!(
                 warnings[0].kind,
-                WarningType::DuplicateId("in-use".to_string())
+                WarningType::DuplicateId {
+                    id: "in-use".to_string()
+                }
             );
             assert_eq!(
                 doc.source_map()
@@ -3874,7 +3884,9 @@ mod tests {
             assert_eq!(warnings.len(), 1);
             assert_eq!(
                 warnings[0].kind,
-                WarningType::DuplicateId("in-use".to_string())
+                WarningType::DuplicateId {
+                    id: "in-use".to_string()
+                }
             );
             assert_eq!(
                 warnings[0].origin,

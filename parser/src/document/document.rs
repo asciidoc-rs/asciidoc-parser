@@ -366,13 +366,13 @@ impl Document {
             if parser.attribute_expansion_exhausted()
                 && !warnings
                     .iter()
-                    .any(|w| matches!(w.kind, WarningType::MaxAttributeExpansionExceeded(_)))
+                    .any(|w| matches!(w.kind, WarningType::MaxAttributeExpansionExceeded { .. }))
             {
                 warnings.push(Warning::new(
                     root.slice(0..0),
-                    WarningType::MaxAttributeExpansionExceeded(
-                        parser.attribute_expansion_limit().unwrap_or_default(),
-                    ),
+                    WarningType::MaxAttributeExpansionExceeded {
+                        limit: parser.attribute_expansion_limit().unwrap_or_default(),
+                    },
                 ));
             }
 
@@ -811,7 +811,7 @@ fn replace_reference_warnings<'src>(
     sweep_warnings: &mut Vec<Warning<'src>>,
 ) {
     document_warnings
-        .retain(|warning| !matches!(warning.kind, WarningType::PossibleInvalidReference(_)));
+        .retain(|warning| !matches!(warning.kind, WarningType::PossibleInvalidReference { .. }));
 
     document_warnings.append(sweep_warnings);
 

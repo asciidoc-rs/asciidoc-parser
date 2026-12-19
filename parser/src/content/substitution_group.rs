@@ -518,7 +518,9 @@ impl SubstitutionGroup {
         {
             warnings.push(Warning::new(
                 content.original(),
-                WarningType::DuplicateId(anchor.id.to_string()),
+                WarningType::DuplicateId {
+                    id: anchor.id.to_string(),
+                },
             ));
         }
 
@@ -575,7 +577,9 @@ impl SubstitutionGroup {
                 {
                     parser.record_substitution_warning(
                         attrlist.span(),
-                        WarningType::InvalidSubstitutionTypeForBlock(invalid.join(", ")),
+                        WarningType::InvalidSubstitutionTypeForBlock {
+                            subs: invalid.join(", "),
+                        },
                     );
                 }
 
@@ -1417,7 +1421,9 @@ mod tests {
             assert_eq!(warnings.len(), 1);
             assert_eq!(
                 warnings.first().unwrap().kind,
-                crate::warnings::WarningType::InvalidSubstitutionTypeForBlock("bogus".to_owned())
+                crate::warnings::WarningType::InvalidSubstitutionTypeForBlock {
+                    subs: "bogus".to_owned()
+                }
             );
         }
 

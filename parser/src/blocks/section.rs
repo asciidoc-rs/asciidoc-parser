@@ -475,7 +475,9 @@ impl<'src> SectionBlock<'src> {
                             .section_title_source()
                             .take_normalized_line()
                             .item,
-                        WarningType::SpecialSectionCannotHaveNestedSections(style.to_string()),
+                        WarningType::SpecialSectionCannotHaveNestedSections {
+                            style: style.to_string(),
+                        },
                     ));
                 }
             }
@@ -538,7 +540,9 @@ impl<'src> SectionBlock<'src> {
                     Err(_duplicate_error) => {
                         warnings.push(Warning::new(
                             metadata.source.trim_remainder(level_and_title.after),
-                            WarningType::DuplicateId(manual_id.to_string()),
+                            WarningType::DuplicateId {
+                                id: manual_id.to_string(),
+                            },
                         ));
                     }
                 }
@@ -1105,7 +1109,7 @@ fn parse_title_line<'src>(
     if count > 6 {
         warnings.push(Warning::new(
             source.take_normalized_line().item,
-            WarningType::SectionHeadingLevelExceedsMaximum(count - 1),
+            WarningType::SectionHeadingLevelExceedsMaximum { level: count - 1 },
         ));
 
         return None;
@@ -1162,7 +1166,10 @@ fn parse_title_line<'src>(
         if !is_level_0_heading {
             warnings.push(Warning::new(
                 source.take_normalized_line().item,
-                WarningType::SectionHeadingLevelOutOfRange(effective_level, min_level as usize),
+                WarningType::SectionHeadingLevelOutOfRange {
+                    level: effective_level,
+                    clamped: min_level as usize,
+                },
             ));
         }
 
@@ -1170,7 +1177,10 @@ fn parse_title_line<'src>(
     } else if effective_level > MAX_SECTION_LEVEL {
         warnings.push(Warning::new(
             source.take_normalized_line().item,
-            WarningType::SectionHeadingLevelOutOfRange(effective_level, MAX_SECTION_LEVEL as usize),
+            WarningType::SectionHeadingLevelOutOfRange {
+                level: effective_level,
+                clamped: MAX_SECTION_LEVEL as usize,
+            },
         ));
         MAX_SECTION_LEVEL as usize
     } else {
@@ -1278,7 +1288,10 @@ fn peer_or_ancestor_section<'src>(
         if found_level > *most_recent_level + 1 {
             warnings.push(Warning::new(
                 source.take_normalized_line().item,
-                WarningType::SectionHeadingLevelSkipped(*most_recent_level, found_level),
+                WarningType::SectionHeadingLevelSkipped {
+                    expected: *most_recent_level,
+                    found: found_level,
+                },
             ));
         }
 
@@ -1337,7 +1350,10 @@ pub(crate) fn root_section_sequence_warnings<'src>(blocks: &[Block<'src>]) -> Ve
         if found_level > most_recent_level + 1 {
             warnings.push(Warning::new(
                 section.span().take_normalized_line().item,
-                WarningType::SectionHeadingLevelSkipped(most_recent_level, found_level),
+                WarningType::SectionHeadingLevelSkipped {
+                    expected: most_recent_level,
+                    found: found_level,
+                },
             ));
         }
 
@@ -1430,7 +1446,12 @@ fn generate_section_id(title: &str, parser: &Parser) -> String {
 /// This crate currently supports the `appendix` section style, which results in
 /// special section numbering. All other sections are treated as `Normal`
 /// sections.
+///
+/// This enum is `non_exhaustive`: further special section types may be
+/// recognized as the parser grows, so a host matching on it needs a catch-all
+/// arm.
 #[derive(Clone, Copy, Default, Eq, Hash, PartialEq)]
+#[non_exhaustive]
 pub enum SectionType {
     /// Most sections are of this type.
     #[default]
@@ -2540,7 +2561,7 @@ mod tests {
                         col: 1,
                         offset: 0,
                     },
-                    kind: WarningType::SectionHeadingLevelExceedsMaximum(6),
+                    kind: WarningType::SectionHeadingLevelExceedsMaximum { level: 6 },
                 }]
             );
         }
@@ -2592,7 +2613,10 @@ mod tests {
                         col: 1,
                         offset: 12,
                     },
-                    kind: WarningType::SectionHeadingLevelSkipped(1, 3),
+                    kind: WarningType::SectionHeadingLevelSkipped {
+                        expected: 1,
+                        found: 3
+                    },
                 }]
             );
         }
@@ -3481,7 +3505,7 @@ mod tests {
                         col: 1,
                         offset: 0,
                     },
-                    kind: WarningType::SectionHeadingLevelExceedsMaximum(6),
+                    kind: WarningType::SectionHeadingLevelExceedsMaximum { level: 6 },
                 }]
             );
         }
@@ -3533,7 +3557,10 @@ mod tests {
                         col: 1,
                         offset: 12,
                     },
-                    kind: WarningType::SectionHeadingLevelSkipped(1, 3),
+                    kind: WarningType::SectionHeadingLevelSkipped {
+                        expected: 1,
+                        found: 3
+                    },
                 }]
             );
         }
@@ -3566,7 +3593,10 @@ mod tests {
                     col: 1,
                     offset: 12,
                 },
-                kind: WarningType::SectionHeadingLevelSkipped(1, 4),
+                kind: WarningType::SectionHeadingLevelSkipped {
+                    expected: 1,
+                    found: 4
+                },
             }]
         );
     }
@@ -3739,7 +3769,9 @@ mod tests {
                     col: 1,
                     offset: 27,
                 },
-                kind: WarningType::DuplicateId("my_id".to_owned()),
+                kind: WarningType::DuplicateId {
+                    id: "my_id".to_owned()
+                },
             }
         );
 

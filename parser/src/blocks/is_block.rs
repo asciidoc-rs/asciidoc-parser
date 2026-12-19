@@ -452,7 +452,10 @@ pub(crate) mod sealed {
 
 /// The content model of a block determines what kind of content the block can
 /// have (if any) and how that content is processed.
+///
+/// This enum is `non_exhaustive`: a host matching on it needs a catch-all arm.
 #[derive(Clone, Copy, Eq, Hash, PartialEq)]
+#[non_exhaustive]
 pub enum ContentModel {
     /// A block that may only contain other blocks (e.g., a section)
     Compound,

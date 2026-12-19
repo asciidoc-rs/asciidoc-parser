@@ -18,7 +18,11 @@ use crate::{
 };
 
 /// The style of a simple block.
+///
+/// This enum is `non_exhaustive`: further styles may be distinguished as the
+/// parser grows, so a host matching on it needs a catch-all arm.
 #[derive(Clone, Copy, Eq, Hash, PartialEq)]
+#[non_exhaustive]
 pub enum SimpleBlockStyle {
     /// A paragraph block with normal substitutions.
     Paragraph,

@@ -212,7 +212,11 @@ impl DerivedReference {
 }
 
 /// A warning produced while resolving cross-references.
+///
+/// This struct is `non_exhaustive`: further fields may be added, so a host
+/// reads its fields rather than destructuring it exhaustively.
 #[derive(Clone, Debug, Eq, PartialEq)]
+#[non_exhaustive]
 pub struct ReferenceWarning {
     /// The cross-reference target that could not be resolved, exactly as
     /// written in the source.
@@ -287,7 +291,9 @@ impl<'src> ReferenceWarnings<'src> {
 
         self.doc.push(Warning::new(
             source,
-            WarningType::PossibleInvalidReference(target.to_string()),
+            WarningType::PossibleInvalidReference {
+                target: target.to_string(),
+            },
         ));
     }
 

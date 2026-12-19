@@ -34,7 +34,11 @@ impl<'src> HasSpan<'src> for Callout<'src> {
 /// the [`Callout`] node itself, so the node *is* what the seam carries, and a
 /// second enum saying the same thing in `&str` where this one says
 /// [`CowStr`] would buy nothing but a conversion.
+///
+/// This enum is `non_exhaustive`: further guard forms may be recognized as the
+/// parser grows, so a host matching on it needs a catch-all arm.
 #[derive(Clone, Debug, Eq, PartialEq)]
+#[non_exhaustive]
 pub enum CalloutGuard<'src> {
     /// A line-comment (or absent) guard. Holds the line-comment prefix that
     /// precedes the callout in the source (e.g. `# `), or an empty string

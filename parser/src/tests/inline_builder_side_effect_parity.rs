@@ -1179,8 +1179,12 @@ fn the_replay_is_not_a_no_op_for_any_family() {
     assert_eq!(
         builder.warnings,
         spellings(&[
-            WarningType::UnsafeLinkSchemeRejected("javascript:alert(1)".to_string()),
-            WarningType::DuplicateId("dup".to_string()),
+            WarningType::UnsafeLinkSchemeRejected {
+                target: "javascript:alert(1)".to_string()
+            },
+            WarningType::DuplicateId {
+                id: "dup".to_string()
+            },
         ])
     );
 }
@@ -1251,7 +1255,7 @@ fn a_duplicate_id_warns_once_through_a_real_parse() {
 
     let duplicates: Vec<_> = doc
         .warnings()
-        .filter(|w| matches!(w.kind, WarningType::DuplicateId(_)))
+        .filter(|w| matches!(w.kind, WarningType::DuplicateId { .. }))
         .collect();
 
     assert_eq!(
@@ -1326,7 +1330,7 @@ fn a_callout_list_validates_against_tree_registered_callouts() {
 
     let callout_warnings: Vec<_> = doc
         .warnings()
-        .filter(|w| matches!(w.kind, WarningType::NoCalloutFound(_)))
+        .filter(|w| matches!(w.kind, WarningType::NoCalloutFound { .. }))
         .collect();
 
     assert!(
@@ -1347,7 +1351,7 @@ fn a_callout_list_validates_against_tree_registered_callouts() {
 
     let missing: Vec<_> = doc
         .warnings()
-        .filter(|w| matches!(w.kind, WarningType::NoCalloutFound(2)))
+        .filter(|w| matches!(w.kind, WarningType::NoCalloutFound { number: 2 }))
         .collect();
 
     assert_eq!(
@@ -1376,7 +1380,7 @@ fn an_auto_numbered_callout_registers_its_resolved_number() {
 
     let callout_warnings: Vec<_> = doc
         .warnings()
-        .filter(|w| matches!(w.kind, WarningType::NoCalloutFound(_)))
+        .filter(|w| matches!(w.kind, WarningType::NoCalloutFound { .. }))
         .collect();
 
     assert!(
@@ -1429,8 +1433,12 @@ fn the_record_codec_round_trips_every_shape() {
             ),
         ],
         warnings: spellings(&[
-            WarningType::DuplicateId("dup".to_string()),
-            WarningType::UnsafeLinkSchemeRejected("javascript:alert(1)".to_string()),
+            WarningType::DuplicateId {
+                id: "dup".to_string(),
+            },
+            WarningType::UnsafeLinkSchemeRejected {
+                target: "javascript:alert(1)".to_string(),
+            },
         ]),
         footnotes: vec![
             FootnoteRecord {

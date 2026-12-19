@@ -39,9 +39,9 @@ fn resolve_stem_subs(
             if !invalid.is_empty() {
                 parser.record_builder_diagnostic(
                     root,
-                    crate::warnings::WarningType::InvalidSubstitutionTypeForStemMacro(
-                        invalid.join(", "),
-                    ),
+                    crate::warnings::WarningType::InvalidSubstitutionTypeForStemMacro {
+                        subs: invalid.join(", "),
+                    },
                 );
             }
 
