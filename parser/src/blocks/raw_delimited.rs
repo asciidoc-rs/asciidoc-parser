@@ -292,25 +292,34 @@ impl<'src> RawDelimitedBlock<'src> {
         // A source block (resolved above) falls back to the `source-indent`
         // document attribute when it has no `indent` attribute of its own.
 
-        // Build the block's content from its source span, applying the
-        // verbatim `indent`/`tabsize` adjustments (and recording a warning for
-        // any width that had to be clamped).
+        // Build the block's content from the source lines between its
+        // delimiters (`lines`, which still ends with the last content line's
+        // line ending), applying the verbatim `indent`/`tabsize` adjustments
+        // (and recording a warning for any width that had to be clamped).
+        //
+        // Line endings are normalized to LF first, as Asciidoctor's reader does
+        // for every line it reads, so the rendered content of a block read from
+        // a CRLF source carries no carriage returns. They are normalized before
+        // the last line ending is dropped, so each line loses exactly one.
         let mut warnings: Vec<Warning<'src>> = vec![];
-        let mut build_content = |span: Span<'src>| -> Content<'src> {
+        let mut build_content = |lines: Span<'src>| -> Content<'src> {
+            let span = lines.trim_trailing_line_end();
+            let text = normalize_line_endings(lines.data());
+
             if content_model != ContentModel::Verbatim {
-                return span.into();
+                return Content::from_filtered(span, text);
             }
 
-            match adjust_verbatim_indentation(span.data(), attrlist.as_ref(), is_source, parser) {
-                Some((text, clamped)) => {
+            match adjust_verbatim_indentation(&text, attrlist.as_ref(), is_source, parser) {
+                Some((adjusted, clamped)) => {
                     warnings.extend(
                         clamped
                             .into_iter()
                             .map(|warning| Warning::new(delimiter.item, warning)),
                     );
-                    Content::from_filtered(span, text)
+                    Content::from_filtered(span, adjusted)
                 }
-                None => span.into(),
+                None => Content::from_filtered(span, text),
             }
         };
 
@@ -320,9 +329,7 @@ impl<'src> RawDelimitedBlock<'src> {
         while !next.is_empty() {
             let line = next.take_normalized_line();
             if line.item.data() == close_delimiter {
-                let content = content_start.trim_remainder(next).trim_trailing_line_end();
-
-                let mut content = build_content(content);
+                let mut content = build_content(content_start.trim_remainder(next));
 
                 // A comment block (`////` or a `[comment]` open block) is never
                 // interpreted, so a `subs` attribute must not override its
@@ -364,7 +371,7 @@ impl<'src> RawDelimitedBlock<'src> {
             next = line.after;
         }
 
-        let content = build_content(content_start.trim_remainder(next).trim_trailing_line_end());
+        let content = build_content(content_start.trim_remainder(next));
 
         warnings.insert(
             0,
@@ -415,6 +422,30 @@ struct FenceInfo<'src> {
     /// Whether the info string requests line numbering (text after a comma,
     /// as in `` ```ruby,numbered ``).
     linenums: bool,
+}
+
+/// Splits `text` into lines and joins them with LF, removing each line's line
+/// ending as Asciidoctor's reader does (`String#chomp` on each line).
+///
+/// Each line loses one trailing `\n`, `\r\n`, or (on a last line with no
+/// `\n`) `\r`, and nothing else: a carriage return before that line ending,
+/// or elsewhere in a line, is content and is kept. The result therefore has no
+/// line ending after its last line. When `text` has no carriage return, the
+/// result is borrowed from it.
+fn normalize_line_endings(text: &str) -> std::borrow::Cow<'_, str> {
+    if !text.contains('\r') {
+        return std::borrow::Cow::Borrowed(text.strip_suffix('\n').unwrap_or(text));
+    }
+
+    std::borrow::Cow::Owned(
+        text.split_inclusive('\n')
+            .map(|line| {
+                let line = line.strip_suffix('\n').unwrap_or(line);
+                line.strip_suffix('\r').unwrap_or(line)
+            })
+            .collect::<Vec<_>>()
+            .join("\n"),
+    )
 }
 
 /// The characters Ruby's `String#strip` removes.
@@ -1874,6 +1905,93 @@ mod tests {
             assert_eq!(block.raw_context().as_ref(), "stem");
             assert_eq!(block.rendered_html_content(), Some("a < b"));
             assert_eq!(block.substitution_group(), SubstitutionGroup::None);
+        }
+    }
+
+    mod crlf_line_endings {
+        use crate::{
+            Parser,
+            blocks::{FindBlocks, IsBlock, RawDelimitedBlock, metadata::BlockMetadata},
+            content::Content,
+        };
+
+        fn parse_content(source: &str) -> Content<'_> {
+            let mut parser = Parser::default();
+            let maw = RawDelimitedBlock::parse(&BlockMetadata::new(source), &mut parser).unwrap();
+            maw.item.unwrap().item.content().clone()
+        }
+
+        #[test]
+        fn listing() {
+            let content = parse_content("----\r\nline1\r\nline2\r\n----\r\n");
+            assert_eq!(content.original().data(), "line1\r\nline2");
+            assert_eq!(content.rendered_html(), "line1\nline2");
+        }
+
+        #[test]
+        fn literal() {
+            let content = parse_content("....\r\nline1\r\n\r\nline2\r\n....\r\n");
+            assert_eq!(content.rendered_html(), "line1\n\nline2");
+        }
+
+        #[test]
+        fn fenced_code() {
+            let content = parse_content("```ruby\r\nputs 1\r\nputs 2\r\n```\r\n");
+            assert_eq!(content.rendered_html(), "puts 1\nputs 2");
+        }
+
+        #[test]
+        fn pass() {
+            let content = parse_content("++++\r\n<b>a</b>\r\n<i>b</i>\r\n++++\r\n");
+            assert_eq!(content.rendered_html(), "<b>a</b>\n<i>b</i>");
+        }
+
+        #[test]
+        fn comment() {
+            let content = parse_content("////\r\nline1\r\nline2\r\n////\r\n");
+            assert_eq!(content.rendered_html(), "line1\nline2");
+        }
+
+        #[test]
+        fn with_indent_adjustment() {
+            let mut parser = Parser::default();
+            let doc = parser.parse("[indent=1]\r\n----\r\n    a\r\n      b\r\n----\r\n");
+            let block = doc.child_blocks().next().unwrap();
+            assert_eq!(block.rendered_html_content(), Some(" a\n   b"));
+        }
+
+        #[test]
+        fn unterminated() {
+            let content = parse_content("----\r\nline1\r\nline2\r");
+            assert_eq!(content.rendered_html(), "line1\nline2");
+        }
+
+        #[test]
+        fn keeps_carriage_return_within_line() {
+            let content = parse_content("----\r\na\rb\r\n----\r\n");
+            assert_eq!(content.rendered_html(), "a\rb");
+        }
+
+        #[test]
+        fn keeps_carriage_return_before_line_ending() {
+            // Each line loses exactly one line ending, including the last line,
+            // whose `\r\n` precedes the closing delimiter.
+            let content = parse_content("++++\r\nfirst\r\r\nlast\r\r\n++++\r\n");
+            assert_eq!(content.rendered_html(), "first\r\nlast\r");
+        }
+
+        #[test]
+        fn unterminated_keeps_carriage_return_before_line_ending() {
+            let content = parse_content("----\r\nline1\r\r\n");
+            assert_eq!(content.rendered_html(), "line1\r");
+        }
+
+        #[test]
+        fn lf_content_is_borrowed() {
+            assert!(matches!(
+                super::super::normalize_line_endings("a\nb\n"),
+                std::borrow::Cow::Borrowed("a\nb")
+            ));
         }
     }
 

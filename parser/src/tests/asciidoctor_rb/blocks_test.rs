@@ -2703,11 +2703,6 @@ mod preformatted_blocks {
         assert_xpath(&doc, "//pre[text()=\"  first line\n\nlast line\"]", 1);
     }
 
-    // NOTE: divergence from Asciidoctor. This crate does not normalize CRLF
-    // line endings to LF in verbatim content, so the `<pre>` text retains the
-    // carriage returns. Kept `#[ignore]`d with the Ruby-intended text.
-    // TODO(#1582): normalize CRLF line endings in verbatim blocks.
-    #[ignore]
     #[test]
     fn should_process_block_with_crlf_line_endings() {
         verifies!(
