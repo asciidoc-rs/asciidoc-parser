@@ -18,10 +18,11 @@ use crate::{
         AdmonitionBlock, Block, Break, ColumnStyle, CompoundDelimitedBlock, ContentModel,
         FindBlocks, Frame, Grid, HorizontalAlignment, IsBlock, ListBlock, ListItem, ListItemMarker,
         ListType, MediaBlock, MediaType, Preamble, QuoteBlock, QuoteBlockType, RawDelimitedBlock,
-        SectionBlock, SimpleBlock, SimpleBlockStyle, Stripes, TableBlock, TableCellContent,
-        TableColumn, TableRow, VerticalAlignment,
+        SectionBlock, SectionType, SimpleBlock, SimpleBlockStyle, Stripes, TableBlock,
+        TableCellContent, TableColumn, TableRow, VerticalAlignment,
     },
     document::{InterpretedValue, TocMode, first_inline_candidate},
+    inlines::StemNotation,
 };
 
 /// The document-wide `icons` mode, which controls how callouts and callout
@@ -51,6 +52,39 @@ thread_local! {
     /// virtual DOM builder has no document context threaded through it, and
     /// read by [`verbatim_pre`].
     static PREWRAP: Cell<bool> = const { Cell::new(true) };
+
+    /// The notation a `[stem]` block without an explicit notation uses, from
+    /// the document-wide `stem` attribute. Captured once at the top of
+    /// [`Document::to_virtual_dom`], since the virtual DOM builder has no
+    /// document context threaded through it, and read by [`stem_notation`].
+    static DOC_STEM_NOTATION: Cell<StemNotation> = const { Cell::new(StemNotation::AsciiMath) };
+}
+
+/// Restores [`DOC_STEM_NOTATION`] to its previous value when dropped, so a
+/// nested AsciiDoc cell can apply its own `stem` setting and reinstate the
+/// enclosing document's afterward.
+struct StemNotationScopeGuard(StemNotation);
+
+impl Drop for StemNotationScopeGuard {
+    fn drop(&mut self) {
+        DOC_STEM_NOTATION.with(|n| n.set(self.0));
+    }
+}
+
+/// Sets [`DOC_STEM_NOTATION`] to `value` for the current scope, returning a
+/// guard that restores the previous value on drop.
+fn scoped_stem_notation(value: StemNotation) -> StemNotationScopeGuard {
+    StemNotationScopeGuard(DOC_STEM_NOTATION.with(|n| n.replace(value)))
+}
+
+/// Maps a STEM notation name to its notation as Asciidoctor's
+/// `STEM_TYPE_ALIASES` does: `latexmath`, `latex`, and `tex` are LaTeX; any
+/// other value (including an empty or unrecognized one) is AsciiMath.
+fn stem_notation_from_name(name: Option<&str>) -> StemNotation {
+    match name {
+        Some("latexmath" | "latex" | "tex") => StemNotation::LatexMath,
+        _ => StemNotation::AsciiMath,
+    }
 }
 
 /// Restores [`PREWRAP`] to its previous value when dropped, so a nested
@@ -324,7 +358,11 @@ fn parse_html_content(text: &str) -> Vec<VirtualNode> {
     let mut i = 0;
 
     while i < text.len() {
-        if text[i..].starts_with('<') {
+        // Compare bytes rather than slicing `text[i..]`: `i` steps one byte at
+        // a time and can land inside a multi-byte character (e.g. the `é` in
+        // `Café`). `<` is ASCII, so wherever it matches, `i` is on a character
+        // boundary and the slices below are safe.
+        if text.as_bytes().get(i) == Some(&b'<') {
             // Try to parse an HTML element.
             if let Some((element, new_pos)) = try_parse_element(text, i) {
                 // Add any text before this element.
@@ -344,7 +382,10 @@ fn parse_html_content(text: &str) -> Vec<VirtualNode> {
                 continue;
             }
         }
-        i += 1;
+
+        // Advance by a whole character so the next slice starts on a UTF-8
+        // boundary.
+        i += text[i..].chars().next().map_or(1, char::len_utf8);
     }
 
     // Add any remaining text.
@@ -585,6 +626,11 @@ impl ToVirtualDom for Document {
         // any document context) can render an icon table when appropriate.
         ICONS_MODE.with(|m| m.set(icons_mode_from_document(self)));
         PREWRAP.with(|p| p.set(self.is_attribute_set("prewrap")));
+        DOC_STEM_NOTATION.with(|n| {
+            n.set(stem_notation_from_name(
+                self.attribute_value("stem").as_maybe_str(),
+            ))
+        });
 
         let mut node = VirtualNode::new("div").with_class("document");
 
@@ -704,15 +750,25 @@ fn add_block_with_title<'a>(parent: &mut VirtualNode, block: &'a Block<'a>) {
     // admonitions render it inside the content cell; a collapsible block
     // renders it as the `<summary>` toggle text; a sidebar renders it as
     // the first child of its `div.content` wrapper; an example block
-    // renders it as a numbered caption before its `div.content` wrapper.
+    // renders it as a numbered caption before its `div.content` wrapper; a
+    // raw delimited block (listing, literal, pass, …) and a media block
+    // (image, video, audio) render it, prefixed by its caption, inside their
+    // own wrapper. A discrete heading renders no block title at all:
+    // Asciidoctor replaces it with the heading text.
     let handles_title_internally = is_collapsible(block)
         || is_sidebar(block)
         || is_example(block)
         || is_open(block)
         || matches!(block, Block::Simple(simple) if is_listing_paragraph(simple))
+        || matches!(block, Block::Section(section) if section.section_type() == SectionType::Discrete)
         || matches!(
             block,
-            Block::List(_) | Block::Table(_) | Block::Admonition(_) | Block::Quote(_)
+            Block::List(_)
+                | Block::Table(_)
+                | Block::Admonition(_)
+                | Block::Quote(_)
+                | Block::RawDelimited(_)
+                | Block::Media(_)
         );
 
     // Build the title as a separate div element with class="title" if the
@@ -722,9 +778,11 @@ fn add_block_with_title<'a>(parent: &mut VirtualNode, block: &'a Block<'a>) {
     let title_node = if handles_title_internally {
         None
     } else {
-        block
-            .title()
-            .map(|title| VirtualNode::new("div").with_class("title").with_text(title))
+        block.title().map(|title| {
+            VirtualNode::new("div")
+                .with_class("title")
+                .with_html_content(title)
+        })
     };
 
     // Check if this is a paragraph that needs to be wrapped in div.paragraph.
@@ -833,6 +891,10 @@ impl ToVirtualDom for Block<'_> {
 
             Block::List(list) => list_block_to_node(list),
             Block::ListItem(item) => list_item_to_node(item),
+
+            Block::Section(section) if section.section_type() == SectionType::Discrete => {
+                discrete_heading_to_node(section)
+            }
 
             Block::Section(section) => {
                 let mut node = section_to_node(section);
@@ -1148,7 +1210,9 @@ fn list_block_to_node<'a>(list: &'a ListBlock<'a>) -> VirtualNode {
 
     // Add block title if present (inside the wrapper, before the list element).
     if let Some(title) = list.title() {
-        let title_node = VirtualNode::new("div").with_class("title").with_text(title);
+        let title_node = VirtualNode::new("div")
+            .with_class("title")
+            .with_html_content(title);
         wrapper.children.push(title_node);
     }
 
@@ -1176,9 +1240,11 @@ fn colist_icon_table_to_node<'a>(list: &'a ListBlock<'a>, icons: IconsMode) -> V
     }
 
     if let Some(title) = list.title() {
-        wrapper
-            .children
-            .push(VirtualNode::new("div").with_class("title").with_text(title));
+        wrapper.children.push(
+            VirtualNode::new("div")
+                .with_class("title")
+                .with_html_content(title),
+        );
     }
 
     let mut table = VirtualNode::new("table");
@@ -1362,6 +1428,25 @@ fn checklist_marker_nodes(checked: bool, interactive: bool, icons_font: bool) ->
         glyph.text = Some(if checked { "\u{2713} " } else { "\u{274f} " }.to_string());
         vec![glyph]
     }
+}
+
+/// Renders a discrete (floating) heading as a bare `<hN>`, matching
+/// Asciidoctor's `floating_title` converter: no `div.sectN` wrapper and no
+/// nested content. Its classes are the block style (`discrete` or `float`,
+/// one of which always marks a discrete heading) followed by any roles.
+fn discrete_heading_to_node<'a>(section: &'a SectionBlock<'a>) -> VirtualNode {
+    // Heading levels 0-5 map to h1-h6, as for a section.
+    let heading_tag = format!("h{}", (section.level() + 1).min(6));
+    let mut node = VirtualNode::new(heading_tag)
+        .with_classes(section.declared_style())
+        .with_classes(section.roles())
+        .with_text(section.section_title());
+
+    if let Some(id) = section.id() {
+        node = node.with_id(id);
+    }
+
+    node
 }
 
 fn section_to_node<'a>(section: &'a SectionBlock<'a>) -> VirtualNode {
@@ -1550,7 +1635,7 @@ fn media_to_node<'a>(media: &'a MediaBlock<'a>) -> VirtualNode {
         node = node.with_child(
             VirtualNode::new("div")
                 .with_class("title")
-                .with_text(format!("{caption}{title}")),
+                .with_html_content(format!("{caption}{title}")),
         );
     }
 
@@ -1644,15 +1729,82 @@ fn raw_delimited_to_node<'a>(raw: &'a RawDelimitedBlock<'a>) -> VirtualNode {
         };
         let title_node = VirtualNode::new("div")
             .with_class("title")
-            .with_text(caption_text);
+            .with_html_content(caption_text);
         node.children.push(title_node);
     }
 
-    if tag != "comment" {
+    if context.as_ref() == "stem" {
+        node.children.push(stem_content_pre(raw));
+    } else if tag != "comment" {
         node.children.push(verbatim_content_pre(raw));
     }
 
     node
+}
+
+/// Resolves the notation of a stem block as Asciidoctor does: a
+/// `[latexmath]` or `[asciimath]` block uses that notation, and a `[stem]`
+/// block uses its second positional attribute if present, else the
+/// document's `stem` attribute.
+fn stem_notation(raw: &RawDelimitedBlock<'_>) -> StemNotation {
+    match raw.declared_style() {
+        Some("latexmath") => StemNotation::LatexMath,
+        Some("asciimath") => StemNotation::AsciiMath,
+        _ => match raw
+            .attrlist()
+            .and_then(|attrlist| attrlist.nth_attribute(2))
+        {
+            Some(attr) => stem_notation_from_name(Some(attr.value())),
+            None => DOC_STEM_NOTATION.with(Cell::get),
+        },
+    }
+}
+
+/// Matches the breaks at which Asciidoctor splits an AsciiMath block into
+/// separate equations: an escaped newline (optionally followed by further
+/// newlines, escaped or not) or a sequence of two or more newlines.
+static STEM_BREAK: LazyLock<Regex> = LazyLock::new(|| {
+    #[allow(clippy::unwrap_used)]
+    Regex::new(r" *\\\n(?:\\?\n)*|\n\n+").unwrap()
+});
+
+/// Creates the `<pre>` element for a stem block, with its content wrapped in
+/// the MathJax delimiters for its notation (`\[…\]` for LaTeX, `\$…\$` for
+/// AsciiMath), as Asciidoctor's HTML converter does.
+///
+/// AsciiMath content is first split into one delimited equation per
+/// [`STEM_BREAK`], with a `<br>` for each newline in a break beyond the
+/// first. Content that already starts and ends with its delimiters is left
+/// as is.
+fn stem_content_pre(raw: &RawDelimitedBlock<'_>) -> VirtualNode {
+    let pre = verbatim_pre(raw, false);
+    let equation = raw.rendered_html_content().unwrap_or_default();
+    if equation.is_empty() {
+        return pre;
+    }
+
+    let notation = stem_notation(raw);
+    let (open, close) = match notation {
+        StemNotation::LatexMath => (r"\[", r"\]"),
+        StemNotation::AsciiMath => (r"\$", r"\$"),
+    };
+
+    let mut equation = if notation == StemNotation::AsciiMath {
+        STEM_BREAK
+            .replace_all(equation, |caps: &regex::Captures| {
+                let newlines = caps[0].matches('\n').count();
+                format!("{close}{}\n{open}", "\n<br>".repeat(newlines - 1))
+            })
+            .into_owned()
+    } else {
+        equation.to_owned()
+    };
+
+    if !(equation.starts_with(open) && equation.ends_with(close)) {
+        equation = format!("{open}{equation}{close}");
+    }
+
+    pre.with_html_content(equation)
 }
 
 /// Creates the `<pre>` element, with the block's rendered content, for a
@@ -1731,7 +1883,7 @@ fn listing_paragraph_to_node<'a>(simple: &'a SimpleBlock<'a>) -> VirtualNode {
         node.children.push(
             VirtualNode::new("div")
                 .with_class("title")
-                .with_text(caption_text),
+                .with_html_content(caption_text),
         );
     }
 
@@ -1768,8 +1920,11 @@ fn compound_delimited_to_node<'a>(compound: &'a CompoundDelimitedBlock<'a>) -> V
 
     // The title, when present, precedes the content wrapper.
     if let Some(title) = compound.title() {
-        node.children
-            .push(VirtualNode::new("div").with_class("title").with_text(title));
+        node.children.push(
+            VirtualNode::new("div")
+                .with_class("title")
+                .with_html_content(title),
+        );
     }
 
     let mut content = VirtualNode::new("div").with_class("content");
@@ -1804,8 +1959,11 @@ fn open_paragraph_to_node<'a>(block: &'a Block<'a>) -> VirtualNode {
 
     // The title, when present, precedes the content wrapper.
     if let Some(title) = block.title() {
-        node.children
-            .push(VirtualNode::new("div").with_class("title").with_text(title));
+        node.children.push(
+            VirtualNode::new("div")
+                .with_class("title")
+                .with_html_content(title),
+        );
     }
 
     let mut content = VirtualNode::new("div").with_class("content");
@@ -1849,8 +2007,11 @@ fn abstract_to_node<'a>(block: &'a Block<'a>) -> VirtualNode {
 
     // The title, when present, precedes the blockquote.
     if let Some(title) = block.title() {
-        node.children
-            .push(VirtualNode::new("div").with_class("title").with_text(title));
+        node.children.push(
+            VirtualNode::new("div")
+                .with_class("title")
+                .with_html_content(title),
+        );
     }
 
     let mut blockquote = VirtualNode::new("blockquote");
@@ -1920,7 +2081,7 @@ fn collapsible_to_node<'a>(block: &'a Block<'a>) -> VirtualNode {
     node.children.push(
         VirtualNode::new("summary")
             .with_class("title")
-            .with_text(summary_text),
+            .with_html_content(summary_text),
     );
 
     let mut content = VirtualNode::new("div").with_class("content");
@@ -2019,7 +2180,9 @@ fn sidebar_to_node<'a>(block: &'a Block<'a>) -> VirtualNode {
     if let Some(title) = block.title() {
         content.children.insert(
             0,
-            VirtualNode::new("div").with_class("title").with_text(title),
+            VirtualNode::new("div")
+                .with_class("title")
+                .with_html_content(title),
         );
     }
 
@@ -2073,7 +2236,7 @@ fn example_to_node<'a>(block: &'a Block<'a>) -> VirtualNode {
         node.children.push(
             VirtualNode::new("div")
                 .with_class("title")
-                .with_text(caption_text),
+                .with_html_content(caption_text),
         );
     }
 
@@ -2140,9 +2303,11 @@ fn admonition_to_node<'a>(admonition: &'a AdmonitionBlock<'a>) -> VirtualNode {
     // The admonition's own title renders inside the content cell, before the
     // content itself.
     if let Some(title) = admonition.title() {
-        content_cell
-            .children
-            .push(VirtualNode::new("div").with_class("title").with_text(title));
+        content_cell.children.push(
+            VirtualNode::new("div")
+                .with_class("title")
+                .with_html_content(title),
+        );
     }
 
     match admonition.content_model() {
@@ -2189,8 +2354,11 @@ fn quote_to_node<'a>(quote: &'a QuoteBlock<'a>) -> VirtualNode {
     // A quote/verse block's title renders inside the wrapper, before the
     // content.
     if let Some(title) = quote.title() {
-        node.children
-            .push(VirtualNode::new("div").with_class("title").with_text(title));
+        node.children.push(
+            VirtualNode::new("div")
+                .with_class("title")
+                .with_html_content(title),
+        );
     }
 
     match quote.type_() {
@@ -2342,7 +2510,7 @@ fn table_to_node<'a>(table: &'a TableBlock<'a>) -> VirtualNode {
         node.children.push(
             VirtualNode::new("caption")
                 .with_class("title")
-                .with_text(caption_text),
+                .with_html_content(caption_text),
         );
     }
 
@@ -2547,6 +2715,12 @@ fn table_row_to_node(row: &TableRow<'_>, header_row: bool, wrap_in_paragraph: bo
 
                 // The cell's own `prewrap` setting governs its verbatim blocks.
                 let _prewrap_scope = scoped_prewrap(cell.is_attribute_set("prewrap"));
+
+                // Likewise, the cell's own `stem` setting governs its bare
+                // `[stem]` blocks.
+                let _stem_scope = scoped_stem_notation(stem_notation_from_name(
+                    cell.attribute_value("stem").as_maybe_str(),
+                ));
 
                 if cell.is_inline() {
                     // An `inline` doctype renders block content as bare inline
@@ -3106,6 +3280,50 @@ mod tests {
         }
     }
 
+    mod stem_block {
+        use crate::tests::{
+            assert_dom::{query_xpath, virtual_dom::ToVirtualDom},
+            prelude::*,
+        };
+
+        /// Text of each stem block's `<pre>`, in document order, with any
+        /// `<br>` written as `<br>`.
+        fn stem_pre_texts(doc: &crate::Document) -> Vec<String> {
+            let vdom = doc.to_virtual_dom();
+            query_xpath(&vdom, "//pre")
+                .into_iter()
+                .map(|pre| match pre.children.is_empty() {
+                    true => pre.text.clone().unwrap_or_default(),
+                    false => pre
+                        .children
+                        .iter()
+                        .map(|child| match child.tag.as_str() {
+                            "br" => "<br>".to_owned(),
+                            _ => child.text.clone().unwrap_or_default(),
+                        })
+                        .collect(),
+                })
+                .collect()
+        }
+
+        #[test]
+        fn splits_asciimath_equation_with_non_ascii_text() {
+            let doc = Parser::default().parse("[asciimath]\n++++\nα\n\nβ\n++++\n");
+            assert_eq!(stem_pre_texts(&doc), vec!["\\$α\\$\n<br>\n\\$β\\$"]);
+        }
+
+        #[test]
+        fn asciidoc_cell_uses_its_own_stem_attribute() {
+            // The parent unsets `stem`, so the cell may set it. The cell's bare
+            // `[stem]` block follows the cell's `stem` (LaTeX), and the outer
+            // one after the table still follows the parent's (AsciiMath).
+            let doc = Parser::default().parse(
+                ":stem!:\n\n|===\na|\n:stem: latexmath\n\n[stem]\n++++\nx\n++++\n|===\n\n[stem]\n++++\ny\n++++\n",
+            );
+            assert_eq!(stem_pre_texts(&doc), vec!["\\[x\\]", "\\$y\\$"]);
+        }
+    }
+
     mod source_block {
         use crate::tests::{assert_dom::assert_css, prelude::*};
 
@@ -3260,6 +3478,132 @@ mod tests {
                 "//*[@class=\"title\"][text()=\"Listing 1. Title\"]",
                 1,
             );
+        }
+    }
+
+    mod discrete_heading {
+        //! A discrete (floating) heading renders as a bare `<hN>` carrying
+        //! its block style and roles as classes, with no `div.sectN`
+        //! wrapper, matching Asciidoctor's `floating_title` converter.
+
+        use crate::tests::{
+            assert_dom::{assert_css, assert_xpath},
+            prelude::*,
+        };
+
+        #[test]
+        fn renders_bare_heading_not_section() {
+            let doc = Parser::default().parse("[discrete]\n== Heading\n\nnot in section\n");
+            let vdom = doc.to_virtual_dom();
+
+            assert_eq!(vdom.children.len(), 2);
+            let heading = &vdom.children[0];
+            assert_eq!(heading.tag, "h2");
+            assert_eq!(heading.id.as_deref(), Some("_heading"));
+            assert_eq!(heading.classes, vec!["discrete".to_string()]);
+            assert_eq!(heading.text.as_deref(), Some("Heading"));
+            assert!(heading.children.is_empty());
+
+            assert_css(&doc, ".sect1", 0);
+            assert_xpath(
+                &doc,
+                r#"/h2/following-sibling::*[@class="paragraph"]/p[text()="not in section"]"#,
+                1,
+            );
+        }
+
+        #[test]
+        fn float_style_and_roles_become_classes() {
+            let doc = Parser::default().parse("[float.one.two]\n=== Heading\n");
+            assert_xpath(&doc, r#"/h3[@class="float one two"][text()="Heading"]"#, 1);
+        }
+
+        #[test]
+        fn level_beyond_five_caps_at_h6() {
+            let doc = Parser::default().parse("[discrete]\n====== Deep\n");
+            assert_xpath(&doc, r#"/h6[@class="discrete"][text()="Deep"]"#, 1);
+        }
+
+        #[test]
+        fn block_title_is_not_rendered() {
+            // Asciidoctor discards a block title on a discrete heading in
+            // favor of the heading text, so no `div.title` precedes it.
+            let doc = Parser::default().parse(".Block Title\n[discrete]\n== Heading\n");
+            let heading = doc.find_block_by_id("_heading").expect("heading block");
+            assert_eq!(heading.title(), Some("Block Title"));
+            assert_css(&doc, ".title", 0);
+            assert_xpath(&doc, r#"/h2[@class="discrete"][text()="Heading"]"#, 1);
+        }
+
+        #[test]
+        fn nested_in_a_section() {
+            let doc = Parser::default().parse("== Section\n\n[discrete]\n=== Heading\n");
+            assert_xpath(
+                &doc,
+                r#"/div[@class="sect1"]/h3[@class="discrete"][@id="_heading"]"#,
+                1,
+            );
+        }
+    }
+
+    mod block_titles {
+        use crate::tests::{assert_dom::css::query_css, prelude::*};
+
+        /// Each titled block renders exactly one `.title` node, carrying any
+        /// caption prefix and the title's inline markup, inside the block's
+        /// own wrapper rather than also as a preceding sibling.
+        #[test]
+        fn render_exactly_one_title_per_block() {
+            for (input, wrapper, expected) in [
+                (
+                    ".Listing *title*\n----\ncode\n----\n",
+                    "listingblock",
+                    "Listing ",
+                ),
+                (
+                    ".Literal *title*\n....\ncode\n....\n",
+                    "literalblock",
+                    "Literal ",
+                ),
+                (
+                    ":listing-caption: Listing\n\n.Captioned *title*\n----\ncode\n----\n",
+                    "listingblock",
+                    "Listing 1. Captioned ",
+                ),
+                (
+                    ".Image *title*\nimage::a.png[]\n",
+                    "imageblock",
+                    "Figure 1. Image ",
+                ),
+                (".Video *title*\nvideo::a.mp4[]\n", "videoblock", "Video "),
+                (".Audio *title*\naudio::a.mp3[]\n", "audioblock", "Audio "),
+            ] {
+                let doc = Parser::default().parse(input);
+                let vdom = doc.to_virtual_dom();
+
+                let titles = query_css(&vdom, ".title");
+                assert_eq!(titles.len(), 1, "input: {input:?}");
+                // The title's inline markup is parsed into child elements: the
+                // caption prefix and plain text, then `<strong>title</strong>`.
+                let children: Vec<_> = titles[0]
+                    .children
+                    .iter()
+                    .map(|c| (c.tag.as_str(), c.text.as_deref()))
+                    .collect();
+                assert_eq!(
+                    children,
+                    [("text", Some(expected)), ("strong", Some("title"))],
+                    "input: {input:?}"
+                );
+
+                // The title lives inside the block's wrapper, not beside it.
+                assert_eq!(vdom.children.len(), 1, "input: {input:?}");
+                assert_eq!(
+                    query_css(&vdom, &format!(".{wrapper} > .title")).len(),
+                    1,
+                    "input: {input:?}"
+                );
+            }
         }
     }
 
@@ -3543,6 +3887,70 @@ mod tests {
             let mut out = String::new();
             collect(&doc.to_virtual_dom(), &mut out);
             out
+        }
+    }
+
+    #[test]
+    fn block_titles_keep_inline_markup() {
+        // Each kind of block title is parsed into child elements, so inline
+        // markup produced by the title's substitutions is queryable. Every
+        // title node is selected by its full text and must keep the markup, so
+        // a stray copy rendered as plain text would fail here.
+        let doc = Parser::default().parse(concat!(
+            ".Paragraph *title*\nText\n\n",
+            ".Café *title*\nNon-ASCII text before the markup\n\n",
+            ".List *title*\n* Item\n\n",
+            ".Listing *title*\n----\ncode\n----\n\n",
+            ".Example *title*\n====\nInside\n====\n\n",
+            ".Sidebar *title*\n****\nInside\n****\n\n",
+            ".Quote *title*\n____\nQuoted\n____\n\n",
+            ".Admonition *title*\nNOTE: Note\n\n",
+            ".Collapsible *title*\n[%collapsible]\n====\nHidden\n====\n\n",
+            ".Image *title*\nimage::a.png[]\n\n",
+            ".Table *title*\n|===\n|cell\n|===\n",
+        ));
+        let vdom = doc.to_virtual_dom();
+        let all_titles = crate::tests::assert_dom::css::query_css(&vdom, ".title");
+
+        fn full_text(node: &VirtualNode) -> String {
+            match &node.text {
+                Some(text) => text.clone(),
+                None => node.children.iter().map(full_text).collect(),
+            }
+        }
+
+        for kind in [
+            "Paragraph",
+            "Café",
+            "List",
+            "Listing",
+            "Example",
+            "Sidebar",
+            "Quote",
+            "Admonition",
+            "Collapsible",
+            "Image",
+            "Table",
+        ] {
+            // Match the kind as a whole word anywhere in the title's text. This
+            // covers captioned forms ("Example 1. Example title") and a copy
+            // left as raw text ("Listing <strong>title</strong>"), but not
+            // "Listing" for "List".
+            let word = format!(" {kind} ");
+            let titles: Vec<_> = all_titles
+                .iter()
+                .filter(|t| format!(" {}", full_text(t)).contains(&word))
+                .collect();
+            assert!(!titles.is_empty(), "{kind}: expected a title");
+            for title in titles {
+                assert!(
+                    title
+                        .children
+                        .iter()
+                        .any(|c| c.tag == "strong" && c.text.as_deref() == Some("title")),
+                    "{kind}: title should contain <strong>"
+                );
+            }
         }
     }
 }

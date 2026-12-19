@@ -7,12 +7,15 @@ track_file!("ref/asciidoc-lang/docs/modules/ROOT/pages/comments.adoc");
 // *retains* comments in the parsed model so that tooling can round-trip or
 // inspect them. Comment blocks (in all three forms — `////`, a `[comment]` open
 // block, and a `[comment]` paragraph) are retained as blocks with the `comment`
-// context; comment lines are retained either in `Header::comments` (header) or
-// as empty-rendered paragraph blocks (body). The exception is a comment between
-// block metadata and the block it decorates, which is covered by that block's
-// source span but has no block of its own. The two spec sentences that assert
-// comments are "not included" / "dropped" are therefore mirrored here as
+// context; comment lines in the header are retained in `Header::comments`. A
+// comment between block metadata and the block it decorates is covered by that
+// block's source span but has no block of its own. The spec sentence that
+// asserts comments are "not included" is therefore mirrored here as
 // `non_normative!` rather than `verifies!`.
+//
+// Body comment lines are the exception: like Asciidoctor, this parser drops a
+// standalone line comment (one offset from other text by blank lines) once it
+// has served as a block boundary, so it has no block of its own either.
 
 #[test]
 fn overview() {
@@ -145,16 +148,16 @@ Line comments can be used strategically to separate blocks that otherwise have a
 "#
     );
 
-    // DEVIATION: the comment line is retained as an empty-rendered paragraph
-    // rather than dropped, but it still serves as the block boundary described
-    // here.
-    non_normative!(
+    verifies!(
         r#"
 In this case, the single line comment effectively acts as an empty paragraph that's dropped from the parsed document.
 But before then, it will have served its purpose as a block boundary.
 
 "#
     );
+
+    // The comment line separates the two lists, but leaves no block of its own.
+    assert_eq!(doc.child_blocks().count(), 2);
 }
 
 #[test]

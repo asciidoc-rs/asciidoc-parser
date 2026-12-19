@@ -241,15 +241,6 @@ mod comments {
 "#
     );
 
-    // NOTE: divergence from Asciidoctor. Asciidoctor drops a line comment
-    // entirely, leaving two paragraphs; this crate currently emits an empty
-    // paragraph where the blank-line-delimited `// line comment` sits, so
-    // `//p` counts 3 rather than 2. The comment text itself is removed. Kept
-    // `#[ignore]`d with the Ruby-intended assertions until the empty paragraph
-    // is suppressed.
-    // TODO(#1580): suppress the empty paragraph left by a standalone line
-    // comment.
-    #[ignore]
     #[test]
     fn line_comment_between_paragraphs_offset_by_blank_lines() {
         verifies!(
@@ -2697,11 +2688,6 @@ mod preformatted_blocks {
         assert_xpath(&doc, "//pre[text()=\"  first line\n\nlast line\"]", 1);
     }
 
-    // NOTE: divergence from Asciidoctor. This crate does not normalize CRLF
-    // line endings to LF in verbatim content, so the `<pre>` text retains the
-    // carriage returns. Kept `#[ignore]`d with the Ruby-intended text.
-    // TODO(#1582): normalize CRLF line endings in verbatim blocks.
-    #[ignore]
     #[test]
     fn should_process_block_with_crlf_line_endings() {
         verifies!(
@@ -3160,11 +3146,6 @@ mod preformatted_blocks {
         assert_eq!(pre_text(&doc), pre_text(&doc2));
     }
 
-    // NOTE: The title `..gitignore` already parses as ".gitignore", but the
-    // test renderer emits a listing block's title twice, so the
-    // `//*[@class="title"]` count is 2 rather than 1. Kept `#[ignore]`d.
-    // TODO(#1585): render a raw delimited block's title only once.
-    #[ignore]
     #[test]
     fn first_character_of_block_title_may_be_a_period_if_not_followed_by_space() {
         verifies!(
@@ -3911,19 +3892,31 @@ mod math_blocks {
 "#
     );
 
-    // Text of the single `<pre>` this crate renders inside a `div.stemblock`.
+    // Content of the single `<pre>` this crate renders inside a
+    // `div.stemblock`, with each `<br>` written back as `<br>` and any other
+    // text as its (entity-decoded) text.
     // NOTE: divergence from Asciidoctor pervasive to this context — this crate
-    // renders stem content as `div.stemblock > pre` with the content verbatim.
-    // Asciidoctor wraps the content in a `.content` element and surrounds it
-    // with math delimiters (`\[..\]` for LaTeX, `\$..\$` for AsciiMath),
-    // splits AsciiMath equations on newlines, and emits MathJax configuration
-    // in standalone output. None of that is modeled here, so the tests that
-    // assert it are kept `#[ignore]`d with the Ruby-intended assertions.
+    // renders stem content as `div.stemblock > pre` rather than wrapping it in
+    // a `.content` element, so the Ruby `//*[@class="content"]` queries read
+    // this `<pre>` instead. As in Asciidoctor, the content is wrapped in math
+    // delimiters (`\[..\]` for LaTeX, `\$..\$` for AsciiMath) and AsciiMath
+    // equations are split at escaped newlines and newline sequences. The
+    // MathJax configuration in standalone output is not modeled.
     fn stem_pre_text(doc: &crate::Document) -> String {
         let vd = doc.to_virtual_dom();
         let pres = crate::tests::assert_dom::query_xpath(&vd, "//pre");
         assert_eq!(pres.len(), 1);
-        pres[0].text.clone().unwrap_or_default()
+        let pre = pres[0];
+        if pre.children.is_empty() {
+            return pre.text.clone().unwrap_or_default();
+        }
+        pre.children
+            .iter()
+            .map(|child| match child.tag.as_str() {
+                "br" => "<br>".to_owned(),
+                _ => child.text.clone().unwrap_or_default(),
+            })
+            .collect()
     }
 
     #[test]
@@ -3968,8 +3961,6 @@ mod math_blocks {
         }
     }
 
-    // TODO(#1587): wrap latexmath content in `\[..\]` delimiters.
-    #[ignore]
     #[test]
     fn should_add_latex_math_delimiters_around_latexmath_block_content() {
         verifies!(
@@ -4169,8 +4160,6 @@ mod math_blocks {
         assert_rendered_contains(&doc, "TeX: { equationNumbers: { autoNumber: \"all\" } }");
     }
 
-    // TODO(#1587): add AsciiMath `\$..\$` delimiters and equation splitting.
-    #[ignore]
     #[test]
     fn should_not_split_equation_in_asciimath_block_at_single_newline() {
         verifies!(
@@ -4206,8 +4195,6 @@ mod math_blocks {
         );
     }
 
-    // TODO(#1587): add AsciiMath `\$..\$` delimiters and equation splitting.
-    #[ignore]
     #[test]
     fn should_split_equation_in_asciimath_block_at_escaped_newline() {
         verifies!(
@@ -4237,10 +4224,12 @@ mod math_blocks {
         let doc = Parser::default()
             .parse("[asciimath]\n++++\nf: bbb\"N\" -> bbb\"N\" \\\nf: x |-> x + 1\n++++\n");
         assert_css(&doc, ".stemblock", 1);
+        assert_eq!(
+            stem_pre_text(&doc),
+            "\\$f: bbb\"N\" -> bbb\"N\"\\$\n\\$f: x |-> x + 1\\$"
+        );
     }
 
-    // TODO(#1587): add AsciiMath `\$..\$` delimiters and equation splitting.
-    #[ignore]
     #[test]
     fn should_split_equation_in_asciimath_block_at_sequence_of_escaped_newlines() {
         verifies!(
@@ -4272,10 +4261,12 @@ mod math_blocks {
         let doc = Parser::default()
             .parse("[asciimath]\n++++\nf: bbb\"N\" -> bbb\"N\" \\\n\\\nf: x |-> x + 1\n++++\n");
         assert_css(&doc, ".stemblock", 1);
+        assert_eq!(
+            stem_pre_text(&doc),
+            "\\$f: bbb\"N\" -> bbb\"N\"\\$\n<br>\n\\$f: x |-> x + 1\\$"
+        );
     }
 
-    // TODO(#1587): add AsciiMath `\$..\$` delimiters and equation splitting.
-    #[ignore]
     #[test]
     fn should_split_equation_in_asciimath_block_at_newline_sequence_and_preserve_breaks() {
         verifies!(
@@ -4309,10 +4300,12 @@ mod math_blocks {
         let doc = Parser::default()
             .parse("[asciimath]\n++++\nf: bbb\"N\" -> bbb\"N\"\n\n\nf: x |-> x + 1\n++++\n");
         assert_css(&doc, ".stemblock", 1);
+        assert_eq!(
+            stem_pre_text(&doc),
+            "\\$f: bbb\"N\" -> bbb\"N\"\\$\n<br>\n<br>\n\\$f: x |-> x + 1\\$"
+        );
     }
 
-    // TODO(#1587): wrap asciimath content in `\$..\$` delimiters.
-    #[ignore]
     #[test]
     fn should_add_asciimath_delimiters_around_asciimath_block_content() {
         verifies!(
@@ -4412,12 +4405,6 @@ mod math_blocks {
         // Backend-specific test omitted: DocBook (MathML conversion).
     }
 
-    // NOTE: The test renderer emits the title of a stem block twice (once as a
-    // sibling of the `div.stemblock` and once inside it), so the
-    // document-wide `//*[@class="title"]` count is 2 rather than 1. Kept
-    // `#[ignore]`d with the Ruby-intended assertions.
-    // TODO(#1585): render a stem block's title only once.
-    #[ignore]
     #[test]
     fn should_output_title_for_latexmath_block_if_defined() {
         verifies!(
@@ -4456,10 +4443,6 @@ mod math_blocks {
         );
     }
 
-    // NOTE: divergence from Asciidoctor (duplicate stem-block title; see
-    // `should_output_title_for_latexmath_block_if_defined`).
-    // TODO(#1585): render a stem block's title only once.
-    #[ignore]
     #[test]
     fn should_output_title_for_asciimath_block_if_defined() {
         verifies!(
@@ -4488,9 +4471,6 @@ mod math_blocks {
         assert_xpath(&doc, "//*[@class=\"title\"][text()=\"Simple fraction\"]", 1);
     }
 
-    // TODO(#1587): wrap stem content in AsciiMath delimiters per the `stem`
-    // attribute.
-    #[ignore]
     #[test]
     fn should_add_asciimath_delimiters_around_stem_block_content_if_stem_attribute_is_asciimath_empty_or_not_set()
      {
@@ -4520,14 +4500,22 @@ mod math_blocks {
 "##
         );
 
-        let doc = Parser::default().parse("[stem]\n++++\nsqrt(3x-1)+(1+x)^2 < y\n++++\n");
-        assert_css(&doc, ".stemblock", 1);
-        assert_eq!(stem_pre_text(&doc), "\\$sqrt(3x-1)+(1+x)^2 < y\\$");
+        let input = "[stem]\n++++\nsqrt(3x-1)+(1+x)^2 < y\n++++\n";
+        for stem in [None, Some(""), Some("asciimath"), Some("bogus")] {
+            let mut parser = match stem {
+                Some(value) => Parser::default().with_intrinsic_attribute(
+                    "stem",
+                    value,
+                    crate::parser::ModificationContext::ApiOnly,
+                ),
+                None => Parser::default(),
+            };
+            let doc = parser.parse(input);
+            assert_css(&doc, ".stemblock", 1);
+            assert_eq!(stem_pre_text(&doc), "\\$sqrt(3x-1)+(1+x)^2 < y\\$");
+        }
     }
 
-    // TODO(#1587): wrap stem content in LaTeX delimiters per the `stem`
-    // attribute.
-    #[ignore]
     #[test]
     fn should_add_latex_math_delimiters_around_stem_block_content_if_stem_attribute_is_latexmath_latex_or_tex()
      {
@@ -4556,23 +4544,15 @@ mod math_blocks {
 "#
         );
 
-        let doc = Parser::default()
-            .with_intrinsic_attribute(
-                "stem",
-                "latexmath",
-                crate::parser::ModificationContext::ApiOnly,
-            )
-            .parse("[stem]\n++++\n\\sqrt{3x-1}+(1+x)^2 < y\n++++\n");
-        assert_css(&doc, ".stemblock", 1);
-        assert_eq!(stem_pre_text(&doc), "\\[\\sqrt{3x-1}+(1+x)^2 < y\\]");
+        for stem in ["latexmath", "latex", "tex"] {
+            let doc = Parser::default()
+                .with_intrinsic_attribute("stem", stem, crate::parser::ModificationContext::ApiOnly)
+                .parse("[stem]\n++++\n\\sqrt{3x-1}+(1+x)^2 < y\n++++\n");
+            assert_css(&doc, ".stemblock", 1);
+            assert_eq!(stem_pre_text(&doc), "\\[\\sqrt{3x-1}+(1+x)^2 < y\\]");
+        }
     }
 
-    // NOTE: divergence from Asciidoctor. The stem-style delimiter wrapping is
-    // not modeled (see the delimiter tests above). The style is recorded on the
-    // block as its declared style.
-    // TODO(#1587): wrap stem content per the style set by the second positional
-    // attribute.
-    #[ignore]
     #[test]
     fn should_allow_stem_style_to_be_set_using_second_positional_argument_of_block_attributes() {
         verifies!(
@@ -4603,7 +4583,18 @@ mod math_blocks {
         let doc = Parser::default()
             .parse(":stem: latexmath\n\n[stem,asciimath]\n++++\nsqrt(3x-1)+(1+x)^2 < y\n++++\n");
         let block = doc.child_blocks().next().unwrap();
-        assert_eq!(block.declared_style(), Some("asciimath"));
+        // NOTE: divergence from Asciidoctor. Asciidoctor overwrites a stem
+        // block's `style` attribute with its resolved notation; this crate
+        // keeps the declared style (`stem`) and leaves the second positional
+        // attribute to select the notation, which the HTML renderer honors.
+        assert_eq!(block.declared_style(), Some("stem"));
+        assert_eq!(
+            block
+                .attrlist()
+                .and_then(|attrlist| attrlist.nth_attribute(2))
+                .map(|attr| attr.value()),
+            Some("asciimath")
+        );
         assert_css(&doc, ".stemblock", 1);
         assert_eq!(stem_pre_text(&doc), "\\$sqrt(3x-1)+(1+x)^2 < y\\$");
     }
@@ -4911,12 +4902,6 @@ mod metadata {
         );
     }
 
-    // NOTE: The parser renders the title as Asciidoctor does (`<a
-    // href="https://acme.com">ACME</a>&#8482;`), but the test renderer emits
-    // a block title as text, so `.title a[href]` is absent. Kept `#[ignore]`d
-    // with the Ruby-intended assertions.
-    // TODO(#1586): parse inline markup in block titles in the test renderer.
-    #[ignore]
     #[test]
     fn should_apply_substitutions_to_a_block_title_in_normal_order() {
         verifies!(
@@ -4955,6 +4940,11 @@ mod metadata {
             .parse(".{link-url}[{link-text}]{tm}\nThe one and only!\n");
         assert_css(&doc, ".title", 1);
         assert_css(&doc, ".title a[href=\"https://acme.com\"]", 1);
+        assert_xpath(
+            &doc,
+            "//*[@class=\"title\"][contains(text(),\"\u{2122}\")]",
+            1,
+        );
     }
 
     #[test]
@@ -8121,14 +8111,6 @@ mod references {
         assert_eq!(doc.catalog().resolve_id("Debian, Ubuntu"), Some("debian"));
     }
 
-    // NOTE: The parser resolves each attribute reference against the value in
-    // effect at the block's location, as Asciidoctor does (title `foo is bar`,
-    // xref text `foo is still bar`). But the test renderer draws the discrete
-    // heading as a section rather than `<h2 class="discrete">`, so the Ruby
-    // `<h2>` assertion does not hold. Kept `#[ignore]`d.
-    // TODO(#1589): render discrete headings as `h2.discrete` in the test
-    // renderer, then port the remaining Ruby assertions.
-    #[ignore]
     #[test]
     fn should_resolve_attribute_reference_in_title_using_attribute_defined_at_location_of_block() {
         verifies!(
@@ -8171,6 +8153,24 @@ mod references {
             .entry("formal-para")
             .expect("ref should be registered");
         assert_eq!(entry.reftext.as_deref(), Some("foo is bar"));
+
+        let block = doc
+            .find_block_by_id("formal-para")
+            .expect("block should be found");
+        assert_eq!(block.title(), Some("foo is bar"));
+
+        assert_eq!(doc.catalog().resolve_id("foo is bar"), Some("formal-para"));
+
+        assert_xpath(
+            &doc,
+            r##"//a[@href="#free-standing"][text()="foo is still bar"]"##,
+            1,
+        );
+        assert_xpath(
+            &doc,
+            r#"//h2[@id="free-standing"][@class="discrete"][text()="foo is still bar"]"#,
+            1,
+        );
     }
 
     #[test]

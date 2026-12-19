@@ -348,6 +348,21 @@ fn query_with_direct_child_constraint<'a>(
     }
 }
 
+/// Returns the byte position of the first `target` in `selector` that is not
+/// inside a `[...]` attribute predicate.
+fn find_outside_brackets(selector: &str, target: char) -> Option<usize> {
+    let mut depth = 0usize;
+    for (i, ch) in selector.char_indices() {
+        match ch {
+            '[' => depth += 1,
+            ']' => depth = depth.saturating_sub(1),
+            c if c == target && depth == 0 => return Some(i),
+            _ => {}
+        }
+    }
+    None
+}
+
 /// Checks if a node matches the given selector with parent context.
 ///
 /// Supports:
@@ -366,12 +381,15 @@ fn matches_selector_with_context(
 ) -> bool {
     let selector = selector.trim();
 
-    // Handle pseudo-selectors like :first-of-type.
-    let (selector_without_pseudo, pseudo_selector) = if let Some(colon_pos) = selector.find(':') {
-        (&selector[..colon_pos], Some(&selector[colon_pos + 1..]))
-    } else {
-        (selector, None)
-    };
+    // Handle pseudo-selectors like :first-of-type. A colon inside an attribute
+    // predicate (e.g. the one in `a[href="https://example.com"]`) is part of
+    // the value, not the start of a pseudo-selector.
+    let (selector_without_pseudo, pseudo_selector) =
+        if let Some(colon_pos) = find_outside_brackets(selector, ':') {
+            (&selector[..colon_pos], Some(&selector[colon_pos + 1..]))
+        } else {
+            (selector, None)
+        };
 
     // Handle index predicates [N] by stripping them off.
     // (Caller should handle filtering by index.)
@@ -1016,5 +1034,24 @@ mod tests {
             !excluded.is_empty(),
             "Should find divs that don't have .nonexistent class"
         );
+    }
+
+    #[test]
+    fn query_attribute_value_containing_colon() {
+        // A colon inside an attribute predicate's value (as in a URL) is part
+        // of the value, not the start of a pseudo-selector.
+        let doc =
+            Parser::default().parse("https://example.com[one] and https://example.org[two]\n");
+        let vdom = doc.to_virtual_dom();
+
+        let result = query_css(&vdom, "a[href=\"https://example.com\"]");
+        assert_eq!(result.len(), 1);
+        assert_eq!(result[0].text.as_deref(), Some("one"));
+
+        // A pseudo-selector after the predicate is still honored.
+        let result = query_css(&vdom, "a[href=\"https://example.org\"]:first-of-type");
+        assert!(result.is_empty());
+        let result = query_css(&vdom, "a[href=\"https://example.com\"]:first-of-type");
+        assert_eq!(result.len(), 1);
     }
 }
