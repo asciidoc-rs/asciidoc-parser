@@ -47,7 +47,7 @@ impl<'src> SectionBlock<'src> {
     /// [`FindBlocks`](crate::blocks::FindBlocks).
     ///
     /// [`Document`]: crate::Document
-    pub fn child_blocks(&self) -> ChildBlocks<'_> {
+    pub fn child_blocks(&self) -> ChildBlocks<'_, 'src> {
         ChildBlocks::from_slice(&self.blocks)
     }
 

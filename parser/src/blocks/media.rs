@@ -91,7 +91,7 @@ impl<'src> MediaBlock<'src> {
     /// iterator is always empty. See [`FindBlocks`](crate::blocks::FindBlocks)
     /// to search from a [`Block`](crate::blocks::Block) or
     /// [`Document`](crate::Document).
-    pub fn child_blocks(&self) -> ChildBlocks<'_> {
+    pub fn child_blocks(&self) -> ChildBlocks<'_, 'src> {
         ChildBlocks::empty()
     }
 

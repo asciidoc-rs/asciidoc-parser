@@ -88,7 +88,7 @@ impl<'src> SimpleBlock<'src> {
     /// A simple (paragraph) block never has child blocks, so this iterator is
     /// always empty. See [`FindBlocks`](crate::blocks::FindBlocks) to search
     /// from a [`Block`](crate::blocks::Block) or [`Document`](crate::Document).
-    pub fn child_blocks(&self) -> ChildBlocks<'_> {
+    pub fn child_blocks(&self) -> ChildBlocks<'_, 'src> {
         ChildBlocks::empty()
     }
 
