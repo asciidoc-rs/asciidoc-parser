@@ -93,7 +93,7 @@ The goal of this crate is to parse AsciiDoc the way [Asciidoctor](https://asciid
 
 **Covered by semver (a breaking change needs a major version):**
 
-* The public Rust API: the names, signatures and trait implementations of public items, as defined by the [Cargo SemVer reference](https://doc.rust-lang.org/cargo/reference/semver.html). Types marked `#[non_exhaustive]` (including `WarningType`, `WarningSeverity` and `InlineNode`) can gain variants or fields in a minor release; match them with a `_ =>` arm.
+* The public Rust API: the names, signatures and trait implementations of public items, as defined by the [Cargo SemVer reference](https://doc.rust-lang.org/cargo/reference/semver.html). Enums marked `#[non_exhaustive]` (including `WarningType`, `WarningSeverity` and `InlineNode`) can gain variants in a minor release; match them with a `_ =>` arm. Structs and enum variants individually marked `#[non_exhaustive]` can gain fields in a minor release; use `..` when destructuring them.
 * The default safe mode, `SafeMode::Secure`. A release will not make the default less restrictive.
 * The names of the API-only resource-limit attributes (`max-attribute-value-size`, `max-attribute-expansion-size`, `max-include-depth`, `max-include-count`, `max-include-size` and `max-block-nesting`) and the fact that a document cannot raise them itself. A limit will not be removed, or turned off by default, outside a major release.
 
