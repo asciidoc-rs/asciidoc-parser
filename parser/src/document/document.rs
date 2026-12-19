@@ -859,15 +859,36 @@ impl<'src> IsBlock<'src> for Document {
         "document".into()
     }
 
+    /// Always `None`; read the title line's source from
+    /// [`Header::title_source`] instead.
+    ///
+    /// The trait promises a [`Span`] that outlives the block it was read from,
+    /// which a block borrowed from the source can give. A [`Document`] owns
+    /// its source, so a span into it cannot outlive the document; the
+    /// [`Header`] borrowed through [`Document::header`] hands it out with the
+    /// correct, shorter lifetime.
     fn title_source(&self) -> Option<Span<'src>> {
-        // Document title is reflected in the Header.
         None
     }
 
+    /// Returns the document title as parsed from the header, as
+    /// [`Header::title`] does: the full title (subtitle included) with header
+    /// substitutions applied, or the value of a `:doctitle:` entry that
+    /// supplies it. `None` when the document has no title.
+    ///
+    /// This is the document's own title, matching Asciidoctor's
+    /// `Document#title`. It can differ from [`doctitle`](Self::doctitle),
+    /// which also honors a `:title:` attribute override: for `= Document
+    /// Title` followed by `:title: Override`, this returns `Document Title`
+    /// while `doctitle()` returns `Override`.
     fn title(&self) -> Option<&str> {
-        // Document title is reflected in the Header.
-        None
+        self.internal.borrow_dependent().header.title()
     }
+
+    // `title_content` keeps the trait's default of `None` for the same
+    // reason as `title_source`: its `Content<'src>` cannot outlive the
+    // document that owns the source. The title's inline tree is available
+    // from `Header::title_inlines`.
 
     fn id<'a>(&'a self) -> Option<&'a str>
     where
@@ -888,16 +909,23 @@ impl<'src> IsBlock<'src> for Document {
         self.internal.borrow_dependent().header.roles()
     }
 
+    /// Always `None`: a document has no anchor of its own. An ID assigned
+    /// above the document title is reported by [`id`](IsBlock::id).
     fn anchor(&self) -> Option<Span<'src>> {
         None
     }
 
+    /// Always `None`: a document has no anchor of its own (see
+    /// [`anchor`](IsBlock::anchor)).
     fn anchor_reftext(&self) -> Option<Span<'src>> {
         None
     }
 
+    /// Always `None`: the block attribute line above the document title is
+    /// folded into the [`Header`] — its ID into [`id`](IsBlock::id), its
+    /// roles into [`roles`](IsBlock::roles) — and document attributes are
+    /// read from [`Header::attributes`] or [`Document::attribute_value`].
     fn attrlist(&self) -> Option<&Attrlist<'src>> {
-        // Document attributes are reflected in the Header.
         None
     }
 }
@@ -1000,6 +1028,56 @@ mod tests {
                 catalog: Catalog::default(),
             }
         );
+    }
+
+    #[test]
+    fn is_block_title_delegates_to_header() {
+        let doc = Parser::default().parse("[#docid.role]\n= Title: *Sub*\n\nbody\n");
+
+        assert_eq!(doc.doctitle(), Some("Title: <strong>Sub</strong>"));
+        assert_eq!(doc.id(), Some("docid"));
+        assert_eq!(doc.roles(), ["role"]);
+
+        assert_eq!(doc.title(), Some("Title: <strong>Sub</strong>"));
+        assert_eq!(doc.title(), doc.header().title());
+
+        // The title's source and inline tree are read from the header; the
+        // trait cannot hand them out from an owned document.
+        assert!(IsBlock::title_source(&doc).is_none());
+        assert!(doc.title_content().is_none());
+        assert_eq!(doc.header().title_source().unwrap().data(), "Title: *Sub*");
+        assert!(doc.header().title_inlines().is_some());
+
+        // The block attribute line is folded into the header, not kept as an
+        // attrlist or anchor on the document.
+        assert!(doc.attrlist().is_none());
+        assert!(doc.anchor().is_none());
+        assert!(doc.anchor_reftext().is_none());
+    }
+
+    #[test]
+    fn is_block_title_ignores_title_attribute_override() {
+        // `:title:` overrides `doctitle()` but not the header's own title,
+        // matching Asciidoctor's `Document#title` vs. `Document#doctitle`.
+        let doc = Parser::default().parse("= Document Title\n:title: Override\n\nbody\n");
+
+        assert_eq!(doc.doctitle(), Some("Override"));
+        assert_eq!(doc.title(), Some("Document Title"));
+    }
+
+    #[test]
+    fn is_block_title_from_doctitle_entry() {
+        let doc = Parser::default().parse(":doctitle: From Attribute\n\nbody\n");
+
+        assert_eq!(doc.title(), Some("From Attribute"));
+        assert_eq!(doc.title(), doc.header().title());
+    }
+
+    #[test]
+    fn is_block_title_none_without_title() {
+        let doc = Parser::default().parse("body\n");
+
+        assert!(doc.title().is_none());
     }
 
     #[test]
