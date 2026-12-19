@@ -1772,7 +1772,7 @@ mod tests {
     mod unknown_block_style {
         use crate::{
             Parser,
-            warnings::{WarningSeverity, WarningKind},
+            warnings::{WarningKind, WarningSeverity},
         };
 
         /// The single warning a parse produced, or `None` if there were none.

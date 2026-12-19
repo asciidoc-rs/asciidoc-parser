@@ -521,12 +521,13 @@ impl Document {
     /// complements), as of the end of parsing.
     ///
     /// This is the accessor to use on the *embed* path -- rendering a
-    /// [`Document`] you already hold, without a [`Parser`] in hand. Use it instead of reading `notitle` or
-    /// `showtitle` directly: `notitle` and `showtitle` are two spellings of
-    /// one toggle (assigning either updates the other, per
-    /// [Asciidoctor#3804]), and precedence between the two default-then-decide
-    /// how a raw read of just one name resolves. Re-deriving that precedence
-    /// from a direct attribute read is easy to get subtly wrong.
+    /// [`Document`] you already hold, without a [`Parser`] in hand. Use it
+    /// instead of reading `notitle` or `showtitle` directly: `notitle` and
+    /// `showtitle` are two spellings of one toggle (assigning either updates
+    /// the other, per [Asciidoctor#3804]), and precedence between the two
+    /// default-then-decide how a raw read of just one name resolves.
+    /// Re-deriving that precedence from a direct attribute read is easy to get
+    /// subtly wrong.
     ///
     /// `default_shown` decides the outcome when neither attribute is present:
     /// a standalone document shows its title by default, while embedded

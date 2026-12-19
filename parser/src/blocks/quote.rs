@@ -136,9 +136,9 @@ pub struct QuoteBlock<'src> {
 impl<'src> QuoteBlock<'src> {
     /// Returns a document-order iterator over this block's direct child blocks.
     ///
-    /// This reaches the children of a Markdown-style blockquote (which borrow
-    /// the block's own owned source), matching [`blocks()`](Self::blocks). For
-    /// the full subtree, or to search from a [`Block`] or [`Document`], use
+    /// This reaches the children of a Markdown-style blockquote too (which
+    /// borrow the block's own owned source rather than the document source).
+    /// For the full subtree, or to search from a [`Block`] or [`Document`], use
     /// [`FindBlocks`](crate::blocks::FindBlocks).
     ///
     /// [`Document`]: crate::Document
@@ -606,6 +606,13 @@ impl<'src> QuoteBlock<'src> {
     /// document source (a single-quoted value has its escaped quotes removed),
     /// so for the two attribute forms each node's [`Span`] locates it within
     /// the value, not within the document.
+    ///
+    /// For the same reason the nodes borrow from this block (`'_`) rather than
+    /// carrying the document's `'src` lifetime, as
+    /// [`SectionBlock::section_title_inlines`] does: an attribute value's tree
+    /// is built over text the block owns.
+    ///
+    /// [`SectionBlock::section_title_inlines`]: crate::blocks::SectionBlock::section_title_inlines
     pub fn attribution_inlines(&self) -> Option<&[InlineNode<'_>]> {
         self.attribution
             .as_ref()
@@ -644,9 +651,10 @@ impl<'src> QuoteBlock<'src> {
     /// Returns the nested blocks of a compound blockquote as a slice.
     ///
     /// This includes the blocks of a Markdown-style blockquote, which borrow
-    /// the block's own owned source rather than the document source. See
-    /// [`child_blocks()`](Self::child_blocks) for the iterator form.
-    pub fn blocks(&self) -> &[Block<'_>] {
+    /// the block's own owned source rather than the document source. Outside
+    /// the crate, [`child_blocks()`](Self::child_blocks) is the accessor, as
+    /// it is for every other block type.
+    pub(crate) fn blocks(&self) -> &[Block<'_>] {
         match &self.markdown_blocks {
             Some(owned) => &owned.borrow_dependent().blocks,
             None => &self.blocks,

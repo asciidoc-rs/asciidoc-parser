@@ -559,7 +559,7 @@ impl WarningKind {
     /// host holds a bare [`WarningKind`].
     ///
     /// ```
-    /// use asciidoc_parser::warnings::{WarningSeverity, WarningKind};
+    /// use asciidoc_parser::warnings::{WarningKind, WarningSeverity};
     ///
     /// assert_eq!(
     ///     WarningKind::EmptyAttributeValue.severity(),
@@ -1505,7 +1505,7 @@ mod tests {
         }
 
         mod severity {
-            use crate::warnings::{WarningSeverity, WarningKind};
+            use crate::warnings::{WarningKind, WarningSeverity};
 
             #[test]
             fn unknown_block_style_is_debug() {
