@@ -324,7 +324,11 @@ fn parse_html_content(text: &str) -> Vec<VirtualNode> {
     let mut i = 0;
 
     while i < text.len() {
-        if text[i..].starts_with('<') {
+        // Compare bytes rather than slicing `text[i..]`: `i` steps one byte at
+        // a time and can land inside a multi-byte character (e.g. the `é` in
+        // `Café`). `<` is ASCII, so wherever it matches, `i` is on a character
+        // boundary and the slices below are safe.
+        if text.as_bytes().get(i) == Some(&b'<') {
             // Try to parse an HTML element.
             if let Some((element, new_pos)) = try_parse_element(text, i) {
                 // Add any text before this element.
@@ -3571,11 +3575,13 @@ mod tests {
     #[test]
     fn block_titles_keep_inline_markup() {
         // Each kind of block title is parsed into child elements, so inline
-        // markup produced by the title's substitutions is queryable. (Some
-        // block kinds currently emit their title node more than once; that is
-        // not what this test checks, so every matching title is inspected.)
+        // markup produced by the title's substitutions is queryable. Some block
+        // kinds currently emit their title node more than once (see the PR for
+        // #1586); every copy is selected by its full text and must keep the
+        // markup, so a copy rendered as plain text would fail here.
         let doc = Parser::default().parse(concat!(
             ".Paragraph *title*\nText\n\n",
+            ".Café *title*\nNon-ASCII text before the markup\n\n",
             ".List *title*\n* Item\n\n",
             ".Listing *title*\n----\ncode\n----\n\n",
             ".Example *title*\n====\nInside\n====\n\n",
@@ -3589,8 +3595,16 @@ mod tests {
         let vdom = doc.to_virtual_dom();
         let all_titles = crate::tests::assert_dom::css::query_css(&vdom, ".title");
 
+        fn full_text(node: &VirtualNode) -> String {
+            match &node.text {
+                Some(text) => text.clone(),
+                None => node.children.iter().map(full_text).collect(),
+            }
+        }
+
         for kind in [
             "Paragraph",
+            "Café",
             "List",
             "Listing",
             "Example",
@@ -3601,15 +3615,14 @@ mod tests {
             "Image",
             "Table",
         ] {
-            let suffix = format!("{kind} ");
+            // Match the kind as a whole word anywhere in the title's text. This
+            // covers captioned forms ("Example 1. Example title") and a copy
+            // left as raw text ("Listing <strong>title</strong>"), but not
+            // "Listing" for "List".
+            let word = format!(" {kind} ");
             let titles: Vec<_> = all_titles
                 .iter()
-                .filter(|t| {
-                    t.children
-                        .first()
-                        .and_then(|c| c.text.as_deref())
-                        .is_some_and(|text| text.ends_with(&suffix))
-                })
+                .filter(|t| format!(" {}", full_text(t)).contains(&word))
                 .collect();
             assert!(!titles.is_empty(), "{kind}: expected a title");
             for title in titles {
