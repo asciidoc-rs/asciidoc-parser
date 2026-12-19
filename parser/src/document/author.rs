@@ -950,7 +950,7 @@ fn escape_special_characters(source: &str, parser: &Parser) -> String {
     let span = Span::new(source);
     let mut content = Content::from(span);
 
-    apply_special_characters(&mut content, &*parser.renderer);
+    apply_special_characters(&mut content, &*parser.renderer, &parser.render_context());
 
     content.rendered_html().to_string()
 }

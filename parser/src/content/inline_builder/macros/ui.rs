@@ -269,7 +269,7 @@ fn find_kbd_btn_matches<'src>(
 /// itself; and across an escaped special or a
 /// restored entity they are that leaf's own entity bytes (`&amp;`, `&copy;`) —
 /// exactly what
-/// `render_keyboard`/`render_button` then emit *verbatim*. That is
+/// `render_ui` then emit *verbatim*. That is
 /// precisely what lets this family recognize a macro inside an expanded
 /// attribute value, or across an entity, where a family carrying an
 /// [`Attrlist`](crate::attributes::Attrlist)`<'src>` cannot. Only the node's
@@ -317,7 +317,7 @@ fn build_kbd_btn_node<'src>(
 /// restored entity (`menu:&#8942;[More Tools, Extensions]`) is recognized too:
 /// like a keyboard macro's keys, every value a menu node holds is read out of
 /// the match string, whose bytes at such a leaf are exactly the ones
-/// `render_menu` emits
+/// `render_ui` emits
 /// verbatim (see [`find_menu_matches`]). What is still deferred is a name or
 /// item text crossing an **opaque** piece — a rendered
 /// [`Styled`](crate::inlines::Styled) span, an earlier-recognized macro node,
@@ -367,7 +367,7 @@ pub(super) fn menu_macros_level<'src>(
 /// caret-only check; it is now the general one, because *every* value a menu
 /// node holds comes from the match string, whose bytes at such a leaf — a
 /// special's canonical entity, a restored entity's own text — are exactly the
-/// ones `render_menu`
+/// ones `render_ui`
 /// emits verbatim. So a name or item text crossing any escaped special
 /// (`menu:File[Save & Exit]`, `menu:a>b[Save]`) or restored entity
 /// (`menu:&#8942;[More Tools, Extensions]`) is recognized.
@@ -440,7 +440,7 @@ fn find_menu_matches<'src>(
 /// [`text_slice`]), and — when it crosses an escaped special or a restored
 /// entity, which [`text_slice`] declines because it cannot slice one — comes
 /// from the **match string**, i.e. in the already-substituted form
-/// `render_menu` receives and emits verbatim
+/// `render_ui` receives and emits verbatim
 /// (`menu:F&le[Save]`'s name is `F&amp;le` on both sides). The submenu path
 /// and trailing item are split out
 /// of that same match string (owned, because a split part is trimmed).
@@ -486,7 +486,7 @@ fn build_menu_node<'src>(
 /// so the caret branch keys off `&gt;`, and so does every other part: an item
 /// carrying an escaped
 /// special or a restored entity keeps that leaf's own entity bytes, which is
-/// precisely the text `render_menu` receives and
+/// precisely the text `render_ui` receives and
 /// emits verbatim.
 fn split_menu_items<'src>(items: Option<&str>) -> (Vec<CowStr<'src>>, Option<CowStr<'src>>) {
     let Some(items) = items else {
@@ -846,7 +846,7 @@ mod tests {
         // smart apostrophe) is recognized: all three are atomic pieces
         // `build_match_string` gives *real bytes* to, and every
         // value a `Ui` node holds is read out of that match string and emitted
-        // verbatim by `render_keyboard`/`render_button`/`render_menu`. So the
+        // verbatim by `render_ui`. So the
         // fold reproduces the golden output byte-for-byte, which is
         // what these fixtures pin.
         let parser = experimental_parser();
@@ -933,7 +933,7 @@ mod tests {
     fn a_kbd_macro_crossing_a_recoverable_piece_keeps_the_substituted_bytes() {
         // The structural counterpart of the parity corpus above: a `Ui` node's
         // values are *already-substituted* text (the contract an `IndexTerm`'s
-        // `terms` already uses), because that is what `render_keyboard` and
+        // `terms` already uses), because that is what `render_ui` and
         // friends receive and emit verbatim. So a key
         // crossing an escaped special carries the entity, not the source's own
         // `&` — while the node's `location` still covers the macro in *source*
@@ -960,7 +960,7 @@ mod tests {
         // `'src` (through `text_slice`). When it crosses a recoverable atomic
         // piece — here a restored entity, which `text_slice` declines because
         // it cannot slice one — the name comes from the match string instead,
-        // in the same already-substituted form `render_menu` receives. The
+        // in the same already-substituted form `render_ui` receives. The
         // item list, split from that same string, is
         // unaffected.
         let nodes = build_ui(Span::new("menu:&#8942;[More Tools, Extensions]"));
