@@ -765,6 +765,7 @@ fn substitute_and_restore(
     parser: &Parser,
 ) -> (String, RawForm) {
     let renderer = parser.renderer.as_ref();
+    let context = parser.render_context();
 
     // The overwhelmingly common case: a `+…+` body with nothing extracted
     // inside it. Then there is no interleaving to do — the body is one
@@ -801,7 +802,7 @@ fn substitute_and_restore(
 
         let Some(body) = nodes
             .get(piece.node_index)
-            .and_then(|node| restorable_body(node, renderer))
+            .and_then(|node| restorable_body(node, renderer, &context))
         else {
             continue;
         };
@@ -1438,7 +1439,7 @@ mod tests {
     use crate::{
         HasSpan, Parser, Span,
         inlines::{InlineNode, SpanForm, StyleVariant, Styled},
-        parser::{HtmlInlineRenderer, InlineRenderer, SpecialCharacter},
+        parser::{HtmlInlineRenderer, InlineRenderer, RenderContext, SpecialCharacter},
         strings::CowStr,
     };
 
@@ -1747,7 +1748,12 @@ mod tests {
         struct BracketRenderer;
 
         impl InlineRenderer for BracketRenderer {
-            fn render_special_character(&self, type_: SpecialCharacter, dest: &mut String) {
+            fn render_special_character(
+                &self,
+                type_: SpecialCharacter,
+                _context: &RenderContext,
+                dest: &mut String,
+            ) {
                 dest.push_str(match type_ {
                     SpecialCharacter::Lt => "[LT]",
                     SpecialCharacter::Gt => "[GT]",
@@ -1858,7 +1864,12 @@ mod tests {
         struct BracketRenderer;
 
         impl InlineRenderer for BracketRenderer {
-            fn render_special_character(&self, type_: SpecialCharacter, dest: &mut String) {
+            fn render_special_character(
+                &self,
+                type_: SpecialCharacter,
+                _context: &RenderContext,
+                dest: &mut String,
+            ) {
                 dest.push_str(match type_ {
                     SpecialCharacter::Lt => "[LT]",
                     SpecialCharacter::Gt => "[GT]",
@@ -1907,7 +1918,12 @@ mod tests {
         }
 
         impl InlineRenderer for OrdinalRenderer {
-            fn render_special_character(&self, _type_: SpecialCharacter, dest: &mut String) {
+            fn render_special_character(
+                &self,
+                _type_: SpecialCharacter,
+                _context: &RenderContext,
+                dest: &mut String,
+            ) {
                 let call = self
                     .calls
                     .fetch_add(1, std::sync::atomic::Ordering::Relaxed)
@@ -1921,9 +1937,11 @@ mod tests {
         let _ = super::super::build(Span::new("++a < b++"), &parser, None);
 
         let mut probe = String::new();
-        parser
-            .renderer
-            .render_special_character(SpecialCharacter::Lt, &mut probe);
+        parser.renderer.render_special_character(
+            SpecialCharacter::Lt,
+            &parser.render_context(),
+            &mut probe,
+        );
 
         assert_eq!(
             probe, "[1]",
@@ -1950,7 +1968,12 @@ mod tests {
         }
 
         impl InlineRenderer for OrdinalRenderer {
-            fn render_special_character(&self, _type_: SpecialCharacter, dest: &mut String) {
+            fn render_special_character(
+                &self,
+                _type_: SpecialCharacter,
+                _context: &RenderContext,
+                dest: &mut String,
+            ) {
                 let call = self
                     .calls
                     .fetch_add(1, std::sync::atomic::Ordering::Relaxed)
@@ -1976,9 +1999,11 @@ mod tests {
         assert_eq!(nodes[0].span().data(), "+a $$b < c$$ d+");
 
         let mut probe = String::new();
-        parser
-            .renderer
-            .render_special_character(SpecialCharacter::Lt, &mut probe);
+        parser.renderer.render_special_character(
+            SpecialCharacter::Lt,
+            &parser.render_context(),
+            &mut probe,
+        );
 
         assert_eq!(
             probe, "[2]",

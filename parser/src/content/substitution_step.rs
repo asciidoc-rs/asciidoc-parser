@@ -7,7 +7,9 @@ use crate::{
     attributes::element_attribute::{SplicedValueEscaping, escape_masked_piece_bytes},
     content::Content,
     document::InterpretedValue,
-    parser::{ExpansionCharge, InlineRenderer, SpecialCharacter, attribute_lookup_name},
+    parser::{
+        ExpansionCharge, InlineRenderer, RenderContext, SpecialCharacter, attribute_lookup_name,
+    },
     strings::CowStr,
     warnings::WarningType,
 };
@@ -67,12 +69,16 @@ pub enum SubstitutionStep {
 /// and [`apply_attributes`] are the only two steps with a standalone
 /// string-based implementation left, because they're the only two a caller
 /// still needs this way.
-pub(crate) fn apply_special_characters(content: &mut Content<'_>, renderer: &dyn InlineRenderer) {
+pub(crate) fn apply_special_characters(
+    content: &mut Content<'_>,
+    renderer: &dyn InlineRenderer,
+    context: &RenderContext,
+) {
     if !content.rendered.contains(['<', '>', '&']) {
         return;
     }
 
-    let replacer = SpecialCharacterReplacer { renderer };
+    let replacer = SpecialCharacterReplacer { renderer, context };
 
     // The guard above guarantees at least one of `<`, `>`, `&` is present, so
     // `replace_all` always rewrites the text and returns `Cow::Owned`, which
@@ -95,6 +101,7 @@ static SPECIAL_CHARS: LazyLock<Regex> = LazyLock::new(|| {
 #[derive(Debug)]
 struct SpecialCharacterReplacer<'r> {
     renderer: &'r dyn InlineRenderer,
+    context: &'r RenderContext,
 }
 
 impl Replacer for SpecialCharacterReplacer<'_> {
@@ -106,13 +113,13 @@ impl Replacer for SpecialCharacterReplacer<'_> {
 
         if ch == "<" {
             self.renderer
-                .render_special_character(SpecialCharacter::Lt, dest);
+                .render_special_character(SpecialCharacter::Lt, self.context, dest);
         } else if ch == ">" {
             self.renderer
-                .render_special_character(SpecialCharacter::Gt, dest);
+                .render_special_character(SpecialCharacter::Gt, self.context, dest);
         } else if ch == "&" {
             self.renderer
-                .render_special_character(SpecialCharacter::Ampersand, dest);
+                .render_special_character(SpecialCharacter::Ampersand, self.context, dest);
         }
 
         // No other cases _should_ occur, but if they do, we'll fail safely by
@@ -644,7 +651,7 @@ mod tests {
         fn empty() {
             let mut content = Content::from(crate::Span::default());
             let p = Parser::default();
-            apply_special_characters(&mut content, &*p.renderer);
+            apply_special_characters(&mut content, &*p.renderer, &p.render_context());
             assert!(content.is_empty());
             assert_eq!(content.rendered, CowStr::from(""));
         }
@@ -653,7 +660,7 @@ mod tests {
         fn basic_non_empty_span() {
             let mut content = Content::from(crate::Span::new("blah"));
             let p = Parser::default();
-            apply_special_characters(&mut content, &*p.renderer);
+            apply_special_characters(&mut content, &*p.renderer, &p.render_context());
             assert!(!content.is_empty());
             assert_eq!(content.rendered, CowStr::from("blah"));
         }
@@ -662,7 +669,7 @@ mod tests {
         fn match_lt_and_gt() {
             let mut content = Content::from(crate::Span::new("bl<ah>"));
             let p = Parser::default();
-            apply_special_characters(&mut content, &*p.renderer);
+            apply_special_characters(&mut content, &*p.renderer, &p.render_context());
             assert!(!content.is_empty());
             assert_eq!(content.rendered, CowStr::from("bl&lt;ah&gt;".to_string()));
         }
@@ -671,7 +678,7 @@ mod tests {
         fn match_amp() {
             let mut content = Content::from(crate::Span::new("bl<a&h>"));
             let p = Parser::default();
-            apply_special_characters(&mut content, &*p.renderer);
+            apply_special_characters(&mut content, &*p.renderer, &p.render_context());
             assert!(!content.is_empty());
             assert_eq!(
                 content.rendered,

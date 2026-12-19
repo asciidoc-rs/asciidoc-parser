@@ -85,6 +85,29 @@ Even with the cap, amplification is still *linear*: each reference to a capped a
 
 Parsing still costs memory several times the size of what it expands, so a service that parses untrusted AsciiDoc should also limit the size of the input it accepts, and lower `max-attribute-expansion-size` (and, if needed, `max-attribute-value-size`) to suit its memory budget.
 
+## Stability and versioning
+
+This crate follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html). Until 1.0.0, a breaking change increments the minor version (0.x.0) and anything else increments the patch version (0.x.y), as [`CHANGELOG.md`](https://github.com/asciidoc-rs/asciidoc-parser/blob/main/CHANGELOG.md) describes. From 1.0.0 on, the rules below apply.
+
+The goal of this crate is to parse AsciiDoc the way [Asciidoctor](https://asciidoctor.org) does. Most releases fix a difference from Asciidoctor or the language description for some input, so the semver promise covers the _Rust API_, not the parse result for any particular document.
+
+**Covered by semver (a breaking change needs a major version):**
+
+* The public Rust API: the names, signatures and trait implementations of public items, as defined by the [Cargo SemVer reference](https://doc.rust-lang.org/cargo/reference/semver.html). Enums marked `#[non_exhaustive]` (including `WarningType`, `WarningSeverity` and `InlineNode`) can gain variants in a minor release; match them with a `_ =>` arm. Structs and enum variants individually marked `#[non_exhaustive]` can gain fields in a minor release; use `..` when destructuring them.
+* The default safe mode, `SafeMode::Secure`. A release will not make the default less restrictive.
+* The names of the API-only resource-limit attributes (`max-attribute-value-size`, `max-attribute-expansion-size`, `max-include-depth`, `max-include-count`, `max-include-size` and `max-block-nesting`) and the fact that a document cannot raise them itself. A limit will not be removed, or turned off by default, outside a major release.
+
+**Not covered by semver:**
+
+* **Parse output.** The block tree, the inline tree and the rendered HTML for a given input can change in a patch release when the change brings the crate closer to Asciidoctor or the AsciiDoc language description. If you snapshot output, expect those snapshots to change between patch releases. A change that is not a parity fix (for example, a change to one of the crate's deliberate divergences from Asciidoctor) is made in a minor release and listed under "Behavior changes" in the changelog.
+* **Warnings.** A document may start or stop producing a given warning in a patch release, for the same reason. The severity of an existing `WarningType` can change in a minor release, listed in the changelog. Within one release a type's severity is fixed (it does not vary from one occurrence to another), which is what its documentation means by "intrinsic"; it is not frozen across releases. New `WarningType` variants arrive in minor releases.
+* **Resource-limit default values.** The default value of each limit above can be raised or lowered in a minor release, listed in the changelog, and a new limit can be added in a minor release. Hosts that depend on a particular value should set it explicitly with `Parser::with_intrinsic_attribute`.
+* **Text formats.** The exact HTML produced by `HtmlInlineRenderer` follows the parse-output rule above. The `Display` text of `WarningType` (its message) can be reworded in any release; match on the variant rather than the message. `Debug` output is never stable.
+
+**Asciidoctor version.** The crate tracks one Asciidoctor release (currently 2.0.26, reported as the `asciidoctor-version` attribute). Moving to a newer Asciidoctor release is a minor version change. Output changes that come with it follow the parse-output rule; any Rust API break it needs follows the usual major-version rule.
+
+**Minimum supported Rust version (MSRV).** The MSRV is set by `rust-version` in `Cargo.toml` (currently 1.88.0) and is tested in CI. After 1.0.0, raising the MSRV is a minor version change, never a patch, and the new MSRV will be at least two minor versions behind the current stable Rust release. For example, when the current stable release is Rust 1.100, the MSRV can be raised to 1.98 at the latest.
+
 ## Why do this?
 
 Most of all this is a fun project that exercises different architectural and project design skills from my [day job](https://opensource.contentauthenticity.org). As part of that work, I write [technical standards for the Creator Assertions Working Group](https://cawg.io/specs/) in Asciidoc and [Antora](https://antora.org).

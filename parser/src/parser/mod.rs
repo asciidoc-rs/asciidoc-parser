@@ -18,7 +18,7 @@ mod docinfo_file_handler;
 pub use docinfo_file_handler::{DocinfoContext, DocinfoFileHandler};
 
 mod image_file_handler;
-pub use image_file_handler::ImageFileHandler;
+pub use image_file_handler::{ImageContext, ImageFileHandler};
 
 mod include_file_handler;
 pub use include_file_handler::{
@@ -43,7 +43,7 @@ mod safe_mode;
 pub use safe_mode::SafeMode;
 
 mod svg_file_handler;
-pub use svg_file_handler::SvgFileHandler;
+pub use svg_file_handler::{SvgContext, SvgFileHandler};
 
 pub(crate) mod preprocessor;
 

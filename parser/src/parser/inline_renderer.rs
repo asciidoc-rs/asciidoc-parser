@@ -6,10 +6,11 @@ use crate::{
     attributes::Attrlist,
     inlines::{
         Anchor, Callout, CalloutGuard, Footnote, Image, IndexTerm, Ref, Stem, StemNotation,
-        StyleVariant, Styled,
+        StyleVariant, Styled, Ui, UiKind,
     },
     parser::{
-        DerivedReference, RenderContext, ResolvedReference, SafeMode, XrefSignifier, XrefStyle,
+        DerivedReference, ImageContext, RenderContext, ResolvedReference, SafeMode, SvgContext,
+        XrefSignifier, XrefStyle,
     },
     strings::CowStr,
 };
@@ -58,6 +59,27 @@ use crate::{
 /// [`Parser`](crate::Parser) accessors answer the same question for a caller
 /// that holds the parser, which a renderer does not.
 ///
+/// ## Method signatures
+///
+/// Every `render_*` method takes its arguments in the same order:
+///
+/// 1. what is being rendered — the inline node itself ([`Styled`], [`Image`],
+///    [`Ui`], [`Ref`], …), or, for a construct that has no node of its own or
+///    is rendered after its tree is gone, a value or `non_exhaustive` parameter
+///    struct ([`SpecialCharacter`], [`XrefRenderParams`]);
+/// 2. any of the node's children *already rendered* — a span's `body`, a link's
+///    `link_text` — which is a per-render result and so cannot live on the
+///    node;
+/// 3. the [`RenderContext`] — the document state where the element was written,
+///    passed to every method whether or not the built-in renderer reads it;
+/// 4. `dest`, the buffer to write to.
+///
+/// The URI helpers ([`image_uri`](Self::image_uri),
+/// [`icon_uri`](Self::icon_uri)) follow the same order, minus `dest`. Because a
+/// node is `non_exhaustive` and every method already has the context, the
+/// parser can hand a renderer more information later without changing any of
+/// these signatures.
+///
 /// # Thread safety
 ///
 /// Implementations must be [`Send`] and [`Sync`]. Clones of a
@@ -77,27 +99,41 @@ use crate::{
 ///     Parser,
 ///     blocks::{Block, FindBlocks, IsBlock},
 ///     inlines::{StyleVariant, Styled},
-///     parser::{HtmlInlineRenderer, InlineRenderer, SpecialCharacter},
+///     parser::{HtmlInlineRenderer, InlineRenderer, RenderContext, SpecialCharacter},
 /// };
 ///
 /// #[derive(Debug)]
 /// struct MarkdownRenderer;
 ///
 /// impl InlineRenderer for MarkdownRenderer {
-///     fn render_styled(&self, styled: &Styled<'_>, body: &str, dest: &mut String) {
+///     fn render_styled(
+///         &self,
+///         styled: &Styled<'_>,
+///         body: &str,
+///         context: &RenderContext,
+///         dest: &mut String,
+///     ) {
 ///         let delimiter = match styled.variant {
 ///             StyleVariant::Strong => "**",
 ///             StyleVariant::Emphasis => "_",
 ///             StyleVariant::Code => "`",
 ///             // Fall back to the built-in HTML for anything else.
-///             _ => return HtmlInlineRenderer::default().render_styled(styled, body, dest),
+///             _ => {
+///                 return HtmlInlineRenderer::default()
+///                     .render_styled(styled, body, context, dest);
+///             }
 ///         };
 ///         dest.push_str(delimiter);
 ///         dest.push_str(body);
 ///         dest.push_str(delimiter);
 ///     }
 ///
-///     fn render_special_character(&self, type_: SpecialCharacter, dest: &mut String) {
+///     fn render_special_character(
+///         &self,
+///         type_: SpecialCharacter,
+///         _context: &RenderContext,
+///         dest: &mut String,
+///     ) {
 ///         dest.push(match type_ {
 ///             SpecialCharacter::Lt => '<',
 ///             SpecialCharacter::Gt => '>',
@@ -140,8 +176,13 @@ pub trait InlineRenderer: Debug + Send + Sync {
     /// Renders the substitution for a special character.
     ///
     /// The renderer should write the appropriate rendering to `dest`.
-    fn render_special_character(&self, type_: SpecialCharacter, dest: &mut String) {
-        DEFAULT_HTML_RENDERER.render_special_character(type_, dest);
+    fn render_special_character(
+        &self,
+        type_: SpecialCharacter,
+        context: &RenderContext,
+        dest: &mut String,
+    ) {
+        DEFAULT_HTML_RENDERER.render_special_character(type_, context, dest);
     }
 
     /// Renders a formatted span — a [`Styled`] node, which is what the
@@ -157,8 +198,14 @@ pub trait InlineRenderer: Debug + Send + Sync {
     /// The renderer should write the appropriate rendering to `dest`.
     ///
     /// [quotes substitution]: https://docs.asciidoctor.org/asciidoc/latest/subs/quotes/
-    fn render_styled(&self, styled: &Styled<'_>, body: &str, dest: &mut String) {
-        DEFAULT_HTML_RENDERER.render_styled(styled, body, dest);
+    fn render_styled(
+        &self,
+        styled: &Styled<'_>,
+        body: &str,
+        context: &RenderContext,
+        dest: &mut String,
+    ) {
+        DEFAULT_HTML_RENDERER.render_styled(styled, body, context, dest);
     }
 
     /// Renders an inline [STEM] expression (`stem:[…]`, `asciimath:[…]`,
@@ -171,8 +218,8 @@ pub trait InlineRenderer: Debug + Send + Sync {
     /// The renderer should write the appropriate rendering to `dest`.
     ///
     /// [STEM]: https://docs.asciidoctor.org/asciidoc/latest/stem/
-    fn render_stem(&self, stem: &Stem<'_>, dest: &mut String) {
-        DEFAULT_HTML_RENDERER.render_stem(stem, dest);
+    fn render_stem(&self, stem: &Stem<'_>, context: &RenderContext, dest: &mut String) {
+        DEFAULT_HTML_RENDERER.render_stem(stem, context, dest);
     }
 
     /// Renders the content of a [character replacement].
@@ -180,8 +227,13 @@ pub trait InlineRenderer: Debug + Send + Sync {
     /// The renderer should write the appropriate rendering to `dest`.
     ///
     /// [character replacement]: https://docs.asciidoctor.org/asciidoc/latest/subs/replacements/
-    fn render_character_replacement(&self, type_: CharacterReplacementType, dest: &mut String) {
-        DEFAULT_HTML_RENDERER.render_character_replacement(type_, dest);
+    fn render_character_replacement(
+        &self,
+        type_: CharacterReplacementType,
+        context: &RenderContext,
+        dest: &mut String,
+    ) {
+        DEFAULT_HTML_RENDERER.render_character_replacement(type_, context, dest);
     }
 
     /// Renders a line break.
@@ -192,8 +244,8 @@ pub trait InlineRenderer: Debug + Send + Sync {
     /// This is used in the implementation of [post-replacement substitutions].
     ///
     /// [post-replacement substitutions]: https://docs.asciidoctor.org/asciidoc/latest/subs/post-replacements/
-    fn render_line_break(&self, dest: &mut String) {
-        DEFAULT_HTML_RENDERER.render_line_break(dest);
+    fn render_line_break(&self, context: &RenderContext, dest: &mut String) {
+        DEFAULT_HTML_RENDERER.render_line_break(context, dest);
     }
 
     /// Renders an image.
@@ -221,11 +273,11 @@ pub trait InlineRenderer: Debug + Send + Sync {
     /// ## Parameters
     ///
     /// * `target_image_path`: path to the target image
-    /// * `context`: The document state as of the point in the document this
-    ///   image came from — see [`RenderContext`]
     /// * `asset_dir_key`: If provided, the attribute key used to look up the
     ///   directory where the image is located. If not provided, `imagesdir` is
     ///   used.
+    /// * `context`: The document state as of the point in the document this
+    ///   image came from — see [`RenderContext`]
     ///
     /// ## Return
     ///
@@ -234,10 +286,10 @@ pub trait InlineRenderer: Debug + Send + Sync {
     fn image_uri(
         &self,
         target_image_path: &str,
-        context: &RenderContext,
         asset_dir_key: Option<&str>,
+        context: &RenderContext,
     ) -> String {
-        DEFAULT_HTML_RENDERER.image_uri(target_image_path, context, asset_dir_key)
+        DEFAULT_HTML_RENDERER.image_uri(target_image_path, asset_dir_key, context)
     }
 
     /// Renders an icon.
@@ -277,15 +329,21 @@ pub trait InlineRenderer: Debug + Send + Sync {
             format!("{name}.{icontype}")
         };
 
-        self.image_uri(&icon, context, Some("iconsdir"))
+        self.image_uri(&icon, Some("iconsdir"), context)
     }
 
     /// Renders a link.
     ///
     /// The renderer should write an appropriate rendering of the specified
     /// link, to `dest`.
-    fn render_link(&self, link: &Ref<'_>, link_text: &str, dest: &mut String) {
-        DEFAULT_HTML_RENDERER.render_link(link, link_text, dest);
+    fn render_link(
+        &self,
+        link: &Ref<'_>,
+        link_text: &str,
+        context: &RenderContext,
+        dest: &mut String,
+    ) {
+        DEFAULT_HTML_RENDERER.render_link(link, link_text, context, dest);
     }
 
     /// Renders an [`Anchor`].
@@ -299,8 +357,14 @@ pub trait InlineRenderer: Debug + Send + Sync {
     /// It is `None` when the node carries no reference text, and always `None`
     /// for a [bibliography](Anchor::is_bibliography) anchor, whose label is
     /// rendered into the flow as the sibling nodes that follow this one.
-    fn render_anchor(&self, anchor: &Anchor<'_>, reftext: Option<&str>, dest: &mut String) {
-        DEFAULT_HTML_RENDERER.render_anchor(anchor, reftext, dest);
+    fn render_anchor(
+        &self,
+        anchor: &Anchor<'_>,
+        reftext: Option<&str>,
+        context: &RenderContext,
+        dest: &mut String,
+    ) {
+        DEFAULT_HTML_RENDERER.render_anchor(anchor, reftext, context, dest);
     }
 
     /// Renders a cross-reference.
@@ -309,8 +373,8 @@ pub trait InlineRenderer: Debug + Send + Sync {
     /// a destination; the renderer should link to it. When it is `None`, the
     /// reference could not be resolved and the renderer should emit a sensible
     /// fallback (e.g. a link to the raw target with bracketed text).
-    fn render_xref(&self, params: &XrefRenderParams, dest: &mut String) {
-        DEFAULT_HTML_RENDERER.render_xref(params, dest);
+    fn render_xref(&self, params: &XrefRenderParams, context: &RenderContext, dest: &mut String) {
+        DEFAULT_HTML_RENDERER.render_xref(params, context, dest);
     }
 
     /// Renders a [callout] number that annotates a line in a verbatim block.
@@ -366,56 +430,39 @@ pub trait InlineRenderer: Debug + Send + Sync {
         &self,
         index_term: &IndexTerm<'_>,
         visible_term: Option<&str>,
-        dest: &mut String,
-    ) {
-        DEFAULT_HTML_RENDERER.render_index_term(index_term, visible_term, dest);
-    }
-
-    /// Renders a [button] UI macro (`btn:[label]`).
-    ///
-    /// `text` is the already-normalized button label. The renderer should write
-    /// an appropriate rendering (e.g. `<b class="button">label</b>`) to `dest`.
-    ///
-    /// [button]: https://docs.asciidoctor.org/asciidoc/latest/macros/ui-macros/
-    fn render_button(&self, text: &str, dest: &mut String) {
-        DEFAULT_HTML_RENDERER.render_button(text, dest);
-    }
-
-    /// Renders a [keyboard] UI macro (`kbd:[keys]`).
-    ///
-    /// `keys` holds one entry per key in the shortcut, exactly as
-    /// [`UiKind::Keyboard`](crate::inlines::UiKind) carries them. A
-    /// single-element slice is a lone key; multiple entries form a key
-    /// sequence. The renderer should write an appropriate rendering (e.g. a
-    /// lone `<kbd>` element, or a `<span class="keyseq">` wrapping several
-    /// `<kbd>` elements) to `dest`.
-    ///
-    /// [keyboard]: https://docs.asciidoctor.org/asciidoc/latest/macros/keyboard-macro/
-    fn render_keyboard(&self, keys: &[CowStr<'_>], dest: &mut String) {
-        DEFAULT_HTML_RENDERER.render_keyboard(keys, dest);
-    }
-
-    /// Renders a [menu] UI macro (`menu:menu[submenu > … > item]`).
-    ///
-    /// The arguments are [`UiKind::Menu`](crate::inlines::UiKind)'s own
-    /// fields: `menu` is the top-level name, `submenus` holds zero or more
-    /// intermediate names outermost-first, and `menuitem` is the final item
-    /// (`None` renders a bare menu reference such as `menu:File[]`).
-    /// `context` is where the renderer reads the `icons` document attribute
-    /// to choose the caret between menu levels.
-    ///
-    /// The renderer should write an appropriate rendering to `dest`.
-    ///
-    /// [menu]: https://docs.asciidoctor.org/asciidoc/latest/macros/ui-macros/
-    fn render_menu(
-        &self,
-        menu: &str,
-        submenus: &[CowStr<'_>],
-        menuitem: Option<&str>,
         context: &RenderContext,
         dest: &mut String,
     ) {
-        DEFAULT_HTML_RENDERER.render_menu(menu, submenus, menuitem, context, dest);
+        DEFAULT_HTML_RENDERER.render_index_term(index_term, visible_term, context, dest);
+    }
+
+    /// Renders a [UI macro] — a [`Ui`] node: a keyboard shortcut
+    /// (`kbd:[Ctrl+T]`), a button (`btn:[Save]`), or a menu selection
+    /// (`menu:File[Save As]`).
+    ///
+    /// The node's [`kind`](Ui::kind) says which macro this is and carries its
+    /// parsed contents, all in already-substituted form (see [`Ui`]):
+    ///
+    /// * [`UiKind::Keyboard`] holds one entry per key. A single entry is a lone
+    ///   key; several form a key sequence.
+    /// * [`UiKind::Button`] holds the button label.
+    /// * [`UiKind::Menu`] holds the top-level menu name, zero or more
+    ///   intermediate submenu names (outermost first), and the final item
+    ///   (`None` for a bare menu reference such as `menu:File[]`).
+    ///
+    /// [`UiKind`] is `non_exhaustive`, so an override that handles only some
+    /// kinds should delegate the rest — including any kind added later — to
+    /// [`HtmlInlineRenderer`], as the [`render_styled`](Self::render_styled)
+    /// example does for the style variants it leaves alone.
+    ///
+    /// The built-in HTML renderer reads the `icons` document attribute off
+    /// `context` to choose the caret between menu levels.
+    ///
+    /// The renderer should write the appropriate rendering to `dest`.
+    ///
+    /// [UI macro]: https://docs.asciidoctor.org/asciidoc/latest/macros/ui-macros/
+    fn render_ui(&self, ui: &Ui<'_>, context: &RenderContext, dest: &mut String) {
+        DEFAULT_HTML_RENDERER.render_ui(ui, context, dest);
     }
 
     /// Renders the inline reference produced by a [`footnote`] macro.
@@ -442,8 +489,8 @@ pub trait InlineRenderer: Debug + Send + Sync {
     /// [`is_reference`]: crate::inlines::Footnote::is_reference
     ///
     /// [`footnote`]: https://docs.asciidoctor.org/asciidoc/latest/macros/footnote/
-    fn render_footnote(&self, footnote: &Footnote<'_>, dest: &mut String) {
-        DEFAULT_HTML_RENDERER.render_footnote(footnote, dest);
+    fn render_footnote(&self, footnote: &Footnote<'_>, context: &RenderContext, dest: &mut String) {
+        DEFAULT_HTML_RENDERER.render_footnote(footnote, context, dest);
     }
 }
 
@@ -508,6 +555,17 @@ pub enum CharacterReplacementType {
 }
 
 /// Provides parameters for rendering a cross-reference.
+///
+/// A cross-reference is a [`Ref`] node in the inline tree, but unlike
+/// [`render_link`](InlineRenderer::render_link),
+/// [`render_xref`](InlineRenderer::render_xref) cannot take that node: a
+/// cross-reference is also rendered *after* the tree it came from is gone — one
+/// inside a footnote's text, or in a block title carried across a section
+/// heading, is rendered again from a recorded copy once the document's
+/// references are resolved. This struct is what both paths can build, so it is
+/// what the method takes. It is `non_exhaustive`, so the parser can hand a
+/// renderer more about the reference later without changing the method's
+/// signature.
 #[derive(Clone, Debug)]
 #[non_exhaustive]
 pub struct XrefRenderParams<'a> {
@@ -524,7 +582,10 @@ pub struct XrefRenderParams<'a> {
 
     /// Roles supplied via a `role` attribute on the `xref:` macro. Empty when
     /// none were given.
-    pub roles: &'a [String],
+    ///
+    /// The same element type as [`Ref::roles`], which a cross-reference node
+    /// carries them in.
+    pub roles: &'a [CowStr<'a>],
 
     /// The cross-reference text style in effect for this reference (from the
     /// `xrefstyle=` macro attribute or the document-wide `xrefstyle`). `None`
@@ -642,13 +703,13 @@ impl HtmlInlineRenderer {
 
             None => {
                 if restored_target_ranges.is_empty() {
-                    return self.image_uri(target, context, None);
+                    return self.image_uri(target, None, context);
                 }
 
                 let (masked_target, bodies) =
                     mask_restored_ranges(target, restored_target_ranges, 0);
 
-                splice_restored_bodies(&self.image_uri(&masked_target, context, None), &bodies)
+                splice_restored_bodies(&self.image_uri(&masked_target, None, context), &bodies)
             }
         }
     }
@@ -719,7 +780,12 @@ fn splice_restored_bodies(resolved: &str, bodies: &[&str]) -> String {
 }
 
 impl InlineRenderer for HtmlInlineRenderer {
-    fn render_special_character(&self, type_: SpecialCharacter, dest: &mut String) {
+    fn render_special_character(
+        &self,
+        type_: SpecialCharacter,
+        _context: &RenderContext,
+        dest: &mut String,
+    ) {
         match type_ {
             SpecialCharacter::Lt => {
                 dest.push_str("&lt;");
@@ -733,7 +799,13 @@ impl InlineRenderer for HtmlInlineRenderer {
         }
     }
 
-    fn render_styled(&self, styled: &Styled<'_>, body: &str, dest: &mut String) {
+    fn render_styled(
+        &self,
+        styled: &Styled<'_>,
+        body: &str,
+        _context: &RenderContext,
+        dest: &mut String,
+    ) {
         let attrlist = &styled.attrs;
 
         let id: Option<&str> = styled
@@ -794,7 +866,7 @@ impl InlineRenderer for HtmlInlineRenderer {
         }
     }
 
-    fn render_stem(&self, stem: &Stem<'_>, dest: &mut String) {
+    fn render_stem(&self, stem: &Stem<'_>, _context: &RenderContext, dest: &mut String) {
         let (open, close) = match stem.notation {
             StemNotation::AsciiMath => (r"\$", r"\$"),
             StemNotation::LatexMath => (r"\(", r"\)"),
@@ -805,7 +877,12 @@ impl InlineRenderer for HtmlInlineRenderer {
         dest.push_str(close);
     }
 
-    fn render_character_replacement(&self, type_: CharacterReplacementType, dest: &mut String) {
+    fn render_character_replacement(
+        &self,
+        type_: CharacterReplacementType,
+        _context: &RenderContext,
+        dest: &mut String,
+    ) {
         match type_ {
             CharacterReplacementType::Copyright => {
                 dest.push_str("&#169;");
@@ -859,7 +936,7 @@ impl InlineRenderer for HtmlInlineRenderer {
         }
     }
 
-    fn render_line_break(&self, dest: &mut String) {
+    fn render_line_break(&self, _context: &RenderContext, dest: &mut String) {
         dest.push_str("<br>");
     }
 
@@ -983,8 +1060,8 @@ impl InlineRenderer for HtmlInlineRenderer {
     fn image_uri(
         &self,
         target_image_path: &str,
-        context: &RenderContext,
         asset_dir_key: Option<&str>,
+        context: &RenderContext,
     ) -> String {
         let asset_dir_key = asset_dir_key.unwrap_or("imagesdir");
 
@@ -1011,7 +1088,7 @@ impl InlineRenderer for HtmlInlineRenderer {
             && context.is_attribute_set("data-uri")
             && !is_uri_ish(target_image_path)
             && let Some(handler) = context.config.image_file_handler.as_ref()
-            && let Some(bytes) = handler.resolve_image(&normalized, context)
+            && let Some(bytes) = handler.resolve_image(&ImageContext::new(&normalized, context))
         {
             let mimetype = data_uri_mimetype(target_image_path);
             let encoded = crate::internal::base64::strict_encode(&bytes);
@@ -1159,7 +1236,13 @@ impl InlineRenderer for HtmlInlineRenderer {
         );
     }
 
-    fn render_link(&self, link: &Ref<'_>, link_text: &str, dest: &mut String) {
+    fn render_link(
+        &self,
+        link: &Ref<'_>,
+        link_text: &str,
+        _context: &RenderContext,
+        dest: &mut String,
+    ) {
         let attrlist = &link.attrs;
         let id = attrlist.id();
 
@@ -1218,13 +1301,19 @@ impl InlineRenderer for HtmlInlineRenderer {
         dest.push_str(&link);
     }
 
-    fn render_anchor(&self, anchor: &Anchor<'_>, _reftext: Option<&str>, dest: &mut String) {
+    fn render_anchor(
+        &self,
+        anchor: &Anchor<'_>,
+        _reftext: Option<&str>,
+        _context: &RenderContext,
+        dest: &mut String,
+    ) {
         dest.push_str("<a id=\"");
         dest.push_str(&anchor.id);
         dest.push_str("\"></a>");
     }
 
-    fn render_xref(&self, params: &XrefRenderParams, dest: &mut String) {
+    fn render_xref(&self, params: &XrefRenderParams, _context: &RenderContext, dest: &mut String) {
         let class = if params.roles.is_empty() {
             String::new()
         } else {
@@ -1327,7 +1416,7 @@ impl InlineRenderer for HtmlInlineRenderer {
                 .to_owned();
 
             let icon = format!("callouts/{n}.{icontype}");
-            let src = self.image_uri(&icon, context, Some("iconsdir"));
+            let src = self.image_uri(&icon, Some("iconsdir"), context);
 
             dest.push_str(&format!(r#"<img src="{src}" alt="{n}">"#));
         } else {
@@ -1348,6 +1437,7 @@ impl InlineRenderer for HtmlInlineRenderer {
         &self,
         _index_term: &IndexTerm<'_>,
         visible_term: Option<&str>,
+        _context: &RenderContext,
         dest: &mut String,
     ) {
         // The HTML5 converter does not generate an index, so a concealed index
@@ -1361,58 +1451,66 @@ impl InlineRenderer for HtmlInlineRenderer {
         }
     }
 
-    fn render_button(&self, text: &str, dest: &mut String) {
-        dest.push_str(&format!(r#"<b class="button">{text}</b>"#));
-    }
+    fn render_ui(&self, ui: &Ui<'_>, context: &RenderContext, dest: &mut String) {
+        match &ui.kind {
+            UiKind::Button(text) => {
+                dest.push_str(&format!(r#"<b class="button">{text}</b>"#));
+            }
 
-    fn render_keyboard(&self, keys: &[CowStr<'_>], dest: &mut String) {
-        if let [key] = keys {
-            dest.push_str(&format!("<kbd>{key}</kbd>"));
-        } else {
-            // The visual separator is always `+`, even when the source used a
-            // comma delimiter (e.g. `kbd:[Ctrl,T]`). This matches Asciidoctor's
-            // HTML5 output, where the delimiter only selects how keys are
-            // split, not how the sequence is displayed.
-            dest.push_str(&format!(
-                r#"<span class="keyseq"><kbd>{keys}</kbd></span>"#,
-                keys = join_cow_strs(keys, "</kbd>+<kbd>")
-            ));
+            UiKind::Keyboard(keys) => {
+                if let [key] = keys.as_slice() {
+                    dest.push_str(&format!("<kbd>{key}</kbd>"));
+                } else {
+                    // The visual separator is always `+`, even when the source
+                    // used a comma delimiter (e.g. `kbd:[Ctrl,T]`). This
+                    // matches Asciidoctor's HTML5 output, where the delimiter
+                    // only selects how keys are split, not how the sequence is
+                    // displayed.
+                    dest.push_str(&format!(
+                        r#"<span class="keyseq"><kbd>{keys}</kbd></span>"#,
+                        keys = join_cow_strs(keys, "</kbd>+<kbd>")
+                    ));
+                }
+            }
+
+            UiKind::Menu {
+                menu,
+                submenus,
+                item,
+            } => {
+                let menuitem = item.as_deref();
+                let caret = if context.attribute_value("icons").as_str() == Some("font") {
+                    r#"&#160;<i class="fa fa-angle-right caret"></i> "#
+                } else {
+                    r#"&#160;<b class="caret">&#8250;</b> "#
+                };
+
+                if submenus.is_empty() {
+                    if let Some(menuitem) = menuitem {
+                        dest.push_str(&format!(
+                            r#"<span class="menuseq"><b class="menu">{menu}</b>{caret}<b class="menuitem">{menuitem}</b></span>"#
+                        ));
+                    } else {
+                        dest.push_str(&format!(r#"<b class="menuref">{menu}</b>"#));
+                    }
+                } else {
+                    let submenu_joiner = format!(r#"</b>{caret}<b class="submenu">"#);
+                    dest.push_str(&format!(
+                        r#"<span class="menuseq"><b class="menu">{menu}</b>{caret}<b class="submenu">{submenus}</b>{caret}<b class="menuitem">{menuitem}</b></span>"#,
+                        submenus = join_cow_strs(submenus, &submenu_joiner),
+                        menuitem = menuitem.unwrap_or_default(),
+                    ));
+                }
+            }
         }
     }
 
-    fn render_menu(
+    fn render_footnote(
         &self,
-        menu: &str,
-        submenus: &[CowStr<'_>],
-        menuitem: Option<&str>,
-        context: &RenderContext,
+        footnote: &Footnote<'_>,
+        _context: &RenderContext,
         dest: &mut String,
     ) {
-        let caret = if context.attribute_value("icons").as_str() == Some("font") {
-            r#"&#160;<i class="fa fa-angle-right caret"></i> "#
-        } else {
-            r#"&#160;<b class="caret">&#8250;</b> "#
-        };
-
-        if submenus.is_empty() {
-            if let Some(menuitem) = menuitem {
-                dest.push_str(&format!(
-                    r#"<span class="menuseq"><b class="menu">{menu}</b>{caret}<b class="menuitem">{menuitem}</b></span>"#
-                ));
-            } else {
-                dest.push_str(&format!(r#"<b class="menuref">{menu}</b>"#));
-            }
-        } else {
-            let submenu_joiner = format!(r#"</b>{caret}<b class="submenu">"#);
-            dest.push_str(&format!(
-                r#"<span class="menuseq"><b class="menu">{menu}</b>{caret}<b class="submenu">{submenus}</b>{caret}<b class="menuitem">{menuitem}</b></span>"#,
-                submenus = join_cow_strs(submenus, &submenu_joiner),
-                menuitem = menuitem.unwrap_or_default(),
-            ));
-        }
-    }
-
-    fn render_footnote(&self, footnote: &Footnote<'_>, dest: &mut String) {
         // The three cases `render_footnote`'s own documentation names, read
         // off the node. A defining occurrence always carries its number (see
         // `build_footnote_node`) and folds its own id into the marker's
@@ -2005,7 +2103,7 @@ fn read_svg_contents(
     context: &RenderContext,
 ) -> Option<String> {
     let handler = context.config.svg_file_handler.as_ref()?;
-    let mut svg = handler.resolve_svg(src, context)?;
+    let mut svg = handler.resolve_svg(&SvgContext::new(src, context))?;
 
     // Strip anything that precedes the opening `<svg>` tag (e.g. `<?xml … ?>`).
     if svg.starts_with('<')
@@ -2226,9 +2324,10 @@ mod tests {
         let cloned = from_default.clone();
 
         let strong = styled(StyleVariant::Strong, None);
+        let context = crate::Parser::default().render_context();
         let render = |renderer: &HtmlInlineRenderer| {
             let mut dest = String::new();
-            renderer.render_styled(&strong, "text", &mut dest);
+            renderer.render_styled(&strong, "text", &context, &mut dest);
             dest
         };
 
@@ -2251,11 +2350,13 @@ mod tests {
         // combination — so the reference backend has to answer for it, and this
         // pins the answer.
         let renderer = HtmlInlineRenderer::new();
+        let context = crate::Parser::default().render_context();
 
         let mut dest = String::new();
         renderer.render_styled(
             &styled(StyleVariant::Mark, Some("anchor")),
             "text",
+            &context,
             &mut dest,
         );
         assert_eq!(dest, r#"<span id="anchor">text</span>"#);
@@ -2263,7 +2364,12 @@ mod tests {
         // With neither an id nor a role it is a plain `<mark>`, which is the
         // branch every parsed `#text#` takes.
         let mut dest = String::new();
-        renderer.render_styled(&styled(StyleVariant::Mark, None), "text", &mut dest);
+        renderer.render_styled(
+            &styled(StyleVariant::Mark, None),
+            "text",
+            &context,
+            &mut dest,
+        );
         assert_eq!(dest, "<mark>text</mark>");
     }
 

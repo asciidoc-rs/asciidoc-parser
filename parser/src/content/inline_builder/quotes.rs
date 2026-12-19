@@ -12,7 +12,7 @@ use crate::{
     HasSpan, Parser, Span,
     attributes::{Attrlist, AttrlistContext},
     inlines::{CharRef, InlineNode, RawForm, RawOrigin, SpanForm, StyleVariant, Styled},
-    parser::{HtmlInlineRenderer, InlineRenderer},
+    parser::{HtmlInlineRenderer, InlineRenderer, RenderContext},
     span::SpanCursor,
     strings::CowStr,
 };
@@ -759,9 +759,15 @@ fn probe_styled_boundaries_markup(styled: &Styled<'_>) -> (String, String) {
     // unambiguous.
     const PROBE: &str = "\u{0}";
 
+    // The built-in backend's `render_styled` reads nothing off the context, so
+    // any context will do; one taken from a default parser, once, saves taking
+    // a fresh one per probe.
+    static PROBE_CONTEXT: LazyLock<RenderContext> =
+        LazyLock::new(|| crate::Parser::default().render_context());
+
     let mut rendered = String::new();
 
-    HtmlInlineRenderer::new().render_styled(styled, PROBE, &mut rendered);
+    HtmlInlineRenderer::new().render_styled(styled, PROBE, &PROBE_CONTEXT, &mut rendered);
 
     // The renderer always emits the body, so the probe is always there; the
     // `unwrap_or_default` spells that lookup without a branch no input reaches,
@@ -1769,9 +1775,13 @@ pub(crate) fn find_matches(sub: &QuoteSub, s: &str) -> Vec<QuoteMatch> {
         // match could structurally have — including one whose attribute list
         // *contains* this candidate's bytes, which is the one way a match can
         // begin well before the delimiter that anchors it.
+        // One searcher for the whole scan rather than one per hop:
+        // `memmem::find` builds a fresh searcher on every call, which over a
+        // long run of candidates costs as much as the searches themselves.
+        let delim_finder = memchr::memmem::Finder::new(delim);
+
         'candidates: while at < haystack.len() {
-            let Some(found) = memchr::memmem::find(bytes.get(at..).unwrap_or_default(), delim)
-            else {
+            let Some(found) = delim_finder.find(bytes.get(at..).unwrap_or_default()) else {
                 break;
             };
 
@@ -2120,7 +2130,11 @@ fn next_closer(sub: &QuoteSub, haystack: &str, close: &[u8], min: usize) -> Opti
     let look = regex_automata::util::look::LookMatcher::new();
     let mut from = min;
 
-    while let Some(found) = memchr::memmem::find(bytes.get(from..).unwrap_or_default(), close) {
+    // One searcher for every hop below, as `match_level`'s candidate scan
+    // keeps one for its delimiter.
+    let close_finder = memchr::memmem::Finder::new(close);
+
+    while let Some(found) = close_finder.find(bytes.get(from..).unwrap_or_default()) {
         let p = from + found;
 
         if sub.form == SpanForm::Unconstrained
@@ -4528,7 +4542,11 @@ mod tests {
             let type_ = replacement_type_of(value).unwrap();
 
             let mut rendered = String::new();
-            HtmlInlineRenderer::new().render_character_replacement(type_, &mut rendered);
+            HtmlInlineRenderer::new().render_character_replacement(
+                type_,
+                &crate::Parser::default().render_context(),
+                &mut rendered,
+            );
 
             assert_eq!(
                 super::replacement_entity(value),

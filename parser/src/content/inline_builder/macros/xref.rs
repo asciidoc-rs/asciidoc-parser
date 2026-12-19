@@ -259,7 +259,7 @@ fn restored_range<'a>(
     pieces: &[Piece],
     parser: &Parser,
 ) -> std::borrow::Cow<'a, str> {
-    restore_masked_passthroughs(matched, &range, nodes, pieces, parser.renderer.as_ref())
+    restore_masked_passthroughs(matched, &range, nodes, pieces, parser)
         .map_or(std::borrow::Cow::Borrowed(matched), |(text, _)| {
             std::borrow::Cow::Owned(text)
         })
