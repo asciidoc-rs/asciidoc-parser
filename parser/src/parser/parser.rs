@@ -47,6 +47,36 @@ use crate::{
 /// The [`Parser`] struct and its related structs allow a caller to configure
 /// how AsciiDoc parsing occurs and then to initiate the parsing process.
 ///
+/// # Configuration, not document state
+///
+/// A `Parser` is configuration: the attributes, safe mode, renderer and
+/// handlers its builder methods establish. Everything a parse discovers about
+/// a document belongs to the [`Document`] it returns, and is read from there:
+///
+/// - the document's attributes, with [`Document::attribute_value`],
+///   [`Document::has_attribute`] and [`Document::is_attribute_set`];
+/// - substitution of a caller-supplied fragment against those attributes, with
+///   [`Document::apply_substitutions`].
+///
+/// The parser's own attribute getters ([`attribute_value`],
+/// [`has_attribute`], [`is_attribute_set`]) and
+/// [`apply_substitutions`](Self::apply_substitutions) are specified only for
+/// the configured baseline: the built-in defaults plus what the builder API
+/// set. What they report after a parse for an attribute the parsed document
+/// assigned is unspecified, may change in any release, and should not be
+/// relied on. (Today they still reflect the most recent parse until the next
+/// one begins.) Not promising more is what leaves room for a later release to
+/// keep per-parse state off the parser altogether, so that one configured
+/// parser can be shared by reference.
+///
+/// [`attribute_value`]: Self::attribute_value
+/// [`has_attribute`]: Self::has_attribute
+/// [`is_attribute_set`]: Self::is_attribute_set
+/// [`Document::attribute_value`]: crate::Document::attribute_value
+/// [`Document::has_attribute`]: crate::Document::has_attribute
+/// [`Document::is_attribute_set`]: crate::Document::is_attribute_set
+/// [`Document::apply_substitutions`]: crate::Document::apply_substitutions
+///
 /// # Threads
 ///
 /// A `Parser` is [`Send`] but deliberately not [`Sync`].
@@ -830,9 +860,10 @@ impl Parser {
     /// `asciidoc-parser` crate. Any UTF-16 content must be re-encoded as
     /// UTF-8 prior to parsing.
     ///
-    /// The `Parser` struct will be updated with document attribute values
-    /// discovered during parsing. These values may be inspected using
-    /// [`attribute_value()`] after this call returns.
+    /// Document attribute values discovered during parsing are reported by the
+    /// returned [`Document`] (see [`Document::attribute_value()`]), not by
+    /// this `Parser`; see [Configuration, not document
+    /// state](Self#configuration-not-document-state).
     ///
     /// # Reusing a `Parser` across documents
     ///
@@ -843,10 +874,8 @@ impl Parser {
     /// discovered while parsing the *previous* document cleared.
     /// Header/body assignments (`:foo: bar`) therefore do not leak from one
     /// document into the next, so output does not depend on parse order.
-    /// (Attributes discovered by a parse remain inspectable per the paragraph
-    /// above only until the next parse, which clears them back to the
-    /// baseline.) Reconfiguring the `Parser` with a builder method between
-    /// parses updates that baseline for all subsequent parses.
+    /// Reconfiguring the `Parser` with a builder method between parses updates
+    /// that baseline for all subsequent parses.
     ///
     /// [`with_intrinsic_attribute()`]: Self::with_intrinsic_attribute
     ///
@@ -882,10 +911,7 @@ impl Parser {
     /// let blocks: Vec<_> = doc.child_blocks().collect();
     /// assert_eq!(blocks.len(), 1);
     /// assert_eq!(blocks[0].resolved_context().as_ref(), "paragraph");
-    /// assert_eq!(
-    ///     blocks[0].rendered_html_content(),
-    ///     Some("Version 1.2 is out.")
-    /// );
+    /// assert_eq!(blocks[0].rendered_content(), Some("Version 1.2 is out."));
     ///
     /// // Problems are reported as warnings rather than as a parse failure.
     /// // (The same parser can be reused; each parse starts afresh.)
@@ -895,7 +921,7 @@ impl Parser {
     /// ```
     ///
     /// [`warnings()`]: Document::warnings
-    /// [`attribute_value()`]: Self::attribute_value
+    /// [`Document::attribute_value()`]: Document::attribute_value
     #[must_use]
     pub fn parse(&mut self, source: &str) -> Document {
         let mut document = self.parse_deferred(source);
@@ -1054,9 +1080,15 @@ impl Parser {
     /// exactly which substitutions run. A single-step group is the way to apply
     /// one step (e.g. just character replacements) on its own.
     ///
-    /// The parser's document attributes are visible to the attribute-references
-    /// step, so `{name}` references in `text` resolve against this parser's
-    /// current attribute state.
+    /// The parser's attributes are visible to the attribute-references step,
+    /// so `{name}` references in `text` resolve against this parser's
+    /// configured attributes: the built-in defaults plus whatever the builder
+    /// API established (e.g. [`with_intrinsic_attribute()`]). To substitute
+    /// against the attributes a parsed document defined (`:name: value` in its
+    /// header or body), call [`Document::apply_substitutions`] on that
+    /// document instead. What this method sees of the most recently parsed
+    /// document's attributes is not part of its contract; see [Configuration,
+    /// not document state](Self#configuration-not-document-state).
     ///
     /// # Example
     ///
@@ -1078,6 +1110,8 @@ impl Parser {
     ///     "O&#8217;Brien &#169;"
     /// );
     /// ```
+    ///
+    /// [`with_intrinsic_attribute()`]: Self::with_intrinsic_attribute
     #[must_use]
     pub fn apply_substitutions(&self, text: &str, group: &SubstitutionGroup) -> String {
         // One call is one expansion: it reads `max-attribute-expansion-size`
@@ -1097,6 +1131,42 @@ impl Parser {
         self.attribute_expansion.set(budget);
 
         content.rendered_owned()
+    }
+
+    /// Applies a substitution group to a bare string as
+    /// [`apply_substitutions`](Self::apply_substitutions) does, but with
+    /// `attributes` (a parsed document's) in place of this parser's own.
+    ///
+    /// Everything else — the inline renderer, safe mode, path resolver and
+    /// file handlers — comes from this parser's configuration. The work is done
+    /// on a clone, so neither this parser's attributes nor anything a
+    /// substitution records (a counter step, a warning) are touched.
+    ///
+    /// This backs [`Document::apply_substitutions`].
+    pub(crate) fn apply_substitutions_with(
+        &self,
+        attributes: &ResolvedAttributes,
+        text: &str,
+        group: &SubstitutionGroup,
+    ) -> String {
+        let (attribute_values, counter_values) = attributes.tables();
+
+        let mut parser = self.clone();
+        parser.attribute_values = attribute_values.clone();
+        *parser.counter_values.get_mut() = counter_values.clone();
+
+        // A counter on a locked attribute runs on state of its own (see
+        // `locked_counter_values`) that the document does not snapshot. Start
+        // it empty, as a parse does, rather than from whatever this parser
+        // last parsed, so a later parse cannot change this fragment's output.
+        parser.locked_counter_values.get_mut().clear();
+
+        // A time-dependent attribute (`{docdate}` and family) is read afresh
+        // here, as `Document::attribute_value` reads it, rather than from the
+        // instant this parser captured for whatever it last parsed.
+        *parser.datetime_context.get_mut() = None;
+
+        parser.apply_substitutions(text, group)
     }
 
     /// Drops leading YAML-style front matter from `source`, mirroring
@@ -1187,7 +1257,16 @@ impl Parser {
         Some(rewritten)
     }
 
-    /// Retrieves the current interpreted value of a [document attribute].
+    /// Retrieves the interpreted value of a [document attribute] as this
+    /// parser is configured.
+    ///
+    /// The value reflects the built-in defaults and whatever the builder API
+    /// established (e.g. [`with_intrinsic_attribute()`]). To read the
+    /// attributes of a parsed document, including those it assigned in its
+    /// header or body, use [`Document::attribute_value()`] on the document
+    /// [`parse()`] returned: what this method reports after a parse for an
+    /// attribute the document assigned is unspecified (see [Configuration, not
+    /// document state](Self#configuration-not-document-state)).
     ///
     /// Each document holds a set of name-value pairs called document
     /// attributes. These attributes provide a means of configuring the AsciiDoc
@@ -1213,8 +1292,8 @@ impl Parser {
     /// ## Borrowed and computed values
     ///
     /// The value is returned as a [`Cow`]: an attribute whose value is stored
-    /// — the common case, including every attribute entry in the document — is
-    /// [borrowed](Cow::Borrowed) from the parser, so a lookup never copies it.
+    /// — the common case — is [borrowed](Cow::Borrowed) from the parser, so a
+    /// lookup never copies it.
     /// A value the parser computes at read time is returned
     /// [owned](Cow::Owned): a counter's current value, a value-less built-in
     /// that reads as its default, `docdir` / `docfile` as masked under
@@ -1228,6 +1307,9 @@ impl Parser {
     /// result; match on `&*value` to inspect the variant.
     ///
     /// [document attribute]: https://docs.asciidoctor.org/asciidoc/latest/attributes/document-attributes/
+    /// [`with_intrinsic_attribute()`]: Self::with_intrinsic_attribute
+    /// [`Document::attribute_value()`]: Document::attribute_value
+    /// [`parse()`]: Self::parse
     pub fn attribute_value(&self, name: &str) -> Cow<'_, InterpretedValue> {
         // A counter's current value lives in the overlay and supersedes any
         // earlier value of the attribute of the same name (see
@@ -1382,6 +1464,10 @@ impl Parser {
 
     /// Returns `true` if the parser has a [document attribute] by this name.
     ///
+    /// Like [`attribute_value()`](Self::attribute_value), this reflects the
+    /// parser's configuration; for a parsed document's attributes use
+    /// [`Document::has_attribute()`](Document::has_attribute).
+    ///
     /// [document attribute]: https://docs.asciidoctor.org/asciidoc/latest/attributes/document-attributes/
     pub fn has_attribute(&self, name: &str) -> bool {
         if self.counter_values.borrow().contains_key(name) {
@@ -1401,6 +1487,10 @@ impl Parser {
 
     /// Returns `true` if the parser has a [document attribute] by this name
     /// which has been set (i.e. is present and not [unset]).
+    ///
+    /// Like [`attribute_value()`](Self::attribute_value), this reflects the
+    /// parser's configuration; for a parsed document's attributes use
+    /// [`Document::is_attribute_set()`](Document::is_attribute_set).
     ///
     /// [document attribute]: https://docs.asciidoctor.org/asciidoc/latest/attributes/document-attributes/
     /// [unset]: https://docs.asciidoctor.org/asciidoc/latest/attributes/unset-attributes/
@@ -5101,7 +5191,7 @@ mod tests {
         // Our custom renderer should show [AMP], [LT], and [GT] instead of HTML
         // entities, and a resolved footnote as [FOOTNOTE:<index>].
         assert_eq!(
-            simple_block.content().rendered_html(),
+            simple_block.content().rendered(),
             "Hello [AMP] goodbye [LT] world [GT] test [FOOTNOTE:1]"
         );
     }
@@ -5120,10 +5210,7 @@ mod tests {
             panic!("Expected simple block, got: {block:?}");
         };
 
-        assert_eq!(
-            simple_block.content().rendered_html(),
-            "test.[FOOTNOTE:missing]"
-        );
+        assert_eq!(simple_block.content().rendered(), "test.[FOOTNOTE:missing]");
     }
 
     #[test]
@@ -5143,7 +5230,7 @@ mod tests {
         };
 
         assert_eq!(
-            simple_block.content().rendered_html(),
+            simple_block.content().rendered(),
             "See [LINK] for [INDEXTERM:tigers] and [INDEXTERM]."
         );
     }
@@ -5163,8 +5250,8 @@ mod tests {
         let rendered: Vec<String> = doc
             .child_blocks()
             .filter_map(|b| match b {
-                Block::Simple(s) => Some(s.content().rendered_html().to_string()),
-                Block::RawDelimited(r) => Some(r.content().rendered_html().to_string()),
+                Block::Simple(s) => Some(s.content().rendered().to_string()),
+                Block::RawDelimited(r) => Some(r.content().rendered().to_string()),
                 _ => None,
             })
             .collect();
@@ -5205,7 +5292,7 @@ mod tests {
         };
 
         assert_eq!(
-            simple_block.content().rendered_html(),
+            simple_block.content().rendered(),
             r#"<span class="image"><img src="https://cdn.example.com/tiger.png" alt="tiger"></span>"#
         );
     }
@@ -5413,7 +5500,7 @@ mod tests {
             let Block::Simple(simple_block) = block else {
                 panic!("expected a simple block");
             };
-            assert_eq!(simple_block.content().rendered_html(), "{showtitle}");
+            assert_eq!(simple_block.content().rendered(), "{showtitle}");
         }
 
         #[test]

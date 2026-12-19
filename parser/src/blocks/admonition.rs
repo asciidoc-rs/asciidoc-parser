@@ -51,7 +51,7 @@ impl<'src> AdmonitionBlock<'src> {
     /// [`FindBlocks`](crate::blocks::FindBlocks).
     ///
     /// [`Document`]: crate::Document
-    pub fn child_blocks(&self) -> ChildBlocks<'_> {
+    pub fn child_blocks(&self) -> ChildBlocks<'_, 'src> {
         ChildBlocks::from_slice(&self.blocks)
     }
 
@@ -406,8 +406,8 @@ impl<'src> IsBlock<'src> for AdmonitionBlock<'src> {
         Some(self.variant.style())
     }
 
-    fn rendered_html_content(&self) -> Option<&str> {
-        self.content.as_ref().map(|content| content.rendered_html())
+    fn rendered_content(&self) -> Option<&str> {
+        self.content.as_ref().map(|content| content.rendered())
     }
 
     fn inlines(&self) -> Option<&[InlineNode<'src>]> {
@@ -597,11 +597,8 @@ mod tests {
         assert_eq!(admonition.label(), "Note");
         assert!(!admonition.icons_font());
         assert_eq!(admonition.content_model(), ContentModel::Simple);
-        assert_eq!(
-            admonition.content().unwrap().rendered_html(),
-            "This is a note."
-        );
-        assert_eq!(admonition.rendered_html_content(), Some("This is a note."));
+        assert_eq!(admonition.content().unwrap().rendered(), "This is a note.");
+        assert_eq!(admonition.rendered_content(), Some("This is a note."));
         assert_eq!(admonition.raw_context().deref(), "admonition");
         assert_eq!(admonition.resolved_context().deref(), "admonition");
         assert_eq!(admonition.declared_style(), Some("NOTE"));
@@ -631,7 +628,7 @@ mod tests {
         let block = parse_one("NOTE: first line\nsecond line");
         let admonition = as_admonition(&block);
         assert_eq!(
-            admonition.content().unwrap().rendered_html(),
+            admonition.content().unwrap().rendered(),
             "first line\nsecond line"
         );
     }
@@ -642,7 +639,7 @@ mod tests {
         let admonition = as_admonition(&block);
         assert_eq!(admonition.variant(), AdmonitionVariant::Note);
         assert_eq!(
-            admonition.content().unwrap().rendered_html(),
+            admonition.content().unwrap().rendered(),
             "indented with a tab"
         );
     }
@@ -680,7 +677,7 @@ mod tests {
         assert_eq!(admonition.variant(), AdmonitionVariant::Note);
         assert_eq!(admonition.content_model(), ContentModel::Compound);
         assert!(admonition.content().is_none());
-        assert!(admonition.rendered_html_content().is_none());
+        assert!(admonition.rendered_content().is_none());
         assert_eq!(admonition.child_blocks().count(), 1);
     }
 
@@ -717,7 +714,7 @@ mod tests {
         assert_eq!(admonition.variant(), AdmonitionVariant::Tip);
         assert_eq!(admonition.content_model(), ContentModel::Simple);
         assert_eq!(
-            admonition.content().unwrap().rendered_html(),
+            admonition.content().unwrap().rendered(),
             "A single paragraph."
         );
     }
@@ -798,7 +795,7 @@ mod tests {
         // (rather than calling through the unwrapped `AdmonitionBlock`).
         let simple = parse_one("NOTE: text");
         assert_eq!(simple.content_model(), ContentModel::Simple);
-        assert_eq!(simple.rendered_html_content(), Some("text"));
+        assert_eq!(simple.rendered_content(), Some("text"));
         assert_eq!(simple.raw_context().deref(), "admonition");
         assert_eq!(simple.declared_style(), Some("NOTE"));
         assert!(simple.title_source().is_none());

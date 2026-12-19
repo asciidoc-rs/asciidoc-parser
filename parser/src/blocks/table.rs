@@ -186,7 +186,7 @@ impl<'src> TableBlock<'src> {
     /// therefore always empty. To reach the blocks inside AsciiDoc cells, use
     /// [`FindBlocks::find_blocks`](crate::blocks::FindBlocks::find_blocks) with
     /// [`BlockSelector::traverse_documents`](crate::blocks::BlockSelector::traverse_documents).
-    pub fn child_blocks(&self) -> ChildBlocks<'_> {
+    pub fn child_blocks(&self) -> ChildBlocks<'_, 'src> {
         ChildBlocks::empty()
     }
 
@@ -2219,7 +2219,7 @@ fn parse_asciidoc_cell_body<'src>(
         title_source.map(|span| {
             let mut content = Content::from(span);
             SubstitutionGroup::Header.apply(&mut content, parser, None);
-            content.rendered_html().to_string()
+            content.rendered().to_string()
         })
     } else {
         None

@@ -7,14 +7,16 @@ use std::borrow::Cow;
 use crate::{Parser, SafeMode, document::InterpretedValue, parser::ModificationContext};
 
 #[test]
-fn stored_value_is_borrowed_from_the_parser() {
-    let mut parser = Parser::default();
-    let doc = parser.parse(":greeting: hello\n\nbody");
-
+fn stored_value_is_borrowed() {
+    // A value the builder API stored is lent by the configured parser ...
+    let parser =
+        Parser::default().with_intrinsic_attribute("greeting", "hi", ModificationContext::Anywhere);
     let from_parser = parser.attribute_value("greeting");
     assert!(matches!(from_parser, Cow::Borrowed(_)));
-    assert_eq!(from_parser.as_str(), Some("hello"));
+    assert_eq!(from_parser.as_str(), Some("hi"));
 
+    // ... and one the document assigned is lent by the parsed document.
+    let doc = Parser::default().parse(":greeting: hello\n\nbody");
     let from_doc = doc.attribute_value("greeting");
     assert!(matches!(from_doc, Cow::Borrowed(_)));
     assert_eq!(from_doc.as_str(), Some("hello"));
@@ -46,13 +48,7 @@ fn missing_attribute_reads_as_unset() {
 
 #[test]
 fn counter_value_is_computed() {
-    let mut parser = Parser::default();
-    let doc = parser.parse("{counter:hits} {counter:hits}");
-
-    let from_parser = parser.attribute_value("hits");
-    assert!(matches!(from_parser, Cow::Owned(_)));
-    assert_eq!(from_parser.as_str(), Some("2"));
-
+    let doc = Parser::default().parse("{counter:hits} {counter:hits}");
     let from_doc = doc.attribute_value("hits");
     assert!(matches!(from_doc, Cow::Owned(_)));
     assert_eq!(from_doc.as_str(), Some("2"));

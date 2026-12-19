@@ -91,7 +91,7 @@ impl<'src> RawDelimitedBlock<'src> {
     /// or raw content rather than child blocks, so this iterator is always
     /// empty. See [`FindBlocks`](crate::blocks::FindBlocks) to search from a
     /// [`Block`](crate::blocks::Block) or [`Document`](crate::Document).
-    pub fn child_blocks(&self) -> ChildBlocks<'_> {
+    pub fn child_blocks(&self) -> ChildBlocks<'_, 'src> {
         ChildBlocks::empty()
     }
 
@@ -575,8 +575,8 @@ impl<'src> IsBlock<'src> for RawDelimitedBlock<'src> {
         self.content_model
     }
 
-    fn rendered_html_content(&self) -> Option<&str> {
-        Some(self.content.rendered_html())
+    fn rendered_content(&self) -> Option<&str> {
+        Some(self.content.rendered())
     }
 
     fn inlines(&self) -> Option<&[InlineNode<'src>]> {
@@ -997,7 +997,7 @@ mod tests {
             );
 
             assert_eq!(mi.item.content_model(), ContentModel::Raw);
-            assert_eq!(mi.item.rendered_html_content().unwrap(), "");
+            assert_eq!(mi.item.rendered_content().unwrap(), "");
             assert_eq!(mi.item.raw_context().as_ref(), "comment");
             assert_eq!(mi.item.resolved_context().as_ref(), "comment");
             assert!(mi.item.declared_style().is_none());
@@ -1057,7 +1057,7 @@ mod tests {
             );
 
             assert_eq!(mi.item.content_model(), ContentModel::Raw);
-            assert_eq!(mi.item.rendered_html_content().unwrap(), "line1  \nline2");
+            assert_eq!(mi.item.rendered_content().unwrap(), "line1  \nline2");
             assert_eq!(mi.item.raw_context().as_ref(), "comment");
             assert_eq!(mi.item.resolved_context().as_ref(), "comment");
             assert!(mi.item.declared_style().is_none());
@@ -1854,7 +1854,7 @@ mod tests {
             assert_eq!(block.raw_context().as_ref(), "stem");
             assert_eq!(block.resolved_context().as_ref(), "stem");
             assert_eq!(block.declared_style(), Some("stem"));
-            assert_eq!(block.rendered_html_content(), Some("a &lt; b"));
+            assert_eq!(block.rendered_content(), Some("a &lt; b"));
             assert_eq!(block.substitution_group(), SubstitutionGroup::Stem);
             assert!(doc.warnings().next().is_none());
         }
@@ -1866,7 +1866,7 @@ mod tests {
 
             assert_eq!(block.raw_context().as_ref(), "stem");
             assert_eq!(block.declared_style(), Some("asciimath"));
-            assert_eq!(block.rendered_html_content(), Some("x^2"));
+            assert_eq!(block.rendered_content(), Some("x^2"));
         }
 
         #[test]
@@ -1876,7 +1876,7 @@ mod tests {
 
             assert_eq!(block.raw_context().as_ref(), "stem");
             assert_eq!(block.declared_style(), Some("latexmath"));
-            assert_eq!(block.rendered_html_content(), Some(r"C = \alpha"));
+            assert_eq!(block.rendered_content(), Some(r"C = \alpha"));
         }
 
         /// Without a STEM style, a `++++` block remains a `pass` block with no
@@ -1887,7 +1887,7 @@ mod tests {
             let block = doc.child_blocks().next().unwrap();
 
             assert_eq!(block.raw_context().as_ref(), "pass");
-            assert_eq!(block.rendered_html_content(), Some("a < b"));
+            assert_eq!(block.rendered_content(), Some("a < b"));
             assert_eq!(block.substitution_group(), SubstitutionGroup::Pass);
         }
 
@@ -1899,7 +1899,7 @@ mod tests {
             let block = doc.child_blocks().next().unwrap();
 
             assert_eq!(block.raw_context().as_ref(), "stem");
-            assert_eq!(block.rendered_html_content(), Some("a < b"));
+            assert_eq!(block.rendered_content(), Some("a < b"));
             assert_eq!(block.substitution_group(), SubstitutionGroup::None);
         }
     }
@@ -1921,7 +1921,7 @@ mod tests {
                     SubstitutionStep::Macros,
                 ])
             );
-            assert_eq!(block.rendered_html_content(), Some("a &lt; b"));
+            assert_eq!(block.rendered_content(), Some("a &lt; b"));
         }
 
         #[test]
@@ -1939,7 +1939,7 @@ mod tests {
             );
             assert!(
                 block
-                    .rendered_html_content()
+                    .rendered_content()
                     .unwrap()
                     .contains("class=\"conum\"")
             );
@@ -1982,31 +1982,31 @@ mod tests {
         fn listing() {
             let content = parse_content("----\r\nline1\r\nline2\r\n----\r\n");
             assert_eq!(content.original().data(), "line1\r\nline2");
-            assert_eq!(content.rendered_html(), "line1\nline2");
+            assert_eq!(content.rendered(), "line1\nline2");
         }
 
         #[test]
         fn literal() {
             let content = parse_content("....\r\nline1\r\n\r\nline2\r\n....\r\n");
-            assert_eq!(content.rendered_html(), "line1\n\nline2");
+            assert_eq!(content.rendered(), "line1\n\nline2");
         }
 
         #[test]
         fn fenced_code() {
             let content = parse_content("```ruby\r\nputs 1\r\nputs 2\r\n```\r\n");
-            assert_eq!(content.rendered_html(), "puts 1\nputs 2");
+            assert_eq!(content.rendered(), "puts 1\nputs 2");
         }
 
         #[test]
         fn pass() {
             let content = parse_content("++++\r\n<b>a</b>\r\n<i>b</i>\r\n++++\r\n");
-            assert_eq!(content.rendered_html(), "<b>a</b>\n<i>b</i>");
+            assert_eq!(content.rendered(), "<b>a</b>\n<i>b</i>");
         }
 
         #[test]
         fn comment() {
             let content = parse_content("////\r\nline1\r\nline2\r\n////\r\n");
-            assert_eq!(content.rendered_html(), "line1\nline2");
+            assert_eq!(content.rendered(), "line1\nline2");
         }
 
         #[test]
@@ -2014,19 +2014,19 @@ mod tests {
             let mut parser = Parser::default();
             let doc = parser.parse("[indent=1]\r\n----\r\n    a\r\n      b\r\n----\r\n");
             let block = doc.child_blocks().next().unwrap();
-            assert_eq!(block.rendered_html_content(), Some(" a\n   b"));
+            assert_eq!(block.rendered_content(), Some(" a\n   b"));
         }
 
         #[test]
         fn unterminated() {
             let content = parse_content("----\r\nline1\r\nline2\r");
-            assert_eq!(content.rendered_html(), "line1\nline2");
+            assert_eq!(content.rendered(), "line1\nline2");
         }
 
         #[test]
         fn keeps_carriage_return_within_line() {
             let content = parse_content("----\r\na\rb\r\n----\r\n");
-            assert_eq!(content.rendered_html(), "a\rb");
+            assert_eq!(content.rendered(), "a\rb");
         }
 
         #[test]
@@ -2034,13 +2034,13 @@ mod tests {
             // Each line loses exactly one line ending, including the last line,
             // whose `\r\n` precedes the closing delimiter.
             let content = parse_content("++++\r\nfirst\r\r\nlast\r\r\n++++\r\n");
-            assert_eq!(content.rendered_html(), "first\r\nlast\r");
+            assert_eq!(content.rendered(), "first\r\nlast\r");
         }
 
         #[test]
         fn unterminated_keeps_carriage_return_before_line_ending() {
             let content = parse_content("----\r\nline1\r\r\n");
-            assert_eq!(content.rendered_html(), "line1\r");
+            assert_eq!(content.rendered(), "line1\r");
         }
 
         #[test]

@@ -114,7 +114,7 @@ use crate::{
 ///
 /// // The parse renders HTML with the default renderer ...
 /// assert_eq!(
-///     paragraph.content().rendered_html(),
+///     paragraph.content().rendered(),
 ///     "Use <strong>bold</strong>, <em>italic</em> &amp; <code>code</code> &lt;here&gt;."
 /// );
 ///
@@ -132,7 +132,7 @@ use crate::{
 ///     .parse(source);
 /// let paragraph = doc.child_blocks().next().unwrap();
 /// assert_eq!(
-///     paragraph.rendered_html_content(),
+///     paragraph.rendered_content(),
 ///     Some("Use **bold**, _italic_ & `code` <here>.")
 /// );
 /// ```

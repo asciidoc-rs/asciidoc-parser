@@ -40,7 +40,7 @@ fn a_line_dense_with_passthroughs_parses_in_roughly_linear_time() {
 
             let block = doc.child_blocks().next().unwrap();
             let expected = vec![rendered; n].join(" ");
-            assert_eq!(block.rendered_html_content(), Some(expected.as_str()));
+            assert_eq!(block.rendered_content(), Some(expected.as_str()));
 
             elapsed
         });

@@ -10,6 +10,7 @@ use crate::{
     blocks::{
         Block, ContentModel, IsBlock, IsBlockSealed, Preamble, parse_utils::parse_blocks_until,
     },
+    content::SubstitutionGroup,
     document::{
         Author, Catalog, Docinfo, DocinfoLocation, Header, InterpretedValue, TocConfig, TocMode,
         title_freeze::FrozenTitles,
@@ -98,7 +99,7 @@ opaque_slice_iter! {
 /// // Each content-bearing block carries its inline content rendered to HTML.
 /// let html: Vec<_> = doc
 ///     .descendant_blocks()
-///     .filter_map(|b| b.rendered_html_content())
+///     .filter_map(|b| b.rendered_content())
 ///     .collect();
 /// assert_eq!(html, ["Run the <em>installer</em>.", "Run it again."]);
 /// ```
@@ -435,6 +436,10 @@ impl Document {
     /// Use [`Header::main_title`] and [`Header::subtitle`] (via [`header`]) to
     /// access the partitioned section title.
     ///
+    /// The title is the output of the parser's inline renderer (HTML by
+    /// default; see
+    /// [`Parser::with_inline_renderer`](crate::Parser::with_inline_renderer)).
+    ///
     /// [attribute entry]: https://docs.asciidoctor.org/asciidoc/latest/attributes/document-attributes/
     /// [`header`]: Self::header
     pub fn doctitle(&self) -> Option<&str> {
@@ -468,13 +473,13 @@ impl Document {
     /// Returns the resolved interpreted value of the named [document
     /// attribute], as of the end of parsing.
     ///
-    /// This mirrors [`Parser::attribute_value`] and is the accessor to use on
-    /// the *embed* path — rendering a [`Document`] you already hold, without a
-    /// [`Parser`] in hand. The value reflects the document's final attribute
-    /// state: built-in defaults, values set in the header or body, and the
-    /// current value of any counter of the same name. An attribute that is not
-    /// present, or is present but explicitly [unset], resolves to
-    /// [`InterpretedValue::Unset`].
+    /// This mirrors [`Parser::attribute_value`] and is the accessor to use for
+    /// a parsed document's attributes: the parser reports only its configured
+    /// attributes, and this needs no [`Parser`] in hand. The value reflects the
+    /// document's final attribute state: built-in defaults, values set in the
+    /// header or body, and the current value of any counter of the same name.
+    /// An attribute that is not present, or is present but explicitly [unset],
+    /// resolves to [`InterpretedValue::Unset`].
     ///
     /// [document attribute]: https://docs.asciidoctor.org/asciidoc/latest/attributes/document-attributes/
     /// [unset]: https://docs.asciidoctor.org/asciidoc/latest/attributes/unset-attributes/
@@ -541,6 +546,57 @@ impl Document {
             .borrow_dependent()
             .attributes
             .resolve_show_title(default_shown)
+    }
+
+    /// Applies a substitution group to a bare string, resolving `{name}`
+    /// references against this document's attributes, and returns the
+    /// substituted result.
+    ///
+    /// This is [`Parser::apply_substitutions`] for a parsed document: the
+    /// attribute-references step sees this document's final attribute state —
+    /// the same values [`attribute_value`](Self::attribute_value) reports,
+    /// including attributes the document defined in its header or body and the
+    /// current value of any counter — rather than the parser's configured
+    /// attributes. A converter uses it to substitute a fragment the way the
+    /// document's own content was substituted, for example a byline or a
+    /// caption it assembles itself.
+    ///
+    /// Everything other than the attributes comes from `parser`: its inline
+    /// renderer, safe mode, path resolver and file handlers. Pass the parser
+    /// this document was parsed with (or one configured the same way). Neither
+    /// `parser` nor this document is modified, and the parser may have parsed
+    /// other documents since.
+    ///
+    /// # Example
+    ///
+    /// ```
+    /// use asciidoc_parser::{Parser, content::SubstitutionGroup};
+    ///
+    /// let mut parser = Parser::default();
+    /// let doc = parser.parse("= Release Notes\n:product: Widget\n\nBody.\n");
+    ///
+    /// assert_eq!(
+    ///     doc.apply_substitutions(&parser, "{product} & more", &SubstitutionGroup::Normal),
+    ///     "Widget &amp; more"
+    /// );
+    ///
+    /// // Parsing another document does not change what this one substitutes.
+    /// let _other = parser.parse(":product: Gadget\n\nBody.\n");
+    /// assert_eq!(
+    ///     doc.apply_substitutions(&parser, "{product}", &SubstitutionGroup::Normal),
+    ///     "Widget"
+    /// );
+    /// ```
+    ///
+    /// [`Parser::apply_substitutions`]: crate::Parser::apply_substitutions
+    #[must_use]
+    pub fn apply_substitutions(
+        &self,
+        parser: &Parser,
+        text: &str,
+        group: &SubstitutionGroup,
+    ) -> String {
+        parser.apply_substitutions_with(&self.internal.borrow_dependent().attributes, text, group)
     }
 
     /// Return where (and whether) this document's table of contents is
@@ -855,15 +911,36 @@ impl<'src> IsBlock<'src> for Document {
         "document".into()
     }
 
+    /// Always `None`; read the title line's source from
+    /// [`Header::title_source`] instead.
+    ///
+    /// The trait promises a [`Span`] that outlives the block it was read from,
+    /// which a block borrowed from the source can give. A [`Document`] owns
+    /// its source, so a span into it cannot outlive the document; the
+    /// [`Header`] borrowed through [`Document::header`] hands it out with the
+    /// correct, shorter lifetime.
     fn title_source(&self) -> Option<Span<'src>> {
-        // Document title is reflected in the Header.
         None
     }
 
+    /// Returns the document title as parsed from the header, as
+    /// [`Header::title`] does: the full title (subtitle included) with header
+    /// substitutions applied, or the value of a `:doctitle:` entry that
+    /// supplies it. `None` when the document has no title.
+    ///
+    /// This is the document's own title, matching Asciidoctor's
+    /// `Document#title`. It can differ from [`doctitle`](Self::doctitle),
+    /// which also honors a `:title:` attribute override: for `= Document
+    /// Title` followed by `:title: Override`, this returns `Document Title`
+    /// while `doctitle()` returns `Override`.
     fn title(&self) -> Option<&str> {
-        // Document title is reflected in the Header.
-        None
+        self.internal.borrow_dependent().header.title()
     }
+
+    // `title_content` keeps the trait's default of `None` for the same
+    // reason as `title_source`: its `Content<'src>` cannot outlive the
+    // document that owns the source. The title's inline tree is available
+    // from `Header::title_inlines`.
 
     fn id<'a>(&'a self) -> Option<&'a str>
     where
@@ -884,16 +961,23 @@ impl<'src> IsBlock<'src> for Document {
         self.internal.borrow_dependent().header.roles()
     }
 
+    /// Always `None`: a document has no anchor of its own. An ID assigned
+    /// above the document title is reported by [`id`](IsBlock::id).
     fn anchor(&self) -> Option<Span<'src>> {
         None
     }
 
+    /// Always `None`: a document has no anchor of its own (see
+    /// [`anchor`](IsBlock::anchor)).
     fn anchor_reftext(&self) -> Option<Span<'src>> {
         None
     }
 
+    /// Always `None`: the block attribute line above the document title is
+    /// folded into the [`Header`] — its ID into [`id`](IsBlock::id), its
+    /// roles into [`roles`](IsBlock::roles) — and document attributes are
+    /// read from [`Header::attributes`] or [`Document::attribute_value`].
     fn attrlist(&self) -> Option<&Attrlist<'src>> {
-        // Document attributes are reflected in the Header.
         None
     }
 }
@@ -996,6 +1080,56 @@ mod tests {
                 catalog: Catalog::default(),
             }
         );
+    }
+
+    #[test]
+    fn is_block_title_delegates_to_header() {
+        let doc = Parser::default().parse("[#docid.role]\n= Title: *Sub*\n\nbody\n");
+
+        assert_eq!(doc.doctitle(), Some("Title: <strong>Sub</strong>"));
+        assert_eq!(doc.id(), Some("docid"));
+        assert_eq!(doc.roles(), ["role"]);
+
+        assert_eq!(doc.title(), Some("Title: <strong>Sub</strong>"));
+        assert_eq!(doc.title(), doc.header().title());
+
+        // The title's source and inline tree are read from the header; the
+        // trait cannot hand them out from an owned document.
+        assert!(IsBlock::title_source(&doc).is_none());
+        assert!(doc.title_content().is_none());
+        assert_eq!(doc.header().title_source().unwrap().data(), "Title: *Sub*");
+        assert!(doc.header().title_inlines().is_some());
+
+        // The block attribute line is folded into the header, not kept as an
+        // attrlist or anchor on the document.
+        assert!(doc.attrlist().is_none());
+        assert!(doc.anchor().is_none());
+        assert!(doc.anchor_reftext().is_none());
+    }
+
+    #[test]
+    fn is_block_title_ignores_title_attribute_override() {
+        // `:title:` overrides `doctitle()` but not the header's own title,
+        // matching Asciidoctor's `Document#title` vs. `Document#doctitle`.
+        let doc = Parser::default().parse("= Document Title\n:title: Override\n\nbody\n");
+
+        assert_eq!(doc.doctitle(), Some("Override"));
+        assert_eq!(doc.title(), Some("Document Title"));
+    }
+
+    #[test]
+    fn is_block_title_from_doctitle_entry() {
+        let doc = Parser::default().parse(":doctitle: From Attribute\n\nbody\n");
+
+        assert_eq!(doc.title(), Some("From Attribute"));
+        assert_eq!(doc.title(), doc.header().title());
+    }
+
+    #[test]
+    fn is_block_title_none_without_title() {
+        let doc = Parser::default().parse("body\n");
+
+        assert!(doc.title().is_none());
     }
 
     #[test]
@@ -2148,6 +2282,149 @@ mod tests {
 
             assert_eq!(doc.show_title(false), parser.resolve_show_title(false));
             assert_eq!(doc.show_title(true), parser.resolve_show_title(true));
+        }
+    }
+
+    mod apply_substitutions {
+        use crate::{
+            Parser,
+            content::{SubstitutionGroup, SubstitutionStep},
+            parser::ModificationContext,
+        };
+
+        #[test]
+        fn resolves_attributes_the_document_defined() {
+            let mut parser = Parser::default();
+            let doc = parser.parse(":product: Widget\n\nBody.");
+
+            assert_eq!(
+                doc.apply_substitutions(&parser, "{product} & more", &SubstitutionGroup::Normal),
+                "Widget &amp; more"
+            );
+        }
+
+        #[test]
+        fn sees_the_configured_baseline_too() {
+            let mut parser = Parser::default().with_intrinsic_attribute(
+                "vendor",
+                "Acme",
+                ModificationContext::Anywhere,
+            );
+            let doc = parser.parse(":product: Widget\n\nBody.");
+
+            assert_eq!(
+                doc.apply_substitutions(&parser, "{vendor} {product}", &SubstitutionGroup::Normal),
+                "Acme Widget"
+            );
+        }
+
+        #[test]
+        fn is_unaffected_by_a_later_parse() {
+            let mut parser = Parser::default();
+            let first = parser.parse(":product: Widget\n\nBody.");
+            let second = parser.parse(":product: Gadget\n\nBody.");
+
+            assert_eq!(
+                first.apply_substitutions(&parser, "{product}", &SubstitutionGroup::Normal),
+                "Widget"
+            );
+            assert_eq!(
+                second.apply_substitutions(&parser, "{product}", &SubstitutionGroup::Normal),
+                "Gadget"
+            );
+        }
+
+        #[test]
+        fn does_not_need_the_parser_that_parsed_it() {
+            let doc = Parser::default().parse(":product: Widget\n\nBody.");
+
+            assert_eq!(
+                doc.apply_substitutions(
+                    &Parser::default(),
+                    "{product}",
+                    &SubstitutionGroup::Normal
+                ),
+                "Widget"
+            );
+        }
+
+        #[test]
+        fn sees_the_document_counter_values() {
+            let mut parser = Parser::default();
+            let doc = parser.parse("{counter:step}{counter:step}\n");
+
+            assert_eq!(
+                doc.apply_substitutions(&parser, "{step}", &SubstitutionGroup::Normal),
+                "2"
+            );
+
+            // Advancing a counter in the fragment changes neither the
+            // document nor the parser.
+            assert_eq!(
+                doc.apply_substitutions(&parser, "{counter:step}", &SubstitutionGroup::Normal),
+                "3"
+            );
+            assert_eq!(
+                doc.apply_substitutions(&parser, "{counter:step}", &SubstitutionGroup::Normal),
+                "3"
+            );
+            assert_eq!(
+                doc.attribute_value("step"),
+                crate::document::InterpretedValue::Value("2".to_owned())
+            );
+        }
+
+        #[test]
+        fn does_not_modify_the_parser() {
+            let mut parser = Parser::default();
+            let doc = parser.parse("= Title\n\nBody.");
+            let other = Parser::default().parse(":product: Widget\n\nBody.");
+
+            assert_eq!(
+                other.apply_substitutions(&parser, "{product}", &SubstitutionGroup::Normal),
+                "Widget"
+            );
+            assert!(!parser.has_attribute("product"));
+            assert!(!doc.has_attribute("product"));
+        }
+
+        #[test]
+        fn uses_the_parser_configuration_for_the_steps() {
+            let doc = Parser::default().parse(":name: O'Brien (C)\n\nBody.");
+            let replacements = SubstitutionGroup::Custom(vec![
+                SubstitutionStep::AttributeReferences,
+                SubstitutionStep::CharacterReplacements,
+            ]);
+
+            assert_eq!(
+                doc.apply_substitutions(&Parser::default(), "{name}", &replacements),
+                "O&#8217;Brien &#169;"
+            );
+        }
+
+        #[test]
+        fn locked_counter_is_unaffected_by_a_later_parse() {
+            // A counter whose attribute is locked runs on parser-private state
+            // the document does not snapshot; a later parse must not advance
+            // where a fragment's counter starts.
+            let mut parser = Parser::default().with_intrinsic_attribute(
+                "step",
+                "0",
+                ModificationContext::ApiOnly,
+            );
+            let doc = parser.parse("Body.");
+
+            assert_eq!(
+                doc.apply_substitutions(&parser, "{counter:step}", &SubstitutionGroup::Normal),
+                "1"
+            );
+
+            let _ = parser.parse("{counter:step}\n");
+
+            assert_eq!(
+                doc.apply_substitutions(&parser, "{counter:step}", &SubstitutionGroup::Normal),
+                "1"
+            );
         }
     }
 }

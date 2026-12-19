@@ -88,7 +88,7 @@ impl<'src> SimpleBlock<'src> {
     /// A simple (paragraph) block never has child blocks, so this iterator is
     /// always empty. See [`FindBlocks`](crate::blocks::FindBlocks) to search
     /// from a [`Block`](crate::blocks::Block) or [`Document`](crate::Document).
-    pub fn child_blocks(&self) -> ChildBlocks<'_> {
+    pub fn child_blocks(&self) -> ChildBlocks<'_, 'src> {
         ChildBlocks::empty()
     }
 
@@ -780,8 +780,8 @@ impl<'src> IsBlock<'src> for SimpleBlock<'src> {
         ContentModel::Simple
     }
 
-    fn rendered_html_content(&self) -> Option<&str> {
-        Some(self.content.rendered_html())
+    fn rendered_content(&self) -> Option<&str> {
+        Some(self.content.rendered())
     }
 
     fn inlines(&self) -> Option<&[InlineNode<'src>]> {
@@ -1084,7 +1084,7 @@ mod tests {
         );
 
         assert_eq!(mi.item.content_model(), ContentModel::Simple);
-        assert_eq!(mi.item.rendered_html_content().unwrap(), "abc");
+        assert_eq!(mi.item.rendered_content().unwrap(), "abc");
         assert_eq!(mi.item.raw_context().deref(), "paragraph");
         assert_eq!(mi.item.resolved_context().deref(), "paragraph");
         assert!(mi.item.declared_style().is_none());
@@ -1154,7 +1154,7 @@ mod tests {
             }
         );
 
-        assert_eq!(mi.item.rendered_html_content().unwrap(), "abc\ndef");
+        assert_eq!(mi.item.rendered_content().unwrap(), "abc\ndef");
     }
 
     #[test]
@@ -1265,7 +1265,7 @@ mod tests {
         );
 
         assert_eq!(
-            mi.item.rendered_html_content().unwrap(),
+            mi.item.rendered_content().unwrap(),
             "a<b>c <strong>bold</strong>"
         );
     }
@@ -1287,7 +1287,7 @@ mod tests {
                     SubstitutionStep::AttributeReferences,
                 ])
             );
-            assert_eq!(block.rendered_html_content(), Some("a &lt; b"));
+            assert_eq!(block.rendered_content(), Some("a &lt; b"));
         }
 
         #[test]
@@ -1469,7 +1469,7 @@ mod tests {
             let item = list.child_blocks().next().unwrap();
             let block = item.child_blocks().nth(1).unwrap();
 
-            assert_eq!(block.rendered_html_content().unwrap(), " a\nb");
+            assert_eq!(block.rendered_content().unwrap(), " a\nb");
         }
 
         #[test]
@@ -1484,7 +1484,7 @@ mod tests {
             let block = item.child_blocks().nth(1).unwrap();
 
             assert_eq!(block.resolved_context().as_ref(), "paragraph");
-            assert_eq!(block.rendered_html_content().unwrap(), "  a\n// c\n  b");
+            assert_eq!(block.rendered_content().unwrap(), "  a\n// c\n  b");
         }
 
         #[test]
@@ -1494,7 +1494,7 @@ mod tests {
             let block = doc.child_blocks().next().unwrap();
 
             assert_eq!(block.resolved_context().as_ref(), "paragraph");
-            assert_eq!(block.rendered_html_content().unwrap(), " a\nb");
+            assert_eq!(block.rendered_content().unwrap(), " a\nb");
         }
     }
 
@@ -1528,7 +1528,7 @@ mod tests {
 
             doc.child_blocks()
                 .next()
-                .and_then(|block| block.rendered_html_content())
+                .and_then(|block| block.rendered_content())
                 .unwrap()
                 .to_owned()
         }
@@ -1594,10 +1594,7 @@ mod tests {
             let item = list.child_blocks().next().unwrap();
             let admonition = item.child_blocks().nth(1).unwrap();
 
-            assert_eq!(
-                admonition.rendered_html_content().unwrap(),
-                "foo\n   a\n  b"
-            );
+            assert_eq!(admonition.rendered_content().unwrap(), "foo\n   a\n  b");
         }
     }
 }

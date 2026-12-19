@@ -886,7 +886,7 @@ fn apply_author_subs(source: Span<'_>, parser: &Parser) -> String {
 
     apply_attributes(&mut content, parser, SplicedValueEscaping::Verbatim);
 
-    content.rendered_html().to_string()
+    content.rendered().to_string()
 }
 
 /// Resolve attribute references in `source` *without* applying the special-
@@ -914,7 +914,7 @@ fn resolve_attribute_references(source: &str, parser: &Parser) -> String {
 
     parser.truncate_substitution_warnings(warnings_before);
 
-    content.rendered_html().to_string()
+    content.rendered().to_string()
 }
 
 /// Apply the special-characters substitution to `source`, escaping every
@@ -952,7 +952,7 @@ fn escape_special_characters(source: &str, parser: &Parser) -> String {
 
     apply_special_characters(&mut content, &*parser.renderer);
 
-    content.rendered_html().to_string()
+    content.rendered().to_string()
 }
 
 /// Matches a numeric HTML character reference — decimal (`&#174;`) or
