@@ -6,8 +6,19 @@
 //! and #1514). Instead, [`assert_roughly_linear`] times the same kind of input
 //! at two sizes in the same process and checks how the time grows. That ratio
 //! does not depend on the speed of the machine.
+//!
+//! It does depend on the machine's load staying the same while the two sizes
+//! are timed. Timing the small input while the machine is idle and the large
+//! one while other tests compete for its cores makes a linear parse look
+//! super-linear: on a coverage build on a CI runner, a parse whose time grows
+//! four-fold in isolation once measured almost nine-fold. So the times are
+//! taken close together, in rounds, and the timing tests take turns rather
+//! than run at the same time as one another.
 
-use std::time::{Duration, Instant};
+use std::{
+    sync::{Mutex, PoisonError},
+    time::{Duration, Instant},
+};
 
 use crate::{Document, Parser};
 
@@ -26,13 +37,15 @@ const MAX_RATIO: u32 = 8;
 /// that these tests guard against takes seconds at the sizes they use.
 const NOISE_FLOOR: Duration = Duration::from_millis(50);
 
-/// How many times the small input is parsed; the fastest time counts.
-const SMALL_RUNS: usize = 3;
+/// How many rounds may be timed before the check fails. A round is repeated
+/// only while its ratio is over the limit, so a passing test usually times one
+/// round.
+const MAX_ROUNDS: usize = 4;
 
-/// How many times the large input may be parsed before the check fails. A
-/// parse is repeated only while its time is over the limit, so a passing test
-/// usually parses the large input once.
-const LARGE_RUNS: usize = 3;
+/// Held while a test times its parses, so that one timing test's work does not
+/// slow down the parses another is timing. Other tests still run alongside,
+/// which is why the times are also taken in rounds.
+static TIMING: Mutex<()> = Mutex::new(());
 
 /// Asserts that `parse` takes roughly linear time in `n`.
 ///
@@ -42,37 +55,58 @@ const LARGE_RUNS: usize = 3;
 /// with [`SCALE`] times `small`. Pick `small` so that the large size makes a
 /// super-linear parse plainly slow, so the quadratic term dominates.
 ///
-/// Noise on a loaded machine only ever slows a parse down. So the small input
-/// is timed several times and the fastest time counts, and the large input is
-/// timed again if it is over the limit.
+/// Each round times the small input, the large input, and the small input
+/// again, and compares the large time with the faster of the two small times
+/// on either side of it. Load from other tests that lasts through a round
+/// slows all three parses alike and leaves the ratio alone. Load that comes
+/// and goes within a round can only slow a parse down, so the faster small
+/// time counts, and a round whose ratio is over the limit is timed again.
+/// The check passes as soon as one round is within the limit.
+///
+/// A parse that really is super-linear is over the limit in every round, so
+/// it fails after [`MAX_ROUNDS`] rounds. Passing one requires load that slows
+/// both small parses of a round to twice their time or more, without slowing
+/// the large parse between them: unlikely in one round, and the timing tests
+/// do not run alongside each other.
 #[track_caller]
 pub(crate) fn assert_roughly_linear(
     what: &str,
     small: usize,
     mut parse: impl FnMut(usize) -> Duration,
 ) {
+    // A test that failed while holding the lock leaves nothing to clean up.
+    let _turn = TIMING.lock().unwrap_or_else(PoisonError::into_inner);
+
     let large = small * SCALE;
 
-    let small_time = (0..SMALL_RUNS)
-        .map(|_| parse(small))
-        .min()
-        .unwrap_or_default();
+    // The round whose ratio was closest to passing, for the failure message.
+    let mut best = (f64::INFINITY, Duration::ZERO, Duration::ZERO);
 
-    let limit = (small_time * MAX_RATIO).max(NOISE_FLOOR);
+    for _ in 0..MAX_ROUNDS {
+        let before = parse(small);
+        let large_time = parse(large);
+        let small_time = before.min(parse(small));
 
-    let mut large_time = Duration::MAX;
-
-    for _ in 0..LARGE_RUNS {
-        large_time = large_time.min(parse(large));
-
-        if large_time < limit {
+        if large_time < (small_time * MAX_RATIO).max(NOISE_FLOOR) {
             return;
+        }
+
+        // A round that gets here took at least the noise floor for the large
+        // input, so the ratio is a number or, if the small input took no
+        // measurable time, infinite.
+        let ratio = large_time.as_secs_f64() / small_time.as_secs_f64();
+
+        if ratio <= best.0 {
+            best = (ratio, small_time, large_time);
         }
     }
 
+    let (ratio, small_time, large_time) = best;
+
     panic!(
-        "parsing {what} grew faster than linearly: {small} took {small_time:?}, but {large} took \
-         {large_time:?}, over {MAX_RATIO} times as long for {SCALE} times the input"
+        "parsing {what} grew faster than linearly: in each of {MAX_ROUNDS} rounds, {large} took \
+         over {MAX_RATIO} times as long as {small}, for {SCALE} times the input; at best, \
+         {small} took {small_time:?} and {large} took {large_time:?} ({ratio:.1} times as long)"
     );
 }
 
@@ -86,7 +120,7 @@ pub(crate) fn timed_parse(source: &str) -> (Document, Duration) {
 mod tests {
     use std::{cell::Cell, time::Duration};
 
-    use super::{NOISE_FLOOR, SCALE, assert_roughly_linear};
+    use super::{MAX_ROUNDS, NOISE_FLOOR, SCALE, assert_roughly_linear};
 
     #[test]
     fn linear_growth_passes() {
@@ -118,6 +152,42 @@ mod tests {
         });
 
         assert_eq!(large_runs.get(), 2);
+    }
+
+    #[test]
+    fn load_that_starts_after_the_first_small_parse_passes() {
+        // The first small parse is timed on an idle machine, and every parse
+        // after it runs three times as slowly: the shape of a failure seen on
+        // CI. Compared with that idle parse, the large parse is 12 times as
+        // long, so the first round fails. In the next round every parse is
+        // slowed alike, and the ratio is 4.
+        let runs = Cell::new(0);
+
+        assert_roughly_linear("loaded", 10, |n| {
+            runs.set(runs.get() + 1);
+            let load = if runs.get() == 1 { 1 } else { 3 };
+            NOISE_FLOOR * (n * load) as u32 / 10
+        });
+
+        assert_eq!(runs.get(), 6);
+    }
+
+    #[test]
+    fn one_slow_small_parse_does_not_hide_quadratic_growth() {
+        // The second small parse of each round is slowed, but the faster one
+        // still shows the ratio of 16.
+        let runs = Cell::new(0_usize);
+
+        let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            assert_roughly_linear("quadratic", 10, |n| {
+                runs.set(runs.get() + 1);
+                let load = if runs.get().is_multiple_of(3) { 4 } else { 1 };
+                NOISE_FLOOR * (n * n * load) as u32 / 100
+            });
+        }));
+
+        assert!(result.is_err());
+        assert_eq!(runs.get(), 3 * MAX_ROUNDS);
     }
 
     #[test]
