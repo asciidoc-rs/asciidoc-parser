@@ -14,8 +14,8 @@ use crate::{Parser, Span, attributes::Attrlist, document::InterpretedValue, stri
 /// when it is not set. An attribute set with no value yields an empty
 /// language, which Asciidoctor (where an empty string is truthy) still applies.
 fn document_source_language(parser: &Parser) -> Option<String> {
-    match parser.attribute_value("source-language") {
-        InterpretedValue::Value(value) => Some(value),
+    match &*parser.attribute_value("source-language") {
+        InterpretedValue::Value(value) => Some(value.clone()),
         InterpretedValue::Set => Some(String::new()),
         InterpretedValue::Unset => None,
     }
@@ -25,7 +25,7 @@ fn document_source_language(parser: &Parser) -> Option<String> {
 /// any value, including an empty one, which Asciidoctor treats as truthy).
 fn document_source_linenums_option(parser: &Parser) -> bool {
     !matches!(
-        parser.attribute_value("source-linenums-option"),
+        &*parser.attribute_value("source-linenums-option"),
         InterpretedValue::Unset
     )
 }

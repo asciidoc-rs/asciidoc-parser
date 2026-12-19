@@ -267,7 +267,7 @@ impl<'src> SectionBlock<'src> {
             // `appendix-refsig`.
             let signifier = (!has_explicit_reftext).then(|| XrefSignifier {
                 label: join_signifier(
-                    parser.attribute_value("appendix-refsig").as_maybe_str(),
+                    parser.attribute_value("appendix-refsig").as_str(),
                     &number.to_string(),
                 ),
                 emphasize: true,
@@ -278,7 +278,7 @@ impl<'src> SectionBlock<'src> {
             let number = parser.assign_section_number(number_depth);
             let signifier = (!has_explicit_reftext).then(|| XrefSignifier {
                 label: join_signifier(
-                    parser.attribute_value("section-refsig").as_maybe_str(),
+                    parser.attribute_value("section-refsig").as_str(),
                     &number.to_string(),
                 ),
                 emphasize: false,
@@ -799,7 +799,7 @@ impl<'src> SectionBlock<'src> {
 /// Ruby Asciidoctor.
 fn appendix_caption(parser: &Parser, number: &SectionNumber) -> String {
     let letter = number.to_string();
-    match parser.attribute_value("appendix-caption") {
+    match &*parser.attribute_value("appendix-caption") {
         InterpretedValue::Value(label) if !label.is_empty() => format!("{label} {letter}: "),
         _ => format!("{letter}. "),
     }
@@ -833,8 +833,8 @@ fn is_special_section_style(style: &str, parser: &Parser) -> bool {
 /// well as ordinary ones. A bare `:sectnums:` (an empty value) does not.
 fn sectnums_is_all(parser: &Parser) -> bool {
     matches!(
-        parser.attribute_value("sectnums"),
-        InterpretedValue::Value(ref v) if v == "all"
+        &*parser.attribute_value("sectnums"),
+        InterpretedValue::Value(v) if v == "all"
     )
 }
 
@@ -842,8 +842,8 @@ fn sectnums_is_all(parser: &Parser) -> bool {
 /// which a level-0 section heading (a book part) is valid.
 fn is_book_doctype(parser: &Parser) -> bool {
     matches!(
-        parser.attribute_value("doctype"),
-        InterpretedValue::Value(ref v) if v == "book"
+        &*parser.attribute_value("doctype"),
+        InterpretedValue::Value(v) if v == "book"
     )
 }
 
@@ -1359,13 +1359,13 @@ pub(crate) fn root_section_sequence_warnings<'src>(blocks: &[Block<'src>]) -> Ve
 fn generate_section_id(title: &str, parser: &Parser) -> String {
     let idprefix = parser
         .attribute_value("idprefix")
-        .as_maybe_str()
+        .as_str()
         .unwrap_or_default()
         .to_owned();
 
     let idseparator = parser
         .attribute_value("idseparator")
-        .as_maybe_str()
+        .as_str()
         .unwrap_or_default()
         .to_owned();
 

@@ -170,14 +170,14 @@ pub(super) fn other_document_reference(
 ) -> DerivedReference {
     let prefix = parser
         .attribute_value("relfileprefix")
-        .as_maybe_str()
+        .as_str()
         .unwrap_or_default()
         .to_string();
 
     let suffix = if source {
         parser
             .attribute_value("relfilesuffix")
-            .as_maybe_str()
+            .as_str()
             .unwrap_or_default()
             .to_string()
     } else {
@@ -207,9 +207,9 @@ pub(super) fn this_document_reference(parser: &Parser) -> DerivedReference {
     // cannot be embedded as-is inside this reference's own wrapping `<a>`,
     // so it is sanitized down to plain text first, mirroring Asciidoctor.
     let text = reftext
-        .as_maybe_str()
+        .as_str()
         .filter(|reftext| !reftext.is_empty())
-        .or_else(|| doctitle.as_maybe_str().filter(|title| !title.is_empty()))
+        .or_else(|| doctitle.as_str().filter(|title| !title.is_empty()))
         .map(sanitize_title)
         .unwrap_or_else(|| SELF_REFERENCE_FALLBACK_TEXT.to_string());
 

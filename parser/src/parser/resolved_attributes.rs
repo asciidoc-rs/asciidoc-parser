@@ -276,13 +276,11 @@ impl ResolvedAttributes {
     /// Returns the resolved interpreted value of the named document attribute.
     ///
     /// Mirrors [`Parser::attribute_value`](crate::Parser::attribute_value).
-    pub(crate) fn attribute_value<N: AsRef<str>>(&self, name: N) -> InterpretedValue {
-        let name = name.as_ref();
-
+    pub(crate) fn attribute_value(&self, name: &str) -> Cow<'_, InterpretedValue> {
         // A counter's current value supersedes any earlier value of the
         // attribute of the same name.
         if let Some(value) = self.counter_values.get(name) {
-            return InterpretedValue::Value(value.clone());
+            return Cow::Owned(InterpretedValue::Value(value.clone()));
         }
 
         // An unset `relfilesuffix` reads as the *effective* value of
@@ -299,13 +297,13 @@ impl ResolvedAttributes {
         if self.safe >= SafeMode::Server
             && let Some(masked) = masked_doc_path(name, |n| self.raw_set_value(n))
         {
-            return masked;
+            return Cow::Owned(masked);
         }
 
         // `basebackend` / `filetype` are derived on the fly from the current
         // `backend` (see [`derived_backend_value`]) rather than stored.
         if let Some(value) = derived_backend_value(name, &self.attribute_values) {
-            return value;
+            return Cow::Owned(value);
         }
 
         match self.effective_attribute(name) {
@@ -313,17 +311,18 @@ impl ResolvedAttributes {
                 if let InterpretedValue::Set = av.value
                     && let Some(default) = self.default_attribute_values.get(name)
                 {
-                    InterpretedValue::Value(default.clone())
+                    Cow::Owned(InterpretedValue::Value(default.clone()))
                 } else {
-                    av.value.clone()
+                    Cow::Borrowed(&av.value)
                 }
             }
 
             // A time-dependent attribute is resolved on demand from the
             // reference-time configuration rather than stored in a table.
-            None => self
-                .resolve_datetime_attribute(name)
-                .unwrap_or(InterpretedValue::Unset),
+            None => Cow::Owned(
+                self.resolve_datetime_attribute(name)
+                    .unwrap_or(InterpretedValue::Unset),
+            ),
         }
     }
 
@@ -452,8 +451,7 @@ impl ResolvedAttributes {
     /// not it is set).
     ///
     /// Mirrors [`Parser::has_attribute`](crate::Parser::has_attribute).
-    pub(crate) fn has_attribute<N: AsRef<str>>(&self, name: N) -> bool {
-        let name = name.as_ref();
+    pub(crate) fn has_attribute(&self, name: &str) -> bool {
         if self.counter_values.contains_key(name) {
             return true;
         }
@@ -475,9 +473,7 @@ impl ResolvedAttributes {
     /// Mirrors [`Parser::is_attribute_set`](crate::Parser::is_attribute_set).
     ///
     /// [unset]: https://docs.asciidoctor.org/asciidoc/latest/attributes/unset-attributes/
-    pub(crate) fn is_attribute_set<N: AsRef<str>>(&self, name: N) -> bool {
-        let name = name.as_ref();
-
+    pub(crate) fn is_attribute_set(&self, name: &str) -> bool {
         // A counter always holds a concrete (set) value.
         if self.counter_values.contains_key(name) {
             return true;

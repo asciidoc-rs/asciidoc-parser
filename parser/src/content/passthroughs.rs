@@ -269,7 +269,7 @@ pub(super) static INLINE_STEM_MACRO: LazyLock<Regex> = LazyLock::new(|| {
 /// the `stem` document attribute. Any value other than `latexmath`, `latex`, or
 /// `tex` (including an unset, empty, or unrecognized value) maps to AsciiMath.
 pub(super) fn stem_notation(parser: &Parser) -> StemNotation {
-    match parser.attribute_value("stem").as_maybe_str() {
+    match parser.attribute_value("stem").as_str() {
         Some("latexmath") | Some("latex") | Some("tex") => StemNotation::LatexMath,
         _ => StemNotation::AsciiMath,
     }

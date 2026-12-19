@@ -1,4 +1,4 @@
-use std::sync::Arc;
+use std::{borrow::Cow, sync::Arc};
 
 use crate::{
     document::InterpretedValue,
@@ -78,7 +78,7 @@ impl RenderContext {
     /// Returns the value of the document attribute named `name`, exactly as
     /// [`Parser::attribute_value`] would have answered when this context was
     /// taken.
-    pub fn attribute_value<N: AsRef<str>>(&self, name: N) -> InterpretedValue {
+    pub fn attribute_value(&self, name: &str) -> Cow<'_, InterpretedValue> {
         self.attributes.attribute_value(name)
     }
 
@@ -91,14 +91,14 @@ impl RenderContext {
     /// to tell the two apart.
     ///
     /// [unset]: https://docs.asciidoctor.org/asciidoc/latest/attributes/unset-attributes/
-    pub fn has_attribute<N: AsRef<str>>(&self, name: N) -> bool {
+    pub fn has_attribute(&self, name: &str) -> bool {
         self.attributes.has_attribute(name)
     }
 
     /// Reports whether the document attribute named `name` is set, exactly as
     /// [`Parser::is_attribute_set`] would have answered when this context was
     /// taken.
-    pub fn is_attribute_set<N: AsRef<str>>(&self, name: N) -> bool {
+    pub fn is_attribute_set(&self, name: &str) -> bool {
         self.attributes.is_attribute_set(name)
     }
 

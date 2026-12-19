@@ -14,7 +14,7 @@ track_file!("ref/asciidoc-lang/docs/modules/attributes/pages/document-attributes
 fn assert_default(name: &str, expected: &str) {
     let parser = Parser::default();
     assert_eq!(
-        parser.attribute_value(name).as_maybe_str(),
+        parser.attribute_value(name).as_str(),
         Some(expected),
         "`{name}` should be set by default to `{expected}`"
     );
@@ -28,7 +28,7 @@ fn assert_set_empty(name: &str) {
         "`{name}` should be set by default"
     );
     assert_eq!(
-        parser.attribute_value(name).as_maybe_str(),
+        parser.attribute_value(name).as_str(),
         None,
         "`{name}` should be set by default to an empty value"
     );
@@ -385,12 +385,12 @@ fn safe_mode_attributes() {
         let parser = Parser::default().with_safe_mode(mode);
 
         assert_eq!(
-            parser.attribute_value("safe-mode-level").as_maybe_str(),
+            parser.attribute_value("safe-mode-level").as_str(),
             Some(level),
             "`safe-mode-level` in {name} mode"
         );
         assert_eq!(
-            parser.attribute_value("safe-mode-name").as_maybe_str(),
+            parser.attribute_value("safe-mode-name").as_str(),
             Some(name),
             "`safe-mode-name` in {name} mode"
         );
@@ -404,7 +404,7 @@ fn safe_mode_attributes() {
                     "`{flag}` should be set in {name} mode"
                 );
                 assert_eq!(
-                    parser.attribute_value(flag).as_maybe_str(),
+                    parser.attribute_value(flag).as_str(),
                     None,
                     "`{flag}` should be set to an empty value in {name} mode"
                 );
@@ -420,7 +420,7 @@ fn safe_mode_attributes() {
     // `Secure` is the default safe mode.
     let default = Parser::default();
     assert_eq!(
-        default.attribute_value("safe-mode-name").as_maybe_str(),
+        default.attribute_value("safe-mode-name").as_str(),
         Some("secure")
     );
     assert!(default.is_attribute_set("safe-mode-secure"));
@@ -1338,7 +1338,7 @@ fn relfilesuffix_tracks_outfilesuffix() {
     // tracks) even though it is not stored.
     let parser = Parser::default();
     assert_eq!(
-        parser.attribute_value("relfilesuffix").as_maybe_str(),
+        parser.attribute_value("relfilesuffix").as_str(),
         Some(".html")
     );
     assert!(parser.has_attribute("relfilesuffix"));
@@ -1349,11 +1349,11 @@ fn relfilesuffix_tracks_outfilesuffix() {
     let mut parser = Parser::default();
     let _ = parser.parse("= Title\n:outfilesuffix: .xml\n");
     assert_eq!(
-        parser.attribute_value("outfilesuffix").as_maybe_str(),
+        parser.attribute_value("outfilesuffix").as_str(),
         Some(".xml")
     );
     assert_eq!(
-        parser.attribute_value("relfilesuffix").as_maybe_str(),
+        parser.attribute_value("relfilesuffix").as_str(),
         Some(".xml")
     );
 
@@ -1361,7 +1361,7 @@ fn relfilesuffix_tracks_outfilesuffix() {
     let mut parser = Parser::default();
     let _ = parser.parse("= Title\n:outfilesuffix: .xml\n:relfilesuffix: .adoc\n");
     assert_eq!(
-        parser.attribute_value("relfilesuffix").as_maybe_str(),
+        parser.attribute_value("relfilesuffix").as_str(),
         Some(".adoc")
     );
 
@@ -1371,7 +1371,7 @@ fn relfilesuffix_tracks_outfilesuffix() {
     let mut parser = Parser::default();
     let doc = parser.parse("= Title\n\nSome text.\n\n:relfilesuffix: .adoc\n");
     assert_eq!(
-        parser.attribute_value("relfilesuffix").as_maybe_str(),
+        parser.attribute_value("relfilesuffix").as_str(),
         Some(".adoc")
     );
     assert_eq!(doc.warnings().count(), 0);
@@ -1392,7 +1392,7 @@ fn relfilesuffix_tracks_outfilesuffix_counter_overlay() {
     // `relfilesuffix` must read that overlaid value, not the raw `.html`
     // attribute underneath it.
     let outfilesuffix = parser.attribute_value("outfilesuffix");
-    assert_eq!(outfilesuffix.as_maybe_str(), Some(".htmm"));
+    assert_eq!(outfilesuffix.as_str(), Some(".htmm"));
     assert_eq!(parser.attribute_value("relfilesuffix"), outfilesuffix);
 }
 
@@ -1405,27 +1405,18 @@ fn relfilesuffix_tracks_outfilesuffix_counter_overlay() {
 fn relfilesuffix_tracks_outfilesuffix_on_document() {
     // Default backend: the snapshot reports the `.html` default, present/set.
     let doc = Parser::default().parse("= Title\n\nBody.\n");
-    assert_eq!(
-        doc.attribute_value("relfilesuffix").as_maybe_str(),
-        Some(".html")
-    );
+    assert_eq!(doc.attribute_value("relfilesuffix").as_str(), Some(".html"));
     assert!(doc.has_attribute("relfilesuffix"));
     assert!(doc.is_attribute_set("relfilesuffix"));
 
     // A header-set `outfilesuffix` carries into the snapshot's `relfilesuffix`.
     let doc = Parser::default().parse("= Title\n:outfilesuffix: .xml\n\nBody.\n");
-    assert_eq!(
-        doc.attribute_value("relfilesuffix").as_maybe_str(),
-        Some(".xml")
-    );
+    assert_eq!(doc.attribute_value("relfilesuffix").as_str(), Some(".xml"));
 
     // An explicit `relfilesuffix` in the document wins in the snapshot too.
     let doc =
         Parser::default().parse("= Title\n:outfilesuffix: .xml\n:relfilesuffix: .adoc\n\nBody.\n");
-    assert_eq!(
-        doc.attribute_value("relfilesuffix").as_maybe_str(),
-        Some(".adoc")
-    );
+    assert_eq!(doc.attribute_value("relfilesuffix").as_str(), Some(".adoc"));
 }
 
 #[test]
@@ -1904,9 +1895,7 @@ fn max_attribute_value_size_default_applies_above_unsafe() {
     for mode in [SafeMode::Safe, SafeMode::Server, SafeMode::Secure] {
         let parser = Parser::default().with_safe_mode(mode);
         assert_eq!(
-            parser
-                .attribute_value("max-attribute-value-size")
-                .as_maybe_str(),
+            parser.attribute_value("max-attribute-value-size").as_str(),
             Some("4096"),
             "`max-attribute-value-size` should default to 4096 under {mode:?}"
         );
@@ -1921,9 +1910,7 @@ fn max_attribute_value_size_default_applies_above_unsafe() {
         .with_safe_mode(SafeMode::Unsafe)
         .with_safe_mode(SafeMode::Server);
     assert_eq!(
-        toggled
-            .attribute_value("max-attribute-value-size")
-            .as_maybe_str(),
+        toggled.attribute_value("max-attribute-value-size").as_str(),
         Some("4096"),
     );
 }
@@ -1944,15 +1931,14 @@ fn nested_attribute_expansion_is_bounded_above_unsafe() {
     for mode in [SafeMode::Safe, SafeMode::Server, SafeMode::Secure] {
         let doc = Parser::default().with_safe_mode(mode).parse(&input);
         assert_eq!(
-            doc.attribute_value("a14").as_maybe_str().map(str::len),
+            doc.attribute_value("a14").as_str().map(str::len),
             Some(4096),
             "`a14` should be capped at 4096 bytes under {mode:?}"
         );
 
         // The parsed document reports the same limit the parser applied.
         assert_eq!(
-            doc.attribute_value("max-attribute-value-size")
-                .as_maybe_str(),
+            doc.attribute_value("max-attribute-value-size").as_str(),
             Some("4096"),
         );
     }
@@ -1976,7 +1962,7 @@ fn explicit_max_attribute_value_size_survives_safe_mode_change() {
     let configured = |parser: &Parser| {
         parser
             .attribute_value("max-attribute-value-size")
-            .as_maybe_str()
+            .as_str()
             .map(str::to_owned)
     };
 

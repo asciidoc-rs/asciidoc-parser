@@ -1,6 +1,6 @@
 //! Describes the top-level document structure.
 
-use std::sync::Arc;
+use std::{borrow::Cow, sync::Arc};
 
 use self_cell::self_cell;
 
@@ -164,7 +164,7 @@ impl Document {
 
             parser.sectnumlevels = parser
                 .attribute_value("sectnumlevels")
-                .as_maybe_str()
+                .as_str()
                 .and_then(|s| s.parse::<usize>().ok())
                 .unwrap_or(3);
 
@@ -288,8 +288,8 @@ impl Document {
             // the AST (as Asciidoctor does) and records the warning here, for
             // a renderer to act on.
             if matches!(
-                parser.attribute_value("doctype"),
-                InterpretedValue::Value(ref v) if v == "book"
+                &*parser.attribute_value("doctype"),
+                InterpretedValue::Value(v) if v == "book"
             ) && header.title().is_none()
             {
                 for block in &blocks {
@@ -314,8 +314,8 @@ impl Document {
             // split) and uses the same candidate selection as the renderer, so
             // the two always agree on which block is the candidate.
             if matches!(
-                parser.attribute_value("doctype"),
-                InterpretedValue::Value(ref v) if v == "inline"
+                &*parser.attribute_value("doctype"),
+                InterpretedValue::Value(v) if v == "inline"
             ) && let Some(first) = first_inline_candidate(blocks.iter())
                 && matches!(
                     first.content_model(),
@@ -479,7 +479,7 @@ impl Document {
     /// [document attribute]: https://docs.asciidoctor.org/asciidoc/latest/attributes/document-attributes/
     /// [unset]: https://docs.asciidoctor.org/asciidoc/latest/attributes/unset-attributes/
     /// [`Parser::attribute_value`]: crate::Parser::attribute_value
-    pub fn attribute_value<N: AsRef<str>>(&self, name: N) -> InterpretedValue {
+    pub fn attribute_value(&self, name: &str) -> Cow<'_, InterpretedValue> {
         self.internal
             .borrow_dependent()
             .attributes
@@ -493,7 +493,7 @@ impl Document {
     ///
     /// [document attribute]: https://docs.asciidoctor.org/asciidoc/latest/attributes/document-attributes/
     /// [`Parser::has_attribute`]: crate::Parser::has_attribute
-    pub fn has_attribute<N: AsRef<str>>(&self, name: N) -> bool {
+    pub fn has_attribute(&self, name: &str) -> bool {
         self.internal
             .borrow_dependent()
             .attributes
@@ -509,7 +509,7 @@ impl Document {
     /// [document attribute]: https://docs.asciidoctor.org/asciidoc/latest/attributes/document-attributes/
     /// [unset]: https://docs.asciidoctor.org/asciidoc/latest/attributes/unset-attributes/
     /// [`Parser::is_attribute_set`]: crate::Parser::is_attribute_set
-    pub fn is_attribute_set<N: AsRef<str>>(&self, name: N) -> bool {
+    pub fn is_attribute_set(&self, name: &str) -> bool {
         self.internal
             .borrow_dependent()
             .attributes

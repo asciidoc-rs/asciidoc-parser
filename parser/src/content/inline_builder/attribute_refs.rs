@@ -624,11 +624,11 @@ fn resolve_in_document_order<'nodes, 'src>(
 /// one) is also one `has_attribute` reports as present, so only `Unset` can be
 /// missing. Skipping that second lookup matters here, on every reference.
 fn expansion_len(parser: &Parser, lookup_name: &str) -> Option<usize> {
-    parser.with_attribute_value(lookup_name, |value| match value {
+    match &*parser.attribute_value(lookup_name) {
         InterpretedValue::Value(value) => Some(value.len()),
         InterpretedValue::Set => Some(0),
         InterpretedValue::Unset => None,
-    })
+    }
 }
 
 /// One attribute-reference match at a level, in absolute match-string byte
@@ -1132,14 +1132,14 @@ fn find_attribute_matches(s: &str, parser: &Parser, missing: MissingHandling) ->
         // decides. A present value is measured in place, and copied only when
         // short enough to keep (see `AttributeMatchKind::Expand`). A
         // value-less `Set` attribute substitutes to an empty string.
-        let present = parser.with_attribute_value(&lookup_name, |value| match value {
+        let present = match &*parser.attribute_value(&lookup_name) {
             InterpretedValue::Value(value) => Some((
                 value.len(),
                 (value.len() <= KEPT_VALUE_MAX).then(|| value.clone()),
             )),
             InterpretedValue::Set => Some((0, Some(String::new()))),
             InterpretedValue::Unset => None,
-        });
+        };
 
         let Some((len, value)) = present else {
             // Reported whatever the handling: whether the reference is dropped
@@ -1265,7 +1265,7 @@ fn rebuild_attribute_level<'src>(
                         Some(value) => value.as_str(),
                         None => {
                             looked_up = parser.attribute_value(name);
-                            looked_up.as_maybe_str().unwrap_or_default()
+                            looked_up.as_str().unwrap_or_default()
                         }
                     };
 

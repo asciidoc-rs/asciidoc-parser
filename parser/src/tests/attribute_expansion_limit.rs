@@ -55,7 +55,7 @@ fn the_default_limit_is_64_mib_in_every_safe_mode() {
         assert_eq!(
             parser
                 .attribute_value("max-attribute-expansion-size")
-                .as_maybe_str(),
+                .as_str(),
             Some("67108864"),
             "under {mode:?}"
         );
@@ -112,7 +112,7 @@ fn references_in_attribute_entries_are_charged_too() {
     // paragraph's reference to `a` is refused.
     let doc = parser_with_limit("10").parse(":a: 12345\n:b: {a}{a}\n\n{b}|{a}");
 
-    assert_eq!(doc.attribute_value("b").as_maybe_str(), Some("1234512345"));
+    assert_eq!(doc.attribute_value("b").as_str(), Some("1234512345"));
     assert_eq!(rendered_paragraphs(&doc), ["{b}|{a}"]);
 }
 

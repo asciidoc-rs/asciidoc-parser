@@ -1,4 +1,4 @@
-use std::sync::LazyLock;
+use std::{borrow::Cow, sync::LazyLock};
 
 use regex::Regex;
 
@@ -313,11 +313,40 @@ impl InterpretedValue {
         InterpretedValue::Value(content.rendered.into_string())
     }
 
-    pub(crate) fn as_maybe_str(&self) -> Option<&str> {
+    /// Returns the textual value, or `None` when there is none: a value-less
+    /// [`Set`](Self::Set) attribute or an [`Unset`](Self::Unset) one.
+    ///
+    /// Note that a value-less `Set` attribute substitutes as an empty string
+    /// in an attribute reference; use [`is_set`](Self::is_set) to tell a
+    /// set attribute from an unset one.
+    pub fn as_str(&self) -> Option<&str> {
         match self {
             InterpretedValue::Value(value) => Some(value.as_ref()),
             _ => None,
         }
+    }
+
+    /// Returns `true` unless this is [`Unset`](Self::Unset): that is, for a
+    /// textual [`Value`](Self::Value) (even an empty one) and for a
+    /// value-less [`Set`](Self::Set).
+    pub fn is_set(&self) -> bool {
+        !matches!(self, InterpretedValue::Unset)
+    }
+}
+
+/// Compares the value an attribute lookup such as
+/// [`Parser::attribute_value`](crate::Parser::attribute_value) returns with an
+/// owned [`InterpretedValue`], whether the lookup borrowed or computed it.
+impl PartialEq<InterpretedValue> for Cow<'_, InterpretedValue> {
+    fn eq(&self, other: &InterpretedValue) -> bool {
+        **self == *other
+    }
+}
+
+/// The mirror image of the `Cow<'_, InterpretedValue>` comparison above.
+impl PartialEq<Cow<'_, InterpretedValue>> for InterpretedValue {
+    fn eq(&self, other: &Cow<'_, InterpretedValue>) -> bool {
+        *self == **other
     }
 }
 

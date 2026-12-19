@@ -29,22 +29,13 @@ That means that any inline formatting in an attribute value isn't interpreted be
     let _ = parser.parse(":special_chars: <tag_this>\n:y: yes\n:answer: {y}\n:format: *bold*");
 
     assert_eq!(
-        parser
-            .attribute_value("special_chars")
-            .as_maybe_str()
-            .unwrap(),
+        parser.attribute_value("special_chars").as_str().unwrap(),
         "&lt;tag_this&gt;"
     );
 
-    assert_eq!(
-        parser.attribute_value("answer").as_maybe_str().unwrap(),
-        "yes"
-    );
+    assert_eq!(parser.attribute_value("answer").as_str().unwrap(), "yes");
 
-    assert_eq!(
-        parser.attribute_value("format").as_maybe_str().unwrap(),
-        "*bold*"
-    );
+    assert_eq!(parser.attribute_value("format").as_str().unwrap(), "*bold*");
 }
 
 mod change_subs_when_assigning {
@@ -84,10 +75,7 @@ This might be useful if you're referencing the attribute in a place that depends
         let mut parser = Parser::default();
         let _ = parser.parse(":cols: pass:[.>2,.>4]");
 
-        assert_eq!(
-            parser.attribute_value("cols").as_maybe_str().unwrap(),
-            ".>2,.>4"
-        );
+        assert_eq!(parser.attribute_value("cols").as_str().unwrap(), ".>2,.>4");
     }
 
     #[test]
@@ -121,7 +109,7 @@ You can inspect the value stored in an attribute using this trick:
         );
 
         assert_eq!(
-            parser.attribute_value("app-name").as_maybe_str().unwrap(),
+            parser.attribute_value("app-name").as_str().unwrap(),
             "MyApp<sup>2</sup>"
         );
 
@@ -205,7 +193,7 @@ If the macro is absent, the value is processed with the header substitution grou
             .parse(":app-name: pass:q[MyApp^2^]\n\n[subs=attributes+]\n------\n{app-name}\n------");
 
         assert_eq!(
-            parser.attribute_value("app-name").as_maybe_str().unwrap(),
+            parser.attribute_value("app-name").as_str().unwrap(),
             "MyApp<sup>2</sup>"
         );
 
@@ -427,7 +415,7 @@ This strategy is akin to post-processing the attribute value.
     let doc = parser.parse(":app-name: MyApp^2^\n\n[subs=\"specialchars,attributes,quotes,replacements,macros,post_replacements\"]\nThe application is called {app-name}.");
 
     assert_eq!(
-        parser.attribute_value("app-name").as_maybe_str().unwrap(),
+        parser.attribute_value("app-name").as_str().unwrap(),
         "MyApp^2^"
     );
 
