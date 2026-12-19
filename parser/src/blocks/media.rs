@@ -319,13 +319,15 @@ impl<'src> MediaBlock<'src> {
         let explicit_alt = self
             .macro_attrlist
             .named_or_positional_attribute("alt", 1)
+            .map(|attr| attr.value())
+            .filter(|alt| !alt.is_empty())
             .or_else(|| {
                 self.meta
                     .attrlist()
                     .and_then(|attrlist| attrlist.nth_attribute(1))
-            })
-            .map(|attr| attr.value())
-            .filter(|alt| !alt.is_empty());
+                    .map(|attr| attr.value())
+                    .filter(|alt| !alt.is_empty())
+            });
 
         if let Some(alt) = explicit_alt {
             let subs = SubstitutionGroup::Custom(vec![
@@ -1188,6 +1190,18 @@ mod tests {
             assert_eq!(
                 alt_of("[Block alt]\nimage::tiger.png[Macro alt]").as_deref(),
                 Some("Macro alt")
+            );
+        }
+
+        #[test]
+        fn empty_macro_alt_falls_back_to_block_attrlist() {
+            assert_eq!(
+                alt_of("[Block alt]\nimage::tiger.png[alt=\"\"]").as_deref(),
+                Some("Block alt")
+            );
+            assert_eq!(
+                alt_of("[Block alt]\nimage::tiger.png[,200]").as_deref(),
+                Some("Block alt")
             );
         }
 
