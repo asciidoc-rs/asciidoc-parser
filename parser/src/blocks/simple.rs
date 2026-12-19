@@ -357,7 +357,12 @@ impl<'src> SimpleBlock<'src> {
     pub(crate) fn is_comment_only(&self) -> bool {
         self.style == SimpleBlockStyle::Paragraph
             && self.content.is_empty()
-            && self.content.original().starts_with("//")
+            && self
+                .content
+                .original()
+                .data()
+                .lines()
+                .all(|line| line.starts_with("//") && !line.starts_with("///"))
     }
 }
 

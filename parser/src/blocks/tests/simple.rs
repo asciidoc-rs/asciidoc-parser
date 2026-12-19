@@ -1801,6 +1801,21 @@ mod standalone_comment {
     }
 
     #[test]
+    fn comment_above_text_that_renders_nothing_is_kept() {
+        // A paragraph whose only text renders to nothing (a concealed index
+        // term, an attribute that expands to nothing) is not a comment, even
+        // when a comment line comes first.
+        for middle in ["// note\n(((coffee)))", "// note\n{empty}"] {
+            let doc = Parser::default().parse(&format!("first\n\n{middle}\n\nsecond\n"));
+            assert_eq!(
+                sources(doc.child_blocks()),
+                ["first", middle, "second"],
+                "middle: {middle:?}"
+            );
+        }
+    }
+
+    #[test]
     fn comment_with_metadata_is_kept() {
         // Metadata above a comment with nothing below it to decorate stays on
         // the comment, so the comment keeps its block.
