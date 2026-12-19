@@ -106,7 +106,7 @@ The goal of this crate is to parse AsciiDoc the way [Asciidoctor](https://asciid
 
 **Asciidoctor version.** The crate tracks one Asciidoctor release (currently 2.0.26, reported as the `asciidoctor-version` attribute). Moving to a newer Asciidoctor release is a minor version change. Output changes that come with it follow the parse-output rule; any Rust API break it needs follows the usual major-version rule.
 
-**Minimum supported Rust version (MSRV).** The MSRV is set by `rust-version` in `Cargo.toml` (currently 1.88.0) and is tested in CI. After 1.0.0, raising the MSRV is a minor version change, never a patch, and the new MSRV will be a Rust release that has been out for at least six months.
+**Minimum supported Rust version (MSRV).** The MSRV is set by `rust-version` in `Cargo.toml` (currently 1.88.0) and is tested in CI. After 1.0.0, raising the MSRV is a minor version change, never a patch, and the new MSRV will be at least two minor versions behind the current stable Rust release. For example, when the current stable release is Rust 1.100, the MSRV can be raised to 1.98 at the latest.
 
 ## Why do this?
 
