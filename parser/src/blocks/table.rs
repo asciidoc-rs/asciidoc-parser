@@ -186,7 +186,7 @@ impl<'src> TableBlock<'src> {
     /// therefore always empty. To reach the blocks inside AsciiDoc cells, use
     /// [`FindBlocks::find_blocks`](crate::blocks::FindBlocks::find_blocks) with
     /// [`BlockSelector::traverse_documents`](crate::blocks::BlockSelector::traverse_documents).
-    pub fn child_blocks(&self) -> ChildBlocks<'_> {
+    pub fn child_blocks(&self) -> ChildBlocks<'_, 'src> {
         ChildBlocks::empty()
     }
 

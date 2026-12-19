@@ -142,7 +142,7 @@ impl<'src> QuoteBlock<'src> {
     /// [`FindBlocks`](crate::blocks::FindBlocks).
     ///
     /// [`Document`]: crate::Document
-    pub fn child_blocks(&self) -> ChildBlocks<'_> {
+    pub fn child_blocks(&self) -> ChildBlocks<'_, '_> {
         ChildBlocks::from_slice(self.blocks())
     }
 
