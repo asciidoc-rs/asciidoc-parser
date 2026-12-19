@@ -165,7 +165,7 @@ impl<'src> RawDelimitedBlock<'src> {
         // `literal`) set on it turns the block into a verbatim raw
         // block. Every other delimiter must be at least four characters
         // long.
-        let (content_model, context, mut substitution_group) = if delimiter_data == "--" {
+        let (content_model, context, substitution_group) = if delimiter_data == "--" {
             // A plain or compound-styled open block returns `None` here and is
             // handled by `CompoundDelimitedBlock` instead.
             open_block_verbatim_masquerade(metadata.attrlist.as_ref())?
@@ -292,26 +292,59 @@ impl<'src> RawDelimitedBlock<'src> {
         // A source block (resolved above) falls back to the `source-indent`
         // document attribute when it has no `indent` attribute of its own.
 
-        // Build the block's content from its source span, applying the
-        // verbatim `indent`/`tabsize` adjustments (and recording a warning for
-        // any width that had to be clamped).
+        // Build the block's finished content from its source span, and resolve
+        // its effective substitution group. Both return paths below — a closed
+        // block and an unterminated one, which (as in Asciidoctor) runs to the
+        // end of the document — go through this one function, so they process
+        // their content identically.
         let mut warnings: Vec<Warning<'src>> = vec![];
-        let mut build_content = |span: Span<'src>| -> Content<'src> {
-            if content_model != ContentModel::Verbatim {
-                return span.into();
+        let mut finish_content = |span: Span<'src>| -> (Content<'src>, SubstitutionGroup) {
+            // Apply the verbatim `indent`/`tabsize` adjustments, recording a
+            // warning for any width that had to be clamped.
+            let mut content = match content_model {
+                ContentModel::Verbatim => {
+                    match adjust_verbatim_indentation(
+                        span.data(),
+                        attrlist.as_ref(),
+                        is_source,
+                        parser,
+                    ) {
+                        Some((text, clamped)) => {
+                            warnings.extend(
+                                clamped
+                                    .into_iter()
+                                    .map(|warning| Warning::new(delimiter.item, warning)),
+                            );
+                            Content::from_filtered(span, text)
+                        }
+                        None => span.into(),
+                    }
+                }
+                _ => span.into(),
+            };
+
+            // A comment block (`////` or a `[comment]` open block) is never
+            // interpreted, so a `subs` attribute must not override its (empty)
+            // substitution group; every other raw context honors a `subs`
+            // override.
+            let substitution_group = if context == "comment" {
+                substitution_group.clone()
+            } else {
+                substitution_group.override_via_attrlist(attrlist.as_ref(), Some(parser))
+            };
+
+            substitution_group.apply(&mut content, parser, attrlist.as_ref());
+
+            // As in Asciidoctor's `Block#content`, a verbatim or raw block's
+            // content loses its leading and trailing blank lines once the
+            // substitutions have run, so a line that only becomes empty
+            // through them (`{empty}`) goes too. A comment block is never
+            // rendered, so its retained text is left as written.
+            if context != "comment" {
+                content.strip_blank_edge_lines(parser);
             }
 
-            match adjust_verbatim_indentation(span.data(), attrlist.as_ref(), is_source, parser) {
-                Some((text, clamped)) => {
-                    warnings.extend(
-                        clamped
-                            .into_iter()
-                            .map(|warning| Warning::new(delimiter.item, warning)),
-                    );
-                    Content::from_filtered(span, text)
-                }
-                None => span.into(),
-            }
+            (content, substitution_group)
         };
 
         let content_start = delimiter.after;
@@ -320,29 +353,8 @@ impl<'src> RawDelimitedBlock<'src> {
         while !next.is_empty() {
             let line = next.take_normalized_line();
             if line.item.data() == close_delimiter {
-                let content = content_start.trim_remainder(next).trim_trailing_line_end();
-
-                let mut content = build_content(content);
-
-                // A comment block (`////` or a `[comment]` open block) is never
-                // interpreted, so a `subs` attribute must not override its
-                // (empty) substitution group; every other raw context honors a
-                // `subs` override.
-                if context != "comment" {
-                    substitution_group =
-                        substitution_group.override_via_attrlist(attrlist.as_ref(), Some(parser));
-                }
-
-                substitution_group.apply(&mut content, parser, attrlist.as_ref());
-
-                // As in Asciidoctor's `Block#content`, a verbatim or raw
-                // block's content loses its leading and trailing blank lines
-                // once the substitutions have run, so a line that only becomes
-                // empty through them (`{empty}`) goes too. A comment block is
-                // never rendered, so its retained text is left as written.
-                if context != "comment" {
-                    content.strip_blank_edge_lines(parser);
-                }
+                let (content, substitution_group) =
+                    finish_content(content_start.trim_remainder(next).trim_trailing_line_end());
 
                 return Some(MatchAndWarnings {
                     item: Some(MatchedItem {
@@ -373,7 +385,8 @@ impl<'src> RawDelimitedBlock<'src> {
             next = line.after;
         }
 
-        let content = build_content(content_start.trim_remainder(next).trim_trailing_line_end());
+        let (content, substitution_group) =
+            finish_content(content_start.trim_remainder(next).trim_trailing_line_end());
 
         warnings.insert(
             0,
