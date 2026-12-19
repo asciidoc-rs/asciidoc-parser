@@ -112,7 +112,10 @@ pub struct Origin<'a> {
 /// Describes how a preprocessed line relates to the origin line it maps to, so
 /// a consumer can tell whether a column (and the line content itself) can be
 /// trusted to match the original file.
+///
+/// This enum is `non_exhaustive`: a host matching on it needs a catch-all arm.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[non_exhaustive]
 pub enum Fidelity {
     /// The preprocessed line is byte-for-byte identical to the origin line. Its
     /// line and column map straight back to the original file.

@@ -177,6 +177,25 @@ impl std::fmt::Display for Warning<'_> {
 ///
 /// This enum is `non_exhaustive`: new conditions are recognized as the parser
 /// grows, so a host matching on it needs a catch-all arm.
+///
+/// Every variant that carries a payload does so in named fields, and each such
+/// variant is itself `non_exhaustive`, so a later release can attach more
+/// context to a warning without breaking a host's patterns. A pattern outside
+/// this crate therefore names the fields it reads and ends with `..`:
+///
+/// ```
+/// use asciidoc_parser::warnings::WarningKind;
+///
+/// fn duplicated_id(kind: &WarningKind) -> Option<&str> {
+///     match kind {
+///         WarningKind::DuplicateId { id, .. } => Some(id),
+///         _ => None,
+///     }
+/// }
+///
+/// let doc = asciidoc_parser::Parser::default().parse("[#a]\nOne.\n\n[#a]\nTwo.\n");
+/// assert!(doc.warnings().any(|w| duplicated_id(&w.kind) == Some("a")));
+/// ```
 #[derive(Clone, Eq, Error, Hash, PartialEq)]
 #[non_exhaustive]
 pub enum WarningKind {
@@ -255,13 +274,21 @@ pub enum WarningKind {
 
     /// The document tried to set an attribute that the API caller locked when
     /// it configured the parser. The field is the attribute name.
-    #[error("attribute {0:?} can not be modified by document")]
-    AttributeValueIsLocked(String),
+    #[error("attribute {name:?} can not be modified by document")]
+    #[non_exhaustive]
+    AttributeValueIsLocked {
+        /// The name of the locked attribute.
+        name: String,
+    },
 
     /// An ID was assigned to an element when an earlier element had already
     /// registered it. The field is the duplicated ID.
-    #[error("duplicate ID: {0:?} is already registered")]
-    DuplicateId(String),
+    #[error("duplicate ID: {id:?} is already registered")]
+    #[non_exhaustive]
+    DuplicateId {
+        /// The duplicated ID.
+        id: String,
+    },
 
     /// A level-0 section heading (`= Title`) was found somewhere other than the
     /// document header, where this crate does not support it.
@@ -270,47 +297,93 @@ pub enum WarningKind {
 
     /// A section heading skipped one or more levels below its parent. The
     /// fields are the expected level and the level actually found.
-    #[error("section heading level skipped (expected {0}, found {1})")]
-    SectionHeadingLevelSkipped(usize, usize),
+    #[error("section heading level skipped (expected {expected}, found {found})")]
+    #[non_exhaustive]
+    SectionHeadingLevelSkipped {
+        /// The level expected at this point in the document.
+        expected: usize,
+
+        /// The level actually found.
+        found: usize,
+    },
 
     /// A section heading nests deeper than the deepest supported level. The
     /// field is the level found.
-    #[error("section heading level exceeds maximum (maximum 5, found {0})")]
-    SectionHeadingLevelExceedsMaximum(usize),
+    #[error("section heading level exceeds maximum (maximum 5, found {level})")]
+    #[non_exhaustive]
+    SectionHeadingLevelExceedsMaximum {
+        /// The level found.
+        level: usize,
+    },
 
     /// A `leveloffset` shifted a section heading outside the supported range,
     /// so its level was clamped. The fields are the offset level and the level
     /// it was clamped to.
-    #[error("section heading level {0} is outside the supported range 1-5; clamped to {1}")]
-    SectionHeadingLevelOutOfRange(i32, usize),
+    #[error(
+        "section heading level {level} is outside the supported range 1-5; clamped to {clamped}"
+    )]
+    #[non_exhaustive]
+    SectionHeadingLevelOutOfRange {
+        /// The heading level after `leveloffset` was applied.
+        level: i32,
+
+        /// The supported level it was clamped to.
+        clamped: usize,
+    },
 
     /// A `leveloffset` is so large (or so negative) that no authored heading
     /// level could land inside the supported range. The field is the offset.
-    #[error("leveloffset {0} places every section heading outside the supported range 1-5")]
-    LeveloffsetExcludesAllHeadingLevels(i32),
+    #[error("leveloffset {offset} places every section heading outside the supported range 1-5")]
+    #[non_exhaustive]
+    LeveloffsetExcludesAllHeadingLevels {
+        /// The offending `leveloffset`.
+        offset: i32,
+    },
 
     /// A special section that does not support nested sections (a `glossary`,
     /// `bibliography`, `colophon`, `dedication`, or `index` section) contains a
     /// subsection. The field is the section's style name. Mirrors Asciidoctor,
     /// which permits subsections only within the `appendix`, `preface`, and
     /// `abstract` special sections.
-    #[error("{0} sections do not support nested sections")]
-    SpecialSectionCannotHaveNestedSections(String),
+    #[error("{style} sections do not support nested sections")]
+    #[non_exhaustive]
+    SpecialSectionCannotHaveNestedSections {
+        /// The special section's style name.
+        style: String,
+    },
 
     /// An explicitly-numbered list item does not continue the sequence its list
     /// established. The fields are the expected and actual indexes.
-    #[error("list item index: expected {0}, got {1}")]
-    ListItemOutOfSequence(String, String),
+    #[error("list item index: expected {expected}, got {actual}")]
+    #[non_exhaustive]
+    ListItemOutOfSequence {
+        /// The index the list's sequence called for.
+        expected: String,
+
+        /// The index actually written.
+        actual: String,
+    },
 
     /// A callout list item has no matching callout marker in the verbatim block
     /// it annotates. The field is the callout number.
-    #[error("no callout found for <{0}>")]
-    NoCalloutFound(usize),
+    #[error("no callout found for <{number}>")]
+    #[non_exhaustive]
+    NoCalloutFound {
+        /// The callout number.
+        number: usize,
+    },
 
     /// A callout list item does not continue the sequence its list established.
     /// The fields are the expected and actual indexes.
-    #[error("callout list item index: expected {0}, got {1}")]
-    CalloutListItemOutOfSequence(usize, usize),
+    #[error("callout list item index: expected {expected}, got {actual}")]
+    #[non_exhaustive]
+    CalloutListItemOutOfSequence {
+        /// The index the list's sequence called for.
+        expected: usize,
+
+        /// The index actually written.
+        actual: usize,
+    },
 
     /// A table row holds more cells than the table's column count allows; the
     /// surplus cell is dropped.
@@ -335,52 +408,90 @@ pub enum WarningKind {
     /// A table asks for more columns than the parser allows — through its
     /// `cols` attribute, or through the spans and duplication factors of its
     /// first row — so the column count is clamped to the limit (1,000).
-    #[error("table column count exceeds the limit of {0}; clamping to the limit")]
-    TableColumnCountClamped(usize),
+    #[error("table column count exceeds the limit of {limit}; clamping to the limit")]
+    #[non_exhaustive]
+    TableColumnCountClamped {
+        /// The limit in effect.
+        limit: usize,
+    },
 
     /// An attribute reference (`{name}`) names an attribute that is not set,
     /// under `attribute-missing=warn`. The field is the attribute name.
-    #[error("skipping reference to missing attribute: {0}")]
-    SkippingReferenceToMissingAttribute(String),
+    #[error("skipping reference to missing attribute: {name}")]
+    #[non_exhaustive]
+    SkippingReferenceToMissingAttribute {
+        /// The name of the missing attribute.
+        name: String,
+    },
 
     /// A `stem:` macro named a substitution type that is not recognized. The
     /// field is the unrecognized name.
-    #[error("invalid substitution type for stem macro: {0}")]
-    InvalidSubstitutionTypeForStemMacro(String),
+    #[error("invalid substitution type for stem macro: {subs}")]
+    #[non_exhaustive]
+    InvalidSubstitutionTypeForStemMacro {
+        /// The unrecognized substitution name.
+        subs: String,
+    },
 
     /// A passthrough macro (`pass:`) named a substitution type that is not
     /// recognized. The field is the unrecognized name.
-    #[error("invalid substitution type for passthrough macro: {0}")]
-    InvalidSubstitutionTypeForPassthroughMacro(String),
+    #[error("invalid substitution type for passthrough macro: {subs}")]
+    #[non_exhaustive]
+    InvalidSubstitutionTypeForPassthroughMacro {
+        /// The unrecognized substitution name.
+        subs: String,
+    },
 
     /// One or more unrecognized substitution names in a block's `subs`
     /// attribute. The names are joined with `", "`; any recognized names in
     /// the same list are still honored.
-    #[error("invalid substitution type for block: {0}")]
-    InvalidSubstitutionTypeForBlock(String),
+    #[error("invalid substitution type for block: {subs}")]
+    #[non_exhaustive]
+    InvalidSubstitutionTypeForBlock {
+        /// The unrecognized names, joined with `", "`.
+        subs: String,
+    },
 
     /// A footnote reference (`footnote:id[]`) names an ID that was never
     /// defined by an earlier footnote.
-    #[error("invalid footnote reference: {0}")]
-    InvalidFootnoteReference(String),
+    #[error("invalid footnote reference: {id}")]
+    #[non_exhaustive]
+    InvalidFootnoteReference {
+        /// The footnote ID that was referenced.
+        id: String,
+    },
 
     /// The deprecated `footnoteref:[…]` macro was used outside compatibility
     /// mode. The footnote macro with a target should be used instead.
-    #[error("found deprecated footnoteref macro: {0}; use footnote macro with target instead")]
-    DeprecatedFootnoterefMacro(String),
+    #[error(
+        "found deprecated footnoteref macro: {macro_text}; use footnote macro with target instead"
+    )]
+    #[non_exhaustive]
+    DeprecatedFootnoterefMacro {
+        /// The macro as written.
+        macro_text: String,
+    },
 
     /// An `include::` directive named a file that the configured include file
     /// handler could not resolve. The field is the target as written.
-    #[error("include file not found: {0}")]
-    IncludeFileNotFound(String),
+    #[error("include file not found: {target}")]
+    #[non_exhaustive]
+    IncludeFileNotFound {
+        /// The target as written.
+        target: String,
+    },
 
     /// An `include::` directive named a file that exists but the configured
     /// include file handler could not read (for example a permission or other
     /// IO error). The field is the target as written. Asciidoctor distinguishes
     /// this from [`IncludeFileNotFound`](Self::IncludeFileNotFound), logging
     /// `include file not readable` rather than `include file not found`.
-    #[error("include file not readable: {0}")]
-    IncludeFileNotReadable(String),
+    #[error("include file not readable: {target}")]
+    #[non_exhaustive]
+    IncludeFileNotReadable {
+        /// The target as written.
+        target: String,
+    },
 
     /// An `include::` directive named a file that the configured include file
     /// handler found and read but which is not valid UTF-8, and which the
@@ -391,15 +502,23 @@ pub enum WarningKind {
     /// include and records this warning instead. This is distinct from
     /// [`NonUtf8IncludeEncoding`](Self::NonUtf8IncludeEncoding), which reports
     /// an unsupported `encoding` request for content the handler *did* return.
-    #[error("include file not decodable (invalid byte sequence in UTF-8): {0}")]
-    IncludeFileNotDecodable(String),
+    #[error("include file not decodable (invalid byte sequence in UTF-8): {target}")]
+    #[non_exhaustive]
+    IncludeFileNotDecodable {
+        /// The target as written.
+        target: String,
+    },
 
     /// An include directive's target referenced a missing attribute while
     /// `attribute-missing` was set to `warn`, so the directive was dropped
     /// without being resolved. (Under `drop-line` the directive line is
     /// removed silently instead.) The field is the directive as written.
-    #[error("include dropped due to missing attribute: {0}")]
-    IncludeDroppedDueToMissingAttribute(String),
+    #[error("include dropped due to missing attribute: {directive}")]
+    #[non_exhaustive]
+    IncludeDroppedDueToMissingAttribute {
+        /// The directive as written.
+        directive: String,
+    },
 
     /// An include directive was not expanded because the file containing it
     /// already sits at the maximum include depth (the `max-include-depth`
@@ -407,8 +526,12 @@ pub enum WarningKind {
     /// attribute). The field is the relative maximum in effect — the number of
     /// levels that were permitted below the file that established the limit —
     /// matching the number Asciidoctor reports.
-    #[error("maximum include depth of {0} exceeded")]
-    MaxIncludeDepthExceeded(usize),
+    #[error("maximum include depth of {limit} exceeded")]
+    #[non_exhaustive]
+    MaxIncludeDepthExceeded {
+        /// The limit in effect.
+        limit: usize,
+    },
 
     /// An include directive was not expanded because the document had already
     /// resolved as many include directives as the `max-include-count`
@@ -418,8 +541,12 @@ pub enum WarningKind {
     /// further include directive is expanded and this warning is recorded only
     /// once, at the first directive that was refused. The field is the limit
     /// in effect.
-    #[error("maximum include count of {0} exceeded")]
-    MaxIncludeCountExceeded(usize),
+    #[error("maximum include count of {limit} exceeded")]
+    #[non_exhaustive]
+    MaxIncludeCountExceeded {
+        /// The limit in effect.
+        limit: usize,
+    },
 
     /// An include directive was not expanded because merging its content would
     /// have taken the total size of all included content past the
@@ -427,16 +554,24 @@ pub enum WarningKind {
     /// [`MaxIncludeCountExceeded`](Self::MaxIncludeCountExceeded), no further
     /// include directive is expanded once the limit is reached, and this
     /// warning is recorded only once. The field is the limit in bytes.
-    #[error("maximum include size of {0} bytes exceeded")]
-    MaxIncludeSizeExceeded(usize),
+    #[error("maximum include size of {limit} bytes exceeded")]
+    #[non_exhaustive]
+    MaxIncludeSizeExceeded {
+        /// The limit in effect, in bytes.
+        limit: usize,
+    },
 
     /// An AsciiDoc include directive was not expanded because the same target,
     /// with the same attribute list, is already being included further up the
     /// current include path, so expanding it would recurse until
     /// `max-include-depth` stopped it. The directive line is left in place.
     /// The field is the target as resolved against the including file.
-    #[error("recursive include skipped: {0}")]
-    RecursiveInclude(String),
+    #[error("recursive include skipped: {target}")]
+    #[non_exhaustive]
+    RecursiveInclude {
+        /// The target as written.
+        target: String,
+    },
 
     /// Block parsing reached the maximum nesting depth (the `max-block-nesting`
     /// attribute, default 32, API-only) before the innermost content was
@@ -445,8 +580,12 @@ pub enum WarningKind {
     /// body, a table cell, or a nested list each parse on a fresh call stack —
     /// so a crafted document cannot overflow the stack and abort the process.
     /// The field is the limit in effect.
-    #[error("maximum block nesting depth of {0} exceeded")]
-    MaxBlockNestingExceeded(usize),
+    #[error("maximum block nesting depth of {limit} exceeded")]
+    #[non_exhaustive]
+    MaxBlockNestingExceeded {
+        /// The limit in effect.
+        limit: usize,
+    },
 
     /// A passthrough body asked for the `macros` substitution, and so would be
     /// built again by its own nested build, while that many passthrough bodies
@@ -456,8 +595,12 @@ pub enum WarningKind {
     /// body is substituted with every step it asked for *except* `macros` (so
     /// no passthrough inside it is extracted) instead of being descended into.
     /// The field is the limit in effect.
-    #[error("maximum passthrough nesting depth of {0} exceeded")]
-    MaxPassthroughNestingExceeded(usize),
+    #[error("maximum passthrough nesting depth of {limit} exceeded")]
+    #[non_exhaustive]
+    MaxPassthroughNestingExceeded {
+        /// The limit in effect.
+        limit: usize,
+    },
 
     /// An attribute reference was left unexpanded because splicing its value
     /// in would have taken the total size of all attribute values spliced into
@@ -469,8 +612,12 @@ pub enum WarningKind {
     /// stays as literal text (`{name}`), and this warning is recorded only
     /// once, at the first reference that was refused. The field is the limit
     /// in bytes.
-    #[error("maximum attribute expansion size of {0} bytes exceeded")]
-    MaxAttributeExpansionExceeded(usize),
+    #[error("maximum attribute expansion size of {limit} bytes exceeded")]
+    #[non_exhaustive]
+    MaxAttributeExpansionExceeded {
+        /// The limit in effect, in bytes.
+        limit: usize,
+    },
 
     /// An `indent` or `tabsize` attribute named a width larger than the parser
     /// allows. This covers an include directive's `indent` attribute, a
@@ -486,63 +633,112 @@ pub enum WarningKind {
     /// `tabsize`); the second is the maximum that was used instead. This is a
     /// safety limit with no counterpart in Ruby Asciidoctor, which honors any
     /// width.
-    #[error("{0} value exceeds the maximum of {1}; using {1}")]
-    IndentWidthClamped(String, usize),
+    #[error("{attribute} value exceeds the maximum of {maximum}; using {maximum}")]
+    #[non_exhaustive]
+    IndentWidthClamped {
+        /// The attribute name (`indent` or `tabsize`).
+        attribute: String,
+
+        /// The maximum width that was used instead.
+        maximum: usize,
+    },
 
     /// An include directive specified an `encoding` attribute whose value is
     /// not UTF-8. The parser only handles UTF-8 content, so the requested
     /// encoding cannot be honored.
-    #[error("include encoding is not supported (only UTF-8 is supported): {0}")]
-    NonUtf8IncludeEncoding(String),
+    #[error("include encoding is not supported (only UTF-8 is supported): {encoding}")]
+    #[non_exhaustive]
+    NonUtf8IncludeEncoding {
+        /// The requested encoding.
+        encoding: String,
+    },
 
     /// A conditional preprocessor directive (`ifdef`, `ifndef`, `ifeval`, or
     /// `endif`) is malformed. The first field is the specific reason (e.g.
     /// `missing target`, `target not permitted`, `missing expression`, `invalid
     /// expression`, `text not permitted`); the second is the offending
     /// directive as written.
-    #[error("malformed preprocessor directive - {0}: {1}")]
-    MalformedConditionalDirective(String, String),
+    #[error("malformed preprocessor directive - {reason}: {directive}")]
+    #[non_exhaustive]
+    MalformedConditionalDirective {
+        /// The specific reason the directive is malformed.
+        reason: String,
+
+        /// The offending directive as written.
+        directive: String,
+    },
 
     /// An `endif` preprocessor directive was found with no matching open
     /// conditional. The field is the offending directive as written.
-    #[error("unmatched preprocessor directive: {0}")]
-    UnmatchedConditionalDirective(String),
+    #[error("unmatched preprocessor directive: {directive}")]
+    #[non_exhaustive]
+    UnmatchedConditionalDirective {
+        /// The offending directive as written.
+        directive: String,
+    },
 
     /// An `endif` preprocessor directive names a different target than the
     /// conditional it would close. The field is the offending directive as
     /// written.
-    #[error("mismatched preprocessor directive: {0}")]
-    MismatchedConditionalDirective(String),
+    #[error("mismatched preprocessor directive: {directive}")]
+    #[non_exhaustive]
+    MismatchedConditionalDirective {
+        /// The offending directive as written.
+        directive: String,
+    },
 
     /// A conditional preprocessor directive (`ifdef`, `ifndef`, or `ifeval`)
     /// was opened but never closed by a matching `endif`. The field is the
     /// opening directive as written.
-    #[error("detected unterminated preprocessor conditional directive: {0}")]
-    UnterminatedConditionalDirective(String),
+    #[error("detected unterminated preprocessor conditional directive: {directive}")]
+    #[non_exhaustive]
+    UnterminatedConditionalDirective {
+        /// The offending directive as written.
+        directive: String,
+    },
 
     /// One or more tags named by an include directive's `tag` / `tags`
     /// attribute were never found in the include file. The field is the
     /// pre-formatted, pluralized subject — `tag '<name>'` for a single missing
     /// tag, or `tags '<name>, <name>'` (comma-joined, in the order specified)
     /// for several.
-    #[error("{0} not found in include file")]
-    IncludeTagNotFound(String),
+    #[error("{tags} not found in include file")]
+    #[non_exhaustive]
+    IncludeTagNotFound {
+        /// The pre-formatted, pluralized subject naming the missing tag(s).
+        tags: String,
+    },
 
     /// A tagged region in an include file was opened by a `tag::` directive but
     /// never closed. The field is the unclosed tag name.
-    #[error("detected unclosed tag in include file: {0}")]
-    IncludeTagUnclosed(String),
+    #[error("detected unclosed tag in include file: {tag}")]
+    #[non_exhaustive]
+    IncludeTagUnclosed {
+        /// The unclosed tag name.
+        tag: String,
+    },
 
     /// An `end::` tag directive in an include file names a different tag than
     /// the region currently open. The first field is the expected (open) tag,
     /// the second is the tag actually found.
-    #[error("mismatched end tag in include file (expected {0} but found {1})")]
-    IncludeTagMismatchedEnd(String, String),
+    #[error("mismatched end tag in include file (expected {expected} but found {found})")]
+    #[non_exhaustive]
+    IncludeTagMismatchedEnd {
+        /// The tag of the region currently open.
+        expected: String,
+
+        /// The tag the `end::` directive names.
+        found: String,
+    },
 
     /// An `end::` tag directive in an include file was found with no
     /// corresponding open region. The field is the unexpected tag name.
-    #[error("unexpected end tag in include file: {0}")]
-    IncludeTagUnexpectedEnd(String),
+    #[error("unexpected end tag in include file: {tag}")]
+    #[non_exhaustive]
+    IncludeTagUnexpectedEnd {
+        /// The unexpected tag name.
+        tag: String,
+    },
 
     /// An `[abstract]` block was found as a direct child of a document without
     /// a doctitle when the doctype is `book`. Asciidoctor excludes such a
@@ -560,16 +756,24 @@ pub enum WarningKind {
     /// Asciidoctor reports this only in verbose (pedantic) mode, since a
     /// reference to an anchor that is not stored in the parse tree can be a
     /// false positive.
-    #[error("possible invalid reference: {0}")]
-    PossibleInvalidReference(String),
+    #[error("possible invalid reference: {target}")]
+    #[non_exhaustive]
+    PossibleInvalidReference {
+        /// The target as written.
+        target: String,
+    },
 
     /// An explicit `link:` macro named a target whose URI scheme can execute
     /// script (`javascript:`, `data:`, or `vbscript:`). The macro is not turned
     /// into a link; it is left as literal source text instead. The field is the
     /// target exactly as written. This is a security measure with no
     /// counterpart in Ruby Asciidoctor.
-    #[error("rejected link with potentially unsafe scheme (rendered as text): {0}")]
-    UnsafeLinkSchemeRejected(String),
+    #[error("rejected link with potentially unsafe scheme (rendered as text): {target}")]
+    #[non_exhaustive]
+    UnsafeLinkSchemeRejected {
+        /// The target as written.
+        target: String,
+    },
 
     /// A block declared a style (the first positional attribute, e.g. `[foo]`)
     /// that this parser does not recognize for the block's context, and which
@@ -583,8 +787,15 @@ pub enum WarningKind {
     /// the equivalent message (`unknown style for <context> block: <style>`)
     /// only below its default `WARN` threshold — so a host suppresses it by
     /// default.
-    #[error("unknown style for {0} block: {1}")]
-    UnknownBlockStyle(String, String),
+    #[error("unknown style for {context} block: {style}")]
+    #[non_exhaustive]
+    UnknownBlockStyle {
+        /// The block's context (for example `open` or `paragraph`).
+        context: String,
+
+        /// The unrecognized style as the author wrote it.
+        style: String,
+    },
 }
 
 impl WarningKind {
@@ -609,7 +820,7 @@ impl WarningKind {
     /// [`UnknownBlockStyle`]: Self::UnknownBlockStyle
     pub fn severity(&self) -> WarningSeverity {
         match self {
-            WarningKind::UnknownBlockStyle(..) => WarningSeverity::Debug,
+            WarningKind::UnknownBlockStyle { .. } => WarningSeverity::Debug,
             _ => WarningSeverity::Warning,
         }
     }
@@ -661,61 +872,62 @@ impl std::fmt::Debug for WarningKind {
             WarningKind::EmptyBlockAnchorName => write!(f, "WarningKind::EmptyBlockAnchorName"),
             WarningKind::InvalidBlockAnchorName => write!(f, "WarningKind::InvalidBlockAnchorName"),
 
-            WarningKind::AttributeValueIsLocked(value) => f
-                .debug_tuple("WarningKind::AttributeValueIsLocked")
-                .field(value)
+            WarningKind::AttributeValueIsLocked { name } => f
+                .debug_struct("WarningKind::AttributeValueIsLocked")
+                .field("name", name)
                 .finish(),
 
-            WarningKind::DuplicateId(id) => {
-                f.debug_tuple("WarningKind::DuplicateId").field(id).finish()
-            }
+            WarningKind::DuplicateId { id } => f
+                .debug_struct("WarningKind::DuplicateId")
+                .field("id", id)
+                .finish(),
 
             WarningKind::Level0SectionHeadingNotSupported => {
                 write!(f, "WarningKind::Level0SectionHeadingNotSupported")
             }
 
-            WarningKind::SectionHeadingLevelSkipped(expected, found) => f
-                .debug_tuple("WarningKind::SectionHeadingLevelSkipped")
-                .field(expected)
-                .field(found)
+            WarningKind::SectionHeadingLevelSkipped { expected, found } => f
+                .debug_struct("WarningKind::SectionHeadingLevelSkipped")
+                .field("expected", expected)
+                .field("found", found)
                 .finish(),
 
-            WarningKind::SectionHeadingLevelExceedsMaximum(found) => f
-                .debug_tuple("WarningKind::SectionHeadingLevelExceedsMaximum")
-                .field(found)
+            WarningKind::SectionHeadingLevelExceedsMaximum { level } => f
+                .debug_struct("WarningKind::SectionHeadingLevelExceedsMaximum")
+                .field("level", level)
                 .finish(),
 
-            WarningKind::SectionHeadingLevelOutOfRange(computed, clamped) => f
-                .debug_tuple("WarningKind::SectionHeadingLevelOutOfRange")
-                .field(computed)
-                .field(clamped)
+            WarningKind::SectionHeadingLevelOutOfRange { level, clamped } => f
+                .debug_struct("WarningKind::SectionHeadingLevelOutOfRange")
+                .field("level", level)
+                .field("clamped", clamped)
                 .finish(),
 
-            WarningKind::LeveloffsetExcludesAllHeadingLevels(offset) => f
-                .debug_tuple("WarningKind::LeveloffsetExcludesAllHeadingLevels")
-                .field(offset)
+            WarningKind::LeveloffsetExcludesAllHeadingLevels { offset } => f
+                .debug_struct("WarningKind::LeveloffsetExcludesAllHeadingLevels")
+                .field("offset", offset)
                 .finish(),
 
-            WarningKind::SpecialSectionCannotHaveNestedSections(style) => f
-                .debug_tuple("WarningKind::SpecialSectionCannotHaveNestedSections")
-                .field(style)
+            WarningKind::SpecialSectionCannotHaveNestedSections { style } => f
+                .debug_struct("WarningKind::SpecialSectionCannotHaveNestedSections")
+                .field("style", style)
                 .finish(),
 
-            WarningKind::ListItemOutOfSequence(expected, actual) => f
-                .debug_tuple("WarningKind::ListItemOutOfSequence")
-                .field(expected)
-                .field(actual)
+            WarningKind::ListItemOutOfSequence { expected, actual } => f
+                .debug_struct("WarningKind::ListItemOutOfSequence")
+                .field("expected", expected)
+                .field("actual", actual)
                 .finish(),
 
-            WarningKind::NoCalloutFound(number) => f
-                .debug_tuple("WarningKind::NoCalloutFound")
-                .field(number)
+            WarningKind::NoCalloutFound { number } => f
+                .debug_struct("WarningKind::NoCalloutFound")
+                .field("number", number)
                 .finish(),
 
-            WarningKind::CalloutListItemOutOfSequence(expected, actual) => f
-                .debug_tuple("WarningKind::CalloutListItemOutOfSequence")
-                .field(expected)
-                .field(actual)
+            WarningKind::CalloutListItemOutOfSequence { expected, actual } => f
+                .debug_struct("WarningKind::CalloutListItemOutOfSequence")
+                .field("expected", expected)
+                .field("actual", actual)
                 .finish(),
 
             WarningKind::TableCellExceedsColumnCount => {
@@ -734,167 +946,167 @@ impl std::fmt::Debug for WarningKind {
                 write!(f, "WarningKind::TableIncompleteRowAtEndOfTable")
             }
 
-            WarningKind::TableColumnCountClamped(limit) => f
-                .debug_tuple("WarningKind::TableColumnCountClamped")
-                .field(limit)
+            WarningKind::TableColumnCountClamped { limit } => f
+                .debug_struct("WarningKind::TableColumnCountClamped")
+                .field("limit", limit)
                 .finish(),
 
-            WarningKind::SkippingReferenceToMissingAttribute(name) => f
-                .debug_tuple("WarningKind::SkippingReferenceToMissingAttribute")
-                .field(name)
+            WarningKind::SkippingReferenceToMissingAttribute { name } => f
+                .debug_struct("WarningKind::SkippingReferenceToMissingAttribute")
+                .field("name", name)
                 .finish(),
 
-            WarningKind::InvalidSubstitutionTypeForStemMacro(subs) => f
-                .debug_tuple("WarningKind::InvalidSubstitutionTypeForStemMacro")
-                .field(subs)
+            WarningKind::InvalidSubstitutionTypeForStemMacro { subs } => f
+                .debug_struct("WarningKind::InvalidSubstitutionTypeForStemMacro")
+                .field("subs", subs)
                 .finish(),
 
-            WarningKind::InvalidSubstitutionTypeForPassthroughMacro(subs) => f
-                .debug_tuple("WarningKind::InvalidSubstitutionTypeForPassthroughMacro")
-                .field(subs)
+            WarningKind::InvalidSubstitutionTypeForPassthroughMacro { subs } => f
+                .debug_struct("WarningKind::InvalidSubstitutionTypeForPassthroughMacro")
+                .field("subs", subs)
                 .finish(),
 
-            WarningKind::InvalidSubstitutionTypeForBlock(subs) => f
-                .debug_tuple("WarningKind::InvalidSubstitutionTypeForBlock")
-                .field(subs)
+            WarningKind::InvalidSubstitutionTypeForBlock { subs } => f
+                .debug_struct("WarningKind::InvalidSubstitutionTypeForBlock")
+                .field("subs", subs)
                 .finish(),
 
-            WarningKind::InvalidFootnoteReference(id) => f
-                .debug_tuple("WarningKind::InvalidFootnoteReference")
-                .field(id)
+            WarningKind::InvalidFootnoteReference { id } => f
+                .debug_struct("WarningKind::InvalidFootnoteReference")
+                .field("id", id)
                 .finish(),
 
-            WarningKind::DeprecatedFootnoterefMacro(macro_text) => f
-                .debug_tuple("WarningKind::DeprecatedFootnoterefMacro")
-                .field(macro_text)
+            WarningKind::DeprecatedFootnoterefMacro { macro_text } => f
+                .debug_struct("WarningKind::DeprecatedFootnoterefMacro")
+                .field("macro_text", macro_text)
                 .finish(),
 
-            WarningKind::IncludeFileNotFound(target) => f
-                .debug_tuple("WarningKind::IncludeFileNotFound")
-                .field(target)
+            WarningKind::IncludeFileNotFound { target } => f
+                .debug_struct("WarningKind::IncludeFileNotFound")
+                .field("target", target)
                 .finish(),
 
-            WarningKind::IncludeFileNotReadable(target) => f
-                .debug_tuple("WarningKind::IncludeFileNotReadable")
-                .field(target)
+            WarningKind::IncludeFileNotReadable { target } => f
+                .debug_struct("WarningKind::IncludeFileNotReadable")
+                .field("target", target)
                 .finish(),
 
-            WarningKind::IncludeFileNotDecodable(target) => f
-                .debug_tuple("WarningKind::IncludeFileNotDecodable")
-                .field(target)
+            WarningKind::IncludeFileNotDecodable { target } => f
+                .debug_struct("WarningKind::IncludeFileNotDecodable")
+                .field("target", target)
                 .finish(),
 
-            WarningKind::IncludeDroppedDueToMissingAttribute(directive) => f
-                .debug_tuple("WarningKind::IncludeDroppedDueToMissingAttribute")
-                .field(directive)
+            WarningKind::IncludeDroppedDueToMissingAttribute { directive } => f
+                .debug_struct("WarningKind::IncludeDroppedDueToMissingAttribute")
+                .field("directive", directive)
                 .finish(),
 
-            WarningKind::MaxIncludeDepthExceeded(depth) => f
-                .debug_tuple("WarningKind::MaxIncludeDepthExceeded")
-                .field(depth)
+            WarningKind::MaxIncludeDepthExceeded { limit } => f
+                .debug_struct("WarningKind::MaxIncludeDepthExceeded")
+                .field("limit", limit)
                 .finish(),
 
-            WarningKind::MaxIncludeCountExceeded(count) => f
-                .debug_tuple("WarningKind::MaxIncludeCountExceeded")
-                .field(count)
+            WarningKind::MaxIncludeCountExceeded { limit } => f
+                .debug_struct("WarningKind::MaxIncludeCountExceeded")
+                .field("limit", limit)
                 .finish(),
 
-            WarningKind::MaxIncludeSizeExceeded(size) => f
-                .debug_tuple("WarningKind::MaxIncludeSizeExceeded")
-                .field(size)
+            WarningKind::MaxIncludeSizeExceeded { limit } => f
+                .debug_struct("WarningKind::MaxIncludeSizeExceeded")
+                .field("limit", limit)
                 .finish(),
 
-            WarningKind::RecursiveInclude(target) => f
-                .debug_tuple("WarningKind::RecursiveInclude")
-                .field(target)
+            WarningKind::RecursiveInclude { target } => f
+                .debug_struct("WarningKind::RecursiveInclude")
+                .field("target", target)
                 .finish(),
 
-            WarningKind::MaxBlockNestingExceeded(depth) => f
-                .debug_tuple("WarningKind::MaxBlockNestingExceeded")
-                .field(depth)
+            WarningKind::MaxBlockNestingExceeded { limit } => f
+                .debug_struct("WarningKind::MaxBlockNestingExceeded")
+                .field("limit", limit)
                 .finish(),
 
-            WarningKind::MaxPassthroughNestingExceeded(depth) => f
-                .debug_tuple("WarningKind::MaxPassthroughNestingExceeded")
-                .field(depth)
+            WarningKind::MaxPassthroughNestingExceeded { limit } => f
+                .debug_struct("WarningKind::MaxPassthroughNestingExceeded")
+                .field("limit", limit)
                 .finish(),
 
-            WarningKind::MaxAttributeExpansionExceeded(size) => f
-                .debug_tuple("WarningKind::MaxAttributeExpansionExceeded")
-                .field(size)
+            WarningKind::MaxAttributeExpansionExceeded { limit } => f
+                .debug_struct("WarningKind::MaxAttributeExpansionExceeded")
+                .field("limit", limit)
                 .finish(),
 
-            WarningKind::IndentWidthClamped(name, max) => f
-                .debug_tuple("WarningKind::IndentWidthClamped")
-                .field(name)
-                .field(max)
+            WarningKind::IndentWidthClamped { attribute, maximum } => f
+                .debug_struct("WarningKind::IndentWidthClamped")
+                .field("attribute", attribute)
+                .field("maximum", maximum)
                 .finish(),
 
-            WarningKind::NonUtf8IncludeEncoding(encoding) => f
-                .debug_tuple("WarningKind::NonUtf8IncludeEncoding")
-                .field(encoding)
+            WarningKind::NonUtf8IncludeEncoding { encoding } => f
+                .debug_struct("WarningKind::NonUtf8IncludeEncoding")
+                .field("encoding", encoding)
                 .finish(),
 
-            WarningKind::MalformedConditionalDirective(reason, directive) => f
-                .debug_tuple("WarningKind::MalformedConditionalDirective")
-                .field(reason)
-                .field(directive)
+            WarningKind::MalformedConditionalDirective { reason, directive } => f
+                .debug_struct("WarningKind::MalformedConditionalDirective")
+                .field("reason", reason)
+                .field("directive", directive)
                 .finish(),
 
-            WarningKind::UnmatchedConditionalDirective(directive) => f
-                .debug_tuple("WarningKind::UnmatchedConditionalDirective")
-                .field(directive)
+            WarningKind::UnmatchedConditionalDirective { directive } => f
+                .debug_struct("WarningKind::UnmatchedConditionalDirective")
+                .field("directive", directive)
                 .finish(),
 
-            WarningKind::MismatchedConditionalDirective(directive) => f
-                .debug_tuple("WarningKind::MismatchedConditionalDirective")
-                .field(directive)
+            WarningKind::MismatchedConditionalDirective { directive } => f
+                .debug_struct("WarningKind::MismatchedConditionalDirective")
+                .field("directive", directive)
                 .finish(),
 
-            WarningKind::UnterminatedConditionalDirective(directive) => f
-                .debug_tuple("WarningKind::UnterminatedConditionalDirective")
-                .field(directive)
+            WarningKind::UnterminatedConditionalDirective { directive } => f
+                .debug_struct("WarningKind::UnterminatedConditionalDirective")
+                .field("directive", directive)
                 .finish(),
 
-            WarningKind::IncludeTagNotFound(tag) => f
-                .debug_tuple("WarningKind::IncludeTagNotFound")
-                .field(tag)
+            WarningKind::IncludeTagNotFound { tags } => f
+                .debug_struct("WarningKind::IncludeTagNotFound")
+                .field("tags", tags)
                 .finish(),
 
-            WarningKind::IncludeTagUnclosed(tag) => f
-                .debug_tuple("WarningKind::IncludeTagUnclosed")
-                .field(tag)
+            WarningKind::IncludeTagUnclosed { tag } => f
+                .debug_struct("WarningKind::IncludeTagUnclosed")
+                .field("tag", tag)
                 .finish(),
 
-            WarningKind::IncludeTagMismatchedEnd(expected, found) => f
-                .debug_tuple("WarningKind::IncludeTagMismatchedEnd")
-                .field(expected)
-                .field(found)
+            WarningKind::IncludeTagMismatchedEnd { expected, found } => f
+                .debug_struct("WarningKind::IncludeTagMismatchedEnd")
+                .field("expected", expected)
+                .field("found", found)
                 .finish(),
 
-            WarningKind::IncludeTagUnexpectedEnd(tag) => f
-                .debug_tuple("WarningKind::IncludeTagUnexpectedEnd")
-                .field(tag)
+            WarningKind::IncludeTagUnexpectedEnd { tag } => f
+                .debug_struct("WarningKind::IncludeTagUnexpectedEnd")
+                .field("tag", tag)
                 .finish(),
 
             WarningKind::AbstractBlockInBookWithoutDoctitle => {
                 write!(f, "WarningKind::AbstractBlockInBookWithoutDoctitle")
             }
 
-            WarningKind::PossibleInvalidReference(target) => f
-                .debug_tuple("WarningKind::PossibleInvalidReference")
-                .field(target)
+            WarningKind::PossibleInvalidReference { target } => f
+                .debug_struct("WarningKind::PossibleInvalidReference")
+                .field("target", target)
                 .finish(),
 
-            WarningKind::UnsafeLinkSchemeRejected(target) => f
-                .debug_tuple("WarningKind::UnsafeLinkSchemeRejected")
-                .field(target)
+            WarningKind::UnsafeLinkSchemeRejected { target } => f
+                .debug_struct("WarningKind::UnsafeLinkSchemeRejected")
+                .field("target", target)
                 .finish(),
 
-            WarningKind::UnknownBlockStyle(context, style) => f
-                .debug_tuple("WarningKind::UnknownBlockStyle")
-                .field(context)
-                .field(style)
+            WarningKind::UnknownBlockStyle { context, style } => f
+                .debug_struct("WarningKind::UnknownBlockStyle")
+                .field("context", context)
+                .field("style", style)
                 .finish(),
         }
     }
@@ -1117,58 +1329,71 @@ mod tests {
 
             #[test]
             fn attribute_value_is_locked_simple_string() {
-                let warning = WarningKind::AttributeValueIsLocked("test-attribute".to_string());
+                let warning = WarningKind::AttributeValueIsLocked {
+                    name: "test-attribute".to_string(),
+                };
                 let debug_output = format!("{:?}", warning);
                 assert_eq!(
                     debug_output,
-                    "WarningKind::AttributeValueIsLocked(\"test-attribute\")"
+                    "WarningKind::AttributeValueIsLocked { name: \"test-attribute\" }"
                 );
             }
 
             #[test]
             fn attribute_value_is_locked_empty_string() {
-                let warning = WarningKind::AttributeValueIsLocked("".to_string());
+                let warning = WarningKind::AttributeValueIsLocked {
+                    name: "".to_string(),
+                };
                 let debug_output = format!("{:?}", warning);
-                assert_eq!(debug_output, "WarningKind::AttributeValueIsLocked(\"\")");
+                assert_eq!(
+                    debug_output,
+                    "WarningKind::AttributeValueIsLocked { name: \"\" }"
+                );
             }
 
             #[test]
             fn attribute_value_is_locked_string_with_special_chars() {
-                let warning =
-                    WarningKind::AttributeValueIsLocked("attr-with-special!@#$%^&*()".to_string());
+                let warning = WarningKind::AttributeValueIsLocked {
+                    name: "attr-with-special!@#$%^&*()".to_string(),
+                };
                 let debug_output = format!("{:?}", warning);
                 assert_eq!(
                     debug_output,
-                    "WarningKind::AttributeValueIsLocked(\"attr-with-special!@#$%^&*()\")"
+                    "WarningKind::AttributeValueIsLocked { name: \"attr-with-special!@#$%^&*()\" }"
                 );
             }
 
             #[test]
             fn attribute_value_is_locked_string_with_quotes() {
-                let warning = WarningKind::AttributeValueIsLocked("attr\"with'quotes".to_string());
+                let warning = WarningKind::AttributeValueIsLocked {
+                    name: "attr\"with'quotes".to_string(),
+                };
                 let debug_output = format!("{:?}", warning);
                 assert_eq!(
                     debug_output,
-                    "WarningKind::AttributeValueIsLocked(\"attr\\\"with'quotes\")"
+                    "WarningKind::AttributeValueIsLocked { name: \"attr\\\"with'quotes\" }"
                 );
             }
 
             #[test]
             fn attribute_value_is_locked_string_with_newlines() {
-                let warning =
-                    WarningKind::AttributeValueIsLocked("attr\nwith\nnewlines".to_string());
+                let warning = WarningKind::AttributeValueIsLocked {
+                    name: "attr\nwith\nnewlines".to_string(),
+                };
                 let debug_output = format!("{:?}", warning);
                 assert_eq!(
                     debug_output,
-                    "WarningKind::AttributeValueIsLocked(\"attr\\nwith\\nnewlines\")"
+                    "WarningKind::AttributeValueIsLocked { name: \"attr\\nwith\\nnewlines\" }"
                 );
             }
 
             #[test]
             fn duplicate_id() {
-                let warning = WarningKind::DuplicateId("foo".to_owned());
+                let warning = WarningKind::DuplicateId {
+                    id: "foo".to_owned(),
+                };
                 let debug_output = format!("{:?}", warning);
-                assert_eq!(debug_output, "WarningKind::DuplicateId(\"foo\")");
+                assert_eq!(debug_output, "WarningKind::DuplicateId { id: \"foo\" }");
             }
 
             #[test]
@@ -1183,79 +1408,93 @@ mod tests {
 
             #[test]
             fn section_heading_level_skipped() {
-                let warning = WarningKind::SectionHeadingLevelSkipped(2, 4);
+                let warning = WarningKind::SectionHeadingLevelSkipped {
+                    expected: 2,
+                    found: 4,
+                };
                 let debug_output = format!("{:?}", warning);
                 assert_eq!(
                     debug_output,
-                    "WarningKind::SectionHeadingLevelSkipped(2, 4)"
+                    "WarningKind::SectionHeadingLevelSkipped { expected: 2, found: 4 }"
                 );
             }
 
             #[test]
             fn section_heading_level_exceeds_maximum() {
-                let warning = WarningKind::SectionHeadingLevelExceedsMaximum(6);
+                let warning = WarningKind::SectionHeadingLevelExceedsMaximum { level: 6 };
                 let debug_output = format!("{:?}", warning);
                 assert_eq!(
                     debug_output,
-                    "WarningKind::SectionHeadingLevelExceedsMaximum(6)"
+                    "WarningKind::SectionHeadingLevelExceedsMaximum { level: 6 }"
                 );
             }
 
             #[test]
             fn section_heading_level_out_of_range() {
-                let warning = WarningKind::SectionHeadingLevelOutOfRange(-3, 1);
+                let warning = WarningKind::SectionHeadingLevelOutOfRange {
+                    level: -3,
+                    clamped: 1,
+                };
                 let debug_output = format!("{:?}", warning);
                 assert_eq!(
                     debug_output,
-                    "WarningKind::SectionHeadingLevelOutOfRange(-3, 1)"
+                    "WarningKind::SectionHeadingLevelOutOfRange { level: -3, clamped: 1 }"
                 );
             }
 
             #[test]
             fn leveloffset_excludes_all_heading_levels() {
-                let warning = WarningKind::LeveloffsetExcludesAllHeadingLevels(2147483647);
+                let warning =
+                    WarningKind::LeveloffsetExcludesAllHeadingLevels { offset: 2147483647 };
                 let debug_output = format!("{:?}", warning);
                 assert_eq!(
                     debug_output,
-                    "WarningKind::LeveloffsetExcludesAllHeadingLevels(2147483647)"
+                    "WarningKind::LeveloffsetExcludesAllHeadingLevels { offset: 2147483647 }"
                 );
             }
 
             #[test]
             fn special_section_cannot_have_nested_sections() {
-                let warning =
-                    WarningKind::SpecialSectionCannotHaveNestedSections("glossary".to_string());
+                let warning = WarningKind::SpecialSectionCannotHaveNestedSections {
+                    style: "glossary".to_string(),
+                };
                 let debug_output = format!("{:?}", warning);
                 assert_eq!(
                     debug_output,
-                    "WarningKind::SpecialSectionCannotHaveNestedSections(\"glossary\")"
+                    "WarningKind::SpecialSectionCannotHaveNestedSections { style: \"glossary\" }"
                 );
             }
 
             #[test]
             fn list_item_out_of_sequence() {
-                let warning = WarningKind::ListItemOutOfSequence("y".to_string(), "z".to_string());
+                let warning = WarningKind::ListItemOutOfSequence {
+                    expected: "y".to_string(),
+                    actual: "z".to_string(),
+                };
                 let debug_output = format!("{:?}", warning);
                 assert_eq!(
                     debug_output,
-                    "WarningKind::ListItemOutOfSequence(\"y\", \"z\")"
+                    "WarningKind::ListItemOutOfSequence { expected: \"y\", actual: \"z\" }"
                 );
             }
 
             #[test]
             fn no_callout_found() {
-                let warning = WarningKind::NoCalloutFound(2);
+                let warning = WarningKind::NoCalloutFound { number: 2 };
                 let debug_output = format!("{:?}", warning);
-                assert_eq!(debug_output, "WarningKind::NoCalloutFound(2)");
+                assert_eq!(debug_output, "WarningKind::NoCalloutFound { number: 2 }");
             }
 
             #[test]
             fn callout_list_item_out_of_sequence() {
-                let warning = WarningKind::CalloutListItemOutOfSequence(2, 3);
+                let warning = WarningKind::CalloutListItemOutOfSequence {
+                    expected: 2,
+                    actual: 3,
+                };
                 let debug_output = format!("{:?}", warning);
                 assert_eq!(
                     debug_output,
-                    "WarningKind::CalloutListItemOutOfSequence(2, 3)"
+                    "WarningKind::CalloutListItemOutOfSequence { expected: 2, actual: 3 }"
                 );
             }
 
@@ -1289,274 +1528,329 @@ mod tests {
 
             #[test]
             fn table_column_count_clamped() {
-                let warning = WarningKind::TableColumnCountClamped(1_000);
+                let warning = WarningKind::TableColumnCountClamped { limit: 1_000 };
                 let debug_output = format!("{:?}", warning);
-                assert_eq!(debug_output, "WarningKind::TableColumnCountClamped(1000)");
+                assert_eq!(
+                    debug_output,
+                    "WarningKind::TableColumnCountClamped { limit: 1000 }"
+                );
             }
 
             #[test]
             fn skipping_reference_to_missing_attribute() {
-                let warning = WarningKind::SkippingReferenceToMissingAttribute("name".to_string());
+                let warning = WarningKind::SkippingReferenceToMissingAttribute {
+                    name: "name".to_string(),
+                };
                 let debug_output = format!("{:?}", warning);
                 assert_eq!(
                     debug_output,
-                    "WarningKind::SkippingReferenceToMissingAttribute(\"name\")"
+                    "WarningKind::SkippingReferenceToMissingAttribute { name: \"name\" }"
                 );
             }
 
             #[test]
             fn invalid_substitution_type_for_stem_macro() {
-                let warning = WarningKind::InvalidSubstitutionTypeForStemMacro("bogus".to_string());
+                let warning = WarningKind::InvalidSubstitutionTypeForStemMacro {
+                    subs: "bogus".to_string(),
+                };
                 let debug_output = format!("{:?}", warning);
                 assert_eq!(
                     debug_output,
-                    "WarningKind::InvalidSubstitutionTypeForStemMacro(\"bogus\")"
+                    "WarningKind::InvalidSubstitutionTypeForStemMacro { subs: \"bogus\" }"
                 );
             }
 
             #[test]
             fn invalid_substitution_type_for_passthrough_macro() {
-                let warning =
-                    WarningKind::InvalidSubstitutionTypeForPassthroughMacro("bogus".to_string());
+                let warning = WarningKind::InvalidSubstitutionTypeForPassthroughMacro {
+                    subs: "bogus".to_string(),
+                };
                 let debug_output = format!("{:?}", warning);
                 assert_eq!(
                     debug_output,
-                    "WarningKind::InvalidSubstitutionTypeForPassthroughMacro(\"bogus\")"
+                    "WarningKind::InvalidSubstitutionTypeForPassthroughMacro { subs: \"bogus\" }"
                 );
             }
 
             #[test]
             fn invalid_substitution_type_for_block() {
-                let warning = WarningKind::InvalidSubstitutionTypeForBlock("bogus".to_string());
+                let warning = WarningKind::InvalidSubstitutionTypeForBlock {
+                    subs: "bogus".to_string(),
+                };
                 let debug_output = format!("{:?}", warning);
                 assert_eq!(
                     debug_output,
-                    "WarningKind::InvalidSubstitutionTypeForBlock(\"bogus\")"
+                    "WarningKind::InvalidSubstitutionTypeForBlock { subs: \"bogus\" }"
                 );
             }
 
             #[test]
             fn invalid_footnote_reference() {
-                let warning = WarningKind::InvalidFootnoteReference("fn1".to_string());
+                let warning = WarningKind::InvalidFootnoteReference {
+                    id: "fn1".to_string(),
+                };
                 let debug_output = format!("{:?}", warning);
                 assert_eq!(
                     debug_output,
-                    "WarningKind::InvalidFootnoteReference(\"fn1\")"
+                    "WarningKind::InvalidFootnoteReference { id: \"fn1\" }"
                 );
             }
 
             #[test]
             fn deprecated_footnoteref_macro() {
-                let warning =
-                    WarningKind::DeprecatedFootnoterefMacro("footnoteref:[fn1]".to_string());
+                let warning = WarningKind::DeprecatedFootnoterefMacro {
+                    macro_text: "footnoteref:[fn1]".to_string(),
+                };
                 let debug_output = format!("{:?}", warning);
                 assert_eq!(
                     debug_output,
-                    "WarningKind::DeprecatedFootnoterefMacro(\"footnoteref:[fn1]\")"
+                    "WarningKind::DeprecatedFootnoterefMacro { macro_text: \"footnoteref:[fn1]\" }"
                 );
             }
 
             #[test]
             fn include_file_not_found() {
-                let warning = WarningKind::IncludeFileNotFound("content.adoc".to_string());
+                let warning = WarningKind::IncludeFileNotFound {
+                    target: "content.adoc".to_string(),
+                };
                 let debug_output = format!("{:?}", warning);
                 assert_eq!(
                     debug_output,
-                    "WarningKind::IncludeFileNotFound(\"content.adoc\")"
+                    "WarningKind::IncludeFileNotFound { target: \"content.adoc\" }"
                 );
             }
 
             #[test]
             fn include_file_not_readable() {
-                let warning = WarningKind::IncludeFileNotReadable("content.adoc".to_string());
+                let warning = WarningKind::IncludeFileNotReadable {
+                    target: "content.adoc".to_string(),
+                };
                 let debug_output = format!("{:?}", warning);
                 assert_eq!(
                     debug_output,
-                    "WarningKind::IncludeFileNotReadable(\"content.adoc\")"
+                    "WarningKind::IncludeFileNotReadable { target: \"content.adoc\" }"
                 );
             }
 
             #[test]
             fn include_file_not_decodable() {
-                let warning = WarningKind::IncludeFileNotDecodable("content.adoc".to_string());
+                let warning = WarningKind::IncludeFileNotDecodable {
+                    target: "content.adoc".to_string(),
+                };
                 let debug_output = format!("{:?}", warning);
                 assert_eq!(
                     debug_output,
-                    "WarningKind::IncludeFileNotDecodable(\"content.adoc\")"
+                    "WarningKind::IncludeFileNotDecodable { target: \"content.adoc\" }"
                 );
             }
 
             #[test]
             fn include_dropped_due_to_missing_attribute() {
-                let warning = WarningKind::IncludeDroppedDueToMissingAttribute(
-                    "include::{foodir}/include-file.adoc[]".to_string(),
-                );
+                let warning = WarningKind::IncludeDroppedDueToMissingAttribute {
+                    directive: "include::{foodir}/include-file.adoc[]".to_string(),
+                };
 
                 let debug_output = format!("{:?}", warning);
 
                 assert_eq!(
                     debug_output,
-                    "WarningKind::IncludeDroppedDueToMissingAttribute(\"include::{foodir}/include-file.adoc[]\")"
+                    "WarningKind::IncludeDroppedDueToMissingAttribute { directive: \"include::{foodir}/include-file.adoc[]\" }"
                 );
             }
 
             #[test]
             fn max_include_depth_exceeded() {
-                let warning = WarningKind::MaxIncludeDepthExceeded(64);
+                let warning = WarningKind::MaxIncludeDepthExceeded { limit: 64 };
                 let debug_output = format!("{:?}", warning);
-                assert_eq!(debug_output, "WarningKind::MaxIncludeDepthExceeded(64)");
+                assert_eq!(
+                    debug_output,
+                    "WarningKind::MaxIncludeDepthExceeded { limit: 64 }"
+                );
             }
 
             #[test]
             fn max_include_count_exceeded() {
-                let warning = WarningKind::MaxIncludeCountExceeded(10000);
+                let warning = WarningKind::MaxIncludeCountExceeded { limit: 10000 };
                 let debug_output = format!("{:?}", warning);
-                assert_eq!(debug_output, "WarningKind::MaxIncludeCountExceeded(10000)");
+                assert_eq!(
+                    debug_output,
+                    "WarningKind::MaxIncludeCountExceeded { limit: 10000 }"
+                );
             }
 
             #[test]
             fn max_include_size_exceeded() {
-                let warning = WarningKind::MaxIncludeSizeExceeded(64);
+                let warning = WarningKind::MaxIncludeSizeExceeded { limit: 64 };
                 let debug_output = format!("{:?}", warning);
-                assert_eq!(debug_output, "WarningKind::MaxIncludeSizeExceeded(64)");
+                assert_eq!(
+                    debug_output,
+                    "WarningKind::MaxIncludeSizeExceeded { limit: 64 }"
+                );
             }
 
             #[test]
             fn recursive_include() {
-                let warning = WarningKind::RecursiveInclude("a.adoc".to_owned());
+                let warning = WarningKind::RecursiveInclude {
+                    target: "a.adoc".to_owned(),
+                };
                 let debug_output = format!("{:?}", warning);
-                assert_eq!(debug_output, "WarningKind::RecursiveInclude(\"a.adoc\")");
+                assert_eq!(
+                    debug_output,
+                    "WarningKind::RecursiveInclude { target: \"a.adoc\" }"
+                );
             }
 
             #[test]
             fn max_block_nesting_exceeded() {
-                let warning = WarningKind::MaxBlockNestingExceeded(64);
+                let warning = WarningKind::MaxBlockNestingExceeded { limit: 64 };
                 let debug_output = format!("{:?}", warning);
-                assert_eq!(debug_output, "WarningKind::MaxBlockNestingExceeded(64)");
+                assert_eq!(
+                    debug_output,
+                    "WarningKind::MaxBlockNestingExceeded { limit: 64 }"
+                );
             }
 
             #[test]
             fn max_passthrough_nesting_exceeded() {
-                let warning = WarningKind::MaxPassthroughNestingExceeded(32);
+                let warning = WarningKind::MaxPassthroughNestingExceeded { limit: 32 };
                 let debug_output = format!("{:?}", warning);
                 assert_eq!(
                     debug_output,
-                    "WarningKind::MaxPassthroughNestingExceeded(32)"
+                    "WarningKind::MaxPassthroughNestingExceeded { limit: 32 }"
                 );
             }
 
             #[test]
             fn max_attribute_expansion_exceeded() {
-                let warning = WarningKind::MaxAttributeExpansionExceeded(1024);
+                let warning = WarningKind::MaxAttributeExpansionExceeded { limit: 1024 };
                 let debug_output = format!("{:?}", warning);
                 assert_eq!(
                     debug_output,
-                    "WarningKind::MaxAttributeExpansionExceeded(1024)"
+                    "WarningKind::MaxAttributeExpansionExceeded { limit: 1024 }"
                 );
             }
 
             #[test]
             fn indent_width_clamped() {
-                let warning = WarningKind::IndentWidthClamped("tabsize".to_string(), 256);
+                let warning = WarningKind::IndentWidthClamped {
+                    attribute: "tabsize".to_string(),
+                    maximum: 256,
+                };
                 let debug_output = format!("{:?}", warning);
 
                 assert_eq!(
                     debug_output,
-                    "WarningKind::IndentWidthClamped(\"tabsize\", 256)"
+                    "WarningKind::IndentWidthClamped { attribute: \"tabsize\", maximum: 256 }"
                 );
             }
 
             #[test]
             fn non_utf8_include_encoding() {
-                let warning = WarningKind::NonUtf8IncludeEncoding("iso-8859-1".to_string());
+                let warning = WarningKind::NonUtf8IncludeEncoding {
+                    encoding: "iso-8859-1".to_string(),
+                };
                 let debug_output = format!("{:?}", warning);
                 assert_eq!(
                     debug_output,
-                    "WarningKind::NonUtf8IncludeEncoding(\"iso-8859-1\")"
+                    "WarningKind::NonUtf8IncludeEncoding { encoding: \"iso-8859-1\" }"
                 );
             }
 
             #[test]
             fn malformed_conditional_directive() {
-                let warning = WarningKind::MalformedConditionalDirective(
-                    "missing target".to_string(),
-                    "ifdef::[]".to_string(),
-                );
+                let warning = WarningKind::MalformedConditionalDirective {
+                    reason: "missing target".to_string(),
+                    directive: "ifdef::[]".to_string(),
+                };
                 let debug_output = format!("{:?}", warning);
                 assert_eq!(
                     debug_output,
-                    "WarningKind::MalformedConditionalDirective(\"missing target\", \"ifdef::[]\")"
+                    "WarningKind::MalformedConditionalDirective { reason: \"missing target\", directive: \"ifdef::[]\" }"
                 );
             }
 
             #[test]
             fn unmatched_conditional_directive() {
-                let warning =
-                    WarningKind::UnmatchedConditionalDirective("endif::on-quest[]".to_string());
+                let warning = WarningKind::UnmatchedConditionalDirective {
+                    directive: "endif::on-quest[]".to_string(),
+                };
                 let debug_output = format!("{:?}", warning);
                 assert_eq!(
                     debug_output,
-                    "WarningKind::UnmatchedConditionalDirective(\"endif::on-quest[]\")"
+                    "WarningKind::UnmatchedConditionalDirective { directive: \"endif::on-quest[]\" }"
                 );
             }
 
             #[test]
             fn mismatched_conditional_directive() {
-                let warning =
-                    WarningKind::MismatchedConditionalDirective("endif::on-journey[]".to_string());
+                let warning = WarningKind::MismatchedConditionalDirective {
+                    directive: "endif::on-journey[]".to_string(),
+                };
                 let debug_output = format!("{:?}", warning);
                 assert_eq!(
                     debug_output,
-                    "WarningKind::MismatchedConditionalDirective(\"endif::on-journey[]\")"
+                    "WarningKind::MismatchedConditionalDirective { directive: \"endif::on-journey[]\" }"
                 );
             }
 
             #[test]
             fn unterminated_conditional_directive() {
-                let warning =
-                    WarningKind::UnterminatedConditionalDirective("ifdef::on-quest[]".to_string());
+                let warning = WarningKind::UnterminatedConditionalDirective {
+                    directive: "ifdef::on-quest[]".to_string(),
+                };
                 let debug_output = format!("{:?}", warning);
                 assert_eq!(
                     debug_output,
-                    "WarningKind::UnterminatedConditionalDirective(\"ifdef::on-quest[]\")"
+                    "WarningKind::UnterminatedConditionalDirective { directive: \"ifdef::on-quest[]\" }"
                 );
             }
 
             #[test]
             fn include_tag_not_found() {
-                let warning = WarningKind::IncludeTagNotFound("tag 'no-such-tag'".to_string());
+                let warning = WarningKind::IncludeTagNotFound {
+                    tags: "tag 'no-such-tag'".to_string(),
+                };
                 let debug_output = format!("{:?}", warning);
                 assert_eq!(
                     debug_output,
-                    "WarningKind::IncludeTagNotFound(\"tag 'no-such-tag'\")"
+                    "WarningKind::IncludeTagNotFound { tags: \"tag 'no-such-tag'\" }"
                 );
             }
 
             #[test]
             fn include_tag_unclosed() {
-                let warning = WarningKind::IncludeTagUnclosed("'a'".to_string());
+                let warning = WarningKind::IncludeTagUnclosed {
+                    tag: "'a'".to_string(),
+                };
                 let debug_output = format!("{:?}", warning);
-                assert_eq!(debug_output, "WarningKind::IncludeTagUnclosed(\"'a'\")");
+                assert_eq!(
+                    debug_output,
+                    "WarningKind::IncludeTagUnclosed { tag: \"'a'\" }"
+                );
             }
 
             #[test]
             fn include_tag_mismatched_end() {
-                let warning =
-                    WarningKind::IncludeTagMismatchedEnd("'b'".to_string(), "'a'".to_string());
+                let warning = WarningKind::IncludeTagMismatchedEnd {
+                    expected: "'b'".to_string(),
+                    found: "'a'".to_string(),
+                };
                 let debug_output = format!("{:?}", warning);
                 assert_eq!(
                     debug_output,
-                    "WarningKind::IncludeTagMismatchedEnd(\"'b'\", \"'a'\")"
+                    "WarningKind::IncludeTagMismatchedEnd { expected: \"'b'\", found: \"'a'\" }"
                 );
             }
 
             #[test]
             fn include_tag_unexpected_end() {
-                let warning = WarningKind::IncludeTagUnexpectedEnd("'a'".to_string());
+                let warning = WarningKind::IncludeTagUnexpectedEnd {
+                    tag: "'a'".to_string(),
+                };
                 let debug_output = format!("{:?}", warning);
                 assert_eq!(
                     debug_output,
-                    "WarningKind::IncludeTagUnexpectedEnd(\"'a'\")"
+                    "WarningKind::IncludeTagUnexpectedEnd { tag: \"'a'\" }"
                 );
             }
 
@@ -1572,32 +1866,38 @@ mod tests {
 
             #[test]
             fn possible_invalid_reference() {
-                let warning = WarningKind::PossibleInvalidReference("foobaz".to_string());
+                let warning = WarningKind::PossibleInvalidReference {
+                    target: "foobaz".to_string(),
+                };
                 let debug_output = format!("{:?}", warning);
                 assert_eq!(
                     debug_output,
-                    "WarningKind::PossibleInvalidReference(\"foobaz\")"
+                    "WarningKind::PossibleInvalidReference { target: \"foobaz\" }"
                 );
             }
 
             #[test]
             fn unsafe_link_scheme_rejected() {
-                let warning =
-                    WarningKind::UnsafeLinkSchemeRejected("javascript:alert(1)".to_string());
+                let warning = WarningKind::UnsafeLinkSchemeRejected {
+                    target: "javascript:alert(1)".to_string(),
+                };
                 let debug_output = format!("{:?}", warning);
                 assert_eq!(
                     debug_output,
-                    "WarningKind::UnsafeLinkSchemeRejected(\"javascript:alert(1)\")"
+                    "WarningKind::UnsafeLinkSchemeRejected { target: \"javascript:alert(1)\" }"
                 );
             }
 
             #[test]
             fn unknown_block_style() {
-                let warning = WarningKind::UnknownBlockStyle("open".to_string(), "foo".to_string());
+                let warning = WarningKind::UnknownBlockStyle {
+                    context: "open".to_string(),
+                    style: "foo".to_string(),
+                };
                 let debug_output = format!("{:?}", warning);
                 assert_eq!(
                     debug_output,
-                    "WarningKind::UnknownBlockStyle(\"open\", \"foo\")"
+                    "WarningKind::UnknownBlockStyle { context: \"open\", style: \"foo\" }"
                 );
             }
         }
@@ -1607,7 +1907,10 @@ mod tests {
 
             #[test]
             fn unknown_block_style_is_debug() {
-                let warning = WarningKind::UnknownBlockStyle("open".to_string(), "foo".to_string());
+                let warning = WarningKind::UnknownBlockStyle {
+                    context: "open".to_string(),
+                    style: "foo".to_string(),
+                };
                 assert_eq!(warning.severity(), WarningSeverity::Debug);
             }
 

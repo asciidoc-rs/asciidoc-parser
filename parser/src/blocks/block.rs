@@ -1103,7 +1103,10 @@ impl<'src> Block<'src> {
                 Err(_duplicate_error) => {
                     // If registration fails due to duplicate ID, issue a
                     // warning.
-                    warnings.push(Warning::new(span, WarningKind::DuplicateId(id.to_string())));
+                    warnings.push(Warning::new(
+                        span,
+                        WarningKind::DuplicateId { id: id.to_string() },
+                    ));
                 }
             }
         }
@@ -1703,10 +1706,10 @@ fn unknown_block_style_warning(block: &Block<'_>) -> Option<WarningKind> {
         return None;
     }
 
-    Some(WarningKind::UnknownBlockStyle(
-        context.to_string(),
-        style.to_string(),
-    ))
+    Some(WarningKind::UnknownBlockStyle {
+        context: context.to_string(),
+        style: style.to_string(),
+    })
 }
 
 /// Whether `style` looks like an authored block-style name — a non-empty token
@@ -1794,7 +1797,10 @@ mod tests {
                 only_warning("[foo]\n--\nbar\n--\n"),
                 Some((
                     WarningSeverity::Debug,
-                    WarningKind::UnknownBlockStyle("open".to_string(), "foo".to_string())
+                    WarningKind::UnknownBlockStyle {
+                        context: "open".to_string(),
+                        style: "foo".to_string()
+                    }
                 ))
             );
         }
@@ -1805,7 +1811,10 @@ mod tests {
                 only_warning("[foo]\nbar\n"),
                 Some((
                     WarningSeverity::Debug,
-                    WarningKind::UnknownBlockStyle("paragraph".to_string(), "foo".to_string())
+                    WarningKind::UnknownBlockStyle {
+                        context: "paragraph".to_string(),
+                        style: "foo".to_string()
+                    }
                 ))
             );
         }
@@ -1816,7 +1825,10 @@ mod tests {
                 only_warning("====\n[bar]\n--\nx\n--\n====\n"),
                 Some((
                     WarningSeverity::Debug,
-                    WarningKind::UnknownBlockStyle("open".to_string(), "bar".to_string())
+                    WarningKind::UnknownBlockStyle {
+                        context: "open".to_string(),
+                        style: "bar".to_string()
+                    }
                 ))
             );
         }

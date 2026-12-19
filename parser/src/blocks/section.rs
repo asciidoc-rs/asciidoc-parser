@@ -47,7 +47,7 @@ impl<'src> SectionBlock<'src> {
     /// [`FindBlocks`](crate::blocks::FindBlocks).
     ///
     /// [`Document`]: crate::Document
-    pub fn child_blocks(&self) -> ChildBlocks<'_> {
+    pub fn child_blocks(&self) -> ChildBlocks<'_, 'src> {
         ChildBlocks::from_slice(&self.blocks)
     }
 
@@ -330,15 +330,21 @@ impl<'src> SectionBlock<'src> {
         // never needs one) — `to_owned_title` is what synthesizes one from
         // the tree, which the snapshot needs since it cannot keep the tree
         // itself (see `title_freeze`'s own docs).
-        let recomputable_title =
-            section_title
-                .to_owned_title(parser)
-                .deferred_parts()
-                .map(|deferred| title_freeze::RecomputableTitle {
-                    block: deferred.block.to_vec(),
-                    footnote: deferred.footnote.to_vec(),
-                    template: deferred.template.to_vec(),
-                });
+        //
+        // The title's render snapshot travels with it, so the demand renders
+        // the title under the document state where it was written. A title
+        // with deferred parts always has one: both are recorded by the one
+        // substitution pass that builds its tree.
+        let recomputable_title = section_title
+            .to_owned_title(parser)
+            .deferred_parts()
+            .zip(section_title.render_snapshot())
+            .map(|(deferred, snapshot)| title_freeze::RecomputableTitle {
+                block: deferred.block.to_vec(),
+                footnote: deferred.footnote.to_vec(),
+                template: deferred.template.to_vec(),
+                render_snapshot: snapshot.clone(),
+            });
 
         // Whether this section is about to auto-generate its own id: the one
         // parse-time trigger for eagerly converting a title before the whole
@@ -475,7 +481,9 @@ impl<'src> SectionBlock<'src> {
                             .section_title_source()
                             .take_normalized_line()
                             .item,
-                        WarningKind::SpecialSectionCannotHaveNestedSections(style.to_string()),
+                        WarningKind::SpecialSectionCannotHaveNestedSections {
+                            style: style.to_string(),
+                        },
                     ));
                 }
             }
@@ -538,7 +546,9 @@ impl<'src> SectionBlock<'src> {
                     Err(_duplicate_error) => {
                         warnings.push(Warning::new(
                             metadata.source.trim_remainder(level_and_title.after),
-                            WarningKind::DuplicateId(manual_id.to_string()),
+                            WarningKind::DuplicateId {
+                                id: manual_id.to_string(),
+                            },
                         ));
                     }
                 }
@@ -1109,7 +1119,7 @@ fn parse_title_line<'src>(
     if count > 6 {
         warnings.push(Warning::new(
             source.take_normalized_line().item,
-            WarningKind::SectionHeadingLevelExceedsMaximum(count - 1),
+            WarningKind::SectionHeadingLevelExceedsMaximum { level: count - 1 },
         ));
 
         return None;
@@ -1166,7 +1176,10 @@ fn parse_title_line<'src>(
         if !is_level_0_heading {
             warnings.push(Warning::new(
                 source.take_normalized_line().item,
-                WarningKind::SectionHeadingLevelOutOfRange(effective_level, min_level as usize),
+                WarningKind::SectionHeadingLevelOutOfRange {
+                    level: effective_level,
+                    clamped: min_level as usize,
+                },
             ));
         }
 
@@ -1174,7 +1187,10 @@ fn parse_title_line<'src>(
     } else if effective_level > MAX_SECTION_LEVEL {
         warnings.push(Warning::new(
             source.take_normalized_line().item,
-            WarningKind::SectionHeadingLevelOutOfRange(effective_level, MAX_SECTION_LEVEL as usize),
+            WarningKind::SectionHeadingLevelOutOfRange {
+                level: effective_level,
+                clamped: MAX_SECTION_LEVEL as usize,
+            },
         ));
         MAX_SECTION_LEVEL as usize
     } else {
@@ -1282,7 +1298,10 @@ fn peer_or_ancestor_section<'src>(
         if found_level > *most_recent_level + 1 {
             warnings.push(Warning::new(
                 source.take_normalized_line().item,
-                WarningKind::SectionHeadingLevelSkipped(*most_recent_level, found_level),
+                WarningKind::SectionHeadingLevelSkipped {
+                    expected: *most_recent_level,
+                    found: found_level,
+                },
             ));
         }
 
@@ -1341,7 +1360,10 @@ pub(crate) fn root_section_sequence_warnings<'src>(blocks: &[Block<'src>]) -> Ve
         if found_level > most_recent_level + 1 {
             warnings.push(Warning::new(
                 section.span().take_normalized_line().item,
-                WarningKind::SectionHeadingLevelSkipped(most_recent_level, found_level),
+                WarningKind::SectionHeadingLevelSkipped {
+                    expected: most_recent_level,
+                    found: found_level,
+                },
             ));
         }
 
@@ -1434,7 +1456,12 @@ fn generate_section_id(title: &str, parser: &Parser) -> String {
 /// This crate currently supports the `appendix` section style, which results in
 /// special section numbering. All other sections are treated as `Normal`
 /// sections.
+///
+/// This enum is `non_exhaustive`: further special section types may be
+/// recognized as the parser grows, so a host matching on it needs a catch-all
+/// arm.
 #[derive(Clone, Copy, Default, Eq, Hash, PartialEq)]
+#[non_exhaustive]
 pub enum SectionType {
     /// Most sections are of this type.
     #[default]
@@ -2544,7 +2571,7 @@ mod tests {
                         col: 1,
                         offset: 0,
                     },
-                    kind: WarningKind::SectionHeadingLevelExceedsMaximum(6),
+                    kind: WarningKind::SectionHeadingLevelExceedsMaximum { level: 6 },
                 }]
             );
         }
@@ -2596,7 +2623,10 @@ mod tests {
                         col: 1,
                         offset: 12,
                     },
-                    kind: WarningKind::SectionHeadingLevelSkipped(1, 3),
+                    kind: WarningKind::SectionHeadingLevelSkipped {
+                        expected: 1,
+                        found: 3
+                    },
                 }]
             );
         }
@@ -3485,7 +3515,7 @@ mod tests {
                         col: 1,
                         offset: 0,
                     },
-                    kind: WarningKind::SectionHeadingLevelExceedsMaximum(6),
+                    kind: WarningKind::SectionHeadingLevelExceedsMaximum { level: 6 },
                 }]
             );
         }
@@ -3537,7 +3567,10 @@ mod tests {
                         col: 1,
                         offset: 12,
                     },
-                    kind: WarningKind::SectionHeadingLevelSkipped(1, 3),
+                    kind: WarningKind::SectionHeadingLevelSkipped {
+                        expected: 1,
+                        found: 3
+                    },
                 }]
             );
         }
@@ -3570,7 +3603,10 @@ mod tests {
                     col: 1,
                     offset: 12,
                 },
-                kind: WarningKind::SectionHeadingLevelSkipped(1, 4),
+                kind: WarningKind::SectionHeadingLevelSkipped {
+                    expected: 1,
+                    found: 4
+                },
             }]
         );
     }
@@ -3743,7 +3779,9 @@ mod tests {
                     col: 1,
                     offset: 27,
                 },
-                kind: WarningKind::DuplicateId("my_id".to_owned()),
+                kind: WarningKind::DuplicateId {
+                    id: "my_id".to_owned()
+                },
             }
         );
 

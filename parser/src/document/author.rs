@@ -950,7 +950,7 @@ fn escape_special_characters(source: &str, parser: &Parser) -> String {
     let span = Span::new(source);
     let mut content = Content::from_span(span);
 
-    apply_special_characters(&mut content, &*parser.renderer);
+    apply_special_characters(&mut content, &*parser.renderer, &parser.render_context());
 
     content.rendered().to_string()
 }
@@ -1333,7 +1333,9 @@ mod tests {
 
                 assert_eq!(
                     warning.kind,
-                    WarningKind::SkippingReferenceToMissingAttribute(attr_name.to_string()),
+                    WarningKind::SkippingReferenceToMissingAttribute {
+                        name: attr_name.to_string()
+                    },
                     "source: {source:?}",
                 );
                 assert_eq!(
@@ -1369,7 +1371,9 @@ mod tests {
 
                 assert_eq!(
                     warning.kind,
-                    WarningKind::SkippingReferenceToMissingAttribute("x".to_string()),
+                    WarningKind::SkippingReferenceToMissingAttribute {
+                        name: "x".to_string()
+                    },
                     "source: {source:?}",
                 );
                 assert_eq!(

@@ -19,7 +19,8 @@ use crate::{
     content::Content,
     inlines::{CharRef, Footnote, InlineNode, Ref, RefVariant, SpanForm, StyleVariant},
     parser::{
-        InlineRenderer, ReferenceResolver, ResolutionContext, ResolvedReference, SpecialCharacter,
+        InlineRenderer, ReferenceResolver, RenderContext, ResolutionContext, ResolvedReference,
+        SpecialCharacter,
     },
 };
 
@@ -139,7 +140,12 @@ struct OrdinalRenderer {
 }
 
 impl InlineRenderer for OrdinalRenderer {
-    fn render_special_character(&self, _type_: SpecialCharacter, dest: &mut String) {
+    fn render_special_character(
+        &self,
+        _type_: SpecialCharacter,
+        _context: &RenderContext,
+        dest: &mut String,
+    ) {
         let call = self
             .calls
             .fetch_add(1, std::sync::atomic::Ordering::Relaxed)
@@ -156,9 +162,11 @@ fn renderer_calls_while_building(source: &str) -> usize {
     let _ = crate::content::inline_builder::build(crate::Span::new(source), &parser, None);
 
     let mut probe = String::new();
-    parser
-        .renderer
-        .render_special_character(crate::parser::SpecialCharacter::Lt, &mut probe);
+    parser.renderer.render_special_character(
+        crate::parser::SpecialCharacter::Lt,
+        &parser.render_context(),
+        &mut probe,
+    );
 
     // The probe is itself a call, so its ordinal is one more than the build's.
     probe
@@ -227,9 +235,11 @@ fn renderer_calls_while_applying(source: &str) -> usize {
     crate::content::SubstitutionGroup::Normal.apply(&mut content, &parser, None);
 
     let mut probe = String::new();
-    parser
-        .renderer
-        .render_special_character(crate::parser::SpecialCharacter::Lt, &mut probe);
+    parser.renderer.render_special_character(
+        crate::parser::SpecialCharacter::Lt,
+        &parser.render_context(),
+        &mut probe,
+    );
 
     probe
         .trim_matches(|c: char| !c.is_ascii_digit())
@@ -1180,7 +1190,12 @@ fn inline_tree_build_tolerates_a_stateful_renderer() {
     }
 
     impl InlineRenderer for FlipRenderer {
-        fn render_special_character(&self, _type_: SpecialCharacter, dest: &mut String) {
+        fn render_special_character(
+            &self,
+            _type_: SpecialCharacter,
+            _context: &RenderContext,
+            dest: &mut String,
+        ) {
             if self
                 .flipped
                 .swap(true, std::sync::atomic::Ordering::Relaxed)

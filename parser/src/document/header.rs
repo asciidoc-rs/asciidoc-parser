@@ -2046,7 +2046,9 @@ mod tests {
         assert_eq!(warnings.len(), 1);
         assert_eq!(
             warnings.first().unwrap().kind,
-            WarningKind::DuplicateId("dup".to_string())
+            WarningKind::DuplicateId {
+                id: "dup".to_string()
+            }
         );
     }
 
@@ -3541,7 +3543,9 @@ mod tests {
                 assert_eq!(warnings.len(), 1, "source: {source:?}");
                 assert_eq!(
                     warnings[0].kind,
-                    WarningKind::SkippingReferenceToMissingAttribute(attr_name.to_string()),
+                    WarningKind::SkippingReferenceToMissingAttribute {
+                        name: attr_name.to_string()
+                    },
                     "source: {source:?}",
                 );
                 assert_eq!(
@@ -3566,7 +3570,9 @@ mod tests {
             assert_eq!(warnings.len(), 1);
             assert_eq!(
                 warnings[0].kind,
-                WarningKind::SkippingReferenceToMissingAttribute("subtitle".to_string()),
+                WarningKind::SkippingReferenceToMissingAttribute {
+                    name: "subtitle".to_string()
+                },
             );
             assert_eq!(
                 warnings[0].location,
@@ -3598,7 +3604,9 @@ mod tests {
             assert_eq!(warnings.len(), 1);
             assert_eq!(
                 warnings[0].kind,
-                WarningKind::SkippingReferenceToMissingAttribute("version".to_string()),
+                WarningKind::SkippingReferenceToMissingAttribute {
+                    name: "version".to_string()
+                },
             );
             assert_eq!(
                 warnings[0].location,
@@ -3631,7 +3639,9 @@ mod tests {
                 assert_eq!(warnings.len(), 1, "source: {source:?}");
                 assert_eq!(
                     warnings[0].kind,
-                    WarningKind::UnsafeLinkSchemeRejected("javascript:alert(1)".to_string()),
+                    WarningKind::UnsafeLinkSchemeRejected {
+                        target: "javascript:alert(1)".to_string()
+                    },
                     "source: {source:?}",
                 );
                 assert_eq!(

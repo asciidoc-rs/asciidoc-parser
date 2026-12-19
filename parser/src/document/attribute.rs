@@ -1396,7 +1396,9 @@ mod tests {
 
         assert_eq!(
             warning1.kind,
-            WarningKind::AttributeValueIsLocked("agreed".to_owned(),)
+            WarningKind::AttributeValueIsLocked {
+                name: "agreed".to_owned()
+            }
         );
 
         assert!(warnings.next().is_none());
@@ -1583,7 +1585,9 @@ mod tests {
 
         assert_eq!(
             warning.kind,
-            WarningKind::SkippingReferenceToMissingAttribute("x".to_string()),
+            WarningKind::SkippingReferenceToMissingAttribute {
+                name: "x".to_string()
+            },
         );
         assert_eq!(
             warning.location,
@@ -1612,7 +1616,9 @@ mod tests {
 
         assert_eq!(
             warning.kind,
-            WarningKind::SkippingReferenceToMissingAttribute("x".to_string()),
+            WarningKind::SkippingReferenceToMissingAttribute {
+                name: "x".to_string()
+            },
         );
         assert_eq!(
             warning.location,

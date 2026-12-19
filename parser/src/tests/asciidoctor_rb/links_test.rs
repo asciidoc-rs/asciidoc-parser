@@ -2737,7 +2737,9 @@ fn xref_with_path_which_has_been_included_in_this_document() {
     assert_eq!(warnings.len(), 1);
     assert_eq!(
         warnings[0].kind,
-        WarningKind::PossibleInvalidReference("about".to_string())
+        WarningKind::PossibleInvalidReference {
+            target: "about".to_string()
+        }
     );
 }
 
@@ -2779,7 +2781,9 @@ fn xref_with_nested_path_which_has_been_included_in_this_document() {
     assert_eq!(warnings.len(), 1);
     assert_eq!(
         warnings[0].kind,
-        WarningKind::PossibleInvalidReference("about".to_string())
+        WarningKind::PossibleInvalidReference {
+            target: "about".to_string()
+        }
     );
 }
 
@@ -3192,7 +3196,9 @@ fn should_warn_and_create_link_if_verbose_flag_is_set_and_reference_is_not_found
 
     assert_eq!(
         warnings[0].kind,
-        WarningKind::PossibleInvalidReference("foobaz".to_string())
+        WarningKind::PossibleInvalidReference {
+            target: "foobaz".to_string()
+        }
     );
 
     assert_eq!(warnings[0].location.line(), 6);
@@ -3262,7 +3268,9 @@ fn should_warn_and_create_link_if_verbose_flag_is_set_and_reference_using_hash_n
 
     assert_eq!(
         warnings[0].kind,
-        WarningKind::PossibleInvalidReference("foobaz".to_string())
+        WarningKind::PossibleInvalidReference {
+            target: "foobaz".to_string()
+        }
     );
 
     assert_eq!(warnings[0].location.line(), 6);
@@ -3494,7 +3502,9 @@ fn should_warn_and_create_link_if_debug_mode_is_enabled_inter_document_xref_poin
 
     assert_eq!(
         warnings[0].kind,
-        WarningKind::PossibleInvalidReference("foobaz".to_string())
+        WarningKind::PossibleInvalidReference {
+            target: "foobaz".to_string()
+        }
     );
 
     assert_eq!(warnings[0].location.line(), 6);

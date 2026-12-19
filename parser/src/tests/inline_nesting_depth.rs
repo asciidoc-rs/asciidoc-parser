@@ -375,7 +375,7 @@ fn passthrough_outcome(source: String) -> (String, Vec<usize>) {
             let limits = doc
                 .warnings()
                 .filter_map(|w| match &w.kind {
-                    WarningKind::MaxPassthroughNestingExceeded(limit) => Some(*limit),
+                    WarningKind::MaxPassthroughNestingExceeded { limit } => Some(*limit),
                     _ => None,
                 })
                 .collect();
@@ -494,7 +494,7 @@ fn capped_passthrough_chain_fits_a_default_thread_stack() {
             Parser::default()
                 .parse(&source)
                 .warnings()
-                .filter(|w| matches!(w.kind, WarningKind::MaxPassthroughNestingExceeded(_)))
+                .filter(|w| matches!(w.kind, WarningKind::MaxPassthroughNestingExceeded { .. }))
                 .count()
         })
         .expect("spawn parse thread")

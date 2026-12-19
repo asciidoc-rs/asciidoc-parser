@@ -1562,7 +1562,10 @@ mod verbatim_indent {
         assert_eq!(content, format!("{}a", " ".repeat(256)));
         assert_eq!(
             warnings,
-            vec![WarningKind::IndentWidthClamped("indent".to_string(), 256)]
+            vec![WarningKind::IndentWidthClamped {
+                attribute: "indent".to_string(),
+                maximum: 256
+            }]
         );
     }
 
@@ -1576,8 +1579,14 @@ mod verbatim_indent {
         assert_eq!(
             warnings,
             vec![
-                WarningKind::IndentWidthClamped("tabsize".to_string(), 256),
-                WarningKind::IndentWidthClamped("indent".to_string(), 256),
+                WarningKind::IndentWidthClamped {
+                    attribute: "tabsize".to_string(),
+                    maximum: 256
+                },
+                WarningKind::IndentWidthClamped {
+                    attribute: "indent".to_string(),
+                    maximum: 256
+                },
             ]
         );
     }
@@ -1589,7 +1598,10 @@ mod verbatim_indent {
             warnings,
             vec![
                 WarningKind::UnterminatedDelimitedBlock,
-                WarningKind::IndentWidthClamped("indent".to_string(), 256),
+                WarningKind::IndentWidthClamped {
+                    attribute: "indent".to_string(),
+                    maximum: 256
+                },
             ]
         );
     }

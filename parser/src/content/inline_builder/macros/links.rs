@@ -25,7 +25,7 @@ use crate::{
         special_chars::Masked,
     },
     inlines::{InlineNode, LinkForm, Ref, RefVariant},
-    parser::{InlineRenderer, has_dangerous_scheme},
+    parser::has_dangerous_scheme,
     strings::CowStr,
 };
 
@@ -904,7 +904,7 @@ fn build_inline_link_node<'src>(
         &(scheme_m.start()..scheme_m.start() + target.len()),
         nodes,
         pieces,
-        parser.renderer.as_ref(),
+        parser,
     );
 
     let target = restored.map_or(target, |(restored, _)| restored);
@@ -1202,13 +1202,7 @@ fn build_angle_link_node<'src>(
     // neither a quoted-prefix rejection nor a trailing-punctuation strip —
     // and the interior *is* the target's own range, so the restore covers it
     // whole.
-    let restored = restore_masked_passthroughs(
-        &masked_target,
-        &interior,
-        nodes,
-        pieces,
-        parser.renderer.as_ref(),
-    );
+    let restored = restore_masked_passthroughs(&masked_target, &interior, nodes, pieces, parser);
 
     let target = restored.map_or(masked_target, |(restored, _)| restored);
 
@@ -1525,8 +1519,11 @@ pub(super) fn restore_masked_passthroughs(
     range: &std::ops::Range<usize>,
     nodes: &[InlineNode<'_>],
     pieces: &[Piece],
-    renderer: &dyn InlineRenderer,
+    parser: &Parser,
 ) -> Option<(String, Vec<std::ops::Range<usize>>)> {
+    let renderer = parser.renderer.as_ref();
+    let context = parser.render_context();
+
     let mut out = String::new();
 
     // Each splice's byte range in `out`, in ascending order — the record the
@@ -1547,7 +1544,7 @@ pub(super) fn restore_masked_passthroughs(
 
         let Some(value) = nodes
             .get(piece.node_index)
-            .and_then(|node| restorable_body(node, renderer))
+            .and_then(|node| restorable_body(node, renderer, &context))
         else {
             continue;
         };
@@ -1644,13 +1641,7 @@ pub(super) fn build_link_node<'src>(
     // `target_str`, reading the placeholder the same way it would read the
     // passthrough's own restored bytes.
     let restored = caps.get(3).and_then(|m| {
-        restore_masked_passthroughs(
-            m.as_str(),
-            &(m.start()..m.end()),
-            nodes,
-            pieces,
-            parser.renderer.as_ref(),
-        )
+        restore_masked_passthroughs(m.as_str(), &(m.start()..m.end()), nodes, pieces, parser)
     });
 
     let restored_target_str = restored
@@ -1684,7 +1675,7 @@ pub(super) fn build_link_node<'src>(
         // possible.
         parser.record_builder_diagnostic(
             slicer.root(),
-            crate::warnings::WarningKind::UnsafeLinkSchemeRejected(target),
+            crate::warnings::WarningKind::UnsafeLinkSchemeRejected { target },
         );
 
         return None;

@@ -28,7 +28,9 @@ impl<'src> HasSpan<'src> for Ui<'src> {
 /// The kind of a [`Ui`] macro, with its parsed contents.
 ///
 /// This enum is `non_exhaustive`: further UI macro kinds may be recognized as
-/// the parser grows, so a host matching on it needs a catch-all arm.
+/// the parser grows, so a host matching on it needs a catch-all arm. The
+/// [`Menu`](Self::Menu) variant is `non_exhaustive` too, so a pattern outside
+/// this crate that destructures it ends with `..`.
 #[derive(Clone, Debug, Eq, PartialEq)]
 #[non_exhaustive]
 pub enum UiKind<'src> {
@@ -39,6 +41,7 @@ pub enum UiKind<'src> {
     Button(CowStr<'src>),
 
     /// A menu macro (`menu:File[Save As]`).
+    #[non_exhaustive]
     Menu {
         /// The top-level menu name.
         menu: CowStr<'src>,

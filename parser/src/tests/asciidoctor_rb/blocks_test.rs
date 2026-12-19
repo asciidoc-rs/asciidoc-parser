@@ -1635,7 +1635,7 @@ mod quote_and_verse_blocks {
         assert_xpath(&doc, "//pre[text()=\"La la la <1>\"]", 1);
         let warnings: Vec<_> = doc
             .warnings()
-            .filter(|w| matches!(w.kind, WarningKind::NoCalloutFound(_)))
+            .filter(|w| matches!(w.kind, WarningKind::NoCalloutFound { .. }))
             .collect();
         assert_eq!(warnings.len(), 1);
         assert_eq!(warnings[0].location.line(), 5);
@@ -4691,7 +4691,10 @@ mod custom_blocks {
                     col: 1,
                     offset: 6,
                 },
-                kind: WarningKind::UnknownBlockStyle("open".to_string(), "foo".to_string()),
+                kind: WarningKind::UnknownBlockStyle {
+                    context: "open".to_string(),
+                    style: "foo".to_string()
+                },
             }
         );
         assert_eq!(doc.warnings().count(), 1);

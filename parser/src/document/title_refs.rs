@@ -72,9 +72,11 @@ struct TitleNode<'src> {
     /// its content, so it can be folded later than its parse without the
     /// parser.
     ///
-    /// `None` leaves the title on the template path, as it does everywhere
-    /// else.
-    render_snapshot: Option<RenderSnapshot>,
+    /// Always present: a content's deferred cross-references and its snapshot
+    /// are both recorded by the one substitution pass that builds its tree, so
+    /// a title [`collect`] finds deferred parts on has a snapshot too. The
+    /// template path renders under it as well.
+    render_snapshot: RenderSnapshot,
 }
 
 /// Resolves the cross-references embedded in every section heading and block
@@ -182,7 +184,9 @@ fn collect<'src>(blocks: &mut [Block<'src>], nodes: &mut Vec<TitleNode<'src>>) {
     for block in blocks.iter_mut() {
         if let Block::Section(section) = block {
             // A section's resolvable title is its heading.
-            if let Some(deferred) = section.section_title_deferred_parts() {
+            if let Some(deferred) = section.section_title_deferred_parts()
+                && let Some(render_snapshot) = section.section_title_render_snapshot()
+            {
                 let map_id = if section.has_explicit_reftext() {
                     None
                 } else {
@@ -200,7 +204,7 @@ fn collect<'src>(blocks: &mut [Block<'src>], nodes: &mut Vec<TitleNode<'src>>) {
                     map_id,
                     source: section.section_title_source(),
                     inlines: section.section_title_inlines().to_vec(),
-                    render_snapshot: section.section_title_render_snapshot().cloned(),
+                    render_snapshot: render_snapshot.clone(),
                 });
             }
         }
@@ -220,6 +224,7 @@ fn collect<'src>(blocks: &mut [Block<'src>], nodes: &mut Vec<TitleNode<'src>>) {
 
             if let Some(title) = block.block_title_content_mut()
                 && let Some(deferred) = title.deferred_parts()
+                && let Some(render_snapshot) = title.render_snapshot()
             {
                 let block = deferred.block.to_vec();
                 let footnote = deferred.footnote.to_vec();
@@ -232,7 +237,7 @@ fn collect<'src>(blocks: &mut [Block<'src>], nodes: &mut Vec<TitleNode<'src>>) {
                     map_id: None,
                     source,
                     inlines: title.inlines().to_vec(),
-                    render_snapshot: title.render_snapshot().cloned(),
+                    render_snapshot: render_snapshot.clone(),
                 });
             }
         }
@@ -429,11 +434,14 @@ fn compute<'src>(
     // The template is the fallback for a title with no tree to fold: a block
     // title carried across a section heading, whose inline nodes cannot cross
     // the `'src`-erasing hop it travels on. Every other title folds.
-    let rendered = node
-        .render_snapshot
-        .as_ref()
-        .and_then(|snapshot| fold_resolved_title(&node.inlines, &block_ordered, snapshot, renderer))
-        .unwrap_or_else(|| render_xref_template(&node.template, &block, renderer));
+    //
+    // Either way the rendering runs under the document state where the title
+    // was written.
+    let snapshot = &node.render_snapshot;
+    let rendered = fold_resolved_title(&node.inlines, &block_ordered, snapshot, renderer)
+        .unwrap_or_else(|| {
+            render_xref_template(&node.template, &block, renderer, &snapshot.context())
+        });
 
     if let Some(flag) = in_progress.get_mut(index) {
         *flag = false;

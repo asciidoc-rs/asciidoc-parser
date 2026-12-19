@@ -62,7 +62,9 @@ See <<foobar>>.
 
     assert_eq!(
         doc_warnings[0].kind,
-        WarningKind::PossibleInvalidReference("foobar".to_string())
+        WarningKind::PossibleInvalidReference {
+            target: "foobar".to_string()
+        }
     );
 
     // Resolution is repeatable: a second sweep replaces the first sweep's

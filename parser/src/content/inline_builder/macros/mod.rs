@@ -105,7 +105,7 @@ pub(super) enum ComputedSpecials {
 /// *self-describing*, so the fold reconstructs the render parameters and calls
 /// the same `render_image`/`render_icon`; a UI node
 /// carries the computed keys / label / menu path, so its
-/// fold calls the same `render_keyboard`/`render_button`/`render_menu`; a link
+/// fold calls the same `render_ui`; a link
 /// node (whether a `link:`/`mailto:` macro, an auto-link, or a bare e-mail
 /// address) carries the
 /// computed target, display text (as [`Text`](InlineNode::Text) children), and
@@ -1859,8 +1859,12 @@ mod tests {
         assert_eq!(
             builder_warnings,
             [
-                WarningKind::UnsafeLinkSchemeRejected("javascript:alert(1)".to_string()),
-                WarningKind::DuplicateId("dup".to_string()),
+                WarningKind::UnsafeLinkSchemeRejected {
+                    target: "javascript:alert(1)".to_string()
+                },
+                WarningKind::DuplicateId {
+                    id: "dup".to_string()
+                },
             ]
         );
     }
@@ -1896,8 +1900,12 @@ mod tests {
         assert_eq!(
             builder_warnings,
             [
-                WarningKind::DuplicateId("dup".to_string()),
-                WarningKind::UnsafeLinkSchemeRejected("javascript:alert(1)".to_string()),
+                WarningKind::DuplicateId {
+                    id: "dup".to_string()
+                },
+                WarningKind::UnsafeLinkSchemeRejected {
+                    target: "javascript:alert(1)".to_string()
+                },
             ]
         );
     }

@@ -687,7 +687,9 @@ pub(crate) fn apply_ref_side_effects(
                     {
                         parser.record_substitution_warning(
                             source,
-                            WarningKind::DuplicateId(anchor.id.to_string()),
+                            WarningKind::DuplicateId {
+                                id: anchor.id.to_string(),
+                            },
                         );
                     }
                 }
@@ -784,7 +786,12 @@ pub(crate) fn apply_biblio_side_effects(
         )
         .is_err()
     {
-        parser.record_substitution_warning(source, WarningKind::DuplicateId(anchor.id.to_string()));
+        parser.record_substitution_warning(
+            source,
+            WarningKind::DuplicateId {
+                id: anchor.id.to_string(),
+            },
+        );
     }
 }
 
@@ -984,7 +991,9 @@ mod tests {
             assert_eq!(warnings.len(), 1);
             assert_eq!(
                 warnings.first().unwrap().kind,
-                WarningKind::DuplicateId("in-use".to_string())
+                WarningKind::DuplicateId {
+                    id: "in-use".to_string()
+                }
             );
         }
 
@@ -2137,7 +2146,9 @@ mod tests {
         assert_eq!(warnings.len(), 1);
         assert_eq!(
             warnings[0].warning,
-            WarningKind::DuplicateId("a".to_string())
+            WarningKind::DuplicateId {
+                id: "a".to_string()
+            }
         );
     }
 
@@ -2262,7 +2273,9 @@ mod tests {
         assert_eq!(warnings.len(), 1);
         assert_eq!(
             warnings[0].warning,
-            WarningKind::DuplicateId("install".to_string())
+            WarningKind::DuplicateId {
+                id: "install".to_string()
+            }
         );
     }
 
@@ -2748,7 +2761,9 @@ mod tests {
         assert_eq!(warnings.len(), 1);
         assert_eq!(
             warnings[0].warning,
-            WarningKind::DuplicateId("gof".to_string())
+            WarningKind::DuplicateId {
+                id: "gof".to_string()
+            }
         );
     }
 

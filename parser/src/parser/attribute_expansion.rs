@@ -81,7 +81,7 @@ impl AttributeExpansionBudget {
 
             _ => {
                 self.exhausted = true;
-                ExpansionCharge::Refuse(Some(WarningKind::MaxAttributeExpansionExceeded(limit)))
+                ExpansionCharge::Refuse(Some(WarningKind::MaxAttributeExpansionExceeded { limit }))
             }
         }
     }
@@ -107,7 +107,9 @@ mod tests {
 
         assert_eq!(
             budget.charge(Some(10), 1),
-            ExpansionCharge::Refuse(Some(WarningKind::MaxAttributeExpansionExceeded(10)))
+            ExpansionCharge::Refuse(Some(WarningKind::MaxAttributeExpansionExceeded {
+                limit: 10
+            }))
         );
         assert!(budget.is_exhausted());
 
@@ -122,7 +124,9 @@ mod tests {
         assert_eq!(budget.charge(Some(10), 8), ExpansionCharge::Expand);
         assert_eq!(
             budget.charge(Some(10), 3),
-            ExpansionCharge::Refuse(Some(WarningKind::MaxAttributeExpansionExceeded(10)))
+            ExpansionCharge::Refuse(Some(WarningKind::MaxAttributeExpansionExceeded {
+                limit: 10
+            }))
         );
 
         // A smaller value that would still have fit is refused too.
@@ -140,7 +144,9 @@ mod tests {
         assert_eq!(budget.charge(Some(0), 0), ExpansionCharge::Expand);
         assert_eq!(
             budget.charge(Some(0), 1),
-            ExpansionCharge::Refuse(Some(WarningKind::MaxAttributeExpansionExceeded(0)))
+            ExpansionCharge::Refuse(Some(WarningKind::MaxAttributeExpansionExceeded {
+                limit: 0
+            }))
         );
         assert_eq!(budget.charge(Some(0), 0), ExpansionCharge::Expand);
     }
@@ -152,7 +158,9 @@ mod tests {
         assert_eq!(budget.charge(Some(usize::MAX), 5), ExpansionCharge::Expand);
         assert_eq!(
             budget.charge(Some(usize::MAX), usize::MAX),
-            ExpansionCharge::Refuse(Some(WarningKind::MaxAttributeExpansionExceeded(usize::MAX)))
+            ExpansionCharge::Refuse(Some(WarningKind::MaxAttributeExpansionExceeded {
+                limit: usize::MAX
+            }))
         );
     }
 }

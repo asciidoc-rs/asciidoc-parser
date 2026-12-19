@@ -413,10 +413,10 @@ fn store_inaccessible_attribute_on_document_with_value() {
         parser.attribute_value("foo"),
         InterpretedValue::Value("baz")
     );
-    assert!(
-        doc.warnings()
-            .any(|w| w.kind == WarningKind::AttributeValueIsLocked("foo".to_string()))
-    );
+    assert!(doc.warnings().any(|w| w.kind
+        == WarningKind::AttributeValueIsLocked {
+            name: "foo".to_string()
+        }));
 }
 
 #[test]
@@ -477,10 +477,10 @@ fn store_inaccessible_attribute_on_document_with_negated_value() {
             parser.attribute_value("foo"),
             InterpretedValue::Value("baz")
         );
-        assert!(
-            doc.warnings()
-                .any(|w| w.kind == WarningKind::AttributeValueIsLocked("foo".to_string()))
-        );
+        assert!(doc.warnings().any(|w| w.kind
+            == WarningKind::AttributeValueIsLocked {
+                name: "foo".to_string()
+            }));
     }
 }
 

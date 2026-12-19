@@ -292,10 +292,10 @@ mod tests {
         assert_eq!(text, format!("{}a", " ".repeat(MAX_INDENT_WIDTH)));
         assert_eq!(
             warnings,
-            vec![WarningKind::IndentWidthClamped(
-                "indent".to_string(),
-                MAX_INDENT_WIDTH
-            )]
+            vec![WarningKind::IndentWidthClamped {
+                attribute: "indent".to_string(),
+                maximum: MAX_INDENT_WIDTH
+            }]
         );
     }
 
@@ -308,10 +308,10 @@ mod tests {
         assert_eq!(text, format!("{}a", " ".repeat(MAX_INDENT_WIDTH)));
         assert_eq!(
             warnings,
-            vec![WarningKind::IndentWidthClamped(
-                "tabsize".to_string(),
-                MAX_INDENT_WIDTH
-            )]
+            vec![WarningKind::IndentWidthClamped {
+                attribute: "tabsize".to_string(),
+                maximum: MAX_INDENT_WIDTH
+            }]
         );
     }
 }

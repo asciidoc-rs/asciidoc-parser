@@ -36,7 +36,7 @@ impl<'src> ListBlock<'src> {
     /// [`FindBlocks`](crate::blocks::FindBlocks).
     ///
     /// [`Document`]: crate::Document
-    pub fn child_blocks(&self) -> ChildBlocks<'_> {
+    pub fn child_blocks(&self) -> ChildBlocks<'_, 'src> {
         ChildBlocks::from_slice(&self.items)
     }
 
@@ -196,7 +196,10 @@ impl<'src> ListBlock<'src> {
                         ) {
                             warnings.push(Warning::new(
                                 this_item_marker.span(),
-                                WarningKind::ListItemOutOfSequence(expected_text, actual_text),
+                                WarningKind::ListItemOutOfSequence {
+                                    expected: expected_text,
+                                    actual: actual_text,
+                                },
                             ));
                         }
                     }
@@ -301,17 +304,19 @@ impl<'src> ListBlock<'src> {
                 {
                     warnings.push(Warning::new(
                         item.span(),
-                        WarningKind::CalloutListItemOutOfSequence(
-                            position as usize,
-                            marker_number as usize,
-                        ),
+                        WarningKind::CalloutListItemOutOfSequence {
+                            expected: position as usize,
+                            actual: marker_number as usize,
+                        },
                     ));
                 }
 
                 if !parser.callout_defined(position) {
                     warnings.push(Warning::new(
                         item.span(),
-                        WarningKind::NoCalloutFound(position as usize),
+                        WarningKind::NoCalloutFound {
+                            number: position as usize,
+                        },
                     ));
                 }
             }
@@ -875,8 +880,8 @@ mod tests {
         assert_eq!(
             warning_types,
             vec![
-                &WarningKind::NoCalloutFound(1),
-                &WarningKind::NoCalloutFound(2),
+                &WarningKind::NoCalloutFound { number: 1 },
+                &WarningKind::NoCalloutFound { number: 2 },
             ]
         );
     }

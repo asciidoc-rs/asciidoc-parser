@@ -643,7 +643,7 @@ fn build_footnote_node<'src>(
             None => {
                 parser.record_builder_diagnostic(
                     slicer.root(),
-                    crate::warnings::WarningKind::InvalidFootnoteReference(id.to_string()),
+                    crate::warnings::WarningKind::InvalidFootnoteReference { id: id.to_string() },
                 );
 
                 Some(InlineNode::Footnote(Box::new(Footnote {
@@ -719,7 +719,9 @@ fn build_footnoteref_node<'src>(
     {
         parser.record_builder_diagnostic(
             slicer.root(),
-            crate::warnings::WarningKind::DeprecatedFootnoterefMacro(matched.to_string()),
+            crate::warnings::WarningKind::DeprecatedFootnoterefMacro {
+                macro_text: matched.to_string(),
+            },
         );
     }
 
@@ -781,7 +783,7 @@ fn build_footnoteref_node<'src>(
         None => {
             parser.record_builder_diagnostic(
                 slicer.root(),
-                crate::warnings::WarningKind::InvalidFootnoteReference(id.to_string()),
+                crate::warnings::WarningKind::InvalidFootnoteReference { id: id.to_string() },
             );
 
             Some(InlineNode::Footnote(Box::new(Footnote {

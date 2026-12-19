@@ -29,7 +29,7 @@ fn conditional_warning_in_cell_included_content_keeps_its_origin() {
         .filter(|w| {
             matches!(
                 &w.kind,
-                WarningKind::UnmatchedConditionalDirective(d) if d == "endif::foo[]"
+                WarningKind::UnmatchedConditionalDirective { directive: d } if d == "endif::foo[]"
             )
         })
         .collect();
@@ -108,7 +108,7 @@ fn substitution_warning_in_preprocessed_cell_has_document_origin_issue_1441() {
         ":attribute-missing: warn\n\n|===\na|include::\n{nope}\n\n!===\na!include::\n{nope2}\n!===\n|===",
     );
 
-    let missing = |name: &'static str| move |w: &WarningKind| matches!(w, WarningKind::SkippingReferenceToMissingAttribute(n) if n == name);
+    let missing = |name: &'static str| move |w: &WarningKind| matches!(w, WarningKind::SkippingReferenceToMissingAttribute { name: n } if n == name);
 
     assert_eq!(
         origins_of(&doc, missing("nope")),

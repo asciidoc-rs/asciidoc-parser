@@ -65,7 +65,7 @@ use crate::{Parser, attributes::Attrlist, document::InterpretedValue, parser::Sa
 /// // A target the handler cannot find is reported as a warning.
 /// assert!(
 ///     doc.warnings()
-///         .any(|w| matches!(w.kind, WarningKind::IncludeFileNotFound(_)))
+///         .any(|w| matches!(w.kind, WarningKind::IncludeFileNotFound { .. }))
 /// );
 /// ```
 pub trait IncludeFileHandler: Debug + Send + Sync {

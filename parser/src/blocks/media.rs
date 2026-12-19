@@ -91,7 +91,7 @@ impl<'src> MediaBlock<'src> {
     /// iterator is always empty. See [`FindBlocks`](crate::blocks::FindBlocks)
     /// to search from a [`Block`](crate::blocks::Block) or
     /// [`Document`](crate::Document).
-    pub fn child_blocks(&self) -> ChildBlocks<'_> {
+    pub fn child_blocks(&self) -> ChildBlocks<'_, 'src> {
         ChildBlocks::empty()
     }
 
@@ -1056,7 +1056,9 @@ mod tests {
             assert_eq!(warnings.len(), 1);
             assert_eq!(
                 warnings[0].warning,
-                WarningKind::SkippingReferenceToMissingAttribute("missing".to_string())
+                WarningKind::SkippingReferenceToMissingAttribute {
+                    name: "missing".to_string()
+                }
             );
         }
 
@@ -1091,7 +1093,9 @@ mod tests {
             assert_eq!(warnings.len(), 1);
             assert_eq!(
                 warnings[0].warning,
-                WarningKind::SkippingReferenceToMissingAttribute("missing".to_string())
+                WarningKind::SkippingReferenceToMissingAttribute {
+                    name: "missing".to_string()
+                }
             );
         }
 

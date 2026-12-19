@@ -1,6 +1,6 @@
 use std::collections::HashMap;
 
-use crate::{parser::ImageFileHandler, tests::prelude::*};
+use crate::parser::{ImageContext, ImageFileHandler};
 
 /// A test [`ImageFileHandler`] that resolves a fixed set of resolved image
 /// paths to raw image bytes.
@@ -14,7 +14,7 @@ impl ImageFileHandlerFixture {
 }
 
 impl ImageFileHandler for ImageFileHandlerFixture {
-    fn resolve_image(&self, target: &str, _context: &RenderContext) -> Option<Vec<u8>> {
-        self.0.get(target).map(|v| v.to_vec())
+    fn resolve_image(&self, context: &ImageContext<'_>) -> Option<Vec<u8>> {
+        self.0.get(context.target()).map(|v| v.to_vec())
     }
 }

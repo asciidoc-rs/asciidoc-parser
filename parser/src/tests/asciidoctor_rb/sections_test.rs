@@ -1045,7 +1045,7 @@ mod ids {
         let warnings: Vec<_> = doc.warnings().collect();
         assert_eq!(warnings.len(), 1);
         assert!(matches!(&warnings[0].kind,
-            WarningKind::DuplicateId(id) if id == "install"));
+            WarningKind::DuplicateId { id } if id == "install"));
     }
 
     #[test]
@@ -1104,7 +1104,7 @@ mod ids {
         let warnings: Vec<_> = doc.warnings().collect();
         assert_eq!(warnings.len(), 1);
         assert!(matches!(&warnings[0].kind,
-            WarningKind::DuplicateId(id) if id == "_do_not_repeat_yourself"));
+            WarningKind::DuplicateId { id } if id == "_do_not_repeat_yourself"));
         assert_css(&doc, r#"h2[id="_do_not_repeat_yourself"]"#, 2);
     }
 
@@ -1153,7 +1153,7 @@ mod ids {
         let warnings: Vec<_> = doc.warnings().collect();
         assert_eq!(warnings.len(), 1);
         assert!(matches!(&warnings[0].kind,
-            WarningKind::DuplicateId(id) if id == "install"));
+            WarningKind::DuplicateId { id } if id == "install"));
     }
 }
 
@@ -2157,11 +2157,13 @@ mod nesting {
         // The level-3 heading nested directly under a level-1 section is out of
         // sequence; the crate reports it as a skipped heading level.
         let warnings: Vec<_> = doc.warnings().collect();
-        assert!(
-            warnings
-                .iter()
-                .any(|w| matches!(&w.kind, WarningKind::SectionHeadingLevelSkipped(1, 3)))
-        );
+        assert!(warnings.iter().any(|w| matches!(
+            &w.kind,
+            WarningKind::SectionHeadingLevelSkipped {
+                expected: 1,
+                found: 3
+            }
+        )));
         let nested = all_sections(&doc)
             .into_iter()
             .find(|s| s.section_title() == "Nested Section")
@@ -2170,9 +2172,9 @@ mod nesting {
     }
 
     // NOTE: The crate now warns generically when a top-level section skips
-    // level 1 (`SectionHeadingLevelSkipped(0, 2)` here; see #754 and the
-    // regression test below), but the exact "expected levels 0 or 1"
-    // wording is book-specific — a level-0 part or level-1 chapter — and
+    // level 1 (`SectionHeadingLevelSkipped { expected: 0, found: 2 }` here; see
+    // #754 and the regression test below), but the exact "expected levels 0 or
+    // 1" wording is book-specific — a level-0 part or level-1 chapter — and
     // the book doctype is unsupported, so this test remains out of scope.
     non_normative!(
         r##"
@@ -2224,7 +2226,7 @@ mod nesting {
             .parse("= Document Title\n\n=== First Section\n\ncontent\n");
         assert!(
             doc.warnings()
-                .all(|w| !matches!(w.kind, WarningKind::SectionHeadingLevelSkipped(..)))
+                .all(|w| !matches!(w.kind, WarningKind::SectionHeadingLevelSkipped { .. }))
         );
     }
 
@@ -2241,7 +2243,10 @@ mod nesting {
         assert_eq!(warnings.len(), 1);
         assert!(matches!(
             warnings[0].kind,
-            WarningKind::SectionHeadingLevelSkipped(0, 2)
+            WarningKind::SectionHeadingLevelSkipped {
+                expected: 0,
+                found: 2
+            }
         ));
     }
 
@@ -2255,7 +2260,7 @@ mod nesting {
         assert_eq!(first_section(&doc).section_type(), SectionType::Discrete);
         assert!(
             doc.warnings()
-                .all(|w| !matches!(w.kind, WarningKind::SectionHeadingLevelSkipped(..)))
+                .all(|w| !matches!(w.kind, WarningKind::SectionHeadingLevelSkipped { .. }))
         );
     }
 
@@ -2288,11 +2293,13 @@ mod nesting {
         // With `fragment` set the top-level level-2 heading is allowed, but the
         // level-4 heading nested under it still skips a level.
         let warnings: Vec<_> = doc.warnings().collect();
-        assert!(
-            warnings
-                .iter()
-                .any(|w| matches!(&w.kind, WarningKind::SectionHeadingLevelSkipped(2, 4)))
-        );
+        assert!(warnings.iter().any(|w| matches!(
+            &w.kind,
+            WarningKind::SectionHeadingLevelSkipped {
+                expected: 2,
+                found: 4
+            }
+        )));
     }
 
     #[test]
@@ -2357,7 +2364,9 @@ mod nesting {
         let special_warnings: Vec<&str> = warnings
             .iter()
             .filter_map(|w| match &w.kind {
-                WarningKind::SpecialSectionCannotHaveNestedSections(style) => Some(style.as_str()),
+                WarningKind::SpecialSectionCannotHaveNestedSections { style } => {
+                    Some(style.as_str())
+                }
                 _ => None,
             })
             .collect();
@@ -2382,7 +2391,7 @@ mod nesting {
             .find(|w| {
                 matches!(
                     &w.kind,
-                    WarningKind::SpecialSectionCannotHaveNestedSections(style) if style == "glossary"
+                    WarningKind::SpecialSectionCannotHaveNestedSections { style } if style == "glossary"
                 )
             })
             .expect("special-section warning");

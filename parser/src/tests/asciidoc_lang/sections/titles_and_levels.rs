@@ -488,7 +488,10 @@ include::example$section.adoc[tag=content]
                         col: 1,
                         offset: 82,
                     },
-                    kind: WarningKind::SectionHeadingLevelSkipped(1, 3,),
+                    kind: WarningKind::SectionHeadingLevelSkipped {
+                        expected: 1,
+                        found: 3
+                    },
                 },
             ],
             source_map: SourceMap(&[]),

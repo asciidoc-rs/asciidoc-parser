@@ -5,7 +5,7 @@ use crate::{
     content::{XrefSegment, XrefTemplatePiece, render_xref_segment, xref_segment_from_node},
     inlines::{
         Anchor, Callout, CharRef, Footnote, Image, IndexTerm, InlineNode, RawForm, Ref, RefVariant,
-        Stem, Ui, UiKind,
+        Stem, Ui,
     },
     parser::{InlineRenderer, RenderContext, SpecialCharacter, XrefRenderParams},
     span::HasSpan,
@@ -285,12 +285,13 @@ pub(crate) fn fold_reference_text(
 /// Appends the fold of `nodes` to `out` (the recursive worker for
 /// [`fold_html`]).
 ///
-/// `context` is threaded through because rendering some nodes — an
-/// [`Image`](InlineNode::Image), whose `render_image`/`render_icon` reads the
-/// document's safe mode, `data-uri`, and `icons`/`icontype` attributes — is a
-/// function of document state, not of the node alone. `footnotes` is
-/// threaded through because a heading's own reference text omits its footnote
-/// markers wherever they sit — see [`fold_reference_text`].
+/// `context` is threaded through because every renderer method receives it:
+/// rendering some nodes — an [`Image`](InlineNode::Image), whose
+/// `render_image`/`render_icon` reads the document's safe mode, `data-uri`,
+/// and `icons`/`icontype` attributes — is a function of document state, not of
+/// the node alone, and a custom backend may make any other one so. `footnotes`
+/// is threaded through because a heading's own reference text omits its
+/// footnote markers wherever they sit — see [`fold_reference_text`].
 fn fold_into_html(
     nodes: &[InlineNode<'_>],
     renderer: &dyn InlineRenderer,
@@ -306,7 +307,7 @@ fn fold_into_html(
                 // builder never leaves a special inside a `Text`, so this is
                 // belt-and-suspenders, but it keeps the fold correct in its own
                 // right.
-                render_text(value, renderer, out);
+                render_text(value, renderer, context, out);
             }
 
             InlineNode::Raw {
@@ -325,14 +326,14 @@ fn fold_into_html(
                 form: RawForm::Escaped,
                 ..
             } => {
-                render_text(value, renderer, out);
+                render_text(value, renderer, context, out);
             }
 
             InlineNode::CharRef {
                 value: CharRef::Special(ch),
                 ..
             } => {
-                render_char(*ch, renderer, out);
+                render_char(*ch, renderer, context, out);
             }
 
             InlineNode::CharRef {
@@ -342,7 +343,7 @@ fn fold_into_html(
                 // A replacement the builder produced routes through the
                 // renderer, so a custom backend can override the entity it
                 // emits.
-                Some(type_) => renderer.render_character_replacement(type_, out),
+                Some(type_) => renderer.render_character_replacement(type_, context, out),
 
                 // A value the builder never produces (only a hand-built node
                 // can reach here) still folds losslessly: the general rule
@@ -365,7 +366,7 @@ fn fold_into_html(
             }
 
             InlineNode::LineBreak { .. } => {
-                renderer.render_line_break(out);
+                renderer.render_line_break(context, out);
             }
 
             InlineNode::Image(image) => {
@@ -401,7 +402,7 @@ fn fold_into_html(
                 // that emitted anything would leak it (see
                 // [`fold_reference_text`]).
                 if footnotes == Footnotes::Marked {
-                    fold_footnote(footnote, renderer, out);
+                    fold_footnote(footnote, renderer, context, out);
                 }
             }
 
@@ -410,7 +411,7 @@ fn fold_into_html(
             }
 
             InlineNode::Stem(stem) => {
-                fold_stem(stem, renderer, out);
+                fold_stem(stem, renderer, context, out);
             }
 
             InlineNode::Styled(styled) => {
@@ -430,7 +431,7 @@ fn fold_into_html(
                     &mut body,
                 );
 
-                renderer.render_styled(styled, &body, out);
+                renderer.render_styled(styled, &body, context, out);
             }
         }
     }
@@ -446,7 +447,12 @@ fn fold_into_html(
 /// `push_str` each. The output is byte-identical for any renderer, since
 /// only the three characters `render_char` routes through the renderer are
 /// ever handed to it.
-pub(super) fn render_text(text: &str, renderer: &dyn InlineRenderer, out: &mut String) {
+pub(super) fn render_text(
+    text: &str,
+    renderer: &dyn InlineRenderer,
+    context: &RenderContext,
+    out: &mut String,
+) {
     let mut rest = text;
 
     while let Some(pos) = memchr::memchr3(b'<', b'>', b'&', rest.as_bytes()) {
@@ -464,7 +470,7 @@ pub(super) fn render_text(text: &str, renderer: &dyn InlineRenderer, out: &mut S
         // always a first character to take, and it is one of the three
         // specials `render_char` routes through the renderer.
         for ch in chars.by_ref().take(1) {
-            render_char(ch, renderer, out);
+            render_char(ch, renderer, context, out);
         }
 
         rest = chars.as_str();
@@ -476,7 +482,12 @@ pub(super) fn render_text(text: &str, renderer: &dyn InlineRenderer, out: &mut S
 /// Appends `ch` to `out`, routing the three special characters through
 /// `renderer` (so a custom renderer's escaping is honored) and pushing any
 /// other character verbatim.
-pub(super) fn render_char(ch: char, renderer: &dyn InlineRenderer, out: &mut String) {
+pub(super) fn render_char(
+    ch: char,
+    renderer: &dyn InlineRenderer,
+    context: &RenderContext,
+    out: &mut String,
+) {
     let type_ = match ch {
         '<' => SpecialCharacter::Lt,
         '>' => SpecialCharacter::Gt,
@@ -488,7 +499,7 @@ pub(super) fn render_char(ch: char, renderer: &dyn InlineRenderer, out: &mut Str
         }
     };
 
-    renderer.render_special_character(type_, out);
+    renderer.render_special_character(type_, context, out);
 }
 
 /// Folds an [`Image`](InlineNode::Image) node through `render_image`/
@@ -513,29 +524,11 @@ fn fold_image(
     }
 }
 
-/// Folds a [`Ui`](InlineNode::Ui) node through
-/// `render_keyboard`/`render_button`/`render_menu`, reconstructing the render
-/// parameters from the keys / label / menu path the macro step captured.
-/// `context` is threaded through because rendering a menu reads the document's
-/// `icons` attribute to choose the caret between menu levels.
+/// Folds a [`Ui`](InlineNode::Ui) node through `render_ui`, handing over the
+/// node itself — its [`kind`](Ui::kind) carries the keys / label / menu path the
+/// macro step captured, already substituted, so nothing is reconstructed here.
 fn fold_ui(ui: &Ui<'_>, renderer: &dyn InlineRenderer, context: &RenderContext, out: &mut String) {
-    match &ui.kind {
-        UiKind::Keyboard(keys) => {
-            renderer.render_keyboard(keys, out);
-        }
-
-        UiKind::Button(text) => {
-            renderer.render_button(text.as_ref(), out);
-        }
-
-        UiKind::Menu {
-            menu,
-            submenus,
-            item,
-        } => {
-            renderer.render_menu(menu.as_ref(), submenus, item.as_deref(), context, out);
-        }
-    }
+    renderer.render_ui(ui, context, out);
 }
 
 /// Folds a link [`Ref`](InlineNode::Ref) node through `render_link` —
@@ -567,7 +560,7 @@ fn fold_link(
         &mut link_text,
     );
 
-    renderer.render_link(reference, &link_text, out);
+    renderer.render_link(reference, &link_text, context, out);
 }
 
 /// Folds a cross-reference [`Ref`](InlineNode::Ref) node through
@@ -605,7 +598,7 @@ fn fold_xref(
     // segment, not over a tree mid-fold.
     if let Xrefs::Deferred(segments) = xrefs {
         let segment = xref_segment_from_node(reference, renderer, context);
-        render_xref_segment(&segment, renderer, out);
+        render_xref_segment(&segment, renderer, context, out);
         segments.push(segment);
         return;
     }
@@ -633,15 +626,11 @@ fn fold_xref(
         Some(provided.as_str())
     };
 
-    // `XrefRenderParams::roles` is `&[String]`; the node's `CowStr` roles are
-    // materialized into a `String` vector for the borrow.
-    let roles: Vec<String> = reference.roles.iter().map(|r| r.to_string()).collect();
-
     let params = XrefRenderParams {
         target: reference.target.as_ref(),
         provided_text,
         window: reference.window.as_deref(),
-        roles: &roles,
+        roles: &reference.roles,
 
         // Taken straight off the node: the *effective* style is resolved into
         // it at build time (see [`Ref::xrefstyle`]), so this fold consults no
@@ -653,7 +642,7 @@ fn fold_xref(
         resolved: reference.resolved.as_ref(),
     };
 
-    renderer.render_xref(&params, out);
+    renderer.render_xref(&params, context, out);
 }
 
 /// Folds an [`Anchor`](InlineNode::Anchor) through `render_anchor`. The
@@ -712,7 +701,7 @@ fn fold_anchor(
         })
     };
 
-    renderer.render_anchor(anchor, reftext.as_deref(), out);
+    renderer.render_anchor(anchor, reftext.as_deref(), context, out);
 }
 
 /// Folds an [`IndexTerm`](InlineNode::IndexTerm) through
@@ -768,7 +757,7 @@ fn fold_index_term(
         None
     };
 
-    renderer.render_index_term(index_term, visible_term, out);
+    renderer.render_index_term(index_term, visible_term, context, out);
 }
 
 /// Folds a [`Footnote`](InlineNode::Footnote) through
@@ -788,8 +777,13 @@ fn fold_index_term(
 /// [`render_footnote`](crate::parser::InlineRenderer::render_footnote)'s own
 /// documentation for the three cases, and `HtmlInlineRenderer` for the reading
 /// the built-in backend makes.
-fn fold_footnote(footnote: &Footnote<'_>, renderer: &dyn InlineRenderer, out: &mut String) {
-    renderer.render_footnote(footnote, out);
+fn fold_footnote(
+    footnote: &Footnote<'_>,
+    renderer: &dyn InlineRenderer,
+    context: &RenderContext,
+    out: &mut String,
+) {
+    renderer.render_footnote(footnote, context, out);
 }
 
 /// Folds a [`Callout`](InlineNode::Callout) through `render_callout`,
@@ -821,9 +815,10 @@ fn fold_callout(
 pub(in crate::content::inline_builder) fn fold_stem(
     stem: &Stem<'_>,
     renderer: &dyn InlineRenderer,
+    context: &RenderContext,
     out: &mut String,
 ) {
-    renderer.render_stem(stem, out);
+    renderer.render_stem(stem, context, out);
 }
 
 #[cfg(test)]
@@ -1141,6 +1136,7 @@ mod tests {
         // ordinary-character arm exercised now that production callers hand
         // it only specials.
         let renderer = HtmlInlineRenderer::new();
+        let context = Parser::default().render_context();
 
         for text in [
             "",
@@ -1153,12 +1149,12 @@ mod tests {
             "unicode — bullet • and a < special",
         ] {
             let mut bulk = String::new();
-            super::render_text(text, &renderer, &mut bulk);
+            super::render_text(text, &renderer, &context, &mut bulk);
 
             let mut per_char = String::new();
 
             for ch in text.chars() {
-                super::render_char(ch, &renderer, &mut per_char);
+                super::render_char(ch, &renderer, &context, &mut per_char);
             }
 
             assert_eq!(bulk, per_char, "render_text diverged for {text:?}");
