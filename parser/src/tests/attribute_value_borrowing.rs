@@ -87,3 +87,11 @@ fn compares_with_an_owned_value_in_either_order() {
     assert!(doc.attribute_value("greeting") != InterpretedValue::Set);
     assert!(InterpretedValue::Unset != doc.attribute_value("greeting"));
 }
+
+#[test]
+fn unset_relfilesuffix_follows_outfilesuffix_ownership() {
+    let parser = Parser::default();
+    let relfilesuffix = parser.attribute_value("relfilesuffix");
+    assert!(matches!(relfilesuffix, Cow::Borrowed(_)));
+    assert_eq!(relfilesuffix.as_str(), Some(".html"));
+}

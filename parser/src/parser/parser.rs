@@ -1217,10 +1217,10 @@ impl Parser {
     /// [borrowed](Cow::Borrowed) from the parser, so a lookup never copies it.
     /// A value the parser computes at read time is returned
     /// [owned](Cow::Owned): a counter's current value, a value-less built-in
-    /// that reads as its default, an unset `relfilesuffix` tracking
-    /// `outfilesuffix`, `docdir` / `docfile` as masked under
+    /// that reads as its default, `docdir` / `docfile` as masked under
     /// [`SafeMode::Server`], the derived `basebackend` / `filetype`, and the
-    /// time-dependent `docdate` family.
+    /// time-dependent `docdate` family. An unset `relfilesuffix` reads as
+    /// `outfilesuffix` and is borrowed or owned exactly as that lookup is.
     ///
     /// Either way the value dereferences to an [`InterpretedValue`], so
     /// [`as_str`](InterpretedValue::as_str) and
