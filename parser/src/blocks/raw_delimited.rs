@@ -4,8 +4,8 @@ use crate::{
     blocks::{
         ChildBlocks, CommonMetadata, ContentModel, IsBlock, IsBlockSealed,
         adjust_verbatim_indentation, caption::assign_block_caption, fenced_code_attrlist,
-        fenced_code_linenums, metadata::BlockMetadata, promoted_listing_attrlist,
-        source_block_attrlist,
+        fenced_code_linenums, metadata::BlockMetadata, parse_utils::normalize_line_endings,
+        promoted_listing_attrlist, source_block_attrlist,
     },
     content::{Content, SubstitutionGroup},
     inlines::InlineNode,
@@ -431,30 +431,6 @@ struct FenceInfo<'src> {
     /// Whether the info string requests line numbering (text after a comma,
     /// as in `` ```ruby,numbered ``).
     linenums: bool,
-}
-
-/// Splits `text` into lines and joins them with LF, removing each line's line
-/// ending as Asciidoctor's reader does (`String#chomp` on each line).
-///
-/// Each line loses one trailing `\n`, `\r\n`, or (on a last line with no
-/// `\n`) `\r`, and nothing else: a carriage return before that line ending,
-/// or elsewhere in a line, is content and is kept. The result therefore has no
-/// line ending after its last line. When `text` has no carriage return, the
-/// result is borrowed from it.
-fn normalize_line_endings(text: &str) -> std::borrow::Cow<'_, str> {
-    if !text.contains('\r') {
-        return std::borrow::Cow::Borrowed(text.strip_suffix('\n').unwrap_or(text));
-    }
-
-    std::borrow::Cow::Owned(
-        text.split_inclusive('\n')
-            .map(|line| {
-                let line = line.strip_suffix('\n').unwrap_or(line);
-                line.strip_suffix('\r').unwrap_or(line)
-            })
-            .collect::<Vec<_>>()
-            .join("\n"),
-    )
 }
 
 /// The characters Ruby's `String#strip` removes.
@@ -1998,7 +1974,7 @@ mod tests {
         #[test]
         fn lf_content_is_borrowed() {
             assert!(matches!(
-                super::super::normalize_line_endings("a\nb\n"),
+                crate::blocks::parse_utils::normalize_line_endings("a\nb\n"),
                 std::borrow::Cow::Borrowed("a\nb")
             ));
         }
