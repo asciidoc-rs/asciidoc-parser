@@ -362,10 +362,8 @@ impl<'src> BlockMetadata<'src> {
 
             // Comments between metadata and the block that it decorates are
             // transparent: the metadata carries across them, as it does in
-            // Asciidoctor. This crate otherwise retains comments as blocks of
-            // their own, but one that is skipped here becomes part of the
-            // decorated block's source instead, like the metadata lines
-            // around it.
+            // Asciidoctor. One that is skipped here becomes part of the
+            // decorated block's source, like the metadata lines around it.
             //
             // This applies only once there is metadata to carry, so any other
             // comment is untouched.

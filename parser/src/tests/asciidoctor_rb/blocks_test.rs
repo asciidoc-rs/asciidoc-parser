@@ -241,15 +241,6 @@ mod comments {
 "#
     );
 
-    // NOTE: divergence from Asciidoctor. Asciidoctor drops a line comment
-    // entirely, leaving two paragraphs; this crate currently emits an empty
-    // paragraph where the blank-line-delimited `// line comment` sits, so
-    // `//p` counts 3 rather than 2. The comment text itself is removed. Kept
-    // `#[ignore]`d with the Ruby-intended assertions until the empty paragraph
-    // is suppressed.
-    // TODO(#1580): suppress the empty paragraph left by a standalone line
-    // comment.
-    #[ignore]
     #[test]
     fn line_comment_between_paragraphs_offset_by_blank_lines() {
         verifies!(
@@ -2661,12 +2652,6 @@ mod preformatted_blocks {
         assert_eq!(pre_text(&doc), "line one\n\nline two\n\nline three");
     }
 
-    // NOTE: divergence from Asciidoctor. Asciidoctor strips the leading and
-    // trailing blank lines of a verbatim block (here yielding
-    // "  first line\n\nlast line"); this crate preserves them. Kept
-    // `#[ignore]`d with the Ruby-intended pre text.
-    // TODO(#1581): strip leading/trailing blank lines of verbatim blocks.
-    #[ignore]
     #[test]
     fn should_strip_leading_and_trailing_blank_lines_when_converting_verbatim_block() {
         verifies!(
@@ -3842,11 +3827,6 @@ mod passthrough_blocks {
         assert_xpath(&doc, "//a[@href=\"http://asciidoc.org\"]", 1);
     }
 
-    // NOTE: divergence from Asciidoctor. Asciidoctor strips the leading and
-    // trailing blank lines of a raw (passthrough) block; this crate preserves
-    // them. Kept `#[ignore]`d with the Ruby-intended converted result.
-    // TODO(#1581): strip leading/trailing blank lines of raw blocks.
-    #[ignore]
     #[test]
     fn should_strip_leading_and_trailing_blank_lines_when_converting_raw_block() {
         verifies!(
@@ -4922,12 +4902,6 @@ mod metadata {
         );
     }
 
-    // NOTE: The parser renders the title as Asciidoctor does (`<a
-    // href="https://acme.com">ACME</a>&#8482;`), but the test renderer emits
-    // a block title as text, so `.title a[href]` is absent. Kept `#[ignore]`d
-    // with the Ruby-intended assertions.
-    // TODO(#1586): parse inline markup in block titles in the test renderer.
-    #[ignore]
     #[test]
     fn should_apply_substitutions_to_a_block_title_in_normal_order() {
         verifies!(
@@ -4966,6 +4940,11 @@ mod metadata {
             .parse(".{link-url}[{link-text}]{tm}\nThe one and only!\n");
         assert_css(&doc, ".title", 1);
         assert_css(&doc, ".title a[href=\"https://acme.com\"]", 1);
+        assert_xpath(
+            &doc,
+            "//*[@class=\"title\"][contains(text(),\"\u{2122}\")]",
+            1,
+        );
     }
 
     #[test]
@@ -8121,14 +8100,6 @@ mod references {
         assert_eq!(doc.catalog().resolve_id("Debian, Ubuntu"), Some("debian"));
     }
 
-    // NOTE: The parser resolves each attribute reference against the value in
-    // effect at the block's location, as Asciidoctor does (title `foo is bar`,
-    // xref text `foo is still bar`). But the test renderer draws the discrete
-    // heading as a section rather than `<h2 class="discrete">`, so the Ruby
-    // `<h2>` assertion does not hold. Kept `#[ignore]`d.
-    // TODO(#1589): render discrete headings as `h2.discrete` in the test
-    // renderer, then port the remaining Ruby assertions.
-    #[ignore]
     #[test]
     fn should_resolve_attribute_reference_in_title_using_attribute_defined_at_location_of_block() {
         verifies!(
@@ -8171,6 +8142,24 @@ mod references {
             .entry("formal-para")
             .expect("ref should be registered");
         assert_eq!(entry.reftext.as_deref(), Some("foo is bar"));
+
+        let block = doc
+            .find_block_by_id("formal-para")
+            .expect("block should be found");
+        assert_eq!(block.title(), Some("foo is bar"));
+
+        assert_eq!(doc.catalog().resolve_id("foo is bar"), Some("formal-para"));
+
+        assert_xpath(
+            &doc,
+            r##"//a[@href="#free-standing"][text()="foo is still bar"]"##,
+            1,
+        );
+        assert_xpath(
+            &doc,
+            r#"//h2[@id="free-standing"][@class="discrete"][text()="foo is still bar"]"#,
+            1,
+        );
     }
 
     #[test]

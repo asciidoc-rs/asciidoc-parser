@@ -4,8 +4,8 @@ use crate::{
     blocks::{
         ChildBlocks, CommonMetadata, ContentModel, IsBlock, IsBlockSealed,
         adjust_verbatim_indentation, caption::assign_block_caption, fenced_code_attrlist,
-        fenced_code_linenums, metadata::BlockMetadata, promoted_listing_attrlist,
-        source_block_attrlist,
+        fenced_code_linenums, metadata::BlockMetadata, parse_utils::normalize_line_endings,
+        promoted_listing_attrlist, source_block_attrlist,
     },
     content::{Content, SubstitutionGroup},
     inlines::InlineNode,
@@ -165,7 +165,7 @@ impl<'src> RawDelimitedBlock<'src> {
         // `literal`) set on it turns the block into a verbatim raw
         // block. Every other delimiter must be at least four characters
         // long.
-        let (content_model, context, mut substitution_group) = if delimiter_data == "--" {
+        let (content_model, context, substitution_group) = if delimiter_data == "--" {
             // A plain or compound-styled open block returns `None` here and is
             // handled by `CompoundDelimitedBlock` instead.
             open_block_verbatim_masquerade(metadata.attrlist.as_ref())?
@@ -292,35 +292,65 @@ impl<'src> RawDelimitedBlock<'src> {
         // A source block (resolved above) falls back to the `source-indent`
         // document attribute when it has no `indent` attribute of its own.
 
-        // Build the block's content from the source lines between its
+        // Build the block's finished content from the source lines between its
         // delimiters (`lines`, which still ends with the last content line's
-        // line ending), applying the verbatim `indent`/`tabsize` adjustments
-        // (and recording a warning for any width that had to be clamped).
-        //
-        // Line endings are normalized to LF first, as Asciidoctor's reader does
-        // for every line it reads, so the rendered content of a block read from
-        // a CRLF source carries no carriage returns. They are normalized before
-        // the last line ending is dropped, so each line loses exactly one.
+        // line ending), and resolve its effective substitution group. Both
+        // return paths below — a closed block and an unterminated one, which
+        // (as in Asciidoctor) runs to the end of the document — go through
+        // this one function, so they process their content identically.
         let mut warnings: Vec<Warning<'src>> = vec![];
-        let mut build_content = |lines: Span<'src>| -> Content<'src> {
+        let mut finish_content = |lines: Span<'src>| -> (Content<'src>, SubstitutionGroup) {
+            // Line endings are normalized to LF first, as Asciidoctor's reader
+            // does for every line it reads, so the rendered content of a block
+            // read from a CRLF source carries no carriage returns. They are
+            // normalized before the last line ending is dropped, so each line
+            // loses exactly one.
             let span = lines.trim_trailing_line_end();
             let text = normalize_line_endings(lines.data());
 
-            if content_model != ContentModel::Verbatim {
-                return Content::from_filtered(span, text);
+            // Apply the verbatim `indent`/`tabsize` adjustments, recording a
+            // warning for any width that had to be clamped.
+            let mut content = match content_model {
+                ContentModel::Verbatim => {
+                    match adjust_verbatim_indentation(&text, attrlist.as_ref(), is_source, parser) {
+                        Some((adjusted, clamped)) => {
+                            warnings.extend(
+                                clamped
+                                    .into_iter()
+                                    .map(|warning| Warning::new(delimiter.item, warning)),
+                            );
+                            Content::from_filtered(span, adjusted)
+                        }
+                        None => Content::from_filtered(span, text),
+                    }
+                }
+                _ => Content::from_filtered(span, text),
+            };
+
+            // A comment block (`////` or a `[comment]` open block) is never
+            // interpreted, so a `subs` attribute must not override its (empty)
+            // substitution group; every other raw context honors a `subs`
+            // override.
+            let substitution_group = if context == "comment" {
+                substitution_group.clone()
+            } else {
+                substitution_group
+                    .override_via_attrlist(attrlist.as_ref(), Some(parser))
+                    .without_unused_callouts(&content.rendered)
+            };
+
+            substitution_group.apply(&mut content, parser, attrlist.as_ref());
+
+            // As in Asciidoctor's `Block#content`, a verbatim or raw block's
+            // content loses its leading and trailing blank lines once the
+            // substitutions have run, so a line that only becomes empty
+            // through them (`{empty}`) goes too. A comment block is never
+            // rendered, so its retained text is left as written.
+            if context != "comment" {
+                content.strip_blank_edge_lines(parser);
             }
 
-            match adjust_verbatim_indentation(&text, attrlist.as_ref(), is_source, parser) {
-                Some((adjusted, clamped)) => {
-                    warnings.extend(
-                        clamped
-                            .into_iter()
-                            .map(|warning| Warning::new(delimiter.item, warning)),
-                    );
-                    Content::from_filtered(span, adjusted)
-                }
-                None => Content::from_filtered(span, text),
-            }
+            (content, substitution_group)
         };
 
         let content_start = delimiter.after;
@@ -329,19 +359,8 @@ impl<'src> RawDelimitedBlock<'src> {
         while !next.is_empty() {
             let line = next.take_normalized_line();
             if line.item.data() == close_delimiter {
-                let mut content = build_content(content_start.trim_remainder(next));
-
-                // A comment block (`////` or a `[comment]` open block) is never
-                // interpreted, so a `subs` attribute must not override its
-                // (empty) substitution group; every other raw context honors a
-                // `subs` override.
-                if context != "comment" {
-                    substitution_group = substitution_group
-                        .override_via_attrlist(attrlist.as_ref(), Some(parser))
-                        .without_unused_callouts(&content.rendered);
-                }
-
-                substitution_group.apply(&mut content, parser, attrlist.as_ref());
+                let (content, substitution_group) =
+                    finish_content(content_start.trim_remainder(next));
 
                 return Some(MatchAndWarnings {
                     item: Some(MatchedItem {
@@ -372,7 +391,7 @@ impl<'src> RawDelimitedBlock<'src> {
             next = line.after;
         }
 
-        let content = build_content(content_start.trim_remainder(next));
+        let (content, substitution_group) = finish_content(content_start.trim_remainder(next));
 
         warnings.insert(
             0,
@@ -423,30 +442,6 @@ struct FenceInfo<'src> {
     /// Whether the info string requests line numbering (text after a comma,
     /// as in `` ```ruby,numbered ``).
     linenums: bool,
-}
-
-/// Splits `text` into lines and joins them with LF, removing each line's line
-/// ending as Asciidoctor's reader does (`String#chomp` on each line).
-///
-/// Each line loses one trailing `\n`, `\r\n`, or (on a last line with no
-/// `\n`) `\r`, and nothing else: a carriage return before that line ending,
-/// or elsewhere in a line, is content and is kept. The result therefore has no
-/// line ending after its last line. When `text` has no carriage return, the
-/// result is borrowed from it.
-fn normalize_line_endings(text: &str) -> std::borrow::Cow<'_, str> {
-    if !text.contains('\r') {
-        return std::borrow::Cow::Borrowed(text.strip_suffix('\n').unwrap_or(text));
-    }
-
-    std::borrow::Cow::Owned(
-        text.split_inclusive('\n')
-            .map(|line| {
-                let line = line.strip_suffix('\n').unwrap_or(line);
-                line.strip_suffix('\r').unwrap_or(line)
-            })
-            .collect::<Vec<_>>()
-            .join("\n"),
-    )
 }
 
 /// The characters Ruby's `String#strip` removes.
@@ -2051,7 +2046,7 @@ mod tests {
         #[test]
         fn lf_content_is_borrowed() {
             assert!(matches!(
-                super::super::normalize_line_endings("a\nb\n"),
+                crate::blocks::parse_utils::normalize_line_endings("a\nb\n"),
                 std::borrow::Cow::Borrowed("a\nb")
             ));
         }

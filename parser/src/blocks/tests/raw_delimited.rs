@@ -2283,3 +2283,295 @@ mod source_linenums {
         assert_eq!(facts("[,py]\n```\nx\n```\n"), source(None, None));
     }
 }
+
+mod blank_edge_lines {
+    use crate::{
+        Document, Parser,
+        blocks::{Block, FindBlocks, IsBlock},
+        inlines::InlineNode,
+    };
+
+    fn first_block(doc: &Document) -> &Block<'_> {
+        doc.child_blocks().next().unwrap()
+    }
+
+    fn rendered(source: &str) -> String {
+        let doc = Parser::default().parse(source);
+        first_block(&doc)
+            .rendered_html_content()
+            .unwrap()
+            .to_string()
+    }
+
+    #[test]
+    fn literal_block_strips_leading_and_trailing_blank_lines() {
+        let doc = Parser::default().parse("....\n\n\n  first line\n\nlast line\n\n\n....\n");
+        let Block::RawDelimited(block) = first_block(&doc) else {
+            panic!("expected a raw delimited block");
+        };
+
+        assert_eq!(block.content().rendered_html(), "  first line\n\nlast line");
+
+        // The source span is unchanged: only the content's text is trimmed.
+        assert_eq!(
+            block.content().original().data(),
+            "\n\n  first line\n\nlast line\n\n"
+        );
+
+        // The tree is trimmed too, and a verbatim run's location follows it.
+        let [InlineNode::Text { value, location }] = block.content().inlines() else {
+            panic!(
+                "expected a single text node: {:?}",
+                block.content().inlines()
+            );
+        };
+        assert_eq!(value.as_str(), "  first line\n\nlast line");
+        assert_eq!(location.data(), "  first line\n\nlast line");
+        assert_eq!(location.line(), 4);
+    }
+
+    #[test]
+    fn line_emptied_by_substitution_is_stripped() {
+        assert_eq!(
+            rendered(
+                "[subs=\"attributes\"]\n....\n\n\n  first line\n\nlast line\n\n{empty}\n\n....\n"
+            ),
+            "  first line\n\nlast line"
+        );
+
+        assert_eq!(
+            rendered("[subs=\"attributes\"]\n....\n{empty}\n\nfirst line\n....\n"),
+            "first line"
+        );
+    }
+
+    #[test]
+    fn blank_line_inside_attribute_value_is_stripped() {
+        // The attribute value is `foo +\n`, so the trailing blank line comes
+        // from the expansion itself; the expanded text keeps its coarser
+        // `{a}` location.
+        let doc = Parser::default()
+            .parse(":a: foo + \\\n{empty}\n\n[subs=\"attributes\"]\n....\n{a}\n....\n");
+        let Block::RawDelimited(block) = first_block(&doc) else {
+            panic!("expected a raw delimited block");
+        };
+
+        assert_eq!(block.content().rendered_html(), "foo +");
+
+        let [InlineNode::Text { value, location }] = block.content().inlines() else {
+            panic!(
+                "expected a single text node: {:?}",
+                block.content().inlines()
+            );
+        };
+        assert_eq!(value.as_str(), "foo +");
+        assert_eq!(location.data(), "{a}");
+    }
+
+    #[test]
+    fn whitespace_only_lines_are_blank() {
+        assert_eq!(
+            rendered("[subs=\"attributes\"]\n....\n{sp}\nfoo\n{sp}{sp}\n....\n"),
+            "foo"
+        );
+    }
+
+    #[test]
+    fn indentation_of_first_content_line_is_kept() {
+        assert_eq!(
+            rendered("[subs=\"attributes\"]\n....\n{sp}\n{sp}{sp}foo\n....\n"),
+            "  foo"
+        );
+    }
+
+    #[test]
+    fn single_blank_line_is_kept() {
+        // As in Asciidoctor, a single line is never trimmed.
+        assert_eq!(rendered("[subs=\"attributes\"]\n....\n{sp}\n....\n"), " ");
+    }
+
+    #[test]
+    fn content_of_only_blank_lines_becomes_empty() {
+        let doc = Parser::default().parse("[subs=\"attributes\"]\n....\n{sp}\n\n{sp}\n....\n");
+        let Block::RawDelimited(block) = first_block(&doc) else {
+            panic!("expected a raw delimited block");
+        };
+
+        assert_eq!(block.content().rendered_html(), "");
+        assert!(block.content().inlines().is_empty());
+    }
+
+    #[test]
+    fn pass_block_strips_leading_and_trailing_blank_lines() {
+        assert_eq!(rendered("++++\n\n<p>x</p>\n\n++++"), "<p>x</p>");
+        assert_eq!(rendered("++++\n<p>\n\n\n++++"), "<p>");
+        assert_eq!(rendered("[pass]\n--\n\n<p>x</p>\n\n--\n"), "<p>x</p>");
+    }
+
+    #[test]
+    fn stem_block_strips_leading_and_trailing_blank_lines() {
+        assert_eq!(rendered("[stem]\n++++\n\nx^2\n\n++++\n"), "x^2");
+    }
+
+    #[test]
+    fn listing_block_keeps_callouts_at_edges() {
+        assert_eq!(
+            rendered("----\n\nx <1>\ny <2>\n\n----\n"),
+            "x <b class=\"conum\">(1)</b>\ny <b class=\"conum\">(2)</b>"
+        );
+    }
+
+    #[test]
+    fn comment_block_keeps_blank_lines() {
+        assert_eq!(rendered("////\n\nhidden\n\n////\n"), "\nhidden\n");
+    }
+
+    #[test]
+    fn trim_survives_cross_reference_resolution() {
+        let doc =
+            Parser::default().parse("[subs=\"+macros\"]\n----\n\n\n<<x>>\n\n----\n\n[#x]\n== X\n");
+        let Block::RawDelimited(block) = first_block(&doc) else {
+            panic!("expected a raw delimited block");
+        };
+
+        assert_eq!(block.content().rendered_html(), "<a href=\"#x\">X</a>");
+        assert_eq!(
+            block
+                .content()
+                .render_with(&crate::parser::HtmlInlineRenderer::new()),
+            "<a href=\"#x\">X</a>"
+        );
+    }
+}
+
+mod unterminated {
+    //! An unterminated raw delimited block runs to the end of the document
+    //! and, as in Asciidoctor, processes its content exactly as a closed
+    //! block does: the `subs` override, the substitutions themselves, and the
+    //! blank-edge-line trim all apply, and the only difference is the
+    //! `UnterminatedDelimitedBlock` warning.
+
+    use crate::{
+        Parser,
+        blocks::{Block, FindBlocks, IsBlock},
+        content::SubstitutionGroup,
+        inlines::InlineNode,
+        warnings::WarningType,
+    };
+
+    /// Parses `source` and returns its first block's rendered content and
+    /// substitution group, along with the document's warning kinds.
+    fn parse(source: &str) -> (String, SubstitutionGroup, Vec<WarningType>) {
+        let doc = Parser::default().parse(source);
+        let Block::RawDelimited(block) = doc.child_blocks().next().unwrap() else {
+            panic!("expected a raw delimited block");
+        };
+
+        (
+            block.rendered_html_content().unwrap().to_string(),
+            block.substitution_group(),
+            doc.warnings().map(|w| w.kind.clone()).collect(),
+        )
+    }
+
+    #[test]
+    fn special_characters_are_escaped() {
+        let doc = Parser::default().parse("....\n<a> & b\n");
+        let Block::RawDelimited(block) = doc.child_blocks().next().unwrap() else {
+            panic!("expected a raw delimited block");
+        };
+
+        assert_eq!(block.content().rendered_html(), "&lt;a&gt; &amp; b");
+
+        // The content has an inline tree, as a closed block's does, with each
+        // special character a character reference.
+        let char_refs = block
+            .content()
+            .inlines()
+            .iter()
+            .filter(|node| matches!(node, InlineNode::CharRef { .. }))
+            .count();
+        assert_eq!(char_refs, 3, "{:?}", block.content().inlines());
+
+        assert_eq!(
+            doc.warnings().map(|w| w.kind.clone()).collect::<Vec<_>>(),
+            vec![WarningType::UnterminatedDelimitedBlock]
+        );
+    }
+
+    #[test]
+    fn subs_override_expands_attributes() {
+        let (rendered, group, warnings) =
+            parse(":name: value\n\n[subs=\"attributes\"]\n----\n<{name}>{empty}\n");
+
+        assert_eq!(rendered, "<value>");
+        assert_eq!(
+            group,
+            SubstitutionGroup::Custom(vec![crate::content::SubstitutionStep::AttributeReferences])
+        );
+        assert_eq!(warnings, vec![WarningType::UnterminatedDelimitedBlock]);
+    }
+
+    #[test]
+    fn blank_edge_lines_are_stripped() {
+        let (rendered, _, warnings) = parse("....\n\n\n<a> & {empty}\n\n\n");
+
+        assert_eq!(rendered, "&lt;a&gt; &amp; {empty}");
+        assert_eq!(warnings, vec![WarningType::UnterminatedDelimitedBlock]);
+
+        // A line that only becomes blank through substitution goes too.
+        let (rendered, _, _) = parse("[subs=\"attributes\"]\n....\n{empty}\n\nx\n\n{empty}\n");
+        assert_eq!(rendered, "x");
+    }
+
+    #[test]
+    fn matches_terminated_block() {
+        // Each unterminated block renders, and resolves its substitution
+        // group, exactly as the same block with its closing delimiter does.
+        for (unterminated, close) in [
+            ("....\n\n<a> & {empty}\n\n", "...."),
+            ("----\n\nx <1>\n\n", "----"),
+            ("[subs=\"+attributes\"]\n----\n{nbsp}\n<b>\n", "----"),
+            ("++++\n\n<b>{empty}</b>\n\n", "++++"),
+            ("[subs=\"specialchars\"]\n++++\n<b>\n", "++++"),
+            ("```ruby\n\nputs '<hi>'\n\n", "```"),
+            ("[source]\n--\n\n<a>\n\n", "--"),
+        ] {
+            let terminated = format!("{unterminated}{close}\n");
+            let (u_rendered, u_group, u_warnings) = parse(unterminated);
+            let (t_rendered, t_group, t_warnings) = parse(&terminated);
+
+            assert_eq!(u_rendered, t_rendered, "rendered: {unterminated:?}");
+            assert_eq!(u_group, t_group, "substitution group: {unterminated:?}");
+            assert_eq!(
+                u_warnings,
+                vec![WarningType::UnterminatedDelimitedBlock],
+                "warnings: {unterminated:?}"
+            );
+            assert!(t_warnings.is_empty(), "warnings: {terminated:?}");
+        }
+    }
+
+    #[test]
+    fn comment_block_is_left_as_written() {
+        // A comment block is never interpreted: its text keeps its special
+        // characters, its unexpanded references and its blank edge lines,
+        // and a `subs` attribute does not override its empty substitution
+        // group.
+        for source in [
+            "////\n\n<a> & {empty}\n\n",
+            "[subs=\"normal\"]\n////\n\n<a> & {empty}\n\n",
+            "[comment]\n--\n\n<a> & {empty}\n\n",
+        ] {
+            let (rendered, group, warnings) = parse(source);
+
+            assert_eq!(rendered, "\n<a> & {empty}\n", "rendered: {source:?}");
+            assert_eq!(group, SubstitutionGroup::None, "group: {source:?}");
+            assert_eq!(
+                warnings,
+                vec![WarningType::UnterminatedDelimitedBlock],
+                "warnings: {source:?}"
+            );
+        }
+    }
+}

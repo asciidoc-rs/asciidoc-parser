@@ -983,6 +983,38 @@ impl<'src> Content<'src> {
         }
     }
 
+    /// Removes the blank lines at the start and end of this content, as they
+    /// stand **after** substitutions, then re-derives the rendered text.
+    ///
+    /// This is the verbatim/raw block rule of Asciidoctor's `Block#content`:
+    /// once the substitutions have run, lines that are empty or hold only
+    /// whitespace are shifted off the front and popped off the back of the
+    /// result. Running after substitutions is what makes a line that only
+    /// becomes empty through them (`{empty}`) count as blank. As in
+    /// Asciidoctor, a single line is left alone: only whole lines, delimited
+    /// by a line feed, are ever removed.
+    ///
+    /// The trim is applied to the inline tree, which is authoritative for the
+    /// rendered text, so every later fold — [`render_with`](Self::render_with)
+    /// and the re-render after cross-reference resolution — sees the trimmed
+    /// content too. Only top-level [`Text`](InlineNode::Text) nodes are
+    /// trimmed; any other node is treated as non-blank content and stops the
+    /// trim. The [original](Self::original) source span is unchanged.
+    ///
+    /// A content that never went through a substitution pass has no tree and
+    /// is left as it is.
+    pub(crate) fn strip_blank_edge_lines(&mut self, parser: &Parser) {
+        let leading = strip_leading_blank_lines(&mut self.inlines);
+        let trailing = strip_trailing_blank_lines(&mut self.inlines);
+
+        if (leading || trailing)
+            && let Some(snapshot) = self.render_snapshot.take()
+        {
+            self.refold(&snapshot, &*parser.renderer);
+            self.render_snapshot = Some(snapshot);
+        }
+    }
+
     fn refold(&mut self, snapshot: &RenderSnapshot, renderer: &dyn InlineRenderer) {
         let context = snapshot.context();
         let folded = crate::content::inline_builder::fold_html(&self.inlines, renderer, &context);
@@ -1860,6 +1892,122 @@ fn defining_footnotes<'a, 'src>(
             _ => {}
         }
     }
+}
+
+/// Whether `c` is one of the characters Ruby's `String#rstrip` removes, which
+/// is what makes a line blank to Asciidoctor's verbatim/raw content trim.
+fn is_blank_char(c: char) -> bool {
+    matches!(c, ' ' | '\t' | '\n' | '\r' | '\x0B' | '\x0C' | '\0')
+}
+
+/// Removes the blank lines at the start of `nodes` — see
+/// [`Content::strip_blank_edge_lines`]. Returns `true` if anything was
+/// removed.
+fn strip_leading_blank_lines(nodes: &mut Vec<InlineNode<'_>>) -> bool {
+    // The text node holding the end of the last blank line, and the part of it
+    // that survives: everything after that line's line feed.
+    let mut cut = None;
+    let mut all_blank = true;
+
+    for (index, node) in nodes.iter_mut().enumerate() {
+        let InlineNode::Text { value, location } = node else {
+            all_blank = false;
+            break;
+        };
+
+        let text = value.as_str();
+        let len = text.len();
+        let blank_len = len - text.trim_start_matches(is_blank_char).len();
+
+        if let Some(newline) = text.get(..blank_len).and_then(|blank| blank.rfind('\n')) {
+            cut = Some((index, value, location, newline + 1..len));
+        }
+
+        if blank_len < len {
+            all_blank = false;
+            break;
+        }
+    }
+
+    let Some((index, value, location, keep)) = cut else {
+        return false;
+    };
+
+    // Every line is blank (and there is more than one, or there would be no
+    // line feed to cut at): nothing survives.
+    if all_blank {
+        nodes.clear();
+        return true;
+    }
+
+    // The nodes before the cut go, and so does the cut node itself when
+    // nothing of it survives.
+    let emptied = narrow_text(value, location, keep);
+    nodes.drain(..index + usize::from(emptied));
+
+    true
+}
+
+/// Removes the blank lines at the end of `nodes` — see
+/// [`Content::strip_blank_edge_lines`]. Returns `true` if anything was
+/// removed.
+fn strip_trailing_blank_lines(nodes: &mut Vec<InlineNode<'_>>) -> bool {
+    // The text node holding the line feed that starts the first trailing blank
+    // line, and the part of it that survives: everything before that line
+    // feed.
+    let mut cut = None;
+
+    for (index, node) in nodes.iter_mut().enumerate().rev() {
+        let InlineNode::Text { value, location } = node else {
+            break;
+        };
+
+        let text = value.as_str();
+        let kept_len = text.trim_end_matches(is_blank_char).len();
+
+        if let Some(newline) = text.get(kept_len..).and_then(|blank| blank.find('\n')) {
+            cut = Some((index, value, location, 0..kept_len + newline));
+        }
+
+        if kept_len > 0 {
+            break;
+        }
+    }
+
+    let Some((index, value, location, keep)) = cut else {
+        return false;
+    };
+
+    // The nodes after the cut go, and so does the cut node itself when nothing
+    // of it survives.
+    let emptied = narrow_text(value, location, keep);
+    nodes.truncate(index + usize::from(!emptied));
+
+    true
+}
+
+/// Narrows a [`Text`](InlineNode::Text) node's `value` to its `keep` byte
+/// range, returning `true` if nothing of it is left.
+///
+/// The node's `location` is narrowed the same way when it covers exactly that
+/// value (a verbatim run); a location that differs from the value (text born
+/// from an attribute expansion) is a coarser span already and is left as it
+/// is.
+fn narrow_text<'src>(
+    value: &mut CowStr<'src>,
+    location: &mut Span<'src>,
+    keep: std::ops::Range<usize>,
+) -> bool {
+    if location.data() == value.as_str() {
+        *location = location.slice(keep.clone());
+    }
+
+    *value = match value.as_borrowed() {
+        Some(borrowed) => CowStr::from(borrowed.get(keep).unwrap_or_default()),
+        None => CowStr::from(value.as_str().get(keep).unwrap_or_default().to_string()),
+    };
+
+    value.as_str().is_empty()
 }
 
 #[cfg(test)]
