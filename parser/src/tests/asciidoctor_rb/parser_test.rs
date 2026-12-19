@@ -170,7 +170,7 @@ fn parse_authors(line: &str) -> Vec<ParsedAuthor> {
 fn entry_value_under(raw_name: &str, canonical: &str) -> crate::document::InterpretedValue {
     let mut parser = Parser::default();
     let _doc = parser.parse(&format!(":{raw_name}: sentinel"));
-    parser.attribute_value(canonical)
+    parser.attribute_value(canonical).into_owned()
 }
 
 /// Parse a full document header — `= Document Title`, the author line, and the
@@ -1773,16 +1773,13 @@ fn should_resolve_attribute_references_in_rev_number_date_and_remark() {
         "= Document Title\nAuthor Name\n{project-version}, {release-date}: {release-summary}",
     );
 
+    assert_eq!(parser.attribute_value("revnumber").as_str(), Some("1.0.1"));
     assert_eq!(
-        parser.attribute_value("revnumber").as_maybe_str(),
-        Some("1.0.1")
-    );
-    assert_eq!(
-        parser.attribute_value("revdate").as_maybe_str(),
+        parser.attribute_value("revdate").as_str(),
         Some("2018-05-15")
     );
     assert_eq!(
-        parser.attribute_value("revremark").as_maybe_str(),
+        parser.attribute_value("revremark").as_str(),
         Some("The one you can count on!")
     );
 }

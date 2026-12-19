@@ -331,15 +331,15 @@ fn is_example_or_open_delimiter(line: &Span<'_>) -> bool {
 /// document attributes, falling back to the variant's default caption.
 fn resolve_caption(variant: AdmonitionVariant, parser: &Parser) -> String {
     let key = format!("{}-caption", variant.as_str());
-    match parser.attribute_value(key) {
-        InterpretedValue::Value(value) => value,
+    match &*parser.attribute_value(&key) {
+        InterpretedValue::Value(value) => value.clone(),
         _ => variant.default_caption().to_string(),
     }
 }
 
 /// Returns `true` if the `icons` document attribute is set to `font`.
 fn icons_are_font(parser: &Parser) -> bool {
-    matches!(parser.attribute_value("icons"), InterpretedValue::Value(value) if value == "font")
+    matches!(&*parser.attribute_value("icons"), InterpretedValue::Value(value) if value == "font")
 }
 
 /// If the first line of `block_start` begins with an admonition label followed

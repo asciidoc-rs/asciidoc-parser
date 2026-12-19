@@ -550,7 +550,7 @@ fn each_content_retains_the_attributes_of_its_own_point_in_the_document() {
             snapshot
                 .attributes()
                 .attribute_value("imagesdir")
-                .as_maybe_str()
+                .as_str()
                 .unwrap_or("<unset>")
                 .to_string()
         })

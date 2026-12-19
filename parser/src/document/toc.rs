@@ -102,7 +102,7 @@ impl TocMode {
             // as `Value("auto")` (never `Set`); any other value is
             // taken as-is, and a set-but-empty value folds to
             // empty.
-            toc.as_maybe_str().unwrap_or_default().to_string()
+            toc.as_str().unwrap_or_default().to_string()
         };
 
         // A bare `:toc:` carries this crate's built-in `auto` default;
@@ -120,7 +120,7 @@ impl TocMode {
         // as `auto`, an explicit value is taken as-is, and a soft-unset
         // tombstone — which Asciidoctor *deletes*, so its `fetch` yields
         // the `macro` fallback — reads as `macro`.
-        let toc_placement_val = match parser.attribute_value("toc-placement") {
+        let toc_placement_val = match &*parser.attribute_value("toc-placement") {
             InterpretedValue::Value(v) => v.trim().to_string(),
             InterpretedValue::Set => String::new(),
             InterpretedValue::Unset if parser.has_attribute("toc-placement") => "macro".to_string(),
@@ -138,7 +138,7 @@ impl TocMode {
         } else {
             parser
                 .attribute_value("toc-position")
-                .as_maybe_str()
+                .as_str()
                 .map(str::trim)
                 .unwrap_or_default()
                 .to_string()
@@ -311,7 +311,7 @@ impl TocConfig {
 fn resolve_levels(parser: &Parser) -> usize {
     parser
         .attribute_value("toclevels")
-        .as_maybe_str()
+        .as_str()
         .and_then(|s| s.trim().parse::<usize>().ok())
         .map(|n| n.clamp(1, 5))
         .unwrap_or(DEFAULT_TOCLEVELS)
@@ -321,8 +321,8 @@ fn resolve_levels(parser: &Parser) -> usize {
 /// yields an empty title, matching Asciidoctor; an unset attribute falls back
 /// to the default.
 fn resolve_title(parser: &Parser) -> String {
-    match parser.attribute_value("toc-title") {
-        InterpretedValue::Value(v) => v,
+    match &*parser.attribute_value("toc-title") {
+        InterpretedValue::Value(v) => v.clone(),
         InterpretedValue::Set => String::new(),
         InterpretedValue::Unset => DEFAULT_TOC_TITLE.to_string(),
     }
@@ -334,8 +334,8 @@ fn resolve_title(parser: &Parser) -> String {
 /// styling), matching Asciidoctor, which switches the default `toc-class` to
 /// `toc2` for those placements; every other placement uses the plain `toc`.
 fn resolve_class(parser: &Parser, mode: TocMode) -> String {
-    match parser.attribute_value("toc-class") {
-        InterpretedValue::Value(v) if !v.trim().is_empty() => v,
+    match &*parser.attribute_value("toc-class") {
+        InterpretedValue::Value(v) if !v.trim().is_empty() => v.clone(),
         _ => default_toc_class(mode).to_string(),
     }
 }
@@ -617,9 +617,9 @@ mod tests {
         let derived = |header: &str| {
             let doc = doc_with(header);
             (
-                doc.attribute_value("toc-position"),
-                doc.attribute_value("toc-placement"),
-                doc.attribute_value("toc-class"),
+                doc.attribute_value("toc-position").into_owned(),
+                doc.attribute_value("toc-placement").into_owned(),
+                doc.attribute_value("toc-class").into_owned(),
             )
         };
 
@@ -702,9 +702,9 @@ mod tests {
         let derived = |header: &str| {
             let doc = doc_with(header);
             (
-                doc.attribute_value("toc-position"),
-                doc.attribute_value("toc-placement"),
-                doc.attribute_value("toc-class"),
+                doc.attribute_value("toc-position").into_owned(),
+                doc.attribute_value("toc-placement").into_owned(),
+                doc.attribute_value("toc-class").into_owned(),
             )
         };
         let right = || {

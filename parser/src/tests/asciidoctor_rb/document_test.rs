@@ -3159,7 +3159,7 @@ mod date_time_attributes {
         );
 
         let crate::document::InterpretedValue::Value(docdatetime) =
-            doc.attribute_value("docdatetime")
+            doc.attribute_value("docdatetime").into_owned()
         else {
             panic!("docdatetime was not computed");
         };
@@ -3194,7 +3194,7 @@ mod date_time_attributes {
         );
 
         let crate::document::InterpretedValue::Value(docdatetime) =
-            doc.attribute_value("docdatetime")
+            doc.attribute_value("docdatetime").into_owned()
         else {
             panic!("docdatetime was not computed");
         };

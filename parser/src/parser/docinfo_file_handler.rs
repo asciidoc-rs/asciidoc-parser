@@ -1,4 +1,4 @@
-use std::{fmt::Debug, sync::Arc};
+use std::{borrow::Cow, fmt::Debug, sync::Arc};
 
 use crate::{Parser, document::InterpretedValue, parser::SafeMode};
 
@@ -111,7 +111,7 @@ impl<'a> DocinfoContext<'a> {
     /// [`Parser::attribute_value`] would answer.
     ///
     /// [`Parser::attribute_value`]: crate::Parser::attribute_value
-    pub fn attribute_value<N: AsRef<str>>(&self, name: N) -> InterpretedValue {
+    pub fn attribute_value(&self, name: &str) -> Cow<'_, InterpretedValue> {
         self.parser.attribute_value(name)
     }
 
@@ -125,7 +125,7 @@ impl<'a> DocinfoContext<'a> {
     /// [unset]: https://docs.asciidoctor.org/asciidoc/latest/attributes/unset-attributes/
     ///
     /// [`Parser::has_attribute`]: crate::Parser::has_attribute
-    pub fn has_attribute<N: AsRef<str>>(&self, name: N) -> bool {
+    pub fn has_attribute(&self, name: &str) -> bool {
         self.parser.has_attribute(name)
     }
 
@@ -133,7 +133,7 @@ impl<'a> DocinfoContext<'a> {
     /// [`Parser::is_attribute_set`] would answer.
     ///
     /// [`Parser::is_attribute_set`]: crate::Parser::is_attribute_set
-    pub fn is_attribute_set<N: AsRef<str>>(&self, name: N) -> bool {
+    pub fn is_attribute_set(&self, name: &str) -> bool {
         self.parser.is_attribute_set(name)
     }
 

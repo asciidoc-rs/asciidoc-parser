@@ -648,8 +648,8 @@ mod assignment {
         let doc = Parser::default().parse(&input);
 
         let value = doc.attribute_value("name");
-        assert_eq!(value.as_maybe_str(), Some("a".repeat(4096).as_str()));
-        assert_eq!(value.as_maybe_str().map(str::len), Some(4096));
+        assert_eq!(value.as_str(), Some("a".repeat(4096).as_str()));
+        assert_eq!(value.as_str().map(str::len), Some(4096));
     }
 
     #[test]
@@ -683,8 +683,8 @@ mod assignment {
             .parse(":name: 日本語\n\n{name}");
 
         let value = doc.attribute_value("name");
-        assert_eq!(value.as_maybe_str(), Some("日本"));
-        assert_eq!(value.as_maybe_str().map(str::len), Some(6));
+        assert_eq!(value.as_str(), Some("日本"));
+        assert_eq!(value.as_str().map(str::len), Some(6));
     }
 
     #[test]
@@ -719,8 +719,8 @@ mod assignment {
             .parse(":name: 日本語\n\n{name}");
 
         let value = doc.attribute_value("name");
-        assert_eq!(value.as_maybe_str(), Some("日本"));
-        assert_eq!(value.as_maybe_str().map(str::len), Some(6));
+        assert_eq!(value.as_str(), Some("日本"));
+        assert_eq!(value.as_str().map(str::len), Some(6));
     }
 
     #[test]
@@ -757,8 +757,8 @@ mod assignment {
             .parse(&input);
 
         let value = doc.attribute_value("name");
-        assert_eq!(value.as_maybe_str(), Some("a".repeat(5000).as_str()));
-        assert_eq!(value.as_maybe_str().map(str::len), Some(5000));
+        assert_eq!(value.as_str(), Some("a".repeat(5000).as_str()));
+        assert_eq!(value.as_str().map(str::len), Some(5000));
     }
 
     #[test]
@@ -796,7 +796,7 @@ mod assignment {
         // The intrinsic is also queryable on the completed document (mirroring
         // Ruby's `doc.attributes['user-home']`), not only during substitution.
         assert_eq!(
-            doc.attribute_value("user-home").as_maybe_str(),
+            doc.attribute_value("user-home").as_str(),
             Some(home.as_str())
         );
     }
@@ -827,7 +827,7 @@ mod assignment {
         assert_eq!(rendered_paragraphs(&doc), vec!["./etc/images".to_string()]);
 
         // The masked value is likewise queryable on the completed document.
-        assert_eq!(doc.attribute_value("user-home").as_maybe_str(), Some("."));
+        assert_eq!(doc.attribute_value("user-home").as_str(), Some("."));
     }
 
     #[test]

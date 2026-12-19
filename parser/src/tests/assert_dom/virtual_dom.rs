@@ -628,7 +628,7 @@ impl ToVirtualDom for Document {
         PREWRAP.with(|p| p.set(self.is_attribute_set("prewrap")));
         DOC_STEM_NOTATION.with(|n| {
             n.set(stem_notation_from_name(
-                self.attribute_value("stem").as_maybe_str(),
+                self.attribute_value("stem").as_str(),
             ))
         });
 
@@ -647,8 +647,8 @@ impl ToVirtualDom for Document {
         // way as the parse-time check (see [`first_inline_candidate`]), so a
         // preamble, comment, or attribute entry never masks the real candidate.
         if matches!(
-            self.attribute_value("doctype"),
-            InterpretedValue::Value(ref v) if v == "inline"
+            &*self.attribute_value("doctype"),
+            InterpretedValue::Value(v) if v == "inline"
         ) {
             if let Some(rendered) =
                 first_inline_candidate(self.child_blocks()).and_then(|b| b.rendered_content())
@@ -713,8 +713,8 @@ impl ToVirtualDom for Document {
         // doctitle, pre-section content lands inside the preamble instead, so
         // this exclusion never applies.
         let exclude_abstracts = matches!(
-            self.attribute_value("doctype"),
-            InterpretedValue::Value(ref v) if v == "book"
+            &*self.attribute_value("doctype"),
+            InterpretedValue::Value(v) if v == "book"
         ) && self.doctitle().is_none();
 
         // Add child blocks, including block titles as separate siblings.
@@ -2694,7 +2694,7 @@ fn table_row_to_node(row: &TableRow<'_>, header_row: bool, wrap_in_paragraph: bo
                 // Likewise, the cell's own `stem` setting governs its bare
                 // `[stem]` blocks.
                 let _stem_scope = scoped_stem_notation(stem_notation_from_name(
-                    cell.attribute_value("stem").as_maybe_str(),
+                    cell.attribute_value("stem").as_str(),
                 ));
 
                 if cell.is_inline() {

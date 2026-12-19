@@ -40,8 +40,8 @@ pub(crate) fn adjust_verbatim_indentation(
             .map(|a| parse_width(a.value()))
     };
 
-    let doc_attr = |name: &str| match parser.attribute_value(name) {
-        InterpretedValue::Value(v) => Some(parse_width(&v)),
+    let doc_attr = |name: &str| match &*parser.attribute_value(name) {
+        InterpretedValue::Value(v) => Some(parse_width(v)),
         InterpretedValue::Set => Some(0),
         InterpretedValue::Unset => None,
     };

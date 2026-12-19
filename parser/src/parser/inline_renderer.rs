@@ -322,7 +322,7 @@ pub trait InlineRenderer: Debug + Send + Sync {
         } else {
             let icontype = context
                 .attribute_value("icontype")
-                .as_maybe_str()
+                .as_str()
                 .unwrap_or("png")
                 .to_owned();
 
@@ -1067,7 +1067,7 @@ impl InlineRenderer for HtmlInlineRenderer {
 
         let asset_dir = context
             .attribute_value(asset_dir_key)
-            .as_maybe_str()
+            .as_str()
             .map(|s| s.to_string());
 
         let normalized = normalize_web_path(target_image_path, context, asset_dir.as_deref(), true);
@@ -1120,7 +1120,7 @@ impl InlineRenderer for HtmlInlineRenderer {
 
         let img = if context.is_attribute_set("icons") {
             let icons = context.attribute_value("icons");
-            if let Some(icons) = icons.as_maybe_str()
+            if let Some(icons) = icons.as_str()
                 && icons == "font"
             {
                 // Every fragment interpolated into the `class`/`title`
@@ -1214,7 +1214,7 @@ impl InlineRenderer for HtmlInlineRenderer {
         // (`[alt]`) branches have no `src`, so a `link=self` on them
         // stays literal (see `render_icon_or_image`).
         let link_self_href = if context.is_attribute_set("icons")
-            && context.attribute_value("icons").as_maybe_str() != Some("font")
+            && context.attribute_value("icons").as_str() != Some("font")
         {
             Some(src.as_str())
         } else {
@@ -1404,14 +1404,14 @@ impl InlineRenderer for HtmlInlineRenderer {
     fn render_callout(&self, callout: &Callout<'_>, context: &RenderContext, dest: &mut String) {
         let n = callout.number.as_ref();
 
-        if context.attribute_value("icons").as_maybe_str() == Some("font") {
+        if context.attribute_value("icons").as_str() == Some("font") {
             dest.push_str(&format!(
                 r#"<i class="conum" data-value="{n}"></i><b>({n})</b>"#
             ));
         } else if context.is_attribute_set("icons") {
             let icontype = context
                 .attribute_value("icontype")
-                .as_maybe_str()
+                .as_str()
                 .unwrap_or("png")
                 .to_owned();
 
@@ -1479,7 +1479,7 @@ impl InlineRenderer for HtmlInlineRenderer {
                 item,
             } => {
                 let menuitem = item.as_deref();
-                let caret = if context.attribute_value("icons").as_maybe_str() == Some("font") {
+                let caret = if context.attribute_value("icons").as_str() == Some("font") {
                     r#"&#160;<i class="fa fa-angle-right caret"></i> "#
                 } else {
                     r#"&#160;<b class="caret">&#8250;</b> "#

@@ -1,4 +1,4 @@
-use std::cmp::PartialEq;
+use std::{borrow::Cow, cmp::PartialEq};
 
 #[derive(Debug, Eq, PartialEq)]
 pub(crate) enum InterpretedValue {
@@ -20,6 +20,12 @@ impl PartialEq<InterpretedValue> for crate::document::InterpretedValue {
 }
 
 impl PartialEq<InterpretedValue> for &crate::document::InterpretedValue {
+    fn eq(&self, other: &InterpretedValue) -> bool {
+        fixture_eq_observed(other, self)
+    }
+}
+
+impl PartialEq<InterpretedValue> for Cow<'_, crate::document::InterpretedValue> {
     fn eq(&self, other: &InterpretedValue) -> bool {
         fixture_eq_observed(other, self)
     }

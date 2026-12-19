@@ -1174,7 +1174,7 @@ pub(crate) fn apply_image_side_effects(
                         image.target.to_string(),
                         parser
                             .attribute_value("imagesdir")
-                            .as_maybe_str()
+                            .as_str()
                             .map(str::to_owned),
                     );
                 }
@@ -1223,7 +1223,7 @@ pub(crate) fn apply_image_side_effects(
 fn link_self_resolves_to_src(image: &Image<'_>, parser: &Parser) -> bool {
     !image.is_icon
         || (parser.is_attribute_set("icons")
-            && parser.attribute_value("icons").as_maybe_str() != Some("font"))
+            && parser.attribute_value("icons").as_str() != Some("font"))
 }
 
 /// Mirrors `InlineImageMacroReplacer::replace_append`'s own `link=`

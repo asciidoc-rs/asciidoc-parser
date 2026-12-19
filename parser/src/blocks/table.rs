@@ -1032,8 +1032,8 @@ fn resolve_table_attribute<B: TableAttributeValue>(
         .and_then(|a| a.named_attribute(attr_name))
     {
         B::from_attr_value(attr.value())
-    } else if let InterpretedValue::Value(value) = parser.attribute_value(doc_attr_name) {
-        B::from_attr_value(&value)
+    } else if let InterpretedValue::Value(value) = &*parser.attribute_value(doc_attr_name) {
+        B::from_attr_value(value)
     } else {
         B::default()
     }
@@ -2206,8 +2206,8 @@ fn parse_asciidoc_cell_body<'src>(
     parser.restore_footnotes(saved_footnotes);
 
     let inline = matches!(
-        parser.attribute_value("doctype"),
-        InterpretedValue::Value(ref v) if v == "inline"
+        &*parser.attribute_value("doctype"),
+        InterpretedValue::Value(v) if v == "inline"
     );
 
     // An AsciiDoc table cell's inner document is embedded output (like
@@ -2658,7 +2658,7 @@ impl<'src> AsciiDocCell<'src> {
     /// [`Document::attribute_value`](crate::Document::attribute_value) exactly,
     /// resolving the cell's introspectable attribute state the same way the
     /// top-level document resolves its own.
-    pub fn attribute_value<N: AsRef<str>>(&self, name: N) -> InterpretedValue {
+    pub fn attribute_value(&self, name: &str) -> Cow<'_, InterpretedValue> {
         self.attributes().attribute_value(name)
     }
 
@@ -2666,7 +2666,7 @@ impl<'src> AsciiDocCell<'src> {
     /// this name (whether or not it is set).
     ///
     /// Mirrors [`Document::has_attribute`](crate::Document::has_attribute).
-    pub fn has_attribute<N: AsRef<str>>(&self, name: N) -> bool {
+    pub fn has_attribute(&self, name: &str) -> bool {
         self.attributes().has_attribute(name)
     }
 
@@ -2674,7 +2674,7 @@ impl<'src> AsciiDocCell<'src> {
     /// this name and it is set (i.e. not unset).
     ///
     /// Mirrors [`Document::is_attribute_set`](crate::Document::is_attribute_set).
-    pub fn is_attribute_set<N: AsRef<str>>(&self, name: N) -> bool {
+    pub fn is_attribute_set(&self, name: &str) -> bool {
         self.attributes().is_attribute_set(name)
     }
 

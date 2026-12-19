@@ -1,4 +1,4 @@
-use std::{fmt::Debug, sync::Arc};
+use std::{borrow::Cow, fmt::Debug, sync::Arc};
 
 use crate::{
     document::InterpretedValue,
@@ -111,7 +111,7 @@ impl<'a> ImageContext<'a> {
     /// Returns the value of the document attribute named `name`, exactly as
     /// [`RenderContext::attribute_value`] answers: as of the point in the
     /// document the image came from.
-    pub fn attribute_value<N: AsRef<str>>(&self, name: N) -> InterpretedValue {
+    pub fn attribute_value(&self, name: &str) -> Cow<'_, InterpretedValue> {
         self.render_context.attribute_value(name)
     }
 
@@ -123,13 +123,13 @@ impl<'a> ImageContext<'a> {
     /// to tell the two apart.
     ///
     /// [unset]: https://docs.asciidoctor.org/asciidoc/latest/attributes/unset-attributes/
-    pub fn has_attribute<N: AsRef<str>>(&self, name: N) -> bool {
+    pub fn has_attribute(&self, name: &str) -> bool {
         self.render_context.has_attribute(name)
     }
 
     /// Reports whether the document attribute named `name` is set, exactly as
     /// [`RenderContext::is_attribute_set`] answers.
-    pub fn is_attribute_set<N: AsRef<str>>(&self, name: N) -> bool {
+    pub fn is_attribute_set(&self, name: &str) -> bool {
         self.render_context.is_attribute_set(name)
     }
 

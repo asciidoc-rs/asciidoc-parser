@@ -370,10 +370,7 @@ impl InlineRenderer for MarkerXrefs {
         dest.push_str(&format!(
             "[xref {} marker={}]",
             params.target,
-            context
-                .attribute_value("marker")
-                .as_maybe_str()
-                .unwrap_or("none")
+            context.attribute_value("marker").as_str().unwrap_or("none")
         ));
     }
 }

@@ -2365,7 +2365,7 @@ mod tests {
                     dest.push_str(&format!(
                         "[{} {:?}]",
                         params.target,
-                        context.attribute_value("marker").as_maybe_str()
+                        context.attribute_value("marker").as_str()
                     ));
                 }
             }

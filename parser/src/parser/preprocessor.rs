@@ -275,8 +275,8 @@ impl<'p> PreprocessorState<'p> {
         // `built_in_attrs.rs` — so the document cannot change it anyway.) The
         // value is coerced as Ruby's `to_i` would; a non-positive result
         // disables the include directive entirely.
-        let max_include_depth = match parser.attribute_value("max-include-depth") {
-            InterpretedValue::Value(value) => ruby_to_i(&value),
+        let max_include_depth = match &*parser.attribute_value("max-include-depth") {
+            InterpretedValue::Value(value) => ruby_to_i(value),
 
             // Set with an empty value coerces to 0 (disabled); unset falls
             // back to Asciidoctor's default of 64.
@@ -1043,7 +1043,7 @@ impl<'p> PreprocessorState<'p> {
             // afterward would restore the included file's value rather than
             // the one in effect before the include.
             let restore_leveloffset = leveloffset.map(|offset| {
-                let restore = match self.parser.attribute_value("leveloffset") {
+                let restore = match &*self.parser.attribute_value("leveloffset") {
                     InterpretedValue::Value(v) if !v.is_empty() => {
                         format!(":leveloffset: {v}")
                     }
@@ -1377,7 +1377,8 @@ impl<'p> PreprocessorState<'p> {
                     return;
                 }
 
-                if let InterpretedValue::Value(value) = self.parser.attribute_value(&lookup_name) {
+                if let InterpretedValue::Value(value) = &*self.parser.attribute_value(&lookup_name)
+                {
                     dest.push_str(value.as_ref());
                 }
             }
@@ -1832,7 +1833,7 @@ impl<'p> PreprocessorState<'p> {
         // Attribute names are case-insensitive: the parser stores them
         // lowercased, so the directive's target names are lowercased to match
         // (`ifdef::showScript[]` resolves the `showscript` attribute).
-        let is_set = |name: &str| self.parser.is_attribute_set(attribute_lookup_name(name));
+        let is_set = |name: &str| self.parser.is_attribute_set(&attribute_lookup_name(name));
 
         // Whichever of `,`/`+` appears first in the target selects the
         // combinator; the target is then split on that delimiter alone.
@@ -1964,9 +1965,9 @@ fn coerce_unquoted(s: &str) -> Value {
 /// non-positive value permits no includes at all; an unset attribute means no
 /// limit.
 fn include_budget_limit(parser: &Parser, name: &str) -> Option<usize> {
-    match parser.attribute_value(name) {
+    match &*parser.attribute_value(name) {
         InterpretedValue::Value(value) => {
-            Some(usize::try_from(ruby_to_i(&value).max(0)).unwrap_or(usize::MAX))
+            Some(usize::try_from(ruby_to_i(value).max(0)).unwrap_or(usize::MAX))
         }
         InterpretedValue::Set => Some(0),
         InterpretedValue::Unset => None,
@@ -2807,8 +2808,8 @@ fn reindent_included_lines(
         .named_attribute("indent")
         .map(|a| parse_width(a.value()));
 
-    let tab_size = match parser.attribute_value("tabsize") {
-        InterpretedValue::Value(v) => parse_width(&v),
+    let tab_size = match &*parser.attribute_value("tabsize") {
+        InterpretedValue::Value(v) => parse_width(v),
         _ => 0,
     };
 
