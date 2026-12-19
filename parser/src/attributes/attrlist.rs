@@ -940,12 +940,10 @@ impl<'src> Attrlist<'src> {
     /// See [`options()`] for a description of option syntax.
     ///
     /// [`options()`]: Self::options
-    pub fn has_option<N: AsRef<str>>(&self, name: N) -> bool {
+    pub fn has_option(&self, name: &str) -> bool {
         // PERF: Might help to optimize away the construction of the options
         // Vec.
-        let options = self.options();
-        let name = name.as_ref();
-        options.contains(&name)
+        self.options().contains(&name)
     }
 
     /// Return the block style name from shorthand syntax.

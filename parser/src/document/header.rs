@@ -178,7 +178,7 @@ impl<'src> Header<'src> {
                     && let Some(raw_value) = attr.item.raw_value()
                     && let Some(author) = Author::parse_from_entry(
                         raw_value.data(),
-                        attr.item.value().as_maybe_str(),
+                        attr.item.value().as_str(),
                         parser,
                     )
                 {
@@ -359,12 +359,12 @@ impl<'src> Header<'src> {
                 // untouched. Otherwise the implicit title is
                 // substituted now (so `{doctitle}` references below resolve to
                 // it) and recorded as the baseline for a later override check.
-                if let InterpretedValue::Value(existing) = parser.attribute_value("doctitle")
+                if let InterpretedValue::Value(existing) = &*parser.attribute_value("doctitle")
                     && !existing.is_empty()
                 {
                     implicit_overridden_from_above = true;
                     implicit_doctitle_str = Some(existing.clone());
-                    title = Some(existing);
+                    title = Some(existing.clone());
                 } else {
                     let built = build_title(title_span, parser);
                     let title_str = built.content.rendered_owned();
@@ -427,8 +427,8 @@ impl<'src> Header<'src> {
         //     the header still resolves ("lazy" resolution),
         //   - a `:doctitle:` attribute entry (above or below the title, or in a
         //     document with no title line at all) can supply or override it.
-        let final_doctitle_attr = match parser.attribute_value("doctitle") {
-            InterpretedValue::Value(v) if !v.is_empty() => Some(v),
+        let final_doctitle_attr = match &*parser.attribute_value("doctitle") {
+            InterpretedValue::Value(v) if !v.is_empty() => Some(v.clone()),
             _ => None,
         };
 
@@ -527,8 +527,8 @@ impl<'src> Header<'src> {
         // entry overrides the section title (Asciidoctor's
         // `Document#doctitle`), even when it is blank; otherwise the
         // section title is the doctitle.
-        let doctitle = match parser.attribute_value("title") {
-            InterpretedValue::Value(v) => Some(v),
+        let doctitle = match &*parser.attribute_value("title") {
+            InterpretedValue::Value(v) => Some(v.clone()),
             InterpretedValue::Set => Some(String::new()),
             InterpretedValue::Unset => title.clone(),
         };
@@ -546,8 +546,8 @@ impl<'src> Header<'src> {
         // body anchor; a later duplicate is ignored here and reported by the
         // body parse.
         if let Some(doc_id) = id.as_deref() {
-            let reftext = match parser.attribute_value("reftext") {
-                InterpretedValue::Value(reftext) if !reftext.is_empty() => Some(reftext),
+            let reftext = match &*parser.attribute_value("reftext") {
+                InterpretedValue::Value(reftext) if !reftext.is_empty() => Some(reftext.clone()),
                 _ => doctitle.clone().filter(|title| !title.is_empty()),
             };
 
@@ -1338,8 +1338,8 @@ fn authors_from_authors_attribute(value: &str, parser: &Parser) -> Option<Vec<Au
 /// Reads the string value of a document attribute, or `None` when it is unset
 /// or set without a value.
 fn attribute_string(parser: &Parser, name: &str) -> Option<String> {
-    match parser.attribute_value(name) {
-        InterpretedValue::Value(value) => Some(value),
+    match &*parser.attribute_value(name) {
+        InterpretedValue::Value(value) => Some(value.clone()),
         _ => None,
     }
 }

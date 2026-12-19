@@ -1210,30 +1210,32 @@ impl Parser {
     /// attribute serve as a powerful text replacement tool. User-defined
     /// attributes are stored in the order in which they are defined.
     ///
-    /// [document attribute]: https://docs.asciidoctor.org/asciidoc/latest/attributes/document-attributes/
-    pub fn attribute_value<N: AsRef<str>>(&self, name: N) -> InterpretedValue {
-        self.with_attribute_value(name.as_ref(), InterpretedValue::clone)
-    }
-
-    /// Resolves `name` exactly as [`attribute_value`](Self::attribute_value)
-    /// does, but hands the value to `f` by reference rather than returning a
-    /// copy of it. A stored value — the common case — is never copied, which
-    /// is what lets a caller that only needs to *measure* a value (the
-    /// attribute-expansion budget, which may see one many-megabyte value
-    /// referenced thousands of times) do so without allocating.
+    /// ## Borrowed and computed values
     ///
-    /// `f` runs while the parser's counter overlay is borrowed, so it must not
-    /// call back into the parser.
-    pub(crate) fn with_attribute_value<R>(
-        &self,
-        name: &str,
-        f: impl FnOnce(&InterpretedValue) -> R,
-    ) -> R {
+    /// The value is returned as a [`Cow`]: an attribute whose value is stored
+    /// — the common case, including every attribute entry in the document — is
+    /// [borrowed](Cow::Borrowed) from the parser, so a lookup never copies it.
+    /// A value the parser computes at read time is returned
+    /// [owned](Cow::Owned): a counter's current value, a value-less built-in
+    /// that reads as its default, an unset `relfilesuffix` tracking
+    /// `outfilesuffix`, `docdir` / `docfile` as masked under
+    /// [`SafeMode::Server`], the derived `basebackend` / `filetype`, and the
+    /// time-dependent `docdate` family.
+    ///
+    /// Either way the value dereferences to an [`InterpretedValue`], so
+    /// [`as_str`](InterpretedValue::as_str) and
+    /// [`is_set`](InterpretedValue::is_set) are available directly on the
+    /// result; match on `&*value` to inspect the variant.
+    ///
+    /// [document attribute]: https://docs.asciidoctor.org/asciidoc/latest/attributes/document-attributes/
+    pub fn attribute_value(&self, name: &str) -> Cow<'_, InterpretedValue> {
         // A counter's current value lives in the overlay and supersedes any
         // earlier value of the attribute of the same name (see
-        // [`counter_values`](Self::counter_values)).
+        // [`counter_values`](Self::counter_values)). The overlay sits behind a
+        // `RefCell`, so its value cannot be lent out past this call and is
+        // copied; counter values are short.
         if let Some(value) = self.counter_values.borrow().get(name) {
-            return f(&InterpretedValue::Value(value.clone()));
+            return Cow::Owned(InterpretedValue::Value(value.clone()));
         }
 
         // An unset `relfilesuffix` reads as the *effective* value of
@@ -1241,7 +1243,7 @@ impl Parser {
         // `outfilesuffix` counter overlay is honored too (see
         // [`tracks_outfilesuffix`](Self::tracks_outfilesuffix)).
         if self.tracks_outfilesuffix(name) {
-            return self.with_attribute_value("outfilesuffix", f);
+            return self.attribute_value("outfilesuffix");
         }
 
         // Under `SafeMode::Server` or greater, `docdir` reads as empty and
@@ -1255,7 +1257,7 @@ impl Parser {
         if self.safe >= SafeMode::Server
             && let Some(masked) = masked_doc_path(name, |n| self.raw_set_value(n))
         {
-            return f(&masked);
+            return Cow::Owned(masked);
         }
 
         // `basebackend` / `filetype` are derived on the fly from the current
@@ -1263,7 +1265,7 @@ impl Parser {
         // are read-only intrinsics, so no per-parser entry ever shadows
         // this.
         if let Some(value) = derived_backend_value(name, &self.attribute_values) {
-            return f(&value);
+            return Cow::Owned(value);
         }
 
         match self.effective_attribute(name) {
@@ -1271,17 +1273,18 @@ impl Parser {
                 if let InterpretedValue::Set = av.value
                     && let Some(default) = self.default_attribute_values.get(name)
                 {
-                    f(&InterpretedValue::Value(default.clone()))
+                    Cow::Owned(InterpretedValue::Value(default.clone()))
                 } else {
-                    f(&av.value)
+                    Cow::Borrowed(&av.value)
                 }
             }
 
             // A time-dependent attribute is not materialized in either table;
             // it is resolved on demand from the captured reference instant.
-            None => f(&self
-                .resolve_datetime_attribute(name)
-                .unwrap_or(InterpretedValue::Unset)),
+            None => Cow::Owned(
+                self.resolve_datetime_attribute(name)
+                    .unwrap_or(InterpretedValue::Unset),
+            ),
         }
     }
 
@@ -1380,8 +1383,7 @@ impl Parser {
     /// Returns `true` if the parser has a [document attribute] by this name.
     ///
     /// [document attribute]: https://docs.asciidoctor.org/asciidoc/latest/attributes/document-attributes/
-    pub fn has_attribute<N: AsRef<str>>(&self, name: N) -> bool {
-        let name = name.as_ref();
+    pub fn has_attribute(&self, name: &str) -> bool {
         if self.counter_values.borrow().contains_key(name) {
             return true;
         }
@@ -1402,9 +1404,7 @@ impl Parser {
     ///
     /// [document attribute]: https://docs.asciidoctor.org/asciidoc/latest/attributes/document-attributes/
     /// [unset]: https://docs.asciidoctor.org/asciidoc/latest/attributes/unset-attributes/
-    pub fn is_attribute_set<N: AsRef<str>>(&self, name: N) -> bool {
-        let name = name.as_ref();
-
+    pub fn is_attribute_set(&self, name: &str) -> bool {
         // A counter always holds a concrete (set) value.
         if self.counter_values.borrow().contains_key(name) {
             return true;
@@ -1437,7 +1437,7 @@ impl Parser {
     /// so the stored value is always a plain integer; a non-integer or unset
     /// value yields an offset of `0`.
     pub(crate) fn level_offset(&self) -> i32 {
-        match self.attribute_value("leveloffset") {
+        match &*self.attribute_value("leveloffset") {
             InterpretedValue::Value(v) => v.trim().parse::<i32>().unwrap_or(0),
             _ => 0,
         }
@@ -1463,9 +1463,9 @@ impl Parser {
     ///
     /// [`parse_blocks_until`]: crate::blocks::parse_utils::parse_blocks_until
     pub(crate) fn max_block_nesting(&self) -> usize {
-        match self.attribute_value("max-block-nesting") {
+        match &*self.attribute_value("max-block-nesting") {
             InterpretedValue::Value(value) => {
-                let depth = super::preprocessor::ruby_to_i(&value);
+                let depth = super::preprocessor::ruby_to_i(value);
                 if depth <= 0 {
                     0
                 } else {
@@ -1490,10 +1490,9 @@ impl Parser {
     /// `Set`) permits no expansion at all, and a value too large for `usize`
     /// saturates.
     fn max_attribute_expansion_size(&self) -> Option<usize> {
-        match self.attribute_value("max-attribute-expansion-size") {
+        match &*self.attribute_value("max-attribute-expansion-size") {
             InterpretedValue::Value(value) => Some(
-                usize::try_from(super::preprocessor::ruby_to_i(&value).max(0))
-                    .unwrap_or(usize::MAX),
+                usize::try_from(super::preprocessor::ruby_to_i(value).max(0)).unwrap_or(usize::MAX),
             ),
             InterpretedValue::Set => Some(0),
             InterpretedValue::Unset => None,
@@ -1573,9 +1572,9 @@ impl Parser {
     /// this resolves to `None` unless the caller sets an explicit positive
     /// value.
     fn max_attribute_value_size(&self) -> Option<usize> {
-        match self.attribute_value("max-attribute-value-size") {
+        match &*self.attribute_value("max-attribute-value-size") {
             InterpretedValue::Value(value) => {
-                let size = super::preprocessor::ruby_to_i(&value);
+                let size = super::preprocessor::ruby_to_i(value);
                 (size > 0).then(|| usize::try_from(size).unwrap_or(usize::MAX))
             }
             _ => None,
@@ -2558,7 +2557,7 @@ impl Parser {
         // resolution in `generate_section_id`.
         let separator = self
             .attribute_value("idseparator")
-            .as_maybe_str()
+            .as_str()
             .unwrap_or_default()
             .chars()
             .next()
@@ -3083,7 +3082,7 @@ impl Parser {
     /// [`with_intrinsic_attribute`]: Self::with_intrinsic_attribute
     pub(crate) fn docname(&self) -> Option<String> {
         // An explicitly-set `docname` attribute is the source of truth.
-        if let Some(docname) = self.attribute_value("docname").as_maybe_str()
+        if let Some(docname) = self.attribute_value("docname").as_str()
             && !docname.is_empty()
         {
             return Some(docname.to_string());
@@ -3319,14 +3318,14 @@ impl Parser {
         // (e.g. one applied via the API); only the built-in default itself is
         // eligible for `imagesdir`-relative derivation. See the doc comment for
         // the one indistinguishable corner case.
-        if self.attribute_value("iconsdir").as_maybe_str()
+        if self.attribute_value("iconsdir").as_str()
             != Some(super::built_in_attrs::DEFAULT_ICONSDIR)
         {
             return;
         }
 
         let imagesdir = self.attribute_value("imagesdir");
-        let derived = match imagesdir.as_maybe_str().filter(|d| !d.is_empty()) {
+        let derived = match imagesdir.as_str().filter(|d| !d.is_empty()) {
             Some(dir) => format!("{}/icons", dir.trim_end_matches('/')),
             None => return,
         };
@@ -3442,7 +3441,7 @@ impl Parser {
         if refresh_cell_sectnumlevels {
             self.sectnumlevels = self
                 .attribute_value("sectnumlevels")
-                .as_maybe_str()
+                .as_str()
                 .and_then(|s| s.parse::<usize>().ok())
                 .unwrap_or(3);
         }
@@ -3614,8 +3613,8 @@ impl Parser {
         } else {
             None
         }
-        .or_else(|| match self.attribute_value(name) {
-            InterpretedValue::Value(current) if !current.is_empty() => Some(current),
+        .or_else(|| match &*self.attribute_value(name) {
+            InterpretedValue::Value(current) if !current.is_empty() => Some(current.clone()),
             _ => None,
         });
 

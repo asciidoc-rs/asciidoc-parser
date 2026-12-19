@@ -76,8 +76,8 @@ static INLINE_XREF: LazyLock<Regex> = LazyLock::new(|| {
 /// set-but-empty value (`:xrefstyle:`) and any unrecognized value both resolve
 /// to [`XrefStyle::Basic`], mirroring Asciidoctor.
 fn document_xrefstyle(parser: &Parser) -> Option<XrefStyle> {
-    match parser.attribute_value("xrefstyle") {
-        InterpretedValue::Value(value) => Some(XrefStyle::parse(&value)),
+    match &*parser.attribute_value("xrefstyle") {
+        InterpretedValue::Value(value) => Some(XrefStyle::parse(value)),
         InterpretedValue::Set => Some(XrefStyle::Basic),
         InterpretedValue::Unset => None,
     }

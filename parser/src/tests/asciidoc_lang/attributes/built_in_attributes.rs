@@ -44,10 +44,7 @@ In the example above, the default value of `auto` will be assigned to `toc` sinc
     let mut parser = Parser::default();
     let _ = parser.parse("= Title of Document\n:toc:");
 
-    assert_eq!(
-        parser.attribute_value("toc").as_maybe_str().unwrap(),
-        "auto"
-    );
+    assert_eq!(parser.attribute_value("toc").as_str().unwrap(), "auto");
 }
 
 #[test]
@@ -78,10 +75,7 @@ The value assigned to an attribute in the document header replaces the default v
     let mut parser = Parser::default();
     let _ = parser.parse("= Title of My Document\n:doctype: book");
 
-    assert_eq!(
-        parser.attribute_value("doctype").as_maybe_str().unwrap(),
-        "book"
-    );
+    assert_eq!(parser.attribute_value("doctype").as_str().unwrap(), "book");
 }
 
 #[test]
@@ -114,22 +108,22 @@ This explicit user-defined value replaces the default value (assuming the attrib
     let _ = parser.parse("= My Document\n:imagesdir: ./images\n:iconsdir: ./icons\n:stylesdir: ./styles\n:scriptsdir: ./js");
 
     assert_eq!(
-        parser.attribute_value("imagesdir").as_maybe_str().unwrap(),
+        parser.attribute_value("imagesdir").as_str().unwrap(),
         "./images"
     );
 
     assert_eq!(
-        parser.attribute_value("iconsdir").as_maybe_str().unwrap(),
+        parser.attribute_value("iconsdir").as_str().unwrap(),
         "./icons"
     );
 
     assert_eq!(
-        parser.attribute_value("stylesdir").as_maybe_str().unwrap(),
+        parser.attribute_value("stylesdir").as_str().unwrap(),
         "./styles"
     );
 
     assert_eq!(
-        parser.attribute_value("scriptsdir").as_maybe_str().unwrap(),
+        parser.attribute_value("scriptsdir").as_str().unwrap(),
         "./js"
     );
 }

@@ -251,7 +251,7 @@ pub(super) fn apply_callouts<'src>(
                 Some(
                     parser
                         .attribute_value("line-comment")
-                        .as_maybe_str()
+                        .as_str()
                         .unwrap_or("")
                         .to_string(),
                 )

@@ -133,7 +133,7 @@ impl Docinfo {
             tokens
         };
 
-        let tokens: Vec<String> = match parser.attribute_value("docinfo") {
+        let tokens: Vec<String> = match &*parser.attribute_value("docinfo") {
             InterpretedValue::Unset => {
                 if parser.is_attribute_set("docinfo2") {
                     vec!["private".to_string(), "shared".to_string()]
@@ -166,18 +166,16 @@ impl Docinfo {
 
         // Docinfo file names share the output file extension (`outfilesuffix`,
         // which always begins with a period and defaults to `.html`).
-        let suffix = match parser.attribute_value("outfilesuffix") {
-            InterpretedValue::Value(v) => v,
+        let suffix = match &*parser.attribute_value("outfilesuffix") {
+            InterpretedValue::Value(v) => v.clone(),
             _ => ".html".to_string(),
         };
 
         // When `docinfodir` is set, files are searched only there; otherwise
         // the document directory is searched (the handler owns path
         // resolution).
-        let docinfodir = match parser.attribute_value("docinfodir") {
-            InterpretedValue::Value(v) => Some(v),
-            _ => None,
-        };
+        let docinfodir = parser.attribute_value("docinfodir");
+        let docinfodir = docinfodir.as_str();
 
         // Private docinfo file names are derived from the document name, so
         // private scope is only available when a primary file name is known.
@@ -201,22 +199,18 @@ impl Docinfo {
 
             if shared_enabled {
                 let file_name = format!("docinfo{infix}{suffix}");
-                if let Some(content) = handler.resolve_docinfo(&DocinfoContext::new(
-                    docinfodir.as_deref(),
-                    &file_name,
-                    parser,
-                )) {
+                if let Some(content) =
+                    handler.resolve_docinfo(&DocinfoContext::new(docinfodir, &file_name, parser))
+                {
                     parts.push(content);
                 }
             }
 
             if private_enabled && let Some(docname) = docname.as_deref() {
                 let file_name = format!("{docname}-docinfo{infix}{suffix}");
-                if let Some(content) = handler.resolve_docinfo(&DocinfoContext::new(
-                    docinfodir.as_deref(),
-                    &file_name,
-                    parser,
-                )) {
+                if let Some(content) =
+                    handler.resolve_docinfo(&DocinfoContext::new(docinfodir, &file_name, parser))
+                {
                     parts.push(content);
                 }
             }
@@ -280,12 +274,12 @@ impl Docinfo {
 /// [`SubstitutionGroup::from_custom_string`]); unrecognized names are
 /// silently ignored.
 fn docinfosubs_steps(parser: &Parser) -> SubstitutionGroup {
-    match parser.attribute_value("docinfosubs") {
+    match &*parser.attribute_value("docinfosubs") {
         InterpretedValue::Unset => {
             SubstitutionGroup::Custom(vec![SubstitutionStep::AttributeReferences])
         }
         InterpretedValue::Set => SubstitutionGroup::Custom(vec![]),
-        InterpretedValue::Value(v) => SubstitutionGroup::from_custom_string(None, &v).0,
+        InterpretedValue::Value(v) => SubstitutionGroup::from_custom_string(None, v).0,
     }
 }
 

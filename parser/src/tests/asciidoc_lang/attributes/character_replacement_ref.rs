@@ -199,7 +199,7 @@ d|``wj``^[3]^
 
     for (name, expected) in cases {
         assert_eq!(
-            parser.attribute_value(name).as_maybe_str(),
+            parser.attribute_value(name).as_str(),
             Some(*expected),
             "built-in character replacement attribute `{name}` should resolve to its documented value",
         );

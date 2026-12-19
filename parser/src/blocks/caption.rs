@@ -170,10 +170,10 @@ pub(crate) fn assign_caption(
     // resolving to `Value("")`) suppresses the caption entirely — exactly like
     // an empty `[caption=]` override. Only a truly unset (`:caption!:`) or
     // absent attribute falls through to auto-numbering.
-    match parser.attribute_value("caption") {
+    match &*parser.attribute_value("caption") {
         InterpretedValue::Value(value) if !value.is_empty() => {
             return Some(Caption {
-                prefix: value,
+                prefix: value.clone(),
                 number: None,
             });
         }
@@ -189,7 +189,7 @@ pub(crate) fn assign_caption(
     // consuming the next value of that context's document-wide counter. When
     // the caption attribute is unset (or empty), the block keeps its title
     // but receives no caption and no number.
-    match parser.attribute_value(attr_name) {
+    match &*parser.attribute_value(attr_name) {
         InterpretedValue::Value(label) if !label.is_empty() => {
             // The caption number is the counter named `<context>-number`,
             // shared with any `{counter:<context>-number}`

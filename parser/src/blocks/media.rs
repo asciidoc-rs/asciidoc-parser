@@ -283,7 +283,7 @@ impl<'src> MediaBlock<'src> {
                         self.resolved_target.to_string(),
                         parser
                             .attribute_value("imagesdir")
-                            .as_maybe_str()
+                            .as_str()
                             .map(str::to_owned),
                     );
                 }

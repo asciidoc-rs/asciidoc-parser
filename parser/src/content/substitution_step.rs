@@ -168,7 +168,7 @@ impl AttributeMissing {
     /// unrecognized value falls back to [`Skip`](Self::Skip), matching
     /// Asciidoctor.
     pub(crate) fn from_parser(parser: &Parser) -> Self {
-        match parser.attribute_value("attribute-missing").as_maybe_str() {
+        match parser.attribute_value("attribute-missing").as_str() {
             Some("drop") => Self::Drop,
             Some("drop-line") => Self::DropLine,
             Some("warn") => Self::Warn,
@@ -440,7 +440,7 @@ impl Replacer for AttributeReplacer<'_> {
         // unset (a document `:name!:` entry or an API override that unsets
         // it) — both resolve to `InterpretedValue::Unset`. Only a value-less
         // `Set` attribute or a concrete `Value` counts as present.
-        if !self.parser.has_attribute(&lookup_name) || matches!(value, InterpretedValue::Unset) {
+        if !self.parser.has_attribute(&lookup_name) || matches!(&*value, InterpretedValue::Unset) {
             match self.mode {
                 AttributeMissing::Skip => dest.push_str(&caps[0]),
                 AttributeMissing::Drop => {
@@ -469,7 +469,7 @@ impl Replacer for AttributeReplacer<'_> {
 
         // A value-less `Set` attribute (e.g. `:foo:` with no `=value`)
         // substitutes to an empty string, matching Asciidoctor.
-        if let InterpretedValue::Value(value) = value {
+        if let InterpretedValue::Value(value) = &*value {
             // Charged against the parse's attribute-expansion budget; over it,
             // the reference stays literal, as a skipped missing one does.
             if self.admit(caps, value.len(), dest) {

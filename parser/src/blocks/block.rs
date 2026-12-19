@@ -1048,7 +1048,7 @@ impl<'src> Block<'src> {
 
         attribute_override
             || matches!(
-                parser.attribute_value("caption"),
+                &*parser.attribute_value("caption"),
                 InterpretedValue::Value(value) if !value.is_empty(),
             )
     }

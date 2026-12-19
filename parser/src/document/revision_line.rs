@@ -381,18 +381,15 @@ mod tests {
             &mut parser,
         );
 
-        assert_eq!(
-            parser.attribute_value("revnumber").as_maybe_str(),
-            Some("2.1.0")
-        );
+        assert_eq!(parser.attribute_value("revnumber").as_str(), Some("2.1.0"));
 
         assert_eq!(
-            parser.attribute_value("revdate").as_maybe_str(),
+            parser.attribute_value("revdate").as_str(),
             Some("2023-12-25")
         );
 
         assert_eq!(
-            parser.attribute_value("revremark").as_maybe_str(),
+            parser.attribute_value("revremark").as_str(),
             Some("Christmas release")
         );
     }
@@ -402,16 +399,13 @@ mod tests {
         let mut parser = Parser::default();
         let _result = crate::document::RevisionLine::parse(Span::new("v1.2.3"), &mut parser);
 
-        assert_eq!(
-            parser.attribute_value("revnumber").as_maybe_str(),
-            Some("1.2.3")
-        );
+        assert_eq!(parser.attribute_value("revnumber").as_str(), Some("1.2.3"));
 
         // No date component was given, so `revdate` stays unset (matching
         // Asciidoctor's `nil`), unlike `RevisionLine::revdate()` which always
         // returns a `&str` and is `""` here.
-        assert_eq!(parser.attribute_value("revdate").as_maybe_str(), None);
-        assert_eq!(parser.attribute_value("revremark").as_maybe_str(), None);
+        assert_eq!(parser.attribute_value("revdate").as_str(), None);
+        assert_eq!(parser.attribute_value("revremark").as_str(), None);
     }
 
     #[test]
@@ -419,14 +413,14 @@ mod tests {
         let mut parser = Parser::default();
         let _result = crate::document::RevisionLine::parse(Span::new("2023-01-15"), &mut parser);
 
-        assert_eq!(parser.attribute_value("revnumber").as_maybe_str(), None);
+        assert_eq!(parser.attribute_value("revnumber").as_str(), None);
 
         assert_eq!(
-            parser.attribute_value("revdate").as_maybe_str(),
+            parser.attribute_value("revdate").as_str(),
             Some("2023-01-15")
         );
 
-        assert_eq!(parser.attribute_value("revremark").as_maybe_str(), None);
+        assert_eq!(parser.attribute_value("revremark").as_str(), None);
     }
 
     #[test]
@@ -437,15 +431,15 @@ mod tests {
             &mut parser,
         );
 
-        assert_eq!(parser.attribute_value("revnumber").as_maybe_str(), None);
+        assert_eq!(parser.attribute_value("revnumber").as_str(), None);
 
         assert_eq!(
-            parser.attribute_value("revdate").as_maybe_str(),
+            parser.attribute_value("revdate").as_str(),
             Some("2023-01-15")
         );
 
         assert_eq!(
-            parser.attribute_value("revremark").as_maybe_str(),
+            parser.attribute_value("revremark").as_str(),
             Some("New year update")
         );
     }
@@ -456,17 +450,14 @@ mod tests {
         let _result =
             crate::document::RevisionLine::parse(Span::new("v1.2.3, 2023-01-15"), &mut parser);
 
-        assert_eq!(
-            parser.attribute_value("revnumber").as_maybe_str(),
-            Some("1.2.3")
-        );
+        assert_eq!(parser.attribute_value("revnumber").as_str(), Some("1.2.3"));
 
         assert_eq!(
-            parser.attribute_value("revdate").as_maybe_str(),
+            parser.attribute_value("revdate").as_str(),
             Some("2023-01-15")
         );
 
-        assert_eq!(parser.attribute_value("revremark").as_maybe_str(), None);
+        assert_eq!(parser.attribute_value("revremark").as_str(), None);
     }
 
     #[test]
@@ -475,15 +466,12 @@ mod tests {
         let _result =
             crate::document::RevisionLine::parse(Span::new("v1.2.3: A great release"), &mut parser);
 
-        assert_eq!(
-            parser.attribute_value("revnumber").as_maybe_str(),
-            Some("1.2.3")
-        );
+        assert_eq!(parser.attribute_value("revnumber").as_str(), Some("1.2.3"));
 
-        assert_eq!(parser.attribute_value("revdate").as_maybe_str(), None);
+        assert_eq!(parser.attribute_value("revdate").as_str(), None);
 
         assert_eq!(
-            parser.attribute_value("revremark").as_maybe_str(),
+            parser.attribute_value("revremark").as_str(),
             Some("A great release")
         );
     }
@@ -496,18 +484,15 @@ mod tests {
             &mut parser,
         );
 
-        assert_eq!(
-            parser.attribute_value("revnumber").as_maybe_str(),
-            Some("1.0.0")
-        );
+        assert_eq!(parser.attribute_value("revnumber").as_str(), Some("1.0.0"));
 
         assert_eq!(
-            parser.attribute_value("revdate").as_maybe_str(),
+            parser.attribute_value("revdate").as_str(),
             Some("Jan 1, 2023")
         );
 
         assert_eq!(
-            parser.attribute_value("revremark").as_maybe_str(),
+            parser.attribute_value("revremark").as_str(),
             Some("Initial release")
         );
     }
@@ -518,17 +503,14 @@ mod tests {
         let _result =
             crate::document::RevisionLine::parse(Span::new("abc123def, 2023-01-01"), &mut parser);
 
-        assert_eq!(
-            parser.attribute_value("revnumber").as_maybe_str(),
-            Some("123def")
-        );
+        assert_eq!(parser.attribute_value("revnumber").as_str(), Some("123def"));
 
         assert_eq!(
-            parser.attribute_value("revdate").as_maybe_str(),
+            parser.attribute_value("revdate").as_str(),
             Some("2023-01-01")
         );
 
-        assert_eq!(parser.attribute_value("revremark").as_maybe_str(), None);
+        assert_eq!(parser.attribute_value("revremark").as_str(), None);
     }
 
     #[test]
@@ -537,12 +519,12 @@ mod tests {
         let _result = crate::document::RevisionLine::parse(Span::new("v1.2.3-beta.1"), &mut parser);
 
         assert_eq!(
-            parser.attribute_value("revnumber").as_maybe_str(),
+            parser.attribute_value("revnumber").as_str(),
             Some("1.2.3-beta.1")
         );
 
-        assert_eq!(parser.attribute_value("revdate").as_maybe_str(), None);
-        assert_eq!(parser.attribute_value("revremark").as_maybe_str(), None);
+        assert_eq!(parser.attribute_value("revdate").as_str(), None);
+        assert_eq!(parser.attribute_value("revremark").as_str(), None);
     }
 
     #[test]
@@ -555,17 +537,11 @@ mod tests {
         let _result =
             crate::document::RevisionLine::parse(Span::new("v1.0.0,:remark"), &mut parser);
 
-        assert_eq!(
-            parser.attribute_value("revnumber").as_maybe_str(),
-            Some("1.0.0")
-        );
+        assert_eq!(parser.attribute_value("revnumber").as_str(), Some("1.0.0"));
 
-        assert_eq!(parser.attribute_value("revdate").as_maybe_str(), None);
+        assert_eq!(parser.attribute_value("revdate").as_str(), None);
 
-        assert_eq!(
-            parser.attribute_value("revremark").as_maybe_str(),
-            Some("remark")
-        );
+        assert_eq!(parser.attribute_value("revremark").as_str(), Some("remark"));
     }
 
     mod missing_attribute_spans {
