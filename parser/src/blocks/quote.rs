@@ -996,8 +996,8 @@ impl<'src> IsBlock<'src> for QuoteBlock<'src> {
             .and_then(|attrlist| attrlist.block_style())
     }
 
-    fn rendered_html_content(&self) -> Option<&str> {
-        self.content.as_ref().map(|content| content.rendered_html())
+    fn rendered_content(&self) -> Option<&str> {
+        self.content.as_ref().map(|content| content.rendered())
     }
 
     fn inlines(&self) -> Option<&[InlineNode<'src>]> {
@@ -1149,11 +1149,11 @@ mod tests {
         assert_eq!(quote.kind(), QuoteBlockType::Quote);
         assert_eq!(quote.content_model(), ContentModel::Simple);
         assert_eq!(
-            quote.content().unwrap().rendered_html(),
+            quote.content().unwrap().rendered(),
             "A person who never made a mistake."
         );
         assert_eq!(
-            quote.rendered_html_content(),
+            quote.rendered_content(),
             Some("A person who never made a mistake.")
         );
         assert_eq!(quote.attribution(), Some("Albert Einstein"));
@@ -1169,7 +1169,7 @@ mod tests {
         assert_eq!(quote.content_model(), ContentModel::Simple);
         assert_eq!(quote.raw_context().deref(), "verse");
         assert_eq!(
-            quote.content().unwrap().rendered_html(),
+            quote.content().unwrap().rendered(),
             "The fog comes\non little cat feet."
         );
         assert_eq!(quote.attribution(), Some("Carl Sandburg"));
@@ -1184,7 +1184,7 @@ mod tests {
         assert_eq!(quote.kind(), QuoteBlockType::Verse);
         assert_eq!(quote.content_model(), ContentModel::Simple);
         assert_eq!(
-            quote.content().unwrap().rendered_html(),
+            quote.content().unwrap().rendered(),
             "A verse\ndelimited block"
         );
         assert!(quote.child_blocks().next().is_none());
@@ -1196,7 +1196,7 @@ mod tests {
         let quote = as_quote(&block);
 
         assert_eq!(quote.kind(), QuoteBlockType::Verse);
-        assert_eq!(quote.content().unwrap().rendered_html(), "a\nb");
+        assert_eq!(quote.content().unwrap().rendered(), "a\nb");
     }
 
     #[test]
@@ -1206,7 +1206,7 @@ mod tests {
         let block = parse_one("[verse]\r\n____\r\na\r\r\nb\r\n____\r\n");
         let quote = as_quote(&block);
 
-        assert_eq!(quote.content().unwrap().rendered_html(), "a\r\nb");
+        assert_eq!(quote.content().unwrap().rendered(), "a\r\nb");
     }
 
     #[test]
@@ -1235,7 +1235,7 @@ mod tests {
         assert_eq!(quote.kind(), QuoteBlockType::Quote);
         assert_eq!(quote.content_model(), ContentModel::Simple);
         assert_eq!(
-            quote.content().unwrap().rendered_html(),
+            quote.content().unwrap().rendered(),
             "A little rebellion is good."
         );
         assert_eq!(quote.attribution(), Some("Thomas Jefferson"));
@@ -1310,7 +1310,7 @@ mod tests {
             parse_one("\"line one\n-- not really an attribution\nline two\"\n-- Real Attribution");
         let quote = as_quote(&block);
         assert_eq!(quote.attribution(), Some("Real Attribution"));
-        let rendered = quote.content().unwrap().rendered_html();
+        let rendered = quote.content().unwrap().rendered();
         assert!(
             rendered.contains("line one") && rendered.contains("line two"),
             "content was: {rendered}"
@@ -1408,7 +1408,7 @@ mod tests {
 
         assert_eq!(quote.blocks().len(), 1);
         let inner = quote.blocks().first().unwrap();
-        assert_eq!(inner.rendered_html_content(), Some("line one\nline two"));
+        assert_eq!(inner.rendered_content(), Some("line one\nline two"));
     }
 
     #[test]
@@ -1471,7 +1471,7 @@ mod tests {
         assert!(format!("{compound:?}").starts_with("Block::Quote"));
 
         let simple = parse_one("[verse]\nverse text");
-        assert_eq!(simple.rendered_html_content(), Some("verse text"));
+        assert_eq!(simple.rendered_content(), Some("verse text"));
         assert_eq!(simple.content_model(), ContentModel::Simple);
     }
 
@@ -1573,7 +1573,7 @@ mod tests {
 
         let quote = blocks.next().unwrap();
         assert_eq!(as_quote(quote).attribution(), Some("me"));
-        assert_eq!(quote.rendered_html_content(), Some("a\nb"));
+        assert_eq!(quote.rendered_content(), Some("a\nb"));
 
         let listing = blocks.next().unwrap();
         assert_eq!(listing.raw_context().as_ref(), "listing");

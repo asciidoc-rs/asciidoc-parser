@@ -2070,7 +2070,7 @@ and another.footnote:[note two]",
         let blocks: Vec<_> = doc.descendant_blocks().collect();
 
         for block in &blocks {
-            let rendered = block.rendered_html_content().unwrap();
+            let rendered = block.rendered_content().unwrap();
             let inlines = block.inlines().unwrap();
 
             assert!(

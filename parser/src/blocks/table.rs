@@ -2219,7 +2219,7 @@ fn parse_asciidoc_cell_body<'src>(
         title_source.map(|span| {
             let mut content = Content::from_span(span);
             SubstitutionGroup::Header.apply(&mut content, parser, None);
-            content.rendered_html().to_string()
+            content.rendered().to_string()
         })
     } else {
         None

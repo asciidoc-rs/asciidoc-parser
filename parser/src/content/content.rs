@@ -28,16 +28,16 @@ use crate::{
 /// macros substitution therefore records each cross-reference in a deferred
 /// form and leaves an opaque placeholder in the rendered text. The
 /// references are resolved in a later pass — see
-/// [`Document::resolve_references`] — at which point [`rendered_html()`]
-/// reflects the resolved links. Until then, [`rendered_html()`] shows an
+/// [`Document::resolve_references`] — at which point [`rendered()`]
+/// reflects the resolved links. Until then, [`rendered()`] shows an
 /// unresolved fallback, so it always returns clean text.
 ///
 /// # Example
 ///
 /// A `Content` offers three views of the same text: the original source, the
-/// built-in HTML rendering, and the structured inline tree that rendering is
-/// a fold of. (A custom [`InlineRenderer`] can fold that tree too; see
-/// [`render_with`].)
+/// rendered text (HTML with the default inline renderer), and the structured
+/// inline tree that rendering is a fold of. (A custom [`InlineRenderer`] can
+/// fold that tree too; see [`render_with`].)
 ///
 /// ```
 /// use asciidoc_parser::{
@@ -57,7 +57,7 @@ use crate::{
 ///
 /// // ... the built-in HTML rendering, after them ...
 /// assert_eq!(
-///     content.rendered_html(),
+///     content.rendered(),
 ///     "Hello, <strong>bold</strong> &amp; <em>world</em>!"
 /// );
 ///
@@ -97,7 +97,7 @@ use crate::{
 /// [`SimpleBlock`]: crate::blocks::SimpleBlock
 /// [`RawDelimitedBlock`]: crate::blocks::RawDelimitedBlock
 /// [`Document::resolve_references`]: crate::Document::resolve_references
-/// [`rendered_html()`]: Self::rendered_html
+/// [`rendered()`]: Self::rendered
 #[derive(Clone)]
 pub struct Content<'src> {
     /// The original [`Span`] from which this content was derived.
@@ -556,23 +556,26 @@ impl<'src> Content<'src> {
         self.original
     }
 
-    /// Returns the default **HTML** rendering of this content: the final text
-    /// after all substitutions have been applied.
+    /// Returns the rendered text of this content: the final text after all
+    /// substitutions have been applied, as produced by the parser's inline
+    /// renderer (HTML by default).
     ///
-    /// This is the built-in HTML output. A custom [`InlineRenderer`]
-    /// installed via
+    /// The output format is whatever the [`InlineRenderer`] the parser was
+    /// configured with produces. With the default renderer this is HTML; a
+    /// custom renderer installed via
     /// [`Parser::with_inline_renderer`](crate::Parser::with_inline_renderer)
-    /// drives this output too; [`render_with`](Self::render_with) folds the
-    /// same tree through any renderer supplied at render time instead.
-    pub fn rendered_html(&self) -> &str {
+    /// produces this output instead, in whatever format it targets.
+    /// [`render_with`](Self::render_with) folds the same tree through any
+    /// renderer supplied at render time.
+    pub fn rendered(&self) -> &str {
         self.rendered.as_ref()
     }
 
     /// Renders this content to a caller-supplied backend: a pure fold over the
-    /// same [`inlines`](Self::inlines) tree
-    /// [`rendered_html`](Self::rendered_html) is the built-in HTML answer for.
-    /// Returns an owned `String`, and caches nothing — the crate memoizes only
-    /// the default HTML rendering.
+    /// same [`inlines`](Self::inlines) tree that [`rendered`](Self::rendered)
+    /// is the parse-time answer for. Returns an owned `String`, and caches
+    /// nothing — the crate memoizes only the rendering produced by the
+    /// parser's own inline renderer.
     ///
     /// One parse feeds any number of renders: the tree is built once, with
     /// every order-dependent fact (footnote numbers, counters, expanded
@@ -600,7 +603,7 @@ impl<'src> Content<'src> {
     /// `[comment]`-styled paragraph, whose text is retained but deliberately
     /// not interpreted — carries no inline tree and no retained attributes.
     /// There is nothing to fold, so its literal text is returned unchanged,
-    /// which is also what [`rendered_html`](Self::rendered_html) gives.
+    /// which is also what [`rendered`](Self::rendered) gives.
     pub fn render_with(&self, renderer: &dyn InlineRenderer) -> String {
         let Some(snapshot) = self.render_snapshot.as_deref() else {
             return self.rendered.to_string();
@@ -612,7 +615,7 @@ impl<'src> Content<'src> {
     /// Returns the final rendered text, borrowed for the duration of `&self`
     /// rather than for `'src`.
     ///
-    /// [`rendered_html`](Self::rendered_html) ties its result to `'src`, which
+    /// [`rendered`](Self::rendered) ties its result to `'src`, which
     /// a block's `title(&self)` accessor cannot provide. This shorter-lived
     /// borrow lets a block expose its title `Content`'s rendered text
     /// through the `&self` accessor.
@@ -623,7 +626,7 @@ impl<'src> Content<'src> {
     /// Returns an owned copy of the final text after all substitutions have
     /// been applied.
     ///
-    /// Unlike [`rendered_html()`](Self::rendered_html), this does not tie the
+    /// Unlike [`rendered()`](Self::rendered), this does not tie the
     /// returned value to the `'src` lifetime, so it can be called on a
     /// short-lived `Content` built solely to render a fragment (e.g. a
     /// docinfo file's text).
@@ -683,7 +686,7 @@ impl<'src> Content<'src> {
     /// own precise source [`Span`] (a node born from a transformation, such
     /// as an attribute expansion, falls back to a documented coarser span)
     /// and a macro node carries its own parsed attribute list. The tree is
-    /// **canonical**: [`rendered_html`](Self::rendered_html) is a fold of
+    /// **canonical**: [`rendered`](Self::rendered) is a fold of
     /// it. A small set of forms is documented as deferred (in the
     /// `inline_builder` module), each left as literal, already-rendered text
     /// in the tree rather than a dedicated node — so the rendering is always
@@ -883,7 +886,7 @@ impl<'src> Content<'src> {
     /// Re-renders this content from its **tree**, now that resolution has
     /// installed each cross-reference's destination into it.
     ///
-    /// `rendered_html()` is a fold of the tree for every content, taken once
+    /// `rendered()` is a fold of the tree for every content, taken once
     /// at parse time. The one exception is content carrying a deferred
     /// cross-reference: its rendering must be rebuilt on every resolution
     /// pass, so it cannot be folded once and for all at parse time — what it

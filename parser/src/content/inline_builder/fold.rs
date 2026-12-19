@@ -857,7 +857,7 @@ mod tests {
         // node kinds rather than about bytes.
         //
         // Every fixture is checked from both ends. The heading's own rendering
-        // is compared against `Content::rendered_html()` for the same source
+        // is compared against `Content::rendered()` for the same source
         // under the `Title` group — the public entry point's own
         // build-and-fold of the same tree, confirming the two paths agree.
         // The footnote-free reference text is compared against a **literal**
@@ -931,7 +931,7 @@ mod tests {
 
             assert_eq!(
                 fold_html_with_context(&nodes, &renderer, &built_parser.render_context()),
-                golden.rendered_html(),
+                golden.rendered(),
                 "the heading's own rendering diverged for {fixture:?}"
             );
 

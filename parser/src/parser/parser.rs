@@ -882,10 +882,7 @@ impl Parser {
     /// let blocks: Vec<_> = doc.child_blocks().collect();
     /// assert_eq!(blocks.len(), 1);
     /// assert_eq!(blocks[0].resolved_context().as_ref(), "paragraph");
-    /// assert_eq!(
-    ///     blocks[0].rendered_html_content(),
-    ///     Some("Version 1.2 is out.")
-    /// );
+    /// assert_eq!(blocks[0].rendered_content(), Some("Version 1.2 is out."));
     ///
     /// // Problems are reported as warnings rather than as a parse failure.
     /// // (The same parser can be reused; each parse starts afresh.)
@@ -5098,7 +5095,7 @@ mod tests {
         // Our custom renderer should show [AMP], [LT], and [GT] instead of HTML
         // entities, and a resolved footnote as [FOOTNOTE:<index>].
         assert_eq!(
-            simple_block.content().rendered_html(),
+            simple_block.content().rendered(),
             "Hello [AMP] goodbye [LT] world [GT] test [FOOTNOTE:1]"
         );
     }
@@ -5117,10 +5114,7 @@ mod tests {
             panic!("Expected simple block, got: {block:?}");
         };
 
-        assert_eq!(
-            simple_block.content().rendered_html(),
-            "test.[FOOTNOTE:missing]"
-        );
+        assert_eq!(simple_block.content().rendered(), "test.[FOOTNOTE:missing]");
     }
 
     #[test]
@@ -5140,7 +5134,7 @@ mod tests {
         };
 
         assert_eq!(
-            simple_block.content().rendered_html(),
+            simple_block.content().rendered(),
             "See [LINK] for [INDEXTERM:tigers] and [INDEXTERM]."
         );
     }
@@ -5160,8 +5154,8 @@ mod tests {
         let rendered: Vec<String> = doc
             .child_blocks()
             .filter_map(|b| match b {
-                Block::Simple(s) => Some(s.content().rendered_html().to_string()),
-                Block::RawDelimited(r) => Some(r.content().rendered_html().to_string()),
+                Block::Simple(s) => Some(s.content().rendered().to_string()),
+                Block::RawDelimited(r) => Some(r.content().rendered().to_string()),
                 _ => None,
             })
             .collect();
@@ -5202,7 +5196,7 @@ mod tests {
         };
 
         assert_eq!(
-            simple_block.content().rendered_html(),
+            simple_block.content().rendered(),
             r#"<span class="image"><img src="https://cdn.example.com/tiger.png" alt="tiger"></span>"#
         );
     }
@@ -5410,7 +5404,7 @@ mod tests {
             let Block::Simple(simple_block) = block else {
                 panic!("expected a simple block");
             };
-            assert_eq!(simple_block.content().rendered_html(), "{showtitle}");
+            assert_eq!(simple_block.content().rendered(), "{showtitle}");
         }
 
         #[test]

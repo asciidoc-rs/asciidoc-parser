@@ -2465,7 +2465,7 @@ mod tests {
         // attribute-list bracket must keep its literal prefix *and* build the
         // delimited remainder, so a tree that left the whole construct literal
         // — or that wrapped the remainder in the `Styled` span its unescaped
-        // twin gets — would regress `rendered_html()`.
+        // twin gets — would regress `rendered()`.
         use crate::blocks::{FindBlocks, IsBlock};
 
         let doc = Parser::default().parse(concat!(
@@ -2480,7 +2480,7 @@ mod tests {
         let mut folded_blocks = 0;
 
         for block in doc.descendant_blocks() {
-            let (Some(rendered), Some(inlines)) = (block.rendered_html_content(), block.inlines())
+            let (Some(rendered), Some(inlines)) = (block.rendered_content(), block.inlines())
             else {
                 continue;
             };
@@ -2612,7 +2612,7 @@ mod tests {
     fn a_real_documents_prohibited_prefix_passthroughs_fold_to_their_rendered_strings() {
         // End-to-end, through the real parse path, on this shape: a tree that
         // skipped the retry would leave `index:[attrs]+text+` entirely literal
-        // and regress `rendered_html()`.
+        // and regress `rendered()`.
         use crate::blocks::{FindBlocks, IsBlock};
 
         let doc = Parser::default().parse(concat!(
@@ -2627,7 +2627,7 @@ mod tests {
         let mut folded_blocks = 0;
 
         for block in doc.descendant_blocks() {
-            let (Some(rendered), Some(inlines)) = (block.rendered_html_content(), block.inlines())
+            let (Some(rendered), Some(inlines)) = (block.rendered_content(), block.inlines())
             else {
                 continue;
             };

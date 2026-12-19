@@ -747,9 +747,7 @@ mod tests {
         assert!(warnings.is_empty());
 
         match &item {
-            crate::blocks::ListItemMarker::DefinedTerm { term, .. } => {
-                term.rendered_html().to_string()
-            }
+            crate::blocks::ListItemMarker::DefinedTerm { term, .. } => term.rendered().to_string(),
             other => panic!("expected a defined-term marker, got {other:#?}"),
         }
     }

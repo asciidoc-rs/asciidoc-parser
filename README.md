@@ -38,8 +38,8 @@ for block in doc.descendant_blocks() {
     match block {
         Block::Section(section) => outline.push(format!("section: {}", section.section_title())),
         other => {
-            if let Some(html) = other.rendered_html_content() {
-                outline.push(format!("{}: {html}", other.resolved_context()));
+            if let Some(text) = other.rendered_content() {
+                outline.push(format!("{}: {text}", other.resolved_context()));
             }
         }
     }

@@ -79,7 +79,7 @@ fn simplest_section_block() {
         .unwrap();
 
     assert_eq!(mi.item.content_model(), ContentModel::Compound);
-    assert!(mi.item.rendered_html_content().is_none());
+    assert!(mi.item.rendered_content().is_none());
     assert_eq!(mi.item.raw_context().deref(), "section");
     assert_eq!(mi.item.resolved_context().deref(), "section");
     assert!(mi.item.declared_style().is_none());
@@ -147,7 +147,7 @@ fn has_child_block() {
         .unwrap();
 
     assert_eq!(mi.item.content_model(), ContentModel::Compound);
-    assert!(mi.item.rendered_html_content().is_none());
+    assert!(mi.item.rendered_content().is_none());
     assert_eq!(mi.item.raw_context().deref(), "section");
     assert_eq!(mi.item.resolved_context().deref(), "section");
     assert!(mi.item.declared_style().is_none());
@@ -287,7 +287,7 @@ fn title() {
     .unwrap();
 
     assert_eq!(mi.item.content_model(), ContentModel::Compound);
-    assert!(mi.item.rendered_html_content().is_none());
+    assert!(mi.item.rendered_content().is_none());
     assert_eq!(mi.item.raw_context().deref(), "section");
     assert_eq!(mi.item.resolved_context().deref(), "section");
     assert!(mi.item.declared_style().is_none());
@@ -706,7 +706,7 @@ mod style_above_section_title {
             if let crate::blocks::Block::Section(section) = block {
                 line.push_str(&format!(" = {}", section.section_title()));
             }
-            if let Some(content) = block.rendered_html_content() {
+            if let Some(content) = block.rendered_content() {
                 line.push_str(&format!(" {content:?}"));
             }
             out.push(line);

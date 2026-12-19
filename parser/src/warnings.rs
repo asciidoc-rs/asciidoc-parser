@@ -134,6 +134,45 @@ impl<'src> Warning<'src> {
     }
 }
 
+impl std::fmt::Display for Warning<'_> {
+    /// Formats the warning as its position followed by the [`WarningKind`]'s
+    /// own message, e.g. `line 3, column 7: empty attribute value`.
+    ///
+    /// The position comes from [`location`](Self::location), whose line and
+    /// column index the *preprocessed* document source. For a document that
+    /// has no `include::` directives (or other preprocessing that adds or
+    /// removes lines) that is the same as the input; otherwise, resolve the
+    /// span through [`Document::origin_of`] to name the originating file.
+    ///
+    /// When the warning carries a pre-resolved [`origin`](Self::origin), that
+    /// is used instead, since `location` is then only a best-effort anchor:
+    /// the output is `file.adoc: line 3: …` (or `line 3: …` when the origin
+    /// is the root document). No column is shown in that case because the
+    /// origin records only a line.
+    ///
+    /// This text is meant for people to read; its exact form is not a stable
+    /// interface, so a host that needs the parts should read the fields
+    /// directly.
+    ///
+    /// [`Document::origin_of`]: crate::Document::origin_of
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match &self.origin {
+            Some(SourceLine {
+                file: Some(file),
+                line,
+            }) => write!(f, "{file}: line {line}: {}", self.kind),
+            Some(SourceLine { file: None, line }) => write!(f, "line {line}: {}", self.kind),
+            None => write!(
+                f,
+                "line {}, column {}: {}",
+                self.location.line(),
+                self.location.col(),
+                self.kind
+            ),
+        }
+    }
+}
+
 /// Type of possible parse error that was detected.
 ///
 /// This enum is `non_exhaustive`: new conditions are recognized as the parser
@@ -903,6 +942,65 @@ mod tests {
 
             let w2 = w1.clone();
             assert_eq!(w1, w2);
+        }
+
+        mod impl_display {
+            use crate::{
+                Parser,
+                parser::SourceLine,
+                warnings::{Warning, WarningKind},
+            };
+
+            #[test]
+            fn from_location() {
+                let doc =
+                    Parser::default().parse("Some text.\n\nimage::bar[alt=Sunset,,height=400]\n");
+                let warning = doc.warnings().next().unwrap();
+
+                assert_eq!(
+                    warning.to_string(),
+                    "line 3, column 12: an empty attribute value was detected"
+                );
+            }
+
+            #[test]
+            fn from_location_first_line() {
+                let warning =
+                    Warning::new(crate::Span::new("abc"), WarningKind::EmptyAttributeValue);
+
+                assert_eq!(
+                    warning.to_string(),
+                    "line 1, column 1: an empty attribute value was detected"
+                );
+            }
+
+            #[test]
+            fn from_origin_with_file() {
+                let warning = Warning::with_origin(
+                    crate::Span::new("abc"),
+                    WarningKind::EmptyAttributeValue,
+                    Some(SourceLine::new(Some("cell.adoc".to_owned()), 4)),
+                );
+
+                assert_eq!(
+                    warning.to_string(),
+                    "cell.adoc: line 4: an empty attribute value was detected"
+                );
+            }
+
+            #[test]
+            fn from_origin_without_file() {
+                let warning = Warning::with_origin(
+                    crate::Span::new("abc"),
+                    WarningKind::EmptyAttributeValue,
+                    Some(SourceLine::new(None, 9)),
+                );
+
+                assert_eq!(
+                    warning.to_string(),
+                    "line 9: an empty attribute value was detected"
+                );
+            }
         }
     }
 

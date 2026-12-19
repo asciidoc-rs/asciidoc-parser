@@ -7,7 +7,7 @@ out of the main workspace (it declares its own `[workspace]`), so
 | Target    | What it does |
 |-----------|--------------|
 | `parse`   | Parses arbitrary UTF-8 with `Parser::default()` and reads every warning. |
-| `render`  | Parses, then walks every block, including the nested documents of AsciiDoc table cells. It forces every piece of inline content through `rendered_html()` and a fresh `render_with()` fold, and formats the whole document with `Debug`. |
+| `render`  | Parses, then walks every block, including the nested documents of AsciiDoc table cells. It forces every piece of inline content through `rendered()` and a fresh `render_with()` fold, and formats the whole document with `Debug`. |
 | `include` | Runs the preprocessor with an `IncludeFileHandler` that serves fuzzer-chosen files, under a fuzzer-chosen `SafeMode`. The first input byte picks the safe mode. The rest is split on NUL: the first piece is the document and the others are the files an `include::` target can resolve to, chosen by a hash of the target name. A file whose content is just `!` resolves as not found. |
 
 A panic, a stack overflow, an out-of-memory, or a timeout is a finding.

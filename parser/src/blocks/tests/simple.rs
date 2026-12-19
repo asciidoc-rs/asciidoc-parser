@@ -85,7 +85,7 @@ fn single_line() {
     );
 
     assert_eq!(mi.item.content_model(), ContentModel::Simple);
-    assert_eq!(mi.item.rendered_html_content(), Some("abc"));
+    assert_eq!(mi.item.rendered_content(), Some("abc"));
     assert_eq!(mi.item.raw_context().deref(), "paragraph");
     assert_eq!(mi.item.resolved_context().deref(), "paragraph");
     assert!(mi.item.declared_style().is_none());
@@ -520,7 +520,7 @@ fn with_block_anchor_only() {
 
     assert_eq!(mi.item.content_model(), ContentModel::Simple);
     assert_eq!(
-        mi.item.rendered_html_content(),
+        mi.item.rendered_content(),
         Some("This paragraph gets a lot of attention.")
     );
     assert_eq!(mi.item.raw_context().deref(), "paragraph");
@@ -623,7 +623,7 @@ fn with_block_anchor_trailing_comma() {
 
     assert_eq!(mi.item.content_model(), ContentModel::Simple);
     assert_eq!(
-        mi.item.rendered_html_content(),
+        mi.item.rendered_content(),
         Some("[[notice,]]\nThis paragraph gets a lot of attention.")
     );
     assert_eq!(mi.item.raw_context().deref(), "paragraph");
@@ -745,7 +745,7 @@ fn with_block_anchor_and_reftext() {
 
     assert_eq!(mi.item.content_model(), ContentModel::Simple);
     assert_eq!(
-        mi.item.rendered_html_content(),
+        mi.item.rendered_content(),
         Some("This paragraph gets a lot of attention.")
     );
     assert_eq!(mi.item.raw_context().deref(), "paragraph");
@@ -857,7 +857,7 @@ fn err_empty_block_anchor() {
 
     assert_eq!(mi.item.content_model(), ContentModel::Simple);
     assert_eq!(
-        mi.item.rendered_html_content(),
+        mi.item.rendered_content(),
         Some("This paragraph gets a lot of attention.")
     );
     assert_eq!(mi.item.raw_context().deref(), "paragraph");
@@ -901,7 +901,7 @@ fn terminal_empty_block_anchor_does_not_spin() {
     // produces nothing.
     let mut inner = block.child_blocks();
     assert_eq!(
-        inner.next().unwrap().rendered_html_content(),
+        inner.next().unwrap().rendered_content(),
         Some("Block content")
     );
     assert!(inner.next().is_none());
@@ -983,7 +983,7 @@ fn err_invalid_block_anchor() {
 
     assert_eq!(mi.item.content_model(), ContentModel::Simple);
     assert_eq!(
-        mi.item.rendered_html_content(),
+        mi.item.rendered_content(),
         Some("[[3 blind mice]]\nThis paragraph gets a lot of attention.")
     );
     assert_eq!(mi.item.raw_context().deref(), "paragraph");
@@ -1422,7 +1422,7 @@ mod comment_directly_above_metadata {
         assert_eq!(blocks.len(), 2);
         assert_eq!(blocks[1].raw_context().as_ref(), "paragraph");
         assert_eq!(blocks[1].title(), Some("Title"));
-        assert_eq!(blocks[1].rendered_html_content(), Some("text"));
+        assert_eq!(blocks[1].rendered_content(), Some("text"));
     }
 
     #[test]
@@ -1437,7 +1437,7 @@ mod comment_directly_above_metadata {
 
         assert_eq!(blocks.len(), 2);
         assert_eq!(blocks[1].raw_context().as_ref(), "paragraph");
-        assert_eq!(blocks[1].rendered_html_content(), Some("[ foo]"));
+        assert_eq!(blocks[1].rendered_content(), Some("[ foo]"));
     }
 
     #[test]
@@ -1461,7 +1461,7 @@ mod comment_directly_above_metadata {
 
         assert_eq!(blocks.len(), 1);
         assert_eq!(blocks[0].raw_context().as_ref(), "paragraph");
-        assert_eq!(blocks[0].rendered_html_content(), Some("Hello world"));
+        assert_eq!(blocks[0].rendered_content(), Some("Hello world"));
     }
 }
 
@@ -1489,7 +1489,7 @@ mod comment_directly_above_block {
 
                 if !children.is_empty() {
                     format!("{context}({children})")
-                } else if let Some(content) = block.rendered_html_content()
+                } else if let Some(content) = block.rendered_content()
                     && !content.is_empty()
                 {
                     format!("{context}:{content}")
@@ -1655,7 +1655,7 @@ mod double_slash_after_marker {
                 format!(
                     "{context}({content}{children})",
                     context = block.raw_context(),
-                    content = block.rendered_html_content().unwrap_or_default(),
+                    content = block.rendered_content().unwrap_or_default(),
                     children = outline(block.child_blocks())
                 )
             })
@@ -1861,7 +1861,7 @@ mod metadata_above_comment {
 
                 if !children.is_empty() {
                     result.push_str(&format!("({children})"));
-                } else if let Some(content) = block.rendered_html_content()
+                } else if let Some(content) = block.rendered_content()
                     && !content.is_empty()
                 {
                     result.push_str(&format!(":{content}"));
@@ -2165,7 +2165,7 @@ mod bracketed_line_below_paragraph_text {
             .map(|block| {
                 (
                     block.id().map(str::to_owned),
-                    block.rendered_html_content().unwrap_or_default().to_owned(),
+                    block.rendered_content().unwrap_or_default().to_owned(),
                 )
             })
             .collect()
@@ -2239,7 +2239,7 @@ mod bracketed_line_below_paragraph_text {
 
         let content: Vec<_> = doc
             .child_blocks()
-            .map(|b| b.rendered_html_content().unwrap())
+            .map(|b| b.rendered_content().unwrap())
             .collect();
 
         assert_eq!(content, vec!["[[1bad]]\n[[1bad]]\n[[1bad]]\npara"]);
@@ -2258,7 +2258,7 @@ mod bracketed_line_below_paragraph_text {
 
         let block = doc.child_blocks().next().unwrap();
         assert_eq!(block.raw_context().as_ref(), "quote");
-        assert_eq!(block.rendered_html_content(), Some("a\n[[1bad]]\nb"));
+        assert_eq!(block.rendered_content(), Some("a\n[[1bad]]\nb"));
         assert_eq!(doc.child_blocks().count(), 1);
     }
 }
@@ -2277,7 +2277,7 @@ mod inline_anchor_at_start_of_paragraph {
             .map(|block| {
                 (
                     block.raw_context().as_ref().to_owned(),
-                    block.rendered_html_content().unwrap_or_default().to_owned(),
+                    block.rendered_content().unwrap_or_default().to_owned(),
                 )
             })
             .collect()
@@ -2351,7 +2351,7 @@ mod bracketed_line_that_cannot_start_an_attrlist {
                 format!(
                     "{context}{style}({content}{children})",
                     context = block.raw_context(),
-                    content = block.rendered_html_content().unwrap_or_default(),
+                    content = block.rendered_content().unwrap_or_default(),
                     children = outline(block.child_blocks())
                 )
             })
@@ -2452,7 +2452,7 @@ mod passthroughs_in_filtered_content {
     fn rendered(source: &str) -> String {
         let doc = Parser::default().parse(source);
         let block = doc.child_blocks().next().unwrap();
-        block.rendered_html_content().unwrap().to_string()
+        block.rendered_content().unwrap().to_string()
     }
 
     #[test]
@@ -2495,7 +2495,7 @@ mod verbatim_indent {
         let content = doc
             .descendant_blocks()
             .filter_map(|block| match block {
-                Block::Simple(simple) => Some(simple.content().rendered_html().to_string()),
+                Block::Simple(simple) => Some(simple.content().rendered().to_string()),
                 _ => None,
             })
             .last()
@@ -2608,7 +2608,7 @@ mod verbatim_indent {
             panic!("expected a simple block, got {block:?}");
         };
         assert_eq!(simple.style(), SimpleBlockStyle::Literal);
-        assert_eq!(simple.content().rendered_html(), "a\n  b");
+        assert_eq!(simple.content().rendered(), "a\n  b");
 
         assert_eq!(content(":tabsize: 2\n\n\ta\n\t\tb\n"), "a\n\tb");
     }
@@ -2831,7 +2831,7 @@ mod source_language {
         let doc = Parser::default()
             .parse(":source-language: ruby\n:source-indent: 1\n\n[source]\n    a\n");
         let block = doc.child_blocks().next().unwrap();
-        assert_eq!(block.rendered_html_content(), Some(" a"));
+        assert_eq!(block.rendered_content(), Some(" a"));
     }
 }
 
@@ -2860,7 +2860,7 @@ mod verbatim_paragraph_block_starts {
         assert_eq!(blocks.len(), 1, "blocks for {source:?}");
 
         match blocks[0] {
-            Block::Simple(simple) => (simple.style(), simple.content().rendered_html().to_string()),
+            Block::Simple(simple) => (simple.style(), simple.content().rendered().to_string()),
             other => panic!("expected a simple block for {source:?}, got {other:?}"),
         }
     }
@@ -2984,7 +2984,7 @@ mod verbatim_paragraph_block_starts {
             panic!("expected a simple block, got {:?}", blocks[1]);
         };
         assert_eq!(simple.style(), SimpleBlockStyle::Source);
-        assert_eq!(simple.content().rendered_html(), "* a");
+        assert_eq!(simple.content().rendered(), "* a");
     }
 
     #[test]
@@ -2997,13 +2997,13 @@ mod verbatim_paragraph_block_starts {
             panic!("expected a simple block, got {:?}", blocks[0]);
         };
         assert_eq!(listing.style(), SimpleBlockStyle::Source);
-        assert_eq!(listing.content().rendered_html(), "* a\nb");
+        assert_eq!(listing.content().rendered(), "* a\nb");
 
         let Block::Simple(after) = blocks[1] else {
             panic!("expected a simple block, got {:?}", blocks[1]);
         };
         assert_eq!(after.style(), SimpleBlockStyle::Paragraph);
-        assert_eq!(after.content().rendered_html(), "after");
+        assert_eq!(after.content().rendered(), "after");
     }
 
     #[test]
@@ -3028,7 +3028,7 @@ mod verbatim_paragraph_block_starts {
                 panic!("expected a simple block, got {:?}", children[0]);
             };
             assert_eq!(more.style(), SimpleBlockStyle::Paragraph);
-            assert_eq!(more.content().rendered_html(), "more");
+            assert_eq!(more.content().rendered(), "more");
         }
     }
 
@@ -3125,13 +3125,13 @@ mod verbatim_paragraph_block_starts {
             panic!("expected a simple block, got {:?}", blocks[0]);
         };
         assert_eq!(listing.style(), SimpleBlockStyle::Source);
-        assert_eq!(listing.content().rendered_html(), "a long line");
+        assert_eq!(listing.content().rendered(), "a long line");
 
         let Block::Simple(after) = blocks[1] else {
             panic!("expected a simple block, got {:?}", blocks[1]);
         };
         assert_eq!(after.style(), SimpleBlockStyle::Paragraph);
-        assert_eq!(after.content().rendered_html(), "+\nb");
+        assert_eq!(after.content().rendered(), "+\nb");
     }
 
     #[test]
@@ -3154,7 +3154,7 @@ mod verbatim_paragraph_block_starts {
             panic!("expected a simple block, got {:?}", item_blocks[1]);
         };
         assert_eq!(listing.style(), SimpleBlockStyle::Source);
-        assert_eq!(listing.content().rendered_html(), "NOTE: x\n- y");
+        assert_eq!(listing.content().rendered(), "NOTE: x\n- y");
     }
 
     #[test]
@@ -3202,7 +3202,7 @@ mod continuation_verbatim_paragraph_list_boundary {
                 item.child_blocks()
                     .map(|block| match block {
                         Block::Simple(simple) => {
-                            (simple.style(), simple.content().rendered_html().to_string())
+                            (simple.style(), simple.content().rendered().to_string())
                         }
                         other => panic!("expected a simple block for {source:?}, got {other:?}"),
                     })

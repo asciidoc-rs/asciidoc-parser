@@ -749,7 +749,7 @@ mod tests {
                 doc.child_blocks()
                     .next()
                     .unwrap()
-                    .rendered_html_content()
+                    .rendered_content()
                     .unwrap(),
                 r#"<span id="the_id">marked text</span>"#
             );
@@ -1268,7 +1268,7 @@ mod tests {
                 SubstitutionGroup::Normal.apply(&mut content, &p, None);
 
                 // Sanity check that the earlier step really did shift offsets.
-                assert!(content.rendered_html().contains("&lt;"));
+                assert!(content.rendered().contains("&lt;"));
 
                 let warnings = p.take_substitution_warnings();
                 assert_eq!(warnings.len(), 1);
@@ -1285,7 +1285,7 @@ mod tests {
                 let mut content = Content::from_span(Span::new(text));
                 SubstitutionGroup::Normal.apply(&mut content, &p, None);
 
-                assert!(content.rendered_html().contains("<strong>"));
+                assert!(content.rendered().contains("<strong>"));
 
                 let warnings = p.take_substitution_warnings();
                 assert_eq!(warnings.len(), 1);

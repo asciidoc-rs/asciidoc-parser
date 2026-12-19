@@ -658,8 +658,12 @@ impl<'src> SectionBlock<'src> {
 
     /// Return the processed section title after substitutions have been
     /// applied.
+    ///
+    /// This is the output of the parser's inline renderer (HTML by default;
+    /// see
+    /// [`Parser::with_inline_renderer`](crate::Parser::with_inline_renderer)).
     pub fn section_title(&self) -> &str {
-        self.section_title.rendered_html()
+        self.section_title.rendered()
     }
 
     /// Return the type of this section (normal or appendix).
@@ -4528,7 +4532,7 @@ mod tests {
             let Some(Block::Simple(paragraph)) = section.child_blocks().next() else {
                 panic!("expected a simple block");
             };
-            assert_eq!(paragraph.content().rendered_html(), "Letter A.");
+            assert_eq!(paragraph.content().rendered(), "Letter A.");
         }
     }
 

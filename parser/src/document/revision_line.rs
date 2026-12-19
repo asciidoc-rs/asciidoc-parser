@@ -138,7 +138,7 @@ fn apply_header_subs(source: Span<'_>, parser: &Parser) -> String {
     let mut content = Content::from_span(source);
     SubstitutionGroup::Header.apply(&mut content, parser, None);
 
-    content.rendered_html().to_string()
+    content.rendered().to_string()
 }
 
 fn is_valid_standalone_revision(s: &str) -> bool {

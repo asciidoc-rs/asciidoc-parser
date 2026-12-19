@@ -34,7 +34,7 @@ fn collect_rendered(doc: &Document) -> Vec<String> {
             // `AsciiDoc` cell is a nested standalone document and is out of
             // scope for this harness.
             if let TableCellContent::Simple(content) = cell.content() {
-                out.push(content.rendered_html().to_string());
+                out.push(content.rendered().to_string());
             }
         }
     }
@@ -45,7 +45,7 @@ fn collect_rendered(doc: &Document) -> Vec<String> {
         }
 
         match block {
-            Block::Simple(simple) => out.push(simple.content().rendered_html().to_string()),
+            Block::Simple(simple) => out.push(simple.content().rendered().to_string()),
 
             Block::Section(section) => out.push(section.section_title().to_string()),
 
@@ -101,7 +101,7 @@ fn first_simple_rendered(doc: &Document) -> &str {
 
     for block in doc.child_blocks() {
         if let Block::Simple(simple) = block {
-            return simple.content().rendered_html();
+            return simple.content().rendered();
         }
     }
 
@@ -339,7 +339,7 @@ fn inline_tree_is_built_for_a_default_parser() {
 // ─── Public API: `IsBlock::inlines()` ───────────────────────────────────────
 //
 // The public inline accessor is the structured counterpart of
-// `IsBlock::rendered_html_content()`: the same content-bearing blocks carry
+// `IsBlock::rendered_content()`: the same content-bearing blocks carry
 // each. A content-bearing block returns `Some(tree)`; a block with no
 // directly-contained inline content returns `None`.
 
@@ -418,7 +418,7 @@ fn block_variant_name(block: &Block<'_>) -> &'static str {
 }
 
 #[test]
-fn is_block_inlines_matches_rendered_html_content_across_every_block_kind() {
+fn is_block_inlines_matches_rendered_content_across_every_block_kind() {
     use std::collections::BTreeSet;
 
     use crate::blocks::{FindBlocks, IsBlock};
@@ -451,14 +451,14 @@ fn is_block_inlines_matches_rendered_html_content_across_every_block_kind() {
         seen.insert(block_variant_name(block));
 
         // `inlines()` is the structured counterpart of
-        // `rendered_html_content()`: the same content-bearing blocks
+        // `rendered_content()`: the same content-bearing blocks
         // carry each, so their presence agrees for every kind (this
         // also drives every `Block::inlines()` dispatch arm and each
         // block type's override).
         assert_eq!(
             block.inlines().is_some(),
-            block.rendered_html_content().is_some(),
-            "`inlines()`/`rendered_html_content()` presence disagree for a {} block",
+            block.rendered_content().is_some(),
+            "`inlines()`/`rendered_content()` presence disagree for a {} block",
             block_variant_name(block),
         );
     }
@@ -903,7 +903,7 @@ fn collect_footnote_refs<'a>(doc: &'a Document) -> Vec<Ref<'a>> {
 #[test]
 fn inline_tree_numbers_footnotes_in_document_order() {
     // A footnote in the second paragraph is numbered "2" in its tree — matching
-    // `rendered_html()` — rather than restarting at "1".
+    // `rendered()` — rather than restarting at "1".
     let mut parser = Parser::default();
     let doc =
         parser.parse("Body text.footnote:[the first note]\n\nMore text.footnote:[the second note]");
@@ -1140,7 +1140,7 @@ fn inline_tree_xref_resolution_matches_the_rendered_string() {
     let rendered = doc
         .child_blocks()
         .filter_map(|block| match block {
-            Block::Simple(simple) => Some(simple.content().rendered_html().to_string()),
+            Block::Simple(simple) => Some(simple.content().rendered().to_string()),
             _ => None,
         })
         .find(|r| r.contains("<a href"))
@@ -1203,10 +1203,10 @@ fn inline_tree_build_tolerates_a_stateful_renderer() {
     };
 
     // The rendered string reflects the stateful renderer's *first* invocation:
-    // `rendered_html()` is the fold of the tree, and the fold is the only thing
+    // `rendered()` is the fold of the tree, and the fold is the only thing
     // that consults the renderer for this content. Pinned exactly, so an extra
     // render shows up here as a signal.
-    assert_eq!(content.rendered_html(), "a [first] b");
+    assert_eq!(content.rendered(), "a [first] b");
 
     // … while the tree carries the logical special character, unpolluted by
     // the renderer's state.
@@ -2272,7 +2272,7 @@ fn styled_roles_match_the_rendered_class_list_issue_1480() {
         assert_eq!(roles, expected_roles, "roles for {span:?}");
 
         assert_eq!(
-            simple.content().rendered_html(),
+            simple.content().rendered(),
             format!("Lead {expected_html} end."),
             "HTML for {span:?}"
         );

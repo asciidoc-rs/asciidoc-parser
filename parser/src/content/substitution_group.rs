@@ -239,8 +239,8 @@ impl SubstitutionGroup {
     ///   `Attrlist` parsed out of a match string) while keeping the deliberate
     ///   recognition diagnostics;
     /// - derives `content.rendered` by folding the finished tree
-    ///   ([`Content::rendered_html`](crate::content::Content::rendered_html)'s
-    ///   own fold, run once here);
+    ///   ([`Content::rendered`](crate::content::Content::rendered)'s own fold,
+    ///   run once here);
     /// - replays every macro family's and the callouts step's registration side
     ///   effects (catalog entries, warnings) from the finished tree, **exactly
     ///   once** — see `apply_macro_side_effects` /
@@ -383,7 +383,7 @@ impl SubstitutionGroup {
             content.set_tree_xrefs(&tree, &*parser.renderer, &render_context);
 
             // The tree is **authoritative** for the rendered string: what
-            // `rendered_html()` returns is a fold of it.
+            // `rendered()` returns is a fold of it.
             //
             // Unconditional, including for content carrying a deferred
             // cross-reference. Such a content's rendering is taken *again* at
@@ -1409,7 +1409,7 @@ mod tests {
 
             let block = doc.child_blocks().next().unwrap();
             assert_eq!(
-                block.rendered_html_content(),
+                block.rendered_content(),
                 Some("abc <strong>bold</strong> &\ndef")
             );
 
@@ -1429,7 +1429,7 @@ mod tests {
             let doc = p.parse("[subs=\",\"]\n....\ncontent <here>\n....");
 
             let block = doc.child_blocks().next().unwrap();
-            assert_eq!(block.rendered_html_content(), Some("content <here>"));
+            assert_eq!(block.rendered_content(), Some("content <here>"));
 
             assert_eq!(doc.warnings().count(), 0);
         }

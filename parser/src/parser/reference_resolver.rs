@@ -222,6 +222,22 @@ pub struct ReferenceWarning {
     pub kind: ReferenceWarningKind,
 }
 
+impl std::fmt::Display for ReferenceWarning {
+    /// Formats the warning as a short human-readable message naming the
+    /// target, e.g. `possible invalid reference: tigers.adoc#_cubs`.
+    ///
+    /// A `ReferenceWarning` carries no position of its own; the same condition
+    /// is also recorded, with its location, among the document's
+    /// [warnings](crate::Document::warnings).
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self.kind {
+            ReferenceWarningKind::Unresolved => {
+                write!(f, "possible invalid reference: {}", self.target)
+            }
+        }
+    }
+}
+
 /// The kind of problem described by a [`ReferenceWarning`].
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 #[non_exhaustive]
@@ -437,6 +453,19 @@ mod tests {
 
     use super::*;
     use crate::document::RefType;
+
+    #[test]
+    fn reference_warning_impl_display() {
+        let warning = ReferenceWarning {
+            target: "tigers.adoc#_cubs".to_owned(),
+            kind: ReferenceWarningKind::Unresolved,
+        };
+
+        assert_eq!(
+            warning.to_string(),
+            "possible invalid reference: tigers.adoc#_cubs"
+        );
+    }
 
     fn catalog_with(id: &str, reftext: Option<&str>, ref_type: RefType) -> Catalog {
         let mut catalog = Catalog::new();

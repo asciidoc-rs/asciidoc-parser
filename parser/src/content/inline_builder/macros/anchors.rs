@@ -1869,7 +1869,7 @@ mod tests {
         let mut checked = 0;
 
         for block in doc.descendant_blocks() {
-            let (Some(rendered), Some(inlines)) = (block.rendered_html_content(), block.inlines())
+            let (Some(rendered), Some(inlines)) = (block.rendered_content(), block.inlines())
             else {
                 continue;
             };
@@ -2789,7 +2789,7 @@ mod tests {
         let mut folded_blocks = 0;
 
         for block in doc.descendant_blocks() {
-            let (Some(rendered), Some(inlines)) = (block.rendered_html_content(), block.inlines())
+            let (Some(rendered), Some(inlines)) = (block.rendered_content(), block.inlines())
             else {
                 continue;
             };

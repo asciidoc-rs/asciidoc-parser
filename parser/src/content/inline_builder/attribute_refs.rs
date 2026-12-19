@@ -2317,7 +2317,7 @@ mod tests {
         let blocks: Vec<_> = doc.descendant_blocks().collect();
         assert_eq!(blocks.len(), 1, "expected one paragraph: {blocks:?}");
 
-        let rendered = blocks[0].rendered_html_content().unwrap();
+        let rendered = blocks[0].rendered_content().unwrap();
         let inlines = blocks[0].inlines().unwrap();
 
         assert_eq!(rendered, "First line.\nThird line.");
@@ -2350,7 +2350,7 @@ mod tests {
         let blocks: Vec<_> = doc.descendant_blocks().collect();
         assert_eq!(blocks.len(), 1, "expected one listing block: {blocks:?}");
 
-        let rendered = blocks[0].rendered_html_content().unwrap();
+        let rendered = blocks[0].rendered_content().unwrap();
         let inlines = blocks[0].inlines().unwrap();
 
         assert_eq!(rendered, "MyApp&lt;sup&gt;2&lt;/sup&gt;");

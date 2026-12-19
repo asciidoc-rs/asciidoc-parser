@@ -44,8 +44,10 @@ pub trait IsBlock<'src>: Debug + sealed::Sealed<'src> {
     /// content. In such cases, this function will return `None`.
     ///
     /// This content will contain the text _after_ substitutions have been
-    /// applied.
-    fn rendered_html_content(&self) -> Option<&str> {
+    /// applied, as produced by the parser's inline renderer (HTML by
+    /// default; see
+    /// [`Parser::with_inline_renderer`](crate::Parser::with_inline_renderer)).
+    fn rendered_content(&self) -> Option<&str> {
         None
     }
 
@@ -53,7 +55,7 @@ pub trait IsBlock<'src>: Debug + sealed::Sealed<'src> {
     /// read-only representation of its inline nodes.
     ///
     /// This is the structured counterpart of
-    /// [`rendered_html_content`](Self::rendered_html_content) — the same blocks
+    /// [`rendered_content`](Self::rendered_content) — the same blocks
     /// carry each — so a block with no directly-contained content returns
     /// `None` here too.
     ///
@@ -341,6 +343,10 @@ pub trait IsBlock<'src>: Debug + sealed::Sealed<'src> {
     fn title_source(&self) -> Option<Span<'src>>;
 
     /// Returns the rendered title for this block, if present.
+    ///
+    /// Like [`rendered_content`](Self::rendered_content), this is the output
+    /// of the parser's inline renderer (HTML by default; see
+    /// [`Parser::with_inline_renderer`](crate::Parser::with_inline_renderer)).
     fn title(&self) -> Option<&str>;
 
     /// Returns this block's title as the structured, read-only [`Content`]

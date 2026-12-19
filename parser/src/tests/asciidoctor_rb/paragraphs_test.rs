@@ -3067,7 +3067,7 @@ mod quote {
         let doc = Parser::default().parse("[verse]\n_GET /groups/link:#group-id[\\{group-id\\}]_");
         let block = doc.child_blocks().next().unwrap();
         assert_eq!(
-            block.rendered_html_content(),
+            block.rendered_content(),
             Some("<em>GET /groups/<a href=\"#group-id\">{group-id}</a></em>")
         );
     }
@@ -3420,7 +3420,7 @@ mod special {
             // <p>` wrapper.
             let first = doc.child_blocks().next().unwrap();
             assert_eq!(
-                first.rendered_html_content(),
+                first.rendered_content(),
                 Some(
                     "<a href=\"http://asciidoc.org\">AsciiDoc</a> is a <em>lightweight</em> markup language&#8230;&#8203;"
                 )
@@ -3579,7 +3579,7 @@ mod custom {
         // as an ordinary paragraph.
         let block = doc.child_blocks().next().unwrap();
         assert_eq!(block.declared_style(), Some("foo"));
-        assert_eq!(block.rendered_html_content(), Some("bar"));
+        assert_eq!(block.rendered_content(), Some("bar"));
 
         // Asciidoctor asserts no messages at its *default* (WARN) severity.
         // This crate surfaces the unknown style as a

@@ -73,6 +73,29 @@ fn overrides_one_method_and_inherits_the_rest() {
     );
 }
 
+#[test]
+fn rendered_accessors_return_the_configured_renderers_output() {
+    // `Content::rendered`, `IsBlock::rendered_content`, `IsBlock::title`,
+    // `SectionBlock::section_title` and `Document::doctitle` are
+    // format-neutral: each returns whatever the parser's configured inline
+    // renderer produced, which is not HTML under a custom renderer.
+    let doc = Parser::default()
+        .with_inline_renderer(BracketSpecialChars)
+        .parse("= Doc <\n\n== Sec >\n\n.Block &\na < b\n");
+
+    assert_eq!(doc.doctitle(), Some("Doc [LT]"));
+
+    let section = doc.child_blocks().next().unwrap();
+    let crate::blocks::Block::Section(section) = section else {
+        panic!("expected a section, got {section:?}");
+    };
+    assert_eq!(section.section_title(), "Sec [GT]");
+
+    let para = section.child_blocks().next().unwrap();
+    assert_eq!(para.title(), Some("Block [AMP]"));
+    assert_eq!(para.rendered_content(), Some("a [LT] b"));
+}
+
 /// A renderer that overrides [`render_image`] to emit its own markup but
 /// reaches the built-in `data-uri` embedding through the inherited
 /// [`image_uri`](InlineRenderer::image_uri).
@@ -212,7 +235,7 @@ fn assert_inherits_html(
     let render = |parser: &Parser| {
         let mut content = Content::from_span(Span::new(source));
         crate::content::SubstitutionGroup::Custom(vec![step]).apply(&mut content, parser, None);
-        content.rendered_html().to_string()
+        content.rendered().to_string()
     };
 
     let expected = render(&configure(Parser::default()));

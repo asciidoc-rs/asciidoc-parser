@@ -246,7 +246,7 @@ mod caption_and_number {
             .find(|b| b.declared_style() == Some("literal"))
             .unwrap();
 
-        assert_eq!(literal.rendered_html_content(), Some("literal text"));
+        assert_eq!(literal.rendered_content(), Some("literal text"));
         assert!(literal.caption().is_none());
         assert!(literal.number().is_none());
     }
@@ -406,7 +406,7 @@ mod error_cases {
         let blocks: Vec<_> = doc.child_blocks().collect();
         assert_eq!(blocks.len(), 1);
         assert_eq!(blocks[0].roles(), vec!["myrole"]);
-        assert_eq!(blocks[0].rendered_html_content(), Some("def"));
+        assert_eq!(blocks[0].rendered_content(), Some("def"));
         assert!(doc.warnings().next().is_none());
     }
 
@@ -419,7 +419,7 @@ mod error_cases {
         let blocks: Vec<_> = doc.child_blocks().collect();
         assert_eq!(blocks.len(), 1);
         assert_eq!(blocks[0].title(), Some("My Title"));
-        assert_eq!(blocks[0].rendered_html_content(), Some("def"));
+        assert_eq!(blocks[0].rendered_content(), Some("def"));
         assert!(doc.warnings().next().is_none());
     }
 
@@ -794,7 +794,7 @@ mod dangling_metadata {
 
         let content: Vec<_> = doc
             .child_blocks()
-            .map(|b| b.rendered_html_content().unwrap())
+            .map(|b| b.rendered_content().unwrap())
             .collect();
 
         assert_eq!(content, vec!["[.a]", "[.b]", "[.c]"]);
@@ -846,7 +846,7 @@ mod dangling_metadata {
 
         let content: Vec<_> = doc
             .child_blocks()
-            .map(|b| b.rendered_html_content().unwrap())
+            .map(|b| b.rendered_content().unwrap())
             .collect();
 
         assert_eq!(content, vec!["[.4]", "[.5]", "[.6]"]);
@@ -859,7 +859,7 @@ mod dangling_metadata {
 
         // The line is read as paragraph text, where it is an inline anchor.
         let block = doc.child_blocks().next().unwrap();
-        assert_eq!(block.rendered_html_content(), Some("<a id=\"a2\"></a>"));
+        assert_eq!(block.rendered_content(), Some("<a id=\"a2\"></a>"));
         assert!(block.id().is_none());
         assert!(block.anchor_reftext().is_none());
     }
@@ -872,7 +872,7 @@ mod dangling_metadata {
 
         let content: Vec<_> = doc
             .child_blocks()
-            .map(|b| b.rendered_html_content().unwrap())
+            .map(|b| b.rendered_content().unwrap())
             .collect();
 
         assert_eq!(content, vec!["[.r]", "[.s]"]);
@@ -893,7 +893,7 @@ mod dangling_metadata {
 
         let content: Vec<_> = example
             .child_blocks()
-            .map(|b| b.rendered_html_content().unwrap())
+            .map(|b| b.rendered_content().unwrap())
             .collect();
 
         assert_eq!(content, vec!["[.a]", "[.b]"]);
@@ -974,7 +974,7 @@ mod dangling_metadata {
                 let (doc, elapsed) = timed_parse(&source);
 
                 let block = doc.child_blocks().next().unwrap();
-                assert_eq!(block.rendered_html_content(), Some("para"));
+                assert_eq!(block.rendered_content(), Some("para"));
                 assert!(block.roles().len() >= lines);
 
                 elapsed
