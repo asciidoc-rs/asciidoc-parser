@@ -273,6 +273,14 @@ impl ResolvedAttributes {
         self.safe
     }
 
+    /// Returns this snapshot's attribute table and counter overlay, so a
+    /// parser can be set up to read exactly the attributes this snapshot
+    /// reports. See
+    /// [`Parser::apply_substitutions_with`](crate::Parser::apply_substitutions_with).
+    pub(crate) fn tables(&self) -> (&AttrMap<AttributeValue>, &AttrMap<String>) {
+        (&self.attribute_values, &self.counter_values)
+    }
+
     /// Returns the resolved interpreted value of the named document attribute.
     ///
     /// Mirrors [`Parser::attribute_value`](crate::Parser::attribute_value).
