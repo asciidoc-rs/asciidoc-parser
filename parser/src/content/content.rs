@@ -255,7 +255,12 @@ pub(crate) struct XrefSegment {
     pub(crate) window: Option<String>,
 
     /// Roles supplied via a `role` attribute on the `xref:` macro, if any.
-    pub(crate) roles: Vec<String>,
+    ///
+    /// Held as [`CowStr`]s — owned, since a segment outlives the source it was
+    /// read from — so that a rendering from the segment hands
+    /// [`XrefRenderParams::roles`] the same element type a rendering from the
+    /// node does.
+    pub(crate) roles: Vec<CowStr<'static>>,
 
     /// The cross-reference text style in effect for this reference: the
     /// `xrefstyle=` attribute on the `xref:` macro if given, otherwise the
@@ -1451,7 +1456,11 @@ pub(super) fn xref_segment_from_node(
         target: reference.target.to_string(),
         provided_text,
         window: reference.window.as_ref().map(|w| w.to_string()),
-        roles: reference.roles.iter().map(|r| r.to_string()).collect(),
+        roles: reference
+            .roles
+            .iter()
+            .map(|r| CowStr::from(r.to_string()))
+            .collect(),
         xrefstyle: reference.xrefstyle,
         derived: reference.derived.clone(),
         resolved: None,
@@ -1630,10 +1639,15 @@ fn assign_footnote_tree_xrefs(
 /// index from the position in the very list it travels with, so no producer
 /// can write one (`an_xref_piece_past_the_segment_list_renders_nothing` pins
 /// the behavior).
+///
+/// `context` is the document state the cross-references are rendered under —
+/// the one in effect where the template's content was written, wherever the
+/// caller has it (see [`render_xref`](InlineRenderer::render_xref)).
 pub(crate) fn render_xref_template(
     template: &[XrefTemplatePiece],
     xrefs: &[XrefSegment],
     renderer: &dyn InlineRenderer,
+    context: &RenderContext,
 ) -> String {
     let mut out = String::new();
 
@@ -1643,7 +1657,7 @@ pub(crate) fn render_xref_template(
 
             XrefTemplatePiece::Xref(index) => {
                 if let Some(xref) = xrefs.get(*index) {
-                    render_xref_segment(xref, renderer, &mut out);
+                    render_xref_segment(xref, renderer, context, &mut out);
                 }
             }
         }
@@ -1667,6 +1681,7 @@ pub(crate) fn render_xref_template(
 pub(super) fn render_xref_segment(
     xref: &XrefSegment,
     renderer: &dyn InlineRenderer,
+    context: &RenderContext,
     out: &mut String,
 ) {
     renderer.render_xref(
@@ -1679,6 +1694,7 @@ pub(super) fn render_xref_segment(
             derived: xref.derived.as_ref(),
             resolved: xref.resolved.as_ref(),
         },
+        context,
         out,
     );
 }
@@ -1714,7 +1730,7 @@ pub(super) fn render_xref_segment(
 /// unresolved-fallback rendering rather than addressable by index.
 ///
 /// [`FootnoteEntry::resolve_references`]: crate::document::FootnoteEntry::resolve_references
-#[derive(Clone, Eq, Hash, PartialEq)]
+#[derive(Clone)]
 pub(crate) struct FootnoteDeferred {
     /// The footnote's structured template: literal runs of already-rendered
     /// text interleaved with the positions of its **top-level**
@@ -1726,13 +1742,47 @@ pub(crate) struct FootnoteDeferred {
     /// — see the type's own docs for why this is not only the ones
     /// `template` can splice.
     xrefs: Vec<XrefSegment>,
+
+    /// The document state where the footnote was written, which its
+    /// cross-references are rendered under when [`render`](Self::render)
+    /// runs again after resolution — long after the parse has moved on.
+    ///
+    /// Not part of the footnote's identity: equality and hashing read only
+    /// [`template`](Self::template) and [`xrefs`](Self::xrefs), as they did
+    /// before the snapshot was carried, so two entries for the same footnote
+    /// text compare equal whatever document state they were written under.
+    snapshot: RenderSnapshot,
+}
+
+impl PartialEq for FootnoteDeferred {
+    fn eq(&self, other: &Self) -> bool {
+        self.template == other.template && self.xrefs == other.xrefs
+    }
+}
+
+impl Eq for FootnoteDeferred {}
+
+impl std::hash::Hash for FootnoteDeferred {
+    fn hash<H: std::hash::Hasher>(&self, state: &mut H) {
+        self.template.hash(state);
+        self.xrefs.hash(state);
+    }
 }
 
 impl FootnoteDeferred {
     /// Constructs a footnote's deferred cross-reference state from its
-    /// `template` and `xrefs` (in placeholder order).
-    pub(crate) fn new(template: Vec<XrefTemplatePiece>, xrefs: Vec<XrefSegment>) -> Self {
-        Self { template, xrefs }
+    /// `template` and `xrefs` (in placeholder order), rendered under
+    /// `snapshot` — the document state where the footnote was written.
+    pub(crate) fn new(
+        template: Vec<XrefTemplatePiece>,
+        xrefs: Vec<XrefSegment>,
+        snapshot: RenderSnapshot,
+    ) -> Self {
+        Self {
+            template,
+            xrefs,
+            snapshot,
+        }
     }
 
     /// Every cross-reference this footnote's text carries, in document order
@@ -1757,7 +1807,12 @@ impl FootnoteDeferred {
     /// The template is the builder's fold of the footnote's subtree, which
     /// never enters escaped sentinel form — see [`render_xref_template`].
     pub(crate) fn render(&self, renderer: &dyn InlineRenderer) -> String {
-        render_xref_template(&self.template, &self.xrefs, renderer)
+        render_xref_template(
+            &self.template,
+            &self.xrefs,
+            renderer,
+            &self.snapshot.context(),
+        )
     }
 
     /// Resolves the footnote's cross-references using `resolver`, reporting any
@@ -2179,7 +2234,12 @@ mod tests {
             ];
 
             assert_eq!(
-                render_xref_template(&template, &[segment("a")], &HtmlInlineRenderer::new()),
+                render_xref_template(
+                    &template,
+                    &[segment("a")],
+                    &HtmlInlineRenderer::new(),
+                    &crate::Parser::default().render_context(),
+                ),
                 r##"see <a href="#a">[a]</a> here"##
             );
         }
@@ -2196,7 +2256,12 @@ mod tests {
             ];
 
             assert_eq!(
-                render_xref_template(&template, &[segment("a")], &HtmlInlineRenderer::new()),
+                render_xref_template(
+                    &template,
+                    &[segment("a")],
+                    &HtmlInlineRenderer::new(),
+                    &crate::Parser::default().render_context(),
+                ),
                 "x\u{e000}0\u{e001}y <a href=\"#a\">[a]</a>"
             );
         }
@@ -2213,7 +2278,12 @@ mod tests {
             ];
 
             assert_eq!(
-                render_xref_template(&template, &[segment("a")], &HtmlInlineRenderer::new()),
+                render_xref_template(
+                    &template,
+                    &[segment("a")],
+                    &HtmlInlineRenderer::new(),
+                    &crate::Parser::default().render_context(),
+                ),
                 "ab"
             );
         }
@@ -2235,10 +2305,47 @@ mod tests {
         }
 
         #[test]
+        fn equality_and_hashing_ignore_the_render_snapshot() {
+            use std::hash::{BuildHasher, RandomState};
+
+            use crate::parser::ModificationContext;
+
+            // Two footnotes with the same text, written under different
+            // document state, are the same footnote: the snapshot is the
+            // environment the text renders in, not part of its identity.
+            let plain = crate::Parser::default();
+            let iconified = crate::Parser::default().with_intrinsic_attribute(
+                "icons",
+                "font",
+                ModificationContext::Anywhere,
+            );
+
+            let deferred = |parser: &crate::Parser, target: &str| {
+                FootnoteDeferred::new(
+                    vec![XrefTemplatePiece::Xref(0)],
+                    vec![segment(target)],
+                    parser.render_snapshot(),
+                )
+            };
+
+            let a = deferred(&plain, "a");
+            let same = deferred(&iconified, "a");
+            let other = deferred(&plain, "b");
+
+            assert_eq!(a, same);
+            assert_ne!(a, other);
+
+            let hasher = RandomState::new();
+            assert_eq!(hasher.hash_one(&a), hasher.hash_one(&same));
+            assert_ne!(hasher.hash_one(&a), hasher.hash_one(&other));
+        }
+
+        #[test]
         fn debug_includes_template_and_xrefs() {
             let deferred = FootnoteDeferred::new(
                 vec![XrefTemplatePiece::Literal("t".to_string())],
                 vec![segment("a")],
+                crate::Parser::default().render_snapshot(),
             );
             let rendered = format!("{deferred:?}");
             assert!(rendered.contains("FootnoteDeferred"));

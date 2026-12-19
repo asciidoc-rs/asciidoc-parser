@@ -10,7 +10,7 @@ use crate::{
     Span,
     content::{Content, SubstitutionStep},
     inlines::Image,
-    parser::{InlineRenderer, RenderContext, SpecialCharacter},
+    parser::{ImageContext, InlineRenderer, RenderContext, SpecialCharacter, SvgContext},
     tests::{
         fixtures::{
             image_file_handler::ImageFileHandlerFixture, svg_file_handler::SvgFileHandlerFixture,
@@ -49,7 +49,12 @@ fn rendered(doc: &crate::Document) -> String {
 struct BracketSpecialChars;
 
 impl InlineRenderer for BracketSpecialChars {
-    fn render_special_character(&self, type_: SpecialCharacter, dest: &mut String) {
+    fn render_special_character(
+        &self,
+        type_: SpecialCharacter,
+        _context: &RenderContext,
+        dest: &mut String,
+    ) {
         match type_ {
             SpecialCharacter::Lt => dest.push_str("[LT]"),
             SpecialCharacter::Gt => dest.push_str("[GT]"),
@@ -87,7 +92,7 @@ impl InlineRenderer for FigureImages {
         // embedding, which reads the image bytes through the registered
         // `ImageFileHandler` — behavior a custom renderer previously could not
         // reproduce.
-        let uri = self.image_uri(image.target.as_ref(), context, None);
+        let uri = self.image_uri(image.target.as_ref(), None, context);
 
         dest.push_str(&format!(
             r#"<figure data-src="{uri}">{alt}</figure>"#,
@@ -145,7 +150,10 @@ fn file_handler_accessors_expose_registered_handlers() {
         .expect("image file handler should be registered");
 
     assert_eq!(
-        image_handler.resolve_image("fixtures/circle.svg", &parser.render_context()),
+        image_handler.resolve_image(&ImageContext::new(
+            "fixtures/circle.svg",
+            &parser.render_context()
+        )),
         Some(CIRCLE_SVG.as_bytes().to_vec())
     );
 
@@ -154,7 +162,10 @@ fn file_handler_accessors_expose_registered_handlers() {
         .expect("SVG file handler should be registered");
 
     assert_eq!(
-        svg_handler.resolve_svg("fixtures/circle.svg", &parser.render_context()),
+        svg_handler.resolve_svg(&SvgContext::new(
+            "fixtures/circle.svg",
+            &parser.render_context()
+        )),
         Some(CIRCLE_SVG.to_string())
     );
 
@@ -169,7 +180,7 @@ fn file_handler_accessors_expose_registered_handlers() {
         context
             .image_file_handler()
             .expect("image file handler should be reachable from the context")
-            .resolve_image("fixtures/circle.svg", &context),
+            .resolve_image(&ImageContext::new("fixtures/circle.svg", &context)),
         Some(CIRCLE_SVG.as_bytes().to_vec())
     );
 
@@ -177,7 +188,7 @@ fn file_handler_accessors_expose_registered_handlers() {
         context
             .svg_file_handler()
             .expect("SVG file handler should be reachable from the context")
-            .resolve_svg("fixtures/circle.svg", &context),
+            .resolve_svg(&SvgContext::new("fixtures/circle.svg", &context)),
         Some(CIRCLE_SVG.to_string())
     );
 

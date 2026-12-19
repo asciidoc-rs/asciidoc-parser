@@ -12,7 +12,7 @@ use crate::{
     HasSpan, Parser, Span,
     attributes::{Attrlist, AttrlistContext},
     inlines::{CharRef, InlineNode, RawForm, RawOrigin, SpanForm, StyleVariant, Styled},
-    parser::{HtmlInlineRenderer, InlineRenderer},
+    parser::{HtmlInlineRenderer, InlineRenderer, RenderContext},
     span::SpanCursor,
     strings::CowStr,
 };
@@ -759,9 +759,15 @@ fn probe_styled_boundaries_markup(styled: &Styled<'_>) -> (String, String) {
     // unambiguous.
     const PROBE: &str = "\u{0}";
 
+    // The built-in backend's `render_styled` reads nothing off the context, so
+    // any context will do; one taken from a default parser, once, saves taking
+    // a fresh one per probe.
+    static PROBE_CONTEXT: LazyLock<RenderContext> =
+        LazyLock::new(|| crate::Parser::default().render_context());
+
     let mut rendered = String::new();
 
-    HtmlInlineRenderer::new().render_styled(styled, PROBE, &mut rendered);
+    HtmlInlineRenderer::new().render_styled(styled, PROBE, &PROBE_CONTEXT, &mut rendered);
 
     // The renderer always emits the body, so the probe is always there; the
     // `unwrap_or_default` spells that lookup without a branch no input reaches,
@@ -4528,7 +4534,11 @@ mod tests {
             let type_ = replacement_type_of(value).unwrap();
 
             let mut rendered = String::new();
-            HtmlInlineRenderer::new().render_character_replacement(type_, &mut rendered);
+            HtmlInlineRenderer::new().render_character_replacement(
+                type_,
+                &crate::Parser::default().render_context(),
+                &mut rendered,
+            );
 
             assert_eq!(
                 super::replacement_entity(value),

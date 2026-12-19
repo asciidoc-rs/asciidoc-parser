@@ -3585,6 +3585,7 @@ mod tests {
                     deferred: Some(Box::new(FootnoteDeferred::new(
                         vec![XrefTemplatePiece::Literal("RESOLVED".to_string())],
                         vec![],
+                        crate::Parser::default().render_snapshot(),
                     ))),
                     location: None,
                 }],
