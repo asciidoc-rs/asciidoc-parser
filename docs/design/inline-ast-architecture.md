@@ -314,9 +314,10 @@ targets).
 
 ## 5. Rendering
 
-`Content::rendered()` returns the HTML rendering stored on `Content`: a fold of
-`inlines()` through the crate's built-in `HtmlInlineRenderer`, computed once during parsing and
-stored eagerly, not computed lazily on first read. A content carrying a deferred
+`Content::rendered()` returns the rendering stored on `Content`: a fold of `inlines()` through
+the parser's configured `InlineRenderer` — the crate's built-in `HtmlInlineRenderer` by default,
+or whatever `Parser::with_inline_renderer` installed — computed once during parsing and stored
+eagerly, not computed lazily on first read. A content carrying a deferred
 cross-reference is folded again after each resolution pass, so the stored output picks up the
 newly resolved destinations. `Content::render_with(renderer)` independently folds the
 same tree through any other `InlineRenderer` implementation, returning an owned `String` that
@@ -404,8 +405,9 @@ stand as the crate's own settled decisions.
    `Macro{kind, text}` that loses structure.
 3. **Owned vs. borrowed strings?** → **`CowStr<'src>`**, borrowed by default.
 4. **Spans from day one?** → **Yes**, as a field on every node (§3.3).
-5. **Retain a rendered-string accessor?** → **Yes** — `rendered()`, storing the default
-   HTML fold on `Content` (§5); custom backends go through `render_with`.
+5. **Retain a rendered-string accessor?** → **Yes** — `rendered()`, storing the fold through
+   the parser's configured renderer (HTML by default) on `Content` (§5); `render_with` folds
+   through any other renderer at render time.
 6. **Which downstream tool pins the API?** → the Ruby-to-Rust `asciidoctor` port, the crate's
    most demanding consumer: it walks and renders the entire inline vocabulary, so it exercises
    the renderer seam and node kinds comprehensively, and its own byte-exact HTML parity
