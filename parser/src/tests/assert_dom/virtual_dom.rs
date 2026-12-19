@@ -358,7 +358,11 @@ fn parse_html_content(text: &str) -> Vec<VirtualNode> {
     let mut i = 0;
 
     while i < text.len() {
-        if text[i..].starts_with('<') {
+        // Compare bytes rather than slicing `text[i..]`: `i` steps one byte at
+        // a time and can land inside a multi-byte character (e.g. the `é` in
+        // `Café`). `<` is ASCII, so wherever it matches, `i` is on a character
+        // boundary and the slices below are safe.
+        if text.as_bytes().get(i) == Some(&b'<') {
             // Try to parse an HTML element.
             if let Some((element, new_pos)) = try_parse_element(text, i) {
                 // Add any text before this element.
@@ -774,9 +778,11 @@ fn add_block_with_title<'a>(parent: &mut VirtualNode, block: &'a Block<'a>) {
     let title_node = if handles_title_internally {
         None
     } else {
-        block
-            .title()
-            .map(|title| VirtualNode::new("div").with_class("title").with_text(title))
+        block.title().map(|title| {
+            VirtualNode::new("div")
+                .with_class("title")
+                .with_html_content(title)
+        })
     };
 
     // Check if this is a paragraph that needs to be wrapped in div.paragraph.
@@ -1204,7 +1210,9 @@ fn list_block_to_node<'a>(list: &'a ListBlock<'a>) -> VirtualNode {
 
     // Add block title if present (inside the wrapper, before the list element).
     if let Some(title) = list.title() {
-        let title_node = VirtualNode::new("div").with_class("title").with_text(title);
+        let title_node = VirtualNode::new("div")
+            .with_class("title")
+            .with_html_content(title);
         wrapper.children.push(title_node);
     }
 
@@ -1232,9 +1240,11 @@ fn colist_icon_table_to_node<'a>(list: &'a ListBlock<'a>, icons: IconsMode) -> V
     }
 
     if let Some(title) = list.title() {
-        wrapper
-            .children
-            .push(VirtualNode::new("div").with_class("title").with_text(title));
+        wrapper.children.push(
+            VirtualNode::new("div")
+                .with_class("title")
+                .with_html_content(title),
+        );
     }
 
     let mut table = VirtualNode::new("table");
@@ -1625,7 +1635,7 @@ fn media_to_node<'a>(media: &'a MediaBlock<'a>) -> VirtualNode {
         node = node.with_child(
             VirtualNode::new("div")
                 .with_class("title")
-                .with_text(format!("{caption}{title}")),
+                .with_html_content(format!("{caption}{title}")),
         );
     }
 
@@ -1719,7 +1729,7 @@ fn raw_delimited_to_node<'a>(raw: &'a RawDelimitedBlock<'a>) -> VirtualNode {
         };
         let title_node = VirtualNode::new("div")
             .with_class("title")
-            .with_text(caption_text);
+            .with_html_content(caption_text);
         node.children.push(title_node);
     }
 
@@ -1873,7 +1883,7 @@ fn listing_paragraph_to_node<'a>(simple: &'a SimpleBlock<'a>) -> VirtualNode {
         node.children.push(
             VirtualNode::new("div")
                 .with_class("title")
-                .with_text(caption_text),
+                .with_html_content(caption_text),
         );
     }
 
@@ -1910,8 +1920,11 @@ fn compound_delimited_to_node<'a>(compound: &'a CompoundDelimitedBlock<'a>) -> V
 
     // The title, when present, precedes the content wrapper.
     if let Some(title) = compound.title() {
-        node.children
-            .push(VirtualNode::new("div").with_class("title").with_text(title));
+        node.children.push(
+            VirtualNode::new("div")
+                .with_class("title")
+                .with_html_content(title),
+        );
     }
 
     let mut content = VirtualNode::new("div").with_class("content");
@@ -1946,8 +1959,11 @@ fn open_paragraph_to_node<'a>(block: &'a Block<'a>) -> VirtualNode {
 
     // The title, when present, precedes the content wrapper.
     if let Some(title) = block.title() {
-        node.children
-            .push(VirtualNode::new("div").with_class("title").with_text(title));
+        node.children.push(
+            VirtualNode::new("div")
+                .with_class("title")
+                .with_html_content(title),
+        );
     }
 
     let mut content = VirtualNode::new("div").with_class("content");
@@ -1991,8 +2007,11 @@ fn abstract_to_node<'a>(block: &'a Block<'a>) -> VirtualNode {
 
     // The title, when present, precedes the blockquote.
     if let Some(title) = block.title() {
-        node.children
-            .push(VirtualNode::new("div").with_class("title").with_text(title));
+        node.children.push(
+            VirtualNode::new("div")
+                .with_class("title")
+                .with_html_content(title),
+        );
     }
 
     let mut blockquote = VirtualNode::new("blockquote");
@@ -2062,7 +2081,7 @@ fn collapsible_to_node<'a>(block: &'a Block<'a>) -> VirtualNode {
     node.children.push(
         VirtualNode::new("summary")
             .with_class("title")
-            .with_text(summary_text),
+            .with_html_content(summary_text),
     );
 
     let mut content = VirtualNode::new("div").with_class("content");
@@ -2161,7 +2180,9 @@ fn sidebar_to_node<'a>(block: &'a Block<'a>) -> VirtualNode {
     if let Some(title) = block.title() {
         content.children.insert(
             0,
-            VirtualNode::new("div").with_class("title").with_text(title),
+            VirtualNode::new("div")
+                .with_class("title")
+                .with_html_content(title),
         );
     }
 
@@ -2215,7 +2236,7 @@ fn example_to_node<'a>(block: &'a Block<'a>) -> VirtualNode {
         node.children.push(
             VirtualNode::new("div")
                 .with_class("title")
-                .with_text(caption_text),
+                .with_html_content(caption_text),
         );
     }
 
@@ -2282,9 +2303,11 @@ fn admonition_to_node<'a>(admonition: &'a AdmonitionBlock<'a>) -> VirtualNode {
     // The admonition's own title renders inside the content cell, before the
     // content itself.
     if let Some(title) = admonition.title() {
-        content_cell
-            .children
-            .push(VirtualNode::new("div").with_class("title").with_text(title));
+        content_cell.children.push(
+            VirtualNode::new("div")
+                .with_class("title")
+                .with_html_content(title),
+        );
     }
 
     match admonition.content_model() {
@@ -2331,8 +2354,11 @@ fn quote_to_node<'a>(quote: &'a QuoteBlock<'a>) -> VirtualNode {
     // A quote/verse block's title renders inside the wrapper, before the
     // content.
     if let Some(title) = quote.title() {
-        node.children
-            .push(VirtualNode::new("div").with_class("title").with_text(title));
+        node.children.push(
+            VirtualNode::new("div")
+                .with_class("title")
+                .with_html_content(title),
+        );
     }
 
     match quote.type_() {
@@ -2484,7 +2510,7 @@ fn table_to_node<'a>(table: &'a TableBlock<'a>) -> VirtualNode {
         node.children.push(
             VirtualNode::new("caption")
                 .with_class("title")
-                .with_text(caption_text),
+                .with_html_content(caption_text),
         );
     }
 
@@ -3523,8 +3549,8 @@ mod tests {
     mod block_titles {
         use crate::tests::{assert_dom::css::query_css, prelude::*};
 
-        /// Each titled block renders exactly one `.title` node, carrying the
-        /// title's inline markup and any caption prefix, inside the block's
+        /// Each titled block renders exactly one `.title` node, carrying any
+        /// caption prefix and the title's inline markup, inside the block's
         /// own wrapper rather than also as a preceding sibling.
         #[test]
         fn render_exactly_one_title_per_block() {
@@ -3532,42 +3558,41 @@ mod tests {
                 (
                     ".Listing *title*\n----\ncode\n----\n",
                     "listingblock",
-                    "Listing <strong>title</strong>",
+                    "Listing ",
                 ),
                 (
                     ".Literal *title*\n....\ncode\n....\n",
                     "literalblock",
-                    "Literal <strong>title</strong>",
+                    "Literal ",
                 ),
                 (
                     ":listing-caption: Listing\n\n.Captioned *title*\n----\ncode\n----\n",
                     "listingblock",
-                    "Listing 1. Captioned <strong>title</strong>",
+                    "Listing 1. Captioned ",
                 ),
                 (
                     ".Image *title*\nimage::a.png[]\n",
                     "imageblock",
-                    "Figure 1. Image <strong>title</strong>",
+                    "Figure 1. Image ",
                 ),
-                (
-                    ".Video *title*\nvideo::a.mp4[]\n",
-                    "videoblock",
-                    "Video <strong>title</strong>",
-                ),
-                (
-                    ".Audio *title*\naudio::a.mp3[]\n",
-                    "audioblock",
-                    "Audio <strong>title</strong>",
-                ),
+                (".Video *title*\nvideo::a.mp4[]\n", "videoblock", "Video "),
+                (".Audio *title*\naudio::a.mp3[]\n", "audioblock", "Audio "),
             ] {
                 let doc = Parser::default().parse(input);
                 let vdom = doc.to_virtual_dom();
 
                 let titles = query_css(&vdom, ".title");
                 assert_eq!(titles.len(), 1, "input: {input:?}");
+                // The title's inline markup is parsed into child elements: the
+                // caption prefix and plain text, then `<strong>title</strong>`.
+                let children: Vec<_> = titles[0]
+                    .children
+                    .iter()
+                    .map(|c| (c.tag.as_str(), c.text.as_deref()))
+                    .collect();
                 assert_eq!(
-                    titles[0].text.as_deref(),
-                    Some(expected),
+                    children,
+                    [("text", Some(expected)), ("strong", Some("title"))],
                     "input: {input:?}"
                 );
 
@@ -3862,6 +3887,70 @@ mod tests {
             let mut out = String::new();
             collect(&doc.to_virtual_dom(), &mut out);
             out
+        }
+    }
+
+    #[test]
+    fn block_titles_keep_inline_markup() {
+        // Each kind of block title is parsed into child elements, so inline
+        // markup produced by the title's substitutions is queryable. Every
+        // title node is selected by its full text and must keep the markup, so
+        // a stray copy rendered as plain text would fail here.
+        let doc = Parser::default().parse(concat!(
+            ".Paragraph *title*\nText\n\n",
+            ".Café *title*\nNon-ASCII text before the markup\n\n",
+            ".List *title*\n* Item\n\n",
+            ".Listing *title*\n----\ncode\n----\n\n",
+            ".Example *title*\n====\nInside\n====\n\n",
+            ".Sidebar *title*\n****\nInside\n****\n\n",
+            ".Quote *title*\n____\nQuoted\n____\n\n",
+            ".Admonition *title*\nNOTE: Note\n\n",
+            ".Collapsible *title*\n[%collapsible]\n====\nHidden\n====\n\n",
+            ".Image *title*\nimage::a.png[]\n\n",
+            ".Table *title*\n|===\n|cell\n|===\n",
+        ));
+        let vdom = doc.to_virtual_dom();
+        let all_titles = crate::tests::assert_dom::css::query_css(&vdom, ".title");
+
+        fn full_text(node: &VirtualNode) -> String {
+            match &node.text {
+                Some(text) => text.clone(),
+                None => node.children.iter().map(full_text).collect(),
+            }
+        }
+
+        for kind in [
+            "Paragraph",
+            "Café",
+            "List",
+            "Listing",
+            "Example",
+            "Sidebar",
+            "Quote",
+            "Admonition",
+            "Collapsible",
+            "Image",
+            "Table",
+        ] {
+            // Match the kind as a whole word anywhere in the title's text. This
+            // covers captioned forms ("Example 1. Example title") and a copy
+            // left as raw text ("Listing <strong>title</strong>"), but not
+            // "Listing" for "List".
+            let word = format!(" {kind} ");
+            let titles: Vec<_> = all_titles
+                .iter()
+                .filter(|t| format!(" {}", full_text(t)).contains(&word))
+                .collect();
+            assert!(!titles.is_empty(), "{kind}: expected a title");
+            for title in titles {
+                assert!(
+                    title
+                        .children
+                        .iter()
+                        .any(|c| c.tag == "strong" && c.text.as_deref() == Some("title")),
+                    "{kind}: title should contain <strong>"
+                );
+            }
         }
     }
 }

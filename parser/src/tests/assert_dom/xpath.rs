@@ -1081,6 +1081,34 @@ fn get_text_content(node: &VirtualNode) -> String {
     result
 }
 
+/// Parses the `text(), "value")` tail of a `starts-with(` or `contains(`
+/// predicate (the first argument may also be `normalize-space(text())`) and
+/// returns the node's matching text alongside the unescaped value, which may be
+/// single- or double-quoted. Returns `None` if the tail has any other shape.
+fn text_function_arguments(node: &VirtualNode, rest: &str) -> Option<(String, String)> {
+    let rest = rest.trim();
+    let (haystack, args) = if let Some(args) = rest.strip_prefix("normalize-space(text())") {
+        (normalize_space(&get_text_content(node)), args)
+    } else {
+        (get_text_content(node), rest.strip_prefix("text()")?)
+    };
+    let value_part = args
+        .trim()
+        .strip_prefix(',')?
+        .trim()
+        .strip_suffix(')')?
+        .trim();
+    let value = value_part
+        .strip_prefix('"')
+        .and_then(|v| v.strip_suffix('"'))
+        .or_else(|| {
+            value_part
+                .strip_prefix('\'')
+                .and_then(|v| v.strip_suffix('\''))
+        })?;
+    Some((haystack, unescape_xpath_string(value)))
+}
+
 /// Checks if a node matches a single predicate.
 fn matches_single_predicate(node: &VirtualNode, predicate: &str) -> bool {
     let predicate = predicate.trim();
@@ -1110,37 +1138,15 @@ fn matches_single_predicate(node: &VirtualNode, predicate: &str) -> bool {
         return false;
     }
 
-    // Check for `starts-with()` predicate.
+    // Check for `starts-with(text(), "value")` and `contains(text(),
+    // "value")` predicates.
     if let Some(rest) = predicate.strip_prefix("starts-with(") {
-        // Parse starts-with(text(), "value").
-        let rest = rest.trim();
-        if let Some(args) = rest.strip_prefix("text()") {
-            let args = args.trim();
-            if let Some(args) = args.strip_prefix(',') {
-                let args = args.trim();
-
-                // Find the closing parenthesis for starts-with().
-                if let Some(close_paren) = args.rfind(')') {
-                    let value_part = args[..close_paren].trim();
-
-                    // Try double-quoted string.
-                    if let Some(value) = value_part.strip_prefix('"')
-                        && let Some(value) = value.strip_suffix('"')
-                    {
-                        let unescaped = unescape_xpath_string(value);
-                        return get_text_content(node).starts_with(&unescaped);
-                    }
-                    // Try single-quoted string.
-                    else if let Some(value) = value_part.strip_prefix('\'')
-                        && let Some(value) = value.strip_suffix('\'')
-                    {
-                        let unescaped = unescape_xpath_string(value);
-                        return get_text_content(node).starts_with(&unescaped);
-                    }
-                }
-            }
-        }
-        return false;
+        return text_function_arguments(node, rest)
+            .is_some_and(|(text, value)| text.starts_with(&value));
+    }
+    if let Some(rest) = predicate.strip_prefix("contains(") {
+        return text_function_arguments(node, rest)
+            .is_some_and(|(text, value)| text.contains(&value));
     }
 
     // Check for `text()` predicate.
@@ -1757,6 +1763,38 @@ mod tests {
             0,
             "Should find no paragraphs starting with Foo"
         );
+    }
+
+    #[test]
+    fn query_with_contains_predicate() {
+        let doc = Parser::default().parse("Hello World\n\nGoodbye Moon\n");
+        let vdom = doc.to_virtual_dom();
+
+        let result = query_xpath(&vdom, "//p[contains(text(),\"World\")]");
+        assert_eq!(result.len(), 1);
+        assert_eq!(result[0].text.as_deref(), Some("Hello World"));
+
+        // Single quotes work too.
+        let result = query_xpath(&vdom, "//p[contains(text(),'o')]");
+        assert_eq!(result.len(), 2);
+
+        // A value no paragraph contains matches nothing (the predicate used to
+        // fall through to an always-true default).
+        let result = query_xpath(&vdom, "//p[contains(text(),\"Mars\")]");
+        assert!(result.is_empty());
+
+        // `normalize-space(text())` is accepted as the first argument.
+        let doc = Parser::default().parse("Hello\nWorld\n");
+        let vdom = doc.to_virtual_dom();
+        let result = query_xpath(
+            &vdom,
+            "//p[contains(normalize-space(text()),\"Hello World\")]",
+        );
+        assert_eq!(result.len(), 1);
+
+        // A malformed argument matches nothing rather than everything.
+        let result = query_xpath(&vdom, "//p[contains(@class,\"x\")]");
+        assert!(result.is_empty());
     }
 
     #[test]

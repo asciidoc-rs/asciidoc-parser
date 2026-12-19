@@ -4913,12 +4913,6 @@ mod metadata {
         );
     }
 
-    // NOTE: The parser renders the title as Asciidoctor does (`<a
-    // href="https://acme.com">ACME</a>&#8482;`), but the test renderer emits
-    // a block title as text, so `.title a[href]` is absent. Kept `#[ignore]`d
-    // with the Ruby-intended assertions.
-    // TODO(#1586): parse inline markup in block titles in the test renderer.
-    #[ignore]
     #[test]
     fn should_apply_substitutions_to_a_block_title_in_normal_order() {
         verifies!(
@@ -4957,6 +4951,11 @@ mod metadata {
             .parse(".{link-url}[{link-text}]{tm}\nThe one and only!\n");
         assert_css(&doc, ".title", 1);
         assert_css(&doc, ".title a[href=\"https://acme.com\"]", 1);
+        assert_xpath(
+            &doc,
+            "//*[@class=\"title\"][contains(text(),\"\u{2122}\")]",
+            1,
+        );
     }
 
     #[test]
