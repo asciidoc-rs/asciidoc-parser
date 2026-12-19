@@ -60,7 +60,7 @@ All the language requires in this case is that the value be non-empty.
                     col: 3,
                     offset: 2,
                 },
-                kind: WarningType::EmptyBlockAnchorName,
+                kind: WarningKind::EmptyBlockAnchorName,
             },]
         );
 
@@ -158,7 +158,7 @@ install the gem
                     col: 3,
                     offset: 2,
                 },
-                kind: WarningType::InvalidBlockAnchorName,
+                kind: WarningKind::InvalidBlockAnchorName,
             },]
         );
 

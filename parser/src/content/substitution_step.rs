@@ -9,7 +9,7 @@ use crate::{
     document::InterpretedValue,
     parser::{ExpansionCharge, InlineRenderer, SpecialCharacter, attribute_lookup_name},
     strings::CowStr,
-    warnings::WarningType,
+    warnings::WarningKind,
 };
 
 /// Each substitution type replaces characters, markup, attribute references,
@@ -281,7 +281,7 @@ impl<'p> AttributeReplacer<'p> {
     fn record_missing_reference(&self, caps: &Captures<'_>, attr_name: &str) {
         self.parser.record_substitution_warning(
             self.warning_source(caps),
-            WarningType::SkippingReferenceToMissingAttribute(attr_name.to_string()),
+            WarningKind::SkippingReferenceToMissingAttribute(attr_name.to_string()),
         );
     }
 
@@ -938,7 +938,7 @@ mod tests {
                 content::{Content, SubstitutionGroup, apply_attributes},
                 parser::ModificationContext,
                 tests::prelude::*,
-                warnings::WarningType,
+                warnings::WarningKind,
             };
 
             fn parser_with_mode(mode: &str) -> Parser {
@@ -1084,7 +1084,7 @@ mod tests {
                 assert_eq!(warnings.len(), 1);
                 assert_eq!(
                     warnings[0].warning,
-                    WarningType::SkippingReferenceToMissingAttribute("name".to_string())
+                    WarningKind::SkippingReferenceToMissingAttribute("name".to_string())
                 );
             }
 
@@ -1113,7 +1113,7 @@ mod tests {
                 assert_eq!(warnings.len(), 1);
                 assert_eq!(
                     warnings[0].warning,
-                    WarningType::SkippingReferenceToMissingAttribute("missing".to_string())
+                    WarningKind::SkippingReferenceToMissingAttribute("missing".to_string())
                 );
             }
 
@@ -1159,7 +1159,7 @@ mod tests {
                 assert_eq!(warnings.len(), 1);
                 assert_eq!(
                     warnings[0].warning,
-                    WarningType::SkippingReferenceToMissingAttribute("name".to_string())
+                    WarningKind::SkippingReferenceToMissingAttribute("name".to_string())
                 );
             }
 

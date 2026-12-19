@@ -11,7 +11,7 @@ use crate::{
     internal::{debug::DebugSliceReference, opaque_iter::opaque_slice_iter},
     span::MatchedItem,
     strings::CowStr,
-    warnings::{MatchAndWarnings, Warning, WarningType},
+    warnings::{MatchAndWarnings, Warning, WarningKind},
 };
 
 opaque_slice_iter! {
@@ -382,7 +382,7 @@ impl<'src> Attrlist<'src> {
                     after = comma.after.take_whitespace().after;
 
                     if after.starts_with(',') {
-                        warnings.push(Warning::new(source, WarningType::EmptyAttributeValue));
+                        warnings.push(Warning::new(source, WarningKind::EmptyAttributeValue));
 
                         // Consume the blank slot between consecutive commas
                         // here, advancing the position
@@ -404,7 +404,7 @@ impl<'src> Attrlist<'src> {
         if after_index < source_cow.len() {
             warnings.push(Warning::new(
                 source,
-                WarningType::MissingCommaAfterQuotedAttributeValue,
+                WarningKind::MissingCommaAfterQuotedAttributeValue,
             ));
         }
 
@@ -2354,7 +2354,7 @@ mod tests {
                     col: 1,
                     offset: 0,
                 },
-                kind: WarningType::MissingCommaAfterQuotedAttributeValue,
+                kind: WarningKind::MissingCommaAfterQuotedAttributeValue,
             }]
         );
     }
@@ -2408,7 +2408,7 @@ mod tests {
                     col: 1,
                     offset: 0,
                 },
-                kind: WarningType::EmptyShorthandName,
+                kind: WarningKind::EmptyShorthandName,
             }]
         );
     }
@@ -2428,7 +2428,7 @@ mod tests {
 
         let empty_shorthand_name_warnings = doc
             .warnings()
-            .filter(|w| w.kind == WarningType::EmptyShorthandName)
+            .filter(|w| w.kind == WarningKind::EmptyShorthandName)
             .count();
 
         // Six delimiters name nothing: the four leading `%`, the `%` followed
@@ -2438,7 +2438,7 @@ mod tests {
         assert_eq!(empty_shorthand_name_warnings, 6);
 
         assert!(doc.warnings().all(|w| w.location.data() == "%%%%\t\t%%%f"
-            || w.kind == WarningType::MissingBlockAfterTitleOrAttributeList));
+            || w.kind == WarningKind::MissingBlockAfterTitleOrAttributeList));
     }
 
     #[test]
@@ -2455,7 +2455,7 @@ mod tests {
 
         assert_eq!(
             doc.warnings()
-                .filter(|w| w.kind == WarningType::EmptyShorthandName)
+                .filter(|w| w.kind == WarningKind::EmptyShorthandName)
                 .count(),
             1
         );
@@ -2473,12 +2473,12 @@ mod tests {
 
         assert!(
             !doc.warnings()
-                .any(|w| matches!(w.kind, WarningType::DuplicateId(_)))
+                .any(|w| matches!(w.kind, WarningKind::DuplicateId(_)))
         );
 
         assert_eq!(
             doc.warnings()
-                .filter(|w| w.kind == WarningType::EmptyShorthandName)
+                .filter(|w| w.kind == WarningKind::EmptyShorthandName)
                 .count(),
             2
         );
@@ -4137,7 +4137,7 @@ mod tests {
                     col: 1,
                     offset: 0,
                 },
-                kind: WarningType::EmptyAttributeValue,
+                kind: WarningKind::EmptyAttributeValue,
             }]
         );
     }

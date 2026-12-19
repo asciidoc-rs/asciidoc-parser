@@ -48,7 +48,7 @@
 //! The one exception is the final test, which drives a document whose two
 //! blocks claim the same explicit id. This crate models that condition (it is
 //! the observable behavior behind Asciidoctor's log message), so it is ported
-//! as a `verifies!` block that asserts a [`WarningType::DuplicateId`] warning.
+//! as a `verifies!` block that asserts a [`WarningKind::DuplicateId`] warning.
 //!
 //! [`Document::warnings`]: crate::Document::warnings
 
@@ -373,7 +373,7 @@ fn writes_message_prefixed_with_program_name_and_source_location_to_stderr() {
     assert_eq!(warnings.len(), 1);
     assert_eq!(
         warnings[0].kind,
-        WarningType::DuplicateId("first".to_string())
+        WarningKind::DuplicateId("first".to_string())
     );
 
     // The second `[#first]` anchor is on line 4 (Asciidoctor reports line 5;

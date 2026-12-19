@@ -102,7 +102,7 @@ fn warn_records_a_warning_but_leaves_the_line_alone() {
     assert_eq!(warnings.len(), 1);
     assert_eq!(
         warnings[0].kind,
-        WarningType::SkippingReferenceToMissingAttribute("name".to_string())
+        WarningKind::SkippingReferenceToMissingAttribute("name".to_string())
     );
 
     // The warning is located at the offending reference itself, not the whole
@@ -124,19 +124,19 @@ fn warn_locates_each_reference_across_multiple_lines() {
 
     assert_eq!(
         warnings[0].kind,
-        WarningType::SkippingReferenceToMissingAttribute("alpha".to_string())
+        WarningKind::SkippingReferenceToMissingAttribute("alpha".to_string())
     );
     assert_eq!(warnings[0].location.data(), "{alpha}");
 
     assert_eq!(
         warnings[1].kind,
-        WarningType::SkippingReferenceToMissingAttribute("beta".to_string())
+        WarningKind::SkippingReferenceToMissingAttribute("beta".to_string())
     );
     assert_eq!(warnings[1].location.data(), "{beta}");
 
     assert_eq!(
         warnings[2].kind,
-        WarningType::SkippingReferenceToMissingAttribute("gamma".to_string())
+        WarningKind::SkippingReferenceToMissingAttribute("gamma".to_string())
     );
     assert_eq!(warnings[2].location.data(), "{gamma}");
 
@@ -191,7 +191,7 @@ fn warn_still_fires_for_a_doctitle_reference_that_is_never_defined() {
     assert_eq!(warnings.len(), 1);
     assert_eq!(
         warnings[0].kind,
-        WarningType::SkippingReferenceToMissingAttribute("never-defined".to_string())
+        WarningKind::SkippingReferenceToMissingAttribute("never-defined".to_string())
     );
     assert_eq!(
         warnings[0].location,

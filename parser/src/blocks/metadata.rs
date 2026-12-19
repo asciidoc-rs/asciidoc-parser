@@ -8,7 +8,7 @@ use crate::{
     document::Attribute,
     internal::chars::is_word_char,
     span::MatchedItem,
-    warnings::{MatchAndWarnings, Warning, WarningType},
+    warnings::{MatchAndWarnings, Warning, WarningKind},
 };
 
 /// `BlockMetadata` represents the common elements that can precede any block
@@ -293,7 +293,7 @@ impl<'src> BlockMetadata<'src> {
                         } else {
                             warnings.push(Warning::new(
                                 anchor_span,
-                                WarningType::InvalidBlockAnchorName,
+                                WarningKind::InvalidBlockAnchorName,
                             ));
                         }
                     } else {
@@ -312,7 +312,7 @@ impl<'src> BlockMetadata<'src> {
                         } else {
                             warnings.push(Warning::new(
                                 anchor_content,
-                                WarningType::InvalidBlockAnchorName,
+                                WarningKind::InvalidBlockAnchorName,
                             ));
                         }
                     }
@@ -508,7 +508,7 @@ impl<'src> BlockMetadata<'src> {
 /// block below it, remembered so that its lines are not scanned again.
 ///
 /// Such metadata is reported with
-/// [`MissingBlockAfterTitleOrAttributeList`](WarningType::MissingBlockAfterTitleOrAttributeList)
+/// [`MissingBlockAfterTitleOrAttributeList`](WarningKind::MissingBlockAfterTitleOrAttributeList)
 /// and its first line is then read as a paragraph. The block parse that follows
 /// starts on the run's next line, which is itself dangling metadata running to
 /// the same end. Scanning the rest of the run again for every line (and merging
@@ -803,7 +803,7 @@ fn parse_maybe_block_anchor(
                 item: None,
                 after: block_start,
             }),
-            warnings: vec![Warning::new(anchor_src, WarningType::EmptyBlockAnchorName)],
+            warnings: vec![Warning::new(anchor_src, WarningKind::EmptyBlockAnchorName)],
         };
     }
 

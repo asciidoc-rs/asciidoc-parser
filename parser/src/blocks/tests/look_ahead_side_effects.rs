@@ -9,7 +9,7 @@
 use crate::{
     Document, Parser,
     blocks::{Block, FindBlocks, IsBlock, ListItemMarker},
-    warnings::WarningType,
+    warnings::WarningKind,
 };
 
 /// Describes each block of `doc`, in document order, as `kind: text` lines:
@@ -123,8 +123,8 @@ mod description_list_term {
         assert_eq!(
             warnings,
             [
-                &WarningType::SkippingReferenceToMissingAttribute("missing".to_owned()),
-                &WarningType::SkippingReferenceToMissingAttribute("missing".to_owned()),
+                &WarningKind::SkippingReferenceToMissingAttribute("missing".to_owned()),
+                &WarningKind::SkippingReferenceToMissingAttribute("missing".to_owned()),
             ]
         );
     }
@@ -251,7 +251,7 @@ mod block_metadata {
 
         assert_eq!(
             warnings,
-            [&WarningType::SkippingReferenceToMissingAttribute(
+            [&WarningKind::SkippingReferenceToMissingAttribute(
                 "missing".to_owned()
             )]
         );

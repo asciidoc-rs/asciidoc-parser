@@ -4,7 +4,7 @@ use crate::{
     content::{Content, Passthrough, SubstitutionStep, inline_builder::source_has_callouts},
     document::RefType,
     inlines::InlineNode,
-    warnings::{Warning, WarningType},
+    warnings::{Warning, WarningKind},
 };
 
 /// Each block and inline element has a default substitution group that is
@@ -518,7 +518,7 @@ impl SubstitutionGroup {
         {
             warnings.push(Warning::new(
                 content.original(),
-                WarningType::DuplicateId(anchor.id.to_string()),
+                WarningKind::DuplicateId(anchor.id.to_string()),
             ));
         }
 
@@ -575,7 +575,7 @@ impl SubstitutionGroup {
                 {
                     parser.record_substitution_warning(
                         attrlist.span(),
-                        WarningType::InvalidSubstitutionTypeForBlock(invalid.join(", ")),
+                        WarningKind::InvalidSubstitutionTypeForBlock(invalid.join(", ")),
                     );
                 }
 
@@ -1417,7 +1417,7 @@ mod tests {
             assert_eq!(warnings.len(), 1);
             assert_eq!(
                 warnings.first().unwrap().kind,
-                crate::warnings::WarningType::InvalidSubstitutionTypeForBlock("bogus".to_owned())
+                crate::warnings::WarningKind::InvalidSubstitutionTypeForBlock("bogus".to_owned())
             );
         }
 

@@ -1,11 +1,11 @@
 use std::{cmp::PartialEq, fmt};
 
-use crate::{tests::fixtures::span::Span, warnings::WarningType};
+use crate::{tests::fixtures::span::Span, warnings::WarningKind};
 
 #[derive(Eq, PartialEq)]
 pub(crate) struct Warning {
     pub location: Span,
-    pub kind: WarningType,
+    pub kind: WarningKind,
 }
 
 impl fmt::Debug for Warning {

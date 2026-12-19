@@ -20,7 +20,7 @@ use crate::{
         ReferenceWarning, ReferenceWarnings, ResolvedAttributes, SourceMap,
     },
     strings::CowStr,
-    warnings::{Warning, WarningType},
+    warnings::{Warning, WarningKind},
 };
 
 opaque_slice_iter! {
@@ -298,7 +298,7 @@ impl Document {
                     {
                         warnings.push(Warning::new(
                             block.span(),
-                            WarningType::AbstractBlockInBookWithoutDoctitle,
+                            WarningKind::AbstractBlockInBookWithoutDoctitle,
                         ));
                     }
                 }
@@ -324,7 +324,7 @@ impl Document {
             {
                 warnings.push(Warning::new(
                     first.span(),
-                    WarningType::NoInlineDoctypeCandidate,
+                    WarningKind::NoInlineDoctypeCandidate,
                 ));
             }
 
@@ -366,11 +366,11 @@ impl Document {
             if parser.attribute_expansion_exhausted()
                 && !warnings
                     .iter()
-                    .any(|w| matches!(w.kind, WarningType::MaxAttributeExpansionExceeded(_)))
+                    .any(|w| matches!(w.kind, WarningKind::MaxAttributeExpansionExceeded(_)))
             {
                 warnings.push(Warning::new(
                     root.slice(0..0),
-                    WarningType::MaxAttributeExpansionExceeded(
+                    WarningKind::MaxAttributeExpansionExceeded(
                         parser.attribute_expansion_limit().unwrap_or_default(),
                     ),
                 ));
@@ -680,7 +680,7 @@ impl Document {
     /// [`Parser::parse_deferred`], which does not auto-resolve.
     ///
     /// Each unresolved target is also recorded on the document as a
-    /// [`WarningType::PossibleInvalidReference`] warning, so a host that reads
+    /// [`WarningKind::PossibleInvalidReference`] warning, so a host that reads
     /// [`warnings()`](Self::warnings) sees it alongside every other parse-time
     /// diagnostic. Because each sweep is independent, those warnings replace
     /// (rather than accumulate on top of) any left by an earlier sweep.
@@ -809,7 +809,7 @@ fn replace_reference_warnings<'src>(
     sweep_warnings: &mut Vec<Warning<'src>>,
 ) {
     document_warnings
-        .retain(|warning| !matches!(warning.kind, WarningType::PossibleInvalidReference(_)));
+        .retain(|warning| !matches!(warning.kind, WarningKind::PossibleInvalidReference(_)));
 
     document_warnings.append(sweep_warnings);
 
@@ -1601,7 +1601,7 @@ mod tests {
                         col: 1,
                         offset: 53,
                     },
-                    kind: WarningType::DocumentHeaderNotTerminated,
+                    kind: WarningKind::DocumentHeaderNotTerminated,
                 },],
                 source_map: SourceMap(&[]),
                 catalog: Catalog::default(),
@@ -1782,7 +1782,7 @@ mod tests {
                             col: 1,
                             offset: 53,
                         },
-                        kind: WarningType::DocumentHeaderNotTerminated,
+                        kind: WarningKind::DocumentHeaderNotTerminated,
                     },
                     Warning {
                         location: Span {
@@ -1791,7 +1791,7 @@ mod tests {
                             col: 12,
                             offset: 100,
                         },
-                        kind: WarningType::EmptyAttributeValue,
+                        kind: WarningKind::EmptyAttributeValue,
                     },
                 ],
                 source_map: SourceMap(&[]),

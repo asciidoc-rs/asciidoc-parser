@@ -27,7 +27,7 @@ use crate::{
     blocks::{Block, FindBlocks, SimpleBlock},
     content::{Content, SubstitutionGroup, SubstitutionStep},
     parser::ModificationContext,
-    warnings::WarningType,
+    warnings::WarningKind,
 };
 
 /// Renders `src` as a document and returns the first paragraph's rendered HTML.
@@ -303,7 +303,7 @@ fn image_link_dangerous_scheme_records_a_warning() {
     assert_eq!(warnings.len(), 1);
     assert_eq!(
         warnings[0].kind,
-        WarningType::UnsafeLinkSchemeRejected("javascript:alert(1)".to_string())
+        WarningKind::UnsafeLinkSchemeRejected("javascript:alert(1)".to_string())
     );
 }
 
@@ -381,7 +381,7 @@ fn image_link_self_with_dangerous_target_records_a_warning() {
     assert_eq!(warnings.len(), 1);
     assert_eq!(
         warnings[0].kind,
-        WarningType::UnsafeLinkSchemeRejected("javascript:alert(1)".to_string())
+        WarningKind::UnsafeLinkSchemeRejected("javascript:alert(1)".to_string())
     );
 }
 
@@ -441,7 +441,7 @@ fn image_link_self_with_author_supplied_svg_data_uri_records_a_warning() {
     assert_eq!(warnings.len(), 1);
     assert_eq!(
         warnings[0].kind,
-        WarningType::UnsafeLinkSchemeRejected(
+        WarningKind::UnsafeLinkSchemeRejected(
             "data:image/svg+xml,&lt;svg onload='alert(1)'&gt;&lt;/svg&gt;".to_string()
         )
     );
@@ -548,7 +548,7 @@ fn rejected_scheme_records_a_warning() {
     assert_eq!(warnings.len(), 1);
     assert_eq!(
         warnings[0].kind,
-        WarningType::UnsafeLinkSchemeRejected("javascript:alert(1)".to_string())
+        WarningKind::UnsafeLinkSchemeRejected("javascript:alert(1)".to_string())
     );
     assert_eq!(warnings[0].location.line(), 1);
 }
@@ -569,7 +569,7 @@ fn allowed_link_records_no_warning() {
 // does, or these spellings of `javascript:` would pass it.
 
 /// Parses `src` as a document and returns its warnings.
-fn warnings_of(src: &str) -> Vec<WarningType> {
+fn warnings_of(src: &str) -> Vec<WarningKind> {
     let mut parser = Parser::default();
     let doc = parser.parse(src);
     doc.warnings().map(|w| w.kind.clone()).collect()
@@ -584,7 +584,7 @@ fn link_macro_neutralizes_decimal_character_reference_scheme() {
 
     assert_eq!(
         warnings_of("link:&#106;avascript:alert(1)[b]"),
-        [WarningType::UnsafeLinkSchemeRejected(
+        [WarningKind::UnsafeLinkSchemeRejected(
             "&#106;avascript:alert(1)".to_string()
         )]
     );
@@ -599,7 +599,7 @@ fn link_macro_neutralizes_hex_character_reference_scheme() {
 
     assert_eq!(
         warnings_of("link:&#x6A;avascript:alert(1)[e]"),
-        [WarningType::UnsafeLinkSchemeRejected(
+        [WarningKind::UnsafeLinkSchemeRejected(
             "&#x6A;avascript:alert(1)".to_string()
         )]
     );
@@ -614,7 +614,7 @@ fn link_macro_neutralizes_named_character_reference_colon() {
 
     assert_eq!(
         warnings_of("link:javascript&colon;alert(1)[c]"),
-        [WarningType::UnsafeLinkSchemeRejected(
+        [WarningKind::UnsafeLinkSchemeRejected(
             "javascript&colon;alert(1)".to_string()
         )]
     );
@@ -629,7 +629,7 @@ fn link_macro_neutralizes_scheme_split_by_encoded_tab() {
 
     assert_eq!(
         warnings_of("link:java&#09;script:alert(1)[d]"),
-        [WarningType::UnsafeLinkSchemeRejected(
+        [WarningKind::UnsafeLinkSchemeRejected(
             "java&#09;script:alert(1)".to_string()
         )]
     );
@@ -656,7 +656,7 @@ fn image_link_with_character_reference_scheme_drops_the_wrapping_link() {
 
     assert_eq!(
         warnings_of(src),
-        [WarningType::UnsafeLinkSchemeRejected(
+        [WarningKind::UnsafeLinkSchemeRejected(
             "&#106;avascript:alert(1)".to_string()
         )]
     );
@@ -673,7 +673,7 @@ fn image_link_with_scheme_split_by_literal_tab_drops_the_wrapping_link() {
 
     assert_eq!(
         warnings_of(src),
-        [WarningType::UnsafeLinkSchemeRejected(
+        [WarningKind::UnsafeLinkSchemeRejected(
             "java\tscript:alert(1)".to_string()
         )]
     );
@@ -690,7 +690,7 @@ fn font_icon_link_with_character_reference_scheme_drops_the_wrapping_link() {
 
     assert_eq!(
         warnings_of(src),
-        [WarningType::UnsafeLinkSchemeRejected(
+        [WarningKind::UnsafeLinkSchemeRejected(
             "&#106;avascript:x".to_string()
         )]
     );
@@ -709,7 +709,7 @@ fn secure_mode_include_with_character_reference_scheme_is_not_linked() {
 
     assert_eq!(
         warnings_of(src),
-        [WarningType::UnsafeLinkSchemeRejected(
+        [WarningKind::UnsafeLinkSchemeRejected(
             "&#106;avascript:alert(1)".to_string()
         )]
     );
@@ -730,7 +730,7 @@ fn xref_macro_neutralizes_javascript_path() {
 
     assert_eq!(
         warnings_of(src),
-        [WarningType::UnsafeLinkSchemeRejected(
+        [WarningKind::UnsafeLinkSchemeRejected(
             "javascript:alert(document.domain)//.html#x".to_string()
         )]
     );
@@ -747,7 +747,7 @@ fn xref_shorthand_neutralizes_javascript_path() {
 
     assert_eq!(
         warnings_of(src),
-        [WarningType::UnsafeLinkSchemeRejected(
+        [WarningKind::UnsafeLinkSchemeRejected(
             "javascript:alert(1)//.html#x".to_string()
         )]
     );
@@ -761,7 +761,7 @@ fn xref_macro_neutralizes_vbscript_path() {
 
     assert_eq!(
         warnings_of(src),
-        [WarningType::UnsafeLinkSchemeRejected(
+        [WarningKind::UnsafeLinkSchemeRejected(
             "vbscript:x.html#y".to_string()
         )]
     );
@@ -777,7 +777,7 @@ fn xref_macro_neutralizes_character_reference_path() {
 
     assert_eq!(
         warnings_of(src),
-        [WarningType::UnsafeLinkSchemeRejected(
+        [WarningKind::UnsafeLinkSchemeRejected(
             "&#106;avascript:alert(1)//x.html".to_string()
         )]
     );
@@ -793,7 +793,7 @@ fn xref_neutralizes_javascript_relfileprefix() {
 
     assert_eq!(
         warnings_of(src),
-        [WarningType::UnsafeLinkSchemeRejected(
+        [WarningKind::UnsafeLinkSchemeRejected(
             "javascript:alert(1)//doc.html#frag".to_string()
         )]
     );
@@ -825,7 +825,7 @@ fn image_link_self_with_encoded_svg_data_uri_drops_the_wrapping_link() {
 
     assert_eq!(
         warnings_of(src),
-        [WarningType::UnsafeLinkSchemeRejected(
+        [WarningKind::UnsafeLinkSchemeRejected(
             "&#100;ata:image/svg+xml,%3Csvg%20onload=alert(1)%3E".to_string()
         )]
     );

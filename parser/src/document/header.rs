@@ -15,7 +15,7 @@ use crate::{
     parser::DeferredWarning,
     span::MatchedItem,
     strings::CowStr,
-    warnings::{MatchAndWarnings, Warning, WarningType},
+    warnings::{MatchAndWarnings, Warning, WarningKind},
 };
 
 opaque_slice_iter! {
@@ -129,7 +129,7 @@ impl<'src> Header<'src> {
                 // delimiter. This mirrors the body-level comment block path,
                 // which reports the same `UnterminatedDelimitedBlock` warning.
                 if !terminated {
-                    warnings.push(Warning::new(line, WarningType::UnterminatedDelimitedBlock));
+                    warnings.push(Warning::new(line, WarningKind::UnterminatedDelimitedBlock));
                 }
 
                 source = after;
@@ -328,7 +328,7 @@ impl<'src> Header<'src> {
                 // and the `= …` heading is modeled as a level-0 section
                 // (Asciidoctor's `sect0`, rendered as an `<h1>`). Under any
                 // doctype other than `book`, `SectionBlock::parse` also raises
-                // `WarningType::Level0SectionHeadingNotSupported` for it.
+                // `WarningKind::Level0SectionHeadingNotSupported` for it.
                 //
                 // `source` is left pointing at the block-title line (it is not
                 // advanced), so the header span ends above it and the body
@@ -408,7 +408,7 @@ impl<'src> Header<'src> {
                 source = line_mi.after;
             } else {
                 if title.is_some() {
-                    warnings.push(Warning::new(line, WarningType::DocumentHeaderNotTerminated));
+                    warnings.push(Warning::new(line, WarningKind::DocumentHeaderNotTerminated));
                 }
                 break;
             }
@@ -2046,7 +2046,7 @@ mod tests {
         assert_eq!(warnings.len(), 1);
         assert_eq!(
             warnings.first().unwrap().kind,
-            WarningType::DuplicateId("dup".to_string())
+            WarningKind::DuplicateId("dup".to_string())
         );
     }
 
@@ -3541,7 +3541,7 @@ mod tests {
                 assert_eq!(warnings.len(), 1, "source: {source:?}");
                 assert_eq!(
                     warnings[0].kind,
-                    WarningType::SkippingReferenceToMissingAttribute(attr_name.to_string()),
+                    WarningKind::SkippingReferenceToMissingAttribute(attr_name.to_string()),
                     "source: {source:?}",
                 );
                 assert_eq!(
@@ -3566,7 +3566,7 @@ mod tests {
             assert_eq!(warnings.len(), 1);
             assert_eq!(
                 warnings[0].kind,
-                WarningType::SkippingReferenceToMissingAttribute("subtitle".to_string()),
+                WarningKind::SkippingReferenceToMissingAttribute("subtitle".to_string()),
             );
             assert_eq!(
                 warnings[0].location,
@@ -3598,7 +3598,7 @@ mod tests {
             assert_eq!(warnings.len(), 1);
             assert_eq!(
                 warnings[0].kind,
-                WarningType::SkippingReferenceToMissingAttribute("version".to_string()),
+                WarningKind::SkippingReferenceToMissingAttribute("version".to_string()),
             );
             assert_eq!(
                 warnings[0].location,
@@ -3631,7 +3631,7 @@ mod tests {
                 assert_eq!(warnings.len(), 1, "source: {source:?}");
                 assert_eq!(
                     warnings[0].kind,
-                    WarningType::UnsafeLinkSchemeRejected("javascript:alert(1)".to_string()),
+                    WarningKind::UnsafeLinkSchemeRejected("javascript:alert(1)".to_string()),
                     "source: {source:?}",
                 );
                 assert_eq!(

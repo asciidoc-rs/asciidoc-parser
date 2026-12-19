@@ -22,7 +22,7 @@ use crate::{
     inlines::{Image, InlineNode, RawForm, RawOrigin},
     parser::{InlineRenderer, has_dangerous_scheme, has_dangerous_self_href, is_uri_ish},
     strings::CowStr,
-    warnings::WarningType,
+    warnings::WarningKind,
 };
 
 /// Matches an [inline image] (`image:target[…]`) or [inline icon]
@@ -1181,7 +1181,7 @@ pub(crate) fn apply_image_side_effects(
                 if let Some(rejected) = rejected_link_target(image, parser) {
                     parser.record_substitution_warning(
                         source,
-                        WarningType::UnsafeLinkSchemeRejected(rejected.to_owned()),
+                        WarningKind::UnsafeLinkSchemeRejected(rejected.to_owned()),
                     );
                 }
             }
@@ -2757,7 +2757,7 @@ mod tests {
     // ---- `apply_image_side_effects` ----------------------------------------
 
     use super::apply_image_side_effects;
-    use crate::warnings::WarningType;
+    use crate::warnings::WarningKind;
 
     /// Builds the single-pass tree for `source` against `parser` (unlike
     /// [`build_src`], which always uses its own fresh default parser).
@@ -2922,7 +2922,7 @@ mod tests {
         assert_eq!(warnings.len(), 1);
         assert_eq!(
             warnings[0].warning,
-            WarningType::UnsafeLinkSchemeRejected("javascript:alert(1)".to_string())
+            WarningKind::UnsafeLinkSchemeRejected("javascript:alert(1)".to_string())
         );
     }
 
@@ -2939,7 +2939,7 @@ mod tests {
         assert_eq!(warnings.len(), 1);
         assert_eq!(
             warnings[0].warning,
-            WarningType::UnsafeLinkSchemeRejected("javascript:alert(1)".to_string())
+            WarningKind::UnsafeLinkSchemeRejected("javascript:alert(1)".to_string())
         );
     }
 
@@ -2984,7 +2984,7 @@ mod tests {
         assert_eq!(warnings.len(), 1);
         assert_eq!(
             warnings[0].warning,
-            WarningType::UnsafeLinkSchemeRejected("javascript:alert(1)".to_string())
+            WarningKind::UnsafeLinkSchemeRejected("javascript:alert(1)".to_string())
         );
     }
 
@@ -3021,7 +3021,7 @@ mod tests {
         assert_eq!(warnings.len(), 1);
         assert_eq!(
             warnings[0].warning,
-            WarningType::UnsafeLinkSchemeRejected("javascript:alert(1)".to_string())
+            WarningKind::UnsafeLinkSchemeRejected("javascript:alert(1)".to_string())
         );
     }
 

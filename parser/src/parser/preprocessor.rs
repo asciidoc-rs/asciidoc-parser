@@ -17,7 +17,7 @@ use crate::{
         Transform, attribute_lookup_name,
     },
     span::MatchedItem,
-    warnings::{Warning, WarningType},
+    warnings::{Warning, WarningKind},
 };
 
 /// Given a root file (initial input to `Parser::parse`), convert this into a
@@ -158,7 +158,7 @@ struct PreprocessorState<'p> {
     /// entry pairs the target (resolved against the including file) with the
     /// directive's attribute list, both after attribute substitution. An
     /// include directive that matches an entry would only expand the same
-    /// content again, so it is refused with a [`RecursiveInclude`](WarningType::RecursiveInclude) warning. The
+    /// content again, so it is refused with a [`RecursiveInclude`](WarningKind::RecursiveInclude) warning. The
     /// attribute list is part of the key so that a file may still include a
     /// different tagged region (or line range) of itself.
     include_path: Vec<(String, String)>,
@@ -686,7 +686,7 @@ impl<'p> PreprocessorState<'p> {
             // recorded.
             self.emit_unresolved_directive(
                 line_data,
-                WarningType::IncludeDroppedDueToMissingAttribute(line_data.to_owned()),
+                WarningKind::IncludeDroppedDueToMissingAttribute(line_data.to_owned()),
                 file_name,
                 source_line_number,
                 has_reported_file,
@@ -750,7 +750,7 @@ impl<'p> PreprocessorState<'p> {
             self.warnings.push(DeferredWarning {
                 offset: self.output.len(),
                 len: line_data.len(),
-                warning: WarningType::MaxIncludeDepthExceeded(max_depth.rel),
+                warning: WarningKind::MaxIncludeDepthExceeded(max_depth.rel),
                 origin: None,
             });
 
@@ -865,7 +865,7 @@ impl<'p> PreprocessorState<'p> {
             && self.include_path.contains(key)
         {
             self.refuse_include(
-                Some(WarningType::RecursiveInclude(nested_name)),
+                Some(WarningKind::RecursiveInclude(nested_name)),
                 line_data,
                 file_name,
                 source_line_number,
@@ -885,7 +885,7 @@ impl<'p> PreprocessorState<'p> {
             self.parser.include_budget.set(budget);
 
             self.refuse_include(
-                Some(WarningType::MaxIncludeCountExceeded(max)),
+                Some(WarningKind::MaxIncludeCountExceeded(max)),
                 line_data,
                 file_name,
                 source_line_number,
@@ -923,17 +923,17 @@ impl<'p> PreprocessorState<'p> {
         // within this crate a new reason must be handled here
         // deliberately — with its own warning — rather than silently
         // collapsing into "not found". Each failure reason carries the
-        // `WarningType` constructor (a `fn(String) -> WarningType`) used
+        // `WarningKind` constructor (a `fn(String) -> WarningKind`) used
         // to build its warning below, once the target is available to
         // move in. The constructor paired with `Found` is never used.
-        let (include_content, failure_warning): (_, fn(String) -> WarningType) = match resolution {
-            IncludeResolution::Found(content) => (Some(content), WarningType::IncludeFileNotFound),
+        let (include_content, failure_warning): (_, fn(String) -> WarningKind) = match resolution {
+            IncludeResolution::Found(content) => (Some(content), WarningKind::IncludeFileNotFound),
 
-            IncludeResolution::NotReadable => (None, WarningType::IncludeFileNotReadable),
+            IncludeResolution::NotReadable => (None, WarningKind::IncludeFileNotReadable),
 
-            IncludeResolution::NotDecodable => (None, WarningType::IncludeFileNotDecodable),
+            IncludeResolution::NotDecodable => (None, WarningKind::IncludeFileNotDecodable),
 
-            IncludeResolution::NotFound => (None, WarningType::IncludeFileNotFound),
+            IncludeResolution::NotFound => (None, WarningKind::IncludeFileNotFound),
         };
 
         if let Some(include_content) = include_content {
@@ -959,7 +959,7 @@ impl<'p> PreprocessorState<'p> {
                 self.parser.include_budget.set(budget);
 
                 self.refuse_include(
-                    Some(WarningType::MaxIncludeSizeExceeded(max)),
+                    Some(WarningKind::MaxIncludeSizeExceeded(max)),
                     line_data,
                     file_name,
                     source_line_number,
@@ -1140,7 +1140,7 @@ impl<'p> PreprocessorState<'p> {
                 self.warnings.push(DeferredWarning {
                     offset: content_start,
                     len,
-                    warning: WarningType::NonUtf8IncludeEncoding(encoding.to_string()),
+                    warning: WarningKind::NonUtf8IncludeEncoding(encoding.to_string()),
                     origin: None,
                 });
             }
@@ -1205,7 +1205,7 @@ impl<'p> PreprocessorState<'p> {
     /// verbatim, recording `warning` (if any) at the directive's own line.
     fn refuse_include(
         &mut self,
-        warning: Option<WarningType>,
+        warning: Option<WarningKind>,
         line_data: &str,
         file_name: Option<&str>,
         source_line_number: usize,
@@ -1449,7 +1449,7 @@ impl<'p> PreprocessorState<'p> {
     fn emit_unresolved_directive(
         &mut self,
         directive_line: &str,
-        warning: WarningType,
+        warning: WarningKind,
         file_name: Option<&str>,
         source_line_number: usize,
         has_reported_file: &mut bool,
@@ -1511,7 +1511,7 @@ impl<'p> PreprocessorState<'p> {
             if !content.is_empty() {
                 if !already_skipping {
                     self.emit_conditional_warning(
-                        WarningType::MalformedConditionalDirective(
+                        WarningKind::MalformedConditionalDirective(
                             "text not permitted".to_owned(),
                             directive_text(keyword, target, content),
                         ),
@@ -1529,7 +1529,7 @@ impl<'p> PreprocessorState<'p> {
                 Some(_) => {
                     if !already_skipping {
                         self.emit_conditional_warning(
-                            WarningType::MismatchedConditionalDirective(directive_text(
+                            WarningKind::MismatchedConditionalDirective(directive_text(
                                 keyword, target, content,
                             )),
                             file_name,
@@ -1540,7 +1540,7 @@ impl<'p> PreprocessorState<'p> {
                 None => {
                     // The stack is empty, so nothing is skipping: always warn.
                     self.emit_conditional_warning(
-                        WarningType::UnmatchedConditionalDirective(directive_text(
+                        WarningKind::UnmatchedConditionalDirective(directive_text(
                             keyword, target, content,
                         )),
                         file_name,
@@ -1570,7 +1570,7 @@ impl<'p> PreprocessorState<'p> {
             if let Some(reason) = malformed_reason {
                 if !already_skipping {
                     self.emit_conditional_warning(
-                        WarningType::MalformedConditionalDirective(
+                        WarningKind::MalformedConditionalDirective(
                             reason.to_owned(),
                             directive_text(keyword, target, content),
                         ),
@@ -1598,7 +1598,7 @@ impl<'p> PreprocessorState<'p> {
             // an error logged unless already skipping.
             if !already_skipping {
                 self.emit_conditional_warning(
-                    WarningType::MalformedConditionalDirective(
+                    WarningKind::MalformedConditionalDirective(
                         "missing target".to_owned(),
                         directive_text(keyword, target, content),
                     ),
@@ -1643,7 +1643,7 @@ impl<'p> PreprocessorState<'p> {
     /// [`DeferredWarning::origin`]: crate::parser::DeferredWarning::origin
     fn emit_conditional_warning(
         &mut self,
-        warning: WarningType,
+        warning: WarningKind,
         file_name: Option<&str>,
         source_line_number: usize,
     ) {
@@ -1671,19 +1671,19 @@ impl<'p> PreprocessorState<'p> {
             let warning = match diagnostic {
                 TagFilterDiagnostic::NotFound(names) => {
                     let word = if names.len() > 1 { "tags" } else { "tag" };
-                    WarningType::IncludeTagNotFound(format!("{word} '{}'", names.join(", ")))
+                    WarningKind::IncludeTagNotFound(format!("{word} '{}'", names.join(", ")))
                 }
                 TagFilterDiagnostic::Unclosed(name) => {
-                    WarningType::IncludeTagUnclosed(format!("'{name}'"))
+                    WarningKind::IncludeTagUnclosed(format!("'{name}'"))
                 }
                 TagFilterDiagnostic::MismatchedEnd { expected, found } => {
-                    WarningType::IncludeTagMismatchedEnd(
+                    WarningKind::IncludeTagMismatchedEnd(
                         format!("'{expected}'"),
                         format!("'{found}'"),
                     )
                 }
                 TagFilterDiagnostic::UnexpectedEnd(name) => {
-                    WarningType::IncludeTagUnexpectedEnd(format!("'{name}'"))
+                    WarningKind::IncludeTagUnexpectedEnd(format!("'{name}'"))
                 }
             };
 
@@ -1711,7 +1711,7 @@ impl<'p> PreprocessorState<'p> {
             self.warnings.push(DeferredWarning {
                 offset: self.output.len(),
                 len: 0,
-                warning: WarningType::UnterminatedConditionalDirective(conditional.directive_text),
+                warning: WarningKind::UnterminatedConditionalDirective(conditional.directive_text),
                 origin: Some(SourceLine::new(
                     conditional.file_name,
                     conditional.source_line,
@@ -2776,7 +2776,7 @@ fn reindent_included_lines(
     text: String,
     attrlist: &Attrlist<'_>,
     parser: &Parser,
-) -> (String, Reindented, Vec<WarningType>) {
+) -> (String, Reindented, Vec<WarningKind>) {
     // Asciidoctor coerces the value with `String#to_i` (a non-numeric value
     // yields 0). A negative value disables indentation normalization.
     let indent: Option<i64> = attrlist
@@ -2862,14 +2862,14 @@ pub(crate) const MAX_INDENT_WIDTH: usize = 256;
 /// width actually used, clamping it to [`MAX_INDENT_WIDTH`]. A width that had
 /// to be clamped pushes an [`IndentWidthClamped`] warning onto `clamped`.
 ///
-/// [`IndentWidthClamped`]: WarningType::IndentWidthClamped
-pub(crate) fn clamp_width(name: &str, width: i64, clamped: &mut Vec<WarningType>) -> usize {
+/// [`IndentWidthClamped`]: WarningKind::IndentWidthClamped
+pub(crate) fn clamp_width(name: &str, width: i64, clamped: &mut Vec<WarningKind>) -> usize {
     // Only non-negative widths reach here, so a failed conversion can only
     // mean a width too large for `usize`.
     match usize::try_from(width) {
         Ok(width) if width <= MAX_INDENT_WIDTH => width,
         _ => {
-            clamped.push(WarningType::IndentWidthClamped(
+            clamped.push(WarningKind::IndentWidthClamped(
                 name.to_string(),
                 MAX_INDENT_WIDTH,
             ));
@@ -3451,7 +3451,7 @@ mod tests {
         assert_eq!(warnings.len(), 1);
         assert_eq!(
             warnings[0].warning,
-            WarningType::IncludeFileNotFound("missing.adoc".to_owned())
+            WarningKind::IncludeFileNotFound("missing.adoc".to_owned())
         );
         assert_eq!(
             &processed_source[warnings[0].offset..warnings[0].offset + warnings[0].len],
@@ -3526,7 +3526,7 @@ mod tests {
         assert_eq!(warnings.len(), 1);
         assert_eq!(
             warnings[0].warning,
-            WarningType::IncludeFileNotFound("missing.adoc".to_owned())
+            WarningKind::IncludeFileNotFound("missing.adoc".to_owned())
         );
 
         assert_eq!(
@@ -3707,7 +3707,7 @@ mod tests {
 
         assert_eq!(
             warnings[0].warning,
-            WarningType::IncludeFileNotFound("{foodir}/partial.adoc".to_owned())
+            WarningKind::IncludeFileNotFound("{foodir}/partial.adoc".to_owned())
         );
     }
 
@@ -3778,7 +3778,7 @@ mod tests {
 
         assert_eq!(
             warnings[0].warning,
-            WarningType::IncludeDroppedDueToMissingAttribute(
+            WarningKind::IncludeDroppedDueToMissingAttribute(
                 "include::{foodir}/partial.adoc[]".to_owned()
             )
         );
@@ -5036,7 +5036,7 @@ mod tests {
         assert_eq!(warnings.len(), 1);
         assert_eq!(
             warnings[0].warning,
-            WarningType::NonUtf8IncludeEncoding("iso-8859-1".to_owned())
+            WarningKind::NonUtf8IncludeEncoding("iso-8859-1".to_owned())
         );
 
         // The warning points at the first line of the included content.
@@ -5202,7 +5202,7 @@ mod tests {
 
     /// Preprocess `source` with `a.adoc` resolving to `content`, returning the
     /// output and the warnings raised.
-    fn preprocess_with_a(source: &str, content: &'static str) -> (String, Vec<WarningType>) {
+    fn preprocess_with_a(source: &str, content: &'static str) -> (String, Vec<WarningKind>) {
         let handler = InlineFileHandler::from_pairs([("a.adoc", content)]);
         let parser = Parser::default()
             .with_safe_mode(SafeMode::Server)
@@ -5225,7 +5225,7 @@ mod tests {
 
         assert_eq!(
             warnings,
-            vec![WarningType::IndentWidthClamped(
+            vec![WarningKind::IndentWidthClamped(
                 "indent".to_string(),
                 MAX_INDENT_WIDTH
             )]
@@ -5243,7 +5243,7 @@ mod tests {
 
         assert_eq!(
             warnings,
-            vec![WarningType::IndentWidthClamped(
+            vec![WarningKind::IndentWidthClamped(
                 "indent".to_string(),
                 MAX_INDENT_WIDTH
             )]
@@ -5286,7 +5286,7 @@ mod tests {
 
         assert_eq!(
             warnings,
-            vec![WarningType::IndentWidthClamped(
+            vec![WarningKind::IndentWidthClamped(
                 "indent".to_string(),
                 MAX_INDENT_WIDTH
             )]
@@ -5314,7 +5314,7 @@ mod tests {
 
         assert_eq!(
             warnings,
-            vec![WarningType::IndentWidthClamped(
+            vec![WarningKind::IndentWidthClamped(
                 "tabsize".to_string(),
                 MAX_INDENT_WIDTH
             )]
@@ -5349,8 +5349,8 @@ mod tests {
         assert_eq!(
             warnings,
             vec![
-                WarningType::IndentWidthClamped("tabsize".to_string(), MAX_INDENT_WIDTH),
-                WarningType::IndentWidthClamped("indent".to_string(), MAX_INDENT_WIDTH),
+                WarningKind::IndentWidthClamped("tabsize".to_string(), MAX_INDENT_WIDTH),
+                WarningKind::IndentWidthClamped("indent".to_string(), MAX_INDENT_WIDTH),
             ]
         );
     }
@@ -5368,7 +5368,7 @@ mod tests {
 
         assert_eq!(
             warnings,
-            vec![WarningType::IndentWidthClamped(
+            vec![WarningKind::IndentWidthClamped(
                 "indent".to_string(),
                 MAX_INDENT_WIDTH
             )]
@@ -5397,7 +5397,7 @@ mod tests {
         assert_eq!(warnings.len(), 1);
         assert_eq!(
             warnings[0].warning,
-            WarningType::RecursiveInclude("loop.adoc".to_owned())
+            WarningKind::RecursiveInclude("loop.adoc".to_owned())
         );
     }
 
@@ -5462,7 +5462,7 @@ mod tests {
 
         assert_eq!(output, "include::c.adoc[]\n");
         assert_eq!(warnings.len(), 1);
-        assert_eq!(warnings[0].warning, WarningType::MaxIncludeDepthExceeded(2));
+        assert_eq!(warnings[0].warning, WarningKind::MaxIncludeDepthExceeded(2));
     }
 
     #[test]
@@ -5511,7 +5511,7 @@ mod tests {
 
             assert_eq!(output, "include::b.adoc[]\n");
             assert_eq!(warnings.len(), 1);
-            assert_eq!(warnings[0].warning, WarningType::MaxIncludeDepthExceeded(1));
+            assert_eq!(warnings[0].warning, WarningKind::MaxIncludeDepthExceeded(1));
         }
     }
 
@@ -5925,8 +5925,8 @@ mod tests {
             assert_eq!(
                 warnings,
                 vec![
-                    WarningType::RecursiveInclude("a.adoc".to_owned()),
-                    WarningType::RecursiveInclude("a.adoc".to_owned()),
+                    WarningKind::RecursiveInclude("a.adoc".to_owned()),
+                    WarningKind::RecursiveInclude("a.adoc".to_owned()),
                 ]
             );
         }
@@ -5952,7 +5952,7 @@ mod tests {
 
             let count_warnings = doc
                 .warnings()
-                .filter(|w| w.kind == WarningType::MaxIncludeCountExceeded(10000))
+                .filter(|w| w.kind == WarningKind::MaxIncludeCountExceeded(10000))
                 .count();
 
             assert_eq!(count_warnings, 1);
@@ -5974,7 +5974,7 @@ mod tests {
             let doc = parser.parse(source);
 
             let warnings: Vec<_> = doc.warnings().map(|w| w.kind.clone()).collect();
-            assert_eq!(warnings, vec![WarningType::MaxIncludeCountExceeded(1)]);
+            assert_eq!(warnings, vec![WarningKind::MaxIncludeCountExceeded(1)]);
 
             // A reused parser starts the next document with a fresh budget.
             let doc = parser.parse("include::a.adoc[]\n");
@@ -5999,7 +5999,7 @@ mod tests {
 
             assert_eq!(output, "include::a.adoc[]\ninclude::a.adoc[]\n");
             assert_eq!(warnings.len(), 1);
-            assert_eq!(warnings[0].warning, WarningType::MaxIncludeCountExceeded(0));
+            assert_eq!(warnings[0].warning, WarningKind::MaxIncludeCountExceeded(0));
         }
 
         #[test]
@@ -6025,7 +6025,7 @@ mod tests {
 
             assert_eq!(output, "aaaaa\ninclude::b.adoc[]\ninclude::c.adoc[]\n");
             assert_eq!(warnings.len(), 1);
-            assert_eq!(warnings[0].warning, WarningType::MaxIncludeSizeExceeded(9));
+            assert_eq!(warnings[0].warning, WarningKind::MaxIncludeSizeExceeded(9));
         }
 
         #[test]
@@ -6067,7 +6067,7 @@ mod tests {
 
             assert!(
                 doc.warnings()
-                    .any(|w| w.kind == WarningType::MaxIncludeCountExceeded(1))
+                    .any(|w| w.kind == WarningKind::MaxIncludeCountExceeded(1))
             );
         }
 
@@ -6096,7 +6096,7 @@ mod tests {
             assert_eq!(warnings.len(), 2);
             assert_eq!(
                 warnings[0].warning,
-                WarningType::RecursiveInclude("a.adoc".to_owned())
+                WarningKind::RecursiveInclude("a.adoc".to_owned())
             );
         }
 

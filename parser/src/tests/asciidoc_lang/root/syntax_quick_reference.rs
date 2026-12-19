@@ -463,7 +463,7 @@ The presence of at least one part implicitly makes the document a multi-part boo
         .parse("= Book Title\n:doctype: book\n\n== Chapter One\n\n= Part Two\n\n== Chapter Two");
     assert!(
         !doc.warnings()
-            .any(|w| w.kind == WarningType::Level0SectionHeadingNotSupported)
+            .any(|w| w.kind == WarningKind::Level0SectionHeadingNotSupported)
     );
     assert!(
         doc.child_blocks()
@@ -525,7 +525,7 @@ This paragraph is its sibling, not its child.
     let doc = Parser::default().parse("= Document Title\n\n= Second Level 0\n\n== A Section");
     assert!(
         doc.warnings()
-            .any(|w| w.kind == WarningType::Level0SectionHeadingNotSupported)
+            .any(|w| w.kind == WarningKind::Level0SectionHeadingNotSupported)
     );
 
     // A discrete heading parses as a section-style heading marked discrete, but

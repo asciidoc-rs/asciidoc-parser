@@ -1333,7 +1333,7 @@ mod tests {
 
                 assert_eq!(
                     warning.kind,
-                    WarningType::SkippingReferenceToMissingAttribute(attr_name.to_string()),
+                    WarningKind::SkippingReferenceToMissingAttribute(attr_name.to_string()),
                     "source: {source:?}",
                 );
                 assert_eq!(
@@ -1369,7 +1369,7 @@ mod tests {
 
                 assert_eq!(
                     warning.kind,
-                    WarningType::SkippingReferenceToMissingAttribute("x".to_string()),
+                    WarningKind::SkippingReferenceToMissingAttribute("x".to_string()),
                     "source: {source:?}",
                 );
                 assert_eq!(

@@ -206,7 +206,7 @@ mod parse {
                     col: 1,
                     offset: 0,
                 },
-                kind: WarningType::UnterminatedDelimitedBlock,
+                kind: WarningKind::UnterminatedDelimitedBlock,
             }]
         );
     }

@@ -716,7 +716,7 @@ fn simple_block_meta<'src>(
 /// attribute. An [`IndentWidthClamped`] warning for a width that exceeded the
 /// cap is reported on the paragraph's first line.
 ///
-/// [`IndentWidthClamped`]: crate::warnings::WarningType::IndentWidthClamped
+/// [`IndentWidthClamped`]: crate::warnings::WarningKind::IndentWidthClamped
 fn verbatim_content<'src>(
     source: Span<'src>,
     filtered_lines: &[&'src str],

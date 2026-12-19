@@ -18,7 +18,7 @@ use crate::{
     parser::{InlineRenderer, ReferenceResolver, ReferenceWarnings},
     span::{MatchedItem, SpanCursor},
     strings::CowStr,
-    warnings::{MatchAndWarnings, Warning, WarningType},
+    warnings::{MatchAndWarnings, Warning, WarningKind},
 };
 
 self_cell! {
@@ -301,7 +301,7 @@ impl<'src> QuoteBlock<'src> {
         if closing_delimiter.is_empty() {
             warnings.insert(
                 0,
-                Warning::new(delimiter.item, WarningType::UnterminatedDelimitedBlock),
+                Warning::new(delimiter.item, WarningKind::UnterminatedDelimitedBlock),
             );
         }
 
@@ -510,13 +510,13 @@ impl<'src> QuoteBlock<'src> {
         // The stripped body owns its source; its blocks borrow from it.
         // Warnings from the owned parse reference spans in that owned
         // source, so they cannot be returned to the caller as
-        // `Warning<'src>`. Their [`WarningType`]s (which carry no
+        // `Warning<'src>`. Their [`WarningKind`]s (which carry no
         // borrowed data) are collected instead and re-anchored at the
         // blockquote's own source span below: the `>`-stripped body is
         // not contiguous in the document source, so a precise location
         // is not available anyway, but the diagnostic itself
         // must not be lost.
-        let mut nested_warning_types: Vec<WarningType> = vec![];
+        let mut nested_warning_types: Vec<WarningKind> = vec![];
         let owned = OwnedQuoteBlocks::new(body, |source| {
             // The blocks parse from `source`, an owned copy that does not map
             // to the document. Mark that so a footnote defined
@@ -1352,7 +1352,7 @@ mod tests {
         assert_eq!(block.raw_context().deref(), "quote");
         assert_eq!(
             maw.warnings.first().unwrap().kind,
-            WarningType::UnterminatedDelimitedBlock
+            WarningKind::UnterminatedDelimitedBlock
         );
 
         // The warning is anchored at the blockquote's source span.
@@ -1428,7 +1428,7 @@ mod tests {
         assert_eq!(maw.warnings.len(), 1);
         assert_eq!(
             maw.warnings.first().unwrap().kind,
-            WarningType::UnterminatedDelimitedBlock
+            WarningKind::UnterminatedDelimitedBlock
         );
     }
 

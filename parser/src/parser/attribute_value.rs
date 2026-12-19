@@ -20,7 +20,7 @@ pub(crate) struct AttributeValue {
     /// Whether a rejected write (a document header or body assignment that
     /// [`modification_context`](Self::modification_context) does not permit) is
     /// silently ignored instead of recording an
-    /// [`AttributeValueIsLocked`](crate::warnings::WarningType::AttributeValueIsLocked)
+    /// [`AttributeValueIsLocked`](crate::warnings::WarningKind::AttributeValueIsLocked)
     /// warning.
     ///
     /// This is orthogonal to the scope axis: it does not change *where* the

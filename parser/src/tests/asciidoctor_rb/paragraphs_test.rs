@@ -3460,7 +3460,7 @@ mod special {
 
             let warnings: Vec<_> = doc.warnings().collect();
             assert_eq!(warnings.len(), 1);
-            assert_eq!(warnings[0].kind, WarningType::NoInlineDoctypeCandidate);
+            assert_eq!(warnings[0].kind, WarningKind::NoInlineDoctypeCandidate);
 
             // Nothing is rendered (the list is not an inline candidate).
             refute_rendered_contains(&doc, "bullet");
@@ -3513,7 +3513,7 @@ mod special {
 
             let warnings: Vec<_> = doc.warnings().collect();
             assert_eq!(warnings.len(), 1);
-            assert_eq!(warnings[0].kind, WarningType::NoInlineDoctypeCandidate);
+            assert_eq!(warnings[0].kind, WarningKind::NoInlineDoctypeCandidate);
 
             refute_rendered_contains(&doc, "first paragraph");
             refute_rendered_contains(&doc, "body");
@@ -3632,7 +3632,7 @@ mod custom {
                     col: 1,
                     offset: 6,
                 },
-                kind: WarningType::UnknownBlockStyle("paragraph".to_string(), "foo".to_string()),
+                kind: WarningKind::UnknownBlockStyle("paragraph".to_string(), "foo".to_string()),
             }
         );
         assert_eq!(doc.warnings().count(), 1);

@@ -23,7 +23,7 @@ use crate::{
     document::RefType,
     inlines::{Anchor, InlineNode},
     strings::CowStr,
-    warnings::WarningType,
+    warnings::WarningKind,
 };
 
 /// Matches a bibliography anchor that prefixes a bibliography list item.
@@ -687,7 +687,7 @@ pub(crate) fn apply_ref_side_effects(
                     {
                         parser.record_substitution_warning(
                             source,
-                            WarningType::DuplicateId(anchor.id.to_string()),
+                            WarningKind::DuplicateId(anchor.id.to_string()),
                         );
                     }
                 }
@@ -784,7 +784,7 @@ pub(crate) fn apply_biblio_side_effects(
         )
         .is_err()
     {
-        parser.record_substitution_warning(source, WarningType::DuplicateId(anchor.id.to_string()));
+        parser.record_substitution_warning(source, WarningKind::DuplicateId(anchor.id.to_string()));
     }
 }
 
@@ -984,7 +984,7 @@ mod tests {
             assert_eq!(warnings.len(), 1);
             assert_eq!(
                 warnings.first().unwrap().kind,
-                WarningType::DuplicateId("in-use".to_string())
+                WarningKind::DuplicateId("in-use".to_string())
             );
         }
 
@@ -2085,7 +2085,7 @@ mod tests {
     // ---- `apply_ref_side_effects` -------
 
     use super::apply_ref_side_effects;
-    use crate::{content::inline_builder::build, document::RefType, warnings::WarningType};
+    use crate::{content::inline_builder::build, document::RefType, warnings::WarningKind};
 
     /// Builds the single-pass tree for `source` against `parser` (unlike
     /// [`build_src`], which always uses its own fresh default parser).
@@ -2137,7 +2137,7 @@ mod tests {
         assert_eq!(warnings.len(), 1);
         assert_eq!(
             warnings[0].warning,
-            WarningType::DuplicateId("a".to_string())
+            WarningKind::DuplicateId("a".to_string())
         );
     }
 
@@ -2262,7 +2262,7 @@ mod tests {
         assert_eq!(warnings.len(), 1);
         assert_eq!(
             warnings[0].warning,
-            WarningType::DuplicateId("install".to_string())
+            WarningKind::DuplicateId("install".to_string())
         );
     }
 
@@ -2748,7 +2748,7 @@ mod tests {
         assert_eq!(warnings.len(), 1);
         assert_eq!(
             warnings[0].warning,
-            WarningType::DuplicateId("gof".to_string())
+            WarningKind::DuplicateId("gof".to_string())
         );
     }
 

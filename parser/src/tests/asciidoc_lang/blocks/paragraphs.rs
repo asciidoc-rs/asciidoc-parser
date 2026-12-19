@@ -218,7 +218,7 @@ Another way to solve the problem is to write the paragraph as a literal paragrap
                         col: 1,
                         offset: 0,
                     },
-                    kind: WarningType::MissingBlockAfterTitleOrAttributeList,
+                    kind: WarningKind::MissingBlockAfterTitleOrAttributeList,
                 },
                 Warning {
                     location: Span {
@@ -227,7 +227,7 @@ Another way to solve the problem is to write the paragraph as a literal paragrap
                         col: 2,
                         offset: 1,
                     },
-                    kind: WarningType::EmptyShorthandName,
+                    kind: WarningKind::EmptyShorthandName,
                 },
             ],
             source_map: SourceMap(&[]),

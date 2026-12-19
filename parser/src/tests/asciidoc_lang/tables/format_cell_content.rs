@@ -503,7 +503,7 @@ By starting the contents of the AsciiDoc table cell on the line after the cell s
     assert_eq!(asciidoc_cell_text(&doc), "ifdef::showit[]\nvisible");
     assert!(doc.warnings().any(|w| matches!(
         &w.kind,
-        WarningType::UnmatchedConditionalDirective(d) if d == "endif::[]"
+        WarningKind::UnmatchedConditionalDirective(d) if d == "endif::[]"
     )));
 
     // By contrast, starting the cell contents on the line after the cell

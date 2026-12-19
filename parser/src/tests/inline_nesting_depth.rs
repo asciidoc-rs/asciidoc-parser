@@ -48,7 +48,7 @@ use crate::{
     Parser,
     blocks::{FindBlocks, IsBlock},
     inlines::InlineNode,
-    warnings::WarningType,
+    warnings::WarningKind,
 };
 
 /// How many levels deep each pathological input nests its markup.
@@ -355,7 +355,7 @@ fn escaped_chain(open: &str, inner: &str, levels: usize) -> String {
 
 /// Parses `source` on a large stack (see [`max_inline_depth`]) and returns the
 /// first block's rendered HTML and how many
-/// [`MaxPassthroughNestingExceeded`](WarningType::MaxPassthroughNestingExceeded)
+/// [`MaxPassthroughNestingExceeded`](WarningKind::MaxPassthroughNestingExceeded)
 /// warnings the document reported, with the limit each reported.
 fn passthrough_outcome(source: String) -> (String, Vec<usize>) {
     std::thread::Builder::new()
@@ -375,7 +375,7 @@ fn passthrough_outcome(source: String) -> (String, Vec<usize>) {
             let limits = doc
                 .warnings()
                 .filter_map(|w| match &w.kind {
-                    WarningType::MaxPassthroughNestingExceeded(limit) => Some(*limit),
+                    WarningKind::MaxPassthroughNestingExceeded(limit) => Some(*limit),
                     _ => None,
                 })
                 .collect();
@@ -494,7 +494,7 @@ fn capped_passthrough_chain_fits_a_default_thread_stack() {
             Parser::default()
                 .parse(&source)
                 .warnings()
-                .filter(|w| matches!(w.kind, WarningType::MaxPassthroughNestingExceeded(_)))
+                .filter(|w| matches!(w.kind, WarningKind::MaxPassthroughNestingExceeded(_)))
                 .count()
         })
         .expect("spawn parse thread")

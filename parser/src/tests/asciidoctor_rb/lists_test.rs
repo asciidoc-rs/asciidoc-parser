@@ -4766,7 +4766,7 @@ mod ordered_lists {
 
             assert_eq!(
                 warnings[0].kind,
-                crate::warnings::WarningType::ListItemOutOfSequence(
+                crate::warnings::WarningKind::ListItemOutOfSequence(
                     "y".to_string(),
                     "z".to_string()
                 )
@@ -4810,7 +4810,7 @@ mod ordered_lists {
 
         assert_eq!(
             warnings[0].kind,
-            crate::warnings::WarningType::ListItemOutOfSequence(
+            crate::warnings::WarningKind::ListItemOutOfSequence(
                 "II".to_string(),
                 "III".to_string()
             )
@@ -4847,7 +4847,7 @@ mod ordered_lists {
 
         assert_eq!(
             warnings[0].kind,
-            crate::warnings::WarningType::ListItemOutOfSequence(
+            crate::warnings::WarningKind::ListItemOutOfSequence(
                 "ii".to_string(),
                 "iii".to_string()
             )
@@ -7983,7 +7983,7 @@ mod description_lists_dlist {
             assert_eq!(warnings.len(), 1);
             assert_eq!(
                 warnings[0].kind,
-                WarningType::DuplicateId("Fowler".to_string())
+                WarningKind::DuplicateId("Fowler".to_string())
             );
         }
 
@@ -11494,7 +11494,7 @@ mod callout_lists {
         // this via its memory logger; this crate surfaces it as a document
         // warning instead.
         let warnings: Vec<_> = doc.warnings().map(|w| &w.kind).collect();
-        assert_eq!(warnings, vec![&WarningType::NoCalloutFound(1)]);
+        assert_eq!(warnings, vec![&WarningKind::NoCalloutFound(1)]);
     }
 
     #[test]
@@ -11535,7 +11535,7 @@ mod callout_lists {
         // ...but it points at a callout that does not exist (surfaced as a
         // document warning in place of Asciidoctor's memory logger).
         let warnings: Vec<_> = doc.warnings().map(|w| &w.kind).collect();
-        assert_eq!(warnings, vec![&WarningType::NoCalloutFound(1)]);
+        assert_eq!(warnings, vec![&WarningKind::NoCalloutFound(1)]);
     }
 
     #[test]
@@ -11579,8 +11579,8 @@ mod callout_lists {
         assert_eq!(
             warnings,
             vec![
-                &WarningType::CalloutListItemOutOfSequence(2, 3),
-                &WarningType::NoCalloutFound(2),
+                &WarningKind::CalloutListItemOutOfSequence(2, 3),
+                &WarningKind::NoCalloutFound(2),
             ]
         );
     }

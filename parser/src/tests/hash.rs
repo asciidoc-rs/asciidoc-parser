@@ -6,7 +6,7 @@ use std::collections::{HashMap, HashSet};
 use crate::{
     Parser, Span,
     blocks::{Block, FindBlocks},
-    warnings::WarningType,
+    warnings::WarningKind,
 };
 
 #[test]
@@ -21,14 +21,14 @@ fn span_is_hashable() {
 
 #[test]
 fn warning_type_buckets_by_variant() {
-    let mut counts: HashMap<WarningType, usize> = HashMap::new();
+    let mut counts: HashMap<WarningKind, usize> = HashMap::new();
 
-    *counts.entry(WarningType::EmptyAttributeValue).or_default() += 1;
-    *counts.entry(WarningType::EmptyAttributeValue).or_default() += 1;
-    *counts.entry(WarningType::EmptyShorthandName).or_default() += 1;
+    *counts.entry(WarningKind::EmptyAttributeValue).or_default() += 1;
+    *counts.entry(WarningKind::EmptyAttributeValue).or_default() += 1;
+    *counts.entry(WarningKind::EmptyShorthandName).or_default() += 1;
 
-    assert_eq!(counts[&WarningType::EmptyAttributeValue], 2);
-    assert_eq!(counts[&WarningType::EmptyShorthandName], 1);
+    assert_eq!(counts[&WarningKind::EmptyAttributeValue], 2);
+    assert_eq!(counts[&WarningKind::EmptyShorthandName], 1);
 }
 
 #[test]

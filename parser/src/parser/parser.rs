@@ -41,7 +41,7 @@ use crate::{
         preprocessor::{SharedIncludeBudget, preprocess},
         safe_mode::masked_doc_path,
     },
-    warnings::{Warning, WarningType},
+    warnings::{Warning, WarningKind},
 };
 
 /// The [`Parser`] struct and its related structs allow a caller to configure
@@ -439,7 +439,7 @@ pub struct Parser {
     /// [`parse_blocks_until`]: crate::blocks::parse_utils::parse_blocks_until
     /// [`ListBlock::parse_inside_list`]: crate::blocks::ListBlock
     /// [`MaxBlockNestingExceeded`]:
-    /// crate::warnings::WarningType::MaxBlockNestingExceeded
+    /// crate::warnings::WarningKind::MaxBlockNestingExceeded
     pub(crate) block_nesting_depth: usize,
 
     /// The block-nesting cap ([`max_block_nesting`](Self::max_block_nesting))
@@ -492,7 +492,7 @@ pub struct Parser {
     /// whenever no build is running and needs no per-parse reset.
     ///
     /// [`MaxPassthroughNestingExceeded`]:
-    /// crate::warnings::WarningType::MaxPassthroughNestingExceeded
+    /// crate::warnings::WarningKind::MaxPassthroughNestingExceeded
     pub(crate) passthrough_nesting_depth: Cell<usize>,
 
     /// Source map of the document currently being parsed, populated by
@@ -655,7 +655,7 @@ pub(crate) struct DeferredWarning {
 
     /// The type of warning, already carrying any owned data it needs (such as
     /// the missing attribute's name).
-    pub(crate) warning: WarningType,
+    pub(crate) warning: WarningKind,
 
     /// A pre-resolved originating `(file, line)` for this warning, carried
     /// through to [`Warning::origin`].
@@ -698,7 +698,7 @@ pub(crate) struct ResolvedWarning {
 
     /// The type of warning, already carrying any owned data it needs (such as
     /// the missing include target).
-    pub(crate) warning: WarningType,
+    pub(crate) warning: WarningKind,
 }
 
 /// Tracks the callout numbers defined by verbatim blocks so that a callout list
@@ -865,7 +865,7 @@ impl Parser {
     ///     Parser,
     ///     blocks::{FindBlocks, IsBlock},
     ///     document::InterpretedValue,
-    ///     warnings::WarningType,
+    ///     warnings::WarningKind,
     /// };
     ///
     /// let mut parser = Parser::default();
@@ -891,7 +891,7 @@ impl Parser {
     /// // (The same parser can be reused; each parse starts afresh.)
     /// let doc = parser.parse("====\nAn example block that is never closed.\n");
     /// let warnings: Vec<_> = doc.warnings().map(|w| &w.kind).collect();
-    /// assert_eq!(warnings, [&WarningType::UnterminatedDelimitedBlock]);
+    /// assert_eq!(warnings, [&WarningKind::UnterminatedDelimitedBlock]);
     /// ```
     ///
     /// [`warnings()`]: Document::warnings
@@ -1549,7 +1549,7 @@ impl Parser {
     /// effect.
     ///
     /// [`MaxBlockNestingExceeded`]:
-    /// crate::warnings::WarningType::MaxBlockNestingExceeded
+    /// crate::warnings::WarningKind::MaxBlockNestingExceeded
     pub(crate) fn warn_block_nesting_exceeded<'src>(
         &self,
         source: Span<'src>,
@@ -1557,7 +1557,7 @@ impl Parser {
     ) {
         warnings.push(Warning::new(
             source,
-            WarningType::MaxBlockNestingExceeded(self.block_nesting_limit),
+            WarningKind::MaxBlockNestingExceeded(self.block_nesting_limit),
         ));
     }
 
@@ -1665,7 +1665,7 @@ impl Parser {
     /// against `span`.
     ///
     /// [`LeveloffsetExcludesAllHeadingLevels`]:
-    /// crate::warnings::WarningType::LeveloffsetExcludesAllHeadingLevels
+    /// crate::warnings::WarningKind::LeveloffsetExcludesAllHeadingLevels
     fn resolve_leveloffset_and_warn<'src>(
         &self,
         value: InterpretedValue,
@@ -1680,7 +1680,7 @@ impl Parser {
         {
             warnings.push(Warning::new(
                 span,
-                WarningType::LeveloffsetExcludesAllHeadingLevels(offset),
+                WarningKind::LeveloffsetExcludesAllHeadingLevels(offset),
             ));
         }
 
@@ -2337,7 +2337,7 @@ impl Parser {
     /// text the warning refers to; its byte offset and length are stored so a
     /// spanned [`Warning`] can be reconstructed later (see
     /// [`take_substitution_warnings`](Self::take_substitution_warnings)).
-    pub(crate) fn record_substitution_warning(&self, source: Span<'_>, warning: WarningType) {
+    pub(crate) fn record_substitution_warning(&self, source: Span<'_>, warning: WarningKind) {
         self.substitution_warnings
             .borrow_mut()
             .push(DeferredWarning {
@@ -2390,7 +2390,7 @@ impl Parser {
     ///
     /// So the two are kept apart at the source: this buffer holds only what the
     /// builder means to report, and only it is transplanted.
-    pub(crate) fn record_builder_diagnostic(&self, source: Span<'_>, warning: WarningType) {
+    pub(crate) fn record_builder_diagnostic(&self, source: Span<'_>, warning: WarningKind) {
         self.builder_diagnostics.borrow_mut().push(DeferredWarning {
             offset: source.byte_offset(),
             len: source.len(),
@@ -2432,7 +2432,7 @@ impl Parser {
     /// `SubstitutionGroup::apply` hands it, whose buffer is discarded with the
     /// clone, so they are drained from there and pushed here to reach the real
     /// parser. A [`DeferredWarning`] is plain data — an offset, a length, a
-    /// [`WarningType`] and an origin — so moving one between parsers loses
+    /// [`WarningKind`] and an origin — so moving one between parsers loses
     /// nothing.
     ///
     /// A recognition diagnostic that *has* a node to hang on is replayed from
@@ -2496,7 +2496,7 @@ impl Parser {
     pub(crate) fn record_owned_cell_warning(
         &self,
         line: usize,
-        warning: WarningType,
+        warning: WarningKind,
         origin_override: Option<SourceLine>,
     ) {
         // A no-output directive that originated in a file the cell *included*
@@ -3163,7 +3163,7 @@ impl Parser {
             if !existing_attr.silent_when_locked {
                 warnings.push(Warning::new(
                     attr.span(),
-                    WarningType::AttributeValueIsLocked(attr_name),
+                    WarningKind::AttributeValueIsLocked(attr_name),
                 ));
             }
             return;
@@ -3368,7 +3368,7 @@ impl Parser {
             if !existing_attr.silent_when_locked {
                 warnings.push(Warning::new(
                     attr.span(),
-                    WarningType::AttributeValueIsLocked(attr_name),
+                    WarningKind::AttributeValueIsLocked(attr_name),
                 ));
             }
             return;
@@ -4270,7 +4270,7 @@ mod tests {
 
         use crate::{
             parser::{SourceLine, SourceMap},
-            warnings::WarningType,
+            warnings::WarningKind,
         };
 
         let mut p = Parser::default();
@@ -4280,7 +4280,7 @@ mod tests {
         assert!(!p.is_in_owned_cell_source());
         p.record_owned_cell_warning(
             1,
-            WarningType::IncludeFileNotFound("x.adoc".to_owned()),
+            WarningKind::IncludeFileNotFound("x.adoc".to_owned()),
             None,
         );
         assert!(p.take_owned_cell_warnings().is_empty());
@@ -4288,7 +4288,7 @@ mod tests {
         // An explicit origin override is queued even without a cell source map.
         p.record_owned_cell_warning(
             1,
-            WarningType::UnterminatedConditionalDirective("ifdef::foo[]".to_owned()),
+            WarningKind::UnterminatedConditionalDirective("ifdef::foo[]".to_owned()),
             Some(SourceLine::new(Some("inc.adoc".to_owned()), 3)),
         );
         let overridden = p.take_owned_cell_warnings();
@@ -4312,7 +4312,7 @@ mod tests {
         // warning with that pre-resolved (file, line).
         p.record_owned_cell_warning(
             1,
-            WarningType::IncludeFileNotFound("y.adoc".to_owned()),
+            WarningKind::IncludeFileNotFound("y.adoc".to_owned()),
             None,
         );
         let recorded = p.take_owned_cell_warnings();
@@ -4325,7 +4325,7 @@ mod tests {
         );
         assert_eq!(
             recorded.warning,
-            WarningType::IncludeFileNotFound("y.adoc".to_owned())
+            WarningKind::IncludeFileNotFound("y.adoc".to_owned())
         );
 
         // Taking drains the buffer, and popping restores the not-in-owned-cell
@@ -4681,7 +4681,7 @@ mod tests {
 
         assert_eq!(
             doc.warnings().next().unwrap().kind,
-            WarningType::AttributeValueIsLocked("sp".to_owned())
+            WarningKind::AttributeValueIsLocked("sp".to_owned())
         );
 
         assert_eq!(parser.attribute_value("sp"), InterpretedValue::Value(" "));
@@ -4726,7 +4726,7 @@ mod tests {
 
         assert_eq!(
             doc.warnings().next().unwrap().kind,
-            WarningType::AttributeValueIsLocked("asciidoc-parser-version".to_owned())
+            WarningKind::AttributeValueIsLocked("asciidoc-parser-version".to_owned())
         );
 
         assert_eq!(
@@ -4776,7 +4776,7 @@ mod tests {
 
         assert_eq!(
             doc.warnings().next().unwrap().kind,
-            WarningType::AttributeValueIsLocked("asciidoctor-version".to_owned())
+            WarningKind::AttributeValueIsLocked("asciidoctor-version".to_owned())
         );
 
         assert_eq!(
@@ -4831,7 +4831,7 @@ mod tests {
 
         assert_eq!(
             doc.warnings().next().unwrap().kind,
-            WarningType::AttributeValueIsLocked("asciidoctor".to_owned())
+            WarningKind::AttributeValueIsLocked("asciidoctor".to_owned())
         );
 
         assert_eq!(parser.attribute_value("asciidoctor"), InterpretedValue::Set);
@@ -4927,7 +4927,7 @@ mod tests {
 
         assert_eq!(
             doc.warnings().next().unwrap().kind,
-            WarningType::AttributeValueIsLocked("backend".to_owned())
+            WarningKind::AttributeValueIsLocked("backend".to_owned())
         );
         assert_eq!(
             parser.attribute_value("backend"),

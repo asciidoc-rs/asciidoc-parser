@@ -538,7 +538,7 @@ The following message will also be inserted into the output:
     assert_eq!(warnings.len(), 1);
     assert_eq!(
         warnings[0].kind,
-        WarningType::IncludeFileNotFound("content.adoc".to_owned())
+        WarningKind::IncludeFileNotFound("content.adoc".to_owned())
     );
     assert_eq!(
         warnings[0].location.data(),

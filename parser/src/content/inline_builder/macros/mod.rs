@@ -1321,7 +1321,7 @@ mod tests {
         inlines::{CharRef, InlineNode, Ref, RefVariant},
         parser::{HtmlInlineRenderer, ModificationContext},
         strings::CowStr,
-        warnings::WarningType,
+        warnings::WarningKind,
     };
 
     // Several tests below call `build_for_group` directly rather than going
@@ -1859,8 +1859,8 @@ mod tests {
         assert_eq!(
             builder_warnings,
             [
-                WarningType::UnsafeLinkSchemeRejected("javascript:alert(1)".to_string()),
-                WarningType::DuplicateId("dup".to_string()),
+                WarningKind::UnsafeLinkSchemeRejected("javascript:alert(1)".to_string()),
+                WarningKind::DuplicateId("dup".to_string()),
             ]
         );
     }
@@ -1896,8 +1896,8 @@ mod tests {
         assert_eq!(
             builder_warnings,
             [
-                WarningType::DuplicateId("dup".to_string()),
-                WarningType::UnsafeLinkSchemeRejected("javascript:alert(1)".to_string()),
+                WarningKind::DuplicateId("dup".to_string()),
+                WarningKind::UnsafeLinkSchemeRejected("javascript:alert(1)".to_string()),
             ]
         );
     }

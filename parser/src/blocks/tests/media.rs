@@ -534,7 +534,7 @@ fn warn_macro_attrlist_has_extra_comma() {
                 col: 12,
                 offset: 11,
             },
-            kind: WarningType::EmptyAttributeValue,
+            kind: WarningKind::EmptyAttributeValue,
         }]
     );
 }

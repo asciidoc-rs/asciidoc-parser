@@ -9,7 +9,7 @@ use crate::{
     internal::debug::DebugSliceReference,
     span::MatchedItem,
     strings::CowStr,
-    warnings::{MatchAndWarnings, Warning, WarningType},
+    warnings::{MatchAndWarnings, Warning, WarningKind},
 };
 
 /// A delimited block that can contain other blocks.
@@ -198,7 +198,7 @@ impl<'src> CompoundDelimitedBlock<'src> {
                 let mut warnings = maw_blocks.warnings;
                 warnings.insert(
                     0,
-                    Warning::new(delimiter.item, WarningType::UnterminatedDelimitedBlock),
+                    Warning::new(delimiter.item, WarningKind::UnterminatedDelimitedBlock),
                 );
                 warnings
             } else {
@@ -678,7 +678,7 @@ mod tests {
                         col: 1,
                         offset: 0,
                     },
-                    kind: WarningType::UnterminatedDelimitedBlock,
+                    kind: WarningKind::UnterminatedDelimitedBlock,
                 }]
             );
         }

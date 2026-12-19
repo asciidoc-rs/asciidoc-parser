@@ -674,7 +674,7 @@ fn warn_child_attrlist_has_extra_comma() {
                 col: 12,
                 offset: 29,
             },
-            kind: WarningType::EmptyAttributeValue,
+            kind: WarningKind::EmptyAttributeValue,
         }]
     );
 }

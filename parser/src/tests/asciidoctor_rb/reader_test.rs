@@ -60,7 +60,7 @@
 //! (`ifdef` / `ifndef` / `ifeval` / `endif`, including nesting, the single-line
 //! and long forms, escaping, and the malformed-directive diagnostics). Several
 //! of those diagnostics did not previously exist in the crate; they were added
-//! (see [`WarningType`](crate::warnings::WarningType)) as part of this port so
+//! (see [`WarningKind`](crate::warnings::WarningKind)) as part of this port so
 //! the warning cases could be verified rather than skipped.
 //!
 //! Where the crate's observable result differs from Asciidoctor's, the
@@ -1856,7 +1856,7 @@ fn should_replace_include_directive_that_references_missing_file_with_message() 
     assert_eq!(warnings.len(), 1);
     assert_eq!(
         warnings[0].warning,
-        WarningType::IncludeFileNotFound("fixtures/no-such-file.adoc".to_owned())
+        WarningKind::IncludeFileNotFound("fixtures/no-such-file.adoc".to_owned())
     );
 }
 
@@ -1917,7 +1917,7 @@ fn should_replace_include_directive_that_references_unreadable_file_with_message
     assert_eq!(warnings.len(), 1);
     assert_eq!(
         warnings[0].warning,
-        WarningType::IncludeFileNotReadable("fixtures/chapter-a.adoc".to_owned())
+        WarningKind::IncludeFileNotReadable("fixtures/chapter-a.adoc".to_owned())
     );
 }
 
@@ -1976,7 +1976,7 @@ fn should_replace_include_directive_that_references_undecodable_file_with_messag
     assert_eq!(warnings.len(), 1);
     assert_eq!(
         warnings[0].warning,
-        WarningType::IncludeFileNotDecodable("fixtures/iso-8859-1.txt".to_owned())
+        WarningKind::IncludeFileNotDecodable("fixtures/iso-8859-1.txt".to_owned())
     );
 }
 
@@ -3717,7 +3717,7 @@ fn should_warn_if_specified_tag_is_not_found_in_include_file() {
     assert_eq!(warnings.len(), 1);
     assert_eq!(
         warnings[0].kind,
-        WarningType::IncludeTagNotFound("tag 'no-such-tag'".to_owned())
+        WarningKind::IncludeTagNotFound("tag 'no-such-tag'".to_owned())
     );
     assert_eq!(
         warnings[0].origin,
@@ -3813,7 +3813,7 @@ fn should_warn_if_specified_tags_are_not_found_in_include_file() {
     assert_eq!(warnings.len(), 1);
     assert_eq!(
         warnings[0].kind,
-        WarningType::IncludeTagNotFound("tags 'no-such-tag-b, no-such-tag-a'".to_owned())
+        WarningKind::IncludeTagNotFound("tags 'no-such-tag-b, no-such-tag-a'".to_owned())
     );
     assert_eq!(
         warnings[0].origin,
@@ -3912,7 +3912,7 @@ fn should_warn_if_specified_tag_in_include_file_is_not_closed() {
     assert_eq!(warnings.len(), 1);
     assert_eq!(
         warnings[0].kind,
-        WarningType::IncludeTagUnclosed("'a'".to_owned())
+        WarningKind::IncludeTagUnclosed("'a'".to_owned())
     );
     assert_eq!(
         warnings[0].origin,
@@ -3962,7 +3962,7 @@ fn should_warn_if_end_tag_in_included_file_is_mismatched() {
     assert_eq!(warnings.len(), 1);
     assert_eq!(
         warnings[0].kind,
-        WarningType::IncludeTagMismatchedEnd("'b'".to_owned(), "'a'".to_owned())
+        WarningKind::IncludeTagMismatchedEnd("'b'".to_owned(), "'a'".to_owned())
     );
     assert_eq!(
         warnings[0].origin,
@@ -4011,7 +4011,7 @@ fn should_warn_if_unexpected_end_tag_is_found_in_included_file() {
     assert_eq!(warnings.len(), 1);
     assert_eq!(
         warnings[0].kind,
-        WarningType::IncludeTagUnexpectedEnd("'a'".to_owned())
+        WarningKind::IncludeTagUnexpectedEnd("'a'".to_owned())
     );
     assert_eq!(
         warnings[0].origin,
@@ -4293,7 +4293,7 @@ fn line_is_skipped_by_default_if_target_of_include_directive_resolves_to_empty()
     assert_eq!(warnings.len(), 1);
     assert_eq!(
         warnings[0].warning,
-        WarningType::IncludeFileNotFound("".to_owned())
+        WarningKind::IncludeFileNotFound("".to_owned())
     );
 }
 
@@ -4398,7 +4398,7 @@ fn line_following_dropped_include_is_not_dropped() {
 
     assert_eq!(
         warnings[0].warning,
-        WarningType::IncludeDroppedDueToMissingAttribute(
+        WarningKind::IncludeDroppedDueToMissingAttribute(
             "include::{foodir}/include-file.adoc[]".to_owned()
         )
     );
@@ -4595,7 +4595,7 @@ fn include_directive_should_be_disabled_if_max_include_depth_has_been_exceeded()
     );
 
     assert_eq!(warnings.len(), 1);
-    assert_eq!(warnings[0].warning, WarningType::MaxIncludeDepthExceeded(1));
+    assert_eq!(warnings[0].warning, WarningKind::MaxIncludeDepthExceeded(1));
 
     // The warning's span covers the verbatim directive line, which the source
     // map places at line 3 of `child-include.adoc`.
@@ -4665,7 +4665,7 @@ fn include_directive_should_be_disabled_if_max_include_depth_set_in_nested_conte
     );
 
     assert_eq!(warnings.len(), 1);
-    assert_eq!(warnings[0].warning, WarningType::MaxIncludeDepthExceeded(0));
+    assert_eq!(warnings[0].warning, WarningKind::MaxIncludeDepthExceeded(0));
 }
 
 non_normative!(
@@ -5649,7 +5649,7 @@ fn should_log_warning_if_endif_is_unmatched() {
     assert_eq!(warnings.len(), 1);
     assert_eq!(
         warnings[0].kind,
-        WarningType::UnmatchedConditionalDirective("endif::on-quest[]".to_owned())
+        WarningKind::UnmatchedConditionalDirective("endif::on-quest[]".to_owned())
     );
     assert_eq!(
         warnings[0].origin,
@@ -5699,7 +5699,7 @@ fn should_log_warning_if_endif_is_mismatched() {
     assert_eq!(warnings.len(), 2);
     assert_eq!(
         warnings[0].kind,
-        WarningType::UnterminatedConditionalDirective("ifdef::on-quest[]".to_owned())
+        WarningKind::UnterminatedConditionalDirective("ifdef::on-quest[]".to_owned())
     );
     assert_eq!(
         warnings[0].origin,
@@ -5707,7 +5707,7 @@ fn should_log_warning_if_endif_is_mismatched() {
     );
     assert_eq!(
         warnings[1].kind,
-        WarningType::MismatchedConditionalDirective("endif::on-journey[]".to_owned())
+        WarningKind::MismatchedConditionalDirective("endif::on-journey[]".to_owned())
     );
     assert_eq!(
         warnings[1].origin,
@@ -5758,7 +5758,7 @@ fn should_log_warning_if_endif_contains_text() {
     assert_eq!(warnings.len(), 2);
     assert_eq!(
         warnings[0].kind,
-        WarningType::MalformedConditionalDirective(
+        WarningKind::MalformedConditionalDirective(
             "text not permitted".to_owned(),
             "endif::on-quest[complete!]".to_owned()
         )
@@ -5769,7 +5769,7 @@ fn should_log_warning_if_endif_contains_text() {
     );
     assert_eq!(
         warnings[1].kind,
-        WarningType::UnterminatedConditionalDirective("ifdef::on-quest[]".to_owned())
+        WarningKind::UnterminatedConditionalDirective("ifdef::on-quest[]".to_owned())
     );
     assert_eq!(
         warnings[1].origin,
@@ -6260,7 +6260,7 @@ fn should_warn_if_ifeval_has_target() {
     assert_eq!(warnings.len(), 1);
     assert_eq!(
         warnings[0].kind,
-        WarningType::MalformedConditionalDirective(
+        WarningKind::MalformedConditionalDirective(
             "target not permitted".to_owned(),
             "ifeval::target[1 == 1]".to_owned()
         )
@@ -6304,7 +6304,7 @@ fn should_warn_if_ifeval_has_invalid_expression() {
     assert_eq!(warnings.len(), 1);
     assert_eq!(
         warnings[0].kind,
-        WarningType::MalformedConditionalDirective(
+        WarningKind::MalformedConditionalDirective(
             "invalid expression".to_owned(),
             "ifeval::[1 | 2]".to_owned()
         )
@@ -6350,7 +6350,7 @@ fn should_warn_if_ifeval_is_missing_expression() {
     assert_eq!(warnings.len(), 1);
     assert_eq!(
         warnings[0].kind,
-        WarningType::MalformedConditionalDirective(
+        WarningKind::MalformedConditionalDirective(
             "missing expression".to_owned(),
             "ifeval::[]".to_owned()
         )
@@ -6395,7 +6395,7 @@ fn ifdef_with_no_target_is_ignored() {
     assert_eq!(warnings.len(), 1);
     assert_eq!(
         warnings[0].kind,
-        WarningType::MalformedConditionalDirective(
+        WarningKind::MalformedConditionalDirective(
             "missing target".to_owned(),
             "ifdef::[]".to_owned()
         )
@@ -6513,7 +6513,7 @@ fn should_log_error_with_end_position_if_preprocessor_conditional_directive_is_u
     assert_eq!(warnings.len(), 1);
     assert_eq!(
         warnings[0].kind,
-        WarningType::UnterminatedConditionalDirective("ifdef::not-set[]".to_owned())
+        WarningKind::UnterminatedConditionalDirective("ifdef::not-set[]".to_owned())
     );
     // Reported at the directive's own line (line 2), not the end of the source.
     assert_eq!(
@@ -6561,7 +6561,7 @@ fn should_log_error_with_start_location_if_preprocessor_conditional_directive_is
     assert_eq!(warnings.len(), 1);
     assert_eq!(
         warnings[0].kind,
-        WarningType::UnterminatedConditionalDirective("ifdef::not-set[]".to_owned())
+        WarningKind::UnterminatedConditionalDirective("ifdef::not-set[]".to_owned())
     );
     assert_eq!(
         warnings[0].origin,
@@ -6614,7 +6614,7 @@ fn should_log_error_if_multiple_preprocessor_conditional_directives_are_untermin
     assert_eq!(warnings.len(), 2);
     assert_eq!(
         warnings[0].kind,
-        WarningType::UnterminatedConditionalDirective("ifdef::not-set[]".to_owned())
+        WarningKind::UnterminatedConditionalDirective("ifdef::not-set[]".to_owned())
     );
     assert_eq!(
         warnings[0].origin,
@@ -6622,7 +6622,7 @@ fn should_log_error_if_multiple_preprocessor_conditional_directives_are_untermin
     );
     assert_eq!(
         warnings[1].kind,
-        WarningType::UnterminatedConditionalDirective("ifeval::[1 == 2]".to_owned())
+        WarningKind::UnterminatedConditionalDirective("ifeval::[1 == 2]".to_owned())
     );
     assert_eq!(
         warnings[1].origin,

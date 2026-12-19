@@ -10,7 +10,7 @@ use crate::{
     internal::debug::DebugSliceReference,
     span::MatchedItem,
     strings::CowStr,
-    warnings::{Warning, WarningType},
+    warnings::{Warning, WarningKind},
 };
 
 /// A list contains a sequence of items prefixed with symbol, such as a disc
@@ -196,7 +196,7 @@ impl<'src> ListBlock<'src> {
                         ) {
                             warnings.push(Warning::new(
                                 this_item_marker.span(),
-                                WarningType::ListItemOutOfSequence(expected_text, actual_text),
+                                WarningKind::ListItemOutOfSequence(expected_text, actual_text),
                             ));
                         }
                     }
@@ -301,7 +301,7 @@ impl<'src> ListBlock<'src> {
                 {
                     warnings.push(Warning::new(
                         item.span(),
-                        WarningType::CalloutListItemOutOfSequence(
+                        WarningKind::CalloutListItemOutOfSequence(
                             position as usize,
                             marker_number as usize,
                         ),
@@ -311,7 +311,7 @@ impl<'src> ListBlock<'src> {
                 if !parser.callout_defined(position) {
                     warnings.push(Warning::new(
                         item.span(),
-                        WarningType::NoCalloutFound(position as usize),
+                        WarningKind::NoCalloutFound(position as usize),
                     ));
                 }
             }
@@ -883,8 +883,8 @@ mod tests {
         assert_eq!(
             warning_types,
             vec![
-                &WarningType::NoCalloutFound(1),
-                &WarningType::NoCalloutFound(2),
+                &WarningKind::NoCalloutFound(1),
+                &WarningKind::NoCalloutFound(2),
             ]
         );
     }

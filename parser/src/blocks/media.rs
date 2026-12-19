@@ -10,7 +10,7 @@ use crate::{
     },
     span::MatchedItem,
     strings::CowStr,
-    warnings::{MatchAndWarnings, Warning, WarningType},
+    warnings::{MatchAndWarnings, Warning, WarningKind},
 };
 
 /// A media block is used to represent an image, video, or audio block macro.
@@ -143,7 +143,7 @@ impl<'src> MediaBlock<'src> {
         let Some(colons) = name.after.take_prefix("::") else {
             return MatchAndWarnings {
                 item: None,
-                warnings: vec![Warning::new(name.after, WarningType::MacroMissingSeparator)],
+                warnings: vec![Warning::new(name.after, WarningKind::MacroMissingSeparator)],
             };
         };
 
@@ -155,7 +155,7 @@ impl<'src> MediaBlock<'src> {
                 item: None,
                 warnings: vec![Warning::new(
                     target.after,
-                    WarningType::MediaMacroMissingTarget,
+                    WarningKind::MediaMacroMissingTarget,
                 )],
             };
         }
@@ -182,7 +182,7 @@ impl<'src> MediaBlock<'src> {
                 item: None,
                 warnings: vec![Warning::new(
                     target.after,
-                    WarningType::MacroMissingAttributeList,
+                    WarningKind::MacroMissingAttributeList,
                 )],
             };
         };
@@ -549,7 +549,7 @@ mod tests {
                     col: 6,
                     offset: 5,
                 },
-                kind: WarningType::MacroMissingSeparator,
+                kind: WarningKind::MacroMissingSeparator,
             }]
         );
     }
@@ -573,7 +573,7 @@ mod tests {
                     col: 21,
                     offset: 20,
                 },
-                kind: WarningType::MacroMissingAttributeList,
+                kind: WarningKind::MacroMissingAttributeList,
             }]
         );
     }
@@ -637,7 +637,7 @@ mod tests {
                     col: 8,
                     offset: 7,
                 },
-                kind: WarningType::MediaMacroMissingTarget,
+                kind: WarningKind::MediaMacroMissingTarget,
             }]
         );
     }
@@ -973,7 +973,7 @@ mod tests {
                     col: 12,
                     offset: 11,
                 },
-                kind: WarningType::EmptyAttributeValue,
+                kind: WarningKind::EmptyAttributeValue,
             }]
         );
     }
@@ -985,7 +985,7 @@ mod tests {
             blocks::{MediaBlock, media::TargetResolution, metadata::BlockMetadata},
             parser::ModificationContext,
             tests::prelude::*,
-            warnings::WarningType,
+            warnings::WarningKind,
         };
 
         /// Parses `input` as a media block and resolves its target against
@@ -1056,7 +1056,7 @@ mod tests {
             assert_eq!(warnings.len(), 1);
             assert_eq!(
                 warnings[0].warning,
-                WarningType::SkippingReferenceToMissingAttribute("missing".to_string())
+                WarningKind::SkippingReferenceToMissingAttribute("missing".to_string())
             );
         }
 
@@ -1091,7 +1091,7 @@ mod tests {
             assert_eq!(warnings.len(), 1);
             assert_eq!(
                 warnings[0].warning,
-                WarningType::SkippingReferenceToMissingAttribute("missing".to_string())
+                WarningKind::SkippingReferenceToMissingAttribute("missing".to_string())
             );
         }
 

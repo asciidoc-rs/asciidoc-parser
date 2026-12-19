@@ -222,7 +222,7 @@ If you want the processor to recognize a closing delimiter, it must be the same 
                         col: 1,
                         offset: 0,
                     },
-                    kind: WarningType::UnterminatedDelimitedBlock,
+                    kind: WarningKind::UnterminatedDelimitedBlock,
                 },
                 Warning {
                     location: Span {
@@ -231,7 +231,7 @@ If you want the processor to recognize a closing delimiter, it must be the same 
                         col: 1,
                         offset: 93,
                     },
-                    kind: WarningType::UnterminatedDelimitedBlock,
+                    kind: WarningKind::UnterminatedDelimitedBlock,
                 },
             ],
             source_map: SourceMap(&[]),

@@ -238,7 +238,7 @@ fn unterminated_table_warns() {
 
     assert!(maw.warnings.iter().any(|w| matches!(
         w.kind,
-        crate::warnings::WarningType::UnterminatedDelimitedBlock
+        crate::warnings::WarningKind::UnterminatedDelimitedBlock
     )));
 }
 
@@ -1271,7 +1271,7 @@ fn cell_span_exceeding_columns_drops_overrunning_row() {
 
     assert!(maw.warnings.iter().any(|w| matches!(
         w.kind,
-        crate::warnings::WarningType::TableCellExceedsColumnCount
+        crate::warnings::WarningKind::TableCellExceedsColumnCount
     )));
 
     let table = match maw.item.unwrap().item {
@@ -1303,7 +1303,7 @@ fn row_fully_covered_by_rowspans_drops_following_cell() {
             .iter()
             .filter(|w| matches!(
                 w.kind,
-                crate::warnings::WarningType::TableCellExceedsColumnCount
+                crate::warnings::WarningKind::TableCellExceedsColumnCount
             ))
             .count(),
         1
@@ -1313,7 +1313,7 @@ fn row_fully_covered_by_rowspans_drops_following_cell() {
             .iter()
             .filter(|w| matches!(
                 w.kind,
-                crate::warnings::WarningType::TableIncompleteRowAtEndOfTable
+                crate::warnings::WarningKind::TableIncompleteRowAtEndOfTable
             ))
             .count(),
         1
@@ -1353,7 +1353,7 @@ fn dropped_overrunning_cell_keeps_its_rowspan_carryover() {
             .iter()
             .filter(|w| matches!(
                 w.kind,
-                crate::warnings::WarningType::TableCellExceedsColumnCount
+                crate::warnings::WarningKind::TableCellExceedsColumnCount
             ))
             .count(),
         2
@@ -1380,7 +1380,7 @@ fn huge_row_span_factor_does_not_overallocate() {
 
     assert!(maw.warnings.iter().any(|w| matches!(
         w.kind,
-        crate::warnings::WarningType::TableCellExceedsColumnCount
+        crate::warnings::WarningKind::TableCellExceedsColumnCount
     )));
 
     let table = match maw.item.unwrap().item {
@@ -1485,13 +1485,13 @@ fn parse_table_with_warnings(source: &str) -> (TableBlock<'_>, Vec<crate::warnin
 }
 
 /// Return the source text of every
-/// [`TableColumnCountClamped`](crate::warnings::WarningType::TableColumnCountClamped)
+/// [`TableColumnCountClamped`](crate::warnings::WarningKind::TableColumnCountClamped)
 /// warning, asserting that each one names the 1,000-column limit.
 fn column_clamp_sources<'src>(warnings: &[crate::warnings::Warning<'src>]) -> Vec<&'src str> {
     warnings
         .iter()
         .filter_map(|w| match w.kind {
-            crate::warnings::WarningType::TableColumnCountClamped(limit) => {
+            crate::warnings::WarningKind::TableColumnCountClamped(limit) => {
                 assert_eq!(limit, 1_000);
                 Some(w.location.data())
             }
@@ -1600,7 +1600,7 @@ fn colspan_just_past_cols_limit_still_overruns() {
 
     assert!(warnings.iter().any(|w| matches!(
         w.kind,
-        crate::warnings::WarningType::TableCellExceedsColumnCount
+        crate::warnings::WarningKind::TableCellExceedsColumnCount
     )));
     assert!(column_clamp_sources(&warnings).is_empty());
 
@@ -1618,7 +1618,7 @@ fn huge_colspan_with_small_cols_still_overruns() {
 
     assert!(warnings.iter().any(|w| matches!(
         w.kind,
-        crate::warnings::WarningType::TableCellExceedsColumnCount
+        crate::warnings::WarningKind::TableCellExceedsColumnCount
     )));
 
     let rows: Vec<_> = table.body_rows().iter().map(row_text).collect();
@@ -1656,7 +1656,7 @@ fn huge_cols_count_on_nested_table_is_clamped_issue_1444() {
 
     assert!(doc.warnings().any(|w| matches!(
         w.kind,
-        crate::warnings::WarningType::TableColumnCountClamped(1_000)
+        crate::warnings::WarningKind::TableColumnCountClamped(1_000)
     )));
 }
 
@@ -1718,7 +1718,7 @@ fn csv_lone_quote_is_unclosed_and_empty_with_warning() {
 
     assert!(maw.warnings.iter().any(|w| matches!(
         w.kind,
-        crate::warnings::WarningType::TableCsvDataHasUnclosedQuote
+        crate::warnings::WarningKind::TableCsvDataHasUnclosedQuote
     )));
 
     let table = match maw.item.unwrap().item {

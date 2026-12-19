@@ -200,7 +200,7 @@ mod parse {
                     col: 1,
                     offset: 0,
                 },
-                kind: WarningType::UnterminatedDelimitedBlock,
+                kind: WarningKind::UnterminatedDelimitedBlock,
             }]
         );
     }
@@ -1080,7 +1080,7 @@ mod fenced {
                     col: 1,
                     offset: 0,
                 },
-                kind: WarningType::UnterminatedDelimitedBlock,
+                kind: WarningKind::UnterminatedDelimitedBlock,
             }]
         );
     }
@@ -1123,7 +1123,7 @@ mod fenced {
                     col: 1,
                     offset: 0,
                 },
-                kind: WarningType::UnterminatedDelimitedBlock,
+                kind: WarningKind::UnterminatedDelimitedBlock,
             }]
         );
     }
@@ -1167,7 +1167,7 @@ mod fenced {
                     col: 1,
                     offset: 0,
                 },
-                kind: WarningType::UnterminatedDelimitedBlock,
+                kind: WarningKind::UnterminatedDelimitedBlock,
             }]
         );
     }
@@ -1476,12 +1476,12 @@ mod verbatim_indent {
     use crate::{
         Parser,
         blocks::{FindBlocks, IsBlock},
-        warnings::{Warning, WarningType},
+        warnings::{Warning, WarningKind},
     };
 
     /// The rendered content of the document's only block, plus the kinds of
     /// every warning the parse recorded.
-    fn parse(source: &str) -> (String, Vec<WarningType>) {
+    fn parse(source: &str) -> (String, Vec<WarningKind>) {
         let doc = Parser::default().parse(source);
         let block = doc.child_blocks().next().unwrap();
         let content = block.rendered_html_content().unwrap().to_string();
@@ -1562,7 +1562,7 @@ mod verbatim_indent {
     fn unterminated_block_honors_indent() {
         let (content, warnings) = parse("[indent=0]\n----\n  a\n    b\n");
         assert_eq!(content, "a\n  b");
-        assert_eq!(warnings, vec![WarningType::UnterminatedDelimitedBlock]);
+        assert_eq!(warnings, vec![WarningKind::UnterminatedDelimitedBlock]);
     }
 
     #[test]
@@ -1571,7 +1571,7 @@ mod verbatim_indent {
         assert_eq!(content, format!("{}a", " ".repeat(256)));
         assert_eq!(
             warnings,
-            vec![WarningType::IndentWidthClamped("indent".to_string(), 256)]
+            vec![WarningKind::IndentWidthClamped("indent".to_string(), 256)]
         );
     }
 
@@ -1585,8 +1585,8 @@ mod verbatim_indent {
         assert_eq!(
             warnings,
             vec![
-                WarningType::IndentWidthClamped("tabsize".to_string(), 256),
-                WarningType::IndentWidthClamped("indent".to_string(), 256),
+                WarningKind::IndentWidthClamped("tabsize".to_string(), 256),
+                WarningKind::IndentWidthClamped("indent".to_string(), 256),
             ]
         );
     }
@@ -1597,8 +1597,8 @@ mod verbatim_indent {
         assert_eq!(
             warnings,
             vec![
-                WarningType::UnterminatedDelimitedBlock,
-                WarningType::IndentWidthClamped("indent".to_string(), 256),
+                WarningKind::UnterminatedDelimitedBlock,
+                WarningKind::IndentWidthClamped("indent".to_string(), 256),
             ]
         );
     }
@@ -2456,12 +2456,12 @@ mod unterminated {
         blocks::{Block, FindBlocks, IsBlock},
         content::SubstitutionGroup,
         inlines::InlineNode,
-        warnings::WarningType,
+        warnings::WarningKind,
     };
 
     /// Parses `source` and returns its first block's rendered content and
     /// substitution group, along with the document's warning kinds.
-    fn parse(source: &str) -> (String, SubstitutionGroup, Vec<WarningType>) {
+    fn parse(source: &str) -> (String, SubstitutionGroup, Vec<WarningKind>) {
         let doc = Parser::default().parse(source);
         let Block::RawDelimited(block) = doc.child_blocks().next().unwrap() else {
             panic!("expected a raw delimited block");
@@ -2495,7 +2495,7 @@ mod unterminated {
 
         assert_eq!(
             doc.warnings().map(|w| w.kind.clone()).collect::<Vec<_>>(),
-            vec![WarningType::UnterminatedDelimitedBlock]
+            vec![WarningKind::UnterminatedDelimitedBlock]
         );
     }
 
@@ -2509,7 +2509,7 @@ mod unterminated {
             group,
             SubstitutionGroup::Custom(vec![crate::content::SubstitutionStep::AttributeReferences])
         );
-        assert_eq!(warnings, vec![WarningType::UnterminatedDelimitedBlock]);
+        assert_eq!(warnings, vec![WarningKind::UnterminatedDelimitedBlock]);
     }
 
     #[test]
@@ -2517,7 +2517,7 @@ mod unterminated {
         let (rendered, _, warnings) = parse("....\n\n\n<a> & {empty}\n\n\n");
 
         assert_eq!(rendered, "&lt;a&gt; &amp; {empty}");
-        assert_eq!(warnings, vec![WarningType::UnterminatedDelimitedBlock]);
+        assert_eq!(warnings, vec![WarningKind::UnterminatedDelimitedBlock]);
 
         // A line that only becomes blank through substitution goes too.
         let (rendered, _, _) = parse("[subs=\"attributes\"]\n....\n{empty}\n\nx\n\n{empty}\n");
@@ -2545,7 +2545,7 @@ mod unterminated {
             assert_eq!(u_group, t_group, "substitution group: {unterminated:?}");
             assert_eq!(
                 u_warnings,
-                vec![WarningType::UnterminatedDelimitedBlock],
+                vec![WarningKind::UnterminatedDelimitedBlock],
                 "warnings: {unterminated:?}"
             );
             assert!(t_warnings.is_empty(), "warnings: {terminated:?}");
@@ -2569,7 +2569,7 @@ mod unterminated {
             assert_eq!(group, SubstitutionGroup::None, "group: {source:?}");
             assert_eq!(
                 warnings,
-                vec![WarningType::UnterminatedDelimitedBlock],
+                vec![WarningKind::UnterminatedDelimitedBlock],
                 "warnings: {source:?}"
             );
         }

@@ -171,7 +171,7 @@ The block metadata (block attribute and anchor lines) goes above the opening del
                 col: 1,
                 offset: 0,
             },
-            kind: WarningType::UnterminatedDelimitedBlock,
+            kind: WarningKind::UnterminatedDelimitedBlock,
         },]
     );
 }

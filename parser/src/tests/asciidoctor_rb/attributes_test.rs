@@ -515,7 +515,7 @@ mod assignment {
         assert_eq!(warnings.len(), 1);
         assert_eq!(
             warnings[0].kind,
-            WarningType::SkippingReferenceToMissingAttribute("version".to_string())
+            WarningKind::SkippingReferenceToMissingAttribute("version".to_string())
         );
     }
 
@@ -556,7 +556,7 @@ mod assignment {
         assert_eq!(warnings.len(), 1);
         assert_eq!(
             warnings[0].kind,
-            WarningType::SkippingReferenceToMissingAttribute("version".to_string())
+            WarningKind::SkippingReferenceToMissingAttribute("version".to_string())
         );
     }
 
@@ -1923,7 +1923,7 @@ mod interpolation {
         assert_eq!(warnings.len(), 1);
         assert_eq!(
             warnings[0].kind,
-            WarningType::SkippingReferenceToMissingAttribute("foobarbaz".to_string())
+            WarningKind::SkippingReferenceToMissingAttribute("foobarbaz".to_string())
         );
         assert_eq!(warnings[0].location.line(), 4);
     }
@@ -2329,7 +2329,7 @@ mod interpolation {
 
         let warnings: Vec<_> = doc.warnings().collect();
         assert_eq!(warnings.len(), 1);
-        assert_eq!(warnings[0].kind, WarningType::UnterminatedDelimitedBlock);
+        assert_eq!(warnings[0].kind, WarningKind::UnterminatedDelimitedBlock);
         assert_eq!(warnings[0].location.line(), 3);
     }
 
