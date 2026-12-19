@@ -12,6 +12,116 @@ From 1.0.0 on, see the "Stability and versioning" section of the [README](README
 ## [0.33.0](https://github.com/asciidoc-rs/asciidoc-parser/compare/v0.32.0...v0.33.0)
 _19 December 2026_
 
+### Breaking changes
+
+This release finishes the API cleanup before 1.0. Most of the changes are renames or signature changes that the compiler points out. Parse results and rendered HTML are unchanged except for the behavior change listed at the end. To move from 0.32.x:
+
+#### Renamed and removed items
+
+* **Renamed accessors** ([#1618](https://github.com/asciidoc-rs/asciidoc-parser/pull/1618), [#1620](https://github.com/asciidoc-rs/asciidoc-parser/pull/1620)). The behavior is the same.
+  * `Content::rendered_html()` → `Content::rendered()`, and `IsBlock::rendered_html_content()` → `IsBlock::rendered_content()`. They return the output of the parser's inline renderer, which is HTML unless you installed a custom one.
+  * `type_()` → `kind()` on `Break`, `ListBlock`, `MediaBlock` and `QuoteBlock`.
+  * `BuiltInContext::from_str(name)` → `BuiltInContext::from_name(name)`. It still returns `Option`.
+* **`warnings::WarningType` is now `warnings::WarningKind`** ([#1620](https://github.com/asciidoc-rs/asciidoc-parser/pull/1620)). There is no deprecated alias. Its `Debug` output now spells the type `WarningKind::…`.
+* **Items that are no longer public** ([#1620](https://github.com/asciidoc-rs/asciidoc-parser/pull/1620)):
+  * `parser::AllowableValue`.
+  * `Attrlist::empty(span)`.
+  * `Parser::resolve_show_title()`. Use `Document::show_title()`.
+  * `QuoteBlock::blocks()`. Use `child_blocks()`, as for every other block type.
+* **Removed `From` impls** ([#1620](https://github.com/asciidoc-rs/asciidoc-parser/pull/1620)). `impl From<Span<'src>> for Content<'src>` is gone. `impl From<Cow<'_, char>> for CowStr<'_>` is gone too; use `CowStr::from(c)` with the `char` itself.
+* **`ChildBlocks` has two lifetimes** ([#1619](https://github.com/asciidoc-rs/asciidoc-parser/pull/1619)). Replace `ChildBlocks<'_>` with `ChildBlocks<'_, '_>`. In return, the inherent `child_blocks()` on `SectionBlock`, `ListBlock`, `ListItem`, `AdmonitionBlock`, `Preamble`, `CompoundDelimitedBlock` and the leaf and table blocks now yields `&Block<'src>`, so helpers that return a child's `Span<'src>` compile.
+
+#### `#[non_exhaustive]` enums, structs and variants
+
+* **Enums** ([#1625](https://github.com/asciidoc-rs/asciidoc-parser/pull/1625)). A `match` on any of these outside the crate now needs a `_ =>` arm: `SectionType`, `SimpleBlockStyle`, `ContentModel`, `ListItemMarker`, `StemNotation`, `CalloutGuard`, `Fidelity` and `RawOrigin`. For `RawOrigin`, match the origins you can vouch for (such as `Passthrough`) and treat the `_` arm like `Substitution`: raw output of unknown source.
+* **Struct** ([#1625](https://github.com/asciidoc-rs/asciidoc-parser/pull/1625)). `ReferenceWarning` can no longer be built with a struct literal or destructured without `..` outside the crate.
+* **Struct variants** ([#1625](https://github.com/asciidoc-rs/asciidoc-parser/pull/1625)). Patterns on `InlineNode::Text`, `InlineNode::CharRef`, `InlineNode::Raw`, `InlineNode::LineBreak`, `UiKind::Menu` and `ListItemMarker::DefinedTerm` must end with `..`.
+* **`WarningKind` payloads have named fields** ([#1625](https://github.com/asciidoc-rs/asciidoc-parser/pull/1625)). Every variant that carries data now uses named fields (such as `id`, `target`, `limit` and `expected`/`actual`) and is `#[non_exhaustive]`. The `Display` messages are unchanged; the `Debug` output now has the struct form.
+
+  ```rust
+  // 0.32.x
+  WarningType::DuplicateId(id) => …
+  WarningType::ListItemOutOfSequence(expected, actual) => …
+
+  // 0.33.0
+  WarningKind::DuplicateId { id, .. } => …
+  WarningKind::ListItemOutOfSequence { expected, actual, .. } => …
+  ```
+
+#### Attribute lookups
+
+* **`attribute_value` returns `Cow<'_, InterpretedValue>`** ([#1621](https://github.com/asciidoc-rs/asciidoc-parser/pull/1621)). This applies to `Parser`, `Document`, `AsciiDocCell`, `RenderContext`, `IncludeContext`, `DocinfoContext`, `ImageContext` and `SvgContext`. Stored values are borrowed instead of cloned. `assert_eq!` against an `InterpretedValue` still compiles, in either order. Otherwise:
+  * To match on the variant, write `match &*value { … }`.
+  * To keep the value past the borrow, call `.into_owned()`.
+  * The new `InterpretedValue::as_str() -> Option<&str>` and `InterpretedValue::is_set() -> bool` often replace a `match`, and work directly on the `Cow`.
+* **Attribute and option names are `&str`** ([#1621](https://github.com/asciidoc-rs/asciidoc-parser/pull/1621)). `attribute_value`, `has_attribute` and `is_attribute_set` on the same eight types, and `Attrlist::has_option`, take `name: &str` instead of a generic `N: AsRef<str>`. Pass `&name` where you passed a `String`. Code that named the type parameter, as in `attribute_value::<&str>(..)`, must drop it.
+
+  ```rust
+  // 0.32.x
+  if let InterpretedValue::Value(v) = doc.attribute_value(name) { use_it(v); }
+
+  // 0.33.0
+  if let Some(v) = doc.attribute_value(&name).as_str() { use_it(v); }
+  ```
+
+* **Read a parsed document's attributes from `Document`, not `Parser`** ([#1624](https://github.com/asciidoc-rs/asciidoc-parser/pull/1624)). No signature changed here, but `Parser::attribute_value`, `has_attribute`, `is_attribute_set` and `apply_substitutions` are now specified only for the configured baseline (built-in defaults and attributes set through the builder API). What they report for an attribute the last parsed document assigned is unspecified and may change in a later release. Use `Document::attribute_value` and friends, and the new `Document::apply_substitutions(&parser, text, group)` to run substitutions against a document's final attributes.
+
+#### Handler and renderer traits
+
+* **`InlineRenderer` methods take their arguments in one order** ([#1622](https://github.com/asciidoc-rs/asciidoc-parser/pull/1622)): the node (or value or params struct), then any already-rendered children, then `&RenderContext`, then `dest`. Most methods gain a `context` argument:
+
+  | Method | 0.32.x | 0.33.0 |
+  |---|---|---|
+  | `render_special_character` | `(type_, dest)` | `(type_, context, dest)` |
+  | `render_styled` | `(styled, body, dest)` | `(styled, body, context, dest)` |
+  | `render_stem` | `(stem, dest)` | `(stem, context, dest)` |
+  | `render_character_replacement` | `(type_, dest)` | `(type_, context, dest)` |
+  | `render_line_break` | `(dest)` | `(context, dest)` |
+  | `render_link` | `(link, link_text, dest)` | `(link, link_text, context, dest)` |
+  | `render_anchor` | `(anchor, reftext, dest)` | `(anchor, reftext, context, dest)` |
+  | `render_xref` | `(params, dest)` | `(params, context, dest)` |
+  | `render_index_term` | `(index_term, visible_term, dest)` | `(index_term, visible_term, context, dest)` |
+  | `render_footnote` | `(footnote, dest)` | `(footnote, context, dest)` |
+  | `image_uri` | `(target, context, asset_dir_key)` | `(target, asset_dir_key, context)` |
+
+  `render_image`, `render_icon`, `render_callout` and `icon_uri` are unchanged. `XrefRenderParams::roles` is now `&[CowStr<'_>]` instead of `&[String]`.
+
+* **`render_button`, `render_keyboard` and `render_menu` are replaced by `render_ui`** ([#1622](https://github.com/asciidoc-rs/asciidoc-parser/pull/1622)). It receives the `Ui` node and matches on `ui.kind`. Pass the kinds you don't handle on to `HtmlInlineRenderer`, as you would for `render_styled`.
+
+  ```rust
+  // 0.32.x
+  fn render_button(&self, text: &str, dest: &mut String) { … }
+  fn render_keyboard(&self, keys: &[CowStr<'_>], dest: &mut String) { … }
+
+  // 0.33.0
+  fn render_ui(&self, ui: &Ui<'_>, context: &RenderContext, dest: &mut String) {
+      match &ui.kind {
+          UiKind::Button(text) => { … }
+          _ => HtmlInlineRenderer::default().render_ui(ui, context, dest),
+      }
+  }
+  ```
+
+* **`ImageFileHandler` and `SvgFileHandler` take a context struct** ([#1622](https://github.com/asciidoc-rs/asciidoc-parser/pull/1622)), like the include and docinfo handlers. Read the target with `context.target()`. The context also has `attribute_value`, `has_attribute`, `is_attribute_set` and `safe_mode`. The return types are unchanged. A custom renderer that calls a handler itself can build the argument with `ImageContext::new(target, render_context)` or `SvgContext::new(target, render_context)`.
+
+  ```rust
+  // 0.32.x
+  fn resolve_image(&self, target: &str, context: &RenderContext) -> Option<Vec<u8>>;
+  fn resolve_svg(&self, target: &str, context: &RenderContext) -> Option<String>;
+
+  // 0.33.0
+  fn resolve_image(&self, context: &ImageContext<'_>) -> Option<Vec<u8>>;
+  fn resolve_svg(&self, context: &SvgContext<'_>) -> Option<String>;
+  ```
+
+#### Auto traits
+
+* `Catalog`, `FootnoteEntry` and `CatalogResolver` no longer implement `UnwindSafe` and `RefUnwindSafe`, because a footnote now keeps the render context it was written in, which holds the parser's handlers ([#1622](https://github.com/asciidoc-rs/asciidoc-parser/pull/1622)). Wrap values in `std::panic::AssertUnwindSafe` if you pass them to `catch_unwind`.
+
+#### Behavior changes
+
+* **`IsBlock::title()` on a `Document` returns the header's title** ([#1623](https://github.com/asciidoc-rs/asciidoc-parser/pull/1623)). It used to return `None` always. It now returns `Header::title()`, subtitle included, and ignores a `:title:` override, which `Document::doctitle()` still applies. `title_source()` and `title_content()` remain `None` for a document; use `Header::title_source()` and `Header::title_inlines()`.
+
 ### Added
 
 * Make Parser configuration-only and add Document::apply_substitutions ([#1624](https://github.com/asciidoc-rs/asciidoc-parser/pull/1624))
