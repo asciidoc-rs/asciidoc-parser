@@ -9,6 +9,49 @@ As of January 2026 and until the 1.0.0 version is released, I will only make min
 
 From 1.0.0 on, see the "Stability and versioning" section of the [README](README.md#stability-and-versioning) for what the semver guarantee covers (the Rust API) and what it does not (parse output, warnings, resource-limit defaults and text formats), and for the MSRV policy.
 
+## [0.33.0](https://github.com/asciidoc-rs/asciidoc-parser/compare/v0.32.0...v0.33.0)
+_19 December 2026_
+
+### Added
+
+* Make Parser configuration-only and add Document::apply_substitutions ([#1624](https://github.com/asciidoc-rs/asciidoc-parser/pull/1624))
+* Add Display for Warning and ReferenceWarning ([#1617](https://github.com/asciidoc-rs/asciidoc-parser/pull/1617))
+* Resolve linenums and language precedence on source blocks ([#1573](https://github.com/asciidoc-rs/asciidoc-parser/pull/1573))
+
+### Documented
+
+* Document what the semver guarantee covers after 1.0 ([#1616](https://github.com/asciidoc-rs/asciidoc-parser/pull/1616))
+
+### Fixed
+
+* Keep the source lifetime through inherent child_blocks() accessors ([#1619](https://github.com/asciidoc-rs/asciidoc-parser/pull/1619))
+* Return the header's title from IsBlock::title for Document ([#1623](https://github.com/asciidoc-rs/asciidoc-parser/pull/1623))
+* Drop callouts from a block's modified subs when it has none ([#1594](https://github.com/asciidoc-rs/asciidoc-parser/pull/1594))
+* Make the linear-time tests robust to load on the test runner ([#1605](https://github.com/asciidoc-rs/asciidoc-parser/pull/1605))
+* Normalize CRLF line endings in delimited verse block content ([#1603](https://github.com/asciidoc-rs/asciidoc-parser/pull/1603))
+* Apply specialcharacters and replacements subs to block image alt text ([#1591](https://github.com/asciidoc-rs/asciidoc-parser/pull/1591))
+* Apply substitutions to the content of an unterminated raw block ([#1602](https://github.com/asciidoc-rs/asciidoc-parser/pull/1602))
+* Normalize CRLF line endings in table cell content ([#1604](https://github.com/asciidoc-rs/asciidoc-parser/pull/1604))
+* Strip leading and trailing blank lines from verbatim and raw blocks ([#1595](https://github.com/asciidoc-rs/asciidoc-parser/pull/1595))
+* Keep inline markup in block titles in the test renderer ([#1593](https://github.com/asciidoc-rs/asciidoc-parser/pull/1593))
+* Drop a standalone line comment instead of an empty paragraph ([#1592](https://github.com/asciidoc-rs/asciidoc-parser/pull/1592))
+* Render discrete headings as bare hN.discrete in the test DOM ([#1590](https://github.com/asciidoc-rs/asciidoc-parser/pull/1590))
+* Normalize CRLF line endings in verbatim block content ([#1598](https://github.com/asciidoc-rs/asciidoc-parser/pull/1598))
+* Add MathJax delimiters to stem block content in the test renderer ([#1597](https://github.com/asciidoc-rs/asciidoc-parser/pull/1597))
+* Render raw delimited and media block titles once in the test virtual DOM ([#1599](https://github.com/asciidoc-rs/asciidoc-parser/pull/1599))
+* Strip indentation like Asciidoctor in paragraphs and list text ([#1578](https://github.com/asciidoc-rs/asciidoc-parser/pull/1578))
+* Stop a continuation verbatim paragraph at a sibling list marker ([#1577](https://github.com/asciidoc-rs/asciidoc-parser/pull/1577))
+* End an indented block below an attached list block at list items ([#1576](https://github.com/asciidoc-rs/asciidoc-parser/pull/1576))
+* Keep a line that follows an attached block inside its list item ([#1575](https://github.com/asciidoc-rs/asciidoc-parser/pull/1575))
+* Render source/listing paragraphs and pre.highlight in the test virtual DOM ([#1571](https://github.com/asciidoc-rs/asciidoc-parser/pull/1571))
+* Parse fenced code block info string like Asciidoctor ([#1572](https://github.com/asciidoc-rs/asciidoc-parser/pull/1572))
+
+### Updated dependencies
+
+* Return borrowed attribute values and take &str attribute names ([#1621](https://github.com/asciidoc-rs/asciidoc-parser/pull/1621))
+* Make InlineRenderer and file-handler signatures uniform ([#1622](https://github.com/asciidoc-rs/asciidoc-parser/pull/1622))
+* Rename rendered_html accessors to format-neutral names ([#1618](https://github.com/asciidoc-rs/asciidoc-parser/pull/1618))
+
 ## [0.32.0](https://github.com/asciidoc-rs/asciidoc-parser/compare/v0.31.3...v0.32.0)
 _18 December 2026_
 
