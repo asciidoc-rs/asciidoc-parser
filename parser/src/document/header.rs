@@ -381,6 +381,7 @@ impl<'src> Header<'src> {
                     implicit_doctitle_str = Some(existing.clone());
                     title = Some(existing.clone());
                 } else {
+                    let footnotes = parser.footnote_checkpoint();
                     let built = build_title(title_span, parser);
                     let title_str = built.content.rendered_owned();
 
@@ -404,7 +405,15 @@ impl<'src> Header<'src> {
                     // a `{` behind), has no re-resolution coming, so this
                     // build's diagnostics and registrations are committed
                     // immediately instead.
-                    if !title_str.contains('{') {
+                    //
+                    // A footnote, though, is defined (numbered and cataloged)
+                    // while the tree is built, not deferred, so when the title
+                    // is going to be built again its footnotes are discarded
+                    // here, leaving the later build to define them once
+                    // (#1638).
+                    if title_str.contains('{') {
+                        parser.roll_back_footnotes(footnotes);
+                    } else {
                         title_content = Some(commit_title_side_effects(built, parser));
                     }
 
@@ -492,11 +501,11 @@ impl<'src> Header<'src> {
             // `AttributeReferences` resolves — and advances — a counter
             // directive as part of building the tree itself (not as a
             // deferred registration), so a second build always re-advances
-            // it, whichever substitution group runs it. A footnote shares
-            // that shape: its assigned number and catalog entry are also
-            // written during the tree build, not deferred, so
-            // `= {project-name} footnote:[…]` still defines the footnote
-            // twice.
+            // it, whichever substitution group runs it. Asciidoctor, too,
+            // advances such a counter twice. A footnote shares that shape
+            // (its number and catalog entry are written during the tree
+            // build), but Asciidoctor defines it only once, so the eager
+            // build above discards its footnotes when this rebuild is coming.
             //
             // What *is* fixed here is the wider blast radius the `Macros`
             // step alone introduced: an inline macro's own recognition side
@@ -2153,22 +2162,25 @@ mod tests {
     }
 
     #[test]
-    fn title_with_footnote_and_later_defined_reference_still_double_registers() {
-        // Same residual edge as the counter case above, for a footnote: its
-        // assigned number and catalog entry are also written during the
-        // tree build rather than deferred, so a title mixing a footnote with
-        // a later-defined reference still defines it twice.
-        let doc = Parser::default()
-            .parse("= {project-name} footnote:[a note]\n:project-name: ACME\n\ncontent");
-
-        assert_eq!(
-            doc.catalog()
-                .footnotes()
-                .iter()
-                .map(|f| f.text.as_str())
-                .collect::<Vec<_>>(),
-            ["a note", "a note"]
+    fn title_with_footnote_and_later_defined_reference_registers_once() {
+        // Unlike the counter case above, a footnote in a title that is built
+        // twice is defined only once, as in Asciidoctor (#1638): the first
+        // build's footnote is discarded when the title is going to be built
+        // again, so the second build numbers it `1` as well.
+        let doc = Parser::default().parse(
+            "= {project-name} footnote:[a note]\n:project-name: ACME\n\ncontent footnote:[body]",
         );
+
+        let footnotes: Vec<_> = doc
+            .catalog()
+            .footnotes()
+            .iter()
+            .map(|f| (f.index.as_str(), f.text.as_str()))
+            .collect();
+
+        assert_eq!(footnotes, [("1", "a note"), ("2", "body")]);
+        assert!(doc.header().title().unwrap().starts_with("ACME"));
+        assert!(doc.header().title().unwrap().contains(">1</a>"));
     }
 
     #[test]

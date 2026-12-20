@@ -713,6 +713,15 @@ pub(crate) struct LookAheadCheckpoint {
     attribute_expansion: AttributeExpansionBudget,
 }
 
+/// The footnote state recorded before a substitution whose footnotes may have
+/// to be discarded. See [`Parser::footnote_checkpoint`].
+#[derive(Debug)]
+pub(crate) struct FootnoteCheckpoint {
+    catalog: CatalogCheckpoint,
+    counter: Option<String>,
+    locked_counter: Option<String>,
+}
+
 /// A warning whose location is already resolved to an originating
 /// `(file, line)`, independent of any source map.
 ///
@@ -2425,6 +2434,50 @@ impl Parser {
         self.catalog.borrow_mut().roll_back(checkpoint.catalog);
         self.truncate_substitution_warnings(checkpoint.substitution_warnings);
         self.attribute_expansion.set(checkpoint.attribute_expansion);
+    }
+
+    /// Records the footnote state — the catalog's registrations and the
+    /// `footnote-number` counter — so that the footnotes a substitution defines
+    /// can be [discarded](Self::roll_back_footnotes) when that substitution is
+    /// going to be run again.
+    ///
+    /// Unlike [`look_ahead_checkpoint`](Self::look_ahead_checkpoint) this
+    /// leaves every other counter alone: the document title is substituted a
+    /// second time when it references an attribute defined later in the
+    /// header, and Asciidoctor then advances a `{counter:…}` in it twice too,
+    /// but defines its footnote only once.
+    pub(crate) fn footnote_checkpoint(&self) -> FootnoteCheckpoint {
+        FootnoteCheckpoint {
+            catalog: self.catalog.borrow().checkpoint(),
+            counter: self.counter_values.borrow().get("footnote-number").cloned(),
+            locked_counter: self
+                .locked_counter_values
+                .borrow()
+                .get("footnote-number")
+                .cloned(),
+        }
+    }
+
+    /// Discards the footnotes registered since `checkpoint` and restores the
+    /// `footnote-number` counter.
+    pub(crate) fn roll_back_footnotes(&self, checkpoint: FootnoteCheckpoint) {
+        self.catalog.borrow_mut().roll_back(checkpoint.catalog);
+
+        let mut counters = self.counter_values.borrow_mut();
+        match checkpoint.counter {
+            Some(value) => counters.insert("footnote-number".to_owned(), value),
+            None => counters.remove("footnote-number"),
+        }
+
+        let mut locked_counters = self.locked_counter_values.borrow_mut();
+        match checkpoint.locked_counter {
+            Some(value) => {
+                locked_counters.insert("footnote-number".to_owned(), value);
+            }
+            None => {
+                locked_counters.remove("footnote-number");
+            }
+        }
     }
 
     /// Records a warning produced while replacing attribute references.
