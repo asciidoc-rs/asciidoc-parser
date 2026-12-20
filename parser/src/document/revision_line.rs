@@ -20,7 +20,16 @@ pub struct RevisionLine<'src> {
 }
 
 impl<'src> RevisionLine<'src> {
-    pub(crate) fn parse(source: Span<'src>, parser: &mut Parser) -> Self {
+    /// Parses the revision line, assigning the `revnumber`, `revdate` and
+    /// `revremark` attributes it supplies except those for which `keep`
+    /// returns `true`: in Asciidoctor a revision line only assigns an
+    /// attribute the document has not already assigned, so a `:revnumber:`
+    /// entry above the line wins over it.
+    pub(crate) fn parse(
+        source: Span<'src>,
+        parser: &mut Parser,
+        keep: impl Fn(&str) -> bool,
+    ) -> Self {
         let (left_of_colon, revremark) = if let Some(colon) = source.data().find(':') {
             (
                 source.slice_to(..colon),
@@ -65,23 +74,29 @@ impl<'src> RevisionLine<'src> {
         // component written as an attribute reference (e.g.
         // `{project-version}`) is reflected in `doc.attr` with its
         // value resolved rather than as the raw `{...}` text.
+        let assign = |parser: &mut Parser, name: &str, value: &str| {
+            if !keep(name) {
+                parser.set_attribute_by_value_from_header(name, value);
+            }
+        };
+
         let revnumber = revnumber.map(|span| {
             let resolved = apply_header_subs(span, parser);
-            parser.set_attribute_by_value_from_header("revnumber", &resolved);
+            assign(parser, "revnumber", &resolved);
             resolved
         });
 
         let revdate = revdate.map_or_else(String::new, |span| {
             let resolved = apply_header_subs(span, parser);
             if !resolved.is_empty() {
-                parser.set_attribute_by_value_from_header("revdate", &resolved);
+                assign(parser, "revdate", &resolved);
             }
             resolved
         });
 
         let revremark = revremark.map(|span| {
             let resolved = apply_header_subs(span, parser);
-            parser.set_attribute_by_value_from_header("revremark", &resolved);
+            assign(parser, "revremark", &resolved);
             resolved
         });
 
@@ -177,7 +192,8 @@ mod tests {
     #[test]
     fn v_prefix_standalone() {
         let mut parser = Parser::default();
-        let result = crate::document::RevisionLine::parse(Span::new("v1.2.3"), &mut parser);
+        let result =
+            crate::document::RevisionLine::parse(Span::new("v1.2.3"), &mut parser, |_| false);
 
         assert_eq!(result.revnumber(), Some("1.2.3"));
         assert_eq!(result.revdate(), "");
@@ -187,7 +203,8 @@ mod tests {
     #[test]
     fn standalone_number_without_v_prefix() {
         let mut parser = Parser::default();
-        let result = crate::document::RevisionLine::parse(Span::new("1.2.3"), &mut parser);
+        let result =
+            crate::document::RevisionLine::parse(Span::new("1.2.3"), &mut parser, |_| false);
 
         // According to Asciidoctor behavior, standalone numbers without "v" are
         // not revision numbers.
@@ -199,7 +216,8 @@ mod tests {
     #[test]
     fn other_prefix_standalone() {
         let mut parser = Parser::default();
-        let result = crate::document::RevisionLine::parse(Span::new("LPR1.2.3"), &mut parser);
+        let result =
+            crate::document::RevisionLine::parse(Span::new("LPR1.2.3"), &mut parser, |_| false);
 
         // Other prefixes don't have special standalone treatment.
         assert_eq!(result.revnumber(), None);
@@ -210,8 +228,11 @@ mod tests {
     #[test]
     fn v_prefix_with_comma_and_date() {
         let mut parser = Parser::default();
-        let result =
-            crate::document::RevisionLine::parse(Span::new("v1.2.3, 2023-01-15"), &mut parser);
+        let result = crate::document::RevisionLine::parse(
+            Span::new("v1.2.3, 2023-01-15"),
+            &mut parser,
+            |_| false,
+        );
 
         assert_eq!(result.revnumber(), Some("1.2.3"));
         assert_eq!(result.revdate(), "2023-01-15");
@@ -221,8 +242,11 @@ mod tests {
     #[test]
     fn other_prefix_with_comma_and_date() {
         let mut parser = Parser::default();
-        let result =
-            crate::document::RevisionLine::parse(Span::new("LPR1.2.3, 2023-01-15"), &mut parser);
+        let result = crate::document::RevisionLine::parse(
+            Span::new("LPR1.2.3, 2023-01-15"),
+            &mut parser,
+            |_| false,
+        );
 
         // With comma, other prefixes should be stripped from revision number.
         assert_eq!(result.revnumber(), Some("1.2.3"));
@@ -233,8 +257,11 @@ mod tests {
     #[test]
     fn revision_with_colon_and_remark() {
         let mut parser = Parser::default();
-        let result =
-            crate::document::RevisionLine::parse(Span::new("v1.2.3: A great release"), &mut parser);
+        let result = crate::document::RevisionLine::parse(
+            Span::new("v1.2.3: A great release"),
+            &mut parser,
+            |_| false,
+        );
 
         assert_eq!(result.revnumber(), Some("1.2.3"));
         assert_eq!(result.revdate(), "");
@@ -247,6 +274,7 @@ mod tests {
         let result = crate::document::RevisionLine::parse(
             Span::new("v2.1.0, 2023-12-25: Christmas release"),
             &mut parser,
+            |_| false,
         );
 
         assert_eq!(result.revnumber(), Some("2.1.0"));
@@ -257,7 +285,8 @@ mod tests {
     #[test]
     fn only_date() {
         let mut parser = Parser::default();
-        let result = crate::document::RevisionLine::parse(Span::new("2023-01-15"), &mut parser);
+        let result =
+            crate::document::RevisionLine::parse(Span::new("2023-01-15"), &mut parser, |_| false);
 
         // Just a date, no revision number.
         assert_eq!(result.revnumber(), None);
@@ -271,6 +300,7 @@ mod tests {
         let result = crate::document::RevisionLine::parse(
             Span::new("2023-01-15: New year update"),
             &mut parser,
+            |_| false,
         );
 
         assert_eq!(result.revnumber(), None);
@@ -284,6 +314,7 @@ mod tests {
         let result = crate::document::RevisionLine::parse(
             Span::new("  v1.0.0  ,   Jan 1, 2023   :   Initial release  "),
             &mut parser,
+            |_| false,
         );
 
         assert_eq!(result.revnumber(), Some("1.0.0"));
@@ -294,7 +325,7 @@ mod tests {
     #[test]
     fn v_only_no_digits() {
         let mut parser = Parser::default();
-        let result = crate::document::RevisionLine::parse(Span::new("v"), &mut parser);
+        let result = crate::document::RevisionLine::parse(Span::new("v"), &mut parser, |_| false);
 
         // "v" without digits should not be treated as a standalone revision.
         assert_eq!(result.revnumber(), None);
@@ -305,7 +336,10 @@ mod tests {
     #[test]
     fn complex_version_with_v() {
         let mut parser = Parser::default();
-        let result = crate::document::RevisionLine::parse(Span::new("v1.2.3-beta.1"), &mut parser);
+        let result =
+            crate::document::RevisionLine::parse(Span::new("v1.2.3-beta.1"), &mut parser, |_| {
+                false
+            });
 
         assert_eq!(result.revnumber(), Some("1.2.3-beta.1"));
         assert_eq!(result.revdate(), "");
@@ -315,8 +349,11 @@ mod tests {
     #[test]
     fn numeric_prefix_stripped() {
         let mut parser = Parser::default();
-        let result =
-            crate::document::RevisionLine::parse(Span::new("abc123def, 2023-01-01"), &mut parser);
+        let result = crate::document::RevisionLine::parse(
+            Span::new("abc123def, 2023-01-01"),
+            &mut parser,
+            |_| false,
+        );
 
         // Non-numeric prefix should be stripped, leaving "123def".
         assert_eq!(result.revnumber(), Some("123def"));
@@ -327,8 +364,11 @@ mod tests {
     #[test]
     fn no_numeric_content() {
         let mut parser = Parser::default();
-        let result =
-            crate::document::RevisionLine::parse(Span::new("nodigits, 2023-01-01"), &mut parser);
+        let result = crate::document::RevisionLine::parse(
+            Span::new("nodigits, 2023-01-01"),
+            &mut parser,
+            |_| false,
+        );
 
         // When there are no digits, the prefix stripping should leave empty
         // string.
@@ -346,8 +386,11 @@ mod tests {
         // reference is preserved verbatim (default `attribute-missing` skips
         // it).
         let mut parser = Parser::default();
-        let result =
-            crate::document::RevisionLine::parse(Span::new("v{draft}, 2024-01-01"), &mut parser);
+        let result = crate::document::RevisionLine::parse(
+            Span::new("v{draft}, 2024-01-01"),
+            &mut parser,
+            |_| false,
+        );
 
         assert_eq!(result.revnumber(), Some("{draft}"));
         assert_eq!(result.revdate(), "2024-01-01");
@@ -365,8 +408,11 @@ mod tests {
             "beta",
             ModificationContext::Anywhere,
         );
-        let result =
-            crate::document::RevisionLine::parse(Span::new("v\\{draft}1, 2024-01-01"), &mut parser);
+        let result = crate::document::RevisionLine::parse(
+            Span::new("v\\{draft}1, 2024-01-01"),
+            &mut parser,
+            |_| false,
+        );
 
         assert_eq!(result.revnumber(), Some("beta1"));
         assert_eq!(result.revdate(), "2024-01-01");
@@ -379,6 +425,7 @@ mod tests {
         let _result = crate::document::RevisionLine::parse(
             Span::new("v2.1.0, 2023-12-25: Christmas release"),
             &mut parser,
+            |_| false,
         );
 
         assert_eq!(parser.attribute_value("revnumber").as_str(), Some("2.1.0"));
@@ -397,7 +444,8 @@ mod tests {
     #[test]
     fn sets_document_attributes_revision_number_only() {
         let mut parser = Parser::default();
-        let _result = crate::document::RevisionLine::parse(Span::new("v1.2.3"), &mut parser);
+        let _result =
+            crate::document::RevisionLine::parse(Span::new("v1.2.3"), &mut parser, |_| false);
 
         assert_eq!(parser.attribute_value("revnumber").as_str(), Some("1.2.3"));
 
@@ -411,7 +459,8 @@ mod tests {
     #[test]
     fn sets_document_attributes_date_only() {
         let mut parser = Parser::default();
-        let _result = crate::document::RevisionLine::parse(Span::new("2023-01-15"), &mut parser);
+        let _result =
+            crate::document::RevisionLine::parse(Span::new("2023-01-15"), &mut parser, |_| false);
 
         assert_eq!(parser.attribute_value("revnumber").as_str(), None);
 
@@ -429,6 +478,7 @@ mod tests {
         let _result = crate::document::RevisionLine::parse(
             Span::new("2023-01-15: New year update"),
             &mut parser,
+            |_| false,
         );
 
         assert_eq!(parser.attribute_value("revnumber").as_str(), None);
@@ -447,8 +497,11 @@ mod tests {
     #[test]
     fn sets_document_attributes_revision_with_date() {
         let mut parser = Parser::default();
-        let _result =
-            crate::document::RevisionLine::parse(Span::new("v1.2.3, 2023-01-15"), &mut parser);
+        let _result = crate::document::RevisionLine::parse(
+            Span::new("v1.2.3, 2023-01-15"),
+            &mut parser,
+            |_| false,
+        );
 
         assert_eq!(parser.attribute_value("revnumber").as_str(), Some("1.2.3"));
 
@@ -463,8 +516,11 @@ mod tests {
     #[test]
     fn sets_document_attributes_revision_with_remark_only() {
         let mut parser = Parser::default();
-        let _result =
-            crate::document::RevisionLine::parse(Span::new("v1.2.3: A great release"), &mut parser);
+        let _result = crate::document::RevisionLine::parse(
+            Span::new("v1.2.3: A great release"),
+            &mut parser,
+            |_| false,
+        );
 
         assert_eq!(parser.attribute_value("revnumber").as_str(), Some("1.2.3"));
 
@@ -482,6 +538,7 @@ mod tests {
         let _result = crate::document::RevisionLine::parse(
             Span::new("  v1.0.0  ,   Jan 1, 2023   :   Initial release  "),
             &mut parser,
+            |_| false,
         );
 
         assert_eq!(parser.attribute_value("revnumber").as_str(), Some("1.0.0"));
@@ -500,8 +557,11 @@ mod tests {
     #[test]
     fn sets_document_attributes_with_prefix_stripping() {
         let mut parser = Parser::default();
-        let _result =
-            crate::document::RevisionLine::parse(Span::new("abc123def, 2023-01-01"), &mut parser);
+        let _result = crate::document::RevisionLine::parse(
+            Span::new("abc123def, 2023-01-01"),
+            &mut parser,
+            |_| false,
+        );
 
         assert_eq!(parser.attribute_value("revnumber").as_str(), Some("123def"));
 
@@ -516,7 +576,10 @@ mod tests {
     #[test]
     fn sets_document_attributes_complex_version() {
         let mut parser = Parser::default();
-        let _result = crate::document::RevisionLine::parse(Span::new("v1.2.3-beta.1"), &mut parser);
+        let _result =
+            crate::document::RevisionLine::parse(Span::new("v1.2.3-beta.1"), &mut parser, |_| {
+                false
+            });
 
         assert_eq!(
             parser.attribute_value("revnumber").as_str(),
@@ -535,13 +598,39 @@ mod tests {
         // setting it to an empty string.
         let mut parser = Parser::default();
         let _result =
-            crate::document::RevisionLine::parse(Span::new("v1.0.0,:remark"), &mut parser);
+            crate::document::RevisionLine::parse(Span::new("v1.0.0,:remark"), &mut parser, |_| {
+                false
+            });
 
         assert_eq!(parser.attribute_value("revnumber").as_str(), Some("1.0.0"));
 
         assert_eq!(parser.attribute_value("revdate").as_str(), None);
 
         assert_eq!(parser.attribute_value("revremark").as_str(), Some("remark"));
+    }
+
+    #[test]
+    fn leaves_attributes_that_keep_names() {
+        let mut parser = Parser::default();
+        let result = crate::document::RevisionLine::parse(
+            Span::new("v2.1.0, 2023-12-25: Christmas release"),
+            &mut parser,
+            |name| name != "revdate",
+        );
+
+        // The line reports all three components all the same.
+        assert_eq!(result.revnumber(), Some("2.1.0"));
+        assert_eq!(result.revdate(), "2023-12-25");
+        assert_eq!(result.revremark(), Some("Christmas release"));
+
+        assert_eq!(parser.attribute_value("revnumber").as_str(), None);
+
+        assert_eq!(
+            parser.attribute_value("revdate").as_str(),
+            Some("2023-12-25")
+        );
+
+        assert_eq!(parser.attribute_value("revremark").as_str(), None);
     }
 
     mod missing_attribute_spans {

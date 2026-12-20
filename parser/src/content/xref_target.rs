@@ -209,7 +209,6 @@ pub(super) fn other_document_reference(
 /// has none, its title.
 pub(super) fn this_document_reference(parser: &Parser) -> DerivedReference {
     let reftext = parser.attribute_value("reftext");
-    let doctitle = parser.attribute_value("doctitle");
 
     // An empty `reftext` names nothing, so it falls through to the title just
     // as an unset one does. The doctitle carries real rendered markup —
@@ -218,15 +217,14 @@ pub(super) fn this_document_reference(parser: &Parser) -> DerivedReference {
     // so it is sanitized down to plain text first, mirroring Asciidoctor.
     // The `doctitle` attribute an implicit title set holds that title with
     // only the header substitutions applied; the reference shows the fully
-    // substituted title instead.
-    let doctitle = doctitle
-        .as_str()
-        .map(|value| parser.doctitle_reference_text(value).unwrap_or(value));
+    // substituted title instead. Inside an AsciiDoc table cell, the title is
+    // still that of the outermost document (see `Parser::reference_title`).
+    let doctitle = parser.reference_title();
 
     let text = reftext
         .as_str()
         .filter(|reftext| !reftext.is_empty())
-        .or_else(|| doctitle.filter(|title| !title.is_empty()))
+        .or_else(|| doctitle.as_deref().filter(|title| !title.is_empty()))
         .map(sanitize_title)
         .unwrap_or_else(|| SELF_REFERENCE_FALLBACK_TEXT.to_string());
 

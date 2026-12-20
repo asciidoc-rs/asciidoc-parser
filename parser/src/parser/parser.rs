@@ -663,6 +663,12 @@ pub struct Parser {
     /// `document::header`), which is not what the reference shows. Reset at
     /// the start of every parse.
     implicit_doctitle: Option<(String, String)>,
+
+    /// While an AsciiDoc table cell is parsed, the title of the outermost
+    /// document as [`reference_title`](Self::reference_title) gives it (the
+    /// inner `Option` is `None` for a document without a title). `None` outside
+    /// a cell. See [`hide_document_title`](Self::hide_document_title).
+    root_reference_title: Option<Option<String>>,
 }
 
 // `Parser` is `Send` (see "Threads" in its docs). Pinned at compile time so a
@@ -806,6 +812,7 @@ impl Default for Parser {
             input_mtime: None,
             datetime_context: RefCell::new(None),
             implicit_doctitle: None,
+            root_reference_title: None,
         }
     }
 }
@@ -3238,6 +3245,15 @@ impl Parser {
         attr: &Attribute<'src>,
         warnings: &mut Vec<Warning<'src>>,
     ) {
+        // The header of an AsciiDoc table cell's nested document lies in the
+        // body of the document that holds the table, so an entry in it is
+        // accepted or rejected as an entry in that body is: by the body's
+        // modification contexts, and by the locks on what the cell inherited.
+        if self.nested_document_depth > 0 {
+            self.set_attribute_from_body(attr, warnings);
+            return;
+        }
+
         let attr_name = remap_attr_name(attr.name().data());
 
         // The derived backend-family namespace is a read-only synthesized
@@ -3337,6 +3353,75 @@ impl Parser {
             .as_ref()
             .filter(|(value, _)| value == attribute_value)
             .map(|(_, rendered)| rendered.as_str())
+    }
+
+    /// The title a cross reference to the document as a whole shows: the
+    /// `doctitle` attribute, or the fully substituted title when an implicit
+    /// title set it (see [`doctitle_reference_text`]). `None` when the
+    /// document has no title.
+    ///
+    /// Inside an AsciiDoc table cell this is still the title of the outermost
+    /// document, which is what such a reference names in Asciidoctor
+    /// (`get_root_document`), although the cell does not see that document's
+    /// `doctitle` attribute.
+    ///
+    /// [`doctitle_reference_text`]: Self::doctitle_reference_text
+    pub(crate) fn reference_title(&self) -> Option<String> {
+        if let Some(root) = &self.root_reference_title {
+            return root.clone();
+        }
+
+        self.attribute_value("doctitle").as_str().map(|value| {
+            self.doctitle_reference_text(value)
+                .unwrap_or(value)
+                .to_owned()
+        })
+    }
+
+    /// Hides the title of the enclosing document from the AsciiDoc table cell
+    /// about to be parsed, and returns what
+    /// [`restore_document_title`](Self::restore_document_title) needs to end
+    /// the cell.
+    ///
+    /// A cell's nested document does not inherit the `doctitle` attribute,
+    /// unlike other attributes: Asciidoctor removes it from the enclosing
+    /// document while it builds the cell's document, so that the cell has a
+    /// title only if it declares one. The attribute is removed and unlocked
+    /// here, so the cell's header may set its own. A `doctitle` hard set
+    /// through the API stays, as it does in Asciidoctor, where it is an
+    /// attribute override that the cell inherits.
+    ///
+    /// The caller restores the attribute and its lock, along with the rest of
+    /// the enclosing document's attributes, when the cell ends.
+    pub(crate) fn hide_document_title(&mut self) -> HiddenDocumentTitle {
+        let outermost = self.root_reference_title.is_none();
+        if outermost {
+            self.root_reference_title = Some(self.reference_title());
+        }
+
+        let set_by_api = self
+            .attribute_values
+            .get("doctitle")
+            .is_some_and(|value| value.modification_context == ModificationContext::ApiOnly);
+
+        if !set_by_api {
+            self.locked_attribute_names.remove("doctitle");
+            self.attribute_values.remove("doctitle");
+        }
+
+        HiddenDocumentTitle {
+            implicit_doctitle: self.implicit_doctitle.take(),
+            outermost,
+        }
+    }
+
+    /// Ends what [`hide_document_title`](Self::hide_document_title) began.
+    pub(crate) fn restore_document_title(&mut self, hidden: HiddenDocumentTitle) {
+        self.implicit_doctitle = hidden.implicit_doctitle;
+
+        if hidden.outermost {
+            self.root_reference_title = None;
+        }
     }
 
     /// Called from [`Header::parse()`] for a value that is derived from parsing
@@ -3998,7 +4083,9 @@ static INVALID_ATTR_NAME_CHARS: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(r"[^\w-]").unwrap()
 });
 
-fn remap_attr_name<N: AsRef<str>>(raw_attr_name: N) -> String {
+/// Returns the name that the attribute named `raw_attr_name`, as an attribute
+/// entry writes it, is stored under.
+pub(crate) fn remap_attr_name<N: AsRef<str>>(raw_attr_name: N) -> String {
     // Sanitize the name the way Asciidoctor's `sanitize_attribute_name` does:
     // drop every character that is not a word character or a hyphen, then
     // lower-case the result. This is what lets an attribute entry written as
@@ -4020,6 +4107,19 @@ fn remap_attr_name<N: AsRef<str>>(raw_attr_name: N) -> String {
 
     // Some attribute names have aliases. Remap to the primary name.
     alias_attr_name(attr_name)
+}
+
+/// What [`Parser::hide_document_title`] set aside for the duration of an
+/// AsciiDoc table cell.
+pub(crate) struct HiddenDocumentTitle {
+    /// The enclosing document's implicit-title record (see
+    /// `Parser::implicit_doctitle`), which the cell's own title replaces
+    /// while the cell is parsed.
+    implicit_doctitle: Option<(String, String)>,
+
+    /// Whether the cell is not itself inside another cell, so that ending it
+    /// leaves the outermost document.
+    outermost: bool,
 }
 
 /// Document attributes that are *flexible*: an API-supplied *set* value is

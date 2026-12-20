@@ -70,9 +70,14 @@ impl<'src> Span<'src> {
     /// contain spaces and other characters that are not valid in a canonical
     /// attribute name (e.g. `Author Initials` or `Foo 3^ # - Bar[`).
     ///
+    /// The name ends with its line: Asciidoctor matches an entry against a
+    /// single line, so a line that has no closing colon is not the start of an
+    /// entry that a colon on a later line would close.
+    ///
     /// Returns `None` when the span is empty or does not begin with a word
-    /// character. When the span contains no colon, the whole span is consumed
-    /// as the name (the caller then fails to find the terminating colon).
+    /// character. When the span's first line contains no colon, the rest of
+    /// that line is consumed as the name (the caller then fails to find the
+    /// terminating colon).
     ///
     /// IMPORTANT: This function performs no normalization. The captured name is
     /// sanitized — lower-cased, with every character that is not a word
@@ -88,7 +93,7 @@ impl<'src> Span<'src> {
             return None;
         }
 
-        match self.position(|c| c == ':') {
+        match self.position(|c| matches!(c, ':' | '\n' | '\r')) {
             Some(index) => Some(self.into_parse_result(index)),
             None => Some(self.into_parse_result(self.len())),
         }
@@ -710,6 +715,19 @@ mod tests {
                     offset: 15
                 }
             );
+        }
+
+        #[test]
+        fn stops_at_end_of_line() {
+            // A colon on a later line does not close the name.
+            for (source, after) in [
+                ("remark only\n\nbody: text", "\n\nbody: text"),
+                ("remark only\r\nbody: text", "\r\nbody: text"),
+            ] {
+                let mi = crate::Span::new(source).take_user_attr_name().unwrap();
+                assert_eq!(mi.item.data(), "remark only");
+                assert_eq!(mi.after.data(), after);
+            }
         }
 
         #[test]
