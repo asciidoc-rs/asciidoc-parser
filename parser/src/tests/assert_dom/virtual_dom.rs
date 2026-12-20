@@ -2641,11 +2641,15 @@ fn table_row_to_node(row: &TableRow<'_>, header_row: bool, wrap_in_paragraph: bo
             TableCellContent::AsciiDoc(cell) => {
                 let mut content = VirtualNode::new("div").with_class("content");
 
-                // The nested document's title renders as an `<h1>` when shown.
+                // The nested document's title renders as an `<h1>` when shown,
+                // carrying the ID assigned to it, if any.
                 if let Some(title) = cell.title() {
-                    content
-                        .children
-                        .push(VirtualNode::new("h1").with_text(title));
+                    let mut heading = VirtualNode::new("h1").with_text(title);
+                    if let Some(id) = cell.id() {
+                        heading = heading.with_id(id);
+                    }
+
+                    content.children.push(heading);
                 }
 
                 // The cell is a standalone document with its own `toc`

@@ -13,13 +13,12 @@ use crate::{
         parse_utils::{normalize_line_endings, parse_blocks_until},
     },
     content::{Content, SubstitutionGroup, SubstitutionStep},
-    document::{
-        Attribute, AuthorLine, FootnoteEntry, InterpretedValue, RevisionLine, TocConfig, TocMode,
-    },
+    document::{FootnoteEntry, Header, InterpretedValue, TocConfig, TocMode},
     parser::{
-        AttributeValue, DeferredWarning, Fidelity, InlineRenderer, ModificationContext,
-        ReferenceResolver, ReferenceWarnings, ResolvedAttributes, SourceLine, SourceMap,
-        built_in_attr, built_in_attrs_iter, preprocessor::preprocess_with_initial_file_name,
+        AllowableValue, AttributeValue, DeferredWarning, Fidelity, InlineRenderer,
+        ModificationContext, ReferenceResolver, ReferenceWarnings, ResolvedAttributes, SourceLine,
+        SourceMap, built_in_attr, built_in_attrs_iter,
+        preprocessor::preprocess_with_initial_file_name,
     },
     span::MatchedItem,
     strings::CowStr,
@@ -2093,6 +2092,10 @@ fn process_content<'src>(
             toc.value = InterpretedValue::Unset;
         }
 
+        // Nor does a cell inherit the parent's title: it has one only if its
+        // own header declares it.
+        let hidden_title = parser.hide_document_title();
+
         // A cell whose content holds a preprocessor directive (see
         // [`content_has_directive`]), or whose text differs from its source
         // span (an escaped separator was unescaped or a line comment was
@@ -2228,8 +2231,7 @@ fn process_content<'src>(
                 // (file, line), and so a table nested within cannot mis-map its
                 // spans against the document source map.
                 parser.push_owned_cell_source_map(cell_source_map);
-                let (title, inline, toc, blocks, attributes, footnotes) =
-                    parse_asciidoc_cell_body(Span::new(source), parser, &mut owned_warnings);
+                let cell = parse_asciidoc_cell_body(Span::new(source), parser, &mut owned_warnings);
 
                 // A warning from the cell's own block parse is located by its
                 // line in the owned source. One that already carries a
@@ -2252,14 +2254,7 @@ fn process_content<'src>(
                 }
                 parser.pop_owned_cell_source_map();
 
-                OwnedCellInner {
-                    title,
-                    inline,
-                    toc,
-                    blocks,
-                    attributes,
-                    footnotes,
-                }
+                cell
             });
 
             // Rebase what the owned parse queued onto the source this cell was
@@ -2293,23 +2288,16 @@ fn process_content<'src>(
                 store: CellStore::Owned(Arc::new(owned)),
             }
         } else {
-            let (title, inline, toc, blocks, attributes, footnotes) =
-                parse_asciidoc_cell_body(trimmed, parser, warnings);
+            let cell = parse_asciidoc_cell_body(trimmed, parser, warnings);
             AsciiDocCell {
-                store: CellStore::Borrowed(Box::new(BorrowedCell {
-                    title,
-                    inline,
-                    toc,
-                    blocks,
-                    attributes,
-                    footnotes,
-                })),
+                store: CellStore::Borrowed(Box::new(cell)),
             }
         };
 
         parser.locked_attribute_names = saved_locks;
         parser.attribute_values = saved_attributes;
         parser.sectnumlevels = saved_sectnumlevels;
+        parser.restore_document_title(hidden_title);
         TableCellContent::AsciiDoc(cell)
     } else {
         // Line endings are normalized to LF, as Asciidoctor's reader does for
@@ -2334,16 +2322,24 @@ fn process_content<'src>(
 }
 
 /// Parses the body of an AsciiDoc table cell — a nested, standalone AsciiDoc
-/// document — returning its (shown) title, whether its doctype is `inline`, its
-/// table-of-contents configuration, its blocks, a snapshot of the cell's
-/// resolved attribute state, and the footnotes defined within the cell.
+/// document — returning its (shown) title, the ID assigned to that title,
+/// whether its doctype is `inline`, its table-of-contents configuration, its
+/// blocks, a snapshot of the cell's resolved attribute state, and the footnotes
+/// defined within the cell, as a [`CellDocument`].
 ///
-/// A leading level-0 title line (`= Title`) is the nested document's title
-/// rather than a section, so it is split off and rendered here (a level-0
-/// heading is otherwise rejected in block parsing). The render-time decisions
-/// (`inline`, and whether the title is shown) depend on the cell's now-mutated
-/// attribute state, so they are resolved before the caller restores the
-/// parent's attribute snapshot.
+/// The cell's content begins with a document header, which is parsed as the
+/// header of a top-level document is ([`Header::parse`]), as in Asciidoctor:
+/// attribute entries, comments and the block metadata of the title may precede
+/// a level-0 title line (`= Title`), and an author line, a revision line and
+/// further entries may follow it. An attribute that a header entry assigns is
+/// not reassigned by the author or revision line, and an entry is accepted or
+/// ignored as one in the enclosing document's body is (see
+/// `Parser::set_attribute_from_header`), so the cell cannot change what it
+/// inherited. The entries are returned as the cell's leading blocks.
+///
+/// The render-time decisions (`inline`, and whether the title is shown) depend
+/// on the cell's now-mutated attribute state, so they are resolved before the
+/// caller restores the parent's attribute snapshot.
 ///
 /// The attribute snapshot is likewise taken here, before that restore, so the
 /// cell can be introspected as the nested document it is: it captures the
@@ -2354,24 +2350,7 @@ fn parse_asciidoc_cell_body<'src>(
     content: Span<'src>,
     parser: &mut Parser,
     warnings: &mut Vec<Warning<'src>>,
-) -> (
-    Option<String>,
-    bool,
-    TocConfig,
-    Vec<Block<'src>>,
-    ResolvedAttributes,
-    Vec<FootnoteEntry>,
-) {
-    let first_line = content.take_line();
-    let (title_source, body) = if first_line.item.data().starts_with("= ") {
-        (
-            Some(first_line.item.discard(2).discard_whitespace()),
-            parse_asciidoc_cell_header_lines(first_line.after, parser),
-        )
-    } else {
-        (None, content)
-    };
-
+) -> CellDocument<'src> {
     // A nested document keeps its own footnote registry: footnotes defined
     // inside this cell must not be shared with (or numbered into the list of)
     // the enclosing document. We swap in a fresh, empty footnote list for the
@@ -2442,6 +2421,30 @@ fn parse_asciidoc_cell_body<'src>(
     // numbered `1`, not `1.1`.
     let saved_section_numbered = std::mem::take(&mut parser.enclosing_section_numbered);
 
+    let header = Header::parse(content, parser);
+    let body = header.item.after;
+    warnings.extend(header.warnings);
+    let header = header.item.item;
+
+    // As at the top level, the `title` attribute does not outlive the header.
+    parser.remove_title_attribute();
+
+    // The header assigns `authorcount` only where the cell's locks allow it,
+    // and the cell locks the count it inherited (the default `0` included).
+    // Asciidoctor assigns the count regardless whenever the header names an
+    // author, so a cell with an author line counts its own authors.
+    if !header.authors().is_empty() {
+        parser.attribute_values.insert(
+            "authorcount".to_owned(),
+            AttributeValue {
+                allowable_value: AllowableValue::Any,
+                modification_context: ModificationContext::Anywhere,
+                silent_when_locked: false,
+                value: InterpretedValue::Value(header.authors().len().to_string()),
+            },
+        );
+    }
+
     let mut maw = parse_blocks_until(body, |_, _| false, parser);
 
     parser.enclosing_special_section_numbered = previous_special_section_numbered;
@@ -2472,14 +2475,12 @@ fn parse_asciidoc_cell_body<'src>(
     // renders a nested cell document without an `<h1>` unless `showtitle` is
     // enabled.
     let title = if parser.resolve_show_title(false) {
-        title_source.map(|span| {
-            let mut content = Content::from_span(span);
-            SubstitutionGroup::Header.apply(&mut content, parser, None);
-            content.rendered().to_string()
-        })
+        header.title().map(str::to_owned)
     } else {
         None
     };
+
+    let id = header.id().map(str::to_owned);
 
     // The cell is its own standalone document, so its table-of-contents
     // configuration comes from the cell's own `toc` family of attributes (which
@@ -2501,56 +2502,25 @@ fn parse_asciidoc_cell_body<'src>(
     // attribute state the caller restores to the parent's on return anyway).
     attributes.materialize_toc_attributes(toc.mode);
 
-    (title, inline, toc, maw.item.item, attributes, footnotes)
-}
+    // The cell exposes no header of its own, so its header's attribute
+    // entries lead its blocks, in the form an entry in the body has.
+    let mut blocks: Vec<Block<'src>> = header
+        .into_attributes()
+        .into_iter()
+        .map(Block::DocumentAttribute)
+        .collect();
 
-/// Reads the author line and the revision line of an AsciiDoc cell's nested
-/// document header, if present, from `source` (the lines directly below the
-/// cell's `= Title` line), and returns what follows them.
-///
-/// As in a top-level document header, the line directly below the title is the
-/// author line and the one below that is the revision line, unless the line is
-/// blank or an attribute entry; a comment line in front of either is skipped.
-/// (Unlike a top-level header, an author line below an attribute entry is not
-/// recognized; the cell's body parse reads such a line as text.) Each line sets
-/// the attributes it sets for a top-level document (`author`, `revnumber`,
-/// ...), scoped to the cell. Neither line replaces an attribute the cell
-/// inherited from the enclosing document or the API (for example an inherited
-/// `revnumber` or `firstname`), matching Asciidoctor, which applies each
-/// header-derived attribute only to keys the nested document doesn't hold yet;
-/// the cell's attribute locks enforce that per key (see
-/// `Parser::set_attribute_by_value_from_header`).
-fn parse_asciidoc_cell_header_lines<'src>(source: Span<'src>, parser: &mut Parser) -> Span<'src> {
-    /// Returns the header metadata line at the start of `source`, past any
-    /// comment lines, if there is one.
-    fn metadata_line(mut source: Span<'_>) -> Option<MatchedItem<'_, Span<'_>>> {
-        loop {
-            let line = source.take_normalized_line();
-            if is_line_comment(line.item.data()) {
-                source = line.after;
-            } else if line.item.is_empty() || Attribute::is_entry(line.item) {
-                return None;
-            } else {
-                return Some(line);
-            }
-        }
+    blocks.extend(maw.item.item);
+
+    CellDocument {
+        title,
+        id,
+        inline,
+        toc,
+        blocks,
+        attributes,
+        footnotes,
     }
-
-    let Some(author) = metadata_line(source) else {
-        return source;
-    };
-
-    // Nothing is kept from an entry of the cell's own: the author line is
-    // read only directly below the title, so no such entry can come before
-    // it. (What the cell inherited is kept by its attribute locks.)
-    AuthorLine::parse_keeping(author.item, parser, |_| false);
-
-    let Some(revision) = metadata_line(author.after) else {
-        return author.after;
-    };
-
-    RevisionLine::parse(revision.item, parser);
-    revision.after
 }
 
 /// Returns `true` when the first line of an AsciiDoc cell's content holds a
@@ -2933,7 +2903,7 @@ enum CellStore<'src> {
     ///
     /// Boxed to keep the two variants' sizes close (the [`Owned`](Self::Owned)
     /// variant is a single [`Arc`]).
-    Borrowed(Box<BorrowedCell<'src>>),
+    Borrowed(Box<CellDocument<'src>>),
 
     /// Parsed from an owned, include-expanded source the cell carries.
     Owned(Arc<OwnedCell>),
@@ -2942,13 +2912,26 @@ enum CellStore<'src> {
 impl<'src> AsciiDocCell<'src> {
     /// Returns the cell's nested-document title, rendered to its display text.
     ///
-    /// This is `Some` only when the cell began with a level-0 title line
+    /// This is `Some` only when the cell's header has a level-0 title line
     /// (`= Title`) *and* the cell's effective `showtitle`/`notitle` state means
     /// that title is shown; otherwise it is `None`.
     pub fn title(&self) -> Option<&str> {
         match &self.store {
             CellStore::Borrowed(cell) => cell.title.as_deref(),
             CellStore::Owned(cell) => cell.borrow_dependent().title.as_deref(),
+        }
+    }
+
+    /// Returns the ID assigned to the cell's nested-document title by a block
+    /// anchor (`[[id]]`) or an attribute list (`[#id]`) above the title line,
+    /// if any.
+    ///
+    /// Unlike [`title`](Self::title), this does not depend on whether the
+    /// title is shown.
+    pub fn id(&self) -> Option<&str> {
+        match &self.store {
+            CellStore::Borrowed(cell) => cell.id.as_deref(),
+            CellStore::Owned(cell) => cell.borrow_dependent().id.as_deref(),
         }
     }
 
@@ -3160,11 +3143,14 @@ impl<'src> AsciiDocCell<'src> {
     }
 }
 
-/// An [`AsciiDoc`](TableCellContent::AsciiDoc) cell parsed in place from the
-/// parent document's source.
+/// The parsed nested document of an [`AsciiDoc`](TableCellContent::AsciiDoc)
+/// cell. It borrows from the source the cell was parsed from: the parent
+/// document's for a cell parsed in place, or the cell's own (see
+/// [`OwnedCell`]).
 #[derive(Clone, Debug, Eq, Hash, PartialEq)]
-struct BorrowedCell<'src> {
+struct CellDocument<'src> {
     title: Option<String>,
+    id: Option<String>,
     inline: bool,
     toc: TocConfig,
     blocks: Vec<Block<'src>>,
@@ -3179,21 +3165,10 @@ self_cell! {
         owner: String,
 
         #[covariant]
-        dependent: OwnedCellInner,
+        dependent: CellDocument,
     }
 
     impl {Debug, Eq, Hash, PartialEq}
-}
-
-/// The parsed contents of an [`OwnedCell`], borrowing its owned source.
-#[derive(Debug, Eq, PartialEq)]
-struct OwnedCellInner<'src> {
-    title: Option<String>,
-    inline: bool,
-    toc: TocConfig,
-    blocks: Vec<Block<'src>>,
-    attributes: ResolvedAttributes,
-    footnotes: Vec<FootnoteEntry>,
 }
 
 /// Parse the value of the `cols` attribute into a list of columns, mirroring
@@ -3931,7 +3906,7 @@ mod tests {
     use std::sync::Arc;
 
     use super::{
-        AsciiDocCell, CellStore, OwnedCell, OwnedCellInner, ResolvedAttributes, TocConfig,
+        AsciiDocCell, CellDocument, CellStore, OwnedCell, ResolvedAttributes, TocConfig,
         absolute_cell_directive_origin,
     };
     use crate::{
@@ -4016,8 +3991,9 @@ mod tests {
     #[test]
     fn resolve_references_skips_shared_owned_cell() {
         let store = CellStore::Owned(Arc::new(OwnedCell::new(String::new(), |_source| {
-            OwnedCellInner {
+            CellDocument {
                 title: None,
+                id: None,
                 inline: false,
                 toc: TocConfig::disabled(),
                 blocks: vec![],
