@@ -98,7 +98,7 @@ pub(crate) use source_language::{
     fenced_code_attrlist, fenced_code_linenums, promoted_listing_attrlist, source_block_attrlist,
 };
 
-mod verbatim_indent;
+pub(crate) mod verbatim_indent;
 pub(crate) use verbatim_indent::adjust_verbatim_indentation;
 
 #[cfg(test)]

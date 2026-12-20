@@ -10,6 +10,7 @@ use regex::{Captures, Regex, Replacer};
 use crate::{
     HasSpan, Parser, SafeMode, Span,
     attributes::{Attrlist, AttrlistContext},
+    blocks::verbatim_indent::set_block_indent,
     content::AttributeMissing,
     document::{Attribute, InterpretedValue},
     parser::{
@@ -962,6 +963,24 @@ impl<'p> PreprocessorState<'p> {
             // selected, re-indented lines.
             let (selected, tag_diagnostics) =
                 select_included_lines(include_content.content(), &attrlist);
+
+            // An AsciiDoc include is normalized like the primary document:
+            // every line loses its trailing whitespace before anything else
+            // reads it (see [`trim_trailing_whitespace_per_line`]). Any other
+            // file is merged as written, trailing whitespace included, as
+            // Asciidoctor only removes the line endings of a non-AsciiDoc
+            // include. This happens before `indent` normalization, so a line
+            // holding nothing but whitespace counts as empty when the block
+            // indent is measured, as in Asciidoctor.
+            let selected = if include_key.is_some() {
+                match trim_trailing_whitespace_per_line(&selected) {
+                    Cow::Borrowed(_) => selected,
+                    Cow::Owned(trimmed) => trimmed,
+                }
+            } else {
+                selected
+            };
+
             let (selected, nested_reindent, clamped_widths) =
                 reindent_included_lines(selected, &attrlist, self.parser);
 
@@ -2133,6 +2152,51 @@ fn directive_text(keyword: &str, target: &str, content: &str) -> String {
 
 /// Returns `true` if `target` names an AsciiDoc file, based on its extension.
 ///
+/// The characters Ruby's `String#rstrip` removes from the end of a line.
+const TRAILING_WHITESPACE: &[char] = &[' ', '\t', '\n', '\r', '\u{0B}', '\u{0C}', '\0'];
+
+/// Remove the trailing whitespace from every line of `source`, as Asciidoctor
+/// does to the primary document and to each AsciiDoc include file before it
+/// parses them (`Helpers.prepare_source_string`, which calls `rstrip` on every
+/// line). Trailing whitespace therefore never changes how a line is
+/// recognized, nor does it reach the content of a verbatim block.
+///
+/// Each line keeps its line ending (`\n` or `\r\n`) so that only the
+/// whitespace in front of it is removed; a line holding nothing but whitespace
+/// becomes empty. Line and column numbers are unaffected, as only characters at
+/// the end of a line are removed.
+///
+/// Returns the input unchanged (borrowed) when no line has trailing
+/// whitespace, which is the common case.
+pub(crate) fn trim_trailing_whitespace_per_line(source: &str) -> Cow<'_, str> {
+    fn split_line_ending(line: &str) -> (&str, &str) {
+        if let Some(content) = line.strip_suffix("\r\n") {
+            (content, "\r\n")
+        } else if let Some(content) = line.strip_suffix('\n') {
+            (content, "\n")
+        } else {
+            (line, "")
+        }
+    }
+
+    let needs_trim = source
+        .split_inclusive('\n')
+        .any(|line| split_line_ending(line).0.ends_with(TRAILING_WHITESPACE));
+
+    if !needs_trim {
+        return Cow::Borrowed(source);
+    }
+
+    let mut trimmed = String::with_capacity(source.len());
+    for line in source.split_inclusive('\n') {
+        let (content, line_ending) = split_line_ending(line);
+        trimmed.push_str(content.trim_end_matches(TRAILING_WHITESPACE));
+        trimmed.push_str(line_ending);
+    }
+
+    Cow::Owned(trimmed)
+}
+
 /// Per the [include directive] spec, a file is treated as AsciiDoc if it has
 /// one of these extensions: `.asciidoc`, `.adoc`, `.ad`, `.asc`, or `.txt`. The
 /// comparison is case-sensitive, and a target with no extension is not
@@ -2845,8 +2909,10 @@ fn reindent_included_lines(
     }
 
     if apply_indent {
-        // Tabs, if any, have already been expanded above.
-        adjust_indentation(&mut lines, indent);
+        // Tabs, if any, have already been expanded above. This is the same
+        // adjustment a verbatim block's own `indent` attribute makes, as both
+        // go through Asciidoctor's `Parser.adjust_indentation!`.
+        set_block_indent(&mut lines, indent);
     }
 
     let changes = originals
@@ -2917,49 +2983,6 @@ pub(crate) fn parse_width(value: &str) -> i64 {
             IntErrorKind::NegOverflow => i64::MIN,
             _ => 0,
         },
-    }
-}
-
-/// Strip the common leading block indent from `lines` and, when `indent` is
-/// greater than zero, re-indent each non-empty line by that many spaces.
-///
-/// Per the spec, if any line in the content is not indented (the common indent
-/// is zero) the `indent` normalization is skipped entirely.
-fn adjust_indentation(lines: &mut [String], indent: usize) {
-    if lines.is_empty() {
-        return;
-    }
-
-    // The common indent is the minimum count of leading spaces across the
-    // non-empty lines.
-    let Some(offset) = lines
-        .iter()
-        .filter(|l| !l.is_empty())
-        .map(|l| l.len() - l.trim_start_matches(' ').len())
-        .min()
-    else {
-        return;
-    };
-
-    if offset == 0 {
-        // At least one line is flush left, so the `indent` attribute is
-        // ignored.
-        return;
-    }
-
-    let padding = " ".repeat(indent);
-    for line in lines.iter_mut() {
-        if line.is_empty() {
-            continue;
-        }
-
-        // Leading spaces are ASCII, so slicing by byte offset is safe.
-        let stripped = &line[offset..];
-        *line = if indent > 0 {
-            format!("{padding}{stripped}")
-        } else {
-            stripped.to_string()
-        };
     }
 }
 
@@ -3078,11 +3101,13 @@ mod tests {
     #![allow(clippy::indexing_slicing)]
     #![allow(clippy::unwrap_used)]
 
+    use std::borrow::Cow;
+
     use crate::{
         SafeMode,
         parser::{
             IncludeContent, IncludeContext, IncludeFileHandler, IncludeResolution, SourceLine,
-            preprocessor::{MAX_INDENT_WIDTH, preprocess},
+            preprocessor::{MAX_INDENT_WIDTH, preprocess, trim_trailing_whitespace_per_line},
         },
         tests::{fixtures::inline_file_handler::InlineFileHandler, prelude::*},
     };
@@ -4956,13 +4981,56 @@ mod tests {
     }
 
     #[test]
-    fn indent_ignored_when_a_line_is_flush_left() {
-        // A line with no indentation makes the common indent zero, so `indent`
-        // is effectively ignored.
-        let content = "def names\n  @name.split ' '\nend";
+    fn indent_is_added_to_flush_left_lines() {
+        // A line with no indentation makes the common indent zero, so there is
+        // nothing to strip, but a positive `indent` still indents every
+        // non-empty line, as in Asciidoctor.
+        let content = "def names\n  @name.split ' '\n\nend";
         assert_eq!(
             include_output("indent=4", content),
-            "def names\n  @name.split ' '\nend\n"
+            "    def names\n      @name.split ' '\n\n    end\n"
+        );
+        assert_eq!(include_output("indent=0", content), format!("{content}\n"));
+    }
+
+    #[test]
+    fn trim_trailing_whitespace_per_line_borrows_when_nothing_to_trim() {
+        for source in ["", "a", "a\nb\n", "a\r\nb\r\n", "  a\n\n\tb"] {
+            assert!(matches!(
+                trim_trailing_whitespace_per_line(source),
+                Cow::Borrowed(s) if s == source
+            ));
+        }
+    }
+
+    #[test]
+    fn trim_trailing_whitespace_per_line_trims_each_line() {
+        let trim = |source| trim_trailing_whitespace_per_line(source).into_owned();
+
+        assert_eq!(trim("a  \nb\t\nc"), "a\nb\nc");
+        assert_eq!(trim("a \t\x0B\x0C\0"), "a");
+
+        // A line holding only whitespace becomes empty; leading whitespace is
+        // kept.
+        assert_eq!(trim("a\n \t\n  b \n"), "a\n\n  b\n");
+
+        // The line ending is kept, CRLF included, and any carriage return in
+        // front of it is trimmed along with the rest of the whitespace.
+        assert_eq!(trim("a \r\nb\r\r\nc\r\n"), "a\r\nb\r\nc\r\n");
+    }
+
+    #[test]
+    fn indent_counts_tabs_toward_block_indent() {
+        // Without `tabsize`, a leading tab is part of the block indent, as
+        // Asciidoctor measures it with Ruby's `lstrip`.
+        let content = "\ta()\n\tif b {\n\t\tc()\n\t}";
+        assert_eq!(
+            include_output("indent=0", content),
+            "a()\nif b {\n\tc()\n}\n"
+        );
+        assert_eq!(
+            include_output("indent=4", content),
+            "    a()\n    if b {\n    \tc()\n    }\n"
         );
     }
 
@@ -5309,13 +5377,13 @@ mod tests {
 
     #[test]
     fn huge_indent_on_flush_left_content_still_warns() {
-        // A flush-left line means `indent` is ignored anyway, but the clamp
-        // warning is raised regardless, because the attribute asked for an
-        // unsupported width.
+        // A flush-left line has no block indent to strip, but the (clamped)
+        // indent is still added to it, and the clamp warning is raised
+        // because the attribute asked for an unsupported width.
         let (output, warnings) =
             preprocess_with_a("include::a.adoc[indent=4611686018427387904]", "x");
 
-        assert_eq!(output, "x\n");
+        assert_eq!(output, format!("{}x\n", " ".repeat(MAX_INDENT_WIDTH)));
 
         assert_eq!(
             warnings,

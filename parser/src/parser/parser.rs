@@ -38,7 +38,7 @@ use crate::{
             max_attribute_value_size_default, synthesized_attr, user_home_default,
         },
         is_datetime_attribute,
-        preprocessor::{SharedIncludeBudget, preprocess},
+        preprocessor::{SharedIncludeBudget, preprocess, trim_trailing_whitespace_per_line},
         safe_mode::masked_doc_path,
     },
     warnings::{Warning, WarningKind},
@@ -977,6 +977,16 @@ impl Parser {
         // UTF-8 encoding of the mark. This must precede front-matter handling
         // and preprocessing, both of which key off the first line.
         let source = source.strip_prefix('\u{feff}').unwrap_or(source);
+
+        // Remove the trailing whitespace from every line, as Asciidoctor does
+        // before it reads the document (`Helpers.prepare_source_string`), so
+        // that trailing spaces or tabs never change how a line is parsed and
+        // never reach the content of a verbatim block. Like the steps above,
+        // this precedes front-matter handling and preprocessing. Line and
+        // column numbers are unchanged; byte offsets are relative to the
+        // normalized source, as they already are to the preprocessed one.
+        let normalized_source = trim_trailing_whitespace_per_line(source);
+        let source = &*normalized_source;
 
         // Drop leading YAML-style front matter (and record it in the
         // `front-matter` attribute) when `skip-front-matter` is set, before the
