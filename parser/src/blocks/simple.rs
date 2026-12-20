@@ -520,6 +520,14 @@ fn parse_lines<'src>(
     // the offending reference (see `Content::from_filtered_lines`).
     let mut skipped_comment_line = false;
 
+    // `true` until the first line below a description-list item's own text
+    // (the text on the term's line) has been looked at.
+    let mut description_text_line_pending = follows_marker == FollowsMarker::ListMarker
+        && matches!(
+            parent_list_markers.last(),
+            Some(ListItemMarker::DefinedTerm { .. })
+        );
+
     while let Some(line_mi) = next.take_non_empty_line() {
         let line = line_mi.item;
 
@@ -564,6 +572,24 @@ fn parse_lines<'src>(
         // `SimpleBlock::parse` in these conditions), but in case it is, we
         // simply ignore them on the first line.
         if !filtered_lines.is_empty() {
+            // The first line below a description-list item's own text (past
+            // any comment lines) may start a block of its own, or carry a
+            // title that Asciidoctor drops; see
+            // `classify_line_below_description_text`.
+            if description_text_line_pending && !is_comment_line(line.data()) {
+                description_text_line_pending = false;
+
+                match classify_line_below_description_text(next, parser, parent_list_markers) {
+                    LineBelowDescriptionText::StartsBlock => break,
+                    LineBelowDescriptionText::Text(after_titles) => {
+                        if after_titles.byte_offset() != next.byte_offset() {
+                            next = after_titles;
+                            continue;
+                        }
+                    }
+                }
+            }
+
             // In indented literal mode, only stop for list markers that are NOT
             // indented (at column 1). This allows definition list
             // items to be properly separated.
@@ -602,6 +628,23 @@ fn parse_lines<'src>(
                 && preserve_literal_indent
                 && first_line_indent == 0
                 && let Some(marker_mi) = ListItemMarker::parse(line, parser)
+                && parent_list_markers
+                    .iter()
+                    .any(|p| p.is_match_for(&marker_mi.item))
+            {
+                break;
+            }
+
+            // A literal paragraph read from indentation inside a description
+            // list ends at a term of that list (or of an enclosing description
+            // list), however far it is indented: Asciidoctor's
+            // `read_lines_for_list_item` reads such a paragraph only up to the
+            // next sibling item in a description list. In other list types the
+            // marker line is part of the literal text.
+            if style == SimpleBlockStyle::Literal
+                && !explicit_verbatim_style
+                && let Some(marker_mi) = ListItemMarker::parse(line, parser)
+                && matches!(marker_mi.item, ListItemMarker::DefinedTerm { .. })
                 && parent_list_markers
                     .iter()
                     .any(|p| p.is_match_for(&marker_mi.item))
@@ -1004,18 +1047,126 @@ fn starts_new_block(
         return true;
     }
 
-    let is_block_macro = line.ends_with(']')
-        && ["image::", "video::", "audio::", "toc::"]
-            .iter()
-            .any(|name| line.starts_with(name));
-
-    is_block_macro
+    is_block_macro_line(line)
         || BreakType::from_line(line.data()).is_some()
         || ListItemMarker::parse(line, parser).is_some()
         || line.starts_with([' ', '\t'])
         || starts_with_admonition_label(line)
         || starts_unstyled_quote(source, parser, parent_list_markers)
         || Attribute::is_entry(source)
+}
+
+/// Reports whether `line` is shaped like one of the block macros this parser
+/// recognizes.
+fn is_block_macro_line(line: Span<'_>) -> bool {
+    line.ends_with(']')
+        && ["image::", "video::", "audio::", "toc::"]
+            .iter()
+            .any(|name| line.starts_with(name))
+}
+
+/// Reports whether `line` is a line comment (`//`, but not `///`).
+fn is_comment_line(line: &str) -> bool {
+    line.starts_with("//") && !line.starts_with("///")
+}
+
+/// How the line directly below a description-list item's own text (the text
+/// on the term's line) is read.
+enum LineBelowDescriptionText<'src> {
+    /// The line starts a block of its own, or is a title for one, so the
+    /// item's text ends above it.
+    StartsBlock,
+
+    /// The item's text continues at the given span, which is past any block
+    /// title lines that had nothing to decorate.
+    Text(Span<'src>),
+}
+
+/// Decides how the line at the start of `source`, directly below a
+/// description-list item's own text, is read.
+///
+/// Asciidoctor reads the lines below that text with `next_block`, as a block
+/// of their own, and folds that block back into the text only if it is a
+/// paragraph. So a line that starts any other block (an admonition paragraph,
+/// a break, a block macro, a Markdown-style or quoted-paragraph quote, or a
+/// nested list) ends the item's text. A block title above such a block (or
+/// above a nested list) decorates it. A title above anything else has nothing
+/// to decorate and is dropped: above paragraph text (which is folded into the
+/// item's text without it), above a term or item of an enclosing list, or above
+/// a blank line or a delimiter (either of which ends the item's text anyway).
+///
+/// Other list types fold every such line into the item's text, in Asciidoctor
+/// as here.
+fn classify_line_below_description_text<'src>(
+    source: Span<'src>,
+    parser: &Parser,
+    parent_list_markers: &[ListItemMarker<'_>],
+) -> LineBelowDescriptionText<'src> {
+    let mut after_titles = source;
+    let mut has_title = false;
+
+    // Skip the block titles, and any line comments among or after them, as
+    // Asciidoctor's `parse_block_metadata_lines` does: a comment between a
+    // title and the block it decorates does not detach the title.
+    loop {
+        let line_mi = after_titles.take_normalized_line();
+        let line = line_mi.item.data();
+
+        if block_title_text(line_mi.item).is_some() {
+            has_title = true;
+        } else if !is_comment_line(line) {
+            break;
+        }
+
+        after_titles = line_mi.after;
+    }
+
+    let line = after_titles.take_normalized_line().item;
+
+    // A block attribute line below a title is more block metadata, which (like
+    // the title) is left for the list item to read with the block it
+    // decorates.
+    if has_title && is_block_attribute_line(line.data()) {
+        return LineBelowDescriptionText::StartsBlock;
+    }
+
+    if let Some(marker_mi) = ListItemMarker::parse(line, parser) {
+        // A term or item of this or an enclosing list ends this item, and any
+        // title above it is dropped. Any other marker starts a nested list.
+        return if parent_list_markers
+            .iter()
+            .any(|marker| marker.is_match_for(&marker_mi.item))
+        {
+            LineBelowDescriptionText::Text(after_titles)
+        } else {
+            LineBelowDescriptionText::StartsBlock
+        };
+    }
+
+    if is_block_macro_line(line)
+        || BreakType::from_line(line.data()).is_some()
+        || starts_with_admonition_label(line)
+        || starts_unstyled_quote(after_titles, parser, Some(parent_list_markers))
+    {
+        LineBelowDescriptionText::StartsBlock
+    } else {
+        LineBelowDescriptionText::Text(after_titles)
+    }
+}
+
+/// Reports whether the line at the start of `source`, directly below a
+/// description-list item's own text, starts a block of its own (or block
+/// metadata for one) rather than continuing that text. See
+/// `classify_line_below_description_text`.
+pub(crate) fn starts_block_below_description_text(
+    source: Span<'_>,
+    parser: &Parser,
+    parent_list_markers: &[ListItemMarker<'_>],
+) -> bool {
+    matches!(
+        classify_line_below_description_text(source, parser, parent_list_markers),
+        LineBelowDescriptionText::StartsBlock
+    )
 }
 
 /// Reports whether `line` is a section heading (so a paragraph that has already
