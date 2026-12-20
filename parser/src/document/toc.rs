@@ -114,17 +114,15 @@ impl TocMode {
 
         // `toc-placement` lets a document separate the *position* of the TOC
         // from the *slot* it occupies. Asciidoctor fetches it with a
-        // `macro` fallback (`attrs.fetch 'toc-placement', 'macro'`)
-        // while its default attribute normally seeds `auto`; this crate
-        // seeds no such default, so a never-set `toc-placement` reads
-        // as `auto`, an explicit value is taken as-is, and a soft-unset
-        // tombstone — which Asciidoctor *deletes*, so its `fetch` yields
-        // the `macro` fallback — reads as `macro`.
+        // `macro` fallback (`attrs.fetch 'toc-placement', 'macro'`) while
+        // its default attribute seeds `auto`. This crate predefines the same
+        // `auto` default, so an explicit value is taken as-is and an unset
+        // `toc-placement` — which Asciidoctor *deletes*, so its `fetch`
+        // yields the `macro` fallback — reads as `macro`.
         let toc_placement_val = match &*parser.attribute_value("toc-placement") {
             InterpretedValue::Value(v) => v.trim().to_string(),
             InterpretedValue::Set => String::new(),
-            InterpretedValue::Unset if parser.has_attribute("toc-placement") => "macro".to_string(),
-            InterpretedValue::Unset => "auto".to_string(),
+            InterpretedValue::Unset => "macro".to_string(),
         };
 
         // Asciidoctor: `toc_placement_val && toc_placement_val != 'auto' ?
