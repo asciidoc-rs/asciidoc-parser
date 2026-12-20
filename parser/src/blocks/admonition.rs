@@ -4,7 +4,7 @@ use crate::{
     blocks::{
         AdmonitionVariant, Block, ChildBlocks, CommonMetadata, CompoundDelimitedBlock,
         ContentModel, IsBlock, IsBlockSealed, ListItemMarker, RawDelimitedBlock, SimpleBlock,
-        TableBlock,
+        TableBlock, is_paragraph_style,
         metadata::{BlockMetadata, FollowsMarker},
     },
     content::Content,
@@ -95,14 +95,15 @@ impl<'src> AdmonitionBlock<'src> {
             ));
         }
 
-        // Paragraph form: the first line begins with `LABEL: `. This form does
-        // not apply when a block style was declared (that would be a
-        // masquerade), so it is only reached when there is no admonition style.
+        // Paragraph form: the first line begins with `LABEL: `. A declared
+        // paragraph style (`[example]`, `[quote]`, …) rules this form out, but
+        // as in Asciidoctor, `normal` and a style it does not recognize for a
+        // paragraph (which it resets) leave the label in effect.
         if metadata
             .attrlist
             .as_ref()
             .and_then(|a| a.block_style())
-            .is_none()
+            .is_none_or(|style| style == "normal" || !is_paragraph_style(style))
             && let Some((variant, content_start)) =
                 admonition_paragraph_prefix(metadata.block_start)
         {
@@ -275,7 +276,7 @@ impl<'src> AdmonitionBlock<'src> {
             item: Some(MatchedItem {
                 item: Self {
                     variant,
-                    label: resolve_caption(variant, parser),
+                    label: resolve_caption(variant, metadata, parser),
                     icons_font: icons_are_font(parser),
                     content_model,
                     content,
@@ -297,8 +298,10 @@ impl<'src> AdmonitionBlock<'src> {
     /// Returns the caption (label) text shown for this admonition (e.g.,
     /// `Note`).
     ///
-    /// This is the value of the `<type>-caption` document attribute if set, or
-    /// the default caption for the admonition type otherwise.
+    /// This is the block's own `caption` attribute if it has one
+    /// (`[caption="Heads up"]`), and otherwise the value of the
+    /// `<type>-caption` document attribute (`Note` by default). As in
+    /// Asciidoctor, the label is empty if that attribute is unset or empty.
     pub fn label(&self) -> &str {
         &self.label
     }
@@ -331,13 +334,29 @@ fn is_example_or_open_delimiter(line: &Span<'_>) -> bool {
     data.len() >= 4 && data.chars().all(|c| c == '=')
 }
 
-/// Resolve the caption (label) text for an admonition variant from the current
-/// document attributes, falling back to the variant's default caption.
-fn resolve_caption(variant: AdmonitionVariant, parser: &Parser) -> String {
+/// Resolve the caption (label) text for an admonition.
+///
+/// As in Asciidoctor (`attributes.delete('caption') ||
+/// doc_attrs["#{name}-caption"]`), the block's own `caption` attribute wins.
+/// Otherwise the `<type>-caption` document attribute supplies the label, which
+/// is empty when that attribute is unset or has an empty value.
+fn resolve_caption(
+    variant: AdmonitionVariant,
+    metadata: &BlockMetadata<'_>,
+    parser: &Parser,
+) -> String {
+    if let Some(caption) = metadata
+        .attrlist
+        .as_ref()
+        .and_then(|attrlist| attrlist.named_attribute("caption"))
+    {
+        return caption.value().to_string();
+    }
+
     let key = format!("{}-caption", variant.as_str());
     match &*parser.attribute_value(&key) {
         InterpretedValue::Value(value) => value.clone(),
-        _ => variant.default_caption().to_string(),
+        _ => String::new(),
     }
 }
 
@@ -486,6 +505,29 @@ mod tests {
             .unwrap_if_no_warnings()
             .unwrap()
             .item
+    }
+
+    /// Parses `input`, which declares a style that its delimited block does
+    /// not accept, and returns the block's raw and resolved contexts. The only
+    /// warning such a style may produce is the debug-level unknown-style
+    /// diagnostic, as Asciidoctor logs it.
+    fn contexts_ignoring_style(input: &'static str) -> (String, String) {
+        let mut parser = Parser::default();
+        let maw = Block::parse(crate::Span::new(input), &mut parser);
+
+        assert!(
+            maw.warnings
+                .iter()
+                .all(|w| matches!(w.kind, WarningKind::UnknownBlockStyle { .. })),
+            "{:?}",
+            maw.warnings
+        );
+
+        let block = maw.item.unwrap().item;
+        (
+            block.raw_context().to_string(),
+            block.resolved_context().to_string(),
+        )
     }
 
     fn as_admonition<'a>(block: &'a Block<'a>) -> &'a AdmonitionBlock<'a> {
@@ -734,26 +776,19 @@ mod tests {
     fn masquerade_does_not_apply_to_other_containers() {
         // Sidebar, quote, listing, literal, and passthrough blocks keep their
         // own context; the admonition style is ignored.
-        assert_eq!(
-            parse_one("[NOTE]\n****\nx\n****").raw_context().deref(),
-            "sidebar"
-        );
-        assert_eq!(
-            parse_one("[NOTE]\n____\nx\n____").raw_context().deref(),
-            "quote"
-        );
-        assert_eq!(
-            parse_one("[NOTE]\n----\nx\n----").raw_context().deref(),
-            "listing"
-        );
-        assert_eq!(
-            parse_one("[NOTE]\n....\nx\n....").raw_context().deref(),
-            "literal"
-        );
-        assert_eq!(
-            parse_one("[NOTE]\n++++\nx\n++++").raw_context().deref(),
-            "pass"
-        );
+        for (input, context) in [
+            ("[NOTE]\n****\nx\n****", "sidebar"),
+            ("[NOTE]\n____\nx\n____", "quote"),
+            ("[NOTE]\n----\nx\n----", "listing"),
+            ("[NOTE]\n....\nx\n....", "literal"),
+            ("[NOTE]\n++++\nx\n++++", "pass"),
+        ] {
+            assert_eq!(
+                contexts_ignoring_style(input),
+                (context.to_string(), context.to_string()),
+                "{input:?}"
+            );
+        }
     }
 
     #[test]
@@ -776,16 +811,12 @@ mod tests {
     #[test]
     fn masquerade_without_content_is_not_an_admonition() {
         // A masquerade style with no following block content cannot form an
-        // admonition; the masquerade parser reports no block and the line is
-        // treated as an ordinary block with a missing-block warning.
+        // admonition: the lone attribute list has no block to attach to, so it
+        // is dropped with a missing-block warning.
         let mut parser = Parser::default();
         let maw = Block::parse(crate::Span::new("[NOTE]\n"), &mut parser);
 
-        // The lone attribute list has no block to attach to: a missing-block
-        // warning is emitted and the line is treated as an ordinary paragraph,
-        // not an admonition.
-        let block = maw.item.unwrap().item;
-        assert_eq!(block.raw_context().deref(), "paragraph");
+        assert!(maw.item.is_none());
         assert_eq!(maw.warnings.len(), 1);
         assert_eq!(
             maw.warnings.first().unwrap().kind,

@@ -89,6 +89,24 @@ impl<'src> CommonMetadata<'src> {
         self
     }
 
+    /// Returns this metadata with its title replaced by `title`, which has no
+    /// `.Title` source line.
+    pub(crate) fn with_title(mut self, title: Content<'src>) -> Self {
+        match self.0.as_deref_mut() {
+            Some(fields) => {
+                fields.title_source = None;
+                fields.title = Some(title);
+            }
+            None => {
+                self.0 = Some(Box::new(Fields {
+                    title: Some(title),
+                    ..Fields::default()
+                }));
+            }
+        }
+        self
+    }
+
     /// Returns this metadata with its caption and number replaced.
     pub(crate) fn with_caption(mut self, caption: Option<String>, number: Option<usize>) -> Self {
         self.set_caption(caption, number);

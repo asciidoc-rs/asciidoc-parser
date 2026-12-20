@@ -18,7 +18,7 @@ use regex::Regex;
 
 use crate::{
     Document, HasSpan, Span,
-    blocks::{SectionNumber, SectionType, metadata::DanglingMetadataRun},
+    blocks::{SectionNumber, SectionType},
     content::{OwnedTitle, SubstitutionGroup, XrefSegment, XrefTemplatePiece},
     document::{
         Attribute, Catalog, CatalogCheckpoint, DuplicateIdError, FootnoteEntry, InterpretedValue,
@@ -334,10 +334,6 @@ pub struct Parser {
     /// cross-references, so an embedded `<<id>>` in a carried title still
     /// resolves once the catalog is complete.
     pub(crate) pending_block_title: Option<OwnedTitle>,
-
-    /// The rest of a run of block metadata lines with no block below it, found
-    /// by the block parse just finished. See [`DanglingMetadataRun`].
-    pub(crate) dangling_metadata_run: Option<DanglingMetadataRun>,
 
     /// Parse-time, demand-driven title cross-reference state — see
     /// `document::title_freeze` (issue #1110).
@@ -787,7 +783,6 @@ impl Default for Parser {
             in_delimited_block: false,
             in_bibliography_list_item: Cell::new(false),
             pending_block_title: None,
-            dangling_metadata_run: None,
             title_freeze: TitleFreezeState::default(),
             counter_values: RefCell::new(AttrMap::new()),
             locked_counter_values: RefCell::new(HashMap::new()),
@@ -1043,10 +1038,6 @@ impl Parser {
         // Start each parse with no block title carried over from a section
         // heading.
         self.pending_block_title = None;
-
-        // Start each parse with no dangling metadata run remembered from a
-        // previous document.
-        self.dangling_metadata_run = None;
 
         // Start each parse with no parse-time title-freeze state: a reused
         // `Parser` must not let one document's frozen or recomputable titles

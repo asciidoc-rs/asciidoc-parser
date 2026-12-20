@@ -156,11 +156,7 @@ Another way to solve the problem is to write the paragraph as a literal paragrap
     // A line that starts with `[` and ends with `]` is consumed as a block
     // attribute line, not as paragraph text. Because no block follows it, the
     // attribute list is left dangling (`MissingBlockAfterTitleOrAttributeList`)
-    // and the intended block role and inline bold formatting are never applied;
-    // the `*main text*` and `.rolename` are left literal. (The trailing
-    // `footnote:[…]` macro is still resolved, as macros are substituted
-    // independently of the disrupted block-attribute match — matching
-    // Asciidoctor.)
+    // and, as in Asciidoctor, it is dropped: the line produces no block at all.
     let mut parser = Parser::default();
     assert_eq!(
         parser.parse("[.rolename]*main text*footnote:[The footnote.]"),
@@ -179,57 +175,22 @@ Another way to solve the problem is to write the paragraph as a literal paragrap
                     offset: 0,
                 },
             },
-            blocks: &[Block::Simple(SimpleBlock {
-                content: Content {
-                    original: Span {
-                        data: "[.rolename]*main text*footnote:[The footnote.]",
-                        line: 1,
-                        col: 1,
-                        offset: 0,
-                    },
-                    rendered: "[.rolename]*main text*<sup class=\"footnote\">[<a id=\"_footnoteref_1\" class=\"footnote\" href=\"#_footnotedef_1\" title=\"View footnote.\">1</a>]</sup>",
-                },
-                source: Span {
-                    data: "[.rolename]*main text*footnote:[The footnote.]",
-                    line: 1,
-                    col: 1,
-                    offset: 0,
-                },
-                style: SimpleBlockStyle::Paragraph,
-                title_source: None,
-                title: None,
-                caption: None,
-                number: None,
-                anchor: None,
-                anchor_reftext: None,
-                attrlist: None,
-            },),],
+            blocks: &[],
             source: Span {
                 data: "[.rolename]*main text*footnote:[The footnote.]",
                 line: 1,
                 col: 1,
                 offset: 0,
             },
-            warnings: &[
-                Warning {
-                    location: Span {
-                        data: "[.rolename]*main text*footnote:[The footnote.]",
-                        line: 1,
-                        col: 1,
-                        offset: 0,
-                    },
-                    kind: WarningKind::MissingBlockAfterTitleOrAttributeList,
+            warnings: &[Warning {
+                location: Span {
+                    data: "[.rolename]*main text*footnote:[The footnote.]",
+                    line: 1,
+                    col: 1,
+                    offset: 0,
                 },
-                Warning {
-                    location: Span {
-                        data: ".rolename]*main text*footnote:[The footnote.",
-                        line: 1,
-                        col: 2,
-                        offset: 1,
-                    },
-                    kind: WarningKind::EmptyShorthandName,
-                },
-            ],
+                kind: WarningKind::MissingBlockAfterTitleOrAttributeList,
+            },],
             source_map: SourceMap(&[]),
             catalog: Catalog::default(),
         }

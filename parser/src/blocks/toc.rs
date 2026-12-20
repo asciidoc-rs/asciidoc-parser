@@ -155,6 +155,16 @@ impl<'src> IsBlock<'src> for TocBlock<'src> {
         "toc".into()
     }
 
+    fn resolved_context<'a>(&'a self) -> CowStr<'a>
+    where
+        'src: 'a,
+    {
+        // A style never replaces the context here: the `toc::[]` macro keeps
+        // its context whatever style it carries, as in Asciidoctor, which reads
+        // a block macro before it applies a style.
+        self.raw_context()
+    }
+
     fn title_source(&self) -> Option<Span<'src>> {
         self.meta.title_source()
     }

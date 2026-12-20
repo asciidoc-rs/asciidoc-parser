@@ -20,7 +20,7 @@
 use crate::{
     Parser,
     attributes::Attrlist,
-    blocks::{AdmonitionVariant, is_built_in_context},
+    blocks::{AdmonitionVariant, context_accepts_style, is_built_in_context},
     document::InterpretedValue,
 };
 
@@ -83,7 +83,9 @@ pub(crate) fn assign_block_caption(
     attrlist: Option<&Attrlist<'_>>,
     has_title: bool,
 ) -> Option<Caption> {
-    let style = attrlist.and_then(|attrlist| attrlist.block_style());
+    let style = attrlist
+        .and_then(|attrlist| attrlist.block_style())
+        .filter(|style| context_accepts_style(raw_context, style));
 
     // An admonition style masquerades over an example block. The result isn't
     // an example, so it must not consume that context's counter.
