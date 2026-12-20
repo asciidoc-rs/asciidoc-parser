@@ -8,7 +8,8 @@ use crate::{
     HasSpan, Parser, Span,
     attributes::Attrlist,
     blocks::{
-        Block, ContentModel, IsBlock, IsBlockSealed, Preamble, SectionType, parse_utils::parse_blocks_until,
+        Block, ContentModel, IsBlock, IsBlockSealed, Preamble, SectionType,
+        parse_utils::parse_blocks_until,
     },
     content::SubstitutionGroup,
     document::{
@@ -1520,16 +1521,17 @@ mod tests {
     fn a_discrete_heading_stays_in_the_preamble() {
         // Nor does a discrete heading end the preamble: everything up to the
         // first real section belongs to it.
-        let doc = Parser::default().parse(
-            "= Title\n\nintro\n\n[discrete]\n== Heading\n\nmore\n\n== Section\n\nbody",
-        );
+        let doc = Parser::default()
+            .parse("= Title\n\nintro\n\n[discrete]\n== Heading\n\nmore\n\n== Section\n\nbody");
 
         let blocks: Vec<_> = doc.child_blocks().collect();
         assert_eq!(blocks.len(), 2);
-        assert_eq!(blocks[0].raw_context().as_ref(), "preamble");
-        assert_eq!(blocks[1].raw_context().as_ref(), "section");
 
-        let preamble: Vec<_> = blocks[0]
+        let preamble = blocks.first().unwrap();
+        assert_eq!(preamble.raw_context().as_ref(), "preamble");
+        assert_eq!(blocks.last().unwrap().raw_context().as_ref(), "section");
+
+        let preamble: Vec<_> = preamble
             .child_blocks()
             .map(|b| b.raw_context().to_string())
             .collect();

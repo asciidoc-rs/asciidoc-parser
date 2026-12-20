@@ -3804,7 +3804,6 @@ impl Parser {
         seed: Option<&str>,
         use_private_state: bool,
     ) -> (String, bool) {
-
         // The value to advance from: the private running state first (only
         // populated when it is in use), otherwise the current readable value of
         // the attribute (which, for an unlocked counter, already reflects the

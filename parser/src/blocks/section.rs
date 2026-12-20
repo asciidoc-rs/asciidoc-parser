@@ -4588,7 +4588,9 @@ mod tests {
             let caps: Vec<Option<&str>> = sections.iter().map(|s| s.caption()).collect();
             assert_eq!(caps, vec![Some("Appendix D: "), Some("Appendix E: ")]);
 
-            let Some(Block::Simple(paragraph)) = sections[0].child_blocks().next() else {
+            let Some(Block::Simple(paragraph)) =
+                sections.first().and_then(|s| s.child_blocks().next())
+            else {
                 panic!("expected a simple block");
             };
             assert_eq!(paragraph.content().rendered(), "Letter C.");

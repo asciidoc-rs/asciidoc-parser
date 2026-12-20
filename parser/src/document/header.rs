@@ -3611,7 +3611,10 @@ mod tests {
             "////\nCopyright 2026 Example Corp.\n////"
         );
 
-        assert_eq!(doc.attribute_value("revnumber"), InterpretedValue::Value("1.2"));
+        assert_eq!(
+            doc.attribute_value("revnumber"),
+            InterpretedValue::Value("1.2")
+        );
         assert!(doc.is_attribute_set("toc"));
         assert!(doc.warnings().next().is_none());
 
