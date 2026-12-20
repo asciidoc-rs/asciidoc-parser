@@ -30,7 +30,9 @@ pub use inline_renderer::{
     CharacterReplacementType, HtmlInlineRenderer, InlineRenderer, SpecialCharacter,
     XrefRenderParams,
 };
-pub(crate) use inline_renderer::{has_dangerous_scheme, has_dangerous_self_href, is_uri_ish};
+pub(crate) use inline_renderer::{
+    drop_anchor_tags, has_dangerous_scheme, has_dangerous_self_href, is_uri_ish,
+};
 
 mod parser;
 pub(crate) use parser::DeferredWarning;
