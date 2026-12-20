@@ -2708,6 +2708,27 @@ mod asciidoc_cell_header {
     }
 
     #[test]
+    fn author_entry_that_is_unset_or_replaced_leaves_no_name_parts() {
+        // As at the top level, the name parts follow from the `author` entry
+        // that is in effect when the cell's header ends.
+        assert_report(
+            "= T\n:author: Jane Q Doe\n:!author:",
+            "A={author} F={firstname} L={lastname} I={authorinitials} S={authors} C=0 N={revnumber} D={revdate}",
+        );
+
+        assert_report(
+            "= T\n:author: Jane Q Doe\n:author: Cher",
+            "A=Cher F=Cher L={lastname} I=C S=Cher C=1 N={revnumber} D={revdate}",
+        );
+
+        // Below an author line, the unset entry leaves the line's name parts.
+        assert_report(
+            "= T\nJane Doe\n:author: Sam Roe\n:!author:",
+            "A={author} F=Jane L=Doe I=JD S=Jane Doe C=1 N={revnumber} D={revdate}",
+        );
+    }
+
+    #[test]
     fn author_line_sets_authorcount() {
         let doc = Parser::default().parse(
             "|===\na|= T\nJane Doe; Sam Roe\n\nC={authorcount} {author_2}\n|===\n\nC={authorcount}",
