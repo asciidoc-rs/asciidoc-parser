@@ -220,3 +220,24 @@ fn api_iconsdir_wins_over_imagesdir_default() {
         r#"<span class="icon"><img src="pics/note.png" alt="note"></span>"#
     );
 }
+
+// Likewise not part of the spec text: a header entry that restates the
+// built-in default leaves the stored value as it was, so only the entry itself
+// tells that `iconsdir` was set and wins over the derived
+// `{imagesdir}/icons` default. An entry names the attribute by the name it is
+// stored under, however the entry spells it. Asciidoctor resolves the icon to
+// the same path for each spelling.
+#[test]
+fn header_iconsdir_entry_is_known_by_its_stored_name() {
+    for name in ["iconsdir", "IconsDir", "Icons Dir"] {
+        let doc = Parser::default().parse(&format!(
+            ":icons: image\n:imagesdir: assets\n:{name}: ./images/icons\n\nicon:note[]"
+        ));
+
+        assert_eq!(
+            rendered_paragraphs(&doc).join("\n"),
+            r#"<span class="icon"><img src="./images/icons/note.png" alt="note"></span>"#,
+            "entry spelled `:{name}:`"
+        );
+    }
+}

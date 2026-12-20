@@ -19,7 +19,7 @@ use crate::{
     internal::{debug::DebugSliceReference, opaque_iter::opaque_slice_iter},
     parser::{
         CatalogResolver, DeferredWarning, InlineRenderer, Origin, ReferenceResolver,
-        ReferenceWarning, ReferenceWarnings, ResolvedAttributes, SourceMap,
+        ReferenceWarning, ReferenceWarnings, ResolvedAttributes, SourceMap, remap_attr_name,
     },
     strings::CowStr,
     warnings::{Warning, WarningKind},
@@ -176,8 +176,13 @@ impl Document {
             // Derive the `iconsdir` default from `imagesdir`
             // (`{imagesdir}/icons`) now that the header is fully
             // parsed, unless the author set `iconsdir` explicitly
-            // in the header (in which case it wins).
-            let iconsdir_set_in_header = header.attributes().any(|a| a.name().data() == "iconsdir");
+            // in the header (in which case it wins). An entry sets the
+            // attribute its name is stored under, so `:Icons Dir:` is such
+            // an entry too.
+            let iconsdir_set_in_header = header
+                .attributes()
+                .any(|a| remap_attr_name(a.name().data()) == "iconsdir");
+
             parser.apply_iconsdir_default(iconsdir_set_in_header);
 
             // Unfreeze any "flexible" attribute (`sectnums`) that was supplied
