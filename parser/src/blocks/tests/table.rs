@@ -2939,6 +2939,62 @@ mod asciidoc_cell_header {
     }
 
     #[test]
+    fn cell_doctitle_defaults_to_the_title_attribute() {
+        // A cell's header with no title line leaves the cell's `doctitle` to
+        // default from the `title` attribute, as a document's does. Each
+        // expectation is Asciidoctor's.
+        for (source, expected) in [
+            ("|===\na|:title: Ti\n\nx{doctitle}x\n|===", "xTix"),
+            ("= Doc\n\n|===\na|:title: Ti\n\nx{doctitle}x\n|===", "xTix"),
+            ("= Doc\n\n|===\na|:title:\n\nx{doctitle}x\n|===", "xx"),
+            (
+                "= Doc\n\n|===\na|:title: Ti\n:!doctitle:\n\nx{doctitle}x\n|===",
+                "xTix",
+            ),
+            // A `title` that an entry in the document's body sets reaches the
+            // cell.
+            ("= Doc\n\n:title: Ti\n\n|===\na|x{doctitle}x\n|===", "xTix"),
+            // A cell with a title line has its own `doctitle`.
+            (
+                "= Doc\n\n|===\na|= Cell\n:title: Ti\n\nx{doctitle}x\n|===",
+                "xCellx",
+            ),
+            // With no `title` there is nothing to default from.
+            ("= Doc\n\n|===\na|x{doctitle}x\n|===", "x{doctitle}x"),
+        ] {
+            with_cell(source, |cell| {
+                assert_eq!(last_text(cell), expected, "source: {source:?}");
+            });
+        }
+
+        // The default is the cell's alone: below the table, `doctitle` is
+        // the document's again.
+        let doc = Parser::default()
+            .parse("= Doc\n\n|===\na|:title: Ti\n\nx{doctitle}x\n|===\n\nafter {doctitle}");
+
+        assert_eq!(
+            doc.child_blocks()
+                .last()
+                .and_then(|block| block.rendered_content()),
+            Some("after Doc")
+        );
+    }
+
+    #[test]
+    fn cell_doctitle_defaults_to_the_title_attribute_under_an_api_lock() {
+        // Asciidoctor: `attributes: { 'doctitle' => nil }`. The cell takes
+        // the API's lock, and the default is assigned all the same.
+        let mut parser = Parser::default().with_intrinsic_attribute_bool(
+            "doctitle",
+            false,
+            ModificationContext::ApiOnly,
+        );
+        let doc = parser.parse("= Doc\n\n:title: Ti\n\n|===\na|x{doctitle}x\n|===");
+
+        assert_eq!(last_text(first_cell(doc.child_blocks())), "xTix");
+    }
+
+    #[test]
     fn cell_title_from_the_doctitle_attribute_is_converted_as_a_title() {
         // An entry in the cell's header supplies the cell's title, which is
         // converted as a title line is while the attribute stays as written.

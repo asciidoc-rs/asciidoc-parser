@@ -646,6 +646,24 @@ impl<'src> Header<'src> {
             parser.set_attribute_by_value_from_header("authorcount", authors.len().to_string());
         }
 
+        // A header that leaves the `doctitle` attribute unset takes it from
+        // the `title` attribute, when that is set: Asciidoctor's
+        // `Document#save_attributes` fills in a missing `doctitle` from
+        // `Document#doctitle` once the header is read, and that reads the
+        // `title` attribute. So `{doctitle}` is `Ti` in the body below a lone
+        // `:title: Ti` entry, although the document has no title. The
+        // attribute is assigned as a title line assigns it, lock or no lock.
+        //
+        // A title line always leaves `doctitle` set, so this is only for a
+        // header without one.
+        if !saw_implicit_title && *parser.attribute_value("doctitle") == InterpretedValue::Unset {
+            let title_attribute = parser.attribute_value("title").into_owned();
+
+            if title_attribute != InterpretedValue::Unset {
+                parser.assign_doctitle(title_attribute);
+            }
+        }
+
         MatchAndWarnings {
             item: MatchedItem {
                 item: Self {
@@ -3135,6 +3153,166 @@ mod tests {
     fn last_paragraph(source: &str) -> String {
         let doc = Parser::default().parse(source);
         rendered_paragraphs(&doc).pop().unwrap_or_default()
+    }
+
+    #[test]
+    fn doctitle_defaults_to_the_title_attribute_without_a_title_line() {
+        // A header with no title line leaves `doctitle` to default from the
+        // `title` attribute. The document still has no title. Each
+        // expectation is Asciidoctor's.
+        let doc = Parser::default().parse(":title: Ti\n\nx{doctitle}x");
+
+        assert_eq!(rendered_paragraphs(&doc), ["xTix"]);
+        assert_eq!(
+            doc.attribute_value("doctitle"),
+            InterpretedValue::Value("Ti")
+        );
+        assert_eq!(doc.header().title(), None);
+        assert_eq!(doc.doctitle(), Some("Ti"));
+
+        for (source, expected) in [
+            // The value is the attribute's, which has been through the header
+            // substitutions and no others.
+            (":title: *Ti* & {empty}x\n\nx{doctitle}x", "x*Ti* &amp; xx"),
+            (":title: {x}\n:x: Y\n\nx{doctitle}x", "x{x}x"),
+            (":x: Y\n:title: {x}\n\nx{doctitle}x", "xYx"),
+            // An entry with no value sets `title`, and so `doctitle`, to an
+            // empty value.
+            (":title:\n\nx{doctitle}x", "xx"),
+            // The entry's name is matched as it is stored.
+            (":Title: Ti\n\nx{doctitle}x", "xTix"),
+            // The `title` attribute itself is gone by the time the body is
+            // converted.
+            (":title: Ti\n\nx{doctitle}x {title}", "xTix {title}"),
+            // The rest of the header is read as usual.
+            (
+                "// comment\n:title: Ti\n:author: A B\n\nx{doctitle}x {author}",
+                "xTix A B",
+            ),
+        ] {
+            assert_eq!(last_paragraph(source), expected, "source: {source:?}");
+        }
+    }
+
+    #[test]
+    fn doctitle_defaults_to_the_title_attribute_only_when_the_header_leaves_it_unset() {
+        // Each expectation is Asciidoctor's.
+        for (source, expected) in [
+            // An entry that unsets `doctitle` leaves it to default.
+            (":title: Ti\n:!doctitle:\n\nx{doctitle}x", "xTix"),
+            (
+                ":title: Ti\n:doctitle: D\n:!doctitle:\n\nx{doctitle}x",
+                "xTix",
+            ),
+            // An entry that sets it, to a value or to none, does not.
+            (":title: Ti\n:doctitle:\n\nx{doctitle}x", "xx"),
+            (":title: Ti\n:doctitle: D\n\nx{doctitle}x", "xDx"),
+            (":doctitle: D\n:title: Ti\n\nx{doctitle}x", "xDx"),
+            // There is nothing to default from once `title` is unset.
+            (":title: Ti\n:!title:\n\nx{doctitle}x", "x{doctitle}x"),
+            ("x{doctitle}x", "x{doctitle}x"),
+            // A title line sets `doctitle` itself.
+            (":title: Ti\n= T\n\nx{doctitle}x", "xTx"),
+            ("= T\n:title: Ti\n\nx{doctitle}x", "xTx"),
+        ] {
+            assert_eq!(last_paragraph(source), expected, "source: {source:?}");
+        }
+    }
+
+    #[test]
+    fn doctitle_defaults_to_the_title_attribute_at_the_end_of_the_header() {
+        // Each expectation is Asciidoctor's.
+        for (source, expected) in [
+            // The default is not yet in place for the header's own entries.
+            (":title: Ti\n:seen: a{doctitle}b\n\n{seen}", "a{doctitle}b"),
+            // An entry in the body changes `title` or `doctitle` from then
+            // on, and the default is not worked out again.
+            (
+                ":title: Ti\n\npara\n\n:title: Later\n\nx{doctitle}x",
+                "xTix",
+            ),
+            (
+                ":title: Ti\n\npara\n\n:!doctitle:\n\nx{doctitle}x",
+                "x{doctitle}x",
+            ),
+            (":title: Ti\n\npara\n\n:doctitle: B\n\nx{doctitle}x", "xBx"),
+            // The document has no title for a reference to it to show.
+            (":title: Ti\n\n<<#>>", r##"<a href="#">[^top]</a>"##),
+        ] {
+            assert_eq!(last_paragraph(source), expected, "source: {source:?}");
+        }
+    }
+
+    #[test]
+    fn doctitle_defaults_to_the_title_attribute_under_an_api_lock() {
+        // Asciidoctor: `attributes: { 'doctitle' => nil }`. The default is
+        // assigned to the locked attribute, as a title line's value is, and
+        // the lock stays: no entry changes the attribute, in the header or
+        // below it.
+        for (source, expected) in [
+            (":title: Ti\n\nx{doctitle}x", "xTix"),
+            (":title: Ti\n:doctitle: B\n\nx{doctitle}x", "xTix"),
+            (":title: Ti\n\npara\n\n:doctitle: B\n\nx{doctitle}x", "xTix"),
+        ] {
+            let mut parser = parser_with_locked_doctitle(None);
+            let doc = parser.parse(source);
+
+            assert_eq!(
+                rendered_paragraphs(&doc).pop().unwrap(),
+                expected,
+                "source: {source:?}"
+            );
+        }
+
+        // Asciidoctor: `attributes: { 'doctitle' => '' }` and
+        // `{ 'doctitle' => 'API' }`. An attribute that the API sets is not
+        // left to default.
+        for (value, expected) in [("", "xx"), ("API", "xAPIx")] {
+            let mut parser = parser_with_locked_doctitle(Some(value));
+            let doc = parser.parse(":title: Ti\n\nx{doctitle}x");
+
+            assert_eq!(rendered_paragraphs(&doc), [expected], "value: {value:?}");
+        }
+    }
+
+    #[test]
+    fn doctitle_defaults_to_a_title_attribute_from_the_api() {
+        // Asciidoctor: `attributes: { 'title' => 'AT' }`, which no entry can
+        // change, and `{ 'title' => 'AT@' }`, which one can.
+        for (context, source, expected) in [
+            (ModificationContext::ApiOnly, "x{doctitle}x", "xATx"),
+            (
+                ModificationContext::ApiOnly,
+                ":!title:\n\nx{doctitle}x",
+                "xATx",
+            ),
+            (ModificationContext::Anywhere, "x{doctitle}x", "xATx"),
+            (
+                ModificationContext::Anywhere,
+                ":!title:\n\nx{doctitle}x",
+                "x{doctitle}x",
+            ),
+            (
+                ModificationContext::Anywhere,
+                ":title: Ti\n\nx{doctitle}x",
+                "xTix",
+            ),
+            // A title line sets `doctitle` itself.
+            (
+                ModificationContext::ApiOnly,
+                "= T\n\nx{doctitle}x {title}",
+                "xTx {title}",
+            ),
+        ] {
+            let mut parser = Parser::default().with_intrinsic_attribute("title", "AT", context);
+            let doc = parser.parse(source);
+
+            assert_eq!(
+                rendered_paragraphs(&doc),
+                [expected],
+                "context: {context:?}, source: {source:?}"
+            );
+        }
     }
 
     #[test]
