@@ -119,6 +119,30 @@ jobs:
       - name: Dry-run of crate publish
         run: cargo publish -p asciidoc-parser --dry-run
 
+  non_test_build:
+    name: Preflight non-test build
+
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Install Rust toolchain
+        uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8 # master
+        with:
+          toolchain: stable
+
+      - name: Cache Rust dependencies
+        uses: Swatinem/rust-cache@258712b0b7b1ddf8bddc9fc3b0faca682b2736c3 # v2.9.2
+
+      # The unit test job builds the library only with `cfg(test)`, where an
+      # item marked `#[cfg(test)]` satisfies its callers. This builds it the
+      # way a dependent crate does, so a call to such an item from non-test
+      # code fails here, in a job whose name says what broke.
+      - name: Check the build without `cfg(test)`
+        run: cargo check --workspace --all-features
+
   clippy_check:
     name: Clippy
 
