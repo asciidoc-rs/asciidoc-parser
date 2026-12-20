@@ -14,7 +14,7 @@ use crate::{
     Parser, Span,
     content::{ATTRIBUTE_REFERENCE, AttributeMissing},
     document::InterpretedValue,
-    inlines::{InlineNode, RawForm, RawOrigin},
+    inlines::{CharRef, InlineNode, RawForm, RawOrigin},
     parser::{ExpansionCharge, attribute_lookup_name},
     strings::CowStr,
     warnings::WarningKind,
@@ -140,7 +140,7 @@ pub(super) fn apply_attribute_references<'src>(
     // here, ahead of the recursion below, precisely because it must read the
     // content's own **pre-expansion** text (see [`styled_drop_indices`]).
     let span_drops = if missing == MissingHandling::DropLine {
-        styled_drop_indices(&nodes, parser)
+        styled_drop_indices(&nodes, root, parser, &order)
     } else {
         Vec::new()
     };
@@ -248,8 +248,12 @@ pub(super) enum SplicedSpecials {
 
     /// No `SpecialCharacters` step runs after this one — because it already
     /// ran (the built-in orders) or because the group never runs it at all —
-    /// so this step's splice leaves the value's specials untouched, and each
-    /// becomes a [`Raw`](InlineNode::Raw) leaf the fold emits verbatim.
+    /// so this step's splice leaves the value's specials untouched. An escaped
+    /// special in the value (`&lt;`, `&gt;`, `&amp;`) becomes the
+    /// [`CharRef::Special`] the escaping step makes of the same character
+    /// typed in place, and any other `<`, `>` or `&` a
+    /// [`Raw`](InlineNode::Raw) leaf the fold emits verbatim (see
+    /// [`split_attribute_value`]).
     Verbatim,
 }
 
@@ -423,6 +427,25 @@ struct DocumentOrder {
     /// The plain references and displayed `counter` directives the
     /// attribute-expansion budget refused. Each stays literal.
     refused: HashSet<usize>,
+
+    /// The value a plain reference had where it sits, for each reference that
+    /// a later `counter`/`counter2` directive in the same content changes:
+    /// an index into [`snapshot_values`](Self::snapshot_values).
+    ///
+    /// Asciidoctor resolves a content's references and directives in one
+    /// left-to-right pass, so `{counter:s} … {s}` reads the value the counter
+    /// had just reached and `{s} … {counter:s}` reads the value from before
+    /// it (or finds the attribute missing). The rebuild runs after every
+    /// directive has advanced, so a reference with no entry here reads the
+    /// attribute's final value, which is right for every reference that no
+    /// later directive changes, and this map records the others.
+    snapshots: HashMap<usize, usize>,
+
+    /// The values [`snapshots`](Self::snapshots) points into: one per
+    /// directive that changed an attribute an earlier reference read, shared
+    /// by every such reference, so a long value referenced many times is held
+    /// once per directive rather than once per reference.
+    snapshot_values: Vec<InterpretedValue>,
 }
 
 impl DocumentOrder {
@@ -431,6 +454,24 @@ impl DocumentOrder {
     fn is_refused(&self, pieces: &[Piece], start: usize, root: Span<'_>) -> bool {
         !self.refused.is_empty() && self.refused.contains(&source_offset(pieces, start, root))
     }
+
+    /// The value the plain reference matched at `start` had where it sits,
+    /// when a later directive changed it (see [`snapshots`](Self::snapshots));
+    /// `None` when the attribute's current value is the one to read.
+    fn snapshot(
+        &self,
+        pieces: &[Piece],
+        start: usize,
+        root: Span<'_>,
+    ) -> Option<&InterpretedValue> {
+        if self.snapshots.is_empty() {
+            return None;
+        }
+
+        self.snapshots
+            .get(&source_offset(pieces, start, root))
+            .and_then(|index| self.snapshot_values.get(*index))
+    }
 }
 
 /// Walks every attribute reference and `counter`/`counter2` directive in
@@ -438,7 +479,9 @@ impl DocumentOrder {
 /// child's own content) in genuine left-to-right document order, doing the two
 /// things that must happen in that order:
 ///
-/// - Each directive advances its counter via [`Parser::counter`].
+/// - Each directive advances its counter via [`Parser::counter`], first
+///   recording, for every earlier plain reference to the same attribute, the
+///   value that reference reads (see [`DocumentOrder::snapshots`]).
 /// - Each plain reference to a present attribute, and each displayed `counter`
 ///   directive, is charged against the parse's attribute-expansion budget. A
 ///   refused one is recorded in [`DocumentOrder::refused`], and the first
@@ -459,11 +502,40 @@ impl DocumentOrder {
 /// plain-text one at this same level, and vice versa. See
 /// [`apply_attribute_references`]'s doc comment for why this must be a
 /// separate pass from the splicing recursion.
-fn resolve_in_document_order<'nodes, 'src>(
+fn resolve_in_document_order<'src>(
+    nodes: &[InlineNode<'src>],
+    root: Span<'src>,
+    parser: &Parser,
+    out: &mut DocumentOrder,
+) {
+    // References are only worth tracking for a directive to snapshot when
+    // the content can hold a directive at all.
+    let mut pending = may_hold_a_directive(nodes).then(HashMap::new);
+    resolve_level_in_document_order(nodes, root, parser, out, &mut pending);
+}
+
+/// Whether any text in `nodes`, at any depth of
+/// [`Styled`](crate::inlines::Styled) span, spells `counter`: a necessary
+/// condition for a `{counter:…}` or `{counter2:…}` directive anywhere in it.
+fn may_hold_a_directive(nodes: &[InlineNode<'_>]) -> bool {
+    nodes.iter().any(|node| match node {
+        InlineNode::Text { value, .. } => value.contains("counter"),
+        InlineNode::Styled(styled) => may_hold_a_directive(&styled.children),
+        _ => false,
+    })
+}
+
+/// One level of [`resolve_in_document_order`]. `pending` holds, by lookup
+/// name, the source offsets of the plain references found so far whose value
+/// no directive has changed since: the references a directive for that name
+/// snapshots before it advances. It is `None` when the content holds no
+/// directive (see [`may_hold_a_directive`]).
+fn resolve_level_in_document_order<'nodes, 'src>(
     nodes: &'nodes [InlineNode<'src>],
     root: Span<'src>,
     parser: &Parser,
     out: &mut DocumentOrder,
+    pending: &mut Option<HashMap<String, Vec<usize>>>,
 ) {
     // Cheap pre-filter, taken *before* the match string is materialized: a
     // lone `Text` node has no `Styled` sibling to recurse into, so a `{`-free
@@ -584,6 +656,24 @@ fn resolve_in_document_order<'nodes, 'src>(
                 seed,
                 display,
             } => {
+                // Every earlier reference to this attribute reads the value
+                // from before this directive, which the rebuild could not
+                // otherwise recover once the counter has moved on.
+                let lookup_name = attribute_lookup_name(&name);
+
+                if let Some(offsets) = pending
+                    .as_mut()
+                    .and_then(|pending| pending.remove(lookup_name.as_ref()))
+                {
+                    let index = out.snapshot_values.len();
+                    out.snapshot_values
+                        .push(parser.attribute_value(&lookup_name).into_owned());
+
+                    for offset in offsets {
+                        out.snapshots.insert(offset, index);
+                    }
+                }
+
                 let value = parser.counter(&name, seed.as_deref());
 
                 // `counter2` advances silently, so only `counter` expands
@@ -600,6 +690,13 @@ fn resolve_in_document_order<'nodes, 'src>(
             Event::Reference { full, name } => {
                 let lookup_name = attribute_lookup_name(s.get(name).unwrap_or_default());
 
+                if let Some(pending) = pending.as_mut() {
+                    pending
+                        .entry(lookup_name.to_string())
+                        .or_default()
+                        .push(source_offset(&pieces, full.start, root));
+                }
+
                 // A missing reference expands to nothing, so it is never
                 // charged.
                 if let Some(len) = expansion_len(parser, &lookup_name) {
@@ -608,7 +705,7 @@ fn resolve_in_document_order<'nodes, 'src>(
             }
 
             Event::Recurse { children, .. } => {
-                resolve_in_document_order(children, root, parser, out);
+                resolve_level_in_document_order(children, root, parser, out, pending);
             }
         }
     }
@@ -676,7 +773,13 @@ enum AttributeMatchKind {
     /// happen as a separate, document-order pass. `counter` splices the
     /// looked-up value in, classified by [`split_attribute_value`];
     /// `counter2` (`display: false`) advances silently and splices nothing.
-    Counter { display: bool },
+    ///
+    /// `empty` is whether a displayed directive splices nothing all the same:
+    /// one the budget admitted whose value is empty, which an empty seed
+    /// (`{counter:name:}`) gives. Only the emptied-line test reads it, so it
+    /// is filled in by [`attribute_references_level`] once the level's pieces
+    /// can locate the directive's resolved value.
+    Counter { display: bool, empty: bool },
 
     /// A reference to a **missing** attribute under a line-dropping mode
     /// ([`MissingHandling::DropReference`] or
@@ -735,7 +838,9 @@ fn attribute_references_level<'src>(
     }
 
     let matches = if s.contains('{') {
-        let scan = find_attribute_matches(&s, parser, missing);
+        let scan = find_attribute_matches(&s, parser, missing, |start| {
+            order.snapshot(&pieces, start, root)
+        });
 
         // Each level's own missing references, located against `'src` exactly
         // as every other node this step builds is (the coarse
@@ -750,7 +855,20 @@ fn attribute_references_level<'src>(
 
         diagnostics.extend(source_slices(&pieces, ranges, root).into_iter().zip(names));
 
-        scan.matches
+        let mut matches = scan.matches;
+
+        for m in &mut matches {
+            if let AttributeMatchKind::Counter {
+                display: true,
+                empty,
+            } = &mut m.kind
+            {
+                *empty = !order.is_refused(&pieces, m.full.start, root)
+                    && counter_value(&pieces, &m.full, root, order).is_empty();
+            }
+        }
+
+        matches
     } else {
         Vec::new()
     };
@@ -798,12 +916,19 @@ fn attribute_references_level<'src>(
 /// the two in step; it also means a synthesized *seed* (a filtered multi-line
 /// block, reached through `build_from_value`) is still scanned, since its text
 /// is pre-expansion content in its own right.
-fn styled_drop_indices(nodes: &[InlineNode<'_>], parser: &Parser) -> Vec<usize> {
+fn styled_drop_indices(
+    nodes: &[InlineNode<'_>],
+    root: Span<'_>,
+    parser: &Parser,
+    order: &DocumentOrder,
+) -> Vec<usize> {
     nodes
         .iter()
         .enumerate()
         .filter(|(_, node)| match node {
-            InlineNode::Styled(styled) => subtree_has_missing_reference(&styled.children, parser),
+            InlineNode::Styled(styled) => {
+                subtree_has_missing_reference(&styled.children, root, parser, order)
+            }
             _ => false,
         })
         .map(|(index, _)| index)
@@ -816,7 +941,12 @@ fn styled_drop_indices(nodes: &[InlineNode<'_>], parser: &Parser) -> Vec<usize> 
 ///
 /// Recognition is [`find_attribute_matches`]'s own, so the two cannot disagree
 /// about what counts as a missing reference.
-fn subtree_has_missing_reference(nodes: &[InlineNode<'_>], parser: &Parser) -> bool {
+fn subtree_has_missing_reference(
+    nodes: &[InlineNode<'_>],
+    root: Span<'_>,
+    parser: &Parser,
+    order: &DocumentOrder,
+) -> bool {
     // Cheap pre-filter, taken *before* the match string is materialized: a
     // lone `Text` node has no `Styled` child to recurse into either, so a
     // `{`-free one carries no missing reference at any depth.
@@ -824,19 +954,23 @@ fn subtree_has_missing_reference(nodes: &[InlineNode<'_>], parser: &Parser) -> b
         return false;
     }
 
-    let (s, _) = build_match_string(nodes, Masked::UNKNOWN);
+    let (s, pieces) = build_match_string(nodes, Masked::UNKNOWN);
 
     if s.contains('{')
-        && find_attribute_matches(&s, parser, MissingHandling::DropLine)
-            .matches
-            .iter()
-            .any(|m| matches!(m.kind, AttributeMatchKind::DropMissing))
+        && find_attribute_matches(&s, parser, MissingHandling::DropLine, |start| {
+            order.snapshot(&pieces, start, root)
+        })
+        .matches
+        .iter()
+        .any(|m| matches!(m.kind, AttributeMatchKind::DropMissing))
     {
         return true;
     }
 
     nodes.iter().any(|node| match node {
-        InlineNode::Styled(styled) => subtree_has_missing_reference(&styled.children, parser),
+        InlineNode::Styled(styled) => {
+            subtree_has_missing_reference(&styled.children, root, parser, order)
+        }
         _ => false,
     })
 }
@@ -971,11 +1105,11 @@ fn line_replacement(s: &str, range: &std::ops::Range<usize>, matches: &[Attribut
                 }
             }
 
-            // Likewise for a displayed counter, whose value is never empty
-            // (a counter always advances to at least `1`), and which a
-            // refusal leaves literal.
-            AttributeMatchKind::Counter { display } => {
-                if *display {
+            // Likewise for a displayed counter, unless its value is empty
+            // (see `AttributeMatchKind::Counter`). A refusal leaves it
+            // literal, which is non-empty too.
+            AttributeMatchKind::Counter { display, empty } => {
+                if *display && !*empty {
                     out.push('x');
                 }
             }
@@ -1072,7 +1206,17 @@ struct AttributeScan {
 /// **matches** entirely under [`MissingHandling::Literal`] — but is reported
 /// either way in [`AttributeScan::missing`], which is what the diagnostic
 /// reads.
-fn find_attribute_matches(s: &str, parser: &Parser, missing: MissingHandling) -> AttributeScan {
+///
+/// `snapshot` answers, for a reference matched at a match-string offset, the
+/// value it had where it sits when a later directive changed it (see
+/// [`DocumentOrder::snapshots`]); a reference it has no answer for reads the
+/// attribute's current value.
+fn find_attribute_matches<'o>(
+    s: &str,
+    parser: &Parser,
+    missing: MissingHandling,
+    snapshot: impl Fn(usize) -> Option<&'o InterpretedValue>,
+) -> AttributeScan {
     let mut matches = Vec::new();
     let mut missing_refs = Vec::new();
 
@@ -1107,6 +1251,7 @@ fn find_attribute_matches(s: &str, parser: &Parser, missing: MissingHandling) ->
                 full,
                 kind: AttributeMatchKind::Counter {
                     display: directive.as_str() == "counter",
+                    empty: false,
                 },
             });
 
@@ -1132,7 +1277,16 @@ fn find_attribute_matches(s: &str, parser: &Parser, missing: MissingHandling) ->
         // decides. A present value is measured in place, and copied only when
         // short enough to keep (see `AttributeMatchKind::Expand`). A
         // value-less `Set` attribute substitutes to an empty string.
-        let present = match &*parser.attribute_value(&lookup_name) {
+        let current;
+        let value = match snapshot(full.start) {
+            Some(value) => value,
+            None => {
+                current = parser.attribute_value(&lookup_name);
+                &*current
+            }
+        };
+
+        let present = match value {
             InterpretedValue::Value(value) => Some((
                 value.len(),
                 (value.len() <= KEPT_VALUE_MAX).then(|| value.clone()),
@@ -1249,7 +1403,7 @@ fn rebuild_attribute_level<'src>(
                 // `resolve_in_document_order`) keeps its own text, gap and
                 // all, as a missing reference keeps it.
                 AttributeMatchKind::Expand { .. }
-                | AttributeMatchKind::Counter { display: true }
+                | AttributeMatchKind::Counter { display: true, .. }
                     if order.is_refused(pieces, m.full.start, slicer.root()) =>
                 {
                     slicer.emit_range(nodes, pieces, cursor..m.full.end, &mut out);
@@ -1263,17 +1417,20 @@ fn rebuild_attribute_level<'src>(
                     let looked_up;
                     let value = match value {
                         Some(value) => value.as_str(),
-                        None => {
-                            looked_up = parser.attribute_value(name);
-                            looked_up.as_str().unwrap_or_default()
-                        }
+                        None => match order.snapshot(pieces, m.full.start, slicer.root()) {
+                            Some(snapshot) => snapshot.as_str().unwrap_or_default(),
+                            None => {
+                                looked_up = parser.attribute_value(name);
+                                looked_up.as_str().unwrap_or_default()
+                            }
+                        },
                     };
 
                     let location = slicer.source_slice(pieces, m.full.clone());
                     split_attribute_value(value, location, specials, &mut out);
                 }
 
-                AttributeMatchKind::Counter { display } => {
+                AttributeMatchKind::Counter { display, .. } => {
                     slicer.emit_range(nodes, pieces, cursor..m.full.start, &mut out);
 
                     // `counter2` advances silently: the match is consumed but
@@ -1316,9 +1473,19 @@ fn rebuild_attribute_level<'src>(
 /// steps, plus any order that never runs `SpecialCharacters` at all —
 /// [`apply_special_characters`](super::special_chars::apply_special_characters)
 /// will not act on this spliced-in content, so a literal special must **not**
-/// be escaped by the fold: it becomes a [`Raw`](InlineNode::Raw) leaf
-/// (verbatim) and the surrounding runs stay [`Text`](InlineNode::Text). That is
-/// the classification this step has always emitted.
+/// be escaped by the fold. The value is the text Asciidoctor splices into the
+/// content at this point, and in Asciidoctor every later step (replacements,
+/// macros, post replacements) runs over that text exactly as over the
+/// author's own, its patterns written against the escaped forms: `-&gt;` is
+/// an arrow, `&lt;&lt;id&gt;&gt;` a cross reference, and `&amp;#8211;` a
+/// character reference to restore. So the three entities the escaping step
+/// writes (`&lt;`, `&gt;`, `&amp;`) are spliced as the very
+/// [`CharRef::Special`] leaves that step makes of a typed `<`, `>` or `&`,
+/// which [`build_match_string`] reads back as those entities (#1629, #1666).
+/// Any other `<`, `>` or `&` — markup a whole-value `pass:` macro stored
+/// unescaped (`pass:q[MyApp^2^]` stores `MyApp<sup>2</sup>`), or the `&` of
+/// some other entity — becomes a [`Raw`](InlineNode::Raw) leaf (verbatim),
+/// and the runs between stay [`Text`](InlineNode::Text).
 ///
 /// Under [`SplicedSpecials::EscapedLater`] the step is still ahead, so the
 /// value *is* escaped later — `subs=attributes+` on a
@@ -1385,9 +1552,21 @@ fn split_attribute_value<'src>(
             });
         }
 
+        let tail = &rest[pos..];
+
+        if let Some((ch, entity_len)) = escaped_special_at(tail) {
+            out.push(InlineNode::CharRef {
+                value: CharRef::Special(ch),
+                location,
+            });
+
+            rest = &tail[entity_len..];
+            continue;
+        }
+
         // The three specials are ASCII, so the match is exactly one byte
         // wide.
-        let ch = rest[pos..].chars().next().unwrap_or('\u{FFFD}');
+        let ch = tail.chars().next().unwrap_or('\u{FFFD}');
 
         out.push(InlineNode::Raw {
             value: CowStr::from(ch.to_string()),
@@ -1396,7 +1575,7 @@ fn split_attribute_value<'src>(
             location,
         });
 
-        rest = &rest[pos + 1..];
+        rest = &tail[1..];
     }
 
     if !rest.is_empty() {
@@ -1405,6 +1584,17 @@ fn split_attribute_value<'src>(
             location,
         });
     }
+}
+
+/// The special character `tail` opens with an escaped spelling of — `&lt;`,
+/// `&gt;`, or `&amp;`, the three entities the `SpecialCharacters` step writes —
+/// and that entity's byte length, or `None` when `tail` does not start with
+/// one.
+fn escaped_special_at(tail: &str) -> Option<(char, usize)> {
+    [('<', "&lt;"), ('>', "&gt;"), ('&', "&amp;")]
+        .into_iter()
+        .find(|(_, entity)| tail.starts_with(entity))
+        .map(|(ch, entity)| (ch, entity.len()))
 }
 
 #[cfg(test)]
@@ -1422,7 +1612,7 @@ mod tests {
             SubstitutionGroup, SubstitutionStep,
             inline_builder::{build, build_for_group},
         },
-        inlines::{InlineNode, SpanForm, StyleVariant},
+        inlines::{CharRef, InlineNode, SpanForm, StyleVariant},
         parser::HtmlInlineRenderer,
         strings::CowStr,
     };
@@ -1669,6 +1859,46 @@ mod tests {
 
         // The fold emits the tag verbatim, unescaped.
         assert_eq!(fold_html(&nodes, &HtmlInlineRenderer::new()), "<b>");
+    }
+
+    #[test]
+    fn a_reference_expanding_to_an_escaped_special_becomes_a_charref() {
+        // A stored value's escaped specials are what the special-characters
+        // step would have made of the same text typed in place, so each is
+        // spliced as the `CharRef::Special` that step produces: the later
+        // steps then see `&lt;`/`&gt;`/`&amp;` in their match strings, as
+        // they do for the author's own text. A bare `&` that starts no such
+        // entity stays a `Raw` leaf.
+        let parser = parser_with_attribute("v", "&lt;a&gt;&amp;#174; & b");
+        let nodes = build(Span::new("{v}"), &parser, None);
+
+        let specials: Vec<_> = nodes
+            .iter()
+            .filter_map(|node| match node {
+                InlineNode::CharRef {
+                    value: CharRef::Special(ch),
+                    ..
+                } => Some(*ch),
+                _ => None,
+            })
+            .collect();
+
+        assert_eq!(specials, ['<', '>']);
+
+        // The `&amp;#174;` was restored by the replacements step, as one
+        // typed in place is.
+        assert!(
+            nodes.iter().any(|node| matches!(
+                node,
+                InlineNode::CharRef { value: CharRef::Entity(entity), .. } if entity.as_ref() == "&#174;"
+            )),
+            "{nodes:?}"
+        );
+
+        assert_eq!(
+            fold_html(&nodes, &HtmlInlineRenderer::new()),
+            "&lt;a&gt;&#174; & b"
+        );
     }
 
     #[test]

@@ -206,10 +206,17 @@ pub(super) fn this_document_reference(parser: &Parser) -> DerivedReference {
     // formatting, or even a live link from an autolinked bare URL — which
     // cannot be embedded as-is inside this reference's own wrapping `<a>`,
     // so it is sanitized down to plain text first, mirroring Asciidoctor.
+    // The `doctitle` attribute an implicit title set holds that title with
+    // only the header substitutions applied; the reference shows the fully
+    // substituted title instead.
+    let doctitle = doctitle
+        .as_str()
+        .map(|value| parser.doctitle_reference_text(value).unwrap_or(value));
+
     let text = reftext
         .as_str()
         .filter(|reftext| !reftext.is_empty())
-        .or_else(|| doctitle.as_str().filter(|title| !title.is_empty()))
+        .or_else(|| doctitle.filter(|title| !title.is_empty()))
         .map(sanitize_title)
         .unwrap_or_else(|| SELF_REFERENCE_FALLBACK_TEXT.to_string());
 
