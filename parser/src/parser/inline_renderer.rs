@@ -2194,10 +2194,11 @@ pub(crate) fn drop_anchor_tags(text: &str) -> String {
 ///
 /// `base` is the target's reference text (its title, when the target has no
 /// explicit reftext). Styling applies only when a style is selected *and* the
-/// target carries an [`XrefSignifier`] (a numbered section or captioned block);
-/// otherwise `base` is returned unchanged. The HTML conventions live here in
-/// the HTML renderer: a title is wrapped in typographic quotes, except a
-/// chapter or appendix title, which is emphasized with `<em>` (in every style).
+/// target carries an [`XrefSignifier`] (a numbered section, a chapter, or a
+/// captioned block); otherwise `base` is returned unchanged. The HTML
+/// conventions live here in the HTML renderer: a title is wrapped in
+/// typographic quotes, except a chapter or appendix title, which is emphasized
+/// with `<em>` (in every style).
 fn apply_xrefstyle(
     style: Option<XrefStyle>,
     signifier: Option<&XrefSignifier>,
@@ -2205,6 +2206,15 @@ fn apply_xrefstyle(
 ) -> String {
     let (Some(style), Some(signifier)) = (style, signifier) else {
         return base;
+    };
+
+    // A target with no number to show (an unnumbered chapter, whose signifier
+    // has an empty label) gets `basic` text whatever the style, as in
+    // Asciidoctor.
+    let style = if signifier.label.is_empty() {
+        XrefStyle::Basic
+    } else {
+        style
     };
 
     match style {
