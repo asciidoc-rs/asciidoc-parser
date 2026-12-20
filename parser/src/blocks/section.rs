@@ -7,6 +7,7 @@ use crate::{
     attributes::Attrlist,
     blocks::{
         Block, ChildBlocks, CommonMetadata, ContentModel, IsBlock, IsBlockSealed,
+        block::apply_reftext_subs,
         metadata::{BlockMetadata, MetadataContext},
         parse_utils::parse_blocks_until,
     },
@@ -498,17 +499,20 @@ impl<'src> SectionBlock<'src> {
         // Reftext precedence mirrors `Block::block_reftext`: an explicit
         // `reftext` attribute, then a `[[id,reftext]]` block-anchor reftext,
         // then an embedded-anchor reftext (both with their attribute
-        // references already resolved above), then the section title.
+        // references already resolved above), then the section title. An
+        // explicit one takes the reftext substitutions as it does there (see
+        // `apply_reftext_subs`); the title's reference text is already
+        // substituted.
         let reftext: CowStr<'_> = metadata
             .attrlist
             .as_ref()
-            .and_then(|a| {
-                a.named_attribute("reftext")
-                    .map(|a| CowStr::from(a.value()))
-            })
-            .or_else(|| anchor_reftext.clone())
-            .or_else(|| embedded_reftext.clone())
-            .unwrap_or_else(|| CowStr::from(title_reftext.as_str()));
+            .and_then(|a| a.named_attribute("reftext").map(|a| a.value()))
+            .or(anchor_reftext.as_deref())
+            .or(embedded_reftext.as_deref())
+            .map_or_else(
+                || CowStr::from(title_reftext.as_str()),
+                |explicit| CowStr::from(apply_reftext_subs(explicit, parser)),
+            );
 
         // Whether a `manual_id` above was actually registered to *this*
         // section — `false` when `register_ref` rejected it as a duplicate,

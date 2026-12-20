@@ -844,3 +844,59 @@ fn image_link_self_with_svg_data_uri_split_by_literal_tab_drops_the_wrapping_lin
 
     assert_eq!(warnings_of(src).len(), 1);
 }
+
+/// The rendered HTML of the last paragraph `src` produces.
+fn render_last_paragraph(src: &str) -> String {
+    let doc = Parser::default().parse(src);
+
+    doc.descendant_blocks()
+        .filter_map(|block| match block {
+            Block::Simple(simple) => Some(simple.content().rendered().to_string()),
+            _ => None,
+        })
+        .last()
+        .expect("expected at least one simple block")
+}
+
+#[test]
+fn block_anchor_reftext_is_escaped_in_xref_text() {
+    // An explicit reference text takes Asciidoctor's reftext substitutions
+    // (special characters, quotes, replacements) before a cross reference
+    // shows it, so markup in it is escaped rather than written into the
+    // `<a>` as live HTML (#1677).
+    assert_eq!(
+        render_last_paragraph("[[a,<img src=x onerror=alert(1)>]]\npara\n\n<<a>>"),
+        r##"<a href="#a">&lt;img src=x onerror=alert(1)&gt;</a>"##
+    );
+
+    assert_eq!(
+        render_last_paragraph("[[a,<b onmouseover=x>B</b> & *C*]]\npara\n\n<<a>>"),
+        r##"<a href="#a">&lt;b onmouseover=x&gt;B&lt;/b&gt; &amp; <strong>C</strong></a>"##
+    );
+}
+
+#[test]
+fn reftext_attribute_is_escaped_in_xref_text() {
+    // The same for every other explicit spelling: a `reftext=` attribute on a
+    // block or a section, and a block anchor above a section title.
+    for (src, expected) in [
+        (
+            "[#a,reftext=\"<i>x</i> & y\"]\npara\n\n<<a>>",
+            r##"<a href="#a">&lt;i&gt;x&lt;/i&gt; &amp; y</a>"##,
+        ),
+        (
+            "[reftext=\"R <x>\"]\n== Sec Two\n\n<<_sec_two>>",
+            r##"<a href="#_sec_two">R &lt;x&gt;</a>"##,
+        ),
+        (
+            "[[s1,Sec & <One>]]\n== Section\n\n<<s1>>",
+            r##"<a href="#s1">Sec &amp; &lt;One&gt;</a>"##,
+        ),
+        (
+            ":xrefstyle: full\n\n[[t,<T> & U]]\n.Title\n====\nx\n====\n\n<<t>>",
+            r##"<a href="#t">&lt;T&gt; &amp; U</a>"##,
+        ),
+    ] {
+        assert_eq!(render_last_paragraph(src), expected, "for {src:?}");
+    }
+}
