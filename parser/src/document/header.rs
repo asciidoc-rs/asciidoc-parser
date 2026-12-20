@@ -2165,12 +2165,14 @@ mod tests {
             "By {authors}",
         );
 
-        // So does the first name that the `:author:` entry gives the title
-        // here. (What the attribute holds is not this test's subject.)
-        let doc =
-            Parser::default().parse("= T\n:author: Jane Q Doe\n:doctitle: {firstname}'s Guide");
-
-        assert_eq!(doc.header().title(), Some("Jane&#8217;s Guide"));
+        // So does the first name that the `:author:` entry gives. It is not
+        // assigned yet when the `:doctitle:` entry is read, so the attribute
+        // keeps the reference.
+        assert_title_and_doctitle_attribute(
+            "= T\n:author: Jane Q Doe\n:doctitle: {firstname}'s Guide",
+            "Jane&#8217;s Guide",
+            "{firstname}'s Guide",
+        );
     }
 
     #[test]
