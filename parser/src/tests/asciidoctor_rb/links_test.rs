@@ -2660,7 +2660,7 @@ fn xref_using_angled_bracket_syntax_with_path_and_custom_relfilesuffix_and_outfi
 "###
     );
 
-    // `relfilesuffix` is unset here, so it tracks `outfilesuffix`.
+    // `relfilesuffix` is unset here, so the path takes `outfilesuffix`.
     let doc = doc_with(
         r##"<<tigers#about,About Tigers>>"##,
         &[("relfileprefix", "../"), ("outfilesuffix", "/")],

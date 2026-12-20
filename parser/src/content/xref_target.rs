@@ -17,6 +17,7 @@
 use crate::{
     Parser, Span,
     content::{SubstitutionGroup, SubstitutionStep, inline_builder},
+    document::InterpretedValue,
     parser::{DerivedReference, drop_anchor_tags},
     strings::CowStr,
 };
@@ -179,12 +180,20 @@ pub(super) fn other_document_reference(
         .unwrap_or_default()
         .to_string();
 
+    // Asciidoctor reads `relfilesuffix` with `outfilesuffix` as the fallback
+    // (`attributes.fetch 'relfilesuffix', outfilesuffix`): the attribute is
+    // not predefined, so an unset `relfilesuffix` follows the output file's
+    // extension (`.xml` for DocBook, say) rather than a fixed `.html`.
     let suffix = if source {
-        parser
-            .attribute_value("relfilesuffix")
-            .as_str()
-            .unwrap_or_default()
-            .to_string()
+        match &*parser.attribute_value("relfilesuffix") {
+            InterpretedValue::Value(suffix) => suffix.clone(),
+            InterpretedValue::Set => String::new(),
+            InterpretedValue::Unset => parser
+                .attribute_value("outfilesuffix")
+                .as_str()
+                .unwrap_or_default()
+                .to_string(),
+        }
     } else {
         String::new()
     };

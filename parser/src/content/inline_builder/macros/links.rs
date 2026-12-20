@@ -19,8 +19,8 @@ use crate::{
     },
     content::inline_builder::{
         quotes::{
-            LevelContext, LevelSlicer, Piece, SPAN_PLACEHOLDER, overlapping_pieces,
-            single_text_value,
+            LevelContext, LevelSlicer, Piece, SPAN_PLACEHOLDER, build_match_string,
+            overlapping_pieces, single_text_value,
         },
         special_chars::Masked,
     },
@@ -152,7 +152,7 @@ fn extract_attributes_from_text<'src>(
     escaping: SplicedValueEscaping,
 ) -> (String, Attrlist<'src>) {
     let attrlist_maw = match escaping {
-        SplicedValueEscaping::Verbatim => Attrlist::parse(text, parser, AttrlistContext::Inline),
+        SplicedValueEscaping::Verbatim => Attrlist::parse(text, parser, AttrlistContext::Macro),
         SplicedValueEscaping::MaskedPieceBytes => Attrlist::parse_tokened(text, parser),
     };
 
@@ -170,7 +170,7 @@ fn extract_attributes_from_text<'src>(
         if resolved_text.value() == text.data() {
             // A zero-length span: no bytes to splice into, so it takes the
             // plain parse whichever path the caller is on.
-            let empty_attrs = Attrlist::parse(Span::default(), parser, AttrlistContext::Inline)
+            let empty_attrs = Attrlist::parse(Span::default(), parser, AttrlistContext::Macro)
                 .item
                 .item;
             (text.data().to_owned(), empty_attrs)
@@ -289,11 +289,11 @@ static URI_SNIFF: LazyLock<Regex> = LazyLock::new(|| {
 /// - A **target** — or, for a bare link, the whole match, whose shown text is a
 ///   slice of that same target — crossing an **opaque** piece: a rendered
 ///   [`Styled`](crate::inlines::Styled) span, or any other construct
-///   [`build_match_string`](super::super::quotes::build_match_string) stands in
-///   as one [`SPAN_PLACEHOLDER`]. A **bracketed display text** crossing one is
-///   admitted (see below), and so is a **masked** construct — a passthrough or
-///   a STEM expression — anywhere in the target, whose own body the computed
-///   value is finished into (see "A masked construct in the target" below).
+///   [`build_match_string`] stands in as one [`SPAN_PLACEHOLDER`]. A
+///   **bracketed display text** crossing one is admitted (see below), and so is
+///   a **masked** construct — a passthrough or a STEM expression — anywhere in
+///   the target, whose own body the computed value is finished into (see "A
+///   masked construct in the target" below).
 /// - A **bare URL whose stripped trailing punctuation is not its own**: the
 ///   strip keys off the target's final character (`;` or `:`, plus an adjacent
 ///   `)`), and a bare URL ending in an escaped special has an entity there
@@ -335,7 +335,7 @@ static URI_SNIFF: LazyLock<Regex> = LazyLock::new(|| {
 ///
 /// A **rendered span** — a [`Styled`](crate::inlines::Styled) span, or an
 /// already-recognized macro node of another family — is *not* recoverable:
-/// [`build_match_string`](super::super::quotes::build_match_string) stands it
+/// [`build_match_string`] stands it
 /// in as one [`SPAN_PLACEHOLDER`], since that markup exists only at fold time.
 /// It is nonetheless admitted
 /// **inside the bracketed display text** of a formal URL link
@@ -457,6 +457,63 @@ pub(super) fn inline_link_level<'src>(
     let rebuilt = rebuild_macro_level(nodes, pieces, s, matches);
     level.invalidate();
     rebuilt
+}
+
+/// For each of a level's nodes, whether it lies inside the bracketed display
+/// text of an [`INLINE_LINK`] match at that level — read before the level's
+/// spans are descended into, so that a span there can skip the auto-link pass
+/// (see `apply_macro_families`'s own doc comment).
+///
+/// Asciidoctor runs that pattern once over the whole, already-quoted string,
+/// so `link:https://x.y/docs[<code>https://x.y/docs</code>]` is one match and
+/// the URL inside the `<code>` is never matched on its own; every form whose
+/// match carries a `[…]` (the formal URL link, the `link:` URL macro, and the
+/// angle spelling that keeps its `&lt;`) consumes its text that way, escaped
+/// or not. This step matches inside out instead, so the enclosing match is
+/// found here first, over the same match string [`inline_link_level`] reads.
+///
+/// Answers `false` for every node when no match can occur, which is every
+/// level without a `://`.
+pub(super) fn nodes_inside_inline_link_text(
+    nodes: &[InlineNode<'_>],
+    ctx: LevelContext,
+    masked: Masked<'_>,
+) -> Vec<bool> {
+    let mut inside = vec![false; nodes.len()];
+
+    // Only a node standing in as a placeholder has a level of its own to
+    // descend into, so a level with no `://` in any text run cannot hold an
+    // enclosing match worth looking for. (A scheme split across two text
+    // runs by a span is no scheme at all.)
+    let has_scheme = nodes
+        .iter()
+        .any(|node| matches!(node, InlineNode::Text { value, .. } if value.contains("://")));
+
+    if !has_scheme {
+        return inside;
+    }
+
+    let (s, pieces) = build_match_string(nodes, masked);
+    let (s, pieces) = ctx.shift(s, pieces);
+
+    for whole in INLINE_LINK.find_iter(&s) {
+        let Some(text) = link_groups(whole.as_str(), whole.start()).attrlist else {
+            continue;
+        };
+
+        let text = text.start()..text.end();
+
+        for piece in &pieces {
+            if text.start <= piece.s_start
+                && piece.s_start + piece.s_len <= text.end
+                && let Some(flag) = inside.get_mut(piece.node_index)
+            {
+                *flag = true;
+            }
+        }
+    }
+
+    inside
 }
 
 /// One derived capture group: its haystack slice plus where that slice
@@ -698,7 +755,7 @@ fn find_inline_link_matches<'src>(
 /// inspects, the scheme, and the URL that becomes the target — must not cross
 /// an **opaque** piece: a rendered [`Styled`](crate::inlines::Styled) span, or
 /// anything else
-/// [`build_match_string`](super::super::quotes::build_match_string) stands in
+/// [`build_match_string`] stands in
 /// as one [`SPAN_PLACEHOLDER`]. The gate therefore covers the match up to the
 /// bracketed display text, which reads nothing and is carried structurally (see
 /// [`inline_link_level`]'s own rendered-span section) — and, for a **bare**
@@ -1312,7 +1369,7 @@ fn hide_uri_scheme_text(target: &str, parser: &Parser) -> String {
 ///
 /// A **rendered span** — a [`Styled`](crate::inlines::Styled) span, or an
 /// already-recognized macro node of another family — is *not* recoverable:
-/// [`build_match_string`](super::super::quotes::build_match_string) stands it
+/// [`build_match_string`] stands it
 /// in as one [`SPAN_PLACEHOLDER`], since that markup exists only at fold time.
 /// It is nonetheless admitted
 /// **inside the bracketed display text**, because that text is the one capture
@@ -1997,7 +2054,7 @@ struct TextAttrlist<'src> {
 /// `link:index.html[Docs,role=hl]` takes. Both halves of that test are load
 /// bearing. The range must be verbatim because bytes can coincide without the
 /// text being the source's:
-/// [`build_match_string`](super::super::quotes::build_match_string) gives a
+/// [`build_match_string`] gives a
 /// *restored* entity leaf its own bytes as written, so `link:x[a &copy;
 /// b,role=hl]` reads identically either way while its parsed value is escaped
 /// text, not logical text. And the bytes must be compared because a verbatim
@@ -2200,7 +2257,7 @@ fn text_attrlist<'src>(
 ///   (`</strong>`, `</a>`,
 ///   and `<img …>` all end in `>`, a mismatch character, so the address would
 ///   stay
-///   literal), while here [`build_match_string`](super::super::quotes::build_match_string) stands the construct in
+///   literal), while here [`build_match_string`] stands the construct in
 ///   as one opaque [`SPAN_PLACEHOLDER`] belonging to no mismatch class. A tree
 ///   whose markup exists only at fold time cannot reproduce that decision, so
 ///   the address is left literal rather than recognized into a link matching
@@ -5854,6 +5911,20 @@ mod tests {
             // here.
             assert!(golden_macros(source).contains("<a href"));
         }
+
+        // The divergence stays confined to the outer target: a URL inside the
+        // display text is still not linked on its own. Asciidoctor's match
+        // consumes that text whether or not this pass can build the outer
+        // link (it gives `<a href="https://example.org/a<code>b</code>c">
+        // <code>https://other.example</code></a>`), so linking the inner URL
+        // here would send a reader to the shown address, not the target — a
+        // link Asciidoctor never makes.
+        let source = "https://example.org/a``b``c[`https://other.example`]";
+
+        assert_eq!(
+            fold_html(&build_src(Span::new(source)), &HtmlInlineRenderer::new()),
+            "https://example.org/a<code>b</code>c[<code>https://other.example</code>]"
+        );
     }
 
     #[test]
@@ -7367,7 +7438,7 @@ mod tests {
     fn an_address_after_a_transparent_spans_tag_rendered_sibling_stays_literal() {
         // The half a transparent span's own siblings could not answer until
         // the identity reached
-        // [`build_match_string`](super::super::quotes::build_match_string).
+        // [`build_match_string`].
         // What precedes the span here is a **tag-rendered** span, which now
         // contributes the `>` that ends `</strong>` rather than a bare
         // placeholder — so
@@ -7397,7 +7468,7 @@ mod tests {
         // nothing else presents that **body** to a sibling — the space `x `
         // ends with, which is one of the boundary-prefix group's own accepted
         // characters — where
-        // [`build_match_string`](super::super::quotes::build_match_string)
+        // [`build_match_string`]
         // used to stand the whole span in as one placeholder belonging to no
         // class at all.
         let source = "[width=10]##x ##https://example.org";
@@ -8243,6 +8314,169 @@ mod tests {
                 format!("{:?}", builder_parser.catalog().links()),
                 expected,
                 "registered links diverged for {fixture:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_node_an_earlier_family_built_presents_its_tags_to_a_following_url() {
+        // An inline image, a UI macro, a link and an anchor all render as a
+        // tag, so the character a following bare URL or e-mail address sees
+        // is that tag's closing `>` — one of the auto-link's prefix
+        // characters, and one of the bare e-mail pattern's mismatch
+        // characters — exactly as in Asciidoctor, whose later macro patterns
+        // match over the already-rendered markup.
+        for (source, expected) in [
+            (
+                "image:a.png[]https://x.y",
+                r#"<span class="image"><img src="a.png" alt="a"></span><a href="https://x.y" class="bare">https://x.y</a>"#,
+            ),
+            (
+                "icon:heart[]https://x.y",
+                r#"<span class="icon">[heart&#93;</span><a href="https://x.y" class="bare">https://x.y</a>"#,
+            ),
+            (
+                "https://a.b[x]doc@example.org",
+                r#"<a href="https://a.b">x</a>doc@example.org"#,
+            ),
+        ] {
+            let nodes = build_src(Span::new(source));
+
+            assert_eq!(
+                fold_html(&nodes, &HtmlInlineRenderer::new()),
+                expected,
+                "for {source:?}"
+            );
+        }
+
+        let parser = experimental_parser();
+        let source = "kbd:[F1]https://x.y";
+        let nodes = build(Span::new(source), &parser, None);
+
+        assert_eq!(
+            crate::content::inline_builder::fold_html(
+                &nodes,
+                &HtmlInlineRenderer::new(),
+                &parser.render_context()
+            ),
+            r#"<kbd>F1</kbd><a href="https://x.y" class="bare">https://x.y</a>"#
+        );
+    }
+
+    #[test]
+    fn a_url_inside_a_span_in_an_auto_links_text_is_not_linked_again() {
+        // The enclosing `INLINE_LINK` match consumes its whole display text in
+        // Asciidoctor, so a URL inside a span there is not auto-linked a
+        // second time (no `<a>` nested in an `<a>`). A link the pattern does
+        // *not* consume — a `link:` macro with a non-URL target, or a cross
+        // reference, both matched by later passes — still has its text's URL
+        // linked, as Asciidoctor does, and so does a span outside any link.
+        for (source, expected) in [
+            (
+                "link:https://x.y/docs[`https://x.y/docs`]",
+                r#"<a href="https://x.y/docs"><code>https://x.y/docs</code></a>"#,
+            ),
+            (
+                "https://x.y[*https://x.y*]",
+                r#"<a href="https://x.y"><strong>https://x.y</strong></a>"#,
+            ),
+            (
+                "https://x.y[`a https://b.c` d]",
+                r#"<a href="https://x.y"><code>a https://b.c</code> d</a>"#,
+            ),
+            (
+                "https://x.y[*_https://b.c_*]",
+                r#"<a href="https://x.y"><strong><em>https://b.c</em></strong></a>"#,
+            ),
+            (
+                "\\https://x.y[*https://a.b*]",
+                "https://x.y[<strong>https://a.b</strong>]",
+            ),
+            (
+                "link:a.html[*https://x.y*]",
+                r#"<a href="a.html"><strong><a href="https://x.y" class="bare">https://x.y</a></strong></a>"#,
+            ),
+            (
+                "*https://q.r* https://x.y[a]",
+                r#"<strong><a href="https://q.r" class="bare">https://q.r</a></strong> <a href="https://x.y">a</a>"#,
+            ),
+        ] {
+            let nodes = build_src(Span::new(source));
+
+            assert_eq!(
+                fold_html(&nodes, &HtmlInlineRenderer::new()),
+                expected,
+                "for {source:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_macro_attribute_list_has_no_shorthand() {
+        // Asciidoctor parses a macro's bracketed attributes without the
+        // `#id` / `.role` / `%option` shorthand, so a `.` or `#` in an alt
+        // text or a link text stays part of it and adds no class or id.
+        for (source, expected) in [
+            (
+                "image:logo.png[Version 2.0 logo]",
+                r#"<span class="image"><img src="logo.png" alt="Version 2.0 logo"></span>"#,
+            ),
+            (
+                "icon:heart[C# heart,role=r]",
+                r#"<span class="icon r">[heart&#93;</span>"#,
+            ),
+            (
+                "https://example.com[example.com,window=_blank]",
+                r#"<a href="https://example.com" target="_blank" rel="noopener">example.com</a>"#,
+            ),
+            (
+                "https://example.com[Issue #42,role=ext]",
+                r#"<a href="https://example.com" class="ext">Issue #42</a>"#,
+            ),
+            (
+                "link:a.html[%opt.x#y,role=z]",
+                r#"<a href="a.html" class="z">%opt.x#y</a>"#,
+            ),
+            (
+                "mailto:a@b.c[Mail a.b,role=m]",
+                r#"<a href="mailto:a@b.c" class="m">Mail a.b</a>"#,
+            ),
+            (
+                "xref:s[Section 1.2,role=r]",
+                r##"<a href="#s" class="r">Section 1.2</a>"##,
+            ),
+        ] {
+            let nodes = build_src(Span::new(source));
+
+            assert_eq!(
+                fold_html(&nodes, &HtmlInlineRenderer::new()),
+                expected,
+                "for {source:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_link_text_attribute_name_may_be_non_ascii() {
+        // Asciidoctor's attribute names are `\p{Word}`-based, so `é=è` is a
+        // named attribute and the link has no text of its own (it shows its
+        // URL, as the bare form does).
+        for (source, expected) in [
+            (
+                "https://x.y[\u{e9}=\u{e8}]",
+                r#"<a href="https://x.y" class="bare">https://x.y</a>"#,
+            ),
+            (
+                "https://x.y[caf\u{e9}=1,role=r]",
+                r#"<a href="https://x.y" class="bare r">https://x.y</a>"#,
+            ),
+        ] {
+            let nodes = build_src(Span::new(source));
+
+            assert_eq!(
+                fold_html(&nodes, &HtmlInlineRenderer::new()),
+                expected,
+                "for {source:?}"
             );
         }
     }

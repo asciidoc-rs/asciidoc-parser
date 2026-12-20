@@ -222,7 +222,7 @@ include::example$image.adoc[tag=alt]
                         attributes: &[ElementAttribute {
                             name: None,
                             value: "Sunset",
-                            shorthand_items: &["Sunset"],
+                            shorthand_items: &[],
                         },],
                         anchor: None,
                         source: Span {
@@ -413,7 +413,7 @@ include::example$image.adoc[tag=attr]
                             ElementAttribute {
                                 name: None,
                                 value: "Sunset",
-                                shorthand_items: &["Sunset"],
+                                shorthand_items: &[],
                             },
                             ElementAttribute {
                                 name: None,

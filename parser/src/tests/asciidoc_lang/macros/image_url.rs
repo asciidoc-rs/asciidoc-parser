@@ -73,7 +73,7 @@ include::example$image.adoc[tag=url]
                             ElementAttribute {
                                 name: None,
                                 value: "Tux",
-                                shorthand_items: &["Tux"],
+                                shorthand_items: &[],
                             },
                             ElementAttribute {
                                 name: None,

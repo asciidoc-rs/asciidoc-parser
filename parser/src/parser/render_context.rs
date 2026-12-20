@@ -323,9 +323,8 @@ mod tests {
         let parser = Parser::default();
         let before = parser.render_context();
 
-        // `imagesdir` is a built-in that starts *set with no value* — an image
-        // resolves against no directory — rather than unset.
-        assert_eq!(before.attribute_value("imagesdir"), InterpretedValue::Set);
+        // `imagesdir` starts unset, as in Asciidoctor.
+        assert_eq!(before.attribute_value("imagesdir"), InterpretedValue::Unset);
 
         let parser =
             parser.with_intrinsic_attribute("imagesdir", "img", ModificationContext::Anywhere);
@@ -336,7 +335,7 @@ mod tests {
             InterpretedValue::Value("img".to_string())
         );
 
-        assert_eq!(before.attribute_value("imagesdir"), InterpretedValue::Set);
+        assert_eq!(before.attribute_value("imagesdir"), InterpretedValue::Unset);
 
         // And a context taken now does see it, so the freeze is per-context
         // rather than a snapshot that stopped tracking.
