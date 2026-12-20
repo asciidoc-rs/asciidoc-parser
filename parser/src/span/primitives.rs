@@ -38,7 +38,7 @@ impl<'src> Span<'src> {
     /// characters (e.g., `see-also`, `_foo`, `foo.foo`, or `é`). This mirrors
     /// Asciidoctor's `AttributeList::NameRx` (`#{CG_WORD}[#{CC_WORD}\-.]*`),
     /// whose word class is Unicode's `\p{Word}` (see
-    /// [`is_word_char`](crate::internal::is_word_char)), so a non-ASCII
+    /// [`is_word_char`]), so a non-ASCII
     /// letter starts and continues a name as an ASCII one does.
     ///
     /// [attribute name]: https://docs.asciidoctor.org/asciidoc/latest/attributes/positional-and-named-attributes/#attribute-list-parsing

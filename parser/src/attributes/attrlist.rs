@@ -144,7 +144,12 @@ impl<'src> Attrlist<'src> {
             // match at the first `]`, so `[x]` never arrives here intact.
             anchor: self.anchor.map(CowStr::into_owned),
             source,
-            source_text: Some(restore_into(source_text, bodies, &mut 0usize, &mut Vec::new())),
+            source_text: Some(restore_into(
+                source_text,
+                bodies,
+                &mut 0usize,
+                &mut Vec::new(),
+            )),
         }
     }
 

@@ -1177,7 +1177,12 @@ pub(super) fn restore_into<'dst>(
         return text.into_owned();
     }
 
-    CowStr::from(restore_tokens(text.as_ref(), bodies, cursor, restored_ranges))
+    CowStr::from(restore_tokens(
+        text.as_ref(),
+        bodies,
+        cursor,
+        restored_ranges,
+    ))
 }
 
 fn restore_tokens(
