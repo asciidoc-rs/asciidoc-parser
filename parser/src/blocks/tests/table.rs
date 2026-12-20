@@ -2026,6 +2026,39 @@ mod line_comments {
     }
 
     #[test]
+    fn comment_lines_in_asciidoc_cell_keep_warning_lines() {
+        // A warning from an AsciiDoc cell points at the line it was raised on,
+        // even when line comments were removed from the cell above that line.
+        let origin_lines = |source: &str| -> Vec<usize> {
+            let doc = Parser::default().parse(source);
+            doc.warnings()
+                .map(|w| w.origin.as_ref().map_or(0, |origin| origin.line))
+                .collect()
+        };
+
+        assert_eq!(
+            origin_lines(":attribute-missing: warn\n\n|===\na|text\n// gone\n{missing}\n|==="),
+            vec![6]
+        );
+
+        // A comment at the start of the cell, and two in a row.
+        assert_eq!(
+            origin_lines(
+                ":attribute-missing: warn\n\n|===\na|\n// c\n{missing}\n// d\n// e\n\n{missing}\n|==="
+            ),
+            vec![6, 10]
+        );
+
+        // A quoted CSV value that spans the comment.
+        assert_eq!(
+            origin_lines(
+                ":attribute-missing: warn\n\n[format=csv,cols=\"1,1a\"]\n|===\na,\"text\n// gone\n{missing}\"\n|==="
+            ),
+            vec![7]
+        );
+    }
+
+    #[test]
     fn comment_line_in_csv_table() {
         // A comment line is dropped from a CSV table, even from inside a quoted
         // value.
@@ -2462,6 +2495,32 @@ mod minor_differences {
             .parse(":author: Parent\n\n|===\na|= T\nCell Author\n\n{author} {firstname}\n|===");
         assert_css(&doc, "td .paragraph", 1);
         assert_rendered_contains(&doc, "Parent Parent");
+    }
+
+    #[test]
+    fn asciidoc_cell_header_lines_keep_each_inherited_attribute() {
+        // Each attribute an author or revision line sets is kept, one by one,
+        // when the cell inherits it, as in Asciidoctor.
+        let doc = Parser::default().parse(
+            ":revnumber: Parent\n:firstname: Pfirst\n\n|===\na|= T\nCell Author\nv2.0, 2020-01-01\n\n{revnumber} {revdate} {firstname} {author} {lastname}\n|===",
+        );
+        assert_css(&doc, "td .paragraph", 1);
+        assert_rendered_contains(&doc, "Parent 2020-01-01 Pfirst Cell Author Author");
+
+        // An inherited `author` alone doesn't keep the cell's author line from
+        // setting the other author attributes.
+        let doc = Parser::default().parse(
+            "Intro\n\n:author: Par Ent\n\n|===\na|= T\nCell Author\n\nA={author} F={firstname} L={lastname} S={authors}\n|===",
+        );
+        assert_rendered_contains(&doc, "A=Par Ent F=Cell L=Author S=Cell Author");
+
+        // An attribute set through the API is kept too.
+        let doc = Parser::default()
+            .with_intrinsic_attribute("revnumber", "9.9", ModificationContext::ApiOnly)
+            .parse("|===\na|= T\nCell Author\nv2.0\n\n{revnumber}\n|===");
+        assert_css(&doc, "td .paragraph", 1);
+        assert_rendered_contains(&doc, "9.9");
+        refute_rendered_contains(&doc, "2.0");
     }
 
     #[test]

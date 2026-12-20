@@ -1259,6 +1259,43 @@ fn is_line_comment(line: &str) -> bool {
     line.starts_with("//") && !line.starts_with("///")
 }
 
+/// Returns, for each line of a cell's text, the line of `content` (the cell's
+/// span in the source it was sliced from) it comes from, counting the first
+/// line of `content` as line 1.
+///
+/// The cell's text is `content` without the line comments the table removed
+/// (see [`TableText`]), so a line comment in `content` is skipped. The first
+/// line of `content` is never one: it starts at the cell's value, not at the
+/// start of a table line.
+fn cell_source_lines(content: Span<'_>) -> Vec<usize> {
+    content
+        .data()
+        .split_inclusive('\n')
+        .enumerate()
+        .filter(|&(index, line)| index == 0 || !is_line_comment(line))
+        .map(|(index, _)| index + 1)
+        .collect()
+}
+
+/// Returns the offset in `content` (a cell's text as written, line comments
+/// included) of the byte at `offset` in the cell's text with its line comments
+/// removed (see [`cell_source_lines`]). A line comment removed at `offset` is
+/// counted as before it.
+fn source_offset(content: &str, offset: usize) -> usize {
+    let mut kept = 0;
+    let mut pos = 0;
+    for (index, line) in content.split_inclusive('\n').enumerate() {
+        if index == 0 || !is_line_comment(line) {
+            if offset < kept + line.len() {
+                break;
+            }
+            kept += line.len();
+        }
+        pos += line.len();
+    }
+    pos + offset.saturating_sub(kept)
+}
+
 /// Returns an iterator over the lines of `text`, without their line endings.
 /// A trailing line ending does not start another (empty) line.
 fn text_lines(text: &str) -> impl Iterator<Item = &str> + Clone {
@@ -2098,8 +2135,14 @@ fn process_content<'src>(
             // source is parsed it lets a directive buried deeper
             // (e.g. in a nested table cell) map its position back
             // to the file and line it originally came from.
+            let source_lines = cell_source_lines(trimmed);
             let (expanded, cell_source_map, preprocessor_warnings, cell_includes) =
-                preprocess_cell_first_line(text, parser, cell_origin_file.as_deref());
+                preprocess_cell_first_line(
+                    text,
+                    &source_lines,
+                    parser,
+                    cell_origin_file.as_deref(),
+                );
 
             // An AsciiDoc table cell shares the enclosing document's catalog
             // (only its footnote list is cell-local), so a file included by the
@@ -2471,10 +2514,12 @@ fn parse_asciidoc_cell_body<'src>(
 /// (Unlike a top-level header, an author line below an attribute entry is not
 /// recognized; the cell's body parse reads such a line as text.) Each line sets
 /// the attributes it sets for a top-level document (`author`, `revnumber`,
-/// ...), scoped to the cell. An author line does not replace an author the cell
-/// inherited from the enclosing document, matching Asciidoctor, which applies
-/// the implicit author's attributes only to keys the nested document doesn't
-/// hold yet.
+/// ...), scoped to the cell. Neither line replaces an attribute the cell
+/// inherited from the enclosing document or the API (for example an inherited
+/// `revnumber` or `firstname`), matching Asciidoctor, which applies each
+/// header-derived attribute only to keys the nested document doesn't hold yet;
+/// the cell's attribute locks enforce that per key (see
+/// `Parser::set_attribute_by_value_from_header`).
 fn parse_asciidoc_cell_header_lines<'src>(source: Span<'src>, parser: &mut Parser) -> Span<'src> {
     /// Returns the header metadata line at the start of `source`, past any
     /// comment lines, if there is one.
@@ -2495,9 +2540,7 @@ fn parse_asciidoc_cell_header_lines<'src>(source: Span<'src>, parser: &mut Parse
         return source;
     };
 
-    if matches!(*parser.attribute_value("author"), InterpretedValue::Unset) {
-        AuthorLine::parse(author.item, parser);
-    }
+    AuthorLine::parse(author.item, parser);
 
     let Some(revision) = metadata_line(author.after) else {
         return author.after;
@@ -2531,8 +2574,15 @@ fn content_has_directive(content: &str) -> bool {
 /// and was processed there already, so a directive left on one (because it was
 /// escaped) is text. A conditional on the first line is therefore limited to
 /// that line: a multiline `ifdef` that opens there guards nothing.
+///
+/// `source_lines` holds, for each line of `content`, the line of the cell's
+/// source it came from (the cell's first line being line 1). Lines run on
+/// without a gap unless a line comment was removed from the cell, which
+/// leaves a gap where it was, so later lines are mapped to the lines they were
+/// written on.
 fn preprocess_cell_first_line(
     content: &str,
+    source_lines: &[usize],
     parser: &Parser,
     file_name: Option<&str>,
 ) -> (String, SourceMap, Vec<DeferredWarning>, Vec<(String, bool)>) {
@@ -2549,9 +2599,22 @@ fn preprocess_cell_first_line(
             expanded.push('\n');
         }
 
-        // The remaining lines start at the cell's second line.
+        // The remaining lines start at the cell's second line. A new segment
+        // starts wherever a removed line comment left a gap in the lines.
         let next_output_line = expanded.matches('\n').count() + 1;
-        source_map.append(next_output_line, file_name, 2, Fidelity::Verbatim);
+        let mut previous: Option<usize> = None;
+        for (index, line) in (2..=text_lines(rest).count() + 1).enumerate() {
+            let source_line = source_lines.get(line - 1).copied().unwrap_or(line);
+            if previous.is_none_or(|previous| source_line != previous + 1) {
+                source_map.append(
+                    next_output_line + index,
+                    file_name,
+                    source_line,
+                    Fidelity::Verbatim,
+                );
+            }
+            previous = Some(source_line);
+        }
         expanded.push_str(rest);
     }
 
@@ -2637,7 +2700,19 @@ impl<'src> TableCell<'src> {
             raw.spec.style.unwrap_or(column.style)
         };
 
-        let trimmed = trim_cell_content(raw.content, style);
+        let mut trimmed = trim_cell_content(raw.content, style);
+
+        // A line comment removed from the start of the cell leaves the text
+        // starting on a later line than the span, so start the span there too.
+        if let Some(filtered) = &raw.filtered {
+            let start = source_offset(raw.content.data(), trim_cell_range(filtered, style).start);
+            if let Some(skipped) =
+                start.checked_sub(trimmed.byte_offset() - raw.content.byte_offset())
+                && skipped > 0
+            {
+                trimmed = trimmed.slice_from(skipped..);
+            }
+        }
 
         // An escaped cell separator (a backslash in front of the table's
         // separator, e.g. `\|` or `\!`) is unescaped to the bare separator,

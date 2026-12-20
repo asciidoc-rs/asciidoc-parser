@@ -3332,6 +3332,16 @@ impl Parser {
     ) {
         let attr_name = remap_attr_name(name);
 
+        // Inside an AsciiDoc table cell, the author and revision lines of the
+        // cell's header set only the attributes the cell doesn't already hold
+        // from the enclosing document or the API (which are locked for the
+        // cell), matching Asciidoctor, which applies each header-derived key
+        // only when the nested document lacks it. The lock set is empty
+        // outside a cell.
+        if self.locked_attribute_names.contains(attr_name.as_str()) {
+            return;
+        }
+
         let attribute_value = AttributeValue {
             allowable_value: AllowableValue::Any,
             modification_context: ModificationContext::Anywhere,
