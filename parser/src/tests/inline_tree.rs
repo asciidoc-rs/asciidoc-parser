@@ -2291,3 +2291,85 @@ fn styled_roles_match_the_rendered_class_list_issue_1480() {
         );
     }
 }
+
+#[test]
+fn a_concealed_index_term_records_its_levels_in_a_real_document() {
+    // A concealed term's levels are read after the earlier substitutions, as
+    // Asciidoctor reads them: an attribute reference is expanded, and the
+    // result is the same already-substituted text a visible term holds.
+    let doc = Parser::default().parse(
+        ":product: Coffee\n\nindexterm:[{product}, robusta] (((+*x*+, b))) ((Tea)) (((Tea, green)))",
+    );
+
+    let terms: Vec<(bool, Vec<String>)> = doc
+        .descendant_blocks()
+        .filter_map(|block| match block {
+            Block::Simple(simple) => Some(simple.content()),
+            _ => None,
+        })
+        .flat_map(|content| content.inlines().to_vec())
+        .filter_map(|node| match node {
+            InlineNode::IndexTerm(term) => Some((
+                term.visible,
+                term.terms.iter().map(|t| t.to_string()).collect(),
+            )),
+            _ => None,
+        })
+        .collect();
+
+    assert_eq!(
+        terms,
+        [
+            (false, vec!["Coffee".to_owned(), "robusta".to_owned()]),
+            (false, vec![]),
+            (true, vec!["Tea".to_owned()]),
+            (false, vec!["Tea".to_owned(), "green".to_owned()]),
+        ]
+    );
+
+    // Recording the levels changes nothing about the output.
+    assert_eq!(
+        doc.descendant_blocks()
+            .find_map(|block| match block {
+                Block::Simple(simple) => Some(simple.content().rendered().to_owned()),
+                _ => None,
+            })
+            .unwrap(),
+        "  Tea "
+    );
+}
+
+#[test]
+fn a_concealed_attrlist_index_term_does_not_substitute_its_attributes_again() {
+    // The argument of a concealed `indexterm:[…]` has already been through the
+    // attribute substitution when its levels are read, so reading them must
+    // not run that substitution a second time. If it did, the escaped
+    // `\{counter:n}` (left as the text `{counter:n}` by the first pass) would
+    // advance the counter, and the later paragraph would show `2`. Asciidoctor
+    // shows `1`.
+    let doc = Parser::default().parse("indexterm:[\\{counter:n}, see=x]\n\n{counter:n}");
+
+    let paragraphs: Vec<&Content> = doc
+        .descendant_blocks()
+        .filter_map(|block| match block {
+            Block::Simple(simple) => Some(simple.content()),
+            _ => None,
+        })
+        .collect();
+
+    let [first, second] = paragraphs.as_slice() else {
+        panic!("expected two paragraphs, got {paragraphs:?}");
+    };
+
+    let terms: Vec<Vec<String>> = first
+        .inlines()
+        .iter()
+        .filter_map(|node| match node {
+            InlineNode::IndexTerm(term) => Some(term.terms.iter().map(|t| t.to_string()).collect()),
+            _ => None,
+        })
+        .collect();
+
+    assert_eq!(terms, [vec!["{counter:n}".to_owned()]]);
+    assert_eq!(second.rendered(), "1");
+}

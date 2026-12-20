@@ -707,12 +707,12 @@ fn fold_anchor(
 /// Folds an [`IndexTerm`](InlineNode::IndexTerm) through
 /// `render_index_term`.
 ///
-/// A **concealed** term (`visible == false`) has an empty `terms` and renders
-/// nothing — the HTML backend generates no index. A **visible** (flow) term
-/// carries its shown text as `terms[0]` in the *already-substituted* form the
-/// recognizer computed (matching the seam's "already-substituted visible term"
-/// contract), so `render_index_term` emits it verbatim and the fold reproduces
-/// those bytes exactly.
+/// A **concealed** term (`visible == false`) renders nothing — the HTML
+/// backend generates no index — whatever levels its `terms` records. A
+/// **visible** (flow) term carries its shown text as `terms[0]` in the
+/// *already-substituted* form the recognizer computed (matching the seam's
+/// "already-substituted visible term" contract), so `render_index_term` emits
+/// it verbatim and the fold reproduces those bytes exactly.
 ///
 /// A visible term whose text encloses an earlier-recognized construct
 /// (`((*tiger*))`) carries it as [`children`](IndexTerm::children) instead, and
@@ -725,10 +725,9 @@ fn fold_anchor(
 /// reason. The two are never both populated, so the branch is a straight
 /// either/or rather than a precedence rule.
 ///
-/// The node's `terms` holds the single shown term for a visible node, empty for
-/// a concealed one; the richer primary/secondary/tertiary structure the field
-/// can hold is left to a re-flow consumer to pin (the field is provisional, per
-/// its own doc comment), exactly as an anchor's `reftext` is.
+/// Only a visible node's first term is read here. A concealed node's
+/// primary/secondary/tertiary levels are there for a renderer that builds an
+/// index, and reach it through the node.
 fn fold_index_term(
     index_term: &IndexTerm<'_>,
     renderer: &dyn InlineRenderer,
