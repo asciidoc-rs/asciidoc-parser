@@ -65,13 +65,8 @@ fn absolute_cell_directive_origin(
 /// but the AsciiDoc specification carves out a handful of exceptions:
 /// `doctype`, `toc`, `notitle` (and its complement, `showtitle`), and
 /// `compat-mode`.
-const ASCIIDOC_CELL_MODIFIABLE_ATTRIBUTES: &[&str] = &[
-    "doctype",
-    "toc",
-    "notitle",
-    "showtitle",
-    "compat-mode",
-];
+const ASCIIDOC_CELL_MODIFIABLE_ATTRIBUTES: &[&str] =
+    &["doctype", "toc", "notitle", "showtitle", "compat-mode"];
 
 /// A table is a delimited block that arranges content into a grid of rows and
 /// columns.

@@ -35,7 +35,8 @@ use crate::{
         built_in_attrs::{
             built_in_attr, built_in_default_values, derived_backend_value,
             inactive_safe_mode_flag_lock, is_derived_backend_value,
-            max_attribute_value_size_default, synthesized_attr, user_home_default,
+            max_attribute_value_size_default, synthesized_attr, unset_falls_back_to_intrinsic,
+            user_home_default,
         },
         is_datetime_attribute,
         preprocessor::{SharedIncludeBudget, preprocess},
@@ -2121,6 +2122,7 @@ impl Parser {
         } = options;
 
         let name = alias_attr_name(name.to_lowercase());
+        let value = unset_falls_back_to_intrinsic(&name, value);
         let attribute_value = AttributeValue {
             allowable_value: AllowableValue::Any,
             modification_context,
@@ -3222,8 +3224,8 @@ impl Parser {
 
         // Verify that we have permission to overwrite any existing attribute
         // value, considering both a per-parser entry and the shared built-in
-        // default it would shadow (a built-in such as `sp` is `ApiOnly`), and
-        // the lock on the inactive `safe-mode-*` flags.
+        // default it would shadow (a built-in such as `max-include-depth` is
+        // `ApiOnly`), and the lock on the inactive `safe-mode-*` flags.
         if let Some(existing_attr) = self.effective_attribute_for_write(&attr_name)
             && (existing_attr.modification_context == ModificationContext::ApiOnly
                 || existing_attr.modification_context == ModificationContext::ApiOrDocumentBody)
@@ -3239,7 +3241,7 @@ impl Parser {
             return;
         }
 
-        let mut value = attr.value().clone();
+        let mut value = unset_falls_back_to_intrinsic(&attr_name, attr.value().clone());
 
         if let InterpretedValue::Set = value
             && let Some(default_value) = self.default_attribute_values.get(&attr_name)
@@ -3444,7 +3446,7 @@ impl Parser {
             return;
         }
 
-        let mut value = attr.value().clone();
+        let mut value = unset_falls_back_to_intrinsic(&attr_name, attr.value().clone());
 
         // A relative `leveloffset` (`+N` / `-N`) accumulates on top of the
         // offset already in effect; resolve it to an absolute value so the
@@ -4754,16 +4756,53 @@ mod tests {
     fn can_not_override_locked_default_value() {
         let mut parser = Parser::default();
 
-        let doc = parser.parse(":sp: not a space!");
+        let doc = parser.parse(":max-include-depth: 3");
 
         assert_eq!(
             doc.warnings().next().unwrap().kind,
             WarningKind::AttributeValueIsLocked {
-                name: "sp".to_owned()
+                name: "max-include-depth".to_owned()
             }
         );
 
-        assert_eq!(parser.attribute_value("sp"), InterpretedValue::Value(" "));
+        assert_eq!(
+            parser.attribute_value("max-include-depth"),
+            InterpretedValue::Value("64")
+        );
+    }
+
+    #[test]
+    fn document_can_redefine_a_character_replacement_attribute() {
+        // As in Asciidoctor, `sp`, `empty`, `gt` and the like are ordinary
+        // attributes that a document may redefine, in the header or the body.
+        let mut parser = Parser::default();
+
+        let doc = parser.parse(":sp: X\n:gt: G\n\na{sp}b{gt}\n\n:empty: E\n\n{empty}");
+
+        assert!(doc.warnings().next().is_none());
+        assert_eq!(rendered_paragraphs(&doc), ["aXbG", "E"]);
+    }
+
+    #[test]
+    fn unset_character_replacement_attribute_keeps_its_value() {
+        // Asciidoctor falls back to its intrinsic table for a reference to an
+        // attribute the document does not define, so an unset `sp` still
+        // reads as a space.
+        let mut parser = Parser::default();
+
+        let doc = parser.parse(":!sp:\n\na{sp}b\n\n:sp: X\n:sp!:\n\nc{sp}d");
+
+        assert_eq!(rendered_paragraphs(&doc), ["a b", "c d"]);
+
+        let parser = Parser::default().with_intrinsic_attribute_bool(
+            "nbsp",
+            false,
+            ModificationContext::ApiOnly,
+        );
+        assert_eq!(
+            parser.attribute_value("nbsp"),
+            InterpretedValue::Value("&#160;")
+        );
     }
 
     #[test]

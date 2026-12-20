@@ -812,7 +812,10 @@ mod tests {
         for name in ["toc-position", "toc-class"] {
             assert!(!doc.has_attribute(name), "{name} should be absent");
         }
-        assert_eq!(doc.attribute_value("toc-placement"), InterpretedValue::Value("auto".into()));
+        assert_eq!(
+            doc.attribute_value("toc-placement"),
+            InterpretedValue::Value("auto".into())
+        );
     }
 
     /// Exercises the derived-attribute mapping directly for every [`TocMode`]

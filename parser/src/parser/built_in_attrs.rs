@@ -394,64 +394,106 @@ pub(super) fn built_in_default_values() -> Arc<HashMap<String, String>> {
     BUILT_IN_DEFAULT_VALUES.clone()
 }
 
+/// The character replacement attributes, with Asciidoctor's values.
+///
+/// These provide portable replacements for common typographical marks,
+/// non-visible characters, escapes for characters with special meaning in
+/// AsciiDoc, and passthroughs for characters that get encoded by default. See
+/// the reference page:
+/// `ref/asciidoc-lang/docs/modules/attributes/pages/character-replacement-ref.
+/// adoc`.
+///
+/// The entries are listed in the same order they appear on that reference
+/// page. The values match Ruby Asciidoctor's `INTRINSIC_ATTRIBUTES` table
+/// (e.g. `cpp` resolves to `C&#43;&#43;`, not a literal `C++`).
+///
+/// As in Asciidoctor, a document may redefine any of them, and one that is
+/// unset still resolves to its value here: Asciidoctor falls back to
+/// `INTRINSIC_ATTRIBUTES` for a reference to a name the document does not
+/// define (see [`unset_falls_back_to_intrinsic`]).
+const CHARACTER_REPLACEMENT_ATTRS: &[(&str, &str)] = &[
+    // `blank` is an alias for `empty` for those who find this terminology
+    // clearer.
+    ("blank", ""),
+    ("empty", ""),
+    ("sp", " "),
+    ("nbsp", "&#160;"),
+    ("zwsp", "&#8203;"),
+    ("wj", "&#8288;"),
+    ("apos", "&#39;"),
+    ("quot", "&#34;"),
+    ("lsquo", "&#8216;"),
+    ("rsquo", "&#8217;"),
+    ("ldquo", "&#8220;"),
+    ("rdquo", "&#8221;"),
+    ("deg", "&#176;"),
+    ("plus", "&#43;"),
+    ("brvbar", "&#166;"),
+    ("vbar", "|"),
+    ("amp", "&"),
+    ("lt", "<"),
+    ("gt", ">"),
+    ("startsb", "["),
+    ("endsb", "]"),
+    ("caret", "^"),
+    ("asterisk", "*"),
+    ("tilde", "~"),
+    ("backslash", "\\"),
+    ("backtick", "`"),
+    ("two-colons", "::"),
+    ("two-semicolons", ";;"),
+    // `cpp` is deprecated in favor of `cxx`; both resolve to the same value.
+    ("cpp", "C&#43;&#43;"),
+    ("cxx", "C&#43;&#43;"),
+    ("pp", "&#43;&#43;"),
+];
+
+/// Returns the built-in value of the character replacement attribute `name`
+/// (`sp`, `nbsp`, `gt`, ...), or `None` when `name` is not one.
+fn character_replacement_value(name: &str) -> Option<&'static str> {
+    CHARACTER_REPLACEMENT_ATTRS
+        .iter()
+        .find(|(attr, _)| *attr == name)
+        .map(|(_, value)| *value)
+}
+
+/// Returns the value to store when `name` is assigned `value`.
+///
+/// Unsetting a character replacement attribute stores its built-in value
+/// instead: Asciidoctor resolves a reference to an attribute the document does
+/// not define from its `INTRINSIC_ATTRIBUTES` table, so `{sp}` still reads as
+/// a space after `:!sp:`. Every other assignment is stored as given.
+pub(crate) fn unset_falls_back_to_intrinsic(
+    name: &str,
+    value: InterpretedValue,
+) -> InterpretedValue {
+    match value {
+        InterpretedValue::Unset => character_replacement_value(name)
+            .map_or(InterpretedValue::Unset, |v| {
+                InterpretedValue::Value(v.into())
+            }),
+        value => value,
+    }
+}
+
 fn build_built_in_attrs() -> HashMap<String, AttributeValue> {
     let mut attrs: HashMap<String, AttributeValue> = HashMap::new();
 
     // ## Character replacement attributes
     //
-    // These provide portable replacements for common typographical marks,
-    // non-visible characters, escapes for characters with special meaning in
-    // AsciiDoc, and passthroughs for characters that get encoded by default.
-    // See the reference page:
-    // `ref/asciidoc-lang/docs/modules/attributes/pages/
-    // character-replacement-ref. adoc`.
-    //
-    // The entries below are listed in the same order they appear on that
-    // reference page. The replacement values match Ruby Asciidoctor's
-    // `INTRINSIC_ATTRIBUTES` table (e.g. `cpp` resolves to `C&#43;&#43;`, not a
-    // literal `C++`).
-    let char_replacement = |value: &str| AttributeValue {
-        allowable_value: AllowableValue::Any,
-        modification_context: ModificationContext::ApiOnly,
-        silent_when_locked: false,
-        value: InterpretedValue::Value(value.into()),
-    };
-
-    // `blank` is an alias for `empty` for those who find this terminology
-    // clearer.
-    attrs.insert("blank".to_owned(), char_replacement(""));
-    attrs.insert("empty".to_owned(), char_replacement(""));
-    attrs.insert("sp".to_owned(), char_replacement(" "));
-    attrs.insert("nbsp".to_owned(), char_replacement("&#160;"));
-    attrs.insert("zwsp".to_owned(), char_replacement("&#8203;"));
-    attrs.insert("wj".to_owned(), char_replacement("&#8288;"));
-    attrs.insert("apos".to_owned(), char_replacement("&#39;"));
-    attrs.insert("quot".to_owned(), char_replacement("&#34;"));
-    attrs.insert("lsquo".to_owned(), char_replacement("&#8216;"));
-    attrs.insert("rsquo".to_owned(), char_replacement("&#8217;"));
-    attrs.insert("ldquo".to_owned(), char_replacement("&#8220;"));
-    attrs.insert("rdquo".to_owned(), char_replacement("&#8221;"));
-    attrs.insert("deg".to_owned(), char_replacement("&#176;"));
-    attrs.insert("plus".to_owned(), char_replacement("&#43;"));
-    attrs.insert("brvbar".to_owned(), char_replacement("&#166;"));
-    attrs.insert("vbar".to_owned(), char_replacement("|"));
-    attrs.insert("amp".to_owned(), char_replacement("&"));
-    attrs.insert("lt".to_owned(), char_replacement("<"));
-    attrs.insert("gt".to_owned(), char_replacement(">"));
-    attrs.insert("startsb".to_owned(), char_replacement("["));
-    attrs.insert("endsb".to_owned(), char_replacement("]"));
-    attrs.insert("caret".to_owned(), char_replacement("^"));
-    attrs.insert("asterisk".to_owned(), char_replacement("*"));
-    attrs.insert("tilde".to_owned(), char_replacement("~"));
-    attrs.insert("backslash".to_owned(), char_replacement("\\"));
-    attrs.insert("backtick".to_owned(), char_replacement("`"));
-    attrs.insert("two-colons".to_owned(), char_replacement("::"));
-    attrs.insert("two-semicolons".to_owned(), char_replacement(";;"));
-
-    // `cpp` is deprecated in favor of `cxx`; both resolve to the same value.
-    attrs.insert("cpp".to_owned(), char_replacement("C&#43;&#43;"));
-    attrs.insert("cxx".to_owned(), char_replacement("C&#43;&#43;"));
-    attrs.insert("pp".to_owned(), char_replacement("&#43;&#43;"));
+    // See [`CHARACTER_REPLACEMENT_ATTRS`]. A document may redefine any of
+    // them, as in Asciidoctor.
+    for (name, value) in CHARACTER_REPLACEMENT_ATTRS {
+        attrs.insert(
+            (*name).to_owned(),
+            AttributeValue {
+                allowable_value: AllowableValue::Any,
+                modification_context: ModificationContext::Anywhere,
+                silent_when_locked: false,
+                value: InterpretedValue::Value((*value).into()),
+            },
+        );
+    }
 
     // ## Other predefined document attributes
     //
