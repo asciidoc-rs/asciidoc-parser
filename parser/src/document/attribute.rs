@@ -44,7 +44,8 @@ pub struct Attribute<'src> {
 struct AttributeEntrySyntax<'src> {
     name: Span<'src>,
 
-    /// Whether the entry unsets the attribute (`:!name:` or `:name!:`).
+    /// Whether the entry unsets the attribute (`:!name:`, `:name!:` or
+    /// `:!name!:`).
     unset: bool,
 
     /// The raw value, if the entry sets the attribute to one. `None` for a
@@ -70,11 +71,10 @@ impl<'src> AttributeEntrySyntax<'src> {
 
         // A trailing `!` on the name (immediately before the closing colon) is
         // the postfix unset marker, e.g. `:foo!:`. It is stripped from the
-        // stored name. A name may not carry both a leading and a trailing `!`.
+        // stored name. A name may carry both a leading and a trailing `!`
+        // (`:!foo!:`), which Asciidoctor also reads as an unset: it strips the
+        // trailing `!` and then sanitizes the leading one out of the name.
         let (name_item, after_name) = if name.item.data().ends_with('!') {
-            if unset {
-                return None;
-            }
             unset = true;
             let len = name.item.data().len();
             (name.item.slice_to(..len - 1), name.after)
@@ -719,14 +719,27 @@ mod tests {
     }
 
     #[test]
-    fn err_unset_prefix_and_postfix() {
-        assert!(
-            crate::document::Attribute::parse(
-                crate::Span::new(":!foo!:\nblah"),
-                &Parser::default()
-            )
-            .is_none()
-        );
+    fn unset_prefix_and_postfix() {
+        // Asciidoctor reads `:!foo!:` as an unset of `foo`.
+        let mi = crate::document::Attribute::parse(
+            crate::Span::new(":!foo!:\nblah"),
+            &Parser::default(),
+        )
+        .unwrap();
+
+        assert_eq!(mi.item.name().data(), "foo");
+        assert_eq!(mi.item.value(), InterpretedValue::Unset);
+        assert_eq!(mi.after.data(), "blah");
+    }
+
+    #[test]
+    fn unset_prefix_and_postfix_removes_the_attribute() {
+        let doc = Parser::default().parse(":foo: 1\n:!foo!:\n\n{foo}");
+
+        let html: Vec<_> = crate::blocks::FindBlocks::descendant_blocks(&doc)
+            .filter_map(|b| b.rendered_content())
+            .collect();
+        assert_eq!(html, ["{foo}"]);
     }
 
     #[test]

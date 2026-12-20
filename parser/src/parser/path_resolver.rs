@@ -404,6 +404,14 @@ mod tests {
 
             assert_eq!(pr.web_path("/../images", None), "/images");
 
+            // From `blocks_test.rb`: the empty segment produced by `//` is
+            // kept, so the first `..` after it removes that segment rather
+            // than `fixtures`.
+            assert_eq!(
+                pr.web_path("dot.gif", Some("../..//fixtures/./../../fixtures")),
+                "../../fixtures/dot.gif"
+            );
+
             assert_eq!(pr.web_path("/../images", Some("assets")), "/images");
             assert_eq!(pr.web_path("../images", Some("./")), "./../images");
             assert_eq!(pr.web_path("../../images", Some("./")), "./../../images");

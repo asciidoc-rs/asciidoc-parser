@@ -1993,7 +1993,7 @@ fn include_budget_limit(parser: &Parser, name: &str) -> Option<usize> {
     }
 }
 
-pub(super) fn ruby_to_i(s: &str) -> i64 {
+pub(crate) fn ruby_to_i(s: &str) -> i64 {
     let mut digits = String::new();
 
     for (idx, ch) in s.trim().char_indices() {
@@ -3077,7 +3077,9 @@ static CONDITIONAL_DIRECTIVE: LazyLock<Regex> = LazyLock::new(|| {
 
         ::                              # Literal '::' separator
 
-        ([^\[]*)                        # (3) Target (attribute expression), may be empty
+        ([^\[\s]*)                      # (3) Target (attribute expression), may be
+                                        #     empty; like Asciidoctor's `\S*?`, it
+                                        #     cannot contain whitespace
 
         \[                             # Literal '[' opening the brackets
 
@@ -4348,6 +4350,16 @@ mod tests {
     }
 
     #[test]
+    fn ifdef_with_a_space_in_the_target_is_not_a_directive() {
+        // Asciidoctor's directive pattern allows no whitespace in the target,
+        // so the line is ordinary text.
+        assert_eq!(
+            conditional_output(":a:\n\nifdef::a, b[spaced]\ntail"),
+            ":a:\n\nifdef::a, b[spaced]\ntail\n"
+        );
+    }
+
+    #[test]
     fn ifdef_single_line_excluded() {
         assert_eq!(
             conditional_output("head\n\nifdef::foo[dropped]\n\ntail"),
@@ -4664,10 +4676,9 @@ mod tests {
 
     #[test]
     fn ifeval_attribute_reference() {
-        // `sectnumlevels` defaults to 3.
         assert_eq!(
-            conditional_output("head\n\nifeval::[{sectnumlevels} == 3]\nkept\nendif::[]"),
-            "head\n\nkept\n"
+            conditional_output("head\n\n:levels: 3\nifeval::[{levels} == 3]\nkept\nendif::[]"),
+            "head\n\n:levels: 3\nkept\n"
         );
     }
 

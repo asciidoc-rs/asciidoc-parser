@@ -1017,17 +1017,17 @@ See xref:sections:auto-ids.adoc#disable[Disable automatic ID generation].
 "#
     );
 
-    for (name, expected) in [
-        ("idprefix", "_"),
-        ("idseparator", "_"),
-        ("sectnumlevels", "3"),
-    ] {
-        assert_default(name, expected);
-    }
-
+    // The page marks `idprefix` and `idseparator` as set by default (to `_`),
+    // but Asciidoctor 2.0.26 leaves them, and `sectnumlevels`, unset and
+    // applies the default where the value is used, so `ifndef::idprefix[]`
+    // fires (#1628). This crate follows Asciidoctor.
     assert_set_empty("sectids");
+    assert_default("toc-placement", "auto");
 
     for name in [
+        "idprefix",
+        "idseparator",
+        "sectnumlevels",
         "leveloffset",
         "partnums",
         "sectanchors",
@@ -1286,8 +1286,8 @@ A non-empty value replaces the `family` query string parameter in the Google Fon
 
     for (name, expected) in [
         ("doctype", "article"),
+        ("htmlsyntax", "html"),
         ("outfilesuffix", ".html"),
-        ("relfilesuffix", ".html"),
     ] {
         assert_default(name, expected);
     }
@@ -1311,6 +1311,7 @@ A non-empty value replaces the `family` query string parameter in the Google Fon
         "notitle",
         "pagewidth",
         "relfileprefix",
+        "relfilesuffix",
         "show-link-uri",
         "showtitle",
         "stem",
@@ -1324,99 +1325,84 @@ A non-empty value replaces the `family` query string parameter in the Google Fon
     }
 }
 
-/// The reference page describes `relfilesuffix` as defaulting to `.html`, but
-/// that default is really "the value of `outfilesuffix`" — the two diverge for
-/// non-HTML backends (e.g. `.xml` for DocBook). `relfilesuffix` is not stored
-/// by default: when it has not been explicitly set it tracks the current value
-/// of `outfilesuffix`, yet it remains freely modifiable (it is not header-only
-/// like `outfilesuffix`). See
-/// <https://github.com/asciidoc-rs/asciidoc-parser/issues/657>.
+/// The reference page describes `relfilesuffix` as set by default to `.html`,
+/// but Asciidoctor leaves it unset (#1628) and, where an inter-document xref
+/// path is built, falls back to the current `outfilesuffix` (which diverges
+/// from `.html` for non-HTML backends; see
+/// <https://github.com/asciidoc-rs/asciidoc-parser/issues/657>).
 #[test]
-fn relfilesuffix_tracks_outfilesuffix() {
-    // On a pristine parser `relfilesuffix` reports the `outfilesuffix` default,
-    // and reads as present and set (like the header-only `outfilesuffix` it
-    // tracks) even though it is not stored.
+fn unset_relfilesuffix_falls_back_to_outfilesuffix() {
+    fn texts(source: &str) -> Vec<String> {
+        Parser::default()
+            .parse(source)
+            .child_blocks()
+            .filter_map(|b| b.rendered_content().map(str::to_owned))
+            .collect()
+    }
+
+    // A pristine parser leaves the attribute itself unset.
     let parser = Parser::default();
-    assert_eq!(
-        parser.attribute_value("relfilesuffix").as_str(),
-        Some(".html")
-    );
-    assert!(parser.has_attribute("relfilesuffix"));
-    assert!(parser.is_attribute_set("relfilesuffix"));
+    assert!(!parser.has_attribute("relfilesuffix"));
 
-    // Changing `outfilesuffix` (here, to a DocBook-style suffix) moves
-    // `relfilesuffix` with it, rather than leaving it pinned at `.html`.
-    let mut parser = Parser::default();
-    let _ = parser.parse("= Title\n:outfilesuffix: .xml\n");
     assert_eq!(
-        parser.attribute_value("outfilesuffix").as_str(),
-        Some(".xml")
-    );
-    assert_eq!(
-        parser.attribute_value("relfilesuffix").as_str(),
-        Some(".xml")
-    );
-
-    // An explicit `relfilesuffix` wins and no longer tracks `outfilesuffix`.
-    let mut parser = Parser::default();
-    let _ = parser.parse("= Title\n:outfilesuffix: .xml\n:relfilesuffix: .adoc\n");
-    assert_eq!(
-        parser.attribute_value("relfilesuffix").as_str(),
-        Some(".adoc")
+        texts(
+            "= Title\n:outfilesuffix: .xml\n\nxref:b.adoc[] {relfilesuffix}\n\n:relfilesuffix: .adoc\n\nxref:c.adoc[]\n\n:relfilesuffix!:\n\nxref:d.adoc[]\n\n:relfilesuffix:\n\nxref:e.adoc[]"
+        ),
+        [
+            "<a href=\"b.xml\">b.xml</a> {relfilesuffix}",
+            "<a href=\"c.adoc\">c.adoc</a>",
+            "<a href=\"d.xml\">d.xml</a>",
+            "<a href=\"e\">e</a>",
+        ]
     );
 
     // Unlike `outfilesuffix` (header-only), `relfilesuffix` may be set from the
-    // document body: the assignment is honored without an
-    // `AttributeValueIsLocked` warning.
-    let mut parser = Parser::default();
-    let doc = parser.parse("= Title\n\nSome text.\n\n:relfilesuffix: .adoc\n");
-    assert_eq!(
-        parser.attribute_value("relfilesuffix").as_str(),
-        Some(".adoc")
-    );
+    // document body without an `AttributeValueIsLocked` warning.
+    let doc = Parser::default().parse("= Title\n\nSome text.\n\n:relfilesuffix: .adoc\n");
+    assert_eq!(doc.attribute_value("relfilesuffix").as_str(), Some(".adoc"));
     assert_eq!(doc.warnings().count(), 0);
 }
 
-/// The read-only default resolves the *effective* value of `outfilesuffix`,
-/// including a counter overlay: a counter takes precedence over a like-named
-/// attribute, so a `{counter:outfilesuffix}` must move `relfilesuffix` with it
-/// rather than leaving it reading the underlying attribute. Regression test for
-/// the counter-overlay gap in the issue #657 fix.
+/// `imagesdir`, `idprefix`, `idseparator`, `sectnumlevels` and
+/// `relfilesuffix` are not predefined, so the `ifndef::name[:name: value]`
+/// idiom applies a document default that a build can still override, while
+/// `toc-placement` and `htmlsyntax` are (#1628).
 #[test]
-fn relfilesuffix_tracks_outfilesuffix_counter_overlay() {
-    let mut parser = Parser::default();
-    let _ = parser.parse("= Title\n\nSuffix is {counter:outfilesuffix}.\n");
+fn ifdef_sees_which_attributes_are_predefined() {
+    fn texts(source: &str) -> Vec<String> {
+        Parser::default()
+            .parse(source)
+            .descendant_blocks()
+            .filter_map(|b| match b {
+                crate::blocks::Block::Section(section) => section.id().map(str::to_owned),
+                b => b.rendered_content().map(str::to_owned),
+            })
+            .collect()
+    }
 
-    // Resolving the counter overlays `outfilesuffix`: the counter increments
-    // its last character, so `.html` becomes `.htmm`. An unset
-    // `relfilesuffix` must read that overlaid value, not the raw `.html`
-    // attribute underneath it.
-    let outfilesuffix = parser.attribute_value("outfilesuffix");
-    assert_eq!(outfilesuffix.as_str(), Some(".htmm"));
-    assert_eq!(parser.attribute_value("relfilesuffix"), outfilesuffix);
-}
+    assert_eq!(
+        texts(
+            "ifdef::imagesdir[imagesdir set]\nifdef::idprefix[idprefix set]\nifdef::idseparator[idseparator set]\nifdef::sectnumlevels[sectnumlevels set]\nifdef::relfilesuffix[relfilesuffix set]\nifdef::toc-placement[toc-placement set]\nifdef::htmlsyntax[htmlsyntax set]\nend"
+        ),
+        ["toc-placement set\nhtmlsyntax set\nend"]
+    );
 
-/// The same tracking applies to a parsed [`Document`]'s attribute snapshot
-/// (`ResolvedAttributes`), which mirrors the parser: querying `relfilesuffix`
-/// on the document reports the `outfilesuffix` in effect at the end of parsing.
-///
-/// [`Document`]: crate::Document
-#[test]
-fn relfilesuffix_tracks_outfilesuffix_on_document() {
-    // Default backend: the snapshot reports the `.html` default, present/set.
-    let doc = Parser::default().parse("= Title\n\nBody.\n");
-    assert_eq!(doc.attribute_value("relfilesuffix").as_str(), Some(".html"));
-    assert!(doc.has_attribute("relfilesuffix"));
-    assert!(doc.is_attribute_set("relfilesuffix"));
+    assert_eq!(
+        texts("ifndef::imagesdir[:imagesdir: images]\n\nimage:a.png[] {imagesdir}"),
+        ["<span class=\"image\"><img src=\"images/a.png\" alt=\"a\"></span> images"]
+    );
 
-    // A header-set `outfilesuffix` carries into the snapshot's `relfilesuffix`.
-    let doc = Parser::default().parse("= Title\n:outfilesuffix: .xml\n\nBody.\n");
-    assert_eq!(doc.attribute_value("relfilesuffix").as_str(), Some(".xml"));
+    assert_eq!(
+        texts("ifndef::idprefix[:idprefix: id_]\n\n== Section\n\n== Section"),
+        ["id_section", "id_section_2"]
+    );
 
-    // An explicit `relfilesuffix` in the document wins in the snapshot too.
-    let doc =
-        Parser::default().parse("= Title\n:outfilesuffix: .xml\n:relfilesuffix: .adoc\n\nBody.\n");
-    assert_eq!(doc.attribute_value("relfilesuffix").as_str(), Some(".adoc"));
+    // Unset (here, explicitly), `idprefix` and `idseparator` take their `_`
+    // default where an ID is generated.
+    assert_eq!(
+        texts(":idprefix!:\n:idseparator!:\n\n== A b\n\n== A b"),
+        ["_a_b", "_a_b_2"]
+    );
 }
 
 #[test]
@@ -1495,9 +1481,17 @@ _url_
     assert_default("iconsdir", "./images/icons");
 
     assert_set_empty("iconfont-remote");
-    assert_set_empty("imagesdir");
 
-    for name in ["iconfont-cdn", "iconfont-name", "icons", "icontype"] {
+    // The page marks `imagesdir` as set by default (to an empty value), but
+    // Asciidoctor 2.0.26 leaves it unset, so the common
+    // `ifndef::imagesdir[:imagesdir: images]` idiom works (#1628).
+    for name in [
+        "iconfont-cdn",
+        "iconfont-name",
+        "icons",
+        "icontype",
+        "imagesdir",
+    ] {
         assert_not_set_by_default(name);
     }
 }

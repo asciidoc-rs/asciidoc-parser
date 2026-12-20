@@ -19,6 +19,7 @@ pub struct MediaBlock<'src> {
     kind: MediaType,
     target: Span<'src>,
     resolved_target: CowStr<'src>,
+    imagesdir: Option<String>,
     alt: Option<String>,
     macro_attrlist: Attrlist<'src>,
     source: Span<'src>,
@@ -31,6 +32,7 @@ impl std::fmt::Debug for MediaBlock<'_> {
             .field("kind", &self.kind)
             .field("target", &self.target)
             .field("resolved_target", &self.resolved_target)
+            .field("imagesdir", &self.imagesdir)
             .field("alt", &self.alt)
             .field("macro_attrlist", &self.macro_attrlist)
             .field("source", &self.source)
@@ -222,6 +224,10 @@ impl<'src> MediaBlock<'src> {
                     // resolved target mirrors the raw target verbatim.
                     resolved_target: target.item.data().into(),
 
+                    // Captured in `resolve_target` too, once the block is
+                    // known to be kept.
+                    imagesdir: None,
+
                     // The alt text depends on the resolved target (an alt
                     // auto-generated from its base name), so it is computed
                     // alongside it, in `resolve_target`.
@@ -269,6 +275,21 @@ impl<'src> MediaBlock<'src> {
         self.resolved_target.as_ref()
     }
 
+    /// Returns the value of the `imagesdir` document attribute in effect where
+    /// this block appears, or `None` when it is unset there.
+    ///
+    /// `imagesdir` may be reassigned anywhere in a document, and Asciidoctor
+    /// resolves each image (and a video's or audio's target) against the value
+    /// in effect at the block. A renderer should therefore use this rather
+    /// than the document's attribute at the end of parsing
+    /// ([`Document::attribute_value`](crate::Document::attribute_value)). An
+    /// `imagesdir` given in the block's own attribute list still takes
+    /// precedence over it, as in Asciidoctor; that one is read from the
+    /// attribute lists as usual.
+    pub fn imagesdir(&self) -> Option<&str> {
+        self.imagesdir.as_deref()
+    }
+
     /// Resolve attribute references in this block's target, honoring the
     /// [`attribute-missing`] document attribute.
     ///
@@ -289,17 +310,15 @@ impl<'src> MediaBlock<'src> {
         match substitute_attributes_in_macro_target(self.target, parser) {
             Some(resolved) => {
                 self.resolved_target = resolved;
+                self.imagesdir = parser
+                    .attribute_value("imagesdir")
+                    .as_str()
+                    .map(str::to_owned);
 
                 if self.kind == MediaType::Image {
                     self.alt = Some(self.resolve_alt(parser));
 
-                    parser.register_image(
-                        self.resolved_target.to_string(),
-                        parser
-                            .attribute_value("imagesdir")
-                            .as_str()
-                            .map(str::to_owned),
-                    );
+                    parser.register_image(self.resolved_target.to_string(), self.imagesdir.clone());
                 }
 
                 TargetResolution::Keep

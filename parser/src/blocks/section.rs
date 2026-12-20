@@ -200,11 +200,10 @@ impl<'src> SectionBlock<'src> {
                 None
             };
 
-        let sectnums_active = numbering_allowed
-            && sectnums_set
-            && level >= MIN_SECTION_LEVEL as usize
-            && level <= parser.sectnumlevels
-            && !discrete;
+        let sectnums_eligible =
+            numbering_allowed && sectnums_set && level >= MIN_SECTION_LEVEL as usize && !discrete;
+
+        let sectnums_active = sectnums_eligible && level <= parser.sectnumlevels;
 
         let is_appendix_root = !discrete && level == 1 && section_type == SectionType::Appendix;
 
@@ -310,10 +309,17 @@ impl<'src> SectionBlock<'src> {
             });
             (Some(number), None, signifier)
         } else {
-            // An unnumbered section does not consume an ordinal, and its own
-            // subsections are numbered from `1` should `sectnums` be set in
-            // its body.
-            if !discrete && number_depth > 0 {
+            if sectnums_eligible {
+                // A section too deep for `sectnumlevels` still takes its
+                // ordinal, as in Asciidoctor, which assigns every section a
+                // numeral and leaves `sectnumlevels` to decide only whether
+                // it is shown. That is visible once a later body entry raises
+                // or unsets the depth: a sibling after it counts this one.
+                parser.assign_section_number(number_depth);
+            } else if !discrete && number_depth > 0 {
+                // A section written while `sectnums` is unset does not consume
+                // an ordinal, and its own subsections are numbered from `1`
+                // should `sectnums` be set in its body.
                 parser.skip_section_number(number_depth);
             }
             (None, None, None)
@@ -1439,11 +1445,10 @@ pub(crate) fn root_section_sequence_warnings<'src>(blocks: &[Block<'src>]) -> Ve
 ///
 /// [How a section ID is computed]: https://docs.asciidoctor.org/asciidoc/latest/sections/auto-ids/
 fn generate_section_id(title: &str, parser: &Parser) -> String {
-    let idprefix = match &*parser.attribute_value("idprefix") {
-        InterpretedValue::Value(value) => value.clone(),
-        InterpretedValue::Set => String::new(),
-        InterpretedValue::Unset => "_".to_owned(),
-    };
+    // `idprefix` is not predefined: an unset one takes the default `_`
+    // (Asciidoctor's `attrs['idprefix'] || '_'`), while one set to an empty
+    // value stays empty. (`idseparator` is read the same way, below.)
+    let idprefix = parser.attribute_value_or("idprefix", "_");
 
     // Real HTML tags are stripped *first*, as their own pass, via the same
     // tag-stripper `Document::doctitle_sanitized` uses — not folded into the
@@ -4541,11 +4546,31 @@ mod tests {
         fn out_of_sequence_section_respects_sectnumlevels_by_level() {
             // `sectnumlevels` still compares the heading's level, not the
             // number's length: a level-2 section is not numbered under
-            // `sectnumlevels: 1`, even directly under the document.
+            // `sectnumlevels: 1`, even directly under the document. It does
+            // take its ordinal, though, so the next section is `2.`, as in
+            // Asciidoctor.
             assert_eq!(
                 section_numbers("= T\n:sectnums:\n:sectnumlevels: 1\n\n=== Deep\n\n== One\n"),
-                expected(&[None, Some("1")])
+                expected(&[None, Some("2")])
             );
+        }
+
+        #[test]
+        fn a_body_sectnumlevels_governs_later_sections() {
+            // As in Asciidoctor, `sectnumlevels` may be set in the body, and
+            // the new depth applies to every section after the entry: the
+            // attribute a reference reads and the numbering agree. Unsetting
+            // it brings back the default depth of 3.
+            let source = ":sectnums:\n\n== A\n\n=== B\n\n:sectnumlevels: 1\n\n\
+                == C\n\n=== D\n\n:sectnumlevels!:\n\n=== E\n";
+
+            assert_eq!(
+                section_numbers(source),
+                expected(&[Some("1"), Some("1.1"), Some("2"), None, Some("2.2")])
+            );
+
+            let doc = Parser::default().parse(":sectnums:\n\n:sectnumlevels: 1\n\n== C\n");
+            assert_eq!(doc.attribute_value("sectnumlevels").as_str(), Some("1"));
         }
     }
 

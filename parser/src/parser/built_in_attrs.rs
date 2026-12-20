@@ -394,64 +394,106 @@ pub(super) fn built_in_default_values() -> Arc<HashMap<String, String>> {
     BUILT_IN_DEFAULT_VALUES.clone()
 }
 
+/// The character replacement attributes, with Asciidoctor's values.
+///
+/// These provide portable replacements for common typographical marks,
+/// non-visible characters, escapes for characters with special meaning in
+/// AsciiDoc, and passthroughs for characters that get encoded by default. See
+/// the reference page:
+/// `ref/asciidoc-lang/docs/modules/attributes/pages/character-replacement-ref.
+/// adoc`.
+///
+/// The entries are listed in the same order they appear on that reference
+/// page. The values match Ruby Asciidoctor's `INTRINSIC_ATTRIBUTES` table
+/// (e.g. `cpp` resolves to `C&#43;&#43;`, not a literal `C++`).
+///
+/// As in Asciidoctor, a document may redefine any of them, and one that is
+/// unset still resolves to its value here: Asciidoctor falls back to
+/// `INTRINSIC_ATTRIBUTES` for a reference to a name the document does not
+/// define (see [`unset_falls_back_to_intrinsic`]).
+const CHARACTER_REPLACEMENT_ATTRS: &[(&str, &str)] = &[
+    // `blank` is an alias for `empty` for those who find this terminology
+    // clearer.
+    ("blank", ""),
+    ("empty", ""),
+    ("sp", " "),
+    ("nbsp", "&#160;"),
+    ("zwsp", "&#8203;"),
+    ("wj", "&#8288;"),
+    ("apos", "&#39;"),
+    ("quot", "&#34;"),
+    ("lsquo", "&#8216;"),
+    ("rsquo", "&#8217;"),
+    ("ldquo", "&#8220;"),
+    ("rdquo", "&#8221;"),
+    ("deg", "&#176;"),
+    ("plus", "&#43;"),
+    ("brvbar", "&#166;"),
+    ("vbar", "|"),
+    ("amp", "&"),
+    ("lt", "<"),
+    ("gt", ">"),
+    ("startsb", "["),
+    ("endsb", "]"),
+    ("caret", "^"),
+    ("asterisk", "*"),
+    ("tilde", "~"),
+    ("backslash", "\\"),
+    ("backtick", "`"),
+    ("two-colons", "::"),
+    ("two-semicolons", ";;"),
+    // `cpp` is deprecated in favor of `cxx`; both resolve to the same value.
+    ("cpp", "C&#43;&#43;"),
+    ("cxx", "C&#43;&#43;"),
+    ("pp", "&#43;&#43;"),
+];
+
+/// Returns the built-in value of the character replacement attribute `name`
+/// (`sp`, `nbsp`, `gt`, ...), or `None` when `name` is not one.
+fn character_replacement_value(name: &str) -> Option<&'static str> {
+    CHARACTER_REPLACEMENT_ATTRS
+        .iter()
+        .find(|(attr, _)| *attr == name)
+        .map(|(_, value)| *value)
+}
+
+/// Returns the value to store when `name` is assigned `value`.
+///
+/// Unsetting a character replacement attribute stores its built-in value
+/// instead: Asciidoctor resolves a reference to an attribute the document does
+/// not define from its `INTRINSIC_ATTRIBUTES` table, so `{sp}` still reads as
+/// a space after `:!sp:`. Every other assignment is stored as given.
+pub(crate) fn unset_falls_back_to_intrinsic(
+    name: &str,
+    value: InterpretedValue,
+) -> InterpretedValue {
+    match value {
+        InterpretedValue::Unset => character_replacement_value(name)
+            .map_or(InterpretedValue::Unset, |v| {
+                InterpretedValue::Value(v.into())
+            }),
+        value => value,
+    }
+}
+
 fn build_built_in_attrs() -> HashMap<String, AttributeValue> {
     let mut attrs: HashMap<String, AttributeValue> = HashMap::new();
 
     // ## Character replacement attributes
     //
-    // These provide portable replacements for common typographical marks,
-    // non-visible characters, escapes for characters with special meaning in
-    // AsciiDoc, and passthroughs for characters that get encoded by default.
-    // See the reference page:
-    // `ref/asciidoc-lang/docs/modules/attributes/pages/
-    // character-replacement-ref. adoc`.
-    //
-    // The entries below are listed in the same order they appear on that
-    // reference page. The replacement values match Ruby Asciidoctor's
-    // `INTRINSIC_ATTRIBUTES` table (e.g. `cpp` resolves to `C&#43;&#43;`, not a
-    // literal `C++`).
-    let char_replacement = |value: &str| AttributeValue {
-        allowable_value: AllowableValue::Any,
-        modification_context: ModificationContext::ApiOnly,
-        silent_when_locked: false,
-        value: InterpretedValue::Value(value.into()),
-    };
-
-    // `blank` is an alias for `empty` for those who find this terminology
-    // clearer.
-    attrs.insert("blank".to_owned(), char_replacement(""));
-    attrs.insert("empty".to_owned(), char_replacement(""));
-    attrs.insert("sp".to_owned(), char_replacement(" "));
-    attrs.insert("nbsp".to_owned(), char_replacement("&#160;"));
-    attrs.insert("zwsp".to_owned(), char_replacement("&#8203;"));
-    attrs.insert("wj".to_owned(), char_replacement("&#8288;"));
-    attrs.insert("apos".to_owned(), char_replacement("&#39;"));
-    attrs.insert("quot".to_owned(), char_replacement("&#34;"));
-    attrs.insert("lsquo".to_owned(), char_replacement("&#8216;"));
-    attrs.insert("rsquo".to_owned(), char_replacement("&#8217;"));
-    attrs.insert("ldquo".to_owned(), char_replacement("&#8220;"));
-    attrs.insert("rdquo".to_owned(), char_replacement("&#8221;"));
-    attrs.insert("deg".to_owned(), char_replacement("&#176;"));
-    attrs.insert("plus".to_owned(), char_replacement("&#43;"));
-    attrs.insert("brvbar".to_owned(), char_replacement("&#166;"));
-    attrs.insert("vbar".to_owned(), char_replacement("|"));
-    attrs.insert("amp".to_owned(), char_replacement("&"));
-    attrs.insert("lt".to_owned(), char_replacement("<"));
-    attrs.insert("gt".to_owned(), char_replacement(">"));
-    attrs.insert("startsb".to_owned(), char_replacement("["));
-    attrs.insert("endsb".to_owned(), char_replacement("]"));
-    attrs.insert("caret".to_owned(), char_replacement("^"));
-    attrs.insert("asterisk".to_owned(), char_replacement("*"));
-    attrs.insert("tilde".to_owned(), char_replacement("~"));
-    attrs.insert("backslash".to_owned(), char_replacement("\\"));
-    attrs.insert("backtick".to_owned(), char_replacement("`"));
-    attrs.insert("two-colons".to_owned(), char_replacement("::"));
-    attrs.insert("two-semicolons".to_owned(), char_replacement(";;"));
-
-    // `cpp` is deprecated in favor of `cxx`; both resolve to the same value.
-    attrs.insert("cpp".to_owned(), char_replacement("C&#43;&#43;"));
-    attrs.insert("cxx".to_owned(), char_replacement("C&#43;&#43;"));
-    attrs.insert("pp".to_owned(), char_replacement("&#43;&#43;"));
+    // See [`CHARACTER_REPLACEMENT_ATTRS`]. A document may redefine any of
+    // them, as in Asciidoctor.
+    for (name, value) in CHARACTER_REPLACEMENT_ATTRS {
+        attrs.insert(
+            (*name).to_owned(),
+            AttributeValue {
+                allowable_value: AllowableValue::Any,
+                modification_context: ModificationContext::Anywhere,
+                silent_when_locked: false,
+                value: InterpretedValue::Value((*value).into()),
+            },
+        );
+    }
 
     // ## Other predefined document attributes
     //
@@ -462,7 +504,7 @@ fn build_built_in_attrs() -> HashMap<String, AttributeValue> {
     // Only attributes that are *set by default* are registered here, so they
     // resolve on a pristine parser. Attributes that are not set by default but
     // have a default value (the reference page's implied `(x)` and effective
-    // `_empty_[=x]` values, e.g. `lang`, `toclevels`, `icons`) are recorded in
+    // `_empty_[=x]` values, e.g. `lang`, `icons`) are recorded in
     // [`build_built_in_default_values`] instead: they stay absent (so an
     // attribute reference such as `{lang}` is treated as missing), but the
     // default value is applied when the attribute is later set with an empty
@@ -527,15 +569,21 @@ fn build_built_in_attrs() -> HashMap<String, AttributeValue> {
     attrs.insert("warning-caption".to_owned(), set(Anywhere, "Warning"));
 
     // ### Section title and table of contents attributes
-    attrs.insert("idprefix".to_owned(), any(Anywhere, Value("_".into())));
-    attrs.insert("idseparator".to_owned(), any(Anywhere, Value("_".into())));
+    //
+    // `idprefix`, `idseparator` and `sectnumlevels` are *not* registered here,
+    // although they have defaults (`_`, `_` and `3`): Asciidoctor leaves them
+    // unset and applies the default where the value is used, so
+    // `ifndef::idprefix[]` fires and `{idprefix}` is unresolved until the
+    // document or the API assigns one (#1628). See `generate_section_id`, the
+    // unique-ID enumeration in `Parser::generate_and_register_unique_id`, and
+    // the `sectnumlevels` reads in `Document::parse`.
+    //
+    // `toc-placement`, on the other hand, *is* set by default to `auto`, as in
+    // Asciidoctor's `DEFAULT_ATTRIBUTES`.
     attrs.insert("sectids".to_owned(), empty(Anywhere, Set));
     attrs.insert("sectnums".to_owned(), empty(Anywhere, Unset));
-    attrs.insert(
-        "sectnumlevels".to_owned(),
-        any(ApiOrHeader, Value("3".into())),
-    );
     attrs.insert("toc".to_owned(), any(ApiOrHeader, Unset));
+    attrs.insert("toc-placement".to_owned(), set(ApiOrHeader, "auto"));
 
     // ### Author attributes
     //
@@ -577,24 +625,30 @@ fn build_built_in_attrs() -> HashMap<String, AttributeValue> {
     );
 
     // `relfilesuffix` — the path suffix added to relative (inter-document)
-    // xrefs — is intentionally *not* registered here. When it has not been
-    // explicitly set it tracks the current value of `outfilesuffix` rather than
-    // a hardcoded `.html`, since the two diverge for non-HTML backends (e.g.
-    // `.xml` for DocBook). That read-only default is resolved on the fly by the
-    // attribute readers (see `Parser::effective_attribute_for_read`); it stays
-    // absent from this table so that, like Asciidoctor, it is genuinely unset
-    // (and hence freely modifiable anywhere) until an author assigns it.
+    // xrefs — is intentionally *not* registered here. As in Asciidoctor it is
+    // unset until an author assigns it, and an unset `relfilesuffix` falls back
+    // to the current `outfilesuffix` where an xref path is built (see
+    // `content::xref_target`), since the two diverge for non-HTML backends
+    // (e.g. `.xml` for DocBook).
     attrs.insert("webfonts".to_owned(), empty(ApiOrHeader, Set));
+
+    // The HTML syntax the output uses. Asciidoctor sets it to `html` for an
+    // `html` backend (`xml` for `xhtml`), the only family this crate renders.
+    attrs.insert("htmlsyntax".to_owned(), set(Anywhere, "html"));
 
     // ### Image and icon attributes
     attrs.insert("iconfont-remote".to_owned(), empty(ApiOrHeader, Set));
 
-    // The default is `{imagesdir}/icons`; when `imagesdir` is left empty this
-    // resolves to `./images/icons`. The `imagesdir`-relative derivation for a
-    // non-empty `imagesdir` is applied after the header is parsed (see
+    // The default is `{imagesdir}/icons`; when `imagesdir` is unset or empty
+    // this resolves to `./images/icons`. The `imagesdir`-relative derivation
+    // for a non-empty `imagesdir` is applied after the header is parsed (see
     // `Document::parse`).
+    //
+    // `imagesdir` itself is not registered: Asciidoctor leaves it unset (an
+    // unset `imagesdir` resolves images against the document directory, just
+    // as an empty one does), so the common `ifndef::imagesdir[:imagesdir:
+    // images]` idiom works (#1628).
     attrs.insert("iconsdir".to_owned(), set(Anywhere, DEFAULT_ICONSDIR));
-    attrs.insert("imagesdir".to_owned(), any(Anywhere, Set));
 
     // ### Source highlighting and formatting attributes
     attrs.insert("prewrap".to_owned(), empty(Anywhere, Set));
@@ -754,8 +808,11 @@ fn build_built_in_default_values() -> HashMap<String, String> {
     // ordinary sections, while `:sectnums: all` numbers special sections too,
     // so the two must read back differently (as they do in Asciidoctor, where
     // the bare form is an empty string).
+    //
+    // `toclevels` is deliberately absent too: Asciidoctor reads a bare
+    // `:toclevels:` as an empty string, whose `to_i` is 0, so the TOC lists
+    // only level-1 sections rather than falling back to the default depth.
     defaults.insert("toc".to_owned(), "auto".to_owned());
-    defaults.insert("toclevels".to_owned(), "2".to_owned());
 
     // Numbering seeds (localization and numbering attributes).
     defaults.insert("appendix-number".to_owned(), "@".to_owned());
