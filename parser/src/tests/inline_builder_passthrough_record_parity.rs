@@ -285,6 +285,8 @@ fn a_group_that_does_not_extract_reports_nothing() {
         SubstitutionGroup::None,
         SubstitutionGroup::Verbatim,
         SubstitutionGroup::Stem,
+        SubstitutionGroup::Header,
+        SubstitutionGroup::AttributeEntryValue,
     ] {
         for source in [
             "a ++lit++ and +++raw+++ x",
@@ -305,7 +307,7 @@ fn a_group_that_does_not_extract_reports_nothing() {
 
     // And the two groups that *do* extract still report, so the loop above is
     // not passing because the fixtures stopped containing passthroughs.
-    for group in [SubstitutionGroup::Normal, SubstitutionGroup::Header] {
+    for group in [SubstitutionGroup::Normal, SubstitutionGroup::Title] {
         let mut content = Content::from_span(Span::new("a ++lit++ and +++raw+++ x"));
         group.apply(&mut content, &parser, None);
 

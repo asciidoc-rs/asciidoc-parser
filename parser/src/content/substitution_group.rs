@@ -30,12 +30,15 @@ pub enum SubstitutionGroup {
     /// The header substitution group is applied to metadata lines (author and
     /// revision information) in the document header. It’s also applied to the
     /// values of attribute entries, regardless of whether those entries are
-    /// defined in the document header or body. Only special characters,
-    /// attribute references, and the inline pass macro are replaced in elements
-    /// that fall under the header group.
+    /// defined in the document header or body. Only special characters and
+    /// attribute references are replaced in elements that fall under the header
+    /// group; any other markup, an inline passthrough included, is left as
+    /// written.
     ///
-    /// You can use the inline pass macro in attribute entries to customize the
-    /// substitution types applied to the attribute’s value.
+    /// An attribute entry whose value is *entirely* an inline pass macro
+    /// (`:name: pass:q[…]`) can customize the substitution types applied to
+    /// the attribute’s value. The attribute entry handles that form itself,
+    /// not this group.
     Header,
 
     /// Literal, listing, and source blocks are processed using the verbatim
@@ -1750,6 +1753,21 @@ mod tests {
             SubstitutionGroup::Header.apply(&mut content, &p, None);
             assert!(!content.is_empty());
             assert_eq!(content.rendered, CowStr::from("[#id]#a few words#"));
+        }
+
+        #[test]
+        fn ignores_passthroughs() {
+            // Asciidoctor's `HEADER_SUBS` are special characters and attribute
+            // references only, so a passthrough is not extracted (#1661).
+            let mut content = Content::from_span(crate::Span::new(
+                "C++ and C++11, +++<br>+++, pass:[*b*], stem:[a]",
+            ));
+            let p = Parser::default();
+            SubstitutionGroup::Header.apply(&mut content, &p, None);
+            assert_eq!(
+                content.rendered,
+                CowStr::from("C++ and C++11, +++&lt;br&gt;+++, pass:[*b*], stem:[a]")
+            );
         }
     }
 

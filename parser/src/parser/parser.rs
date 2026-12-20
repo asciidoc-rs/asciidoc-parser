@@ -657,6 +657,15 @@ pub struct Parser {
     /// `&Parser` attribute readers (which the substitution code paths reach
     /// with only a shared reference).
     datetime_context: RefCell<Option<DatetimeContext>>,
+
+    /// The `doctitle` attribute value an implicit `= Title` line set, paired
+    /// with that title's fully substituted text: the text a cross reference to
+    /// the document as a whole (`<<#>>`) shows while the attribute still holds
+    /// that value. The attribute carries the title with only the header
+    /// substitutions applied (see `doctitle_attribute_value` in
+    /// `document::header`), which is not what the reference shows. Reset at
+    /// the start of every parse.
+    implicit_doctitle: Option<(String, String)>,
 }
 
 // `Parser` is `Send` (see "Threads" in its docs). Pinned at compile time so a
@@ -800,6 +809,7 @@ impl Default for Parser {
             reference_time: None,
             input_mtime: None,
             datetime_context: RefCell::new(None),
+            implicit_doctitle: None,
         }
     }
 }
@@ -970,6 +980,7 @@ impl Parser {
         // capture so each parse sees a fresh "now"; a parse that never
         // references one does no datetime work.
         *self.datetime_context.borrow_mut() = None;
+        self.implicit_doctitle = None;
 
         // Strip a leading UTF-8 byte-order mark (U+FEFF), which is valid but
         // non-content in a UTF-8 document. Left in place it becomes the first
@@ -3342,6 +3353,24 @@ impl Parser {
         self.attribute_values.insert(attr_name, attribute_value);
     }
 
+    /// Records the text a cross reference to the whole document shows for the
+    /// implicit document title whose `doctitle` attribute value is
+    /// `attribute_value` (see [`implicit_doctitle`](Self::implicit_doctitle)).
+    pub(crate) fn set_doctitle_reference_text(&mut self, attribute_value: &str, rendered: &str) {
+        self.implicit_doctitle = Some((attribute_value.to_string(), rendered.to_string()));
+    }
+
+    /// The fully substituted document title, when the `doctitle` attribute
+    /// still holds `attribute_value`, the value the implicit title set.
+    /// `None` for a `doctitle` that came from anywhere else, which a reference
+    /// shows as it stands.
+    pub(crate) fn doctitle_reference_text(&self, attribute_value: &str) -> Option<&str> {
+        self.implicit_doctitle
+            .as_ref()
+            .filter(|(value, _)| value == attribute_value)
+            .map(|(_, rendered)| rendered.as_str())
+    }
+
     /// Called from [`Header::parse()`] for a value that is derived from parsing
     /// the header (except for attribute lines).
     ///
@@ -3755,9 +3784,12 @@ impl Parser {
 
         let next = match current {
             Some(current) => next_counter_value(&current),
+            // An empty seed (`{counter:name:}`) is still a seed, so the
+            // counter starts at the empty string, as in Asciidoctor; the next
+            // directive finds no value to advance and starts at `1`.
             None => match seed {
-                Some(seed) if !seed.is_empty() => seed.to_string(),
-                _ => "1".to_string(),
+                Some(seed) => seed.to_string(),
+                None => "1".to_string(),
             },
         };
 
@@ -6212,9 +6244,18 @@ mod tests {
         }
 
         #[test]
-        fn counter_empty_seed_falls_back_to_one() {
+        fn counter_empty_seed_starts_empty() {
+            // Asciidoctor's `Document#counter` takes any seed it is given,
+            // the empty one included; the next advance finds an empty value
+            // and starts over at `1`.
             let p = Parser::default();
-            assert_eq!(p.counter("c", Some("")), "1");
+            assert_eq!(p.counter("c", Some("")), "");
+            assert_eq!(
+                p.attribute_value("c"),
+                InterpretedValue::Value(String::new())
+            );
+            assert_eq!(p.counter("c", Some("")), "");
+            assert_eq!(p.counter("c", None), "1");
         }
     }
 
