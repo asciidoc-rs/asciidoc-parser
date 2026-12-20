@@ -495,16 +495,25 @@ By starting the contents of the AsciiDoc table cell on the line after the cell s
     );
 
     // A preprocessor conditional that opens on the cell-separator line is
-    // limited to that single line: the `ifdef::[]` is retained as literal
-    // cell text rather than opening a multiline conditional, so the guarded
-    // body is neither included nor excluded by the attribute test. The
-    // `endif::[]` on a later line is then left unmatched.
-    let doc = Parser::default().parse("|===\na|ifdef::showit[]\nvisible\nendif::[]\n|===");
-    assert_eq!(asciidoc_cell_text(&doc), "ifdef::showit[]\nvisible");
-    assert!(doc.warnings().any(|w| matches!(
-        &w.kind,
-        WarningKind::UnmatchedConditionalDirective { directive: d } if d == "endif::[]"
-    )));
+    // limited to that single line: it is preprocessed on its own (as
+    // Asciidoctor does), so it opens a conditional that is never closed and
+    // guards nothing. The guarded body is neither included nor excluded by the
+    // attribute test, and the `endif::[]` on a later line is left unmatched.
+    for mut parser in [
+        Parser::default(),
+        Parser::default().with_intrinsic_attribute("showit", "", ModificationContext::Anywhere),
+    ] {
+        let doc = parser.parse("|===\na|ifdef::showit[]\nvisible\nendif::[]\n|===");
+        assert_eq!(asciidoc_cell_text(&doc), "visible");
+        assert!(doc.warnings().any(|w| matches!(
+            &w.kind,
+            WarningKind::UnmatchedConditionalDirective { directive: d } if d == "endif::[]"
+        )));
+        assert!(doc.warnings().any(|w| matches!(
+            &w.kind,
+            WarningKind::UnterminatedConditionalDirective { .. }
+        )));
+    }
 
     // By contrast, starting the cell contents on the line after the cell
     // separator lets the directive act as a normal multiline conditional: with

@@ -71,10 +71,12 @@ fn block_warning_in_preprocessed_cell_is_reported_issue_1441() {
 }
 
 /// The nested table's warning is located at the document line it is on, not
-/// at its line within the cell (issue #1441).
+/// at its line within the cell (issue #1441). (The escaped separator makes the
+/// cell's text differ from its source, so the cell is parsed from its own copy
+/// as one with a directive is.)
 #[test]
 fn block_warning_in_preprocessed_cell_has_document_origin_issue_1441() {
-    let doc = Parser::default().parse("para\n\n|===\na|!===\ninclude::\n|===");
+    let doc = Parser::default().parse("para\n\n|===\na|!===\n!x \\|\n|===");
 
     assert_eq!(
         origins_of(&doc, is_unterminated),

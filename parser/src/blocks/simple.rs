@@ -844,12 +844,14 @@ impl<'src> HasSpan<'src> for SimpleBlock<'src> {
 }
 
 /// Reports whether `line` ends the paragraph directly above it: a block
-/// attribute line or anchor, or a block delimiter.
+/// attribute line or anchor, or a block delimiter (a table delimiter such as
+/// `|===` included, as in Asciidoctor's `is_delimited_block?`).
 pub(crate) fn interrupts_paragraph(line: &Span<'_>) -> bool {
     is_block_attribute_line(line.data())
         || (line.starts_with(['/', '-', '.', '+', '=', '*', '_', '`'])
             && (RawDelimitedBlock::is_valid_delimiter(line)
                 || CompoundDelimitedBlock::is_valid_delimiter(line)))
+        || TableBlock::is_table_delimiter(line)
 }
 
 /// Reports whether `line` is shaped like a block attribute list or a block
