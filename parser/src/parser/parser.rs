@@ -3431,14 +3431,16 @@ impl Parser {
     }
 
     /// Called from [`Header::parse()`] to assign the `doctitle` attribute a
-    /// value that the header itself derives: the title of a `= Title` line.
+    /// value that the header itself derives: the title of a `= Title` line,
+    /// or the `title` attribute's value at the end of a header that has no
+    /// title line and leaves `doctitle` unset.
     ///
     /// The assignment is the processor's own, not an attribute entry's, so no
     /// lock stops it: Asciidoctor writes the attribute directly
     /// (`doc_attrs['doctitle'] = …`), whether or not it is locked. Nor does
     /// the assignment lift a lock. A `doctitle` that the API left unset or
-    /// empty, and closed to the document, takes the title line's title and
-    /// stays closed, so an entry for it further down is still rejected.
+    /// empty, and closed to the document, takes the derived value and stays
+    /// closed, so an entry for it further down is still rejected.
     ///
     /// [`Header::parse()`]: crate::document::Header::parse
     pub(crate) fn assign_doctitle(&mut self, value: InterpretedValue) {

@@ -557,10 +557,10 @@ impl<'src> Header<'src> {
         // `:doctitle: *Other*` gives the title `<strong>Other</strong>`,
         // while `{doctitle}` still expands to `*Other*`.
         //
-        // The attribute's value has already been through the header
-        // substitutions, which the title substitutions take in again: a
-        // reference they left unresolved resolves here if a later entry
-        // defines the attribute, and an `&lt;` they wrote stays as it is.
+        // An entry's value has already been through the header substitutions,
+        // and the title substitutions run over the result: a reference left
+        // unresolved there resolves here if a later entry defines the
+        // attribute, and an `&lt;` written there is kept as it is.
         //
         // No title was built for this value before now, so this is the one
         // build that commits (see `commit_title_side_effects`).
@@ -3075,15 +3075,14 @@ mod tests {
         // does for every locked attribute.
         let doc = parser_with_locked_doctitle(None).parse("= T\n:doctitle: Other\n\ntext");
 
-        let locked: Vec<_> = doc
-            .warnings()
-            .filter_map(|warning| match &warning.kind {
-                WarningKind::AttributeValueIsLocked { name } => Some(name.as_str()),
-                _ => None,
-            })
-            .collect();
+        let kinds: Vec<_> = doc.warnings().map(|warning| &warning.kind).collect();
 
-        assert_eq!(locked, ["doctitle"]);
+        assert_eq!(
+            kinds,
+            [&WarningKind::AttributeValueIsLocked {
+                name: "doctitle".to_owned()
+            }]
+        );
     }
 
     #[test]
