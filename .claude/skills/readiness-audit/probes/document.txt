@@ -1,0 +1,266 @@
+@@@ F1 comment block before doctitle
+////
+license
+////
+
+= Title
+Author Name
+
+{author} / {doctitle}
+@@@ F2a trailing space on ifdef/endif
+:foo:
+
+ifdef::foo[]␠
+yes
+endif::[]␠
+tail
+@@@ F2b trailing space on include
+include::foo.adoc[]␠
+@@@ F2c trailing space on table delimiter
+|===␠
+|a
+|===␠
+@@@ F2d trailing space after callout in listing
+----
+x <1>␠
+----
+<1> one
+@@@ F2e tab-only line between paragraphs
+para1
+␉
+para2
+@@@ F2f trailing tab on delimiter
+----␉
+code
+----
+@@@ F2g trailing tab on section title
+== Title␉
+@@@ F3a image macro title=
+image::x.png[title="Caption"]
+@@@ F3b image macro id+reftext
+image::x.png[id=f1,reftext="the fig"]
+
+<<f1>>
+@@@ F3c toc macro title
+:toc: macro
+
+toc::[title="Contents"]
+
+== A
+@@@ F4a section id punctuation+entity
+== Setup (Linux) -- Notes
+@@@ F4b section id ?...
+== Really?... Yes
+@@@ F4c section id smart quote in parens
+== The ("`fast`") option
+@@@ F5 doctitle attr markup
+= My *Bold* Title
+
+{doctitle}
+@@@ F6 counter then plain ref
+{counter:n} {n} {counter:n} {n}
+@@@ F7a reftext subs/escaping
+[reftext="A & B <c> *x*"]
+== Title
+
+<<_title>>
+@@@ F7b block anchor reftext
+[[p1,Ref *bold*]]
+Para.
+
+<<p1>>
+@@@ F8a dlist adjacent admonition
+term:: def
+NOTE: a note
+@@@ F8b dlist adjacent block macro
+term:: def
+image::x.png[]
+@@@ F8c dlist adjacent attribute entry
+term:: def
+:foo: bar
+@@@ F9 entry at end of block
+====
+para
+
+:foo: bar
+====
+
+{foo}
+@@@ F10 arrow in attr value
+:foo: a -> b
+
+{foo}
+@@@ F11a idprefix with dash
+:idprefix: sec-
+
+== Hello World
+@@@ F11b empty idseparator
+:idseparator:
+
+== Hello-World v1.2
+@@@ F11c 6-digit char ref
+== Smile &#128512; now
+@@@ F11d no-word title
+== ???
+
+== !!!
+@@@ F11e idseparator changed inside body
+== Alpha One
+
+:idseparator: -
+
+=== Beta Two
+@@@ F12a continuation + entry + blank
+* one
++
+:foo: bar
+
+para {foo}
+@@@ F12b continuation + entry + continuation
+* one
++
+:foo: bar
++
+para {foo}
+@@@ F13 unset admonition caption
+:tip-caption!:
+
+TIP: t
+@@@ F14 doctitle inline anchor
+= Title [[tid]]
+
+<<tid>> / {doctitle}
+@@@ F15 dot title + title attr
+.Dot title
+[title="Attr title"]
+Para.
+@@@ F16a author entry vs author line
+= T
+:author: X Y
+Z W
+
+{author}
+@@@ F16b author entry w/ email
+= T
+:author: John Doe <jd@example.com>
+
+{author} / {email} / {middlename} / {lastname}
+@@@ F16c rev line starting with colon
+= T
+John Doe
+: remark only
+
+{revremark}
+@@@ F16d author fallback &
+= T
+Tom & Jerry
+
+{firstname} / {middlename} / {lastname} / {authorinitials}
+@@@ F16e author space before semicolon
+= T
+John Doe <j@example.com> ; Jane Roe
+
+{author} / {lastname} / {email}
+@@@ F17 sectnums enabled inside unnumbered section
+== A
+
+:sectnums:
+
+=== A1
+
+== B
+@@@ F18 a-cell nested header
+|===
+a|
+= Nested
+Author Nested
+
+{doctitle} / {author}
+|===
+@@@ F19a title attr in body
+= T
+:title: Override
+
+{title}
+@@@ F19b unset both bangs
+:foo: 1
+:!foo!:
+
+{foo}
+@@@ F19c ifdef space in names
+:a:
+
+ifdef::a, b[spaced]
+tail
+@@@ F19d ifeval mixed quotes
+ifeval::['a' == "a"]
+mixq
+endif::[]
+tail
+@@@ F19e redefine sp
+:sp: X
+
+a{sp}b
+@@@ F19f embedded attr
+ifdef::embedded[embedded]
+tail
+@@@ F19g section id footnote
+== footnote:[x] title
+@@@ F19h counter empty seed
+{counter:n:} {counter:n}
+@@@ CB1 comment block then title w/ toc attr
+////
+Copyright 2026 Example Corp.
+Licensed under the Apache License, Version 2.0.
+////
+= Guide
+Jane Doe <jane@example.org>
+v1.2, 2026-01-01
+:toc:
+
+== First
+
+Written by {author}, version {revnumber}.
+@@@ CB2 line comments then title (control)
+// Copyright 2026 Example Corp.
+// Licensed.
+= Guide
+Jane Doe
+
+{author}
+@@@ CB3 attr entries then comment block then title
+:experimental:
+////
+c
+////
+= Guide
+Jane Doe
+
+{author}
+@@@ CB4 comment block only attrs no title
+////
+c
+////
+:foo: bar
+
+{foo}
+@@@ CB5 comment block inside header after title (control)
+= Guide
+////
+c
+////
+Jane Doe
+
+{author}
+@@@ CB6 two comment blocks before title
+////
+a
+////
+
+////
+b
+////
+
+= Guide
+
+{doctitle}

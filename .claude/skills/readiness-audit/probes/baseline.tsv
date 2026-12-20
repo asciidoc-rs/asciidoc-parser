@@ -1,0 +1,541 @@
+# baseline: asciidoc-parser 0.33.0 at c48190d, Asciidoctor 2.0.26, asciidoc-html5 0.4.0, 2026-12-20
+blocks.txt	F01 trailing space after callout in listing	same
+blocks.txt	F01b trailing spaces kept in listing content	same
+blocks.txt	F02 source paragraph with subs modifier	same
+blocks.txt	F03 table open delimiter with trailing space	same
+blocks.txt	F04 title= in block image macro	DIFF
+blocks.txt	F04b title= in toc macro	DIFF
+blocks.txt	F04c reftext in image macro	DIFF
+blocks.txt	F05 anchor blank title block	DIFF
+blocks.txt	F05b attr blank block in list continuation	DIFF
+blocks.txt	F06 verse block subs ignored	same
+blocks.txt	F06b subs on admonition paragraph	same
+blocks.txt	F06c hardbreaks on admonition paragraph	same
+blocks.txt	F07 source paragraph caption	same
+blocks.txt	F08 NOTE style over list	DIFF
+blocks.txt	F08b quote style over block image	DIFF
+blocks.txt	F09 styled non-admonition over admonition paragraph	DIFF
+blocks.txt	F10 example style over indented paragraph	same
+blocks.txt	F10b verse paragraph all lines indented	same
+blocks.txt	F11 verse paragraph with attr-like line	same
+blocks.txt	F12 reftext substitutions	DIFF
+blocks.txt	F13 anchor then id attr	DIFF
+blocks.txt	F13b dot title then title attr	DIFF
+blocks.txt	F14 dlist text then admonition line	same
+blocks.txt	F15 unset note-caption	DIFF
+blocks.txt	F16 indented md hr	DIFF
+blocks.txt	F16b md hr double-spaced	DIFF
+blocks.txt	F16c long page break	DIFF
+blocks.txt	F17 literal paragraph tabsize	DIFF
+blocks.txt	F17b verse tabsize	same
+blocks.txt	F18 subs single-letter on block	same
+blocks.txt	F19 trailing tab after attr line	same
+blocks.txt	F19b trailing tab after listing delimiter	same
+blocks.txt	F20 md quote first line bare >	DIFF
+blocks.txt	F21 attr entry last in block	DIFF
+blocks.txt	F22 quote style on listing delimiter	DIFF
+blocks.txt	F22b sidebar style on titled example	DIFF
+blocks.txt	F22c source style on pass delimiter	DIFF
+blocks.txt	F23 shorthand with space	DIFF
+blocks.txt	F23b quoted style	DIFF
+blocks.txt	F24 shorthand id in image macro	DIFF
+blocks.txt	F25 role order same line	DIFF
+blocks.txt	F26 attr line after list item text	DIFF
+blocks.txt	F27 example on md quote	DIFF
+blocks.txt	F28 pass paragraph +quotes	same
+blocks.txt	F29 source on literal delimiter caption	same
+blocks.txt	MT10 role in macro (control)	same
+blocks.txt	MT13 toc levels in macro (control)	same
+blocks.txt	MT14 image title positional? alt,w,h,title	DIFF
+blocks.txt	MT2 image title + caption in macro	DIFF
+blocks.txt	MT3 dot title + macro title	DIFF
+blocks.txt	MT4 video title in macro	DIFF
+blocks.txt	MT5 audio title in macro	DIFF
+blocks.txt	MT6 image title macro then xref	DIFF
+blocks.txt	MT7 two images numbering	DIFF
+blocks.txt	MT8 title with formatting	DIFF
+blocks.txt	MT9 block attr title control	same
+blocks.txt	V1 literal para subs modifier	same
+blocks.txt	V10 pass indented	same
+blocks.txt	V11 quote indented	same
+blocks.txt	V12 NOTE style indented	same
+blocks.txt	V13 #a#b	DIFF
+blocks.txt	V14 #seven then id=eight	DIFF
+blocks.txt	V15 empty example-caption	DIFF
+blocks.txt	V16 roles across blank	DIFF
+blocks.txt	V17 anchor above image with id in macro	DIFF
+blocks.txt	V18 quoted para subs none	same
+blocks.txt	V19 dlist then hr	same
+blocks.txt	V2 listing para subs modifier	same
+blocks.txt	V3 listing style para caption (expect same)	same
+blocks.txt	V4 source para explicit caption	same
+blocks.txt	V5 verse paragraph subs=none (expect same)	same
+blocks.txt	V6 hardbreaks paragraph (expect same)	same
+blocks.txt	V7 sidebar indented	same
+blocks.txt	V8 open indented	same
+blocks.txt	V9 abstract indented	same
+crlf.txt	CR1 description list term alone on its line	DIFF
+crlf.txt	CR10 counter in a paragraph (control)	same
+crlf.txt	CR11 blank line inside a table cell	DIFF
+crlf.txt	CR12 callouts on consecutive lines of a source block	DIFF
+crlf.txt	CR13 callout with line comment, two code lines	DIFF
+crlf.txt	CR14 hard line break	same
+crlf.txt	CR15 attribute entry continuation	same
+crlf.txt	CR16 ifdef	same
+crlf.txt	CR17 section and block title	same
+crlf.txt	CR18 list continuation	same
+crlf.txt	CR2 description list term with text on the same line (control)	same
+crlf.txt	CR3 qanda list	DIFF
+crlf.txt	CR4 indented nested term	DIFF
+crlf.txt	CR5 callout after a line comment in a source block	same
+crlf.txt	CR6 callout after a slash comment in a listing block	same
+crlf.txt	CR7 counters in a pass block with attribute subs	same
+crlf.txt	CR8 markdown-style blockquote	DIFF
+crlf.txt	CR9 quote block with two lines	same
+document.txt	CB1 comment block then title w/ toc attr	DIFF
+document.txt	CB2 line comments then title (control)	same
+document.txt	CB3 attr entries then comment block then title	DIFF
+document.txt	CB4 comment block only attrs no title	same
+document.txt	CB5 comment block inside header after title (control)	same
+document.txt	CB6 two comment blocks before title	DIFF
+document.txt	F1 comment block before doctitle	DIFF
+document.txt	F10 arrow in attr value	same
+document.txt	F11a idprefix with dash	same
+document.txt	F11b empty idseparator	same
+document.txt	F11c 6-digit char ref	same
+document.txt	F11d no-word title	same
+document.txt	F11e idseparator changed inside body	same
+document.txt	F12a continuation + entry + blank	same
+document.txt	F12b continuation + entry + continuation	same
+document.txt	F13 unset admonition caption	DIFF
+document.txt	F14 doctitle inline anchor	DIFF
+document.txt	F15 dot title + title attr	DIFF
+document.txt	F16a author entry vs author line	DIFF
+document.txt	F16b author entry w/ email	DIFF
+document.txt	F16c rev line starting with colon	DIFF
+document.txt	F16d author fallback &	DIFF
+document.txt	F16e author space before semicolon	DIFF
+document.txt	F17 sectnums enabled inside unnumbered section	same
+document.txt	F18 a-cell nested header	DIFF
+document.txt	F19a title attr in body	DIFF
+document.txt	F19b unset both bangs	DIFF
+document.txt	F19c ifdef space in names	DIFF
+document.txt	F19d ifeval mixed quotes	DIFF
+document.txt	F19e redefine sp	DIFF
+document.txt	F19f embedded attr	DIFF
+document.txt	F19g section id footnote	DIFF
+document.txt	F19h counter empty seed	same
+document.txt	F2a trailing space on ifdef/endif	same
+document.txt	F2b trailing space on include	same
+document.txt	F2c trailing space on table delimiter	same
+document.txt	F2d trailing space after callout in listing	same
+document.txt	F2e tab-only line between paragraphs	same
+document.txt	F2f trailing tab on delimiter	same
+document.txt	F2g trailing tab on section title	same
+document.txt	F3a image macro title=	DIFF
+document.txt	F3b image macro id+reftext	DIFF
+document.txt	F3c toc macro title	DIFF
+document.txt	F4a section id punctuation+entity	same
+document.txt	F4b section id ?...	same
+document.txt	F4c section id smart quote in parens	same
+document.txt	F5 doctitle attr markup	same
+document.txt	F6 counter then plain ref	same
+document.txt	F7a reftext subs/escaping	DIFF
+document.txt	F7b block anchor reftext	DIFF
+document.txt	F8a dlist adjacent admonition	same
+document.txt	F8b dlist adjacent block macro	same
+document.txt	F8c dlist adjacent attribute entry	DIFF
+document.txt	F9 entry at end of block	DIFF
+escaping.txt	E1 block anchor reftext raw	DIFF
+escaping.txt	E10 block title used as xref text (control)	same
+escaping.txt	E11 xrefstyle full with reftext	DIFF
+escaping.txt	E12 inter-document xref with specials	DIFF
+escaping.txt	E13 image alt specials block	same
+escaping.txt	E14 image target specials	DIFF
+escaping.txt	E15 block id specials	DIFF
+escaping.txt	E16 role specials	DIFF
+escaping.txt	E17 section id from idprefix with specials	DIFF
+escaping.txt	E18 footnote id specials	same
+escaping.txt	E19 link with id/role attr specials	DIFF
+escaping.txt	E2 block attr reftext	DIFF
+escaping.txt	E20 source language specials	DIFF
+escaping.txt	E21 admonition caption attr specials	same
+escaping.txt	E22 table caption attr specials	same
+escaping.txt	E23 attribution specials	same
+escaping.txt	E24 video target specials	same
+escaping.txt	E25 icon specials	DIFF
+escaping.txt	E26 kbd/btn/menu specials	same
+escaping.txt	E27 mailto specials	same
+escaping.txt	E28 xref to section with title markup + reftext sub	DIFF
+escaping.txt	E29 doc title specials in standalone-ish	same
+escaping.txt	E3 section reftext attr	DIFF
+escaping.txt	E30 author specials	same
+escaping.txt	E31 escaped unconstrained strong	same
+escaping.txt	E32 escaped unconstrained emphasis	same
+escaping.txt	E33 escaped unconstrained mark	same
+escaping.txt	E34 escaped unconstrained mono	same
+escaping.txt	E35 single backslash before unconstrained mono	same
+escaping.txt	E4 section anchor reftext	DIFF
+escaping.txt	E5 unresolved xref id with specials	DIFF
+escaping.txt	E6 xref id with quote	DIFF
+escaping.txt	E7 list item anchor reftext	same
+escaping.txt	E8 table cell anchor	same
+escaping.txt	E9 bibliography reftext	same
+includes.inc.txt	I1 basic include	same
+includes.inc.txt	I10 nested tags	same
+includes.inc.txt	I11 nested tags exclude inner	same
+includes.inc.txt	I12 lines	same
+includes.inc.txt	I13 lines multi	same
+includes.inc.txt	I14 lines with commas	same
+includes.inc.txt	I15 lines open	same
+includes.inc.txt	I16 leveloffset	same
+includes.inc.txt	I17 leveloffset absolute	same
+includes.inc.txt	I18 indent=0	same
+includes.inc.txt	I19 indent=2	same
+includes.inc.txt	I2 include no trailing newline then text	same
+includes.inc.txt	I20 missing include	DIFF
+includes.inc.txt	I21 optional missing include	same
+includes.inc.txt	I22 nested include relative	same
+includes.inc.txt	I23 include with attribute in target	same
+includes.inc.txt	I24 escaped include	same
+includes.inc.txt	I25 include sets attribute	same
+includes.inc.txt	I26 include in header	same
+includes.inc.txt	I27 include with ifdef spanning	same
+includes.inc.txt	I28 unterminated ifdef inside include	same
+includes.inc.txt	I29 include tag missing	same
+includes.inc.txt	I3 include inside listing	same
+includes.inc.txt	I30 include in list continuation	same
+includes.inc.txt	I31 include adjacent to paragraph	same
+includes.inc.txt	I32 include with trailing blank lines	same
+includes.inc.txt	I33 recursive include	DIFF
+includes.inc.txt	I34 include csv in table	same
+includes.inc.txt	I35 include table include::	same
+includes.inc.txt	I36 tag with xml comments	same
+includes.inc.txt	I37 tag lines in non-selected include are dropped?	same
+includes.inc.txt	I38 include with lines and tags	same
+includes.inc.txt	I39 leveloffset attr inside include persists?	same
+includes.inc.txt	I4 tag	same
+includes.inc.txt	I40 leveloffset on include does not leak	same
+includes.inc.txt	I41 include adoc with front tabs	same
+includes.inc.txt	I42 include non-adoc file with tabs in listing	same
+includes.inc.txt	I43 include with crlf	same
+includes.inc.txt	I44 include asciidoc ext variants	same
+includes.inc.txt	I45 include with space in name	same
+includes.inc.txt	I46 include with tag and indent	same
+includes.inc.txt	I47 unclosed tag	same
+includes.inc.txt	I48 mismatched end tag	same
+includes.inc.txt	I49 include docdir/docfile attrs	same
+includes.inc.txt	I5 tags multiple	same
+includes.inc.txt	I50 include directive attributes with spaces	same
+includes.inc.txt	I6 tags wildcard	same
+includes.inc.txt	I7 tags double wildcard	same
+includes.inc.txt	I8 tags negate	same
+includes.inc.txt	I9 tags !*	same
+includes.inc.txt	N1 non-adoc include with ifdef lines in listing	same
+includes.inc.txt	N10 leveloffset with tag	same
+includes.inc.txt	N11 tag directive with trailing content	same
+includes.inc.txt	N12 tag directive inline code	same
+includes.inc.txt	N13 tag name with dots/dashes	same
+includes.inc.txt	N14 tags with comma sep	same
+includes.inc.txt	N15 tags *;!x	same
+includes.inc.txt	N16 tags !x only	same
+includes.inc.txt	N17 tags **;!*	same
+includes.inc.txt	N18 tag empty value	same
+includes.inc.txt	N19 lines out of order & dup	same
+includes.inc.txt	N2 non-adoc include with nested include line	same
+includes.inc.txt	N20 lines beyond	same
+includes.inc.txt	N21 lines 0 and negative	DIFF
+includes.inc.txt	N22 lines empty	same
+includes.inc.txt	N23 indent negative / non-numeric	same
+includes.inc.txt	N24 indent with tabs	same
+includes.inc.txt	N25 leveloffset relative negative	same
+includes.inc.txt	N26 leveloffset invalid	same
+includes.inc.txt	N27 include positional attrs ignored	same
+includes.inc.txt	N28 include target whitespace	same
+includes.inc.txt	N29 include target empty	same
+includes.inc.txt	N3 non-adoc include with escaped directive	same
+includes.inc.txt	N30 include target only attribute undefined	DIFF
+includes.inc.txt	N31 include target attribute undefined with attribute-missing warn	DIFF
+includes.inc.txt	N32 include inside table cell (a style)	same
+includes.inc.txt	N33 include inside normal table cell	same
+includes.inc.txt	N34 include in block title? (no)	same
+includes.inc.txt	N35 include inside comment block	same
+includes.inc.txt	N36 include inside passthrough	same
+includes.inc.txt	N37 include with docinfo-ish attributes: includedir? partial path	same
+includes.inc.txt	N38 include same file twice with different tags	same
+includes.inc.txt	N39 include adoc with header in the middle of doc	same
+includes.inc.txt	N4 non-adoc include outside listing	same
+includes.inc.txt	N40 include as first line with header	same
+includes.inc.txt	N41 include followed by attribute in header	same
+includes.inc.txt	N42 include empty file	same
+includes.inc.txt	N43 include file only blank lines in paragraph	same
+includes.inc.txt	N44 trailing include in list	same
+includes.inc.txt	N45 include with opts=optional and tag	same
+includes.inc.txt	N46 include uri in unsafe without allow-uri-read	same
+includes.inc.txt	N47 max-include-depth attr	same
+includes.inc.txt	N48 include depth option on directive	same
+includes.inc.txt	N49 ifeval across include	same
+includes.inc.txt	N5 non-adoc include comment lines	same
+includes.inc.txt	N50 counter in include twice	same
+includes.inc.txt	N6 adoc include with front matter-ish	DIFF
+includes.inc.txt	N7 include ends inside open delimited block	same
+includes.inc.txt	N8 include ends paragraph, next line continues?	same
+includes.inc.txt	N9 include followed directly by section	same
+includes.inc.txt	W1 trailing ws in main listing (control)	same
+includes.inc.txt	W10 included with BOM	same
+includes.inc.txt	W11 recursion depth	DIFF
+includes.inc.txt	W2 trailing ws in included adoc paragraph with hard break plus	same
+includes.inc.txt	W3 trailing ws included in listing .adoc	same
+includes.inc.txt	W4 trailing ws included literal para	same
+includes.inc.txt	W5 included section title trailing ws	same
+includes.inc.txt	W6 included attr entry trailing ws	DIFF
+includes.inc.txt	W7 included block delimiter trailing ws	same
+includes.inc.txt	W8 included crlf	same
+includes.inc.txt	W9 include passthrough block trailing ws	same
+includes.inc.txt	X1 include indent=2 flush-left file	same
+includes.inc.txt	X10 include indent=1 flush-left adoc	same
+includes.inc.txt	X2 include indent=0 tab-indented	same
+includes.inc.txt	X3 include indent=4 tab-indented	same
+includes.inc.txt	X4 include indent=0 tag tab-indented	same
+includes.inc.txt	X5 include indent=0 partially indented (one flush)	same
+includes.inc.txt	X6 include indent=2 space-indented deeper	same
+includes.inc.txt	X7 include indent=0 with blank line between	same
+includes.inc.txt	X8 include adoc indent=0 outside listing	same
+includes.inc.txt	X9 include with doc tabsize and indent	same
+inline.txt	M1 anchor trailing space	DIFF
+inline.txt	M2 xref text trailing space	DIFF
+inline.txt	M3 url after inline image	DIFF
+inline.txt	M4 single curved after backtick	same
+inline.txt	M5 unicode attr name link text	DIFF
+inline.txt	M6 role option on span	DIFF
+inline.txt	M7 counter empty seed	same
+inline.txt	M8 stem in attr value	same
+inline.txt	M9 drop-line title id	same
+inline.txt	R10 counter + ref	same
+inline.txt	R11 doctitle	same
+inline.txt	R12 xref macro spaces	DIFF
+inline.txt	R13 span attrs	DIFF
+inline.txt	R14 block subs letters	same
+inline.txt	R15 nested link	DIFF
+inline.txt	R16 natural xref formatting	DIFF
+inline.txt	R17 ui macros	DIFF
+inline.txt	R17b kbd zoom	DIFF
+inline.txt	R18 attribute-missing drop multi-line span	DIFF
+inline.txt	R19 triple	DIFF
+inline.txt	R1a link text + attr -> class leak	DIFF
+inline.txt	R1b link text hash -> id leak	DIFF
+inline.txt	R1c inline image alt -> class leak	DIFF
+inline.txt	R1d block image alt -> id leak	DIFF
+inline.txt	R1e xref macro text	DIFF
+inline.txt	R2 attr entry passthrough	same
+inline.txt	R20 counters order	DIFF
+inline.txt	R2b attr entry raw html	same
+inline.txt	R3 block reftext	DIFF
+inline.txt	R4 apostrophe	same
+inline.txt	R5 em dash	same
+inline.txt	R6 shift ops	DIFF
+inline.txt	R7 mono lookahead	same
+inline.txt	R8 block image title=	DIFF
+inline.txt	R9 attr value arrows/xref	same
+inline.txt	S1 C++ stream operators in prose	DIFF
+inline.txt	S2 shell heredoc and append in prose	DIFF
+inline.txt	S3 empty cross reference	DIFF
+inline.txt	S4 shift operators in prose	DIFF
+lists-tables.txt	C1 wrap first row	same
+lists-tables.txt	C2 first line one cell, continuation line has two more	same
+lists-tables.txt	C3 first line two cells, last wraps then more cells	same
+lists-tables.txt	C4 header row wraps	same
+lists-tables.txt	C5 cell per line (control)	same
+lists-tables.txt	C7 first line two cells no wrap (control)	same
+lists-tables.txt	F1 escaped pipe in AsciiDoc cell	same
+lists-tables.txt	F10 nested titled table numbering	same
+lists-tables.txt	F11 literal cell callout	same
+lists-tables.txt	F12 dlist title line under def text	same
+lists-tables.txt	F13 attribute entry between continuations	same
+lists-tables.txt	F14 cols unparseable record	same
+lists-tables.txt	F14b cols zero width	DIFF
+lists-tables.txt	F14c cols star	same
+lists-tables.txt	F15 width=0	DIFF
+lists-tables.txt	F16 halign-dot cellspec	same
+lists-tables.txt	F17 frame bogus	DIFF
+lists-tables.txt	F18 multi-char separator	DIFF
+lists-tables.txt	F19 dsv escaped delimiter at eol	same
+lists-tables.txt	F20 a-cell header author line	same
+lists-tables.txt	F21 dlist empty attr	DIFF
+lists-tables.txt	F22 five colons	same
+lists-tables.txt	F23 comment first line of table	same
+lists-tables.txt	F3 cols percent + style	same
+lists-tables.txt	F4 first row wraps onto second line with more cells	same
+lists-tables.txt	F4b first line has no separator	same
+lists-tables.txt	F5 attr line under item text before block	DIFF
+lists-tables.txt	F5b attr line between sibling items	DIFF
+lists-tables.txt	F5c attr line then text	DIFF
+lists-tables.txt	F5d dlist attr line between siblings	DIFF
+lists-tables.txt	F6 continuation then blank line	same
+lists-tables.txt	F7 ancestor continuation 3 levels 1 blank	DIFF
+lists-tables.txt	F7b two detached continuations	DIFF
+lists-tables.txt	F8 dlist literal then sibling term	same
+lists-tables.txt	F9 first-line conditional in a cell	same
+whitespace.txt	!=== ws nested	same
+whitespace.txt	,=== ws	same
+whitespace.txt	:=== ws	same
+whitespace.txt	BOM	same
+whitespace.txt	BOM then attr	same
+whitespace.txt	CR-only? (old mac)	same
+whitespace.txt	CRLF doc	same
+whitespace.txt	NEL char	same
+whitespace.txt	NUL char	same
+whitespace.txt	T1 listing trailing spaces	same
+whitespace.txt	T10 listing paragraph style	same
+whitespace.txt	T11 source paragraph	same
+whitespace.txt	T12 literal paragraph	same
+whitespace.txt	T13 literal style paragraph	same
+whitespace.txt	T14 stem block	same
+whitespace.txt	T15 literal table cell	same
+whitespace.txt	T16 listing in list continuation	same
+whitespace.txt	T17 delimiter with trailing ws (control)	same
+whitespace.txt	T18 verse hard break lookalike	same
+whitespace.txt	T19 passthrough paragraph style	same
+whitespace.txt	T2 listing whitespace-only line in the middle	same
+whitespace.txt	T20 comment-like whitespace line in open/listing	same
+whitespace.txt	T21 trailing tab	same
+whitespace.txt	T22 quoted paragraph verse style	same
+whitespace.txt	T23 listing with nbsp at end (not stripped by rstrip? U+00A0)	same
+whitespace.txt	T24 listing with form feed/vt at end	same
+whitespace.txt	T25 source block with indent=0 and ws-only line	same
+whitespace.txt	T26 csv table trailing spaces	same
+whitespace.txt	T27 listing nested in example	same
+whitespace.txt	T28 listing callout with trailing ws, xml style	same
+whitespace.txt	T3 listing whitespace-only last line	same
+whitespace.txt	T4 listing whitespace-only first line	same
+whitespace.txt	T5 source with callout then trailing spaces	same
+whitespace.txt	T6 literal block	same
+whitespace.txt	T7 pass block	same
+whitespace.txt	T8 verse block	same
+whitespace.txt	T9 fenced	same
+whitespace.txt	TB1 indent=0 tabs in block	same
+whitespace.txt	TB10 indent=0 on literal block	same
+whitespace.txt	TB2 indent=2 tabs in block	same
+whitespace.txt	TB3 mixed tab/space indent=0	same
+whitespace.txt	TB4 tabsize=4 indent=0	same
+whitespace.txt	TB5 literal para with tab indent	same
+whitespace.txt	TB6 doc tabsize attr	same
+whitespace.txt	TB7 indent=0 spaces control	same
+whitespace.txt	TB8 indent=0 tab then space	same
+whitespace.txt	TB9 literal para tab + space indent	same
+whitespace.txt	admonition	same
+whitespace.txt	admonition tab	same
+whitespace.txt	anchor line	same
+whitespace.txt	anchor line tab	same
+whitespace.txt	attr entry continuation tab	same
+whitespace.txt	attr entry tab	same
+whitespace.txt	attr line	same
+whitespace.txt	attr line tab	same
+whitespace.txt	attr then table ws	same
+whitespace.txt	attribute continuation	same
+whitespace.txt	attribute soft wrap +	same
+whitespace.txt	author line tab	same
+whitespace.txt	block image	same
+whitespace.txt	block image tab	same
+whitespace.txt	block macro video tab	same
+whitespace.txt	block title	same
+whitespace.txt	block title tab	same
+whitespace.txt	callout list	same
+whitespace.txt	callout list tab	same
+whitespace.txt	comment block	same
+whitespace.txt	comment block delim tab	same
+whitespace.txt	comment line	same
+whitespace.txt	comment line tab	same
+whitespace.txt	discrete attr tab	same
+whitespace.txt	dlist	same
+whitespace.txt	dlist tab	same
+whitespace.txt	dlist with ws-only between term and def	same
+whitespace.txt	doc title + author	same
+whitespace.txt	doc title tab	same
+whitespace.txt	endif only ws	same
+whitespace.txt	endif tab	same
+whitespace.txt	escaped ifdef ws	same
+whitespace.txt	example delim tab	same
+whitespace.txt	example w/ nested	same
+whitespace.txt	fenced	same
+whitespace.txt	fenced delim tab	same
+whitespace.txt	form feed line	same
+whitespace.txt	hard break	same
+whitespace.txt	hard break tab	same
+whitespace.txt	hr tab	same
+whitespace.txt	hr with trailing space	same
+whitespace.txt	ifdef	same
+whitespace.txt	ifdef false + ws	same
+whitespace.txt	ifdef false, endif ws	same
+whitespace.txt	ifdef open only ws	same
+whitespace.txt	ifdef single line	same
+whitespace.txt	ifdef tab ws	same
+whitespace.txt	ifeval	same
+whitespace.txt	ifndef ws	same
+whitespace.txt	include secure no ws (control)	same
+whitespace.txt	include secure ws	same
+whitespace.txt	leading blank lines	same
+whitespace.txt	list continuation	same
+whitespace.txt	list continuation tab	same
+whitespace.txt	list items	same
+whitespace.txt	list items tab	same
+whitespace.txt	list with ws-only separator	same
+whitespace.txt	listing close delim tab only	same
+whitespace.txt	listing delim tab	same
+whitespace.txt	literal delim tab	same
+whitespace.txt	literal para tab-trailing	same
+whitespace.txt	literal para ws line	same
+whitespace.txt	md heading	same
+whitespace.txt	md heading tab	same
+whitespace.txt	md quote	same
+whitespace.txt	nbsp trailing para	same
+whitespace.txt	nbsp-only line	same
+whitespace.txt	no final newline listing	same
+whitespace.txt	olist	same
+whitespace.txt	open block	same
+whitespace.txt	open delim tab	same
+whitespace.txt	page break	same
+whitespace.txt	page break tab	same
+whitespace.txt	para trailing tab	same
+whitespace.txt	pass delim tab	same
+whitespace.txt	quote attribution	same
+whitespace.txt	quote delim tab	same
+whitespace.txt	section title	same
+whitespace.txt	section title tab	same
+whitespace.txt	sidebar	same
+whitespace.txt	sidebar delim tab	same
+whitespace.txt	space+tab line	same
+whitespace.txt	tab after list marker	same
+whitespace.txt	tab attr entry	same
+whitespace.txt	tab before admonition text	same
+whitespace.txt	tab in dlist	same
+whitespace.txt	tab in paragraph	same
+whitespace.txt	tab in section title	same
+whitespace.txt	tab in table	same
+whitespace.txt	tab indented literal	same
+whitespace.txt	tab-only between block title and block	same
+whitespace.txt	tab-only in listing	same
+whitespace.txt	tab-only line after header	same
+whitespace.txt	tab-only line before section	same
+whitespace.txt	tab-only line between list items	same
+whitespace.txt	tab-only line ends list continuation?	same
+whitespace.txt	tab-only line in header (ends header?)	same
+whitespace.txt	tab-only line inside table	same
+whitespace.txt	tab-only line splits paragraph	same
+whitespace.txt	table	same
+whitespace.txt	table close tab	same
+whitespace.txt	table header blank w/ spaces	same
+whitespace.txt	table rows tab	same
+whitespace.txt	title then table ws	same
+whitespace.txt	toc macro	same
+whitespace.txt	toc macro tab	same
+whitespace.txt	trailing NUL	same
+whitespace.txt	unicode line separator	same
+whitespace.txt	vt trailing	same
+whitespace.txt	ws-only first line of doc	same
+whitespace.txt	ws-only line in listing end	same
+whitespace.txt	ws-only line splits paragraph	same
+whitespace.txt	zero width space trailing	same
+whitespace.txt	|=== ws close	same
+whitespace.txt	|=== ws open	same
+whitespace.txt	|==== longer	same
