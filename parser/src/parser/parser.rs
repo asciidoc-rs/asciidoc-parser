@@ -3539,18 +3539,15 @@ impl Parser {
             value,
         };
 
-        // Inside an AsciiDoc table cell (a nested document) the leading
-        // attribute lines act as the cell's own header, so a
-        // `sectnumlevels` assignment there must refresh the cached
-        // depth that section numbering reads. The top-level document
-        // freezes that value at the end of its header (see
-        // [`Document::parse`](crate::Document)) and a cell has no separate
-        // header pass, so without this a cell that lowered
-        // `sectnumlevels` would still number its deeper sections at the
-        // inherited depth. The enclosing cell parse saves and restores
-        // the field, keeping the change scoped to the cell.
-        let refresh_cell_sectnumlevels =
-            attr_name == "sectnumlevels" && self.nested_document_depth > 0;
+        // Section numbering reads a cached `sectnumlevels` depth, so an
+        // assignment refreshes it wherever it appears. In the body, as in
+        // Asciidoctor, the new depth governs every section after it (a header
+        // value is cached by [`Document::parse`](crate::Document) once the
+        // header ends). In an AsciiDoc table cell (a nested document), the
+        // leading attribute lines act as the cell's own header; the enclosing
+        // cell parse saves and restores the field, keeping the change scoped
+        // to the cell.
+        let refresh_sectnumlevels = attr_name == "sectnumlevels";
 
         // An explicit assignment supersedes (and resets) any counter of the
         // same name. This is what lets `:!name:` reset a counter.
@@ -3560,7 +3557,7 @@ impl Parser {
         // automatically (it is synthesized on lookup), so no refresh is needed.
         self.attribute_values.insert(attr_name, attribute_value);
 
-        if refresh_cell_sectnumlevels {
+        if refresh_sectnumlevels {
             self.sectnumlevels = self
                 .attribute_value("sectnumlevels")
                 .as_str()
