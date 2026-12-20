@@ -2708,6 +2708,27 @@ mod asciidoc_cell_header {
     }
 
     #[test]
+    fn author_entry_that_is_unset_or_replaced_leaves_no_name_parts() {
+        // As at the top level, the name parts follow from the `author` entry
+        // that is in effect when the cell's header ends.
+        assert_report(
+            "= T\n:author: Jane Q Doe\n:!author:",
+            "A={author} F={firstname} L={lastname} I={authorinitials} S={authors} C=0 N={revnumber} D={revdate}",
+        );
+
+        assert_report(
+            "= T\n:author: Jane Q Doe\n:author: Cher",
+            "A=Cher F=Cher L={lastname} I=C S=Cher C=1 N={revnumber} D={revdate}",
+        );
+
+        // Below an author line, the unset entry leaves the line's name parts.
+        assert_report(
+            "= T\nJane Doe\n:author: Sam Roe\n:!author:",
+            "A={author} F=Jane L=Doe I=JD S=Jane Doe C=1 N={revnumber} D={revdate}",
+        );
+    }
+
+    #[test]
     fn author_line_sets_authorcount() {
         let doc = Parser::default().parse(
             "|===\na|= T\nJane Doe; Sam Roe\n\nC={authorcount} {author_2}\n|===\n\nC={authorcount}",
@@ -2810,6 +2831,39 @@ mod asciidoc_cell_header {
             // The enclosing document has its title back after the table.
             assert_rendered_contains(&doc, "after T=Doc");
         }
+    }
+
+    #[test]
+    fn doctitle_entry_below_a_title_that_empties_it_is_undone() {
+        // As in the header of a top-level document, an entry below the cell's
+        // title that leaves `doctitle` empty or unset does not stand. Each
+        // expectation is Asciidoctor's.
+        for entry in [":doctitle:", ":!doctitle:"] {
+            let source = format!(
+                "= Doc\n\n|===\na|= Cell\n{entry}\n\nT={{doctitle}}\n|===\n\nafter T={{doctitle}}"
+            );
+            let doc = Parser::default().parse(&source);
+
+            assert_eq!(last_text(first_cell(doc.child_blocks())), "T=Cell");
+            assert_eq!(
+                doc.child_blocks().last().unwrap().rendered_content(),
+                Some("after T=Doc")
+            );
+        }
+
+        // The title that the enclosing document gets back is still hidden
+        // from the cell, and still what a reference to the document shows.
+        let doc = Parser::default()
+            .parse("= Doc\n:!doctitle:\n\n|===\na|T={doctitle} <<#>>\n|===\n\nafter T={doctitle}");
+
+        assert_eq!(
+            last_text(first_cell(doc.child_blocks())),
+            r##"T={doctitle} <a href="#">Doc</a>"##
+        );
+        assert_eq!(
+            doc.child_blocks().last().unwrap().rendered_content(),
+            Some("after T=Doc")
+        );
     }
 
     #[test]
