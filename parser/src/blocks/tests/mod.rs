@@ -17,6 +17,7 @@ mod media;
 mod raw_delimited;
 mod section;
 mod simple;
+mod styled_paragraph;
 mod table;
 mod toc;
 

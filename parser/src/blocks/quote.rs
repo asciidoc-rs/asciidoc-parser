@@ -286,9 +286,11 @@ impl<'src> QuoteBlock<'src> {
             }
 
             // A verse block preserves its content verbatim (line breaks
-            // included), with normal substitutions applied.
+            // included), with normal substitutions applied unless the block's
+            // `subs` attribute says otherwise.
             QuoteBlockType::Verse => {
-                let content = render_verbatim(inside_delimiters, parser);
+                let content =
+                    render_verbatim(inside_delimiters, metadata.attrlist.as_ref(), parser);
                 (ContentModel::Simple, Some(content), vec![], vec![])
             }
         };
@@ -399,8 +401,16 @@ impl<'src> QuoteBlock<'src> {
         // blockquote content. Build a span that points just past the opening
         // quote so source positions stay meaningful.
         let inner_span = para.slice(1..1 + inner.len());
+        // The block's own attribute list governs the content's substitutions:
+        // a `subs` attribute replaces or adjusts the normal group, and the
+        // `hardbreaks` option keeps its line breaks. (The attribution line
+        // below always gets the normal substitutions, as in Asciidoctor,
+        // which substitutes it before the block's own `subs` are resolved.)
+        let attrlist = metadata.attrlist.as_ref();
         let mut content = Content::from_span(inner_span);
-        SubstitutionGroup::Normal.apply(&mut content, parser, None);
+        SubstitutionGroup::Normal
+            .override_via_attrlist(attrlist, Some(parser))
+            .apply(&mut content, parser, attrlist);
 
         // The attribution line provides the attribution and (optional)
         // citation.
@@ -752,16 +762,24 @@ pub(crate) fn is_quote_verse_delimiter(line: &Span<'_>) -> bool {
 }
 
 /// Builds a verse block's verbatim content: the text between the delimiters
-/// with normal substitutions applied and line breaks preserved.
+/// with line breaks preserved and the block's substitutions applied — the
+/// normal group, adjusted by a `subs` attribute in `attrlist`, with the
+/// `hardbreaks` option honored.
 ///
 /// Line endings are normalized to LF, as Asciidoctor's reader does for every
 /// line it reads, so the content of a verse block read from a CRLF source
 /// carries no carriage returns. The trailing whitespace trim has already
 /// dropped the last line's line ending, so each line loses exactly one.
-fn render_verbatim<'src>(inside: Span<'src>, parser: &Parser) -> Content<'src> {
+fn render_verbatim<'src>(
+    inside: Span<'src>,
+    attrlist: Option<&Attrlist<'src>>,
+    parser: &Parser,
+) -> Content<'src> {
     let trimmed = inside.discard_empty_lines().trim_trailing_whitespace();
     let mut content = Content::from_filtered(trimmed, normalize_line_endings(trimmed.data()));
-    SubstitutionGroup::Normal.apply(&mut content, parser, None);
+    SubstitutionGroup::Normal
+        .override_via_attrlist(attrlist, Some(parser))
+        .apply(&mut content, parser, attrlist);
     content
 }
 
