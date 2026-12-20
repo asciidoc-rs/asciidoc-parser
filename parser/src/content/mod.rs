@@ -29,6 +29,6 @@ mod substitution_step;
 use substitution_step::ATTRIBUTE_REFERENCE;
 pub use substitution_step::SubstitutionStep;
 pub(crate) use substitution_step::{
-    AttributeMissing, apply_attributes, apply_special_characters,
+    AttributeMissing, apply_attributes, apply_reftext_subs, apply_special_characters,
     substitute_attributes_in_macro_target, substitute_attributes_in_reftext,
 };

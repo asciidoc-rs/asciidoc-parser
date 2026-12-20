@@ -3,7 +3,7 @@ use crate::{
     attributes::{Attrlist, AttrlistContext},
     blocks::metadata::{block_title_text, is_block_attrlist_body},
     content::{
-        Content, SubstitutionGroup, inline_builder, sanitize_title,
+        Content, SubstitutionGroup, apply_reftext_subs, inline_builder, sanitize_title,
         substitute_attributes_in_reftext,
     },
     document::{
@@ -623,9 +623,19 @@ impl<'src> Header<'src> {
         // header is parsed before the body, so this ID registers ahead of any
         // body anchor; a later duplicate is ignored here and reported by the
         // body parse.
+        //
+        // The two are not alike. The title is already rendered. An explicit
+        // reftext is source text however it was written — a `reftext`
+        // attribute or a `[[id,reftext]]` anchor above the title, or a
+        // `:reftext:` entry below it — so it takes the reftext substitutions
+        // here, as a block's or a section's does when it is registered (see
+        // `apply_reftext_subs`), and the catalog holds rendered text either
+        // way.
         if let Some(doc_id) = id.as_deref() {
             let reftext = match &*parser.attribute_value("reftext") {
-                InterpretedValue::Value(reftext) if !reftext.is_empty() => Some(reftext.clone()),
+                InterpretedValue::Value(reftext) if !reftext.is_empty() => {
+                    Some(apply_reftext_subs(reftext, parser))
+                }
                 _ => doctitle.clone().filter(|title| !title.is_empty()),
             };
 
@@ -4143,6 +4153,147 @@ mod tests {
             InterpretedValue::Value("Links and Stuff")
         );
         assert_eq!(rendered_paragraphs(&doc), vec!["Body."]);
+    }
+
+    /// The reference text the catalog holds for the document's own ID, which
+    /// is what a cross reference to that ID shows.
+    ///
+    /// Each expected reference text is the link text Asciidoctor 2.0.26 gives
+    /// `<<docid>>` in a document with the same header (and, where the
+    /// `reftext` attribute is checked too, what its API reports for
+    /// `doc.attributes['reftext']`).
+    mod document_id_reference_text {
+        use crate::tests::prelude::*;
+
+        fn docid_reftext(doc: &crate::Document) -> Option<String> {
+            doc.catalog().entry("docid").unwrap().reftext.clone()
+        }
+
+        #[test]
+        fn reftext_attribute_takes_the_reftext_substitutions() {
+            // An explicit reference text is source text: special characters,
+            // quotes, and replacements are applied before it is registered.
+            // The `reftext` attribute keeps the value as written.
+            let doc = Parser::default()
+                .parse("[#docid,reftext=\"Ref *Text* & <x>\"]\n= Doc *Title*\n\nsee <<docid>>");
+
+            assert_eq!(
+                doc.attribute_value("reftext"),
+                InterpretedValue::Value("Ref *Text* & <x>")
+            );
+
+            assert_eq!(
+                docid_reftext(&doc).as_deref(),
+                Some("Ref <strong>Text</strong> &amp; &lt;x&gt;")
+            );
+        }
+
+        #[test]
+        fn block_anchor_reftext_takes_the_reftext_substitutions() {
+            let doc = Parser::default()
+                .parse("[[docid,Ref *Text* & <x> (C)]]\n= Doc *Title*\n\nsee <<docid>>");
+
+            assert_eq!(
+                doc.attribute_value("reftext"),
+                InterpretedValue::Value("Ref *Text* & <x> (C)")
+            );
+
+            assert_eq!(
+                docid_reftext(&doc).as_deref(),
+                Some("Ref <strong>Text</strong> &amp; &lt;x&gt; &#169;")
+            );
+        }
+
+        #[test]
+        fn reftext_attribute_entry_takes_the_reftext_substitutions() {
+            // The header substitutions have already escaped the special
+            // characters of an attribute entry's value. They are not escaped
+            // a second time.
+            let doc = Parser::default()
+                .parse("[#docid]\n= Doc *Title*\n:reftext: Ref *Text* & <x>\n\nsee <<docid>>");
+
+            assert_eq!(
+                doc.attribute_value("reftext"),
+                InterpretedValue::Value("Ref *Text* &amp; &lt;x&gt;")
+            );
+
+            assert_eq!(
+                docid_reftext(&doc).as_deref(),
+                Some("Ref <strong>Text</strong> &amp; &lt;x&gt;")
+            );
+        }
+
+        #[test]
+        fn reftext_attribute_entry_wins_over_block_attribute() {
+            // The entry below the title replaces the value the block attribute
+            // above it set, and is substituted the same way.
+            let doc = Parser::default().parse(concat!(
+                "[#docid,reftext=\"Block *Attr* & <a>\"]\n",
+                "= Doc *Title*\n",
+                ":reftext: Entry *Value* & <e>\n",
+                "\n",
+                "see <<docid>>",
+            ));
+
+            assert_eq!(
+                docid_reftext(&doc).as_deref(),
+                Some("Entry <strong>Value</strong> &amp; &lt;e&gt;")
+            );
+        }
+
+        #[test]
+        fn title_is_registered_as_rendered() {
+            // With no explicit reference text the title names the document. It
+            // is rendered already, and escaping it again would break it.
+            let doc = Parser::default().parse("[#docid]\n= Doc *Title* & <x>\n\nsee <<docid>>");
+
+            assert_eq!(
+                docid_reftext(&doc).as_deref(),
+                Some("Doc <strong>Title</strong> &amp; &lt;x&gt;")
+            );
+
+            // An empty `reftext` names nothing, so the title still does.
+            let doc =
+                Parser::default().parse("[#docid,reftext=\"\"]\n= Doc *Title*\n\nsee <<docid>>");
+
+            assert_eq!(
+                docid_reftext(&doc).as_deref(),
+                Some("Doc <strong>Title</strong>")
+            );
+        }
+
+        #[test]
+        fn substituting_the_reftext_reports_a_missing_attribute_once() {
+            // The attribute list reports the missing attribute where it is
+            // written. Substituting the reference text parses the attributed
+            // quote's own attribute list, which names it again at an offset
+            // into the reference text; that second report is discarded.
+            let doc = Parser::default()
+                .with_intrinsic_attribute(
+                    "attribute-missing",
+                    "warn",
+                    ModificationContext::Anywhere,
+                )
+                .parse("[#docid,reftext=\"Ref [.{missing}]#styled#\"]\n= Doc\n\nsee <<docid>>");
+
+            assert_eq!(
+                docid_reftext(&doc).as_deref(),
+                Some(r#"Ref <span class="{missing}">styled</span>"#)
+            );
+
+            let warnings: Vec<_> = doc.warnings().collect();
+
+            assert_eq!(warnings.len(), 1);
+
+            assert_eq!(
+                warnings[0].kind,
+                WarningKind::SkippingReferenceToMissingAttribute {
+                    name: "missing".to_string()
+                }
+            );
+
+            assert_eq!(warnings[0].location.line(), 1);
+        }
     }
 
     #[test]

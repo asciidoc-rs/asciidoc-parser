@@ -10,7 +10,7 @@ use crate::{
         metadata::{BlockMetadata, MetadataContext},
         starts_with_admonition_label,
     },
-    content::{Content, SubstitutionGroup, SubstitutionStep, substitute_attributes_in_reftext},
+    content::{Content, SubstitutionGroup, apply_reftext_subs, substitute_attributes_in_reftext},
     document::{Attribute, InterpretedValue, RefType},
     inlines::InlineNode,
     parser::{InlineRenderer, ReferenceResolver, ReferenceWarnings, XrefSignifier},
@@ -1686,40 +1686,6 @@ fn may_start_section_title(source: &str) -> bool {
 
     let rest = source.trim_start_matches(marker);
     rest.starts_with([' ', '\t']) || source.len() - rest.len() > 6
-}
-
-/// Applies the substitutions Asciidoctor applies to an **explicit** reference
-/// text — a `reftext=` attribute or the reftext of a `[[id,reftext]]` block
-/// anchor, on a block or a section — before a cross reference shows it:
-/// special characters, quotes, and character replacements (Asciidoctor's
-/// `apply_reftext_subs`, over its `REFTEXT_SUBS`).
-///
-/// The result is HTML, as a title used as the reference text already is, so a
-/// cross reference can write either into its link text as is. Without this,
-/// `[[a,<b>]]` would put a live `<b>` element in every `<<a>>`.
-///
-/// The tree is folded directly rather than through
-/// [`SubstitutionGroup::apply`], whose recognition side effects (registering
-/// an attributed span's id, say) belong to the content the text is written in,
-/// not to this copy of it.
-pub(crate) fn apply_reftext_subs(text: &str, parser: &Parser) -> String {
-    let group = SubstitutionGroup::Custom(vec![
-        SubstitutionStep::SpecialCharacters,
-        SubstitutionStep::Quotes,
-        SubstitutionStep::CharacterReplacements,
-    ]);
-
-    let source = Span::new(text);
-
-    let tree = crate::content::inline_builder::build_for_group(
-        &group,
-        CowStr::from(text),
-        source,
-        parser,
-        None,
-    );
-
-    crate::content::inline_builder::fold_html(&tree, &*parser.renderer, &parser.render_context())
 }
 
 #[cfg(test)]

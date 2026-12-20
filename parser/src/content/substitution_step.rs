@@ -5,7 +5,7 @@ use regex::{Captures, Regex, Replacer};
 use crate::{
     Parser, Span,
     attributes::element_attribute::{SplicedValueEscaping, escape_masked_piece_bytes},
-    content::Content,
+    content::{Content, SubstitutionGroup},
     document::InterpretedValue,
     parser::{
         ExpansionCharge, InlineRenderer, RenderContext, SpecialCharacter, attribute_lookup_name,
@@ -636,6 +636,59 @@ pub(crate) fn substitute_attributes_in_reftext<'src>(
     let mut content = Content::from_span(reftext);
     apply_attributes(&mut content, parser, SplicedValueEscaping::Verbatim);
     CowStr::from(content.rendered.to_string())
+}
+
+/// Applies the substitutions Asciidoctor applies to an **explicit** reference
+/// text before a cross reference shows it: special characters, quotes, and
+/// character replacements (Asciidoctor's `apply_reftext_subs`, over its
+/// `REFTEXT_SUBS`).
+///
+/// An explicit reference text is a `reftext` attribute or the reftext of a
+/// `[[id,reftext]]` block anchor — on a block, on a section, or on the document
+/// itself. The reference text of an *inline* anchor is not one of these: it is
+/// read out of content its own block has already substituted.
+///
+/// The result is HTML, as a title used as the reference text already is, so a
+/// cross reference can write either into its link text as is. Without this,
+/// `[[a,<b>]]` would put a live `<b>` element in every `<<a>>`.
+///
+/// The value is substituted as it is stored. One set by an attribute entry
+/// (the document's `:reftext:`) already had its special characters escaped by
+/// the header substitutions; escaping them a second time is harmless, because
+/// the replacements step restores a character reference whose `&` was escaped
+/// (`&amp;lt;` back to `&lt;`), exactly as it does in Asciidoctor.
+///
+/// The tree is folded directly rather than through
+/// [`SubstitutionGroup::apply`], whose recognition side effects (registering
+/// an attributed span's id, say) belong to the content the text is written in,
+/// not to this copy of it.
+///
+/// For the same reason, the one warning these steps can record is discarded:
+/// an attributed quote's attribute list (`[.{missing}]#text#`) reports a
+/// missing attribute at an offset into `text`, which is no position in the
+/// document. The reference was already reported, where it was written, when
+/// the attribute list, block anchor, or attribute entry holding the reference
+/// text had its own attribute references substituted.
+pub(crate) fn apply_reftext_subs(text: &str, parser: &Parser) -> String {
+    let group = SubstitutionGroup::Custom(vec![
+        SubstitutionStep::SpecialCharacters,
+        SubstitutionStep::Quotes,
+        SubstitutionStep::CharacterReplacements,
+    ]);
+
+    let warnings_before_build = parser.substitution_warnings_len();
+
+    let tree = crate::content::inline_builder::build_for_group(
+        &group,
+        CowStr::from(text),
+        Span::new(text),
+        parser,
+        None,
+    );
+
+    parser.truncate_substitution_warnings(warnings_before_build);
+
+    crate::content::inline_builder::fold_html(&tree, &*parser.renderer, &parser.render_context())
 }
 
 #[cfg(test)]
@@ -1550,6 +1603,145 @@ mod tests {
                 render_callouts("hello() -> % &lt;1&gt;", &p),
                 r#"hello() -> % <b class="conum">(1)</b>"#
             );
+        }
+    }
+
+    mod reftext_subs {
+        use crate::{content::apply_reftext_subs, tests::prelude::*};
+
+        // Each expected value below is the link text Asciidoctor 2.0.26 gives
+        // a cross reference to a block carrying the reference text named in
+        // the test, e.g. `[#p1,reftext="…"]` above a paragraph, then `<<p1>>`.
+
+        #[test]
+        fn plain_text_is_unchanged() {
+            assert_eq!(
+                apply_reftext_subs("Plain Ref Text", &Parser::default()),
+                "Plain Ref Text"
+            );
+        }
+
+        #[test]
+        fn special_characters_quotes_and_replacements_are_applied() {
+            let parser = Parser::default();
+
+            assert_eq!(
+                apply_reftext_subs("Ref *Text* & <x>", &parser),
+                "Ref <strong>Text</strong> &amp; &lt;x&gt;"
+            );
+
+            assert_eq!(
+                apply_reftext_subs("Ref (C) -- Text... a -> b", &parser),
+                "Ref &#169;&#8201;&#8212;&#8201;Text&#8230;&#8203; a &#8594; b"
+            );
+        }
+
+        #[test]
+        fn macros_are_not_applied() {
+            // A URL stays text and a macro stays as written; the special
+            // characters inside one are still escaped.
+            assert_eq!(
+                apply_reftext_subs(
+                    "See https://example.org and image:a.png[] and kbd:[F1] and pass:[<b>x</b>]",
+                    &Parser::default()
+                ),
+                "See https://example.org and image:a.png[] and kbd:[F1] and pass:[&lt;b&gt;x&lt;/b&gt;]"
+            );
+        }
+
+        #[test]
+        fn passthroughs_are_not_extracted() {
+            // Asciidoctor extracts passthroughs only for a group that includes
+            // the macros step, so the markers are text here and what they
+            // enclose is substituted like the rest.
+            assert_eq!(
+                apply_reftext_subs(
+                    r"A +*lit*+ and `+*mono*+` and +++<b>raw</b>+++ and \*esc* end",
+                    &Parser::default()
+                ),
+                "A +<strong>lit</strong>+ and <code>+<strong>mono</strong>+</code> and +++&lt;b&gt;raw&lt;/b&gt;+++ and *esc* end"
+            );
+        }
+
+        #[test]
+        fn a_value_escaped_by_the_header_substitutions_is_not_escaped_twice() {
+            // `:reftext: Ref *Text* & <x>` stores the value on the left: the
+            // header substitutions have already escaped its special
+            // characters. The replacements step restores each character
+            // reference the second escape broke.
+            let parser = Parser::default();
+
+            assert_eq!(
+                apply_reftext_subs("Ref *Text* &amp; &lt;x&gt;", &parser),
+                "Ref <strong>Text</strong> &amp; &lt;x&gt;"
+            );
+
+            // `:reftext: A &amp; B &#169; <x> "`q`"`: a character reference
+            // the author wrote was escaped once by the header substitutions,
+            // and that one escape is what stays.
+            assert_eq!(
+                apply_reftext_subs(r#"A &amp;amp; B &amp;#169; &lt;x&gt; "`q`""#, &parser),
+                "A &amp;amp; B &amp;#169; &lt;x&gt; &#8220;q&#8221;"
+            );
+        }
+
+        #[test]
+        fn leaves_no_warning_behind() {
+            // The attribute list of the attributed quote names a missing
+            // attribute, which the build that parses it reports under
+            // `attribute-missing=warn`. Nothing in the document is at the
+            // offset that report carries, so it is discarded.
+            let parser = Parser::default().with_intrinsic_attribute(
+                "attribute-missing",
+                "warn",
+                ModificationContext::Anywhere,
+            );
+
+            let warnings_before = parser.substitution_warnings_len();
+
+            assert_eq!(
+                apply_reftext_subs("Ref [.{missing}]#styled#", &parser),
+                r#"Ref <span class="{missing}">styled</span>"#
+            );
+
+            assert_eq!(parser.substitution_warnings_len(), warnings_before);
+        }
+
+        #[test]
+        fn keeps_the_warnings_recorded_before_it() {
+            // Only what the reference text's own build recorded is discarded.
+            let parser = Parser::default().with_intrinsic_attribute(
+                "attribute-missing",
+                "warn",
+                ModificationContext::Anywhere,
+            );
+
+            parser.record_substitution_warning(
+                crate::Span::new("earlier"),
+                WarningKind::SkippingReferenceToMissingAttribute {
+                    name: "earlier".to_string(),
+                },
+            );
+
+            apply_reftext_subs("Ref [.{missing}]#styled#", &parser);
+
+            assert_eq!(parser.substitution_warnings_len(), 1);
+        }
+
+        #[test]
+        fn registers_nothing() {
+            // The id of an attributed span belongs to the content the span is
+            // written in. A reference text is a copy shown elsewhere, so the
+            // id is rendered but not registered — `<<inner>>` does not resolve
+            // in Asciidoctor either.
+            let parser = Parser::default();
+
+            assert_eq!(
+                apply_reftext_subs("Ref [#inner]#styled#", &parser),
+                r#"Ref <span id="inner">styled</span>"#
+            );
+
+            assert!(!parser.catalog().contains_id("inner"));
         }
     }
 }

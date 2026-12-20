@@ -745,6 +745,14 @@ pub struct RefEntry {
     pub id: String,
 
     /// Reference text for this element (explicit or computed).
+    ///
+    /// This is rendered inline content, as a cross reference writes it into
+    /// its link: a title with its substitutions applied, or an explicit
+    /// reference text (a `reftext` attribute or the reftext of a block anchor)
+    /// with the reference-text substitutions applied — special characters,
+    /// quotes, and replacements. The reference text of an inline anchor is
+    /// taken from the content of the block it is written in, so it carries the
+    /// substitutions that block applies.
     pub reftext: Option<String>,
 
     /// Type of referenceable element.
