@@ -4,7 +4,7 @@ use regex::Regex;
 
 use crate::{
     HasSpan, Parser, Span,
-    document::{Author, set_author_metadata},
+    document::{Author, set_author_metadata_keeping},
     internal::opaque_iter::opaque_slice_iter,
 };
 
@@ -24,11 +24,45 @@ pub struct AuthorLine<'src> {
 }
 
 impl<'src> AuthorLine<'src> {
+    #[cfg(test)]
     pub(crate) fn parse(source: Span<'src>, parser: &mut Parser) -> Self {
-        let authors: Vec<Author> = split_authors(source)
+        Self::parse_keeping(source, parser, |_| false)
+    }
+
+    /// Parses the author line, populating the derived author attributes except
+    /// those for which `keep` returns `true`: in Asciidoctor an author line
+    /// only assigns an attribute the document has not already assigned, so an
+    /// `:author:` or `:email:` entry above the line wins over it.
+    pub(crate) fn parse_keeping(
+        source: Span<'src>,
+        parser: &mut Parser,
+        keep: impl Fn(&str) -> bool,
+    ) -> Self {
+        let mut authors: Vec<(Span<'src>, Author)> = split_authors(source)
             .into_iter()
-            .filter_map(|raw_author| Author::parse_from_line(raw_author, parser))
+            .filter_map(|raw_author| {
+                Author::parse_from_line(raw_author, parser).map(|author| (raw_author, author))
+            })
             .collect();
+
+        // With more than one author, Asciidoctor compares each indexed
+        // `author_N` attribute (which has had the header substitutions
+        // applied) with the unsubstituted name it parsed from the line. Where
+        // the substitutions changed the name (an attribute reference, or a
+        // `<`, `>` or `&` that was escaped), it takes the attribute to be an
+        // explicit override and partitions it again as a names-only value. So
+        // `Alice &Development; Bob` gives `Alice` a last name of
+        // `&amp;Development`, although the line itself does not match the
+        // author pattern.
+        if authors.len() > 1 {
+            for (raw_author, author) in &mut authors {
+                if author.name() != author.raw_name() || raw_author.contains('{') {
+                    *author = author.repartitioned_names_only();
+                }
+            }
+        }
+
+        let authors: Vec<Author> = authors.into_iter().map(|(_, author)| author).collect();
 
         // Populate the derived author document attributes from the implicit
         // author line — the unsuffixed first-author keys (`author`,
@@ -38,7 +72,7 @@ impl<'src> AuthorLine<'src> {
         // `process_authors` does. Setting them here, during header parsing,
         // keeps `{author}`, `{authors}`, etc. available to later header lines.
         if !authors.is_empty() {
-            set_author_metadata(parser, &authors);
+            set_author_metadata_keeping(parser, &authors, keep);
         }
 
         Self { authors, source }
@@ -103,9 +137,12 @@ fn split_authors(source: Span<'_>) -> Vec<Span<'_>> {
             None => true,
         };
 
+        // The separator consumes the semicolon and one following space, as
+        // Asciidoctor's `AuthorDelimiterRx` (`;(?: |$)`) does, so any further
+        // whitespace stays on the next entry.
         if is_separator {
             authors.push(source.slice(start..index));
-            start = index + 1;
+            start = (index + 2).min(data.len());
         }
     }
 
@@ -1403,5 +1440,58 @@ mod tests {
                 catalog: Catalog::default(),
             }
         );
+    }
+
+    mod not_a_name {
+        use crate::tests::prelude::*;
+
+        fn rendered(source: &str) -> String {
+            let doc = Parser::default().parse(source);
+            doc.child_blocks()
+                .last()
+                .and_then(|b| b.rendered_content())
+                .unwrap_or_default()
+                .to_string()
+        }
+
+        #[test]
+        fn line_that_does_not_match_is_a_single_first_name() {
+            // `&` is not a name character, so the line does not match the
+            // author pattern and the whole line becomes the first name
+            // (#1672, item 9).
+            assert_eq!(
+                rendered(
+                    "= T\nTom & Jerry\n\n{author} / {firstname} / {middlename} / {lastname} / {authorinitials}"
+                ),
+                "Tom &amp; Jerry / Tom &amp; Jerry / {middlename} / {lastname} / T"
+            );
+        }
+
+        #[test]
+        fn surrounding_whitespace_stops_an_entry_matching() {
+            // A space before the `;` stays on the first entry, which therefore
+            // does not match the author pattern. With a second author on the
+            // line, the escaped single name then differs from the line text
+            // and is partitioned again as a names-only value, so its email is
+            // never split off.
+            assert_eq!(
+                rendered(
+                    "= T\nJohn Doe <j@example.com> ; Jane Roe\n\n{author} / {email} / {firstname} / {middlename} / {lastname} / {author_2}"
+                ),
+                "John Doe &lt;<a href=\"mailto:j@example.com\">j@example.com</a>&gt; / {email} / John / Doe / &lt;<a href=\"mailto:j@example.com\">j@example.com</a>&gt; / Jane Roe"
+            );
+
+            // The separator consumes only one space after the `;`.
+            assert_eq!(
+                rendered("= T\nA B;  C D\n\n{author_2} / {firstname_2} / {lastname_2}"),
+                "C D / C D / {lastname_2}"
+            );
+
+            // So does leading whitespace on the line itself.
+            assert_eq!(
+                rendered("= T\n John Doe\n\n{author} / {firstname} / {lastname}"),
+                "John Doe / John Doe / {lastname}"
+            );
+        }
     }
 }
