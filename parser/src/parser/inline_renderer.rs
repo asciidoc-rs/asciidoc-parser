@@ -2168,11 +2168,13 @@ static URI_SNIFF: LazyLock<Regex> = LazyLock::new(|| {
 ///
 /// Used when a cross-reference's link text is drawn from its target's reference
 /// text and that reftext itself contains an anchor — an inline link, or a
-/// cross-reference embedded in the target's title — and when the target is the
-/// document as a whole, whose title is its reference text. HTML forbids
-/// nesting an `<a>` inside another, so the inner anchor tags are stripped,
-/// leaving their text in place. Mirrors Asciidoctor's
-/// `DropAnchorRx = /<(?:a\b[^>]*|\/a)>/`.
+/// cross-reference embedded in the target's title. HTML forbids nesting an
+/// `<a>` inside another, so the inner anchor tags are stripped, leaving their
+/// text in place. Mirrors Asciidoctor's `DropAnchorRx = /<(?:a\b[^>]*|\/a)>/`.
+///
+/// The text of a reference to the current document as a whole is built before
+/// rendering, from the document's own title, and has its anchors dropped
+/// there, by this same function.
 pub(crate) fn drop_anchor_tags(text: &str) -> String {
     // The common case — a reftext with no anchor at all — allocates a plain
     // copy and does no scanning.
