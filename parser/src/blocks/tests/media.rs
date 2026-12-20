@@ -761,3 +761,34 @@ fn rejects_image_with_trailing_space_in_target() {
         }
     );
 }
+
+#[test]
+fn records_the_imagesdir_in_effect_at_the_block() {
+    // Each media block records the `imagesdir` in effect where it appears, not
+    // the value at the end of the document (#1642).
+    let doc = Parser::default().parse(
+        "image::none.png[]\n\n:imagesdir: https://example.org/img\n\nimage::a.png[]\n\nvideo::v.mp4[]\n\n:imagesdir: other\n\nimage::b.png[]",
+    );
+
+    let dirs: Vec<_> = doc
+        .descendant_blocks()
+        .filter_map(|b| match b {
+            crate::blocks::Block::Media(media) => {
+                Some((media.resolved_target(), media.imagesdir()))
+            }
+            _ => None,
+        })
+        .collect();
+
+    assert_eq!(
+        dirs,
+        [
+            ("none.png", None),
+            ("a.png", Some("https://example.org/img")),
+            ("v.mp4", Some("https://example.org/img")),
+            ("b.png", Some("other")),
+        ]
+    );
+
+    assert_eq!(doc.attribute_value("imagesdir").as_str(), Some("other"));
+}
