@@ -1,0 +1,87 @@
+@@@ CR1 description list term alone on its line
+term::⟦U+000D⟧
+def⟦U+000D⟧
+@@@ CR2 description list term with text on the same line (control)
+term:: def⟦U+000D⟧
+@@@ CR3 qanda list
+[qanda]⟦U+000D⟧
+Question?::⟦U+000D⟧
+Answer.⟦U+000D⟧
+@@@ CR4 indented nested term
+term1:: def1⟦U+000D⟧
+  label1:::⟦U+000D⟧
+   detail1⟦U+000D⟧
+@@@ CR5 callout after a line comment in a source block
+[source,ruby]⟦U+000D⟧
+----⟦U+000D⟧
+require 'asciidoctor' # <1>⟦U+000D⟧
+----⟦U+000D⟧
+<1> Load it.⟦U+000D⟧
+@@@ CR6 callout after a slash comment in a listing block
+----⟦U+000D⟧
+line of code // <1>⟦U+000D⟧
+----⟦U+000D⟧
+<1> Note.⟦U+000D⟧
+@@@ CR7 counters in a pass block with attribute subs
+[subs=attributes]⟦U+000D⟧
+++++⟦U+000D⟧
+{counter:mycounter:1}⟦U+000D⟧
+{counter:mycounter}⟦U+000D⟧
+{mycounter}⟦U+000D⟧
+++++⟦U+000D⟧
+@@@ CR8 markdown-style blockquote
+> What's new?⟦U+000D⟧
+>⟦U+000D⟧
+> I've got Markdown in my AsciiDoc!⟦U+000D⟧
+@@@ CR9 quote block with two lines
+____⟦U+000D⟧
+first line,⟦U+000D⟧
+second line.⟦U+000D⟧
+____⟦U+000D⟧
+@@@ CR10 counter in a paragraph (control)
+{counter:c} {counter:c} {c}⟦U+000D⟧
+@@@ CR11 blank line inside a table cell
+|===⟦U+000D⟧
+|first⟦U+000D⟧
+⟦U+000D⟧
+second⟦U+000D⟧
+|===⟦U+000D⟧
+@@@ CR12 callouts on consecutive lines of a source block
+[source,ruby]⟦U+000D⟧
+----⟦U+000D⟧
+require 'asciidoctor' # <1>⟦U+000D⟧
+doc = Asciidoctor.load('Hello') # <2>⟦U+000D⟧
+----⟦U+000D⟧
+<1> One.⟦U+000D⟧
+<2> Two.⟦U+000D⟧
+@@@ CR13 callout with line comment, two code lines
+----⟦U+000D⟧
+a # <1>⟦U+000D⟧
+b⟦U+000D⟧
+----⟦U+000D⟧
+<1> One.⟦U+000D⟧
+@@@ CR14 hard line break
+line one +⟦U+000D⟧
+line two⟦U+000D⟧
+@@@ CR15 attribute entry continuation
+:a: one \⟦U+000D⟧
+two⟦U+000D⟧
+⟦U+000D⟧
+{a}⟦U+000D⟧
+@@@ CR16 ifdef
+:x:⟦U+000D⟧
+⟦U+000D⟧
+ifdef::x[]⟦U+000D⟧
+yes⟦U+000D⟧
+endif::[]⟦U+000D⟧
+@@@ CR17 section and block title
+== S⟦U+000D⟧
+⟦U+000D⟧
+.T⟦U+000D⟧
+----⟦U+000D⟧
+a⟦U+000D⟧
+----⟦U+000D⟧
+@@@ CR18 list continuation
+* a⟦U+000D⟧
++⟦U+000D⟧
+b⟦U+000D⟧

@@ -1,0 +1,92 @@
+# Differences that are not findings
+
+Recorded during the audit of 0.33.0 (commit `f6d6747`, December 2026) against Asciidoctor 2.0.26. Each entry
+differs from Asciidoctor and was judged not to be a defect of this parser, for the reason given. Several
+seed probes exist to pin these, so they stay in the "still differing" count on purpose.
+
+This is a snapshot. Before relying on an entry, check that the behavior is still what it describes; an
+entry whose reason no longer holds (the pinning test is gone, the maintainer changed their mind, the
+converter was fixed) should be removed. List these in the report under "not reported as defects", so the
+maintainer can overrule any of them.
+
+## Contents
+
+1. Out of scope by documentation
+2. Deliberate in the parser
+3. Asciidoctor's own bugs and quirks
+4. Converter-level (asciidoc-html5)
+5. Noise
+
+## 1. Out of scope by documentation
+
+The README section "No planned support for some AsciiDoc features" is the source of truth; read it at the
+start of every audit, because it changes. At the time of writing it excluded: UTF-16 input; doctypes
+other than `article`, including book parts, level-0 headings in the body and `[partintro]`; `compat-mode`;
+setext (two-line) titles; back ends other than HTML; `{set:name:value}` inline attribute entries; includes
+by URL; the `"File > Save"` menu shorthand. The README section on extensions excludes those as well.
+
+`scripts/classify.py` tags corpus inputs that use these features. In hand-written probes, simply do not
+use them.
+
+## 2. Deliberate in the parser
+
+| Difference | Why it stands |
+| --- | --- |
+| `javascript:` link targets are rejected; attribute values are escaped in more places than Asciidoctor escapes them | Hardening, described in the README's security section. |
+| Resource caps: include depth (Asciidoctor recurses to 64), `[cols="88888881"]`, `indent=99999`, the `max-*` attributes | Deliberate limits; a document cannot raise them. |
+| A footnote in a section title is numbered in document order; Asciidoctor numbers it out of sequence. The footnote's number also stays out of the auto-generated section ID (`== footnote:[x] title` gets `_title`; Asciidoctor gives `_1_title`) | Tracked as intentional in issue 594; the one remaining `#[ignore]` in `substitutions_test.rs` documents it, and the comment in `parser/src/blocks/section.rs` where the title's substitutions are applied explains both halves. |
+| Counters in section titles are numbered in document order | Same family as the footnote case: Asciidoctor evaluates titles at parse time and paragraphs at conversion time. |
+| A forward cross reference inside a section title resolves; Asciidoctor prints `[id]` | The crate resolves references after parsing. Better output, and pinned by tests. |
+| Well-nested HTML where Asciidoctor's regex passes produce mis-nested tags (for example ```` ````x```` ````, `` #`CB###2`# ``, `xref:a[b *c, d* e]`) | The inline AST cannot represent mis-nesting, on purpose. |
+| `<<a +++b+++ c>>`: a passthrough inside a cross reference target | Pinned by the snapshot `xref_passthrough_divergence.txt`. |
+| `{cxx}` resolves to `C++`; Asciidoctor 2.0.26 leaves it unresolved | The language documentation defines `cxx`; `cpp` is the deprecated spelling (`parser/src/parser/built_in_attrs.rs`). |
+| A natural cross reference to a title that contains formatting (``<<Using `foo`>>``) does not resolve | Recorded as deliberate in the crate's tests. |
+| `btn:`, `kbd:`, `menu:` content that contains formatting, a character attribute such as `{nbsp}`, or part of a passthrough is not recognized. `kbd:[Ctrl++] … kbd:[Ctrl+-]` is the common way to hit the last one: the two `+` signs form a passthrough across both macros, and Asciidoctor's own output for it is garbled | Test `a_ui_macro_crossing_an_opaque_piece_is_a_documented_divergence`. |
+| `attribute-missing: drop` has no effect in content where a formatting span crosses a line break | Recorded as deliberate in the crate's tests. |
+| A block attribute or anchor line directly below list-item text ends the item and applies to what follows; Asciidoctor folds it into the item and drops it | Test `block_metadata_on_a_subsequent_item_is_captured`. |
+| Attaching a block to an ancestor list item (blank lines before `+`) at three or more levels of nesting goes up one level per blank line; Asciidoctor attaches to the outermost item | The crate follows the language documentation's rule. |
+| `cols="0,1"` and `[width=0]` are treated as unset | Deliberate. |
+| `:author: Jane Doe <jd@example.com>` as an attribute entry does not populate `{email}` | Asciidoctor only splits the author line; tests in `document/header.rs` pin this. |
+| Include `indent` leaves a block alone when one of its lines is already flush left | The language documentation's WARNING says so; `include_with_indent.rs` asserts it. The tab-handling half of the same code was a real finding (issue 1644). |
+| Non-numeric `toclevels` falls back to 2; Asciidoctor uses 0 | Pinned by a test in `document/toc.rs`. |
+| Per-macro `imagesdir=` on an image is honored; `window=` on an internal `xref:` is emitted | The crate follows the language documentation here; Asciidoctor 2.0.x does not implement either. |
+
+## 3. Asciidoctor's own bugs and quirks
+
+Do not report the crate for declining to copy these.
+
+| Input | What Asciidoctor does |
+| --- | --- |
+| `ifeval::['a' == "a"]` | Evaluates to false because of a slicing bug in its expression parser. |
+| `[separator=\|\|]` on a table | Strips only one character of a two-character separator at line start. |
+| `include::a.rb[lines=0..2;-1]` | Produces an empty block. |
+| An attribute entry on the last line of a delimited block | Does not take effect in Asciidoctor; it does in the crate. |
+
+## 4. Converter-level (asciidoc-html5)
+
+The parser's tree is right; the converter's HTML differs. These belong on the converter's tracker, which
+may be outside the session's reach, so list them in the report.
+
+- A custom style on an open block is not emitted as a class; `[stem]` over `--` loses its class.
+- `[options=…]` on the attribute line above `video::` or `audio::` is ignored.
+- Block images: `>` is escaped in `src`; `&` in a target becomes `&amp;amp;`; `//` in the `imagesdir`
+  path is handled differently; a mid-document `:imagesdir:` applies its final value to earlier images.
+- Source blocks: `>` is escaped in the language class; `[,lang]` above a fenced block is honored where
+  Asciidoctor ignores it; `` ```,linenums `` emits an empty language class.
+- `notitle` and `embedded` are not set for embedded conversion; `:showtitle:` and `:doctype: inline` set
+  in the body behave differently.
+- A description list item whose text is `{empty}` does not get the empty `<dd><p></p></dd>`, although the
+  parser reports `has_empty_principal_text`.
+- `[indent=N]` and `tabsize` re-indent an implicit (indented) literal paragraph.
+- `toc::[title=…]` is ignored; the `sectlevel` class differs when a heading level is skipped.
+- `[comment]` above a list, a block macro or a delimited block is handled differently; `[role=]` leaves
+  different class spacing.
+- "Unresolved directive in …" prints the full path; an "unsupported block context 'quote'" comment
+  appears in one case; an empty `sectionbody` differs by a blank line; the standalone header `div` and
+  `mailto:` rendering have small differences.
+
+## 5. Noise
+
+- Clock values (`{docdatetime}`, `{localtime}`, "Last updated") differ between any two runs.
+- Whitespace-only differences in the HTML are almost always the converter's layout.
+- Absolute paths in error messages for include probes (`incpairs.py` prints the directory as `<DIR>`).
