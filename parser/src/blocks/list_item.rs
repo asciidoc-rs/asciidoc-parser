@@ -3,7 +3,7 @@ use crate::{
     attributes::Attrlist,
     blocks::{
         Block, ChildBlocks, CommonMetadata, CompoundDelimitedBlock, ContentModel, IsBlock,
-        IsBlockSealed, ListBlock, ListItemMarker, RawDelimitedBlock, SimpleBlock,
+        IsBlockSealed, ListBlock, ListItemMarker, RawDelimitedBlock, SimpleBlock, TableBlock,
         block::BlockParseOutcome,
         metadata::{BlockMetadata, FollowsMarker, MetadataContext},
         simple::{is_block_attribute_line, starts_block_below_description_text},
@@ -209,6 +209,7 @@ impl<'src> ListItem<'src> {
                 }
             } else if RawDelimitedBlock::is_valid_delimiter(&next_line_mi.item)
                 || CompoundDelimitedBlock::is_valid_delimiter(&next_line_mi.item)
+                || TableBlock::is_table_delimiter(&next_line_mi.item)
             {
                 // Delimited block breaks the list.
                 marker_mi.after
@@ -650,6 +651,7 @@ impl<'src> ListItem<'src> {
                 let next_block_line = metadata.item.block_start.take_normalized_line().item;
                 if RawDelimitedBlock::is_valid_delimiter(&next_block_line)
                     || CompoundDelimitedBlock::is_valid_delimiter(&next_block_line)
+                    || TableBlock::is_table_delimiter(&next_block_line)
                 {
                     break;
                 }
