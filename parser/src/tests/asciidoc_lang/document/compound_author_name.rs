@@ -429,7 +429,7 @@ image::author-attribute-with-compound-name.png[Compound author name displayed in
                         col: 4,
                         offset: 50,
                     },
-                    rendered: "About Mara_Moss Wirribi",
+                    rendered: "About Mara Moss Wirribi",
                 },
                 blocks: &[Block::Simple(SimpleBlock {
                     content: Content {
@@ -485,12 +485,12 @@ image::author-attribute-with-compound-name.png[Compound author name displayed in
                     "_about_mara_moss_wirribi",
                     RefEntry {
                         id: "_about_mara_moss_wirribi",
-                        reftext: Some("About Mara_Moss Wirribi",),
+                        reftext: Some("About Mara Moss Wirribi",),
                         ref_type: RefType::Section,
                     }
                 ),]),
                 reftext_to_id: HashMap::from([(
-                    "About Mara_Moss Wirribi",
+                    "About Mara Moss Wirribi",
                     "_about_mara_moss_wirribi"
                 ),]),
             },

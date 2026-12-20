@@ -115,15 +115,10 @@ impl<'src> ElementAttribute<'src> {
     /// positional whose value is `a,b`, not two). Restoring per *parsed
     /// value*, after the split, is what keeps that true.
     ///
-    /// [`shorthand_item_indices`](Self::shorthand_item_indices) are byte
-    /// offsets into `value`, so each is **shifted** past every substitution
-    /// that ends at or before it — a placeholder is one opaque character
-    /// holding none of the `#`/`.`/`%` delimiters the shorthand scan keys off,
-    /// so the items it found stay the same items, only further along
-    /// (`image:x.png[++abc++.myrole]` keeps the `myrole` role while its value
-    /// becomes `abc.myrole`). Re-deriving them over the restored text would
-    /// instead find a delimiter *inside* a body, which the placeholder never
-    /// exposes.
+    /// Every list restored this way is a **macro**'s bracketed attribute list
+    /// ([`AttrlistContext::Macro`]), which recognizes no shorthand, so there
+    /// are no [`shorthand_item_indices`](Self::shorthand_item_indices) whose
+    /// byte offsets the substitutions would move.
     ///
     /// `cursor` is shared across every attribute
     /// [`Attrlist::into_owned_restoring`](crate::attributes::Attrlist::into_owned_restoring)
@@ -144,21 +139,14 @@ impl<'src> ElementAttribute<'src> {
         bodies: &[&str],
         cursor: &mut usize,
     ) -> ElementAttribute<'dst> {
-        let mut shorthand_item_indices = self.shorthand_item_indices;
         let mut restored_value_ranges = Vec::new();
 
         ElementAttribute {
             name: self
                 .name
-                .map(|name| restore_into(name, bodies, cursor, &mut [], &mut Vec::new())),
-            value: restore_into(
-                self.value,
-                bodies,
-                cursor,
-                &mut shorthand_item_indices,
-                &mut restored_value_ranges,
-            ),
-            shorthand_item_indices,
+                .map(|name| restore_into(name, bodies, cursor, &mut Vec::new())),
+            value: restore_into(self.value, bodies, cursor, &mut restored_value_ranges),
+            shorthand_item_indices: self.shorthand_item_indices,
             positional_index: self.positional_index,
             value_is_quoted: self.value_is_quoted,
             value_content: self.value_content,
@@ -222,7 +210,13 @@ impl<'src> ElementAttribute<'src> {
             let value = match first_char {
                 Some('\'') | Some('"') => match after.take_quoted_string() {
                     Some(v) => {
-                        parse_shorthand = ParseShorthand(false);
+                        // Asciidoctor reads the shorthand of a block attribute
+                        // list's first positional from its value, quoted or
+                        // not (`["quote.r",A]` is a `quote` block with role
+                        // `r`).
+                        if attrlist_context != AttrlistContext::Block {
+                            parse_shorthand = ParseShorthand(false);
+                        }
                         value_is_quoted = true;
                         v
                     }
@@ -258,7 +252,13 @@ impl<'src> ElementAttribute<'src> {
                 }
             }
 
-            let shorthand_item_indices = if name.is_none() && parse_shorthand.0 {
+            // In a block attribute list, a first positional that contains a
+            // space is not shorthand at all (Asciidoctor's
+            // `parse_style_attribute`), so `[#my id]` declares no ID.
+            let shorthand_item_indices = if name.is_none()
+                && parse_shorthand.0
+                && !(attrlist_context == AttrlistContext::Block && value.contains(' '))
+            {
                 parse_shorthand_items(&value, &mut warnings)
             } else {
                 vec![]
@@ -372,13 +372,13 @@ impl<'src> ElementAttribute<'src> {
             // declared later in the same attrlist.
             next_item = next_item.trim_end();
 
-            if next_item == "#" || next_item == "." || next_item == "%" {
+            // An empty item (a whitespace-only block style ahead of the first
+            // delimiter) carries nothing either.
+            if next_item.is_empty() || next_item == "#" || next_item == "." || next_item == "%" {
                 continue;
             }
 
-            if !next_item.is_empty() {
-                result.push(next_item);
-            }
+            result.push(next_item);
         }
 
         result
@@ -400,8 +400,9 @@ impl<'src> ElementAttribute<'src> {
 
     /// Return the ID attribute from shorthand syntax.
     ///
-    /// If multiple ID attributes were specified, only the first
-    /// match is returned. (Multiple IDs are not supported.)
+    /// If multiple ID attributes were specified, the last one is returned, as
+    /// in Asciidoctor (`[#a#b]` has the ID `b`). (Multiple IDs are not
+    /// supported.)
     ///
     /// You can assign an ID to a block using the shorthand syntax, the longhand
     /// syntax, or a legacy block anchor.
@@ -439,7 +440,7 @@ impl<'src> ElementAttribute<'src> {
     fn id_internal(&self) -> Option<&str> {
         self.shorthand_items_internal()
             .into_iter()
-            .find(|v| v.starts_with('#'))
+            .rfind(|v| v.starts_with('#'))
             .map(|v| &v[1..])
     }
 
@@ -741,6 +742,11 @@ impl BlockStyleShorthand {
         }
 
         self.options.extend(to_strings(later.options_internal()));
+    }
+
+    /// Remove the ID item.
+    pub(crate) fn clear_id(&mut self) {
+        self.id = None;
     }
 
     /// Remove the role items.
@@ -1144,8 +1150,7 @@ pub(crate) fn unescape_masked_piece_bytes(text: &str) -> Cow<'_, str> {
 }
 
 /// Substitutes each [`MASKED_PIECE_PLACEHOLDER`] occurrence in `text` with the
-/// next of `bodies` `*cursor` finds, shifting every offset in `indices` past
-/// the substitutions that end at or before it.
+/// next of `bodies` `*cursor` finds.
 ///
 /// `cursor` is shared across every call this restore makes (see
 /// [`ElementAttribute::into_owned_restoring`] for why), so it is threaded
@@ -1160,16 +1165,15 @@ pub(crate) fn unescape_masked_piece_bytes(text: &str) -> Cow<'_, str> {
 /// pieces as it supplies bodies for), but a caller that someday doesn't
 /// should fail closed, not corrupt a neighboring restore. Each splice's byte
 /// range in the restored text is appended to `restored_ranges`, in ascending
-/// order. See [`ElementAttribute::into_owned_restoring`] for why the shift is
-/// right where a re-derivation would not be.
+/// order.
 ///
 /// The same walk also undoes [`escape_masked_piece_bytes`] over every byte
 /// that is *not* a substituted body: the tokener escaped a document's own
 /// copies of the reserved codepoints on the way in, and this is the way out
 /// for every value a bracket parse produces. Doing it in the one walk rather
-/// than in a second pass is what keeps `indices` and `restored_ranges`
-/// honest — both are byte offsets into the text being built, so an unescape
-/// that shortened it afterwards would move every offset already recorded, and
+/// than in a second pass is what keeps `restored_ranges` honest — they are
+/// byte offsets into the text being built, so an unescape that shortened it
+/// afterwards would move every offset already recorded, and
 /// a second pass would also have to know not to reach inside a restored body
 /// (which is the node's own bytes and was never escaped).
 ///
@@ -1181,7 +1185,6 @@ pub(super) fn restore_into<'dst>(
     text: CowStr<'_>,
     bodies: &[&str],
     cursor: &mut usize,
-    indices: &mut [usize],
     restored_ranges: &mut Vec<std::ops::Range<usize>>,
 ) -> CowStr<'dst> {
     // `bodies.is_empty()` is deliberately *not* a reason to skip the walk any
@@ -1196,7 +1199,6 @@ pub(super) fn restore_into<'dst>(
         text.as_ref(),
         bodies,
         cursor,
-        indices,
         restored_ranges,
     ))
 }
@@ -1205,17 +1207,10 @@ fn restore_tokens(
     text: &str,
     bodies: &[&str],
     cursor: &mut usize,
-    indices: &mut [usize],
     restored_ranges: &mut Vec<std::ops::Range<usize>>,
 ) -> String {
     let mut out = String::with_capacity(text.len());
     let mut scan_cursor = 0usize;
-
-    // `(offset just past a substituted placeholder or unescaped codepoint,
-    // cumulative delta)`, in the *original* text's coordinates and in
-    // increasing order.
-    let mut shifts: Vec<(usize, isize)> = vec![];
-    let mut delta: isize = 0;
 
     while let Some(rel) = text
         .get(scan_cursor..)
@@ -1241,14 +1236,6 @@ fn restore_tokens(
 
                     out.push_str(text.get(scan_cursor..start).unwrap_or_default());
                     out.push(literal);
-
-                    delta = delta
-                        .saturating_add(isize::try_from(literal.len_utf8()).unwrap_or(isize::MAX))
-                        .saturating_sub(
-                            isize::try_from(end.saturating_sub(start)).unwrap_or(isize::MAX),
-                        );
-
-                    shifts.push((end, delta));
                     end
                 }
 
@@ -1283,27 +1270,10 @@ fn restore_tokens(
         out.push_str(text.get(scan_cursor..start).unwrap_or_default());
         restored_ranges.push(out.len()..out.len() + body.len());
         out.push_str(body);
-
-        delta = delta
-            .saturating_add(isize::try_from(body.len()).unwrap_or(isize::MAX))
-            .saturating_sub(isize::try_from(end.saturating_sub(start)).unwrap_or(isize::MAX));
-
-        shifts.push((end, delta));
         scan_cursor = end;
     }
 
     out.push_str(text.get(scan_cursor..).unwrap_or_default());
-
-    for index in indices.iter_mut() {
-        // Neither a placeholder nor an escape holds any of the `#`/`.`/`%`
-        // delimiters the shorthand scan keys off — the escape's own tags are
-        // `s`/`e`/`g` — so no offset ever falls *inside* one: each is either
-        // before every substitution or after some, and takes that one's
-        // cumulative delta.
-        if let Some((_, delta)) = shifts.iter().rev().find(|(end, _)| *end <= *index) {
-            *index = index.saturating_add_signed(*delta);
-        }
-    }
 
     out
 }

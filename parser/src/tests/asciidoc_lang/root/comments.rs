@@ -211,8 +211,10 @@ Additionally, no AsciiDoc syntax within the delimited lines is interpreted, not 
     );
 
     // Even an explicit `subs` attribute does not cause a comment block to be
-    // interpreted.
-    let doc = Parser::default().parse("[subs=quotes]\n////\n*bold*\n////");
+    // interpreted. (Above a `////` comment block, an attribute line is not the
+    // block's: like Asciidoctor, it looks past the comment block, so the
+    // `comment` style on an open block is used here.)
+    let doc = Parser::default().parse("[comment,subs=quotes]\n--\n*bold*\n--");
     let block = doc.child_blocks().next().expect("expected a block");
     assert_eq!(block.rendered_content(), Some("*bold*"));
 

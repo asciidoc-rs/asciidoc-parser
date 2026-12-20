@@ -148,7 +148,6 @@ impl<'src> Attrlist<'src> {
                 source_text,
                 bodies,
                 &mut 0usize,
-                &mut [],
                 &mut Vec::new(),
             )),
         }
@@ -217,8 +216,24 @@ impl<'src> Attrlist<'src> {
             source,
             parser,
             attrlist_context,
-            SplicedValueEscaping::Verbatim,
+            Some(SplicedValueEscaping::Verbatim),
         )
+    }
+
+    /// [`parse`](Self::parse) over text whose attribute references have
+    /// **already been substituted**, so this parse does not run that
+    /// substitution again.
+    ///
+    /// Substituting twice is not only redundant but wrong: an escaped
+    /// reference (`\{name}`) is unescaped by the first pass and would be
+    /// expanded by the second, and a `{counter:name}` that the first pass left
+    /// as text would be advanced, changing every later value of that counter.
+    pub(crate) fn parse_substituted(
+        source: Span<'src>,
+        parser: &Parser,
+        attrlist_context: AttrlistContext,
+    ) -> MatchAndWarnings<'src, MatchedItem<'src, Self>> {
+        Self::parse_escaping(source, parser, attrlist_context, None)
     }
 
     /// [`parse`](Self::parse) over **tokened** macro-bracket text — what
@@ -252,8 +267,8 @@ impl<'src> Attrlist<'src> {
         Self::parse_escaping(
             source,
             parser,
-            AttrlistContext::Inline,
-            SplicedValueEscaping::MaskedPieceBytes,
+            AttrlistContext::Macro,
+            Some(SplicedValueEscaping::MaskedPieceBytes),
         )
     }
 
@@ -261,19 +276,21 @@ impl<'src> Attrlist<'src> {
         source: Span<'src>,
         parser: &Parser,
         attrlist_context: AttrlistContext,
-        escaping: SplicedValueEscaping,
+        escaping: Option<SplicedValueEscaping>,
     ) -> MatchAndWarnings<'src, MatchedItem<'src, Self>> {
         let mut attributes: Vec<ElementAttribute> = vec![];
-        let mut parse_shorthand_items = true;
+        let mut parse_shorthand_items = attrlist_context != AttrlistContext::Macro;
         let mut warnings: Vec<Warning<'src>> = vec![];
 
-        // Apply attribute value substitutions before parsing attrlist content.
-        let source_cow = if source.contains('{') && source.contains('}') {
-            let mut content = Content::from_span(source);
-            apply_attributes(&mut content, parser, escaping);
-            CowStr::from(content.rendered.to_string())
-        } else {
-            CowStr::from(source.data())
+        // Apply attribute value substitutions before parsing attrlist content,
+        // unless the caller has already applied them (`escaping` is `None`).
+        let source_cow = match escaping {
+            Some(escaping) if source.contains('{') && source.contains('}') => {
+                let mut content = Content::from_span(source);
+                apply_attributes(&mut content, parser, escaping);
+                CowStr::from(content.rendered.to_string())
+            }
+            _ => CowStr::from(source.data()),
         };
 
         // Every *parsed* field below comes out of `source_cow`, so an attribute
@@ -687,6 +704,26 @@ impl<'src> Attrlist<'src> {
         roles
     }
 
+    /// Returns the roles of a block that this attribute list decorates.
+    ///
+    /// These are the same roles as [`roles`](Self::roles) returns, but in the
+    /// order Asciidoctor gives a block: the roles of a formal `role=` attribute
+    /// first, followed by any shorthand roles (`[.a,role=b]` gives `b`, `a`),
+    /// since Asciidoctor appends a block attribute line's shorthand roles to
+    /// its `role` attribute.
+    pub(crate) fn block_roles(&self) -> Vec<&str> {
+        let mut roles: Vec<&str> = self
+            .named_attribute("role")
+            .map(|role_attr| split_role_value(role_attr.value()).collect())
+            .unwrap_or_default();
+
+        if let Some(attr1) = self.nth_attribute(1) {
+            roles.extend(attr1.roles());
+        }
+
+        roles
+    }
+
     /// [`roles`](Self::roles), pairing each role with the offset into a
     /// global body/node list where *its own* placeholder occurrences begin
     /// (see [`token_offset_before`](Self::token_offset_before)) — a role
@@ -784,8 +821,8 @@ impl<'src> Attrlist<'src> {
     /// the order an HTML `class` attribute lists them.
     ///
     /// Quoted text reads its attribute list differently from a block, so this
-    /// is a superset of [`roles`](Self::roles). Following Asciidoctor, the
-    /// roles come from three places:
+    /// is a superset of [`roles`](Self::roles). The roles come from three
+    /// places:
     ///
     /// 1. A bare first positional attribute is a role, not a style: `[x]#y#`
     ///    gives `x`, and `[x y]#y#` gives `x` and `y`.
@@ -795,6 +832,18 @@ impl<'src> Attrlist<'src> {
     /// 3. When neither of those gives a role and the list assigns no
     ///    [`id`](Self::id), a quote-delimited first positional attribute
     ///    becomes the role verbatim, quotes included: `["q"]#y#` gives `"q"`.
+    ///
+    /// Points 1 and 3 follow Asciidoctor; point 2 is a **deliberate
+    /// divergence**. Asciidoctor 2.0.26's `parse_quoted_text_attributes`
+    /// reads only the text before the first comma, splits it on `#` and `.`
+    /// only when it *starts* with one of them, and otherwise takes the whole
+    /// text as the role, so `[role=red]#a#` gets the class `role=red`,
+    /// `[x.y]#b#` the class `x.y`, `[id=i]#d#` the class `id=i`,
+    /// `[.a,role=b]#c#` only `a`, and `[#i.a%opt]#x#` the class `a%opt`. This
+    /// crate parses the list as a full attribute list instead — named
+    /// `role=` and `id=` attributes, every shorthand item, and `%option`
+    /// shorthand — which is what an author writing those lists means (#1669,
+    /// items 3 and 10).
     ///
     /// Entries are split on any HTML whitespace (space, tab, line feed, form
     /// feed, carriage return), as a browser splits the `class` attribute, so
@@ -1101,6 +1150,24 @@ impl<'src> BlockAttributeLines<'src> {
             None
         };
 
+        // A formal `id=` on the later line replaces an ID that an earlier line
+        // set with shorthand (`[#seven]` / `[id=eight]` gives `eight`), unless
+        // the later line's own shorthand sets one, which wins over its `id=`.
+        if later.named_attribute("id").is_some()
+            && later.nth_attribute(1).and_then(|attr| attr.id()).is_none()
+        {
+            if self.first_positional.is_none()
+                && let Some(existing) = self.attrlist.nth_positional_mut(1)
+                && existing.id().is_some()
+            {
+                self.first_positional = Some(BlockStyleShorthand::of(existing));
+            }
+
+            if let Some(shorthand) = self.first_positional.as_mut() {
+                shorthand.clear_id();
+            }
+        }
+
         let Attrlist {
             attributes: later_attributes,
             anchor: later_anchor,
@@ -1242,7 +1309,7 @@ impl<'src> BlockAttributeLines<'src> {
         FoldedRoles {
             roles: self
                 .attrlist
-                .roles()
+                .block_roles()
                 .iter()
                 .map(|r| r.to_string())
                 .collect(),
@@ -1302,8 +1369,23 @@ fn split_role_value(value: &str) -> impl Iterator<Item = &str> {
 /// Context for attribute list parsing.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) enum AttrlistContext {
+    /// A block attribute line (`[source,ruby]`).
     Block,
+
+    /// The attribute list in front of formatted text (`[.role]#text#`), and
+    /// the other inline lists that are not a macro's own brackets.
     Inline,
+
+    /// The bracketed attribute list of an inline or block macro
+    /// (`image:a.png[Alt]`, `https://example.org[text,role=x]`,
+    /// `xref:id[text,role=x]`, `image::a.png[Alt]`, `toc::[]`). Parsed as
+    /// [`Inline`](Self::Inline) is, except that the `#id`, `.role` and
+    /// `%option` **shorthand** is not recognized in the first positional
+    /// attribute: Asciidoctor parses a macro's attributes with a plain
+    /// `AttributeList`, which knows nothing of shorthand, so `.` and `#` in an
+    /// alt or link text (`Version 2.0 logo`, `C# logo`, `Issue #42`) stay part
+    /// of that text.
+    Macro,
 }
 
 #[cfg(test)]

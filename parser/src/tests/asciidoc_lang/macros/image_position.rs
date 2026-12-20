@@ -87,7 +87,7 @@ include::example$image.adoc[tag=float]
                             ElementAttribute {
                                 name: None,
                                 value: "Tiger",
-                                shorthand_items: &["Tiger"],
+                                shorthand_items: &[],
                             },
                             ElementAttribute {
                                 name: None,
@@ -287,7 +287,7 @@ include::example$image.adoc[tag=role]
                             ElementAttribute {
                                 name: None,
                                 value: "Tiger",
-                                shorthand_items: &["Tiger",],
+                                shorthand_items: &[],
                             },
                             ElementAttribute {
                                 name: None,

@@ -1,4 +1,4 @@
-use std::{borrow::Cow, collections::VecDeque, sync::Arc};
+use std::{borrow::Cow, collections::VecDeque, ops::Range, sync::Arc};
 
 use self_cell::self_cell;
 
@@ -12,12 +12,14 @@ use crate::{
         metadata::BlockMetadata,
         parse_utils::{normalize_line_endings, parse_blocks_until},
     },
-    content::{Content, SubstitutionGroup},
-    document::{FootnoteEntry, InterpretedValue, TocConfig, TocMode},
+    content::{Content, SubstitutionGroup, SubstitutionStep},
+    document::{
+        Attribute, AuthorLine, FootnoteEntry, InterpretedValue, RevisionLine, TocConfig, TocMode,
+    },
     parser::{
-        AttributeValue, InlineRenderer, ModificationContext, ReferenceResolver, ReferenceWarnings,
-        ResolvedAttributes, SourceLine, built_in_attr, built_in_attrs_iter,
-        preprocessor::preprocess_with_initial_file_name,
+        AttributeValue, DeferredWarning, Fidelity, InlineRenderer, ModificationContext,
+        ReferenceResolver, ReferenceWarnings, ResolvedAttributes, SourceLine, SourceMap,
+        built_in_attr, built_in_attrs_iter, preprocessor::preprocess_with_initial_file_name,
     },
     span::MatchedItem,
     strings::CowStr,
@@ -81,8 +83,14 @@ const ASCIIDOC_CELL_MODIFIABLE_ATTRIBUTES: &[&str] =
 /// see below.)
 ///
 /// The number of columns is determined either by the `cols` attribute or,
-/// implicitly, by the number of cells found in the first non-empty line after
-/// the opening delimiter.
+/// implicitly, by the number of cells in the first row. Without `cols`, the
+/// first row ends at the first line end at which a new line starts with a
+/// cell, so a first-row cell whose text wraps onto the next line does not cut
+/// the row short.
+///
+/// A line comment (a line that starts with `//` but not `///`) inside a table
+/// is dropped before the table is read, whatever the cell's style, as in
+/// Asciidoctor.
 ///
 /// # Data formats
 ///
@@ -239,7 +247,9 @@ impl<'src> TableBlock<'src> {
             next = line.after;
         };
 
-        let inside = delimiter.after.trim_remainder(closing_delimiter);
+        // The lines between the delimiters, with the table's line comments
+        // removed (see [`TableText`]).
+        let inside = TableText::new(delimiter.after.trim_remainder(closing_delimiter));
 
         // The data format governs how the table body is split into cells. It
         // defaults to PSV, but the `format` attribute selects CSV, TSV, or DSV,
@@ -319,10 +329,13 @@ impl<'src> TableBlock<'src> {
         // The blank line must genuinely exist after the first row; the end of
         // the table (an empty remainder) does not count, so a
         // single-row table is not mistaken for an all-header table.
-        let line1 = inside.take_line();
-        let line1_blank = line1.item.data().trim().is_empty();
-        let line2_blank =
-            !line1.after.is_empty() && line1.after.take_line().item.data().trim().is_empty();
+        let (line1, line2_blank, first_nonblank_after_line1) = {
+            let mut lines = text_lines(inside.as_str());
+            let line1 = lines.next().unwrap_or_default();
+            let line2_blank = lines.clone().next().is_some_and(|l| l.trim().is_empty());
+            (line1, line2_blank, lines.find(|l| !l.trim().is_empty()))
+        };
+        let line1_blank = line1.trim().is_empty();
 
         // An implicit header additionally requires that the first row be
         // complete on the first line. If the first cell spans multiple
@@ -332,37 +345,14 @@ impl<'src> TableBlock<'src> {
         // closed on that line — there is no implicit header (matching
         // Asciidoctor, which cancels the implicit header in these cases).
         let first_row_complete = match data_format {
-            DataFormat::Psv => first_nonblank_line(line1.after)
-                .is_none_or(|line| psv_line_starts_cell(line.data(), separator.as_str())),
-            DataFormat::Csv | DataFormat::Tsv => !line_has_unclosed_quote(line1.item.data()),
+            DataFormat::Psv => first_nonblank_after_line1
+                .is_none_or(|line| psv_line_starts_cell(line, separator.as_str())),
+            DataFormat::Csv | DataFormat::Tsv => !line_has_unclosed_quote(line1),
             DataFormat::Dsv => true,
         };
 
         let has_header =
             opts_header || (!opts_noheader && !line1_blank && line2_blank && first_row_complete);
-
-        // A titled table is given a caption (e.g. "Table 1. ") that a processor
-        // prepends to the title, drawn from the `table-caption` attribute
-        // (which defaults to "Table"); each such captioned table
-        // consumes the next value of a document-wide table counter. An
-        // explicit `caption` attribute sets the label verbatim with no
-        // number; an explicitly empty `caption` (e.g. `[caption=]`)
-        // removes the label entirely. When `table-caption` is unset and
-        // no explicit `caption` is given, no caption (and no number) is
-        // assigned. See [`assign_block_caption`] for the full,
-        // shared rules.
-        //
-        // Computed before the cell iterator below borrows `parser` immutably,
-        // so that the mutable counter update does not conflict with
-        // that borrow.
-        let caption = assign_block_caption(
-            parser,
-            "table",
-            metadata.attrlist.as_ref(),
-            metadata.title.is_some(),
-        );
-        let number = caption.as_ref().and_then(|caption| caption.number);
-        let caption = caption.map(|caption| caption.prefix);
 
         // The `frame` and `grid` attributes control the table's borders, and
         // the `stripes` attribute controls zebra striping. The borders
@@ -395,6 +385,29 @@ impl<'src> TableBlock<'src> {
                 build_data_table(body, data_format, parser, &mut warnings)
             }
         };
+
+        // A titled table is given a caption (e.g. "Table 1. ") that a processor
+        // prepends to the title, drawn from the `table-caption` attribute
+        // (which defaults to "Table"); each such captioned table
+        // consumes the next value of a document-wide table counter. An
+        // explicit `caption` attribute sets the label verbatim with no
+        // number; an explicitly empty `caption` (e.g. `[caption=]`)
+        // removes the label entirely. When `table-caption` is unset and
+        // no explicit `caption` is given, no caption (and no number) is
+        // assigned. See [`assign_block_caption`] for the full,
+        // shared rules.
+        //
+        // The caption is assigned only after the cells have been parsed, as
+        // Asciidoctor does, so a titled table nested in an AsciiDoc cell of a
+        // titled table takes its number first.
+        let caption = assign_block_caption(
+            parser,
+            "table",
+            metadata.attrlist.as_ref(),
+            metadata.title.is_some(),
+        );
+        let number = caption.as_ref().and_then(|caption| caption.number);
+        let caption = caption.map(|caption| caption.prefix);
 
         let mut rows = rows.into_iter();
         let header_row = if has_header { rows.next() } else { None };
@@ -1122,10 +1135,164 @@ fn finalize_columns(
     columns
 }
 
+/// The lines between a table's delimiters, with its line comments removed.
+///
+/// Asciidoctor reads a table's lines with `skip_line_comments`, so a line that
+/// starts with `//` (but not `///`) is not part of the table at all: it
+/// neither holds cell boundaries nor contributes to a cell's text, whatever the
+/// cell's style, and it does not separate the first row from a blank line that
+/// follows it. All of the table scanning therefore runs over [`as_str`], the
+/// text with those lines taken out, and [`span`] maps a range of that text back
+/// to the document.
+///
+/// [`as_str`]: Self::as_str
+/// [`span`]: Self::span
+struct TableText<'src> {
+    /// The region between the opening and closing delimiters.
+    span: Span<'src>,
+
+    /// The text of `span` without its line comments. Borrowed from `span`
+    /// when there are none.
+    text: Cow<'src, str>,
+
+    /// One entry per removed line comment, in order: the offset in `text` at
+    /// which the line was removed, and the total number of bytes removed up to
+    /// and including that line.
+    removed: Vec<(usize, usize)>,
+}
+
+impl<'src> TableText<'src> {
+    fn new(span: Span<'src>) -> Self {
+        let data = span.data();
+        let mut text = String::new();
+        let mut removed: Vec<(usize, usize)> = vec![];
+        let mut total_removed = 0;
+        let mut kept_from = 0;
+        let mut pos = 0;
+
+        for line in data.split_inclusive('\n') {
+            if is_line_comment(line) {
+                text.push_str(data.get(kept_from..pos).unwrap_or_default());
+                total_removed += line.len();
+                removed.push((text.len(), total_removed));
+                kept_from = pos + line.len();
+            }
+            pos += line.len();
+        }
+
+        let text = if removed.is_empty() {
+            Cow::Borrowed(data)
+        } else {
+            text.push_str(data.get(kept_from..).unwrap_or_default());
+            Cow::Owned(text)
+        };
+
+        Self {
+            span,
+            text,
+            removed,
+        }
+    }
+
+    /// Returns the table's text with its line comments removed.
+    fn as_str(&self) -> &str {
+        &self.text
+    }
+
+    /// Returns the text in `range` (offsets into [`as_str`](Self::as_str)).
+    fn text(&self, range: Range<usize>) -> &str {
+        self.text.get(range).unwrap_or_default()
+    }
+
+    /// Returns the number of bytes removed before offset `pos` of the text.
+    /// With `past_removal`, a line comment removed exactly at `pos` counts as
+    /// before it.
+    fn removed_before(&self, pos: usize, past_removal: bool) -> usize {
+        let count = self
+            .removed
+            .partition_point(|&(at, _)| at < pos || (past_removal && at == pos));
+        count
+            .checked_sub(1)
+            .and_then(|last| self.removed.get(last))
+            .map_or(0, |&(_, total)| total)
+    }
+
+    /// Returns the document span of `range` (offsets into
+    /// [`as_str`](Self::as_str)). A line comment removed at the start of the
+    /// range is left out of the span, as is one removed at its end; one
+    /// removed from its middle is part of it.
+    fn span(&self, range: Range<usize>) -> Span<'src> {
+        let start = range.start + self.removed_before(range.start, true);
+        let end = (range.end + self.removed_before(range.end, false)).max(start);
+        self.span.slice(start..end)
+    }
+
+    /// Returns the document span of `range` together with the text of the
+    /// range when that differs from the span's own text (i.e. when a line
+    /// comment was removed from its middle).
+    fn content(&self, range: Range<usize>) -> (Span<'src>, Option<String>) {
+        let span = self.span(range.clone());
+        let text = self.text(range);
+        let filtered = (!self.removed.is_empty() && text != span.data()).then(|| text.to_owned());
+        (span, filtered)
+    }
+}
+
+/// Returns `true` when `line` is a line comment that Asciidoctor removes from a
+/// table: it starts with `//` but not with `///` (so a comment block delimiter
+/// is kept).
+fn is_line_comment(line: &str) -> bool {
+    line.starts_with("//") && !line.starts_with("///")
+}
+
+/// Returns, for each line of a cell's text, the line of `content` (the cell's
+/// span in the source it was sliced from) it comes from, counting the first
+/// line of `content` as line 1.
+///
+/// The cell's text is `content` without the line comments the table removed
+/// (see [`TableText`]), so a line comment in `content` is skipped. The first
+/// line of `content` is never one: it starts at the cell's value, not at the
+/// start of a table line.
+fn cell_source_lines(content: Span<'_>) -> Vec<usize> {
+    content
+        .data()
+        .split_inclusive('\n')
+        .enumerate()
+        .filter(|&(index, line)| index == 0 || !is_line_comment(line))
+        .map(|(index, _)| index + 1)
+        .collect()
+}
+
+/// Returns the offset in `content` (a cell's text as written, line comments
+/// included) of the byte at `offset` in the cell's text with its line comments
+/// removed (see [`cell_source_lines`]). A line comment removed at `offset` is
+/// counted as before it.
+fn source_offset(content: &str, offset: usize) -> usize {
+    let mut kept = 0;
+    let mut pos = 0;
+    for (index, line) in content.split_inclusive('\n').enumerate() {
+        if index == 0 || !is_line_comment(line) {
+            if offset < kept + line.len() {
+                break;
+            }
+            kept += line.len();
+        }
+        pos += line.len();
+    }
+    pos + offset.saturating_sub(kept)
+}
+
+/// Returns an iterator over the lines of `text`, without their line endings.
+/// A trailing line ending does not start another (empty) line.
+fn text_lines(text: &str) -> impl Iterator<Item = &str> + Clone {
+    text.split_inclusive('\n')
+        .map(|line| line.trim_end_matches('\n').trim_end_matches('\r'))
+}
+
 /// The inputs shared by the PSV and data-format table-body builders.
 struct TableBody<'src> {
     /// The region between the opening and closing delimiters.
-    inside: Span<'src>,
+    inside: TableText<'src>,
 
     /// The resolved cell separator.
     separator: String,
@@ -1144,8 +1311,8 @@ struct TableBody<'src> {
 /// Build the columns and rows of a PSV (prefix-separated values) table.
 ///
 /// The column count comes from the `cols` attribute (`cols_attr`) or, when that
-/// is absent, from the number of column slots in the first non-empty line.
-/// Cells are then scanned in document order and partitioned into rows by
+/// is absent, from the number of column slots in the first row. Cells are
+/// then scanned in document order and partitioned into rows by
 /// walking the grid: a cell's span (colspan/rowspan) governs how many column
 /// slots it occupies, so a column-spanning cell fills its row with fewer cells
 /// and a row-spanning cell carries its columns down into the rows below.
@@ -1178,16 +1345,31 @@ fn build_psv_table<'src>(
 
     let separator = separator.as_str();
 
+    let (scanned, recovered_first_cell) = scan_cells(inside.as_str(), separator);
+
     // When the column count is implicit, it is the number of column slots in
-    // the first non-empty line: a cell that spans columns (`<n>+`) counts
-    // as `<n>` slots, not one, and a cell duplicated `<n>` times (`<n>*`)
-    // counts as `<n>` single-column slots (one per clone). Spans and
-    // duplication factors amplify a few source bytes into many columns, so the
-    // count is accumulated without overflow and clamped to `MAX_COLUMNS`.
-    let first_line = inside.discard_empty_lines().take_line().item;
-    let first_line_cells: usize = scan_cells(first_line, separator)
-        .0
+    // the first row: a cell that spans columns (`<n>+`) counts as `<n>`
+    // slots, not one, and a cell duplicated `<n>` times (`<n>*`) counts as
+    // `<n>` single-column slots (one per clone). Spans and duplication factors
+    // amplify a few source bytes into many columns, so the count is
+    // accumulated without overflow and clamped to `MAX_COLUMNS`.
+    //
+    // The first row ends where a later line starts with a cell (matching
+    // Asciidoctor, which closes the first row only once it reaches a line end
+    // at a cell boundary). A cell whose text wraps onto the next line
+    // therefore doesn't end the row there, and the cells that follow it on
+    // that line belong to the first row too. Text in front of the first
+    // separator is recovered as a cell of its own (see [`scan_cells`]), so a
+    // first line without any separator is a one-cell row.
+    let first_row_len = scanned
         .iter()
+        .skip(1)
+        .position(|cell| cell.starts_line)
+        .map_or(scanned.len(), |pos| pos + 1);
+
+    let first_row_cells: usize = scanned
+        .iter()
+        .take(first_row_len)
         .map(|c| {
             c.spec
                 .colspan
@@ -1196,16 +1378,28 @@ fn build_psv_table<'src>(
         })
         .fold(0, usize::saturating_add);
 
-    let ncols_clamped = cols_attr.is_empty() && first_line_cells > MAX_COLUMNS;
+    let ncols_clamped = cols_attr.is_empty() && first_row_cells > MAX_COLUMNS;
     if ncols_clamped {
+        // The warning points at the line the first row starts on.
+        // (`first_row_cells` can only exceed the limit when the row has cells.)
+        let data = inside.as_str();
+        let first_cell_start = scanned.first().map_or(0, |c| c.range.start);
+        let line_start = data
+            .get(..first_cell_start)
+            .and_then(|before| before.rfind('\n'))
+            .map_or(0, |nl| nl + 1);
+        let line_end = data
+            .get(line_start..)
+            .and_then(|from| from.find('\n'))
+            .map_or(data.len(), |nl| line_start + nl);
         warnings.push(Warning::new(
-            first_line,
+            inside.span(line_start..line_end),
             WarningKind::TableColumnCountClamped { limit: MAX_COLUMNS },
         ));
     }
 
     let ncols = if cols_attr.is_empty() {
-        first_line_cells.min(MAX_COLUMNS)
+        first_row_cells.min(MAX_COLUMNS)
     } else {
         cols_attr.len()
     };
@@ -1223,13 +1417,24 @@ fn build_psv_table<'src>(
 
     let columns = finalize_columns(cols_attr, ncols, autowidth);
 
-    let (raw_cells, recovered_first_cell) = scan_cells(inside, separator);
-    if let Some(source) = recovered_first_cell {
+    if let Some(range) = recovered_first_cell {
         warnings.push(Warning::new(
-            source,
+            inside.span(range),
             WarningKind::TableMissingLeadingSeparator,
         ));
     }
+
+    let raw_cells = scanned
+        .into_iter()
+        .map(|cell| {
+            let (content, filtered) = inside.content(cell.range);
+            RawCell {
+                spec: cell.spec,
+                content,
+                filtered,
+            }
+        })
+        .collect();
 
     let raw_cells = expand_duplicates(raw_cells);
 
@@ -1365,9 +1570,9 @@ fn build_data_table<'src>(
     // and differ only in the default separator (resolved by the caller).
     // PSV never reaches this builder.
     let (fields, first_row_len) = if data_format == DataFormat::Dsv {
-        parse_dsv_fields(inside, separator)
+        parse_dsv_fields(&inside, separator)
     } else {
-        parse_csv_fields(inside, separator, warnings)
+        parse_csv_fields(&inside, separator, warnings)
     };
 
     let ncols = if cols_attr.is_empty() {
@@ -1430,11 +1635,11 @@ struct DataField<'src> {
 /// that has trailing characters after its closing quote) keeps its quotes and
 /// absorbs the following separators, rather than being treated as enclosed.
 fn parse_csv_fields<'src>(
-    region: Span<'src>,
+    region: &TableText<'src>,
     separator: &str,
     warnings: &mut Vec<Warning<'src>>,
 ) -> (Vec<DataField<'src>>, usize) {
-    let data = region.data();
+    let data = region.as_str();
     let n = data.len();
     let sep_len = separator.len().max(1);
     let at = |k: usize| data.as_bytes().get(k).copied();
@@ -1518,35 +1723,42 @@ fn parse_csv_fields<'src>(
 /// A lone double quote is an unclosed quoted value: it logs an error and the
 /// cell is set to empty (matching Asciidoctor).
 fn make_csv_field<'src>(
-    region: Span<'src>,
+    region: &TableText<'src>,
     start: usize,
     end: usize,
     warnings: &mut Vec<Warning<'src>>,
 ) -> DataField<'src> {
-    let trimmed = region.slice(start..end).trim_surrounding_whitespace();
-    let data = trimmed.data();
+    let trimmed = trim_range(region.as_str(), start..end);
+    let data = region.text(trimmed.clone());
 
     let content = if data == "\"" {
         warnings.push(Warning::new(
-            trimmed,
+            region.span(trimmed.clone()),
             WarningKind::TableCsvDataHasUnclosedQuote,
         ));
-        trimmed.slice(0..0)
+        trimmed.start..trimmed.start
     } else if data.len() >= 2 && data.starts_with('"') && data.ends_with('"') {
-        trimmed
-            .slice(1..data.len() - 1)
-            .trim_surrounding_whitespace()
+        trim_range(region.as_str(), trimmed.start + 1..trimmed.end - 1)
     } else {
         trimmed
     };
 
-    let value = squeeze_quotes(content.data());
+    let value = squeeze_quotes(region.text(content.clone()));
+    let content = region.span(content);
     let replacement = (value != content.data()).then_some(value);
 
     DataField {
         content,
         replacement,
     }
+}
+
+/// Returns `range` (a range of `data`) without the whitespace that surrounds
+/// its text, as [`str::trim`] decides.
+fn trim_range(data: &str, range: Range<usize>) -> Range<usize> {
+    let text = data.get(range.clone()).unwrap_or_default();
+    let start = range.start + (text.len() - text.trim_start().len());
+    start..start + text.trim().len()
 }
 
 /// Collapse every run of consecutive double quotes to a single double quote,
@@ -1614,8 +1826,15 @@ fn has_unclosed_quotes(buffer: &str) -> bool {
 /// Each non-empty line is a row. Whitespace surrounding each value is stripped,
 /// and the separator can be included in a value by escaping it with a single
 /// backslash (`\:`). An enclosing character is not recognized.
-fn parse_dsv_fields<'src>(region: Span<'src>, separator: &str) -> (Vec<DataField<'src>>, usize) {
-    let data = region.data();
+///
+/// An escaped separator at the very end of a line keeps its value open across
+/// the line end, so the value (and its row) continue on the next line, as in
+/// Asciidoctor. A blank next line closes the value instead.
+fn parse_dsv_fields<'src>(
+    region: &TableText<'src>,
+    separator: &str,
+) -> (Vec<DataField<'src>>, usize) {
+    let data = region.as_str();
     let n = data.len();
     let sep_len = separator.len().max(1);
     let escaped = format!("\\{separator}");
@@ -1624,6 +1843,11 @@ fn parse_dsv_fields<'src>(region: Span<'src>, separator: &str) -> (Vec<DataField
     let mut fields: Vec<DataField<'src>> = vec![];
     let mut first_row_len = 0usize;
     let mut row_count = 0usize;
+    let mut fields_in_row = 0usize;
+
+    // The start of the field still open from the previous line, which ended
+    // in an escaped separator.
+    let mut open_field: Option<usize> = None;
     let mut i = 0usize;
 
     while i < n {
@@ -1631,32 +1855,47 @@ fn parse_dsv_fields<'src>(region: Span<'src>, separator: &str) -> (Vec<DataField
         while line_end < n && at(line_end) != Some(b'\n') {
             line_end += 1;
         }
+        let next_line = if line_end < n { line_end + 1 } else { line_end };
 
-        if data.get(i..line_end).unwrap_or("").trim().is_empty() {
-            i = if line_end < n { line_end + 1 } else { line_end };
+        let blank = data.get(i..line_end).unwrap_or("").trim().is_empty();
+        if blank && open_field.is_none() {
+            i = next_line;
             continue;
         }
+
+        let mut field_start = open_field.take().unwrap_or(i);
+
+        // The line's end, not counting a carriage return in front of the line
+        // feed, which a reader would have removed.
+        let content_end = if line_end > i && at(line_end - 1) == Some(b'\r') {
+            line_end - 1
+        } else {
+            line_end
+        };
 
         let in_line = |pos: usize| {
             data.get(pos..line_end)
                 .is_some_and(|s| s.starts_with(separator))
         };
 
-        let mut fields_in_row = 0usize;
-        let mut field_start = i;
+        let mut continues = false;
         let mut p = i;
 
-        while p < line_end {
+        while p < content_end && !blank {
             // A backslash that escapes the separator (`\:`) is not a boundary;
-            // skip past both so the separator stays in the value.
+            // skip past both so the separator stays in the value. One at the
+            // very end of the line keeps the value open onto the next line.
             if at(p) == Some(b'\\')
                 && data
                     .get(p + 1..line_end)
                     .is_some_and(|s| s.starts_with(separator))
             {
                 p += 1 + sep_len;
+                continues = p == content_end && next_line < n;
                 continue;
             }
+
+            continues = false;
 
             if in_line(p) {
                 fields.push(make_dsv_field(region, field_start, p, &escaped, separator));
@@ -1667,6 +1906,12 @@ fn parse_dsv_fields<'src>(region: Span<'src>, separator: &str) -> (Vec<DataField
             }
 
             p += 1;
+        }
+
+        if continues {
+            open_field = Some(field_start);
+            i = next_line;
+            continue;
         }
 
         // The final field of the line runs to the line end.
@@ -1683,8 +1928,9 @@ fn parse_dsv_fields<'src>(region: Span<'src>, separator: &str) -> (Vec<DataField
             first_row_len = fields_in_row;
         }
         row_count += 1;
+        fields_in_row = 0;
 
-        i = if line_end < n { line_end + 1 } else { line_end };
+        i = next_line;
     }
 
     (fields, first_row_len)
@@ -1694,21 +1940,23 @@ fn parse_dsv_fields<'src>(region: Span<'src>, separator: &str) -> (Vec<DataField
 /// any backslash-escaped separators (`escaped`, e.g. `\:`) into the bare
 /// separator.
 fn make_dsv_field<'src>(
-    region: Span<'src>,
+    region: &TableText<'src>,
     start: usize,
     end: usize,
     escaped: &str,
     separator: &str,
 ) -> DataField<'src> {
-    let trimmed = region.slice(start..end).trim_surrounding_whitespace();
-    let replacement = if trimmed.data().contains(escaped) {
-        Some(trimmed.data().replace(escaped, separator))
+    let trimmed = trim_range(region.as_str(), start..end);
+    let (content, filtered) = region.content(trimmed);
+    let text = filtered.as_deref().unwrap_or(content.data());
+    let replacement = if text.contains(escaped) {
+        Some(text.replace(escaped, separator))
     } else {
-        None
+        filtered
     };
 
     DataField {
-        content: trimmed,
+        content,
         replacement,
     }
 }
@@ -1718,12 +1966,13 @@ fn make_dsv_field<'src>(
 ///
 /// `trimmed` is the cell's content span with surrounding whitespace already
 /// removed. `replacement` is the pre-filtered value (an escaped separator
-/// unescaped, or a CSV/DSV value after quote/escape processing) when it differs
-/// from `trimmed`; it is ignored for the [`AsciiDoc`](ColumnStyle::AsciiDoc)
-/// style, which parses `trimmed` verbatim as a nested document. Every other
-/// style produces inline [`Simple`](TableCellContent::Simple) content with the
-/// verbatim substitution group for [`Literal`](ColumnStyle::Literal) and the
-/// normal group otherwise.
+/// unescaped, a line comment removed, or a CSV/DSV value after quote/escape
+/// processing) when it differs from `trimmed`. The
+/// [`AsciiDoc`](ColumnStyle::AsciiDoc) style parses the value as a nested
+/// document (from an owned copy when there is a `replacement`). Every other
+/// style produces inline [`Simple`](TableCellContent::Simple) content with only
+/// the special-characters substitution for [`Literal`](ColumnStyle::Literal)
+/// and the normal group otherwise.
 fn process_content<'src>(
     trimmed: Span<'src>,
     replacement: Option<String>,
@@ -1830,12 +2079,15 @@ fn process_content<'src>(
             toc.value = InterpretedValue::Unset;
         }
 
-        // A cell whose content holds a preprocessor directive (an `include::`)
-        // is parsed from an owned, expanded source the cell carries; every
+        // A cell whose content holds a preprocessor directive (see
+        // [`content_has_directive`]), or whose text differs from its source
+        // span (an escaped separator was unescaped or a line comment was
+        // removed), is parsed from an owned source the cell carries; every
         // other cell is parsed in place from the parent document's
         // source, which keeps its spans (and line numbers) and avoids a
         // copy.
-        let cell = if content_has_directive(trimmed.data()) {
+        let text = replacement.as_deref().unwrap_or(trimmed.data());
+        let cell = if replacement.is_some() || content_has_directive(text) {
             // `trimmed` indexes the document source unless this cell is itself
             // being parsed from some *other* cell's owned (include-expanded)
             // source: an owned source is a private copy whose spans index that
@@ -1869,9 +2121,11 @@ fn process_content<'src>(
             // source is parsed it lets a directive buried deeper
             // (e.g. in a nested table cell) map its position back
             // to the file and line it originally came from.
+            let source_lines = cell_source_lines(trimmed);
             let (expanded, cell_source_map, preprocessor_warnings, cell_includes) =
-                preprocess_with_initial_file_name(
-                    trimmed.data(),
+                preprocess_cell_first_line(
+                    text,
+                    &source_lines,
                     parser,
                     cell_origin_file.as_deref(),
                 );
@@ -1898,10 +2152,9 @@ fn process_content<'src>(
             let cell_source_map = Arc::new(cell_source_map);
 
             // The cell's first line as it appears in the source it was sliced
-            // from. Only a directive on that first line reaches this inner
-            // preprocessor — a directive at the start of any later line sits at
-            // column 0 and was already expanded by the enclosing preprocessor —
-            // so every warning the preprocessor just produced belongs to it.
+            // from. Only that first line reaches this inner preprocessor (see
+            // `preprocess_cell_first_line`), so every warning the preprocessor
+            // just produced belongs to it.
             let directive_line = trimmed.take_line().item;
 
             // The preprocessor locates each warning (e.g. an unresolved include
@@ -2052,8 +2305,11 @@ fn process_content<'src>(
         let text = replacement.as_deref().unwrap_or(trimmed.data());
         let mut content = Content::from_filtered(trimmed, normalize_line_endings(text));
 
+        // A literal cell gets only the special-characters substitution
+        // (Asciidoctor's `BASIC_SUBS`), not the verbatim group: callouts are
+        // not recognized in a table cell.
         let substitutions = if style == ColumnStyle::Literal {
-            SubstitutionGroup::Verbatim
+            SubstitutionGroup::Custom(vec![SubstitutionStep::SpecialCharacters])
         } else {
             SubstitutionGroup::Normal
         };
@@ -2096,7 +2352,7 @@ fn parse_asciidoc_cell_body<'src>(
     let (title_source, body) = if first_line.item.data().starts_with("= ") {
         (
             Some(first_line.item.discard(2).discard_whitespace()),
-            first_line.after,
+            parse_asciidoc_cell_header_lines(first_line.after, parser),
         )
     } else {
         (None, content)
@@ -2170,7 +2426,7 @@ fn parse_asciidoc_cell_body<'src>(
     // The cell's top-level sections have the cell document as their parent,
     // not the section enclosing the table, so a `=== …` opening the cell is
     // numbered `1`, not `1.1`.
-    let saved_section_number_depth = std::mem::take(&mut parser.enclosing_section_number_depth);
+    let saved_section_numbered = std::mem::take(&mut parser.enclosing_section_numbered);
 
     let mut maw = parse_blocks_until(body, |_, _| false, parser);
 
@@ -2178,7 +2434,7 @@ fn parse_asciidoc_cell_body<'src>(
     parser.last_section_number = saved_last_section_number;
     parser.last_appendix_section_number = saved_last_appendix_section_number;
     parser.topmost_section_type = saved_topmost_section_type;
-    parser.enclosing_section_number_depth = saved_section_number_depth;
+    parser.enclosing_section_numbered = saved_section_numbered;
     parser.in_delimited_block = previously_in_delimited_block;
     parser.owned_subsource_depth -= 1;
     parser.nested_document_depth -= 1;
@@ -2234,11 +2490,124 @@ fn parse_asciidoc_cell_body<'src>(
     (title, inline, toc, maw.item.item, attributes, footnotes)
 }
 
-/// Returns `true` when the cell content holds an `include::` preprocessor
-/// directive at the start of a line, which must be expanded before the cell is
-/// parsed.
+/// Reads the author line and the revision line of an AsciiDoc cell's nested
+/// document header, if present, from `source` (the lines directly below the
+/// cell's `= Title` line), and returns what follows them.
+///
+/// As in a top-level document header, the line directly below the title is the
+/// author line and the one below that is the revision line, unless the line is
+/// blank or an attribute entry; a comment line in front of either is skipped.
+/// (Unlike a top-level header, an author line below an attribute entry is not
+/// recognized; the cell's body parse reads such a line as text.) Each line sets
+/// the attributes it sets for a top-level document (`author`, `revnumber`,
+/// ...), scoped to the cell. Neither line replaces an attribute the cell
+/// inherited from the enclosing document or the API (for example an inherited
+/// `revnumber` or `firstname`), matching Asciidoctor, which applies each
+/// header-derived attribute only to keys the nested document doesn't hold yet;
+/// the cell's attribute locks enforce that per key (see
+/// `Parser::set_attribute_by_value_from_header`).
+fn parse_asciidoc_cell_header_lines<'src>(source: Span<'src>, parser: &mut Parser) -> Span<'src> {
+    /// Returns the header metadata line at the start of `source`, past any
+    /// comment lines, if there is one.
+    fn metadata_line(mut source: Span<'_>) -> Option<MatchedItem<'_, Span<'_>>> {
+        loop {
+            let line = source.take_normalized_line();
+            if is_line_comment(line.item.data()) {
+                source = line.after;
+            } else if line.item.is_empty() || Attribute::is_entry(line.item) {
+                return None;
+            } else {
+                return Some(line);
+            }
+        }
+    }
+
+    let Some(author) = metadata_line(source) else {
+        return source;
+    };
+
+    // Nothing is kept from an entry of the cell's own: the author line is
+    // read only directly below the title, so no such entry can come before
+    // it. (What the cell inherited is kept by its attribute locks.)
+    AuthorLine::parse_keeping(author.item, parser, |_| false);
+
+    let Some(revision) = metadata_line(author.after) else {
+        return author.after;
+    };
+
+    RevisionLine::parse(revision.item, parser);
+    revision.after
+}
+
+/// Returns `true` when the first line of an AsciiDoc cell's content holds a
+/// preprocessor directive (`include::`, `ifdef::`, `ifndef::`, `ifeval::`, or
+/// `endif::`, escaped with a backslash or not), which must be processed before
+/// the cell is parsed (see [`preprocess_cell_first_line`]).
 fn content_has_directive(content: &str) -> bool {
-    content.starts_with("include::") || content.contains("\ninclude::")
+    let first_line = content.split('\n').next().unwrap_or_default();
+    let first_line = first_line.strip_prefix('\\').unwrap_or(first_line);
+    ["include::", "ifdef::", "ifndef::", "ifeval::", "endif::"]
+        .iter()
+        .any(|directive| first_line.starts_with(directive))
+}
+
+/// Runs the preprocessor over the first line of an AsciiDoc cell's content
+/// and returns the cell's source: the processed first line followed by the
+/// remaining lines as they are, with a source map that covers both.
+///
+/// The first line of a cell follows the cell's separator, so the enclosing
+/// document's preprocessor did not see it as a directive. Asciidoctor runs that
+/// line, and only that line, through a preprocessor of its own when the cell is
+/// created (`Table::Cell#initialize`), which also removes the backslash from an
+/// escaped directive. Every later line starts a line of the enclosing document
+/// and was processed there already, so a directive left on one (because it was
+/// escaped) is text. A conditional on the first line is therefore limited to
+/// that line: a multiline `ifdef` that opens there guards nothing.
+///
+/// `source_lines` holds, for each line of `content`, the line of the cell's
+/// source it came from (the cell's first line being line 1). Lines run on
+/// without a gap unless a line comment was removed from the cell, which
+/// leaves a gap where it was, so later lines are mapped to the lines they were
+/// written on.
+fn preprocess_cell_first_line(
+    content: &str,
+    source_lines: &[usize],
+    parser: &Parser,
+    file_name: Option<&str>,
+) -> (String, SourceMap, Vec<DeferredWarning>, Vec<(String, bool)>) {
+    let (first_line, rest) = match content.split_once('\n') {
+        Some((first_line, rest)) => (first_line, Some(rest)),
+        None => (content, None),
+    };
+
+    let (mut expanded, mut source_map, warnings, includes) =
+        preprocess_with_initial_file_name(first_line, parser, file_name);
+
+    if let Some(rest) = rest {
+        if !expanded.is_empty() && !expanded.ends_with('\n') {
+            expanded.push('\n');
+        }
+
+        // The remaining lines start at the cell's second line. A new segment
+        // starts wherever a removed line comment left a gap in the lines.
+        let next_output_line = expanded.matches('\n').count() + 1;
+        let mut previous: Option<usize> = None;
+        for (index, line) in (2..=text_lines(rest).count() + 1).enumerate() {
+            let source_line = source_lines.get(line - 1).copied().unwrap_or(line);
+            if previous.is_none_or(|previous| source_line != previous + 1) {
+                source_map.append(
+                    next_output_line + index,
+                    file_name,
+                    source_line,
+                    Fidelity::Verbatim,
+                );
+            }
+            previous = Some(source_line);
+        }
+        expanded.push_str(rest);
+    }
+
+    (expanded, source_map, warnings, includes)
 }
 
 /// A row of cells in a [`TableBlock`].
@@ -2283,14 +2652,15 @@ impl<'src> TableCell<'src> {
     /// the column's alignment. Only the column *style* is ignored for a header
     /// row, not its alignment.
     ///
-    /// Leading and trailing whitespace is always stripped. For every style but
+    /// Leading and trailing whitespace is always stripped, and escaped cell
+    /// separators (the table's `separator` character preceded by a backslash,
+    /// e.g. `\|`) are unescaped. For every style but
     /// [`AsciiDoc`](ColumnStyle::AsciiDoc) the cell holds inline
-    /// [`Content`](TableCellContent::Simple): escaped cell separators (the
-    /// table's `separator` character preceded by a backslash, e.g. `\|`) are
-    /// unescaped and substitutions are applied — the verbatim group for
-    /// [`Literal`](ColumnStyle::Literal), the normal group otherwise. An
-    /// [`AsciiDoc`](ColumnStyle::AsciiDoc) cell instead parses its content as a
-    /// nested sequence of [blocks](TableCellContent::AsciiDoc).
+    /// [`Content`](TableCellContent::Simple) to which substitutions are applied
+    /// — only special characters for [`Literal`](ColumnStyle::Literal), the
+    /// normal group otherwise. An [`AsciiDoc`](ColumnStyle::AsciiDoc) cell
+    /// instead parses its content as a nested sequence of
+    /// [blocks](TableCellContent::AsciiDoc).
     fn parse(
         raw: RawCell<'src>,
         column: &TableColumn,
@@ -2319,17 +2689,34 @@ impl<'src> TableCell<'src> {
             raw.spec.style.unwrap_or(column.style)
         };
 
-        let trimmed = trim_cell_content(raw.content, style);
+        let mut trimmed = trim_cell_content(raw.content, style);
+
+        // A line comment removed from the start of the cell leaves the text
+        // starting on a later line than the span, so start the span there too.
+        if let Some(filtered) = &raw.filtered {
+            let start = source_offset(raw.content.data(), trim_cell_range(filtered, style).start);
+            if let Some(skipped) =
+                start.checked_sub(trimmed.byte_offset() - raw.content.byte_offset())
+                && skipped > 0
+            {
+                trimmed = trimmed.slice_from(skipped..);
+            }
+        }
 
         // An escaped cell separator (a backslash in front of the table's
-        // separator, e.g. `\|` or `\!`) is unescaped to the bare separator.
-        // Only the active separator is unescaped, so a `\|` in a
-        // `!`-separated table is left untouched. The replacement is
-        // computed only for the inline styles; an AsciiDoc cell parses
-        // its content verbatim (see [`process_content`]).
+        // separator, e.g. `\|` or `\!`) is unescaped to the bare separator,
+        // whatever the cell's style: Asciidoctor removes the backslash while
+        // it splits the row into cells, so even the nested document of an
+        // AsciiDoc cell never sees it. Only the active separator is unescaped,
+        // so a `\|` in a `!`-separated table is left untouched. The text is
+        // also the place where any line comment removed from inside the cell
+        // is missing (see [`TableText`]).
         let escaped = format!("\\{separator}");
-        let replacement = if style != ColumnStyle::AsciiDoc && trimmed.data().contains(&escaped) {
-            Some(trimmed.data().replace(&escaped, separator))
+        let text = raw.filtered.as_deref().unwrap_or(raw.content.data());
+        let replacement = if raw.filtered.is_some() || text.contains(&escaped) {
+            let text = text.replace(&escaped, separator);
+            let range = trim_cell_range(&text, style);
+            Some(text.get(range).unwrap_or_default().to_owned())
         } else {
             None
         };
@@ -2493,8 +2880,8 @@ impl<'src> HasSpan<'src> for TableCell<'src> {
 #[non_exhaustive]
 pub enum TableCellContent<'src> {
     /// Inline content: the cell's text after its substitutions (normal for most
-    /// styles, verbatim for [`Literal`](ColumnStyle::Literal)) have been
-    /// applied.
+    /// styles, only special characters for [`Literal`](ColumnStyle::Literal))
+    /// have been applied.
     Simple(Content<'src>),
 
     /// Block content: the cell's text parsed as a nested, standalone AsciiDoc
@@ -2803,10 +3190,12 @@ struct OwnedCellInner<'src> {
 /// lone integer (the deprecated `cols="3"` form) yields that many default
 /// columns. Otherwise the value is a list of column specifiers separated by
 /// commas, or by semicolons when no comma is present. An empty record (e.g. the
-/// trailing field of `cols="1,,1"`) contributes a default column, and a
-/// specifier may be preceded by a multiplier (`<n>*`) that repeats the column
-/// `n` times. Each specifier's alignment operators, proportional width, and
-/// [style operator](parse_col_spec) are interpreted.
+/// trailing field of `cols="1,,1"`) contributes a default column, a record
+/// that is not a valid [column specifier](parse_col_spec) contributes nothing,
+/// and a specifier may be preceded by a multiplier (`<n>*`) that repeats the
+/// column `n` times (so `0*` contributes nothing either). When no record
+/// contributes a column, the caller again takes the column count from the first
+/// row.
 ///
 /// The total column count is clamped to [`MAX_COLUMNS`]; the returned flag is
 /// `true` when the value asked for more columns than that.
@@ -2822,8 +3211,12 @@ fn parse_cols(value: &str) -> (Vec<TableColumn>, bool) {
     }
 
     // Deprecated single-integer form: `cols=3` is equivalent to `cols="3*"` and
-    // produces that many equally sized columns.
-    if let Ok(count) = records.parse::<usize>() {
+    // produces that many equally sized columns. Only the canonical spelling of
+    // an integer counts (Asciidoctor's `records == records.to_i.to_s`), so
+    // `cols="02"` is a single column of width 2.
+    if let Ok(count) = records.parse::<usize>()
+        && count.to_string() == records
+    {
         return (
             vec![TableColumn::default(); count.min(MAX_COLUMNS)],
             count > MAX_COLUMNS,
@@ -2844,13 +3237,10 @@ fn parse_cols(value: &str) -> (Vec<TableColumn>, bool) {
     for part in parts {
         let (repeat, column) = if part.is_empty() {
             (1, TableColumn::default())
-        } else if let Some((count, spec)) = part.split_once('*') {
-            (
-                count.parse::<usize>().unwrap_or(1).max(1),
-                parse_col_spec(spec),
-            )
+        } else if let Some(spec) = parse_col_spec(part) {
+            spec
         } else {
-            (1, parse_col_spec(part))
+            continue;
         };
 
         requested = requested.saturating_add(repeat);
@@ -2861,110 +3251,134 @@ fn parse_cols(value: &str) -> (Vec<TableColumn>, bool) {
     (columns, requested > MAX_COLUMNS)
 }
 
-/// Parse a single column specifier, extracting its alignment, proportional
-/// width, and style.
+/// Parse a single column specifier, returning its multiplier and the column it
+/// describes, or `None` when `spec` is not a valid column specifier.
 ///
-/// A column specifier is positional: an optional horizontal alignment operator
-/// (`<`, `>`, or `^`) comes first, followed by an optional vertical alignment
-/// operator (`.<`, `.>`, or `.^`), followed by the width, and finally an
-/// optional style operator in the last position. When a multiplier (`<n>*`) is
-/// present, the operators follow the multiplier, so the `spec` passed here is
-/// the portion after the `*`.
+/// A column specifier is positional, and every part is optional, but the whole
+/// record must be consumed (Asciidoctor's `ColumnSpecRx`):
 ///
-/// The width is either the special autowidth value `~` (sizing the column to
-/// its content) or the first contiguous run of digits after any alignment
-/// operators; a spec with neither falls back to the default width. The style
-/// operator is the trailing letter (`a`, `d`, `e`, `h`, `l`, `m`, or `s`); an
-/// unrecognized trailing letter leaves the style at its default.
-fn parse_col_spec(spec: &str) -> TableColumn {
-    let mut rest = spec.trim();
-
-    // Horizontal alignment operator (if present) always comes first.
-    let mut h_align = HorizontalAlignment::Left;
-    match rest.as_bytes().first() {
-        Some(b'<') => {
-            h_align = HorizontalAlignment::Left;
-            rest = &rest[1..];
+/// ```text
+/// <multiplier>*<horizontal><vertical><width><style>
+/// ```
+///
+/// * The multiplier is a count followed by `*`; it defaults to 1.
+/// * The horizontal alignment operator is `<`, `>`, or `^`.
+/// * The vertical alignment operator is a dot followed by `<`, `>`, or `^`. A
+///   dot directly after a horizontal alignment operator may stand alone (`^.`).
+/// * The width is either the special autowidth value `~` (sizing the column to
+///   its content) or an integer, optionally followed by `%`. A missing (or
+///   zero) width falls back to the default width.
+/// * The style operator is a single lowercase letter. A recognized letter (`a`,
+///   `d`, `e`, `h`, `l`, `m`, or `s`) sets the style; any other leaves the
+///   style at its default.
+fn parse_col_spec(spec: &str) -> Option<(usize, TableColumn)> {
+    let b = spec.as_bytes();
+    let digits_from = |start: usize| {
+        let mut end = start;
+        while b.get(end).is_some_and(u8::is_ascii_digit) {
+            end += 1;
         }
-
-        Some(b'>') => {
-            h_align = HorizontalAlignment::Right;
-            rest = &rest[1..];
-        }
-
-        Some(b'^') => {
-            h_align = HorizontalAlignment::Center;
-            rest = &rest[1..];
-        }
-
-        _ => {}
-    }
-
-    // Vertical alignment operator (if present) follows, introduced by a dot.
-    let mut v_align = VerticalAlignment::Top;
-    if let Some(after_dot) = rest.strip_prefix('.') {
-        match after_dot.as_bytes().first() {
-            Some(b'<') => {
-                v_align = VerticalAlignment::Top;
-                rest = &after_dot[1..];
-            }
-
-            Some(b'>') => {
-                v_align = VerticalAlignment::Bottom;
-                rest = &after_dot[1..];
-            }
-
-            Some(b'^') => {
-                v_align = VerticalAlignment::Middle;
-                rest = &after_dot[1..];
-            }
-
-            _ => {}
-        }
-    }
-
-    // Width comes after the alignment operators. The special value `~` marks
-    // the column as autowidth (sized to its content); otherwise the width is
-    // the first run of digits. A spec with neither falls back to the default
-    // proportional width.
-    let mut autowidth = false;
-    let mut width = TableColumn::default().width;
-    if let Some(after_tilde) = rest.strip_prefix('~') {
-        autowidth = true;
-        rest = after_tilde;
-    } else {
-        let digits: String = rest.chars().take_while(|c| c.is_ascii_digit()).collect();
-        if let Ok(parsed) = digits.parse::<usize>()
-            && parsed > 0
-        {
-            width = parsed;
-        }
-        rest = &rest[digits.len()..];
-    }
-
-    // The style operator, if present, occupies the last position on the
-    // specifier, so it is the entire remainder after the width. Matching the
-    // whole remainder (rather than just its first byte) means a malformed spec
-    // with trailing junk — e.g. `1em` — falls back to the default style instead
-    // of silently honoring the first letter and discarding the rest.
-    let style = match rest.trim() {
-        "a" => ColumnStyle::AsciiDoc,
-        "d" => ColumnStyle::Default,
-        "e" => ColumnStyle::Emphasis,
-        "h" => ColumnStyle::Header,
-        "l" => ColumnStyle::Literal,
-        "m" => ColumnStyle::Monospace,
-        "s" => ColumnStyle::Strong,
-        _ => ColumnStyle::Default,
+        end
     };
 
-    TableColumn {
-        width,
-        autowidth,
-        h_align,
-        v_align,
-        style,
+    // Multiplier. A count too large to represent falls back to 1.
+    let mut i = 0;
+    let mut repeat = 1;
+    let digits_end = digits_from(0);
+    if digits_end > 0 && b.get(digits_end) == Some(&b'*') {
+        repeat = spec
+            .get(..digits_end)
+            .and_then(|digits| digits.parse().ok())
+            .unwrap_or(1);
+        i = digits_end + 1;
     }
+
+    let h_align_at = |pos: usize| match b.get(pos) {
+        Some(b'<') => Some(HorizontalAlignment::Left),
+        Some(b'^') => Some(HorizontalAlignment::Center),
+        Some(b'>') => Some(HorizontalAlignment::Right),
+        _ => None,
+    };
+
+    let v_align_at = |pos: usize| match b.get(pos) {
+        Some(b'<') => Some(VerticalAlignment::Top),
+        Some(b'^') => Some(VerticalAlignment::Middle),
+        Some(b'>') => Some(VerticalAlignment::Bottom),
+        _ => None,
+    };
+
+    // Horizontal alignment operator, then the vertical one (introduced by a
+    // dot).
+    let mut h_align = HorizontalAlignment::Left;
+    let mut v_align = VerticalAlignment::Top;
+    if let Some(align) = h_align_at(i) {
+        h_align = align;
+        i += 1;
+        if b.get(i) == Some(&b'.') {
+            i += 1;
+            if let Some(align) = v_align_at(i) {
+                v_align = align;
+                i += 1;
+            }
+        }
+    } else if b.get(i) == Some(&b'.')
+        && let Some(align) = v_align_at(i + 1)
+    {
+        v_align = align;
+        i += 2;
+    }
+
+    // Width: the special value `~` marks the column as autowidth (sized to its
+    // content); otherwise an integer with an optional percent sign.
+    let mut autowidth = false;
+    let mut width = TableColumn::default().width;
+    if b.get(i) == Some(&b'~') {
+        autowidth = true;
+        i += 1;
+    } else {
+        let digits_end = digits_from(i);
+        if digits_end > i {
+            if let Some(parsed) = spec
+                .get(i..digits_end)
+                .and_then(|digits| digits.parse::<usize>().ok())
+                && parsed > 0
+            {
+                width = parsed;
+            }
+            i = digits_end;
+            if b.get(i) == Some(&b'%') {
+                i += 1;
+            }
+        }
+    }
+
+    // Style operator, in the last position.
+    let mut style = ColumnStyle::Default;
+    if let Some(&c) = b.get(i)
+        && c.is_ascii_lowercase()
+    {
+        style = match c {
+            b'a' => ColumnStyle::AsciiDoc,
+            b'e' => ColumnStyle::Emphasis,
+            b'h' => ColumnStyle::Header,
+            b'l' => ColumnStyle::Literal,
+            b'm' => ColumnStyle::Monospace,
+            b's' => ColumnStyle::Strong,
+            _ => ColumnStyle::Default,
+        };
+        i += 1;
+    }
+
+    (i == b.len()).then_some((
+        repeat,
+        TableColumn {
+            width,
+            autowidth,
+            h_align,
+            v_align,
+            style,
+        },
+    ))
 }
 
 /// The span, alignment, and style overrides parsed from a
@@ -2999,12 +3413,26 @@ impl Default for CellSpec {
     }
 }
 
-/// A single PSV cell as located by [`scan_cells`]: the alignment operators from
-/// its specifier together with the raw (untrimmed) span of its content.
-#[derive(Clone, Copy)]
+/// A single PSV cell as located by [`scan_cells`]: its [specifier](CellSpec),
+/// the range of its raw (untrimmed) content in the table's
+/// [text](TableText::as_str), and whether its separator begins a line.
+struct ScannedCell {
+    spec: CellSpec,
+    range: Range<usize>,
+
+    /// `true` when the cell's separator (and any specifier in front of it) is
+    /// preceded on its line only by spaces or tabs.
+    starts_line: bool,
+}
+
+/// A single PSV cell ready to be built: the operators from its specifier, the
+/// raw (untrimmed) span of its content, and, when a line comment was removed
+/// from inside that span, the text that remains (see [`TableText::content`]).
+#[derive(Clone)]
 struct RawCell<'src> {
     spec: CellSpec,
     content: Span<'src>,
+    filtered: Option<String>,
 }
 
 /// The largest number of cells a single duplication factor (`<n>*`) is allowed
@@ -3052,16 +3480,16 @@ fn expand_duplicates(cells: Vec<RawCell<'_>>) -> Vec<RawCell<'_>> {
 
     let mut expanded = Vec::with_capacity(cells.len() + extra);
     for cell in cells {
-        for _ in 0..cell.spec.repeat.min(MAX_DUPLICATION_FACTOR) {
-            expanded.push(cell);
-        }
+        let repeat = cell.spec.repeat.min(MAX_DUPLICATION_FACTOR);
+        expanded.extend(std::iter::repeat_n(cell, repeat));
     }
 
     expanded
 }
 
-/// Scan a region for PSV cell boundaries, returning the [specifier](CellSpec)
-/// and raw (untrimmed) content span of each cell.
+/// Scan a table's [text](TableText::as_str) for PSV cell boundaries,
+/// returning the [specifier](CellSpec), the range of the raw (untrimmed)
+/// content, and the line-start flag of each cell.
 ///
 /// Every unescaped occurrence of the table's `separator` (the vertical bar
 /// (`|`) by default, the exclamation mark (`!`) for a nested table, or any
@@ -3071,8 +3499,9 @@ fn expand_duplicates(cells: Vec<RawCell<'_>>) -> Vec<RawCell<'_>> {
 /// `.>`) only when it parses as one (see [`parse_cell_spec`]) *and* is anchored
 /// at the line start or preceded by whitespace; otherwise the token is ordinary
 /// content of the preceding cell and the separator is a plain boundary (so the
-/// `a` in `|a|b` is content, not a style operator). Content before the first
-/// boundary is ignored.
+/// `a` in `|a|b` is content, not a style operator). Non-blank content before
+/// the first boundary is recovered as a cell of its own, whose range is also
+/// returned so the caller can warn about the missing leading separator.
 ///
 /// A separator immediately preceded by a backslash (e.g. `\|`) is escaped: it
 /// is literal content rather than a boundary, and the backslash is stripped
@@ -3080,11 +3509,7 @@ fn expand_duplicates(cells: Vec<RawCell<'_>>) -> Vec<RawCell<'_>> {
 /// inspected, so `\\|` is also read as an escaped separator — matching
 /// Asciidoctor, whose check is likewise the single-character
 /// `pre_match.end_with? '\'`.
-fn scan_cells<'src>(
-    region: Span<'src>,
-    separator: &str,
-) -> (Vec<RawCell<'src>>, Option<Span<'src>>) {
-    let data = region.data();
+fn scan_cells(data: &str, separator: &str) -> (Vec<ScannedCell>, Option<Range<usize>>) {
     let bytes = data.as_bytes();
     let len = bytes.len();
 
@@ -3092,16 +3517,17 @@ fn scan_cells<'src>(
     // stay safe. (The resolver never produces an empty separator.)
     let sep_len = separator.len().max(1);
 
-    let mut cells: Vec<RawCell<'src>> = vec![];
+    let mut cells: Vec<ScannedCell> = vec![];
 
-    // The content start and specifier of the cell currently being accumulated.
+    // The content start, specifier, and line-start flag of the cell currently
+    // being accumulated.
     let mut content_start: Option<usize> = None;
-
     let mut cur_spec = CellSpec::default();
+    let mut cur_starts_line = false;
 
-    // The span of a cell recovered from content that precedes the first
+    // The range of a cell recovered from content that precedes the first
     // separator (see below); `Some` drives a missing-leading-separator warning.
-    let mut recovered: Option<Span<'src>> = None;
+    let mut recovered: Option<Range<usize>> = None;
 
     let mut i = 0;
     while i < len {
@@ -3111,7 +3537,7 @@ fn scan_cells<'src>(
         {
             // A separator immediately preceded by a backslash is escaped: it is
             // literal content, not a cell boundary. The backslash is stripped
-            // from the rendered cell later (see `TableCell::parse`).
+            // from the cell later (see `TableCell::parse`).
             if i > 0 && bytes.get(i - 1).copied() == Some(b'\\') {
                 i += sep_len;
                 continue;
@@ -3150,35 +3576,49 @@ fn scan_cells<'src>(
                 None => (i, CellSpec::default()),
             };
 
+            // The next cell starts its line when its specifier (or, without
+            // one, its separator) is preceded on the line only by spaces or
+            // tabs.
+            let mut line_start = tok_start;
+            while line_start > 0 && matches!(bytes.get(line_start - 1).copied(), Some(b' ' | b'\t'))
+            {
+                line_start -= 1;
+            }
+            let next_starts_line = spec.is_some()
+                && (line_start == 0 || bytes.get(line_start - 1).copied() == Some(b'\n'));
+
             match content_start {
                 Some(start) => {
-                    // The separating whitespace, included in the slice, is
+                    // The separating whitespace, included in the range, is
                     // trimmed later in `TableCell::parse`.
-                    cells.push(RawCell {
+                    cells.push(ScannedCell {
                         spec: cur_spec,
-                        content: region.slice(start..content_end),
+                        range: start..content_end,
+                        starts_line: cur_starts_line,
                     });
                 }
 
                 None => {
                     // No cell has been opened yet, so this is the table's first
                     // separator. Non-blank content in front of it means the
-                    // first cell is missing its leading
-                    // separator; recover that content
-                    // as the first cell (with the default specifier) and record
-                    // its span so the caller can warn, matching Asciidoctor.
-                    let leading = region.slice(0..content_end);
-                    if !leading.data().trim().is_empty() {
-                        cells.push(RawCell {
+                    // first cell is missing its leading separator; recover that
+                    // content as the first cell (with the default specifier)
+                    // and record its range so the caller can warn, matching
+                    // Asciidoctor.
+                    let leading = data.get(..content_end).unwrap_or_default();
+                    if !leading.trim().is_empty() {
+                        cells.push(ScannedCell {
                             spec: CellSpec::default(),
-                            content: leading,
+                            range: 0..content_end,
+                            starts_line: false,
                         });
-                        recovered = Some(leading);
+                        recovered = Some(0..content_end);
                     }
                 }
             }
 
             cur_spec = next_spec;
+            cur_starts_line = next_starts_line;
             content_start = Some(i + sep_len);
             i += sep_len;
             continue;
@@ -3187,11 +3627,25 @@ fn scan_cells<'src>(
         i += 1;
     }
 
-    if let Some(start) = content_start {
-        cells.push(RawCell {
+    match content_start {
+        Some(start) => cells.push(ScannedCell {
             spec: cur_spec,
-            content: region.slice(start..len),
-        });
+            range: start..len,
+            starts_line: cur_starts_line,
+        }),
+
+        // A table without any separator is recovered the same way: all of its
+        // (non-blank) text is a single cell.
+        None if !data.trim().is_empty() => {
+            cells.push(ScannedCell {
+                spec: CellSpec::default(),
+                range: 0..len,
+                starts_line: false,
+            });
+            recovered = Some(0..len);
+        }
+
+        None => {}
     }
 
     (cells, recovered)
@@ -3314,7 +3768,9 @@ fn parse_cell_spec(token: &str) -> Option<CellSpec> {
         _ => {}
     }
 
-    // Optional vertical alignment operator, introduced by a dot.
+    // Optional vertical alignment operator, introduced by a dot. A dot
+    // directly after a horizontal alignment operator may also stand alone
+    // (`^.`), as Asciidoctor's `CellSpecStartRx` allows.
     let mut v_align = None;
     if b.get(i).copied() == Some(b'.') {
         match b.get(i + 1).copied() {
@@ -3331,6 +3787,10 @@ fn parse_cell_spec(token: &str) -> Option<CellSpec> {
             Some(b'^') => {
                 v_align = Some(VerticalAlignment::Middle);
                 i += 2;
+            }
+
+            _ if h_align.is_some() => {
+                i += 1;
             }
 
             _ => {}
@@ -3387,25 +3847,27 @@ fn parse_cell_spec(token: &str) -> Option<CellSpec> {
 ///   strips the leading whitespace.
 /// * Every other style has all surrounding whitespace removed.
 fn trim_cell_content(s: Span<'_>, style: ColumnStyle) -> Span<'_> {
-    let data = s.data();
+    s.slice(trim_cell_range(s.data(), style))
+}
+
+/// Returns the range of `data` that [`trim_cell_content`] keeps for a cell of
+/// the given `style`.
+fn trim_cell_range(data: &str, style: ColumnStyle) -> Range<usize> {
+    let end = data.trim_end().len();
+    let kept = data.get(..end).unwrap_or_default();
     match style {
-        ColumnStyle::Literal => {
-            let end = data.trim_end().len();
-            s.slice(leading_line_ends_len(&data[..end])..end)
-        }
+        ColumnStyle::Literal => leading_line_ends_len(kept)..end,
 
         ColumnStyle::AsciiDoc => {
-            let end = data.trim_end().len();
-            let start = leading_line_ends_len(&data[..end]);
+            let start = leading_line_ends_len(kept);
             if start > 0 {
-                s.slice(start..end)
+                start..end
             } else {
-                let start = end - data[..end].trim_start().len();
-                s.slice(start..end)
+                (end - kept.trim_start().len())..end
             }
         }
 
-        _ => s.trim_surrounding_whitespace(),
+        _ => trim_range(data, 0..data.len()),
     }
 }
 
@@ -3428,19 +3890,6 @@ fn leading_line_ends_len(data: &str) -> usize {
         }
     }
     start
-}
-
-/// Returns the first non-blank line in `rest`, or `None` when every remaining
-/// line is blank (or `rest` is empty).
-fn first_nonblank_line(mut rest: Span<'_>) -> Option<Span<'_>> {
-    while !rest.is_empty() {
-        let line = rest.take_line();
-        if !line.item.data().trim().is_empty() {
-            return Some(line.item);
-        }
-        rest = line.after;
-    }
-    None
 }
 
 /// Returns `true` when `line` begins a new PSV cell, i.e. it contains the

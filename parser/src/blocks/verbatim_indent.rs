@@ -88,11 +88,12 @@ pub(crate) fn adjust_verbatim_indentation(
 /// Remove the common block indent from `lines`, then indent each non-empty
 /// line by `indent` spaces.
 ///
-/// This follows Asciidoctor: when any non-empty line is flush left there is no
-/// block indent to remove, but a positive `indent` is still prepended to every
-/// non-empty line. (This differs from the include directive's `indent`, which
-/// this crate skips entirely in that case.)
-fn set_block_indent(lines: &mut [String], indent: usize) {
+/// This follows Asciidoctor's `Parser.adjust_indentation!`, which serves both
+/// a verbatim block's `indent` attribute and the include directive's: a line's
+/// indent is measured with Ruby's `lstrip`, so tabs count toward it, and when
+/// any non-empty line is flush left there is no block indent to remove, but a
+/// positive `indent` is still prepended to every non-empty line.
+pub(crate) fn set_block_indent(lines: &mut [String], indent: usize) {
     // This crate keeps a CRLF line ending's carriage return in verbatim
     // content; a line holding nothing else is still an empty line.
     let is_empty = |line: &str| line.strip_suffix('\r').unwrap_or(line).is_empty();

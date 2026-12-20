@@ -48,31 +48,48 @@ impl BreakType {
     /// Returns the type of break that `data`, a full line with any trailing
     /// whitespace removed, describes, or `None` if it isn't a break.
     pub(crate) fn from_line(data: &str) -> Option<Self> {
-        match data {
-            // The `-`/`*` markdown-style thematic breaks are spec-recognized.
-            // Asciidoctor additionally accepts the `_` forms (`___`, `_ _ _`)
-            // to ease Markdown migration, and this crate matches that. Only
-            // exactly three repeating characters count: a run of four or more
-            // underscores (`____`) is a quote block delimiter, so extended `_`
-            // runs are deliberately not matched here (unlike the apostrophe run
-            // handled below).
-            //
-            // Asciidoctor also tolerates 0–3 leading spaces before any of these
-            // markers. This crate intentionally does not: the marker must start
-            // at column 1, consistent with how AsciiDoc treats leading-space
-            // lines generally (they become literal paragraphs). This divergence
-            // is deliberate and settled, not a pending gap.
-            "---" | "- - -" | "***" | "* * *" | "___" | "_ _ _" => Some(Self::Thematic),
-            "<<<" => Some(Self::Page),
+        // A run of three or more apostrophes is a thematic break. The AsciiDoc
+        // language reference documents the canonical `'''` form, but
+        // Asciidoctor recognizes any longer run (`''''`, `'''''`, ...), and
+        // this crate matches that. Likewise, a run of three or more `<` is a
+        // page break (`<<<`, `<<<<`, ...), as Asciidoctor's `ExtLayoutBreakRx`
+        // has it.
+        let is_run_of = |byte: u8| data.len() >= 3 && data.bytes().all(|b| b == byte);
 
-            // A run of three or more apostrophes is a thematic break. The
-            // AsciiDoc language reference documents the canonical `'''` form,
-            // but Asciidoctor recognizes any longer run (`''''`, `'''''`, ...),
-            // and this crate matches that.
-            _ if data.len() >= 3 && data.bytes().all(|b| b == b'\'') => Some(Self::Thematic),
-            _ => None,
+        if is_run_of(b'\'') || is_markdown_thematic_break(data) {
+            Some(Self::Thematic)
+        } else if is_run_of(b'<') {
+            Some(Self::Page)
+        } else {
+            None
         }
     }
+}
+
+/// Returns `true` if `data` is a markdown-style thematic break: exactly three
+/// of the same marker (`-`, `*` or `_`), separated by equal runs of spaces
+/// (`---`, `- - -`, `-  -  -`), as Asciidoctor's `([-*_])( *)\1\2\1` has it.
+///
+/// Only exactly three markers count: a run of four or more underscores
+/// (`____`) is a quote block delimiter, and `- - - -` is not a break.
+///
+/// Asciidoctor also tolerates 0–3 leading spaces before these markers. This
+/// crate intentionally does not: the marker must start at column 1, consistent
+/// with how AsciiDoc treats leading-space lines generally (they become literal
+/// paragraphs). This divergence is deliberate and settled, not a pending gap.
+fn is_markdown_thematic_break(data: &str) -> bool {
+    let Some(marker) = data.chars().next().filter(|c| matches!(c, '-' | '*' | '_')) else {
+        return false;
+    };
+
+    // The marker is one ASCII byte, so slicing past it is on a char boundary.
+    let rest = data.get(1..).unwrap_or_default();
+    let gap = rest.len() - rest.trim_start_matches(' ').len();
+    let unit = format!("{}{marker}", " ".repeat(gap));
+
+    rest.strip_prefix(&unit)
+        .and_then(|rest| rest.strip_prefix(&unit))
+        .is_some_and(str::is_empty)
 }
 
 impl std::fmt::Debug for BreakType {
@@ -152,6 +169,16 @@ impl<'src> IsBlock<'src> for Break<'src> {
             BreakType::Page => "page_break",
         }
         .into()
+    }
+
+    fn resolved_context<'a>(&'a self) -> CowStr<'a>
+    where
+        'src: 'a,
+    {
+        // A style never replaces the context here: a break keeps its context
+        // whatever style it carries, as in Asciidoctor, which reads a break
+        // before it applies a style.
+        self.raw_context()
     }
 
     fn title_source(&self) -> Option<Span<'src>> {
@@ -293,6 +320,44 @@ mod tests {
         // Fewer than three apostrophes is not a thematic break.
         let mut parser = Parser::default();
         assert!(crate::blocks::Break::parse(&BlockMetadata::new("''"), &mut parser).is_none());
+    }
+
+    #[test]
+    fn thematic_break_wider_spacing() {
+        // As in Asciidoctor, the three markers may be separated by any number
+        // of spaces, as long as both gaps are the same width.
+        for line in ["-  -  -", "*   *   *", "_  _  _"] {
+            let mut parser = Parser::default();
+            let mi = crate::blocks::Break::parse(&BlockMetadata::new(line), &mut parser).unwrap();
+            assert_eq!(mi.item.kind(), BreakType::Thematic, "line: {line:?}");
+        }
+
+        // Unequal gaps, mixed markers, and more or fewer than three markers are
+        // not breaks.
+        for line in [
+            "- -  -", "-  - -", "-*-", "- - - -", "--", "-", "-  -", "- - -x",
+        ] {
+            let mut parser = Parser::default();
+            assert!(
+                crate::blocks::Break::parse(&BlockMetadata::new(line), &mut parser).is_none(),
+                "line: {line:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn page_break_extended() {
+        // Asciidoctor recognizes a run of three or more `<` as a page break,
+        // not just the canonical `<<<`.
+        for line in ["<<<<", "<<<<<<<"] {
+            let mut parser = Parser::default();
+            let mi = crate::blocks::Break::parse(&BlockMetadata::new(line), &mut parser).unwrap();
+            assert_eq!(mi.item.kind(), BreakType::Page, "line: {line:?}");
+            assert_eq!(mi.item.raw_context().deref(), "page_break");
+        }
+
+        let mut parser = Parser::default();
+        assert!(crate::blocks::Break::parse(&BlockMetadata::new("<<"), &mut parser).is_none());
     }
 
     #[test]

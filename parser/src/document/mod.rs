@@ -6,7 +6,7 @@ pub use attribute::{Attribute, InterpretedValue};
 
 mod author;
 pub use author::Author;
-pub(crate) use author::{matches_author_pattern, set_author_metadata};
+pub(crate) use author::{set_author_metadata, set_author_metadata_keeping};
 
 mod author_line;
 pub use author_line::{AuthorLine, Authors};

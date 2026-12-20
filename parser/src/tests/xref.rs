@@ -2033,3 +2033,42 @@ mod xrefs_in_titles {
         );
     }
 }
+
+#[test]
+fn explicit_reftext_takes_the_reftext_substitutions() {
+    // Asciidoctor's `apply_reftext_subs`: special characters, quotes and
+    // replacements, applied to an explicit reftext before a cross reference
+    // shows it. A natural cross reference still finds the target by its
+    // (substituted) reference text.
+    let doc = Parser::default().parse(concat!(
+        "[[io,Input & Output]]\n",
+        "para\n",
+        "\n",
+        "[#r,reftext=\"Don't (C) *it*\"]\n",
+        "para\n",
+        "\n",
+        "<<io>> <<r>> <<Input & Output>>\n",
+    ));
+
+    let rendered: Vec<_> = doc
+        .descendant_blocks()
+        .filter_map(|block| match block {
+            Block::Simple(simple) => Some(simple.content().rendered().to_string()),
+            _ => None,
+        })
+        .collect();
+
+    assert_eq!(
+        rendered.last().map(String::as_str),
+        Some(concat!(
+            r##"<a href="#io">Input &amp; Output</a> "##,
+            r##"<a href="#r">Don&#8217;t &#169; <strong>it</strong></a> "##,
+            r##"<a href="#io">Input &amp; Output</a>"##,
+        ))
+    );
+
+    assert_eq!(
+        doc.catalog().entry("io").unwrap().reftext.as_deref(),
+        Some("Input &amp; Output")
+    );
+}

@@ -480,6 +480,17 @@ impl<'src> IsBlock<'src> for ListBlock<'src> {
         "list".into()
     }
 
+    fn resolved_context<'a>(&'a self) -> CowStr<'a>
+    where
+        'src: 'a,
+    {
+        // A style never replaces the context here: a list keeps its context
+        // whatever style it carries (`[quote]` above `. a` is an ordered list
+        // with the style `quote`), as in Asciidoctor, which reads a list before
+        // it applies a style to a paragraph.
+        self.raw_context()
+    }
+
     fn title_source(&self) -> Option<Span<'src>> {
         self.meta.title_source()
     }
@@ -1747,85 +1758,54 @@ mod tests {
     }
 
     #[test]
-    fn orphaned_title_after_continuation_is_discarded() {
-        // Exercises the "If there's block metadata but no block, just discard
-        // it and continue." path in ListItem::parse (circa line 368 of
-        // list_item.rs). A `+` continuation followed by a block title
-        // (`.Title`) and then an empty line means the title is orphaned
-        // (no block immediately follows). The title metadata is
-        // discarded and the subsequent paragraph is parsed as a
-        // continuation block.
+    fn title_after_continuation_survives_one_blank_line() {
+        // As in Asciidoctor, a single blank line between a block title and the
+        // block it decorates doesn't end a list continuation, so the title
+        // stays on the continuation paragraph.
         let list = list_parse("* item one\n+\n.Title\n\nsecond paragraph").unwrap();
 
-        // The list should have one item.
         let mut items = list.item.child_blocks();
         let item = items.next().unwrap();
         assert!(items.next().is_none());
 
-        // The item should have two blocks: the principal text and the
-        // continuation paragraph. The orphaned `.Title` should be discarded.
-        let blocks: Vec<_> = item.child_blocks().collect();
-        assert_eq!(blocks.len(), 2);
+        let blocks: Vec<_> = item
+            .child_blocks()
+            .map(|b| (b.title(), b.rendered_content()))
+            .collect();
 
-        // First block is the principal text.
         assert_eq!(
-            blocks[0],
-            &Block::Simple(SimpleBlock {
-                content: Content {
-                    original: Span {
-                        data: "item one",
-                        line: 1,
-                        col: 3,
-                        offset: 2,
-                    },
-                    rendered: "item one",
-                },
-                source: Span {
-                    data: "item one",
-                    line: 1,
-                    col: 3,
-                    offset: 2,
-                },
-                style: SimpleBlockStyle::Paragraph,
-                title_source: None,
-                title: None,
-                caption: None,
-                number: None,
-                anchor: None,
-                anchor_reftext: None,
-                attrlist: None,
-            })
+            blocks,
+            vec![
+                (None, Some("item one")),
+                (Some("Title"), Some("second paragraph"))
+            ]
+        );
+    }
+
+    #[test]
+    fn orphaned_title_after_continuation_is_discarded() {
+        // Two blank lines, though, detach the paragraph below from the list
+        // item. The title is left without a block and is discarded.
+        let doc = crate::Parser::default().parse("* item one\n+\n.Title\n\n\nsecond paragraph");
+
+        let top: Vec<_> = doc
+            .child_blocks()
+            .map(|b| (b.raw_context().to_string(), b.title()))
+            .collect();
+
+        assert_eq!(
+            top,
+            vec![("list".to_owned(), None), ("paragraph".to_owned(), None)]
         );
 
-        // Second block is the continuation paragraph (no title attached).
-        assert_eq!(
-            blocks[1],
-            &Block::Simple(SimpleBlock {
-                content: Content {
-                    original: Span {
-                        data: "second paragraph",
-                        line: 5,
-                        col: 1,
-                        offset: 21,
-                    },
-                    rendered: "second paragraph",
-                },
-                source: Span {
-                    data: "second paragraph",
-                    line: 5,
-                    col: 1,
-                    offset: 21,
-                },
-                style: SimpleBlockStyle::Paragraph,
-                title_source: None,
-                title: None,
-                caption: None,
-                number: None,
-                anchor: None,
-                anchor_reftext: None,
-                attrlist: None,
-            })
-        );
+        let item = doc
+            .child_blocks()
+            .next()
+            .unwrap()
+            .child_blocks()
+            .next()
+            .unwrap();
+        assert_eq!(item.child_blocks().count(), 1);
     }
 
     #[test]

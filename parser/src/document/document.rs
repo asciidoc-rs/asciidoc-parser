@@ -8,7 +8,8 @@ use crate::{
     HasSpan, Parser, Span,
     attributes::Attrlist,
     blocks::{
-        Block, ContentModel, IsBlock, IsBlockSealed, Preamble, parse_utils::parse_blocks_until,
+        Block, ContentModel, IsBlock, IsBlockSealed, Preamble, SectionType,
+        parse_utils::parse_blocks_until,
     },
     content::SubstitutionGroup,
     document::{
@@ -186,6 +187,11 @@ impl Document {
             // `Parser::unlock_flexible_attributes`).
             parser.unlock_flexible_attributes();
 
+            // The document title has been derived from any `title` entry, so
+            // the body no longer sees the attribute (Asciidoctor deletes it
+            // before converting the body).
+            parser.remove_title_attribute();
+
             let mut maw_blocks = parse_blocks_until(after_header, |_, _| false, parser);
 
             if !maw_blocks.warnings.is_empty() {
@@ -261,7 +267,14 @@ impl Document {
                 for (index, block) in blocks.iter().enumerate() {
                     match block {
                         Block::DocumentAttribute(_) => (),
-                        Block::Section(_) => {
+
+                        // A discrete heading is an ordinary block, not a
+                        // section: it neither ends the preamble nor, on its
+                        // own, causes one to be created (Asciidoctor keeps a
+                        // preamble only when a real section follows it).
+                        Block::Section(section)
+                            if section.section_type() != SectionType::Discrete =>
+                        {
                             if has_content_blocks {
                                 preamble_split_index = Some(index);
                             }
@@ -1133,6 +1146,8 @@ mod tests {
 
     #[test]
     fn only_spaces() {
+        // Trailing whitespace is removed from every line before parsing, so a
+        // document holding only spaces is an empty document.
         assert_eq!(
             Parser::default().parse("    "),
             Document {
@@ -1146,8 +1161,8 @@ mod tests {
                     source: Span {
                         data: "",
                         line: 1,
-                        col: 5,
-                        offset: 4
+                        col: 1,
+                        offset: 0
                     },
                 },
                 source: Span {
@@ -1487,6 +1502,79 @@ mod tests {
                 catalog: Catalog::default(),
             }
         );
+    }
+
+    #[test]
+    fn a_discrete_heading_does_not_create_a_preamble() {
+        // A discrete heading is an ordinary block: with no real section in the
+        // document, the content before it is not wrapped in a preamble
+        // (#1635).
+        let doc = Parser::default().parse("= Title\n\nintro\n\n[discrete]\n== Not a section\n");
+
+        let contexts: Vec<_> = doc
+            .child_blocks()
+            .map(|b| b.raw_context().to_string())
+            .collect();
+
+        assert_eq!(contexts, ["paragraph", "floating_title"]);
+    }
+
+    #[test]
+    fn a_discrete_heading_stays_in_the_preamble() {
+        // Nor does a discrete heading end the preamble: everything up to the
+        // first real section belongs to it.
+        let doc = Parser::default()
+            .parse("= Title\n\nintro\n\n[discrete]\n== Heading\n\nmore\n\n== Section\n\nbody");
+
+        let blocks: Vec<_> = doc.child_blocks().collect();
+        assert_eq!(blocks.len(), 2);
+
+        let preamble = blocks.first().unwrap();
+        assert_eq!(preamble.raw_context().as_ref(), "preamble");
+        assert_eq!(blocks.last().unwrap().raw_context().as_ref(), "section");
+
+        let preamble: Vec<_> = preamble
+            .child_blocks()
+            .map(|b| b.raw_context().to_string())
+            .collect();
+
+        assert_eq!(preamble, ["paragraph", "floating_title", "paragraph"]);
+    }
+
+    #[test]
+    fn title_attribute_is_removed_before_the_body() {
+        // A `title` entry sets the document title, but Asciidoctor removes the
+        // attribute before it converts the body, so `{title}` in body text is
+        // unresolved unless the body sets it again (#1672, item 11).
+        let doc =
+            Parser::default().parse("= T\n:title: Override\n\n{title}\n\n:title: B\n\n{title}");
+
+        assert_eq!(doc.doctitle(), Some("Override"));
+
+        let texts: Vec<_> = doc
+            .child_blocks()
+            .filter_map(|b| b.rendered_content())
+            .collect();
+
+        assert_eq!(texts, ["{title}", "B"]);
+        assert_eq!(doc.attribute_value("title"), InterpretedValue::Value("B"));
+    }
+
+    #[test]
+    fn api_locked_title_attribute_is_removed_but_stays_locked() {
+        let doc = Parser::default()
+            .with_intrinsic_attribute("title", "API", ModificationContext::ApiOnly)
+            .parse("= T\n\n{title}\n\n:title: B\n\n{title}");
+
+        assert_eq!(doc.doctitle(), Some("API"));
+
+        let texts: Vec<_> = doc
+            .child_blocks()
+            .filter_map(|b| b.rendered_content())
+            .collect();
+
+        assert_eq!(texts, ["{title}", "{title}"]);
+        assert!(!doc.is_attribute_set("title"));
     }
 
     #[test]

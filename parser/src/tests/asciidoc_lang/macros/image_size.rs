@@ -72,7 +72,7 @@ image::flower.jpg[Flower,640,480]
                             ElementAttribute {
                                 name: None,
                                 value: "Flower",
-                                shorthand_items: &["Flower"],
+                                shorthand_items: &[],
                             },
                             ElementAttribute {
                                 name: None,

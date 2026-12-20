@@ -30,12 +30,15 @@ pub enum SubstitutionGroup {
     /// The header substitution group is applied to metadata lines (author and
     /// revision information) in the document header. It’s also applied to the
     /// values of attribute entries, regardless of whether those entries are
-    /// defined in the document header or body. Only special characters,
-    /// attribute references, and the inline pass macro are replaced in elements
-    /// that fall under the header group.
+    /// defined in the document header or body. Only special characters and
+    /// attribute references are replaced in elements that fall under the header
+    /// group; any other markup, an inline passthrough included, is left as
+    /// written.
     ///
-    /// You can use the inline pass macro in attribute entries to customize the
-    /// substitution types applied to the attribute’s value.
+    /// An attribute entry whose value is *entirely* an inline pass macro
+    /// (`:name: pass:q[…]`) can customize the substitution types applied to
+    /// the attribute’s value. The attribute entry handles that form itself,
+    /// not this group.
     Header,
 
     /// Literal, listing, and source blocks are processed using the verbatim
@@ -108,7 +111,29 @@ impl SubstitutionGroup {
     /// [Custom substitutions]: https://docs.asciidoctor.org/asciidoc/latest/pass/pass-macro/#custom-substitutions
     pub(crate) fn from_custom_string(
         start_from: Option<&Self>,
+        custom: &str,
+    ) -> (Self, Vec<String>) {
+        Self::resolve_custom(start_from, custom, false)
+    }
+
+    /// [`from_custom_string`](Self::from_custom_string) for a **block**'s
+    /// `subs` attribute.
+    ///
+    /// The one difference is the single-letter shorthands (`q`, `a`, `n`, `v`,
+    /// …): Asciidoctor's `resolve_subs` recognizes them only for inline
+    /// passthroughs (`type == :inline`), so on a block each one is an
+    /// unrecognized name, reported and skipped like any other.
+    pub(crate) fn from_custom_block_string(
+        start_from: Option<&Self>,
+        custom: &str,
+    ) -> (Self, Vec<String>) {
+        Self::resolve_custom(start_from, custom, true)
+    }
+
+    fn resolve_custom(
+        start_from: Option<&Self>,
         mut custom: &str,
+        block: bool,
     ) -> (Self, Vec<String>) {
         custom = custom.trim();
 
@@ -116,11 +141,11 @@ impl SubstitutionGroup {
             return (Self::None, vec![]);
         }
 
-        if custom == "n" || custom == "normal" {
+        if custom == "normal" || (!block && custom == "n") {
             return (Self::Normal, vec![]);
         }
 
-        if custom == "v" || custom == "verbatim" {
+        if custom == "verbatim" || (!block && custom == "v") {
             return (Self::Verbatim, vec![]);
         }
 
@@ -175,30 +200,40 @@ impl SubstitutionGroup {
             // contributes its constituent steps like any other token. This
             // matches Asciidoctor's `resolve_subs`, where every key resolves
             // to an array of substitutions before the modifier is applied.
-            let resolved: &[SubstitutionStep] = match step {
-                "none" => &[],
-                "n" | "normal" => NORMAL_STEPS,
-                "v" | "verbatim" => VERBATIM_STEPS,
-                "c" | "specialcharacters" | "specialchars" => {
-                    &[SubstitutionStep::SpecialCharacters]
-                }
-                "q" | "quotes" => &[SubstitutionStep::Quotes],
-                "a" | "attributes" => &[SubstitutionStep::AttributeReferences],
-                "r" | "replacements" => &[SubstitutionStep::CharacterReplacements],
-                "m" | "macros" => &[SubstitutionStep::Macros],
-                "p" | "post_replacements" => &[SubstitutionStep::PostReplacement],
-                "callouts" => &[SubstitutionStep::Callouts],
-                _ => {
-                    // Removing an unrecognized name is a no-op rather than an
-                    // error: in Asciidoctor's `resolve_subs`, a `-` modifier
-                    // never adds the name to the candidate list, so it is
-                    // never reported as invalid.
-                    if !subtract {
-                        invalid.push(step.to_owned());
+            //
+            // A single-letter shorthand is not a substitution name on a block
+            // (Asciidoctor resolves `SUB_HINTS` only for inline passthroughs),
+            // so there it is treated like any other unrecognized name.
+            let recognized: Option<&[SubstitutionStep]> = if block && step.len() == 1 {
+                None
+            } else {
+                match step {
+                    "none" => Some(&[]),
+                    "n" | "normal" => Some(NORMAL_STEPS),
+                    "v" | "verbatim" => Some(VERBATIM_STEPS),
+                    "c" | "specialcharacters" | "specialchars" => {
+                        Some(&[SubstitutionStep::SpecialCharacters])
                     }
-
-                    continue;
+                    "q" | "quotes" => Some(&[SubstitutionStep::Quotes]),
+                    "a" | "attributes" => Some(&[SubstitutionStep::AttributeReferences]),
+                    "r" | "replacements" => Some(&[SubstitutionStep::CharacterReplacements]),
+                    "m" | "macros" => Some(&[SubstitutionStep::Macros]),
+                    "p" | "post_replacements" => Some(&[SubstitutionStep::PostReplacement]),
+                    "callouts" => Some(&[SubstitutionStep::Callouts]),
+                    _ => None,
                 }
+            };
+
+            let Some(resolved) = recognized else {
+                // Removing an unrecognized name is a no-op rather than an
+                // error: in Asciidoctor's `resolve_subs`, a `-` modifier
+                // never adds the name to the candidate list, so it is
+                // never reported as invalid.
+                if !subtract {
+                    invalid.push(step.to_owned());
+                }
+
+                continue;
             };
 
             if prepend {
@@ -570,7 +605,11 @@ impl SubstitutionGroup {
             }
 
             if let Some(subs) = attrlist.named_attribute("subs").map(|attr| attr.value()) {
-                let (sub_group, invalid) = Self::from_custom_string(Some(self), subs);
+                // Asciidoctor's `resolve_subs` starts an incremental list from
+                // the block's own default substitutions, which are those of the
+                // style it masquerades as (verbatim for `[source]`, none for
+                // `[pass]`), not the paragraph's original normal group.
+                let (sub_group, invalid) = Self::from_custom_block_string(Some(&result), subs);
 
                 if !invalid.is_empty()
                     && let Some(parser) = parser
@@ -675,6 +714,55 @@ mod tests {
             strings::CowStr,
             tests::prelude::*,
         };
+
+        #[test]
+        fn block_rejects_single_letter_shorthands() {
+            // Asciidoctor resolves the single-letter shorthands only for
+            // inline passthroughs; on a block each is an unrecognized name.
+            assert_eq!(
+                SubstitutionGroup::from_custom_block_string(None, "q,attributes"),
+                (
+                    SubstitutionGroup::Custom(vec![SubstitutionStep::AttributeReferences]),
+                    vec!["q".to_owned()]
+                )
+            );
+
+            assert_eq!(
+                SubstitutionGroup::from_custom_block_string(None, "n"),
+                (SubstitutionGroup::Custom(vec![]), vec!["n".to_owned()])
+            );
+
+            assert_eq!(
+                SubstitutionGroup::from_custom_block_string(None, "v"),
+                (SubstitutionGroup::Custom(vec![]), vec!["v".to_owned()])
+            );
+
+            // The full names still resolve.
+            assert_eq!(
+                SubstitutionGroup::from_custom_block_string(None, "normal"),
+                (SubstitutionGroup::Normal, vec![])
+            );
+
+            assert_eq!(
+                SubstitutionGroup::from_custom_block_string(None, "verbatim"),
+                (SubstitutionGroup::Verbatim, vec![])
+            );
+
+            // Removing one is a quiet no-op.
+            assert_eq!(
+                SubstitutionGroup::from_custom_block_string(
+                    Some(&SubstitutionGroup::Verbatim),
+                    "-c"
+                ),
+                (
+                    SubstitutionGroup::Custom(vec![
+                        SubstitutionStep::SpecialCharacters,
+                        SubstitutionStep::Callouts
+                    ]),
+                    vec![]
+                )
+            );
+        }
 
         #[test]
         fn empty() {
@@ -1665,6 +1753,21 @@ mod tests {
             SubstitutionGroup::Header.apply(&mut content, &p, None);
             assert!(!content.is_empty());
             assert_eq!(content.rendered, CowStr::from("[#id]#a few words#"));
+        }
+
+        #[test]
+        fn ignores_passthroughs() {
+            // Asciidoctor's `HEADER_SUBS` are special characters and attribute
+            // references only, so a passthrough is not extracted (#1661).
+            let mut content = Content::from_span(crate::Span::new(
+                "C++ and C++11, +++<br>+++, pass:[*b*], stem:[a]",
+            ));
+            let p = Parser::default();
+            SubstitutionGroup::Header.apply(&mut content, &p, None);
+            assert_eq!(
+                content.rendered,
+                CowStr::from("C++ and C++11, +++&lt;br&gt;+++, pass:[*b*], stem:[a]")
+            );
         }
     }
 
