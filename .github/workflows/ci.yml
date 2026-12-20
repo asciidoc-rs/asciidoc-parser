@@ -92,6 +92,31 @@ jobs:
       - name: Run tests
         run: cargo +nightly test -Z direct-minimal-versions --all-targets --all-features
 
+  doc_tests:
+    name: Doc tests
+
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Install Rust toolchain
+        uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8 # master
+        with:
+          toolchain: stable
+
+      - name: Cache Rust dependencies
+        uses: Swatinem/rust-cache@258712b0b7b1ddf8bddc9fc3b0faca682b2736c3 # v2.9.2
+
+      # Neither unit test job runs the examples in the documentation:
+      # `cargo llvm-cov` leaves doc tests out unless given its unstable
+      # `--doctests` flag, and `--all-targets` selects every kind of target
+      # except them. Running them in a job of their own keeps them out of the
+      # coverage that the unit test job reports to Codecov.
+      - name: Run doc tests
+        run: cargo test --workspace --all-features --doc
+
   publish-preflight:
     name: Preflight crate publish
 
