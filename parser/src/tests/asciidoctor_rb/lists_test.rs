@@ -11488,8 +11488,11 @@ mod callout_lists {
         assert_xpath(&doc, "//dl//b", 0);
         assert_output_contains(&doc, "bar &lt;1&gt;");
 
-        // The `<1> ...` line below is recognized as a callout list item.
+        // The `<1> ...` line below is recognized as a callout list item. A
+        // callout list doesn't nest below a blank line, so it ends the
+        // description list rather than becoming part of its item (issue #1634).
         assert_xpath(&doc, "//ol/li", 1);
+        assert_xpath(&doc, "//dl//ol", 0);
         assert_output_contains(&doc, "Not pointing to a callout");
 
         // ...but it points at a callout that does not exist. Asciidoctor logs
@@ -11530,8 +11533,11 @@ mod callout_lists {
         assert_xpath(&doc, "//ul//b", 0);
         assert_output_contains(&doc, "foo\nbar &lt;1&gt;");
 
-        // The `<1> ...` line below is recognized as a callout list item.
+        // The `<1> ...` line below is recognized as a callout list item. A
+        // callout list doesn't nest below a blank line, so it ends the outline
+        // list rather than becoming part of its item (issue #1634).
         assert_xpath(&doc, "//ol/li", 1);
+        assert_xpath(&doc, "//ul//ol", 0);
         assert_output_contains(&doc, "Not pointing to a callout");
 
         // ...but it points at a callout that does not exist (surfaced as a
