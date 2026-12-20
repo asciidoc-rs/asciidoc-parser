@@ -12,7 +12,7 @@ use crate::{
     },
     inlines::InlineNode,
     internal::{debug::DebugSliceReference, opaque_iter::opaque_slice_iter},
-    parser::DeferredWarning,
+    parser::{DeferredWarning, remap_attr_name},
     span::MatchedItem,
     strings::CowStr,
     warnings::{MatchAndWarnings, Warning, WarningKind},
@@ -154,6 +154,13 @@ impl<'src> Header<'src> {
             } else if line.starts_with(':')
                 && let Some(attr) = Attribute::parse(source, parser)
             {
+                // The name the entry's attribute is stored under, which is how
+                // an entry names it: `:Author Initials:` is an entry for
+                // `authorinitials`. The entries singled out below are
+                // recognized by it, as in Asciidoctor, which acts on the
+                // stored attributes alone.
+                let stored_name = remap_attr_name(attr.item.name().data());
+
                 // Track an explicit `:authorinitials:` entry so a `:author:`
                 // entry (whether it precedes or follows this one) does not
                 // overwrite it with initials re-derived from the author's name.
@@ -161,12 +168,7 @@ impl<'src> Header<'src> {
                 // single `author`; an empty value (`:authorinitials:`) still
                 // counts as explicit, only an unset (`:authorinitials!:`) does
                 // not.
-                if attr
-                    .item
-                    .name()
-                    .data()
-                    .eq_ignore_ascii_case("authorinitials")
-                {
+                if stored_name == "authorinitials" {
                     authorinitials_from_entry =
                         !matches!(attr.item.value(), InterpretedValue::Unset);
                 }
@@ -192,7 +194,7 @@ impl<'src> Header<'src> {
                 // keeps the original raw-value partitioning, so every other
                 // form is unchanged.
                 let mut author_name_override: Option<String> = None;
-                if attr.item.name().data().eq_ignore_ascii_case("author")
+                if stored_name == "author"
                     && let Some(raw_value) = attr.item.raw_value()
                     && let Some(author) = Author::parse_from_entry(
                         raw_value.data(),
@@ -258,7 +260,7 @@ impl<'src> Header<'src> {
                 // to override the implicit section title
                 // (resolved after the header is fully parsed;
                 // see below).
-                if title.is_some() && attr.item.name().data().eq_ignore_ascii_case("doctitle") {
+                if title.is_some() && stored_name == "doctitle" {
                     doctitle_entry_after_title = true;
                 }
 
@@ -2399,6 +2401,77 @@ mod tests {
             .collect();
 
         assert_eq!(texts, [": remark only", "{revremark}"]);
+    }
+
+    #[test]
+    fn authorinitials_entry_is_known_by_its_stored_name() {
+        // An entry names an attribute by the name it is stored under, however
+        // the entry spells it, so `:Author Initials:` gives `authorinitials`
+        // explicitly and an `:author:` entry does not derive the initials
+        // again. Each expectation is Asciidoctor's.
+        assert_eq!(
+            body_text("= T\n:Author Initials: XX\n:author: Jane Doe\n\n{authorinitials}"),
+            "XX"
+        );
+
+        // An empty value is explicit too.
+        assert_eq!(
+            body_text("= T\n:Author Initials:\n:author: Jane Doe\n\nx{authorinitials}x"),
+            "xx"
+        );
+
+        // An entry that was unset again is not.
+        assert_eq!(
+            body_text(
+                "= T\n:Author Initials: XX\n:!Author Initials:\n:author: Jane Doe\n\n{authorinitials}"
+            ),
+            "JD"
+        );
+    }
+
+    #[test]
+    fn author_entry_is_known_by_its_stored_name() {
+        // `:Aut hor:` is an entry for `author`, so the name parts follow from
+        // it and it counts as the document's author. Each expectation is
+        // Asciidoctor's.
+        assert_eq!(
+            body_text(
+                "= T\n:Aut hor: Jane Q Doe\n\n{author} / {firstname} / {middlename} / {lastname} / {authorinitials} / {authors} / {authorcount}"
+            ),
+            "Jane Q Doe / Jane / Q / Doe / JQD / Jane Q Doe / 1"
+        );
+
+        // The `author` attribute is rebuilt from the name parts, as it is for
+        // an entry spelled `:author:`.
+        assert_eq!(
+            body_text(
+                "= T\n:Author.: Ann_Marie De_La_Cruz\n\n{author} / {firstname} / {lastname} / {authorinitials}"
+            ),
+            "Ann Marie De La Cruz / Ann Marie / De La Cruz / AD"
+        );
+
+        // Below the author line, the entry replaces the line's author.
+        assert_eq!(
+            body_text(
+                "= T\nZ W <z@w>\n:Aut hor: X Y\n\n{author} / {firstname} / {lastname} / {authorinitials} / {authors} / {email}"
+            ),
+            "X Y / X / Y / XY / X Y / z@w"
+        );
+    }
+
+    #[test]
+    fn doctitle_entry_is_known_by_its_stored_name() {
+        // `:Doc Title:` is an entry for `doctitle`, so below the title line
+        // it overrides the document title, as in Asciidoctor.
+        let doc = Parser::default().parse("= T\n:Doc Title: Other\n\n{doctitle}");
+
+        assert_eq!(doc.header().title(), Some("Other"));
+        assert_eq!(doc.doctitle(), Some("Other"));
+
+        assert_eq!(
+            doc.child_blocks().last().unwrap().rendered_content(),
+            Some("Other")
+        );
     }
 
     #[test]
