@@ -2540,7 +2540,10 @@ fn parse_asciidoc_cell_header_lines<'src>(source: Span<'src>, parser: &mut Parse
         return source;
     };
 
-    AuthorLine::parse(author.item, parser);
+    // Nothing is kept from an entry of the cell's own: the author line is
+    // read only directly below the title, so no such entry can come before
+    // it. (What the cell inherited is kept by its attribute locks.)
+    AuthorLine::parse_keeping(author.item, parser, |_| false);
 
     let Some(revision) = metadata_line(author.after) else {
         return author.after;
