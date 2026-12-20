@@ -655,14 +655,15 @@ pub struct Parser {
     /// with only a shared reference).
     datetime_context: RefCell<Option<DatetimeContext>>,
 
-    /// The `doctitle` attribute value an implicit `= Title` line set, paired
-    /// with that title's fully substituted text: the text a cross reference to
-    /// the document as a whole (`<<#>>`) shows while the attribute still holds
-    /// that value. The attribute carries the title with only the header
-    /// substitutions applied (see `doctitle_attribute_value` in
-    /// `document::header`), which is not what the reference shows. Reset at
-    /// the start of every parse.
-    implicit_doctitle: Option<(String, String)>,
+    /// The `doctitle` attribute value that goes with the document title,
+    /// paired with that title's fully substituted text: the text a cross
+    /// reference to the document as a whole (`<<#>>`) shows while the
+    /// attribute still holds that value. The attribute carries the title with
+    /// only the header substitutions applied, whether an implicit `= Title`
+    /// line set it (see `doctitle_attribute_value` in `document::header`) or
+    /// its own value supplies the title, which is not what the reference
+    /// shows. Reset at the start of every parse.
+    rendered_doctitle: Option<(String, String)>,
 
     /// While an AsciiDoc table cell is parsed, the title of the outermost
     /// document as [`reference_title`](Self::reference_title) gives it (the
@@ -811,7 +812,7 @@ impl Default for Parser {
             reference_time: None,
             input_mtime: None,
             datetime_context: RefCell::new(None),
-            implicit_doctitle: None,
+            rendered_doctitle: None,
             root_reference_title: None,
         }
     }
@@ -983,7 +984,7 @@ impl Parser {
         // capture so each parse sees a fresh "now"; a parse that never
         // references one does no datetime work.
         *self.datetime_context.borrow_mut() = None;
-        self.implicit_doctitle = None;
+        self.rendered_doctitle = None;
 
         // Strip a leading UTF-8 byte-order mark (U+FEFF), which is valid but
         // non-content in a UTF-8 document. Left in place it becomes the first
@@ -3338,27 +3339,28 @@ impl Parser {
     }
 
     /// Records the text a cross reference to the whole document shows for the
-    /// implicit document title whose `doctitle` attribute value is
-    /// `attribute_value` (see [`implicit_doctitle`](Self::implicit_doctitle)).
+    /// document title whose `doctitle` attribute value is `attribute_value`
+    /// (see [`rendered_doctitle`](Self::rendered_doctitle)).
     pub(crate) fn set_doctitle_reference_text(&mut self, attribute_value: &str, rendered: &str) {
-        self.implicit_doctitle = Some((attribute_value.to_string(), rendered.to_string()));
+        self.rendered_doctitle = Some((attribute_value.to_string(), rendered.to_string()));
     }
 
     /// The fully substituted document title, when the `doctitle` attribute
-    /// still holds `attribute_value`, the value the implicit title set.
-    /// `None` for a `doctitle` that came from anywhere else, which a reference
-    /// shows as it stands.
+    /// still holds `attribute_value`, the value that goes with the title.
+    /// `None` for a `doctitle` that has been given another value since (by an
+    /// entry in the body, say), which a reference shows as it stands.
     pub(crate) fn doctitle_reference_text(&self, attribute_value: &str) -> Option<&str> {
-        self.implicit_doctitle
+        self.rendered_doctitle
             .as_ref()
             .filter(|(value, _)| value == attribute_value)
             .map(|(_, rendered)| rendered.as_str())
     }
 
     /// The title a cross reference to the document as a whole shows: the
-    /// `doctitle` attribute, or the fully substituted title when an implicit
-    /// title set it (see [`doctitle_reference_text`]). `None` when the
-    /// document has no title.
+    /// fully substituted title that goes with the `doctitle` attribute's
+    /// value (see [`doctitle_reference_text`]), or that value itself once the
+    /// attribute has been given another. `None` when the document has no
+    /// title.
     ///
     /// Inside an AsciiDoc table cell this is still the title of the outermost
     /// document, which is what such a reference names in Asciidoctor
@@ -3410,14 +3412,14 @@ impl Parser {
         }
 
         HiddenDocumentTitle {
-            implicit_doctitle: self.implicit_doctitle.take(),
+            rendered_doctitle: self.rendered_doctitle.take(),
             outermost,
         }
     }
 
     /// Ends what [`hide_document_title`](Self::hide_document_title) began.
     pub(crate) fn restore_document_title(&mut self, hidden: HiddenDocumentTitle) {
-        self.implicit_doctitle = hidden.implicit_doctitle;
+        self.rendered_doctitle = hidden.rendered_doctitle;
 
         if hidden.outermost {
             self.root_reference_title = None;
@@ -4112,10 +4114,10 @@ pub(crate) fn remap_attr_name<N: AsRef<str>>(raw_attr_name: N) -> String {
 /// What [`Parser::hide_document_title`] set aside for the duration of an
 /// AsciiDoc table cell.
 pub(crate) struct HiddenDocumentTitle {
-    /// The enclosing document's implicit-title record (see
-    /// `Parser::implicit_doctitle`), which the cell's own title replaces
+    /// The enclosing document's rendered-title record (see
+    /// `Parser::rendered_doctitle`), which the cell's own title replaces
     /// while the cell is parsed.
-    implicit_doctitle: Option<(String, String)>,
+    rendered_doctitle: Option<(String, String)>,
 
     /// Whether the cell is not itself inside another cell, so that ending it
     /// leaves the outermost document.

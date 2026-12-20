@@ -2876,6 +2876,34 @@ mod asciidoc_cell_header {
     }
 
     #[test]
+    fn doctitle_entry_is_substituted_in_the_shown_title_only() {
+        // As in the header of a top-level document, the title that a
+        // `:doctitle:` entry supplies is the entry's value with the title
+        // substitutions applied, against the attributes the cell's header
+        // ends up with. Each expectation is Asciidoctor's.
+        for (header, title, attribute) in [
+            (
+                ":doctitle: Cell *Title* {foo}",
+                "Cell <strong>Title</strong> bar",
+                "T=Cell *Title* {foo}",
+            ),
+            (
+                "= Cell\n:doctitle: Other *Title* {foo}",
+                "Other <strong>Title</strong> bar",
+                "T=Other *Title* {foo}",
+            ),
+        ] {
+            let source =
+                format!("|===\na|{header}\n:showtitle:\n:foo: bar\n\nT={{doctitle}}\n|===");
+
+            with_cell(&source, |cell| {
+                assert_eq!(cell.title(), Some(title), "{header}");
+                assert_eq!(last_text(cell), attribute, "{header}");
+            });
+        }
+    }
+
+    #[test]
     fn reference_to_the_document_from_a_cell_names_the_outermost_document() {
         // The cell's own title is not the title of the document that the
         // reference leads to.

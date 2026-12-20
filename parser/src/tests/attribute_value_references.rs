@@ -318,10 +318,17 @@ mod doctitle {
     }
 
     #[test]
-    fn a_doctitle_entry_overriding_the_title_is_shown_as_it_stands() {
-        let doc = Parser::default().parse("= Doc *Title*\n:doctitle: Other\n\n<<#>> {doctitle}");
+    fn a_doctitle_entry_overriding_the_title_is_shown_converted_too() {
+        // The entry's value is the title once the title substitutions have
+        // been applied to it, and that is what the reference shows (sanitized,
+        // as above). The attribute keeps the value as typed.
+        let doc =
+            Parser::default().parse("= Doc *Title*\n:doctitle: *Other* (C)\n\n<<#>> {doctitle}");
 
-        assert_eq!(rendered(&doc), [r##"<a href="#">Other</a> Other"##]);
+        assert_eq!(
+            rendered(&doc),
+            [r##"<a href="#">Other &#169;</a> *Other* &#169;"##]
+        );
     }
 
     #[test]
