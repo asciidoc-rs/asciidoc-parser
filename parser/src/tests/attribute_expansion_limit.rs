@@ -321,6 +321,38 @@ fn a_refusal_in_a_block_reference_text_is_reported_at_the_block() {
 }
 
 #[test]
+fn a_refusal_in_a_reference_to_the_document_is_reported_at_its_content() {
+    // A reference to the whole document (`<<#>>`) substitutes the document's
+    // reference text each time it is built, inside the build of the content it
+    // is written in. The incidental warnings of that build are discarded, so
+    // the refusal is reported as one of its own diagnostics, at the content.
+    // (The later reference is in a paragraph of its own: one in the same
+    // paragraph would be charged first, by the attributes step, which runs
+    // before the macros step builds the reference.)
+    let doc = parser_with_limit("1")
+        .with_intrinsic_attribute(
+            "reftext",
+            "[.{role}]#styled#",
+            ModificationContext::Anywhere,
+        )
+        .with_intrinsic_attribute("role", "wide", ModificationContext::Anywhere)
+        .parse("= Doc Title\n\nsee <<#>>\n\nand {role}");
+
+    assert_eq!(
+        rendered_paragraphs(&doc),
+        [
+            r##"see <a href="#"><span class="{role}">styled</span></a>"##,
+            "and {role}"
+        ]
+    );
+
+    assert_eq!(
+        expansion_warning_locations(&doc),
+        [("see <<#>>".to_owned(), 3)]
+    );
+}
+
+#[test]
 fn a_rolled_back_look_ahead_refunds_what_it_spent() {
     let parser = parser_with_limit("10");
 

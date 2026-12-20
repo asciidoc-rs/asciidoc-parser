@@ -678,7 +678,27 @@ pub(crate) fn substitute_attributes_in_reftext<'src>(
 ///   literal, and this warning is the only report of why. `location` is the
 ///   source of the element the reference text names: for a block or a section,
 ///   the span a duplicate ID is reported at; for the document, its header.
+///
+/// The warning is recorded as a substitution warning, which is right for a
+/// reference text substituted as its ID is registered, outside any inline
+/// build. Inside one, that channel is discarded as incidental; a caller there
+/// uses [`apply_reftext_subs_reporting`] to report it as the build's own
+/// diagnostic.
 pub(crate) fn apply_reftext_subs(text: &str, location: Span<'_>, parser: &Parser) -> String {
+    apply_reftext_subs_reporting(text, parser, |warning| {
+        parser.record_substitution_warning(location, warning);
+    })
+}
+
+/// [`apply_reftext_subs`], handing the expansion-limit warning, if
+/// substituting `text` is where the budget runs out, to `report` rather than
+/// recording it. Every other warning the substitutions record is discarded, as
+/// there.
+pub(crate) fn apply_reftext_subs_reporting(
+    text: &str,
+    parser: &Parser,
+    report: impl FnOnce(WarningKind),
+) -> String {
     let group = SubstitutionGroup::Custom(vec![
         SubstitutionStep::SpecialCharacters,
         SubstitutionStep::Quotes,
@@ -706,7 +726,7 @@ pub(crate) fn apply_reftext_subs(text: &str, location: Span<'_>, parser: &Parser
         });
 
     if let Some(deferred) = expansion_limit_exceeded {
-        parser.record_substitution_warning(location, deferred.warning);
+        report(deferred.warning);
     }
 
     crate::content::inline_builder::fold_html(&tree, &*parser.renderer, &parser.render_context())
