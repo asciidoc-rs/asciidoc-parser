@@ -21,6 +21,13 @@ permissions:
   contents: read
   issues: write
 
+# One queue for every run, whatever branch or trigger started it, so that a
+# manual run overlapping a scheduled one can't pass the duplicate-issue check
+# before the other has filed its issue.
+concurrency:
+  group: asciidoctor-release-watch
+  cancel-in-progress: false
+
 jobs:
   check:
     name: Check for a newer Asciidoctor release
