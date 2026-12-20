@@ -649,6 +649,34 @@ fn styled_sibling_boundaries(
     }
 }
 
+/// The two characters an opaque node's rendering presents to its siblings, as
+/// [`build_match_string`] wraps them around the node's [`SPAN_PLACEHOLDER`]:
+/// a [`Styled`] span's come from [`styled_sibling_boundaries`], and a node an
+/// **earlier macro family** built — an inline image or icon, a UI macro, a
+/// link or cross reference, an inline anchor — always renders as a tag in the
+/// built-in backend, so it presents `<` and `>` exactly as the rendered markup
+/// Asciidoctor's later macro patterns match over does. That is what lets
+/// `image:a.png[]https://x.y` auto-link the URL on the image's closing `>`, and
+/// what keeps the bare e-mail pattern's `>` mismatch prefix in force after a
+/// link (`https://a.b[x]doc@example.org`).
+///
+/// Every other node kind (an index term, which may render nothing, a `Raw`
+/// leaf, a footnote, …) keeps the bare placeholder.
+fn opaque_sibling_boundaries(
+    node: &InlineNode<'_>,
+    masked: Masked<'_>,
+) -> (Option<char>, Option<char>) {
+    match node {
+        InlineNode::Styled(styled) => styled_sibling_boundaries(styled, masked),
+
+        InlineNode::Image(_) | InlineNode::Ui(_) | InlineNode::Ref(_) | InlineNode::Anchor(_) => {
+            (Some('<'), Some('>'))
+        }
+
+        _ => (None, None),
+    }
+}
+
 /// [`styled_sibling_boundaries`] for a **transparent** span — one whose
 /// rendering is its body and nothing else — whose two outer characters are its
 /// children's rather than any markup of its own.
@@ -1187,12 +1215,7 @@ fn level_may_contain(nodes: &[InlineNode<'_>], predicate: impl Fn(&str) -> bool)
             if let Some(entity) = charref_entity(node) {
                 predicate(entity)
             } else {
-                let (before, after) = match node {
-                    InlineNode::Styled(styled) => {
-                        styled_sibling_boundaries(styled, Masked::UNKNOWN)
-                    }
-                    _ => (None, None),
-                };
+                let (before, after) = opaque_sibling_boundaries(node, Masked::UNKNOWN);
 
                 before.is_some_and(|ch| predicate(ch.encode_utf8(&mut buf)))
                     || after.is_some_and(|ch| predicate(ch.encode_utf8(&mut buf)))
@@ -1509,10 +1532,7 @@ pub(super) fn build_match_string(
                 // overlapping it (which is right, since a boundary character
                 // a pattern keeps is markup the span itself carries), and
                 // every gate skips it as non-overlapping.
-                let (before, after) = match other {
-                    InlineNode::Styled(styled) => styled_sibling_boundaries(styled, masked),
-                    _ => (None, None),
-                };
+                let (before, after) = opaque_sibling_boundaries(other, masked);
 
                 if let Some(before) = before {
                     s.push(before);

@@ -8246,4 +8246,49 @@ mod tests {
             );
         }
     }
+
+    #[test]
+    fn a_node_an_earlier_family_built_presents_its_tags_to_a_following_url() {
+        // An inline image, a UI macro, a link and an anchor all render as a
+        // tag, so the character a following bare URL or e-mail address sees
+        // is that tag's closing `>` — one of the auto-link's prefix
+        // characters, and one of the bare e-mail pattern's mismatch
+        // characters — exactly as in Asciidoctor, whose later macro patterns
+        // match over the already-rendered markup.
+        for (source, expected) in [
+            (
+                "image:a.png[]https://x.y",
+                r#"<span class="image"><img src="a.png" alt="a"></span><a href="https://x.y" class="bare">https://x.y</a>"#,
+            ),
+            (
+                "icon:heart[]https://x.y",
+                r#"<span class="icon">[heart&#93;</span><a href="https://x.y" class="bare">https://x.y</a>"#,
+            ),
+            (
+                "https://a.b[x]doc@example.org",
+                r#"<a href="https://a.b">x</a>doc@example.org"#,
+            ),
+        ] {
+            let nodes = build_src(Span::new(source));
+
+            assert_eq!(
+                fold_html(&nodes, &HtmlInlineRenderer::new()),
+                expected,
+                "for {source:?}"
+            );
+        }
+
+        let parser = experimental_parser();
+        let source = "kbd:[F1]https://x.y";
+        let nodes = build(Span::new(source), &parser, None);
+
+        assert_eq!(
+            crate::content::inline_builder::fold_html(
+                &nodes,
+                &HtmlInlineRenderer::new(),
+                &parser.render_context()
+            ),
+            r#"<kbd>F1</kbd><a href="https://x.y" class="bare">https://x.y</a>"#
+        );
+    }
 }
