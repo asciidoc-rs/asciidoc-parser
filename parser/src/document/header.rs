@@ -418,7 +418,15 @@ impl<'src> Header<'src> {
                 author_line = Some(AuthorLine::parse_keeping(line, parser, assigned_by_entry));
                 implicit_author = attribute_string(parser, "author");
                 source = line_mi.after;
-            } else if title.is_some() && author_line.is_some() && revision_line.is_none() {
+            } else if title.is_some()
+                && author_line.is_some()
+                && revision_line.is_none()
+                && !line.starts_with(':')
+            {
+                // Asciidoctor's `RevisionInfoLineRx` rejects a line that
+                // starts with a colon (a remark with neither a number nor a
+                // date), so such a line is not a revision line: it ends the
+                // header and begins the body.
                 revision_line = Some(RevisionLine::parse(line, parser));
                 source = line_mi.after;
             } else {
@@ -2322,6 +2330,24 @@ mod tests {
         assert_eq!(authors.len(), 1);
         assert_eq!(authors[0].name(), "X Y");
         assert_eq!(authors[0].email(), Some("z@w"));
+    }
+
+    #[test]
+    fn revision_line_cannot_start_with_a_colon() {
+        // Asciidoctor's revision-line pattern rejects a line that starts with
+        // a colon, so the line is body text and `revremark` stays unset
+        // (#1672, item 8).
+        let doc = Parser::default().parse("= T\nJohn Doe\n: remark only\n\n{revremark}");
+
+        assert!(doc.header().revision_line().is_none());
+        assert!(!doc.is_attribute_set("revremark"));
+
+        let texts: Vec<_> = doc
+            .child_blocks()
+            .filter_map(|b| b.rendered_content())
+            .collect();
+
+        assert_eq!(texts, [": remark only", "{revremark}"]);
     }
 
     #[test]
