@@ -663,13 +663,22 @@ pub(crate) fn substitute_attributes_in_reftext<'src>(
 /// an attributed span's id, say) belong to the content the text is written in,
 /// not to this copy of it.
 ///
-/// For the same reason, the one warning these steps can record is discarded:
-/// an attributed quote's attribute list (`[.{missing}]#text#`) reports a
-/// missing attribute at an offset into `text`, which is no position in the
-/// document. The reference was already reported, where it was written, when
-/// the attribute list, block anchor, or attribute entry holding the reference
-/// text had its own attribute references substituted.
-pub(crate) fn apply_reftext_subs(text: &str, parser: &Parser) -> String {
+/// The warnings these steps record need the same care. The one place they
+/// can arise is an attributed quote's attribute list (`[.{role}]#text#`),
+/// whose attribute references are expanded as it is parsed, and the warning
+/// is recorded at an offset into `text`, which is no position in the document.
+/// So none is kept where it was recorded:
+///
+/// - A missing attribute is discarded. It was already reported, where it was
+///   written, when the attribute list, block anchor, or attribute entry holding
+///   the reference text had its own attribute references substituted.
+/// - Running out of the attribute-expansion budget
+///   (`max-attribute-expansion-size`) is reported again at `location`. The
+///   budget stays spent, so every later reference in the document stays
+///   literal, and this warning is the only report of why. `location` is the
+///   source of the element the reference text names: for a block or a section,
+///   the span a duplicate ID is reported at; for the document, its header.
+pub(crate) fn apply_reftext_subs(text: &str, location: Span<'_>, parser: &Parser) -> String {
     let group = SubstitutionGroup::Custom(vec![
         SubstitutionStep::SpecialCharacters,
         SubstitutionStep::Quotes,
@@ -686,7 +695,19 @@ pub(crate) fn apply_reftext_subs(text: &str, parser: &Parser) -> String {
         None,
     );
 
-    parser.truncate_substitution_warnings(warnings_before_build);
+    let expansion_limit_exceeded = parser
+        .drain_substitution_warnings_since(warnings_before_build)
+        .into_iter()
+        .find(|deferred| {
+            matches!(
+                deferred.warning,
+                WarningKind::MaxAttributeExpansionExceeded { .. }
+            )
+        });
+
+    if let Some(deferred) = expansion_limit_exceeded {
+        parser.record_substitution_warning(location, deferred.warning);
+    }
 
     crate::content::inline_builder::fold_html(&tree, &*parser.renderer, &parser.render_context())
 }
@@ -1607,16 +1628,22 @@ mod tests {
     }
 
     mod reftext_subs {
-        use crate::{content::apply_reftext_subs, tests::prelude::*};
+        use crate::{Span, content::apply_reftext_subs, tests::prelude::*};
 
         // Each expected value below is the link text Asciidoctor 2.0.26 gives
         // a cross reference to a block carrying the reference text named in
         // the test, e.g. `[#p1,reftext="…"]` above a paragraph, then `<<p1>>`.
 
+        /// The reference text substitutions, for a test that raises no
+        /// warning and so needs no location to report one at.
+        fn reftext_subs(text: &str, parser: &Parser) -> String {
+            apply_reftext_subs(text, Span::new(""), parser)
+        }
+
         #[test]
         fn plain_text_is_unchanged() {
             assert_eq!(
-                apply_reftext_subs("Plain Ref Text", &Parser::default()),
+                reftext_subs("Plain Ref Text", &Parser::default()),
                 "Plain Ref Text"
             );
         }
@@ -1626,12 +1653,12 @@ mod tests {
             let parser = Parser::default();
 
             assert_eq!(
-                apply_reftext_subs("Ref *Text* & <x>", &parser),
+                reftext_subs("Ref *Text* & <x>", &parser),
                 "Ref <strong>Text</strong> &amp; &lt;x&gt;"
             );
 
             assert_eq!(
-                apply_reftext_subs("Ref (C) -- Text... a -> b", &parser),
+                reftext_subs("Ref (C) -- Text... a -> b", &parser),
                 "Ref &#169;&#8201;&#8212;&#8201;Text&#8230;&#8203; a &#8594; b"
             );
         }
@@ -1641,7 +1668,7 @@ mod tests {
             // A URL stays text and a macro stays as written; the special
             // characters inside one are still escaped.
             assert_eq!(
-                apply_reftext_subs(
+                reftext_subs(
                     "See https://example.org and image:a.png[] and kbd:[F1] and pass:[<b>x</b>]",
                     &Parser::default()
                 ),
@@ -1655,7 +1682,7 @@ mod tests {
             // the macros step, so the markers are text here and what they
             // enclose is substituted like the rest.
             assert_eq!(
-                apply_reftext_subs(
+                reftext_subs(
                     r"A +*lit*+ and `+*mono*+` and +++<b>raw</b>+++ and \*esc* end",
                     &Parser::default()
                 ),
@@ -1672,7 +1699,7 @@ mod tests {
             let parser = Parser::default();
 
             assert_eq!(
-                apply_reftext_subs("Ref *Text* &amp; &lt;x&gt;", &parser),
+                reftext_subs("Ref *Text* &amp; &lt;x&gt;", &parser),
                 "Ref <strong>Text</strong> &amp; &lt;x&gt;"
             );
 
@@ -1680,17 +1707,17 @@ mod tests {
             // the author wrote was escaped once by the header substitutions,
             // and that one escape is what stays.
             assert_eq!(
-                apply_reftext_subs(r#"A &amp;amp; B &amp;#169; &lt;x&gt; "`q`""#, &parser),
+                reftext_subs(r#"A &amp;amp; B &amp;#169; &lt;x&gt; "`q`""#, &parser),
                 "A &amp;amp; B &amp;#169; &lt;x&gt; &#8220;q&#8221;"
             );
         }
 
         #[test]
-        fn leaves_no_warning_behind() {
+        fn discards_a_missing_attribute_warning() {
             // The attribute list of the attributed quote names a missing
             // attribute, which the build that parses it reports under
-            // `attribute-missing=warn`. Nothing in the document is at the
-            // offset that report carries, so it is discarded.
+            // `attribute-missing=warn`. The attribute pass over the reference
+            // text reported it already, where it was written.
             let parser = Parser::default().with_intrinsic_attribute(
                 "attribute-missing",
                 "warn",
@@ -1700,7 +1727,11 @@ mod tests {
             let warnings_before = parser.substitution_warnings_len();
 
             assert_eq!(
-                apply_reftext_subs("Ref [.{missing}]#styled#", &parser),
+                apply_reftext_subs(
+                    "Ref [.{missing}]#styled#",
+                    Span::new("[#p1]\nA paragraph."),
+                    &parser
+                ),
                 r#"Ref <span class="{missing}">styled</span>"#
             );
 
@@ -1717,15 +1748,61 @@ mod tests {
             );
 
             parser.record_substitution_warning(
-                crate::Span::new("earlier"),
+                Span::new("earlier"),
                 WarningKind::SkippingReferenceToMissingAttribute {
                     name: "earlier".to_string(),
                 },
             );
 
-            apply_reftext_subs("Ref [.{missing}]#styled#", &parser);
+            apply_reftext_subs("Ref [.{missing}]#styled#", Span::new(""), &parser);
 
             assert_eq!(parser.substitution_warnings_len(), 1);
+        }
+
+        #[test]
+        fn reports_the_expansion_limit_at_the_location_given() {
+            // Expanding `{role}` in the attributed quote's attribute list
+            // would pass the one-byte limit, so it stays literal. The budget
+            // is spent for the rest of the parse, so the refusal is reported
+            // once, at the element the reference text belongs to rather than
+            // at an offset into the text.
+            let mut parser = Parser::default()
+                .with_intrinsic_attribute(
+                    "max-attribute-expansion-size",
+                    "1",
+                    ModificationContext::ApiOnly,
+                )
+                .with_intrinsic_attribute("role", "wide", ModificationContext::Anywhere);
+
+            // A parse resolves the limit; this one spends none of the budget.
+            let _ = parser.parse("");
+
+            let source = Span::new("Some text.\n\n[#p1]\nA paragraph.");
+            let location = source.slice(12..source.len());
+
+            let warnings_before = parser.substitution_warnings_len();
+
+            assert_eq!(
+                apply_reftext_subs("Ref [.{role}]#styled#", location, &parser),
+                r#"Ref <span class="{role}">styled</span>"#
+            );
+
+            let recorded: Vec<_> = parser
+                .drain_substitution_warnings_since(warnings_before)
+                .into_iter()
+                .map(|deferred| (deferred.offset, deferred.len, deferred.warning))
+                .collect();
+
+            assert_eq!(
+                recorded,
+                [(
+                    12,
+                    "[#p1]\nA paragraph.".len(),
+                    WarningKind::MaxAttributeExpansionExceeded { limit: 1 }
+                )]
+            );
+
+            assert!(parser.attribute_expansion_exhausted());
         }
 
         #[test]
@@ -1737,7 +1814,7 @@ mod tests {
             let parser = Parser::default();
 
             assert_eq!(
-                apply_reftext_subs("Ref [#inner]#styled#", &parser),
+                reftext_subs("Ref [#inner]#styled#", &parser),
                 r#"Ref <span id="inner">styled</span>"#
             );
 

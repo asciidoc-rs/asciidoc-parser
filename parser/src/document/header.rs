@@ -630,12 +630,13 @@ impl<'src> Header<'src> {
         // `:reftext:` entry below it — so it takes the reftext substitutions
         // here, as a block's or a section's does when it is registered (see
         // `apply_reftext_subs`), and the catalog holds rendered text either
-        // way.
+        // way. A warning those substitutions raise is reported at the header,
+        // which holds every place the reftext can be written in the document.
         if let Some(doc_id) = id.as_deref() {
             let reftext = match &*parser.attribute_value("reftext") {
-                InterpretedValue::Value(reftext) if !reftext.is_empty() => {
-                    Some(apply_reftext_subs(reftext, parser))
-                }
+                InterpretedValue::Value(reftext) if !reftext.is_empty() => Some(
+                    apply_reftext_subs(reftext, source.trim_trailing_whitespace(), parser),
+                ),
                 _ => doctitle.clone().filter(|title| !title.is_empty()),
             };
 

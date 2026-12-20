@@ -937,17 +937,28 @@ impl<'src> Block<'src> {
     /// [`apply_reftext_subs`], as Asciidoctor's own `reftext` reader does, so
     /// the text a cross reference shows is escaped (and formatted) like any
     /// other inline text. The title branch is already fully substituted.
+    /// A warning those substitutions raise is reported at the block's span,
+    /// where [`register_block_id`](Self::register_block_id) reports a
+    /// duplicate ID.
     fn block_reftext<'a>(
         block: &'a Block<'a>,
         anchor_reftext: Option<&str>,
         parser: &Parser,
     ) -> Option<CowStr<'a>> {
         if let Some(attr) = Self::reftext_attribute(block) {
-            return Some(CowStr::from(apply_reftext_subs(attr.value(), parser)));
+            return Some(CowStr::from(apply_reftext_subs(
+                attr.value(),
+                block.span(),
+                parser,
+            )));
         }
 
         if let Some(anchor_reftext) = anchor_reftext {
-            return Some(CowStr::from(apply_reftext_subs(anchor_reftext, parser)));
+            return Some(CowStr::from(apply_reftext_subs(
+                anchor_reftext,
+                block.span(),
+                parser,
+            )));
         }
 
         block.title().map(CowStr::from)

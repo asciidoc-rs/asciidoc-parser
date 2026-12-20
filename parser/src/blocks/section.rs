@@ -440,7 +440,10 @@ impl<'src> SectionBlock<'src> {
         // references already resolved above), then the section title. An
         // explicit one takes the reftext substitutions as it does there (see
         // `apply_reftext_subs`); the title's reference text is already
-        // substituted.
+        // substituted. A warning those substitutions raise is reported at the
+        // section's metadata and heading, as a duplicate ID is below.
+        let heading_source = metadata.source.trim_remainder(level_and_title.after);
+
         let reftext: CowStr<'_> = metadata
             .attrlist
             .as_ref()
@@ -449,7 +452,7 @@ impl<'src> SectionBlock<'src> {
             .or(embedded_reftext.as_deref())
             .map_or_else(
                 || CowStr::from(title_reftext.as_str()),
-                |explicit| CowStr::from(apply_reftext_subs(explicit, parser)),
+                |explicit| CowStr::from(apply_reftext_subs(explicit, heading_source, parser)),
             );
 
         // Whether a `manual_id` above was actually registered to *this*
@@ -487,7 +490,7 @@ impl<'src> SectionBlock<'src> {
                     }
                     Err(_duplicate_error) => {
                         warnings.push(Warning::new(
-                            metadata.source.trim_remainder(level_and_title.after),
+                            heading_source,
                             WarningKind::DuplicateId {
                                 id: manual_id.to_string(),
                             },
