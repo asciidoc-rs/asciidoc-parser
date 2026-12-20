@@ -7,6 +7,7 @@ use crate::{
     attributes::Attrlist,
     blocks::{
         Block, ChildBlocks, CommonMetadata, ContentModel, IsBlock, IsBlockSealed,
+        block::apply_reftext_subs,
         metadata::{BlockMetadata, MetadataContext},
         parse_utils::parse_blocks_until,
     },
@@ -106,11 +107,16 @@ impl<'src> SectionBlock<'src> {
         // attribute or a `[[id]]` block anchor) always wins. It also suppresses
         // embedded-anchor processing below, so a `[[id]]` embedded in the title
         // is then left in place and rendered as an ordinary inline anchor.
+        //
+        // When there are several, the last metadata line wins, as for any
+        // block: the metadata parser drops an anchor that a later attribute
+        // line's ID replaces, so an anchor still present here came after any
+        // attribute-list ID and is read first (see `IsBlock::id`).
         let attr_or_anchor_id = metadata
-            .attrlist
+            .anchor
             .as_ref()
-            .and_then(|a| a.id())
-            .or_else(|| metadata.anchor.as_ref().map(|anchor| anchor.data()));
+            .map(|anchor| anchor.data())
+            .or_else(|| metadata.attrlist.as_ref().and_then(|a| a.id()));
 
         // AsciiDoc lets a section define its ID via an anchor embedded at the
         // end of the title (`== Title [[id]] ==`, optionally
@@ -194,11 +200,10 @@ impl<'src> SectionBlock<'src> {
                 None
             };
 
-        let sectnums_active = numbering_allowed
-            && sectnums_set
-            && level >= MIN_SECTION_LEVEL as usize
-            && level <= parser.sectnumlevels
-            && !discrete;
+        let sectnums_eligible =
+            numbering_allowed && sectnums_set && level >= MIN_SECTION_LEVEL as usize && !discrete;
+
+        let sectnums_active = sectnums_eligible && level <= parser.sectnumlevels;
 
         let is_appendix_root = !discrete && level == 1 && section_type == SectionType::Appendix;
 
@@ -304,10 +309,17 @@ impl<'src> SectionBlock<'src> {
             });
             (Some(number), None, signifier)
         } else {
-            // An unnumbered section does not consume an ordinal, and its own
-            // subsections are numbered from `1` should `sectnums` be set in
-            // its body.
-            if !discrete && number_depth > 0 {
+            if sectnums_eligible {
+                // A section too deep for `sectnumlevels` still takes its
+                // ordinal, as in Asciidoctor, which assigns every section a
+                // numeral and leaves `sectnumlevels` to decide only whether
+                // it is shown. That is visible once a later body entry raises
+                // or unsets the depth: a sibling after it counts this one.
+                parser.assign_section_number(number_depth);
+            } else if !discrete && number_depth > 0 {
+                // A section written while `sectnums` is unset does not consume
+                // an ordinal, and its own subsections are numbered from `1`
+                // should `sectnums` be set in its body.
                 parser.skip_section_number(number_depth);
             }
             (None, None, None)
@@ -426,17 +438,20 @@ impl<'src> SectionBlock<'src> {
         // Reftext precedence mirrors `Block::block_reftext`: an explicit
         // `reftext` attribute, then a `[[id,reftext]]` block-anchor reftext,
         // then an embedded-anchor reftext (both with their attribute
-        // references already resolved above), then the section title.
+        // references already resolved above), then the section title. An
+        // explicit one takes the reftext substitutions as it does there (see
+        // `apply_reftext_subs`); the title's reference text is already
+        // substituted.
         let reftext: CowStr<'_> = metadata
             .attrlist
             .as_ref()
-            .and_then(|a| {
-                a.named_attribute("reftext")
-                    .map(|a| CowStr::from(a.value()))
-            })
-            .or_else(|| anchor_reftext.clone())
-            .or_else(|| embedded_reftext.clone())
-            .unwrap_or_else(|| CowStr::from(title_reftext.as_str()));
+            .and_then(|a| a.named_attribute("reftext").map(|a| a.value()))
+            .or(anchor_reftext.as_deref())
+            .or(embedded_reftext.as_deref())
+            .map_or_else(
+                || CowStr::from(title_reftext.as_str()),
+                |explicit| CowStr::from(apply_reftext_subs(explicit, parser)),
+            );
 
         // Whether a `manual_id` above was actually registered to *this*
         // section — `false` when `register_ref` rejected it as a duplicate,
@@ -824,11 +839,16 @@ impl<'src> SectionBlock<'src> {
     /// the auto-generated section ID) copied out, so the document-order title
     /// resolution pass can key titles by ID while walking `&mut` blocks.
     pub(crate) fn reference_id(&self) -> Option<String> {
+        // The same precedence as `attr_or_anchor_id` in `SectionBlock::parse`.
         self.meta
-            .attrlist()
-            .and_then(|attrlist| attrlist.id())
-            .map(str::to_string)
-            .or_else(|| self.meta.anchor().map(|a| a.data().to_string()))
+            .anchor()
+            .map(|a| a.data().to_string())
+            .or_else(|| {
+                self.meta
+                    .attrlist()
+                    .and_then(|attrlist| attrlist.id())
+                    .map(str::to_string)
+            })
             .or_else(|| self.section_id.clone())
     }
 
@@ -978,14 +998,14 @@ impl<'src> IsBlock<'src> for SectionBlock<'src> {
     where
         'src: 'a,
     {
-        // An explicit ID above the heading wins, and an attribute-list ID
-        // (`[id=…]`/`[#id]`) takes precedence over a `[[id]]` block anchor —
-        // matching the precedence used when the section registers itself in the
-        // catalog (see `attr_or_anchor_id` in `SectionBlock::parse`), so this
-        // accessor reports the same ID the section is cross-referenced under.
-        self.attrlist()
-            .and_then(|attrlist| attrlist.id())
-            .or_else(|| self.anchor().map(|a| a.data()))
+        // An explicit ID above the heading wins, the last metadata line's when
+        // there are several — the precedence used when the section registers
+        // itself in the catalog (see `attr_or_anchor_id` in
+        // `SectionBlock::parse`), so this accessor reports the same ID the
+        // section is cross-referenced under.
+        self.anchor()
+            .map(|a| a.data())
+            .or_else(|| self.attrlist().and_then(|attrlist| attrlist.id()))
             // Fall back to auto-generated ID if no explicit ID is set.
             .or(self.section_id.as_deref())
     }
@@ -1252,18 +1272,6 @@ fn peer_or_ancestor_section<'src>(
     warnings: &mut Vec<Warning<'src>>,
     parser: &Parser,
 ) -> bool {
-    // The previous block parse may have found a run of block metadata here
-    // that reaches the end of this same source with nothing below it but
-    // blank lines. Such a run holds no heading, so it is not a section
-    // boundary. Answering from the run, rather than scanning the rest of it
-    // again, keeps a long run from costing quadratic time.
-    if parser
-        .dangling_metadata_run
-        .is_some_and(|run| run.resumes_at(source))
-    {
-        return false;
-    }
-
     // Skip over any block metadata (title, anchor, attrlist) to find the actual
     // section line. We create a temporary parser to avoid modifying the real
     // parser state.
@@ -1437,11 +1445,10 @@ pub(crate) fn root_section_sequence_warnings<'src>(blocks: &[Block<'src>]) -> Ve
 ///
 /// [How a section ID is computed]: https://docs.asciidoctor.org/asciidoc/latest/sections/auto-ids/
 fn generate_section_id(title: &str, parser: &Parser) -> String {
-    let idprefix = match &*parser.attribute_value("idprefix") {
-        InterpretedValue::Value(value) => value.clone(),
-        InterpretedValue::Set => String::new(),
-        InterpretedValue::Unset => "_".to_owned(),
-    };
+    // `idprefix` is not predefined: an unset one takes the default `_`
+    // (Asciidoctor's `attrs['idprefix'] || '_'`), while one set to an empty
+    // value stays empty. (`idseparator` is read the same way, below.)
+    let idprefix = parser.attribute_value_or("idprefix", "_");
 
     // Real HTML tags are stripped *first*, as their own pass, via the same
     // tag-stripper `Document::doctitle_sanitized` uses — not folded into the
@@ -4539,11 +4546,31 @@ mod tests {
         fn out_of_sequence_section_respects_sectnumlevels_by_level() {
             // `sectnumlevels` still compares the heading's level, not the
             // number's length: a level-2 section is not numbered under
-            // `sectnumlevels: 1`, even directly under the document.
+            // `sectnumlevels: 1`, even directly under the document. It does
+            // take its ordinal, though, so the next section is `2.`, as in
+            // Asciidoctor.
             assert_eq!(
                 section_numbers("= T\n:sectnums:\n:sectnumlevels: 1\n\n=== Deep\n\n== One\n"),
-                expected(&[None, Some("1")])
+                expected(&[None, Some("2")])
             );
+        }
+
+        #[test]
+        fn a_body_sectnumlevels_governs_later_sections() {
+            // As in Asciidoctor, `sectnumlevels` may be set in the body, and
+            // the new depth applies to every section after the entry: the
+            // attribute a reference reads and the numbering agree. Unsetting
+            // it brings back the default depth of 3.
+            let source = ":sectnums:\n\n== A\n\n=== B\n\n:sectnumlevels: 1\n\n\
+                == C\n\n=== D\n\n:sectnumlevels!:\n\n=== E\n";
+
+            assert_eq!(
+                section_numbers(source),
+                expected(&[Some("1"), Some("1.1"), Some("2"), None, Some("2.2")])
+            );
+
+            let doc = Parser::default().parse(":sectnums:\n\n:sectnumlevels: 1\n\n== C\n");
+            assert_eq!(doc.attribute_value("sectnumlevels").as_str(), Some("1"));
         }
     }
 

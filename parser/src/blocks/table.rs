@@ -67,22 +67,8 @@ fn absolute_cell_directive_origin(
 /// but the AsciiDoc specification carves out a handful of exceptions:
 /// `doctype`, `toc`, `notitle` (and its complement, `showtitle`), and
 /// `compat-mode`.
-///
-/// `sectnumlevels` is also listed here. It is header-settable (its built-in
-/// default carries a value of `3`) and an AsciiDoc cell is a nested, standalone
-/// document whose leading attribute lines form its own header, so the cell may
-/// set its own `sectnumlevels` — matching Asciidoctor, where a cell that
-/// assigns `:sectnumlevels:` is honored rather than pinned to the inherited
-/// default. Without this exception the built-in default value would lock the
-/// attribute for the cell, silently ignoring the cell-body assignment.
-const ASCIIDOC_CELL_MODIFIABLE_ATTRIBUTES: &[&str] = &[
-    "doctype",
-    "toc",
-    "notitle",
-    "showtitle",
-    "compat-mode",
-    "sectnumlevels",
-];
+const ASCIIDOC_CELL_MODIFIABLE_ATTRIBUTES: &[&str] =
+    &["doctype", "toc", "notitle", "showtitle", "compat-mode"];
 
 /// A table is a delimited block that arranges content into a grid of rows and
 /// columns.
@@ -2540,7 +2526,10 @@ fn parse_asciidoc_cell_header_lines<'src>(source: Span<'src>, parser: &mut Parse
         return source;
     };
 
-    AuthorLine::parse(author.item, parser);
+    // Nothing is kept from an entry of the cell's own: the author line is
+    // read only directly below the title, so no such entry can come before
+    // it. (What the cell inherited is kept by its attribute locks.)
+    AuthorLine::parse_keeping(author.item, parser, |_| false);
 
     let Some(revision) = metadata_line(author.after) else {
         return author.after;

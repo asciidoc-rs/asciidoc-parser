@@ -1620,9 +1620,14 @@ fn render_icon_or_image(
     // `link=self` resolves to the image's own `src` (its data URI or web path)
     // when one is available. An inline SVG (and a font/text icon) has no `src`
     // to resolve to, so `link_self_href` is `None` there and the literal `self`
-    // is kept. (Ruby Asciidoctor, where `src` is undefined in those branches,
-    // instead drops the anchor entirely; this crate keeps it with the literal
-    // `self` target.)
+    // is kept.
+    //
+    // This resolution is a **deliberate divergence**: Asciidoctor 2.0.26 writes
+    // the `link` value verbatim for every inline image and icon, so
+    // `image:a.png[A,link=self]` gets `href="self"` there. A link to the
+    // literal relative path `self` is never what an author means, while a link
+    // to the image itself is the common reason to write `link=self`, so the
+    // crate keeps resolving it (#1640).
     if let Some(link) = attrlist.named_attribute("link") {
         let is_self = link.value() == "self";
 

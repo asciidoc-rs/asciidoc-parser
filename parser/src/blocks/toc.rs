@@ -110,7 +110,7 @@ impl<'src> TocBlock<'src> {
 
         // Note that we already checked that this line ends with a close brace.
 
-        let macro_attrlist = Attrlist::parse(attrlist, parser, AttrlistContext::Inline);
+        let macro_attrlist = Attrlist::parse(attrlist, parser, AttrlistContext::Macro);
 
         let source: Span = metadata.source.trim_remainder(line.after);
         let source = source.slice(0..source.trim().len());
@@ -153,6 +153,16 @@ impl<'src> IsBlock<'src> for TocBlock<'src> {
 
     fn raw_context(&self) -> CowStr<'src> {
         "toc".into()
+    }
+
+    fn resolved_context<'a>(&'a self) -> CowStr<'a>
+    where
+        'src: 'a,
+    {
+        // A style never replaces the context here: the `toc::[]` macro keeps
+        // its context whatever style it carries, as in Asciidoctor, which reads
+        // a block macro before it applies a style.
+        self.raw_context()
     }
 
     fn title_source(&self) -> Option<Span<'src>> {

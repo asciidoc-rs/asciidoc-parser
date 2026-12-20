@@ -466,9 +466,18 @@ impl<'src> ListItem<'src> {
                 // existing item in the hierarchy?
                 let new_item_marker = list_item_marker_mi.item;
 
+                // Metadata that a list continuation attaches to this item
+                // decorates nothing when an item of this or an enclosing list
+                // follows it: Asciidoctor reads it as the last lines of this
+                // item, where it dangles and is dropped.
+                let drops_metadata = continuation_active && !metadata.item.is_empty();
+
                 if marker.is_match_for(&new_item_marker) {
                     // New item is a peer to this item; nothing further for the
                     // current item.
+                    if drops_metadata {
+                        next = metadata.item.block_start;
+                    }
                     break;
                 }
 
@@ -478,6 +487,9 @@ impl<'src> ListItem<'src> {
                 {
                     // We matched a parent marker type. This list is complete;
                     // roll up the hierarchy.
+                    if drops_metadata {
+                        next = metadata.item.block_start;
+                    }
                     break;
                 }
 
@@ -668,9 +680,17 @@ impl<'src> ListItem<'src> {
             }
 
             // If there's block metadata but no block, just discard it and
-            // continue.
+            // continue. Metadata that a list continuation attaches is
+            // separated from what follows by two or more blank lines (one is
+            // skipped as it is read), which detach that from the item, as in
+            // Asciidoctor: the metadata is dropped and the item ends.
             if metadata_without_block {
                 next = metadata.item.block_start.discard_empty_lines();
+
+                if continuation_active && !metadata.item.is_empty() {
+                    break;
+                }
+
                 continue;
             }
 
@@ -761,10 +781,33 @@ impl<'src> ListItem<'src> {
             directly_below_block =
                 ends_directly_above && (below_block || !(is_document_attribute || is_comment_only));
 
-            if !is_document_attribute {
+            // Metadata above a comment that no block of this item follows
+            // decorates nothing. As in Asciidoctor, which reads the comment as
+            // one more metadata line, it is dropped along with the comment.
+            //
+            // (`Block::parse_for_list_item` has not registered its ID either.)
+            let is_dangling_comment = indented_block_mi.item.is_comment_with_metadata();
+
+            if !is_document_attribute && !is_dangling_comment {
                 blocks.push(indented_block_mi.item);
             }
             next = indented_block_mi.after;
+
+            // Any metadata lines directly below such a comment are read into
+            // this item as well, and so dangle with it rather than reach the
+            // block that the comment detached. (The comment has used up the
+            // continuation, so a blank line ends those lines: the metadata
+            // scan below would otherwise read past one.)
+            if is_dangling_comment
+                && continuation_active
+                && next.discard_empty_lines().byte_offset() == next.byte_offset()
+            {
+                let context = MetadataContext::list_item(&list_markers_including_peer, false);
+                let below = BlockMetadata::parse(next, context, parser).item;
+                if !below.is_empty() {
+                    next = below.block_start;
+                }
+            }
 
             if is_document_attribute {
                 // Document attributes and orphaned metadata are transparent to

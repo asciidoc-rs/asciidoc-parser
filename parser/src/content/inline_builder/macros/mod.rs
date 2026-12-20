@@ -14,7 +14,7 @@ mod xref;
 use anchors::{anchor_macros_level, biblio_anchor_level};
 use image::{image_macros_level, range_is_verbatim_or_synthesized};
 use indexterm::indexterm_macros_level;
-use links::{email_level, inline_link_level, link_macro_level};
+use links::{email_level, inline_link_level, link_macro_level, nodes_inside_inline_link_text};
 use ui::{kbd_btn_macros_level, menu_macros_level};
 use xref::xref_macros_level;
 
@@ -222,7 +222,15 @@ pub(super) fn apply_macros<'src>(
     // encloses.
     let nodes = biblio_anchor_level(nodes, root, parser, masked);
 
-    apply_macro_families(nodes, root, parser, LevelContext::ROOT, masked, specials)
+    apply_macro_families(
+        nodes,
+        root,
+        parser,
+        LevelContext::ROOT,
+        masked,
+        specials,
+        false,
+    )
 }
 
 /// Reports whether `value` holds any byte a macro family's own sniff could
@@ -294,6 +302,19 @@ pub(crate) fn level_may_have_macros(value: &str) -> bool {
 /// quote sub's own `(^|[^\w&;:}])` accepts the two alike. Every other step goes
 /// on passing [`Masked::UNKNOWN`](super::special_chars::Masked::UNKNOWN), which
 /// is not a shortcut but the same answer stated once.
+///
+/// # Inside an auto-link's display text
+///
+/// `in_link_text` is set for a level nested inside the bracketed display text
+/// of an [`INLINE_LINK`](links) match at some enclosing level
+/// (`link:https://x.y/docs[`https://x.y/docs`]`, `https://x.y[*https://x.y*]`).
+/// Asciidoctor matches that pattern once over the flat string, so the outer
+/// match consumes its whole text and a URL inside a span there is never
+/// auto-linked a second time; this step matches inside out, so it has to be
+/// told — see [`nodes_inside_inline_link_text`]. Such a level skips the
+/// auto-link pass alone: every later family still runs over the outer link's
+/// text in Asciidoctor, too.
+#[allow(clippy::too_many_arguments)]
 fn apply_macro_families<'src>(
     nodes: Vec<InlineNode<'src>>,
     root: Span<'src>,
@@ -301,6 +322,7 @@ fn apply_macro_families<'src>(
     ctx: LevelContext,
     masked: Masked<'_>,
     specials: ComputedSpecials,
+    in_link_text: bool,
 ) -> Vec<InlineNode<'src>> {
     // Recurse into spans/refs first, so every level is matched, inside out.
     // Each nested level is matched in the context its own
@@ -323,7 +345,16 @@ fn apply_macro_families<'src>(
     if has_parent {
         let contexts = LevelContext::child_contexts(&nodes, ctx, masked);
 
-        for (node, inner) in nodes.iter_mut().zip(contexts) {
+        // Which of this level's nodes sit inside an auto-link's display text
+        // (see this function's own doc comment). A level already inside one
+        // passes that down to every node, and need not look.
+        let inside_link_text = if in_link_text {
+            vec![true; nodes.len()]
+        } else {
+            nodes_inside_inline_link_text(&nodes, ctx, masked)
+        };
+
+        for ((node, inner), in_link_text) in nodes.iter_mut().zip(contexts).zip(inside_link_text) {
             match node {
                 // An extraction wrapper's body is **not** this content's to
                 // substitute. It is an opaque placeholder for
@@ -341,14 +372,28 @@ fn apply_macro_families<'src>(
 
                 InlineNode::Styled(styled) => {
                     let children = std::mem::take(&mut styled.children);
-                    styled.children =
-                        apply_macro_families(children, root, parser, inner, masked, specials);
+                    styled.children = apply_macro_families(
+                        children,
+                        root,
+                        parser,
+                        inner,
+                        masked,
+                        specials,
+                        in_link_text,
+                    );
                 }
 
                 InlineNode::Ref(reference) => {
                     let children = std::mem::take(&mut reference.children);
-                    reference.children =
-                        apply_macro_families(children, root, parser, inner, masked, specials);
+                    reference.children = apply_macro_families(
+                        children,
+                        root,
+                        parser,
+                        inner,
+                        masked,
+                        specials,
+                        in_link_text,
+                    );
                 }
 
                 _ => {}
@@ -415,6 +460,7 @@ fn apply_macro_families<'src>(
                     inner,
                     masked,
                     specials,
+                    in_link_text,
                     &mut term_level,
                 );
             }
@@ -427,7 +473,16 @@ fn apply_macro_families<'src>(
         level.invalidate();
     }
 
-    apply_reference_families(nodes, root, parser, ctx, masked, specials, &mut level)
+    apply_reference_families(
+        nodes,
+        root,
+        parser,
+        ctx,
+        masked,
+        specials,
+        in_link_text,
+        &mut level,
+    )
 
     // Footnotes are **not** handled here. Every other family's recognition is
     // order-independent (no cross-node side effect), so it is safe for them to
@@ -447,7 +502,9 @@ fn apply_macro_families<'src>(
 /// Split out of [`apply_macro_families`] because it has two callers rather
 /// than one: this level, and a visible index term's shown text, which is
 /// ordinary flow content reaching exactly these passes. See the call site for
-/// why the term's children are their own level.
+/// why the term's children are their own level, and [`apply_macro_families`]
+/// for `in_link_text`.
+#[allow(clippy::too_many_arguments)]
 fn apply_reference_families<'src>(
     nodes: Vec<InlineNode<'src>>,
     root: Span<'src>,
@@ -455,11 +512,17 @@ fn apply_reference_families<'src>(
     ctx: LevelContext,
     masked: Masked<'_>,
     specials: ComputedSpecials,
+    in_link_text: bool,
     level: &mut LevelSniff,
 ) -> Vec<InlineNode<'src>> {
     // Auto-links and formal-URL links (`INLINE_LINK`) run after the index-term
-    // pass and before the `link:`/`mailto:` macro.
-    let nodes = inline_link_level(nodes, root, parser, ctx, masked, specials, level);
+    // pass and before the `link:`/`mailto:` macro — except inside an enclosing
+    // auto-link's own display text, which that link's match already consumed.
+    let nodes = if in_link_text {
+        nodes
+    } else {
+        inline_link_level(nodes, root, parser, ctx, masked, specials, level)
+    };
 
     // The `link:`/`mailto:` macro runs after the auto-link pass.
     let nodes = link_macro_level(nodes, root, parser, ctx, masked, specials, level);

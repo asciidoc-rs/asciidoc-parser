@@ -3,7 +3,7 @@ use crate::{
     attributes::{Attrlist, AttrlistContext},
     blocks::{
         ChildBlocks, CommonMetadata, ContentModel, IsBlock, IsBlockSealed, caption,
-        metadata::BlockMetadata,
+        metadata::{BlockMetadata, title_from_attribute},
     },
     content::{
         Content, SubstitutionGroup, SubstitutionStep, substitute_attributes_in_macro_target,
@@ -19,6 +19,7 @@ pub struct MediaBlock<'src> {
     kind: MediaType,
     target: Span<'src>,
     resolved_target: CowStr<'src>,
+    imagesdir: Option<String>,
     alt: Option<String>,
     macro_attrlist: Attrlist<'src>,
     source: Span<'src>,
@@ -31,6 +32,7 @@ impl std::fmt::Debug for MediaBlock<'_> {
             .field("kind", &self.kind)
             .field("target", &self.target)
             .field("resolved_target", &self.resolved_target)
+            .field("imagesdir", &self.imagesdir)
             .field("alt", &self.alt)
             .field("macro_attrlist", &self.macro_attrlist)
             .field("source", &self.source)
@@ -191,10 +193,24 @@ impl<'src> MediaBlock<'src> {
 
         // Note that we already checked that this line ends with a close brace.
 
-        let macro_attrlist = Attrlist::parse(attrlist, parser, AttrlistContext::Inline);
+        let macro_attrlist = Attrlist::parse(attrlist, parser, AttrlistContext::Macro);
 
         let source: Span = metadata.source.trim_remainder(line.after);
         let source = source.slice(0..source.trim().len());
+
+        // As in Asciidoctor, which merges the macro's attributes into the
+        // block's, a `title=` inside the macro's brackets titles the block,
+        // winning over a `.Title` line or a `title=` above it.
+        let mut meta = CommonMetadata::from_metadata(metadata);
+
+        if let Some((value, value_is_substituted)) = macro_attrlist.item.item.title_attribute() {
+            meta = meta.with_title(title_from_attribute(
+                value,
+                value_is_substituted,
+                line.item,
+                parser,
+            ));
+        }
 
         MatchAndWarnings {
             item: Some(MatchedItem {
@@ -207,6 +223,10 @@ impl<'src> MediaBlock<'src> {
                     // reference should drop the whole block); until then, the
                     // resolved target mirrors the raw target verbatim.
                     resolved_target: target.item.data().into(),
+
+                    // Captured in `resolve_target` too, once the block is
+                    // known to be kept.
+                    imagesdir: None,
 
                     // The alt text depends on the resolved target (an alt
                     // auto-generated from its base name), so it is computed
@@ -221,7 +241,7 @@ impl<'src> MediaBlock<'src> {
                     // consume the `figure-number` counter even for an image
                     // that is then dropped under `attribute-missing=drop-line`,
                     // leaving a gap in the figure numbering.
-                    meta: CommonMetadata::from_metadata(metadata),
+                    meta,
                 },
 
                 after: line.after.discard_empty_lines(),
@@ -255,6 +275,21 @@ impl<'src> MediaBlock<'src> {
         self.resolved_target.as_ref()
     }
 
+    /// Returns the value of the `imagesdir` document attribute in effect where
+    /// this block appears, or `None` when it is unset there.
+    ///
+    /// `imagesdir` may be reassigned anywhere in a document, and Asciidoctor
+    /// resolves each image (and a video's or audio's target) against the value
+    /// in effect at the block. A renderer should therefore use this rather
+    /// than the document's attribute at the end of parsing
+    /// ([`Document::attribute_value`](crate::Document::attribute_value)). An
+    /// `imagesdir` given in the block's own attribute list still takes
+    /// precedence over it, as in Asciidoctor; that one is read from the
+    /// attribute lists as usual.
+    pub fn imagesdir(&self) -> Option<&str> {
+        self.imagesdir.as_deref()
+    }
+
     /// Resolve attribute references in this block's target, honoring the
     /// [`attribute-missing`] document attribute.
     ///
@@ -275,17 +310,15 @@ impl<'src> MediaBlock<'src> {
         match substitute_attributes_in_macro_target(self.target, parser) {
             Some(resolved) => {
                 self.resolved_target = resolved;
+                self.imagesdir = parser
+                    .attribute_value("imagesdir")
+                    .as_str()
+                    .map(str::to_owned);
 
                 if self.kind == MediaType::Image {
                     self.alt = Some(self.resolve_alt(parser));
 
-                    parser.register_image(
-                        self.resolved_target.to_string(),
-                        parser
-                            .attribute_value("imagesdir")
-                            .as_str()
-                            .map(str::to_owned),
-                    );
+                    parser.register_image(self.resolved_target.to_string(), self.imagesdir.clone());
                 }
 
                 TargetResolution::Keep
@@ -416,6 +449,16 @@ impl<'src> IsBlock<'src> for MediaBlock<'src> {
         .into()
     }
 
+    fn resolved_context<'a>(&'a self) -> CowStr<'a>
+    where
+        'src: 'a,
+    {
+        // A style never replaces the context here: a block media macro keeps
+        // its context whatever style it carries; Asciidoctor discards the style
+        // of a media macro.
+        self.raw_context()
+    }
+
     fn title_source(&self) -> Option<Span<'src>> {
         self.meta.title_source()
     }
@@ -444,11 +487,12 @@ impl<'src> IsBlock<'src> for MediaBlock<'src> {
         // attribute list above the macro, a media block may carry its ID as a
         // named `id=` attribute _inside_ the macro attribute list (e.g.
         // `image::sunset.jpg[id=sunset-img]`), which the trait default does not
-        // consider. Fall back to that last, so the block-level forms win.
-        self.anchor()
-            .map(|a| a.data())
+        // consider. That one wins, as in Asciidoctor, which merges the macro's
+        // attributes into the block's last.
+        self.macro_attrlist
+            .id()
+            .or_else(|| self.anchor().map(|a| a.data()))
             .or_else(|| self.attrlist().and_then(|attrlist| attrlist.id()))
-            .or_else(|| self.macro_attrlist.id())
     }
 
     fn anchor(&self) -> Option<Span<'src>> {
@@ -729,7 +773,7 @@ mod tests {
                 macro_attrlist: Attrlist {
                     attributes: &[ElementAttribute {
                         name: None,
-                        shorthand_items: &["blah"],
+                        shorthand_items: &[],
                         value: "blah"
                     }],
                     anchor: None,
@@ -921,7 +965,7 @@ mod tests {
                     attributes: &[
                         ElementAttribute {
                             name: None,
-                            shorthand_items: &["blah"],
+                            shorthand_items: &[],
                             value: "blah"
                         },
                         ElementAttribute {

@@ -14,7 +14,9 @@
 //!
 //! [inter-document cross reference]: https://docs.asciidoctor.org/asciidoc/latest/macros/inter-document-xref/
 
-use crate::{Parser, content::sanitize_title, parser::DerivedReference};
+use crate::{
+    Parser, content::sanitize_title, document::InterpretedValue, parser::DerivedReference,
+};
 
 /// The file extensions an AsciiDoc processor recognizes as AsciiDoc source.
 ///
@@ -174,12 +176,20 @@ pub(super) fn other_document_reference(
         .unwrap_or_default()
         .to_string();
 
+    // Asciidoctor reads `relfilesuffix` with `outfilesuffix` as the fallback
+    // (`attributes.fetch 'relfilesuffix', outfilesuffix`): the attribute is
+    // not predefined, so an unset `relfilesuffix` follows the output file's
+    // extension (`.xml` for DocBook, say) rather than a fixed `.html`.
     let suffix = if source {
-        parser
-            .attribute_value("relfilesuffix")
-            .as_str()
-            .unwrap_or_default()
-            .to_string()
+        match &*parser.attribute_value("relfilesuffix") {
+            InterpretedValue::Value(suffix) => suffix.clone(),
+            InterpretedValue::Set => String::new(),
+            InterpretedValue::Unset => parser
+                .attribute_value("outfilesuffix")
+                .as_str()
+                .unwrap_or_default()
+                .to_string(),
+        }
     } else {
         String::new()
     };

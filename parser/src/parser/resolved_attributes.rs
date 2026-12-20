@@ -291,14 +291,6 @@ impl ResolvedAttributes {
             return Cow::Owned(InterpretedValue::Value(value.clone()));
         }
 
-        // An unset `relfilesuffix` reads as the *effective* value of
-        // `outfilesuffix` — routed through this same reader so an
-        // `outfilesuffix` counter overlay is honored too (see
-        // [`tracks_outfilesuffix`](Self::tracks_outfilesuffix)).
-        if self.tracks_outfilesuffix(name) {
-            return self.attribute_value("outfilesuffix");
-        }
-
         // Under `SafeMode::Server` or greater, `docdir` reads as empty and
         // `docfile` is relativized, exactly as the parser reports it (see
         // [`masked_doc_path`]).
@@ -443,18 +435,6 @@ impl ResolvedAttributes {
         synthesized_attr(name, &self.attribute_values)
     }
 
-    /// Reports whether `name` is `relfilesuffix` in its unset state, in which
-    /// case a *read* resolves it to the current value of `outfilesuffix`.
-    /// Mirrors [`Parser::tracks_outfilesuffix`], so a lookup here returns the
-    /// same value the parser would report after `parse`. Callers apply a
-    /// like-named counter overlay first, so a `{counter:relfilesuffix}` still
-    /// wins over the tracked default.
-    ///
-    /// [`Parser::tracks_outfilesuffix`]: crate::Parser::tracks_outfilesuffix
-    fn tracks_outfilesuffix(&self, name: &str) -> bool {
-        name == "relfilesuffix" && !self.attribute_values.contains_key(name)
-    }
-
     /// Returns `true` if the named document attribute is present (whether or
     /// not it is set).
     ///
@@ -462,9 +442,6 @@ impl ResolvedAttributes {
     pub(crate) fn has_attribute(&self, name: &str) -> bool {
         if self.counter_values.contains_key(name) {
             return true;
-        }
-        if self.tracks_outfilesuffix(name) {
-            return self.has_attribute("outfilesuffix");
         }
 
         // A derived `basebackend` / `filetype` is present only while `backend`
@@ -485,10 +462,6 @@ impl ResolvedAttributes {
         // A counter always holds a concrete (set) value.
         if self.counter_values.contains_key(name) {
             return true;
-        }
-
-        if self.tracks_outfilesuffix(name) {
-            return self.is_attribute_set("outfilesuffix");
         }
 
         // A derived `basebackend` / `filetype` holds a concrete (set) value
