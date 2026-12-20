@@ -148,7 +148,6 @@ impl<'src> Attrlist<'src> {
                 source_text,
                 bodies,
                 &mut 0usize,
-                &mut [],
                 &mut Vec::new(),
             )),
         }
@@ -268,7 +267,7 @@ impl<'src> Attrlist<'src> {
         Self::parse_escaping(
             source,
             parser,
-            AttrlistContext::Inline,
+            AttrlistContext::Macro,
             Some(SplicedValueEscaping::MaskedPieceBytes),
         )
     }
@@ -280,7 +279,7 @@ impl<'src> Attrlist<'src> {
         escaping: Option<SplicedValueEscaping>,
     ) -> MatchAndWarnings<'src, MatchedItem<'src, Self>> {
         let mut attributes: Vec<ElementAttribute> = vec![];
-        let mut parse_shorthand_items = true;
+        let mut parse_shorthand_items = attrlist_context != AttrlistContext::Macro;
         let mut warnings: Vec<Warning<'src>> = vec![];
 
         // Apply attribute value substitutions before parsing attrlist content,
@@ -822,8 +821,8 @@ impl<'src> Attrlist<'src> {
     /// the order an HTML `class` attribute lists them.
     ///
     /// Quoted text reads its attribute list differently from a block, so this
-    /// is a superset of [`roles`](Self::roles). Following Asciidoctor, the
-    /// roles come from three places:
+    /// is a superset of [`roles`](Self::roles). The roles come from three
+    /// places:
     ///
     /// 1. A bare first positional attribute is a role, not a style: `[x]#y#`
     ///    gives `x`, and `[x y]#y#` gives `x` and `y`.
@@ -833,6 +832,18 @@ impl<'src> Attrlist<'src> {
     /// 3. When neither of those gives a role and the list assigns no
     ///    [`id`](Self::id), a quote-delimited first positional attribute
     ///    becomes the role verbatim, quotes included: `["q"]#y#` gives `"q"`.
+    ///
+    /// Points 1 and 3 follow Asciidoctor; point 2 is a **deliberate
+    /// divergence**. Asciidoctor 2.0.26's `parse_quoted_text_attributes`
+    /// reads only the text before the first comma, splits it on `#` and `.`
+    /// only when it *starts* with one of them, and otherwise takes the whole
+    /// text as the role, so `[role=red]#a#` gets the class `role=red`,
+    /// `[x.y]#b#` the class `x.y`, `[id=i]#d#` the class `id=i`,
+    /// `[.a,role=b]#c#` only `a`, and `[#i.a%opt]#x#` the class `a%opt`. This
+    /// crate parses the list as a full attribute list instead — named
+    /// `role=` and `id=` attributes, every shorthand item, and `%option`
+    /// shorthand — which is what an author writing those lists means (#1669,
+    /// items 3 and 10).
     ///
     /// Entries are split on any HTML whitespace (space, tab, line feed, form
     /// feed, carriage return), as a browser splits the `class` attribute, so
@@ -1358,8 +1369,23 @@ fn split_role_value(value: &str) -> impl Iterator<Item = &str> {
 /// Context for attribute list parsing.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) enum AttrlistContext {
+    /// A block attribute line (`[source,ruby]`).
     Block,
+
+    /// The attribute list in front of formatted text (`[.role]#text#`), and
+    /// the other inline lists that are not a macro's own brackets.
     Inline,
+
+    /// The bracketed attribute list of an inline or block macro
+    /// (`image:a.png[Alt]`, `https://example.org[text,role=x]`,
+    /// `xref:id[text,role=x]`, `image::a.png[Alt]`, `toc::[]`). Parsed as
+    /// [`Inline`](Self::Inline) is, except that the `#id`, `.role` and
+    /// `%option` **shorthand** is not recognized in the first positional
+    /// attribute: Asciidoctor parses a macro's attributes with a plain
+    /// `AttributeList`, which knows nothing of shorthand, so `.` and `#` in an
+    /// alt or link text (`Version 2.0 logo`, `C# logo`, `Issue #42`) stay part
+    /// of that text.
+    Macro,
 }
 
 #[cfg(test)]

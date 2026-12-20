@@ -395,7 +395,7 @@ fn has_target_and_macro_attrlist() {
             macro_attrlist: Attrlist {
                 attributes: &[ElementAttribute {
                     name: None,
-                    shorthand_items: &["blah"],
+                    shorthand_items: &[],
                     value: "blah"
                 }],
                 anchor: None,
@@ -760,4 +760,39 @@ fn rejects_image_with_trailing_space_in_target() {
             offset: 24
         }
     );
+}
+
+#[test]
+fn macro_attrlist_has_no_shorthand() {
+    // Asciidoctor parses a block macro's attribute list without the `#id` /
+    // `.role` / `%option` shorthand, so a `#` or `.` in the alt text is part
+    // of that text and gives the block no id or role.
+    for (source, alt) in [
+        ("image::a.png[C# logo]", "C# logo"),
+        ("image::a.png[#x]", "#x"),
+        ("image::a.png[Version 2.0 logo]", "Version 2.0 logo"),
+        ("image::a.png[.r%o]", ".r%o"),
+    ] {
+        let doc = Parser::default().parse(source);
+        let block = doc.child_blocks().next().unwrap();
+
+        let crate::blocks::Block::Media(media) = block else {
+            panic!("expected a media block for {source:?}, got {block:?}");
+        };
+
+        assert_eq!(block.id(), None, "for {source:?}");
+        assert!(block.roles().is_empty(), "for {source:?}");
+        assert!(block.options().is_empty(), "for {source:?}");
+
+        let attr = media.macro_attrlist().nth_attribute(1).unwrap();
+        assert_eq!(attr.value(), alt);
+        assert!(attr.shorthand_items().is_empty(), "for {source:?}");
+        assert!(media.macro_attrlist().roles().is_empty(), "for {source:?}");
+        assert_eq!(media.macro_attrlist().id(), None, "for {source:?}");
+    }
+
+    // A named `id=` inside the brackets still names the block.
+    let doc = Parser::default().parse("image::a.png[C# logo,id=logo]");
+    let block = doc.child_blocks().next().unwrap();
+    assert_eq!(block.id(), Some("logo"));
 }
