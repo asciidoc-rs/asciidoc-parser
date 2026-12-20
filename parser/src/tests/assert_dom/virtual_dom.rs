@@ -2642,9 +2642,10 @@ fn table_row_to_node(row: &TableRow<'_>, header_row: bool, wrap_in_paragraph: bo
                 let mut content = VirtualNode::new("div").with_class("content");
 
                 // The nested document's title renders as an `<h1>` when shown,
-                // carrying the ID assigned to it, if any.
+                // carrying the ID assigned to it, if any. The title is rendered
+                // HTML, so any inline markup in it becomes child nodes.
                 if let Some(title) = cell.title() {
-                    let mut heading = VirtualNode::new("h1").with_text(title);
+                    let mut heading = VirtualNode::new("h1").with_html_content(title);
                     if let Some(id) = cell.id() {
                         heading = heading.with_id(id);
                     }

@@ -2831,13 +2831,16 @@ mod asciidoc_cell_header {
 
     #[test]
     fn title_markup_is_substituted_in_the_shown_title_only() {
-        with_cell(
-            "|===\na|= Cell *Title*\n:showtitle:\n\nT={doctitle}\n|===",
-            |cell| {
-                assert_eq!(cell.title(), Some("Cell <strong>Title</strong>"));
-                assert_eq!(last_text(cell), "T=Cell *Title*");
-            },
-        );
+        let source = "|===\na|= Cell *Title*\n:showtitle:\n\nT={doctitle}\n|===";
+
+        with_cell(source, |cell| {
+            assert_eq!(cell.title(), Some("Cell <strong>Title</strong>"));
+            assert_eq!(last_text(cell), "T=Cell *Title*");
+        });
+
+        // The markup is part of the rendered heading.
+        let doc = Parser::default().parse(source);
+        assert_css(&doc, "td h1 strong", 1);
     }
 
     #[test]

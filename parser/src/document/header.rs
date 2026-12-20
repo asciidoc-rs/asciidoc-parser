@@ -12,7 +12,7 @@ use crate::{
     },
     inlines::InlineNode,
     internal::{debug::DebugSliceReference, opaque_iter::opaque_slice_iter},
-    parser::DeferredWarning,
+    parser::{DeferredWarning, remap_attr_name},
     span::MatchedItem,
     strings::CowStr,
     warnings::{MatchAndWarnings, Warning, WarningKind},
@@ -1443,11 +1443,14 @@ fn authors_from_authors_attribute(value: &str, parser: &Parser) -> Option<Vec<Au
 
 /// Returns `true` when the last of the header attribute entries `attributes`
 /// to name the attribute `name` assigns it, rather than unsets it.
+///
+/// `name` is the name the attribute is stored under, which is also how an
+/// entry names it: `:Rev Number:` is an entry for `revnumber`.
 fn assigned_by_entry(attributes: &[Attribute<'_>], name: &str) -> bool {
     attributes
         .iter()
         .rev()
-        .find(|attr| attr.name().data().eq_ignore_ascii_case(name))
+        .find(|attr| remap_attr_name(attr.name().data()) == name)
         .is_some_and(|attr| attr.value() != &InterpretedValue::Unset)
 }
 
@@ -2479,6 +2482,28 @@ mod tests {
         let doc = Parser::default().parse("= T\n:revnumber: 9.9\nJane Doe\nv1.2, 2024-01-01");
         let revision = doc.header().revision_line().unwrap();
         assert_eq!(revision.revnumber(), Some("1.2"));
+    }
+
+    #[test]
+    fn entry_above_a_header_line_is_known_by_its_stored_name() {
+        // An entry names an attribute by the name it is stored under, however
+        // the entry spells it, so these entries too are kept, as in
+        // Asciidoctor.
+        assert_eq!(
+            body_text("= T\n:Rev Number: 9.9\nJane Doe\nv1.2\n\n{revnumber}"),
+            "9.9"
+        );
+
+        assert_eq!(
+            body_text("= T\n:First Name: Zed\nJane Doe\n\n{author} / {firstname}"),
+            "Jane Doe / Zed"
+        );
+
+        // So is the entry that unsets it again.
+        assert_eq!(
+            body_text("= T\n:Rev Number: 9.9\n:!Rev Number:\nJane Doe\nv1.2\n\n{revnumber}"),
+            "1.2"
+        );
     }
 
     #[test]

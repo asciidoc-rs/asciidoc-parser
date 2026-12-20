@@ -4118,7 +4118,9 @@ static INVALID_ATTR_NAME_CHARS: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(r"[^\w-]").unwrap()
 });
 
-fn remap_attr_name<N: AsRef<str>>(raw_attr_name: N) -> String {
+/// Returns the name that the attribute named `raw_attr_name`, as an attribute
+/// entry writes it, is stored under.
+pub(crate) fn remap_attr_name<N: AsRef<str>>(raw_attr_name: N) -> String {
     // Sanitize the name the way Asciidoctor's `sanitize_attribute_name` does:
     // drop every character that is not a word character or a hyphen, then
     // lower-case the result. This is what lets an attribute entry written as
