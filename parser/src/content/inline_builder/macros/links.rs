@@ -19,8 +19,8 @@ use crate::{
     },
     content::inline_builder::{
         quotes::{
-            LevelContext, LevelSlicer, Piece, SPAN_PLACEHOLDER, overlapping_pieces,
-            single_text_value,
+            LevelContext, LevelSlicer, Piece, SPAN_PLACEHOLDER, build_match_string,
+            overlapping_pieces, single_text_value,
         },
         special_chars::Masked,
     },
@@ -457,6 +457,63 @@ pub(super) fn inline_link_level<'src>(
     let rebuilt = rebuild_macro_level(nodes, pieces, s, matches);
     level.invalidate();
     rebuilt
+}
+
+/// For each of a level's nodes, whether it lies inside the bracketed display
+/// text of an [`INLINE_LINK`] match at that level — read before the level's
+/// spans are descended into, so that a span there can skip the auto-link pass
+/// (see `apply_macro_families`'s own doc comment).
+///
+/// Asciidoctor runs that pattern once over the whole, already-quoted string,
+/// so `link:https://x.y/docs[<code>https://x.y/docs</code>]` is one match and
+/// the URL inside the `<code>` is never matched on its own; every form whose
+/// match carries a `[…]` (the formal URL link, the `link:` URL macro, and the
+/// angle spelling that keeps its `&lt;`) consumes its text that way, escaped
+/// or not. This step matches inside out instead, so the enclosing match is
+/// found here first, over the same match string [`inline_link_level`] reads.
+///
+/// Answers `false` for every node when no match can occur, which is every
+/// level without a `://`.
+pub(super) fn nodes_inside_inline_link_text(
+    nodes: &[InlineNode<'_>],
+    ctx: LevelContext,
+    masked: Masked<'_>,
+) -> Vec<bool> {
+    let mut inside = vec![false; nodes.len()];
+
+    // Only a node standing in as a placeholder has a level of its own to
+    // descend into, so a level with no `://` in any text run cannot hold an
+    // enclosing match worth looking for. (A scheme split across two text
+    // runs by a span is no scheme at all.)
+    let has_scheme = nodes
+        .iter()
+        .any(|node| matches!(node, InlineNode::Text { value, .. } if value.contains("://")));
+
+    if !has_scheme {
+        return inside;
+    }
+
+    let (s, pieces) = build_match_string(nodes, masked);
+    let (s, pieces) = ctx.shift(s, pieces);
+
+    for whole in INLINE_LINK.find_iter(&s) {
+        let Some(text) = link_groups(whole.as_str(), whole.start()).attrlist else {
+            continue;
+        };
+
+        let text = text.start()..text.end();
+
+        for piece in &pieces {
+            if text.start <= piece.s_start
+                && piece.s_start + piece.s_len <= text.end
+                && let Some(flag) = inside.get_mut(piece.node_index)
+            {
+                *flag = true;
+            }
+        }
+    }
+
+    inside
 }
 
 /// One derived capture group: its haystack slice plus where that slice
@@ -8290,5 +8347,53 @@ mod tests {
             ),
             r#"<kbd>F1</kbd><a href="https://x.y" class="bare">https://x.y</a>"#
         );
+    }
+
+    #[test]
+    fn a_url_inside_a_span_in_an_auto_links_text_is_not_linked_again() {
+        // The enclosing `INLINE_LINK` match consumes its whole display text in
+        // Asciidoctor, so a URL inside a span there is not auto-linked a
+        // second time (no `<a>` nested in an `<a>`). A link the pattern does
+        // *not* consume — a `link:` macro with a non-URL target, or a cross
+        // reference, both matched by later passes — still has its text's URL
+        // linked, as Asciidoctor does, and so does a span outside any link.
+        for (source, expected) in [
+            (
+                "link:https://x.y/docs[`https://x.y/docs`]",
+                r#"<a href="https://x.y/docs"><code>https://x.y/docs</code></a>"#,
+            ),
+            (
+                "https://x.y[*https://x.y*]",
+                r#"<a href="https://x.y"><strong>https://x.y</strong></a>"#,
+            ),
+            (
+                "https://x.y[`a https://b.c` d]",
+                r#"<a href="https://x.y"><code>a https://b.c</code> d</a>"#,
+            ),
+            (
+                "https://x.y[*_https://b.c_*]",
+                r#"<a href="https://x.y"><strong><em>https://b.c</em></strong></a>"#,
+            ),
+            (
+                "\\https://x.y[*https://a.b*]",
+                "https://x.y[<strong>https://a.b</strong>]",
+            ),
+            (
+                "link:a.html[*https://x.y*]",
+                r#"<a href="a.html"><strong><a href="https://x.y" class="bare">https://x.y</a></strong></a>"#,
+            ),
+            (
+                "*https://q.r* https://x.y[a]",
+                r#"<strong><a href="https://q.r" class="bare">https://q.r</a></strong> <a href="https://x.y">a</a>"#,
+            ),
+        ] {
+            let nodes = build_src(Span::new(source));
+
+            assert_eq!(
+                fold_html(&nodes, &HtmlInlineRenderer::new()),
+                expected,
+                "for {source:?}"
+            );
+        }
     }
 }
