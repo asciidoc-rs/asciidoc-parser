@@ -2939,6 +2939,51 @@ mod asciidoc_cell_header {
     }
 
     #[test]
+    fn cell_title_from_the_doctitle_attribute_is_converted_as_a_title() {
+        // An entry in the cell's header supplies the cell's title, which is
+        // converted as a title line is while the attribute stays as written.
+        // (`showtitle` has the cell report its title.) Each expectation is
+        // Asciidoctor's.
+        for source in [
+            "|===\na|:doctitle: *Cell*\n:showtitle:\n\nx{doctitle}x\n|===",
+            "= Doc\n\n|===\na|:showtitle:\n:doctitle: *Cell*\n\nx{doctitle}x\n|===",
+            "= Doc\n\n|===\na|= In\n:doctitle: *Cell*\n:showtitle:\n\nx{doctitle}x\n|===",
+        ] {
+            with_cell(source, |cell| {
+                assert_eq!(
+                    cell.title(),
+                    Some("<strong>Cell</strong>"),
+                    "source: {source:?}"
+                );
+                assert_eq!(last_text(cell), "x*Cell*x", "source: {source:?}");
+            });
+        }
+
+        // The cell's title is not the title of the document it is in, which
+        // is what a reference to the document shows.
+        with_cell(
+            "= Doc\n\n|===\na|:doctitle: *Cell*\n\nsee <<#>>\n|===",
+            |cell| {
+                assert_eq!(last_text(cell), r##"see <a href="#">Doc</a>"##);
+            },
+        );
+
+        // A title that the outer document takes from its `doctitle` attribute
+        // is the one the reference shows, and the cell does not inherit the
+        // attribute.
+        with_cell(
+            "= T\n:doctitle: *Other*\n\n|===\na|<<#>> x{doctitle}x\n|===",
+            |cell| {
+                assert_eq!(cell.title(), None);
+                assert_eq!(
+                    last_text(cell),
+                    r##"<a href="#"><strong>Other</strong></a> x{doctitle}x"##
+                );
+            },
+        );
+    }
+
+    #[test]
     fn id_above_the_cells_title() {
         for anchor in ["[[cid]]", "[#cid]"] {
             let source = format!("|===\na|{anchor}\n= Cell\n:showtitle:\n\ntext\n|===");
