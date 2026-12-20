@@ -770,10 +770,16 @@ mod tests {
         fn multibyte_leading_char_before_constrained_monospace() {
             // The constrained-monospace leading boundary group matches any
             // non-word Unicode scalar, so it can begin with a multi-byte
-            // character. When the failed look-ahead skips past that leading
-            // character, the skip width must honor the character boundary
-            // rather than assuming a single byte.
-            for leading in ["€", "中", "🎉"] {
+            // character, which must be kept whole when the span is
+            // recognized past it. (`中` is a word character, so no span can
+            // open after it at all.) Each expectation is Asciidoctor 2.0.26's
+            // own rendering: the first closing backtick is followed by
+            // another, so the span closes on the last one.
+            for (leading, expected) in [
+                ("€", "€<code>code`</code>"),
+                ("中", "中`code``"),
+                ("🎉", "🎉<code>code`</code>"),
+            ] {
                 let source = format!("{leading}`code``");
                 let mut content = Content::from_span(crate::Span::new(&source));
                 let p = Parser::default();
@@ -785,22 +791,23 @@ mod tests {
                     None,
                 );
 
-                assert!(content.rendered.starts_with(leading));
+                assert_eq!(content.rendered, CowStr::from(expected.to_string()));
             }
         }
 
         #[test]
         fn escaped_leading_backtick_before_constrained_monospace() {
-            // When the leading boundary character is a backslash, the failed
-            // look-ahead skips the backslash plus the following backtick (both
-            // ASCII, so two bytes). Exercises the escape branch of the skip
-            // width and confirms the escaped text is preserved verbatim.
+            // The first closing backtick is followed by another backtick, so
+            // (as with Asciidoctor's look-ahead) the span runs on to the last
+            // one, and the whole match is an escaped construct: the backslash
+            // is dropped and the rest is kept literally, as Asciidoctor 2.0.26
+            // renders it.
             let mut content = Content::from_span(crate::Span::new(r"\`code``"));
             let p = Parser::default();
 
             SubstitutionGroup::Custom(vec![SubstitutionStep::Quotes]).apply(&mut content, &p, None);
 
-            assert_eq!(content.rendered, CowStr::from(r"\`code``".to_string()));
+            assert_eq!(content.rendered, CowStr::from("`code``".to_string()));
         }
     }
 

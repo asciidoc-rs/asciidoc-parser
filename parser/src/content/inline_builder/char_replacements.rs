@@ -25,6 +25,11 @@ use crate::{
 struct CharacterReplacement {
     type_: CharacterReplacementType,
     pattern: Regex,
+
+    /// Whether a match counts only when a letter (`Alphabetic`) follows it —
+    /// the one look-ahead among Asciidoctor's rules that cannot be spelled as
+    /// a zero-width assertion in a Rust `regex` (see [`followed_by_letter`]).
+    letter_after: bool,
 }
 
 /// The ordered character-replacement recognition rules. The order is
@@ -45,78 +50,104 @@ static REPLACEMENTS: LazyLock<Vec<CharacterReplacement>> = LazyLock::new(|| {
             type_: CharacterReplacementType::Copyright,
             #[allow(clippy::unwrap_used)]
             pattern: Regex::new(r#"\\?\(C\)"#).unwrap(),
+            letter_after: false,
         },
         CharacterReplacement {
             // Registered `(R)`
             type_: CharacterReplacementType::Registered,
             #[allow(clippy::unwrap_used)]
             pattern: Regex::new(r#"\\?\(R\)"#).unwrap(),
+            letter_after: false,
         },
         CharacterReplacement {
             // Trademark `(TM)`
             type_: CharacterReplacementType::Trademark,
             #[allow(clippy::unwrap_used)]
             pattern: Regex::new(r#"\\?\(TM\)"#).unwrap(),
+            letter_after: false,
         },
         CharacterReplacement {
             // Em dash surrounded by spaces ` -- `
             type_: CharacterReplacementType::EmDashSurroundedBySpaces,
             #[allow(clippy::unwrap_used)]
             pattern: Regex::new(r#"(?: |\n|^|\\)--(?: |\n|$)"#).unwrap(),
+            letter_after: false,
         },
         CharacterReplacement {
             // Em dash without spaces `--`
+            //
+            // Asciidoctor's look-ahead `(?=\p{Word})` after the `--` becomes
+            // `\b{start}`: the `-` before that position is never a word
+            // character, so the assertion reduces to "a word character
+            // follows", and it is zero-width just as the look-ahead is.
             type_: CharacterReplacementType::EmDashWithoutSpace,
             #[allow(clippy::unwrap_used)]
-            pattern: Regex::new(r#"(\w)\\?--\b{start-half}"#).unwrap(),
+            pattern: Regex::new(r#"(\w)\\?--\b{start}"#).unwrap(),
+            letter_after: false,
         },
         CharacterReplacement {
             // Ellipsis `...`
             type_: CharacterReplacementType::Ellipsis,
             #[allow(clippy::unwrap_used)]
             pattern: Regex::new(r#"\\?\.\.\."#).unwrap(),
+            letter_after: false,
         },
         CharacterReplacement {
             // Right single quote `\`'`
             type_: CharacterReplacementType::TypographicApostrophe,
             #[allow(clippy::unwrap_used)]
             pattern: Regex::new(r#"\\?`'"#).unwrap(),
+            letter_after: false,
         },
         CharacterReplacement {
             // Apostrophe (inside a word)
+            //
+            // Asciidoctor's `(\p{Alnum})\\?'(?=\p{Alpha})`: both classes are
+            // Unicode (Onigmo's `Alnum` is `Alphabetic` plus decimal digits).
+            // The look-ahead has no Rust `regex` equivalent, so the pattern
+            // stops at the apostrophe and [`find_replacement_matches`] checks
+            // the following letter ([`followed_by_letter`]). Not consuming
+            // that letter is what lets it anchor the next apostrophe
+            // (`rock'n'roll`).
             type_: CharacterReplacementType::TypographicApostrophe,
             #[allow(clippy::unwrap_used)]
-            pattern: Regex::new(r#"([[:alnum:]])\\?'([[:alpha:]])"#).unwrap(),
+            pattern: Regex::new(r#"([\p{Alphabetic}\p{Nd}])\\?'"#).unwrap(),
+            letter_after: true,
         },
         CharacterReplacement {
             // Right arrow `->`
             type_: CharacterReplacementType::SingleRightArrow,
             #[allow(clippy::unwrap_used)]
             pattern: Regex::new(r#"\\?-&gt;"#).unwrap(),
+            letter_after: false,
         },
         CharacterReplacement {
             // Right double arrow `=>`
             type_: CharacterReplacementType::DoubleRightArrow,
             #[allow(clippy::unwrap_used)]
             pattern: Regex::new(r#"\\?=&gt;"#).unwrap(),
+            letter_after: false,
         },
         CharacterReplacement {
             // Left arrow `<-`
             type_: CharacterReplacementType::SingleLeftArrow,
             #[allow(clippy::unwrap_used)]
             pattern: Regex::new(r#"\\?&lt;-"#).unwrap(),
+            letter_after: false,
         },
         CharacterReplacement {
             // Left double arrow `<=`
             type_: CharacterReplacementType::DoubleLeftArrow,
             #[allow(clippy::unwrap_used)]
             pattern: Regex::new(r#"\\?&lt;="#).unwrap(),
+            letter_after: false,
         },
         CharacterReplacement {
             // Restore entities
             type_: CharacterReplacementType::CharacterReference("".to_owned()),
             #[allow(clippy::unwrap_used)]
             pattern: Regex::new(&format!(r#"\\?&amp;({ENTITY_NAME});"#)).unwrap(),
+            letter_after: false,
         },
     ]
 });
@@ -252,7 +283,11 @@ fn apply_replacements_recursive<'src>(
 /// last, so even the `&gt;`/`&lt;` it can produce has no rule left to feed) —
 /// so a later rule matches exactly where the sequenced pass would have, and a
 /// candidate overlapping an earlier rule's claim is exactly one the sequenced
-/// pass never saw. `fused_pass_matches_the_sequential_pass` pins the two
+/// pass never saw. The same holds for the one character a rule reads past its
+/// match (the letter an in-word apostrophe needs after it, see
+/// [`followed_by_letter`]): no earlier rule's claim starts with a letter, so
+/// the character there is either one no claim covers or a non-letter in both
+/// passes. `fused_pass_matches_the_sequential_pass` pins the two
 /// passes against each other across the rule list's interaction shapes.
 fn fused_replacement_rules<'src>(
     nodes: Vec<InlineNode<'src>>,
@@ -363,7 +398,7 @@ struct ReplacementMatch {
 impl ReplacementMatch {
     /// The byte range a rebuild turns into an atomic leaf — what a later
     /// rule's match must not touch. A kept context character (the `w` beside
-    /// `w--`, the letters around a `w'w` apostrophe) lies outside it: the
+    /// `w--`, the letter before a `w'` apostrophe) lies outside it: the
     /// rebuild keeps it as text, where a later rule may still anchor on it.
     fn claimed(&self) -> std::ops::Range<usize> {
         match &self.kind {
@@ -411,7 +446,7 @@ enum ReplacementKind {
     /// A recognized typographic replacement. Only the `consumed` sub-range
     /// becomes a [`CharRef::Replacement`] leaf carrying `value` (the logical
     /// character(s)); any word character the pattern anchors on (the `w` in
-    /// `w--`, or the letters around a `w'w` apostrophe) lies outside `consumed`
+    /// `w--`, or the letter before a `w'` apostrophe) lies outside `consumed`
     /// and is kept as literal text by the surrounding gaps.
     Replace {
         consumed: std::ops::Range<usize>,
@@ -488,6 +523,10 @@ fn find_replacement_matches(repl: &CharacterReplacement, s: &str) -> Vec<Replace
     for whole in repl.pattern.find_iter(s) {
         let full = whole.range();
 
+        if repl.letter_after && !followed_by_letter(s, full.end) {
+            continue;
+        }
+
         // An escaped construct keeps its literal text with the single backslash
         // dropped, and replaces nothing.
         if let Some(rel) = whole.as_str().find('\\') {
@@ -510,15 +549,32 @@ fn find_replacement_matches(repl: &CharacterReplacement, s: &str) -> Vec<Replace
     matches
 }
 
+/// Whether the character at byte offset `at` of `s` is a letter — the
+/// `(?=\p{Alpha})` look-ahead that ends Asciidoctor's in-word apostrophe rule
+/// (Onigmo's Unicode `Alpha` is the `Alphabetic` property, which is what
+/// [`char::is_alphabetic`] reads).
+///
+/// Checking it after the match rather than inside the pattern finds the same
+/// matches the look-ahead does: a rejected candidate is `w'` or `w\'`, and
+/// neither `\` nor `'` can start a new match, so resuming the search after
+/// it (as [`find_iter`](regex::Regex::find_iter) does) skips nothing the
+/// regex engine's own retry at the next position would have found.
+fn followed_by_letter(s: &str, at: usize) -> bool {
+    s.get(at..)
+        .and_then(|rest| rest.chars().next())
+        .is_some_and(char::is_alphabetic)
+}
+
 /// Classifies one non-escaped match into the leaf it produces, deriving each
 /// rule's kept-versus-consumed split from the match span itself.
 ///
 /// The caller has already peeled off the escape case, so `text` (the matched
 /// bytes) carries no backslash, and each pattern's captures collapse to fixed
 /// affixes of its span: the `(\w)` a `w--` em dash keeps is everything before
-/// the trailing `--`; the `w'w` apostrophe's kept letters are its first and
-/// last bytes (both ASCII — the rule's POSIX classes match nothing wider);
-/// and a restored entity's name sits between the literal `&amp;` and `;`.
+/// the trailing `--`; the `w'` apostrophe's kept letter is everything before
+/// the trailing `'` (the letter after it is checked, not matched — see
+/// [`followed_by_letter`]); and a restored entity's name sits between the
+/// literal `&amp;` and `;`.
 /// The two rules sharing the
 /// [`TypographicApostrophe`](CharacterReplacementType::TypographicApostrophe)
 /// type are told apart by the matched text — only the
@@ -561,11 +617,11 @@ fn classify_replacement(
                 // `` `' ``: the whole match is the apostrophe.
                 whole("\u{2019}")
             } else {
-                // `w'w`: the surrounding letters (one byte each — the rule's
-                // POSIX classes are ASCII-only) stay; only the apostrophe
-                // between them is consumed.
+                // `w'`: the leading letter — however many bytes it spans —
+                // stays; only the trailing apostrophe is consumed. (The letter
+                // after it was only looked at, never matched.)
                 ReplacementKind::Replace {
-                    consumed: (full.start + 1)..(full.end - 1),
+                    consumed: (full.end - "'".len())..full.end,
                     value: "\u{2019}",
                 }
             }
@@ -595,6 +651,10 @@ fn reference_find_replacement_matches(
         let whole = caps.get(0).unwrap();
 
         let full = whole.start()..whole.end();
+
+        if repl.letter_after && !followed_by_letter(s, full.end) {
+            continue;
+        }
 
         if let Some(rel) = whole.as_str().find('\\') {
             matches.push(ReplacementMatch {
@@ -636,13 +696,13 @@ fn reference_find_replacement_matches(
                 }
             }
 
-            CharacterReplacementType::TypographicApostrophe => match (group(1), group(2)) {
-                (Some(before), Some(after)) => ReplacementKind::Replace {
-                    consumed: before.end..after.start,
+            CharacterReplacementType::TypographicApostrophe => match group(1) {
+                Some(before) => ReplacementKind::Replace {
+                    consumed: before.end..full.end,
                     value: "\u{2019}",
                 },
 
-                _ => whole_kind("\u{2019}"),
+                None => whole_kind("\u{2019}"),
             },
 
             CharacterReplacementType::CharacterReference(_) => ReplacementKind::Entity {
@@ -697,10 +757,7 @@ fn rebuild_replacements<'src>(
 
             ReplacementKind::Replace { consumed, value } => {
                 // The gap runs up to `consumed`, absorbing any kept leading
-                // word character; the cursor stops at
-                // `consumed.end`, so a kept trailing letter
-                // (the second letter of a `w'w` apostrophe) is
-                // absorbed by the next gap.
+                // word character; the cursor stops at `consumed.end`.
                 emit_range_from(&mut supply, pieces, cursor..consumed.start, &mut out);
 
                 out.push(InlineNode::CharRef {
@@ -1072,6 +1129,91 @@ mod tests {
     }
 
     #[test]
+    fn an_em_dash_without_space_needs_a_word_character_after_it_issue_1663() {
+        // Asciidoctor's rule is `(\p{Word})\\?--(?=\p{Word})`: a `--` after a
+        // word character with no word character after it (a decrement, an
+        // arrow, the end of an HTML comment) stays literal. Each expectation is
+        // Asciidoctor 2.0.26's own rendering.
+        for (source, expected) in [
+            (
+                "`i--` and x-- y and foo-->bar",
+                "<code>i--</code> and x-- y and foo-&#8594;bar",
+            ),
+            (
+                "Write <!--more--> to split the post.",
+                "Write &lt;!--more-&#8594; to split the post.",
+            ),
+            ("x--", "x--"),
+            ("x--(C)", "x--&#169;"),
+            // A word character after it, ASCII or not, still makes a dash,
+            // and the word character is only looked at, never consumed.
+            ("a--b", "a&#8212;&#8203;b"),
+            ("a--é", "a&#8212;&#8203;é"),
+            ("a--_", "a&#8212;&#8203;_"),
+            ("a--b--c", "a&#8212;&#8203;b&#8212;&#8203;c"),
+            ("a\\--b", "a--b"),
+        ] {
+            let nodes = build_src(Span::new(source));
+
+            assert_eq!(
+                fold_html(&nodes, &HtmlInlineRenderer::new()),
+                expected,
+                "{source:?}"
+            );
+        }
+
+        // The word character after the dash stays text of its own.
+        let nodes = build_src(Span::new("one--two"));
+        assert_text(&nodes[2], "two", 1, 6);
+    }
+
+    #[test]
+    fn a_word_apostrophe_reads_unicode_letters_and_consumes_only_the_apostrophe_issue_1662() {
+        // Asciidoctor's rule is `(\p{Alnum})\\?'(?=\p{Alpha})`: Unicode
+        // classes on both sides, and the letter after the apostrophe is a
+        // look-ahead, so it can anchor the next apostrophe. Each expectation
+        // is Asciidoctor 2.0.26's own rendering.
+        for (source, expected) in [
+            (
+                "l'été José's rock'n'roll",
+                "l&#8217;été José&#8217;s rock&#8217;n&#8217;roll",
+            ),
+            ("d'État", "d&#8217;État"),
+            ("日'本", "日&#8217;本"),
+            // A decimal digit may come before the apostrophe, but a letter
+            // must follow it.
+            ("9'a", "9&#8217;a"),
+            ("a'9", "a'9"),
+            ("a'_", "a'_"),
+            ("a'", "a'"),
+            // A combining mark is neither alphanumeric nor alphabetic.
+            ("e\u{301}'s", "e\u{301}'s"),
+            ("a'\u{301}", "a'\u{301}"),
+            // A letter after an escaped apostrophe still anchors the next one.
+            ("a\\'b'c", "a'b&#8217;c"),
+            // A span after the apostrophe presents its tag, not a letter.
+            ("x'*y*", "x'<strong>y</strong>"),
+        ] {
+            let nodes = build_src(Span::new(source));
+
+            assert_eq!(
+                fold_html(&nodes, &HtmlInlineRenderer::new()),
+                expected,
+                "{source:?}"
+            );
+        }
+
+        // A multi-byte letter before the apostrophe is kept whole, and the
+        // letter after it is left for the gap that follows.
+        let nodes = build_src(Span::new("José's"));
+
+        assert_eq!(nodes.len(), 3);
+        assert_text(&nodes[0], "José", 1, 1);
+        assert_replacement(&nodes[1], "\u{2019}", "'");
+        assert_text(&nodes[2], "s", 1, 6);
+    }
+
+    #[test]
     fn a_restored_entity_becomes_an_entity_leaf() {
         let nodes = build_src(Span::new("&copy; 2026"));
 
@@ -1430,6 +1572,11 @@ mod tests {
             // A multi-byte `\w` before an em dash (the one derived affix
             // whose width varies).
             "caf\u{e9}--x \u{4e16}--y",
+            // A multi-byte letter before an apostrophe, and the look-ahead
+            // the apostrophe rule checks after its match (a letter, a digit,
+            // the end of the haystack).
+            "Jos\u{e9}'s l'\u{e9}t\u{e9} rock'n'roll a'9 a' a'",
+            "x--- x-- y--",
             // Escapes: the backslash arm, shared by both readings.
             r"\(C) \(R) \(TM)",
             r"a\--b \-- x",
