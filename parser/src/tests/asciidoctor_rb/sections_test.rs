@@ -4690,14 +4690,20 @@ mod special_sections {
         assert_eq!(caps, vec![Some("Appendix A: "), Some("Appendix B: ")]);
     }
 
-    // NOTE: The remaining tests assert on numbering rendered into heading text
-    // (this crate models section numbers on the AST, not as rendered `N.`
-    // prefixes) and on behaviors this crate does not model: appendix
-    // *subsection* numbering (A.1, …), `sectnumlevels`-limited numbering, book
-    // parts, table-of-contents rendering, and the DocBook backend. Out of
-    // scope. (The special-section numbering tests further down are covered.)
-    non_normative!(
-        r##"
+    // The crate models section numbers on the AST (`section_number()` and
+    // `caption()`) rather than as a rendered `N.` prefix in the heading text,
+    // so the tests below assert on those.
+    fn section_labels(doc: &crate::Document) -> Vec<(Option<String>, Option<&str>)> {
+        all_sections(doc)
+            .iter()
+            .map(|s| (s.section_number().map(|n| n.to_string()), s.caption()))
+            .collect()
+    }
+
+    #[test]
+    fn should_continue_numbering_after_appendix() {
+        verifies!(
+            r##"
     test 'should continue numbering after appendix' do
       input = <<~'EOS'
       :numbered:
@@ -4722,6 +4728,26 @@ mod special_sections {
       assert_xpath '(//h2)[3][text()="2. Migration"]', output, 1
     end
 
+"##
+        );
+
+        let doc = Parser::default().parse(
+            ":numbered:\n\n== First Section\n\ncontent\n\n[appendix]\n== Attribute Options\n\ncontent\n\n== Migration\n\ncontent\n",
+        );
+        assert_eq!(
+            section_labels(&doc),
+            vec![
+                (Some("1".to_owned()), None),
+                (Some("A".to_owned()), Some("Appendix A: ")),
+                (Some("2".to_owned()), None),
+            ]
+        );
+    }
+
+    #[test]
+    fn should_number_appendix_subsections_using_appendix_letter() {
+        verifies!(
+            r##"
     test 'should number appendix subsections using appendix letter' do
       input = <<~'EOS'
       :numbered:
@@ -4741,6 +4767,25 @@ mod special_sections {
       assert_xpath '(//h3)[1][text()="A.1. Optional Attributes"]', output, 1
     end
 
+"##
+        );
+
+        let doc = Parser::default().parse(
+            ":numbered:\n\n[appendix]\n== Attribute Options\n\nDetails\n\n=== Optional Attributes\n\nDetails\n",
+        );
+        assert_eq!(
+            section_labels(&doc),
+            vec![
+                (Some("A".to_owned()), Some("Appendix A: ")),
+                (Some("A.1".to_owned()), None),
+            ]
+        );
+    }
+
+    #[test]
+    fn should_not_number_level_4_section_by_default() {
+        verifies!(
+            r##"
     test 'should not number level 4 section by default' do
       input = <<~'EOS'
       :numbered:
@@ -4760,6 +4805,28 @@ mod special_sections {
       assert_xpath '//h5[text()="Level_4"]', output, 1
     end
 
+"##
+        );
+
+        let doc = Parser::default().parse(
+            ":numbered:\n\n== Level_1\n\n=== Level_2\n\n==== Level_3\n\n===== Level_4\n\ntext\n",
+        );
+        assert_xpath(&doc, "//h5", 1);
+        assert_eq!(
+            section_labels(&doc),
+            vec![
+                (Some("1".to_owned()), None),
+                (Some("1.1".to_owned()), None),
+                (Some("1.1.1".to_owned()), None),
+                (None, None),
+            ]
+        );
+    }
+
+    #[test]
+    fn should_only_number_levels_up_to_value_defined_by_sectnumlevels_attribute() {
+        verifies!(
+            r##"
     test 'should only number levels up to value defined by sectnumlevels attribute' do
       input = <<~'EOS'
       :numbered:
@@ -4786,6 +4853,31 @@ mod special_sections {
       assert_xpath '//h5[text()="Level_4"]', output, 1
     end
 
+"##
+        );
+
+        let doc = Parser::default().parse(
+            ":numbered:\n:sectnumlevels: 2\n\n== Level_1\n\n=== Level_2\n\n==== Level_3\n\n===== Level_4\n\ntext\n",
+        );
+        assert_xpath(&doc, "//h2", 1);
+        assert_xpath(&doc, "//h3", 1);
+        assert_xpath(&doc, "//h4", 1);
+        assert_xpath(&doc, "//h5", 1);
+        assert_eq!(
+            section_labels(&doc),
+            vec![
+                (Some("1".to_owned()), None),
+                (Some("1.1".to_owned()), None),
+                (None, None),
+                (None, None),
+            ]
+        );
+    }
+
+    #[test]
+    fn should_not_number_sections_or_subsections_in_regions_where_numbered_is_off() {
+        verifies!(
+            r##"
     test 'should not number sections or subsections in regions where numbered is off' do
       input = <<~'EOS'
       :numbered:
@@ -4822,6 +4914,32 @@ mod special_sections {
       assert_xpath '(//h2)[4][text()="Glossary"]', output, 1
     end
 
+"##
+        );
+
+        let doc = Parser::default().parse(
+            ":numbered:\n\n== Section One\n\n:numbered!:\n\n[appendix]\n== Attribute Options\n\nDetails\n\n[appendix]\n== Migration\n\nDetails\n\n=== Gotchas\n\nDetails\n\n[glossary]\n== Glossary\n\nTerms\n",
+        );
+        // With numbering off, an appendix keeps its lettered caption but has no
+        // section number, so its subsection is not numbered either.
+        assert_eq!(
+            section_labels(&doc),
+            vec![
+                (Some("1".to_owned()), None),
+                (None, Some("Appendix A: ")),
+                (None, Some("Appendix B: ")),
+                (None, None),
+                (None, None),
+            ]
+        );
+    }
+
+    // NOTE: The remaining tests assert on table-of-contents rendering, which
+    // this crate does not model (it resolves only the TOC's placement, see
+    // `TocMode`). Out of scope. (The special-section numbering tests further
+    // down are covered.)
+    non_normative!(
+        r##"
     test 'should not number sections or subsections in toc in regions where numbered is off' do
       input = <<~'EOS'
       :numbered:

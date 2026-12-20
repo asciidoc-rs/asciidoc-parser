@@ -13,10 +13,11 @@
 //! * DocBook and other non-HTML backends are out of scope: such tests are
 //!   omitted with a `// Backend-specific test omitted: DocBook.` note. Compat
 //!   mode is likewise disregarded.
-//! * Tests blocked on an unimplemented (but planned) feature are kept as
-//!   `#[ignore]`d stubs whose body preserves the Ruby assertions in
-//!   `todo!("..")` calls, tagged with a tracking-issue `TODO`. Features that
-//!   are explicitly out of scope are omitted with a one-line `// NOTE:`.
+//! * Ruby tests for behavior that is out of scope for the parser (HTML that
+//!   only a converter produces, for example) are reproduced verbatim in
+//!   `non_normative!` blocks with a comment saying why they are not ported. A
+//!   test that cannot pass yet for a known, tracked reason is kept as an
+//!   `#[ignore]`d `#[test] fn` whose comment names the tracking issue.
 //! * Expected values track the crate's *actual* output, not the Ruby HTML
 //!   string, when the two differ.
 
