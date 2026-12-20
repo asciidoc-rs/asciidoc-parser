@@ -195,6 +195,10 @@ pub struct DerivedReference {
     /// since that document's reference text is not available to a
     /// single-document parse. For the current document it is the document's
     /// `reftext` or, failing that, its title.
+    ///
+    /// Either way this is rendered markup, ready to place inside the link: a
+    /// title keeps its formatting, with only its anchors dropped (their text
+    /// stays), since one link cannot hold another.
     pub text: String,
 }
 

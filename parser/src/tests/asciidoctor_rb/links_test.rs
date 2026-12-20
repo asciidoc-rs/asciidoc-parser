@@ -3938,6 +3938,160 @@ fn should_use_doctitle_of_root_document_as_fallback_link_text_for_inter_document
     assert_xpath(&doc, r##"//td//a[@href="#"][text()="Document Title"]"##, 1);
 }
 
+// The tests from here to the next `verifies!` go beyond the Ruby suite, which
+// only exercises a document title that renders as plain text. They pin what a
+// reference to the document as a whole shows when the title carries markup.
+// Each expected value is the link text Asciidoctor 2.0.26 gives the same
+// input, converted with `docname` set to `test`.
+
+/// Every way of writing a cross reference to the current document as a whole,
+/// when that document is `test.adoc`: the empty fragment, in both forms, and
+/// an inter-document target that names this document.
+const THIS_DOCUMENT_XREFS: [&str; 7] = [
+    "<<#>>",
+    "xref:#[]",
+    "xref:test.adoc[]",
+    "xref:test.adoc#[]",
+    "xref:test#[]",
+    "<<test.adoc#>>",
+    "<<test#>>",
+];
+
+/// Asserts that, in a document that opens with `header`, each of the
+/// [`THIS_DOCUMENT_XREFS`] renders as a link to the top of the document
+/// showing `text`.
+#[track_caller]
+fn assert_this_document_xref_text(header: &str, text: &str) {
+    for xref in THIS_DOCUMENT_XREFS {
+        let doc = Parser::default()
+            .with_primary_file_name("test.adoc")
+            .parse(&format!("{header}\n\nSee {xref}"));
+
+        assert_eq!(
+            rendered_paragraphs(&doc)[0],
+            format!(r##"See <a href="#">{text}</a>"##),
+            "for {xref} under {header:?}"
+        );
+    }
+}
+
+/// The rendered content of the paragraphs in the first cell — an AsciiDoc one —
+/// of the document's first table.
+fn asciidoc_cell_paragraphs(doc: &crate::Document) -> Vec<String> {
+    let table = doc
+        .child_blocks()
+        .find_map(|block| match block {
+            crate::blocks::Block::Table(table) => Some(table),
+            _ => None,
+        })
+        .expect("expected a table");
+
+    let crate::blocks::TableCellContent::AsciiDoc(cell) = table.body_rows()[0].cells()[0].content()
+    else {
+        panic!("expected an AsciiDoc cell");
+    };
+
+    cell.blocks()
+        .iter()
+        .filter_map(|block| match block {
+            crate::blocks::Block::Simple(simple) => Some(simple.content().rendered().to_string()),
+            _ => None,
+        })
+        .collect()
+}
+
+#[test]
+fn should_keep_markup_of_doctitle_in_fallback_link_text_of_xref_to_current_doc() {
+    assert_this_document_xref_text("= Doc *Title*", "Doc <strong>Title</strong>");
+
+    assert_this_document_xref_text(
+        "= Doc `code` and _em_",
+        "Doc <code>code</code> and <em>em</em>",
+    );
+
+    // The subtitle is part of the title the reference shows.
+    assert_this_document_xref_text(
+        "= Main *Title*: Sub _title_",
+        "Main <strong>Title</strong>: Sub <em>title</em>",
+    );
+
+    // An inline image and raw passthrough content are markup too.
+    assert_this_document_xref_text(
+        "= Doc image:a.png[alt] end",
+        r#"Doc <span class="image"><img src="a.png" alt="alt"></span> end"#,
+    );
+
+    assert_this_document_xref_text("= Doc pass:[<b>raw</b>] Title", "Doc <b>raw</b> Title");
+}
+
+#[test]
+fn should_keep_escaped_special_characters_of_doctitle_in_fallback_link_text_of_xref_to_current_doc()
+{
+    // The escaped `<Title>` is text. It is not a tag, and nothing removes it.
+    assert_this_document_xref_text("= Doc & <Title>", "Doc &amp; &lt;Title&gt;");
+}
+
+#[test]
+fn should_drop_only_anchors_of_doctitle_in_fallback_link_text_of_xref_to_current_doc() {
+    // A link in the title cannot nest inside the reference's own link, so its
+    // tags go. Its text stays, formatting included.
+    assert_this_document_xref_text(
+        "= A link:https://example.org[*Link* & _more_] and mailto:a@b.c[mail] end",
+        "A <strong>Link</strong> &amp; <em>more</em> and mail end",
+    );
+
+    // The same holds for the link a footnote reference carries.
+    assert_this_document_xref_text(
+        "= Doc footnote:[note] Title",
+        r#"Doc <sup class="footnote">[1]</sup> Title"#,
+    );
+}
+
+#[test]
+fn should_keep_markup_of_doctitle_of_root_document_in_fallback_link_text_of_xref_in_asciidoc_table_cell()
+ {
+    let doc = Parser::default()
+        .with_primary_file_name("test.adoc")
+        .parse("= Doc *Title*\n\n|===\na|See <<#>> and xref:#[] and xref:test.adoc[]\n|===\n");
+
+    assert_eq!(
+        asciidoc_cell_paragraphs(&doc),
+        [
+            r##"See <a href="#">Doc <strong>Title</strong></a> and <a href="#">Doc <strong>Title</strong></a> and <a href="#">Doc <strong>Title</strong></a>"##
+        ]
+    );
+
+    // A title of the cell's own does not name the document. The root
+    // document's title still does, with its anchor dropped.
+    let doc = Parser::default().with_primary_file_name("test.adoc").parse(
+        "= Doc link:https://example.org[*L*]\n\n|===\na|= Cell _Title_\n\nSee <<#>> and xref:test.adoc[]\n|===\n",
+    );
+
+    assert_eq!(
+        asciidoc_cell_paragraphs(&doc),
+        [
+            r##"See <a href="#">Doc <strong>L</strong></a> and <a href="#">Doc <strong>L</strong></a>"##
+        ]
+    );
+}
+
+#[test]
+fn should_keep_markup_of_doctitle_in_fallback_link_text_of_xref_to_file_included_in_full() {
+    // A file included in full is part of this document, so a reference to it
+    // without a fragment is a reference to this document as a whole.
+    let doc = doc_with_includes(
+        "= Doc *Title* & <x>\n\ninclude::other.adoc[]\n\nSee xref:other.adoc[] and <<other.adoc#>> and <<other#>>",
+        [("other.adoc", "Included text.\n")],
+    );
+
+    assert!(doc.catalog().include_is_full("other"));
+
+    assert_eq!(
+        rendered_paragraphs(&doc)[1],
+        r##"See <a href="#">Doc <strong>Title</strong> &amp; &lt;x&gt;</a> and <a href="#">Doc <strong>Title</strong> &amp; &lt;x&gt;</a> and <a href="#">Doc <strong>Title</strong> &amp; &lt;x&gt;</a>"##
+    );
+}
+
 #[test]
 fn should_use_reftext_on_document_as_fallback_link_text_if_inter_document_xref_points_to_current_doc_and_no_link_text_is_provided()
  {
@@ -3998,6 +4152,58 @@ fn should_use_reftext_on_document_as_fallback_link_text_if_xref_points_to_empty_
     assert_eq!(
         rendered_paragraphs(&doc)[0],
         r##"See <a href="#">Links and Stuff</a>"##
+    );
+}
+
+// The tests from here to the next `verifies!` go beyond the Ruby suite, whose
+// document `reftext` is plain text. As above, each expected value is the link
+// text Asciidoctor 2.0.26 gives the same input.
+
+#[test]
+fn should_apply_reftext_substitutions_to_reftext_on_document_used_as_fallback_link_text_of_xref_to_current_doc()
+ {
+    // Special characters, quotes, and replacements are applied. `<x>` is
+    // escaped as the text it is, not removed as a tag.
+    assert_this_document_xref_text(
+        "[reftext=\"Ref *Text* & <x> (C)\"]\n= Doc *Title*",
+        "Ref <strong>Text</strong> &amp; &lt;x&gt; &#169;",
+    );
+
+    // Macros are not, so a URL in the `reftext` is not a link to drop.
+    assert_this_document_xref_text(
+        "[reftext=\"See https://example.org\"]\n= Doc *Title*",
+        "See https://example.org",
+    );
+
+    // A `reftext` set by an attribute entry had its special characters
+    // escaped by the header substitutions. They are not escaped twice.
+    assert_this_document_xref_text(
+        "= Doc *Title*\n:reftext: Ref & <Entry> *b*",
+        "Ref &amp; &lt;Entry&gt; <strong>b</strong>",
+    );
+}
+
+#[test]
+fn should_use_doctitle_with_markup_as_fallback_link_text_of_xref_to_current_doc_if_reftext_on_document_is_empty()
+ {
+    assert_this_document_xref_text(
+        "[reftext=\"\"]\n= Doc *Title*",
+        "Doc <strong>Title</strong>",
+    );
+}
+
+#[test]
+fn should_apply_reftext_substitutions_to_reftext_on_root_document_used_as_fallback_link_text_of_xref_in_asciidoc_table_cell()
+ {
+    let doc = Parser::default().with_primary_file_name("test.adoc").parse(
+        "[reftext=\"Root *Ref* & <x>\"]\n= Doc *Title*\n\n|===\na|See <<#>> and xref:test.adoc[]\n|===\n",
+    );
+
+    assert_eq!(
+        asciidoc_cell_paragraphs(&doc),
+        [
+            r##"See <a href="#">Root <strong>Ref</strong> &amp; &lt;x&gt;</a> and <a href="#">Root <strong>Ref</strong> &amp; &lt;x&gt;</a>"##
+        ]
     );
 }
 
