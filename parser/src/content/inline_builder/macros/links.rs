@@ -5911,6 +5911,20 @@ mod tests {
             // here.
             assert!(golden_macros(source).contains("<a href"));
         }
+
+        // The divergence stays confined to the outer target: a URL inside the
+        // display text is still not linked on its own. Asciidoctor's match
+        // consumes that text whether or not this pass can build the outer
+        // link (it gives `<a href="https://example.org/a<code>b</code>c">
+        // <code>https://other.example</code></a>`), so linking the inner URL
+        // here would send a reader to the shown address, not the target — a
+        // link Asciidoctor never makes.
+        let source = "https://example.org/a``b``c[`https://other.example`]";
+
+        assert_eq!(
+            fold_html(&build_src(Span::new(source)), &HtmlInlineRenderer::new()),
+            "https://example.org/a<code>b</code>c[<code>https://other.example</code>]"
+        );
     }
 
     #[test]
