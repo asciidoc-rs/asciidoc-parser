@@ -117,11 +117,10 @@ pub(crate) fn refute_output_contains(doc: &Document, text: &str) {
 }
 
 fn refute_block_contains<'src, B: IsBlock<'src> + FindBlocks<'src>>(block: &'src B, text: &str) {
-    if let Some(content) = block.rendered_content() {
-        dbg!(&content);
-        if content.contains(text) {
-            panic!("Block should not have contained {text}, but did:\n\n{block:#?}");
-        }
+    if let Some(content) = block.rendered_content()
+        && content.contains(text)
+    {
+        panic!("Block should not have contained {text}, but did:\n\n{block:#?}");
     }
 
     for nested_block in block.child_blocks() {

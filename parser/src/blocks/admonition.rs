@@ -204,13 +204,17 @@ impl<'src> AdmonitionBlock<'src> {
     ) -> MatchAndWarnings<'src, Option<MatchedItem<'src, Self>>> {
         // Build a metadata that begins after the stripped label so that the
         // paragraph content is parsed without it. The admonition retains the
-        // outer block's title, anchor, and attribute list.
+        // outer block's title, anchor, and attribute list. The attribute list
+        // is also passed to the paragraph, since it decides how the text is
+        // substituted: a `subs` attribute and the `hardbreaks` option apply
+        // to an admonition paragraph as to any other paragraph. (It declares
+        // no style: a style rules out the paragraph form.)
         let inner_metadata = BlockMetadata {
             title_source: None,
             title: None,
             anchor: None,
             anchor_reftext: None,
-            attrlist: None,
+            attrlist: metadata.attrlist.clone(),
             source: content_start,
             block_start: content_start,
             follows_marker: FollowsMarker::AdmonitionLabel,

@@ -2,8 +2,9 @@ use crate::{
     HasSpan, Parser, Span,
     attributes::Attrlist,
     blocks::{
-        BreakType, ChildBlocks, CommonMetadata, CompoundDelimitedBlock, ContentModel, IsBlock,
-        IsBlockSealed, ListItemMarker, RawDelimitedBlock, TableBlock, adjust_verbatim_indentation,
+        AdmonitionVariant, BreakType, ChildBlocks, CommonMetadata, CompoundDelimitedBlock,
+        ContentModel, IsBlock, IsBlockSealed, ListItemMarker, RawDelimitedBlock, TableBlock,
+        adjust_verbatim_indentation,
         caption::assign_block_caption,
         metadata::{BlockMetadata, FollowsMarker, block_title_text, is_block_attrlist_body},
         quote::starts_unstyled_quote,
@@ -417,18 +418,36 @@ fn parse_lines<'src>(
     // that are NOT indented.
     let mut indented_literal_mode = false;
 
-    let mut style = if source_after_whitespace.col() == source.col() || force_paragraph_style {
-        // When force_paragraph_style is true, we still need to track that the
-        // content is indented so we can properly stop at unindented
-        // list markers.
-        if source_after_whitespace.col() != source.col() {
-            indented_literal_mode = true;
-        }
+    let block_style = attrlist
+        .as_ref()
+        .and_then(|attrlist| attrlist.block_style());
+
+    // A paragraph with a style that builds a block of its own (`[example]`,
+    // `[verse]`, `[NOTE]`, …) is never a literal paragraph, however its first
+    // line is indented: Asciidoctor makes a literal paragraph of indented
+    // lines only when no such style is declared, and hands the styled block
+    // its lines as written.
+    let styled_paragraph = block_style.is_some_and(is_styled_paragraph_style);
+
+    let indented = source_after_whitespace.col() != source.col();
+
+    // Indented content (outside a description list) runs to the next blank
+    // line: don't stop for list markers (they become part of its text). This
+    // holds for a styled paragraph too; Asciidoctor reads an indented run
+    // below a list continuation that way before it looks at the style.
+    if indented && !force_paragraph_style {
+        stop_for_list_items = false;
+    }
+
+    // When force_paragraph_style is true, we still need to track that the
+    // content is indented so we can properly stop at unindented list markers.
+    if indented && force_paragraph_style {
+        indented_literal_mode = true;
+    }
+
+    let mut style = if !indented || force_paragraph_style || styled_paragraph {
         SimpleBlockStyle::Paragraph
     } else {
-        // Indented content treated as literal: don't stop for list markers
-        // (they become part of the literal content).
-        stop_for_list_items = false;
         SimpleBlockStyle::Literal
     };
 
@@ -442,36 +461,50 @@ fn parse_lines<'src>(
     // says otherwise.
     let mut explicit_verbatim_style = false;
 
-    if let Some(attrlist) = attrlist {
-        match attrlist.block_style() {
-            Some("normal") => {
-                style = SimpleBlockStyle::Paragraph;
-            }
+    // A `verse` paragraph is read like the verbatim styles (Asciidoctor's
+    // `VERBATIM_STYLES` include it, and builds it with the `:verbatim` content
+    // model): every line up to the next blank line is text, comment lines and
+    // block attribute or delimiter lines included, and its `indent` and
+    // `tabsize` attributes apply. Unlike those styles, it keeps the normal
+    // substitutions.
+    let verse_style = block_style == Some("verse");
 
-            Some("literal") => {
-                stop_for_list_items = false;
-                indented_literal_mode = false;
-                explicit_verbatim_style = true;
-                style = SimpleBlockStyle::Literal;
-            }
-
-            Some("listing") => {
-                stop_for_list_items = false;
-                indented_literal_mode = false;
-                explicit_verbatim_style = true;
-                style = SimpleBlockStyle::Listing;
-            }
-
-            Some("source") => {
-                stop_for_list_items = false;
-                indented_literal_mode = false;
-                explicit_verbatim_style = true;
-                style = SimpleBlockStyle::Source;
-            }
-
-            _ => {}
+    match block_style {
+        Some("normal") => {
+            style = SimpleBlockStyle::Paragraph;
         }
+
+        Some("verse") => {
+            stop_for_list_items = false;
+            indented_literal_mode = false;
+        }
+
+        Some("literal") => {
+            stop_for_list_items = false;
+            indented_literal_mode = false;
+            explicit_verbatim_style = true;
+            style = SimpleBlockStyle::Literal;
+        }
+
+        Some("listing") => {
+            stop_for_list_items = false;
+            indented_literal_mode = false;
+            explicit_verbatim_style = true;
+            style = SimpleBlockStyle::Listing;
+        }
+
+        Some("source") => {
+            stop_for_list_items = false;
+            indented_literal_mode = false;
+            explicit_verbatim_style = true;
+            style = SimpleBlockStyle::Source;
+        }
+
+        _ => {}
     }
+
+    // Whether the lines are read verbatim (see `verse_style` above).
+    let reads_verbatim = explicit_verbatim_style || verse_style;
 
     // A `[comment]` paragraph is raw: its content is retained verbatim and not
     // interpreted, so (like the `////` and `[comment]` open-block forms) inner
@@ -591,7 +624,7 @@ fn parse_lines<'src>(
             // `read_lines_for_list_item` stops at that marker before the
             // paragraph is read. Indented content is read as one literal run up
             // to the next blank line, so a marker inside it is text.
-            if explicit_verbatim_style
+            if reads_verbatim
                 && preserve_literal_indent
                 && first_line_indent == 0
                 && let Some(marker_mi) = ListItemMarker::parse(line, parser)
@@ -623,11 +656,12 @@ fn parse_lines<'src>(
                 break;
             }
 
-            // A paragraph with an explicit verbatim style reads every line up
-            // to the next blank line (or `+`) as text, as Asciidoctor's
-            // `build_block` with the `:verbatim` content model does, so an
-            // attribute list, an anchor, or a delimiter line is kept.
-            if !explicit_verbatim_style && interrupts_paragraph(&line) {
+            // A paragraph with an explicit verbatim style (or the `verse`
+            // style) reads every line up to the next blank line (or `+`) as
+            // text, as Asciidoctor's `build_block` with the `:verbatim`
+            // content model does, so an attribute list, an anchor, or a
+            // delimiter line is kept.
+            if !reads_verbatim && interrupts_paragraph(&line) {
                 break;
             }
         }
@@ -637,8 +671,9 @@ fn parse_lines<'src>(
         next = line_mi.after;
 
         // Only strip comment lines in paragraph style. In
-        // literal/listing/source blocks, "//" lines are preserved as
-        // content; likewise a `[comment]` paragraph retains its content
+        // literal/listing/source blocks and verse paragraphs, "//" lines are
+        // preserved as content; likewise a `[comment]` paragraph retains its
+        // content
         // verbatim (raw). Text that follows a marker is not at the start of its
         // source line, so it isn't a comment line either. Nor are comment lines
         // stripped when breaking at lists: Asciidoctor reads those lines
@@ -646,6 +681,7 @@ fn parse_lines<'src>(
         if !comment_style
             && !line_follows_marker
             && !break_at_list
+            && !verse_style
             && style == SimpleBlockStyle::Paragraph
             && line.starts_with("//")
             && !line.starts_with("///")
@@ -660,14 +696,15 @@ fn parse_lines<'src>(
     // Lines lose the indentation they share, as Asciidoctor's
     // `adjust_indentation!` removes the *minimum* indent across them: `"  a\n
     // b"` reads as `" a\nb"`, and an unindented line anywhere among them leaves
-    // every line as written. A paragraph with an explicit verbatim style
-    // strips nothing here; any indent adjustment comes from
-    // `adjust_verbatim_indentation` once all lines are read.
-    if !explicit_verbatim_style {
+    // every line as written. A paragraph with an explicit verbatim style (or
+    // the `verse` style) strips nothing here; any indent adjustment comes from
+    // `adjust_verbatim_indentation` once all lines are read. Nor does any
+    // other styled paragraph, which keeps its lines as written.
+    if !reads_verbatim {
         match follows_marker {
             // An indented paragraph: a literal paragraph, or the paragraph
             // text of a description list item.
-            FollowsMarker::Nothing if first_line_indent > 0 => {
+            FollowsMarker::Nothing if first_line_indent > 0 && !styled_paragraph => {
                 strip_common_indent(&mut filtered_lines);
             }
 
@@ -690,7 +727,7 @@ fn parse_lines<'src>(
         return None;
     }
 
-    let mut content = if explicit_verbatim_style {
+    let mut content = if reads_verbatim {
         verbatim_content(source, &filtered_lines, attrlist.as_ref(), style, parser)
     } else {
         Content::from_filtered_lines(source, &filtered_lines)
@@ -805,6 +842,34 @@ fn base_substitution_group(style: SimpleBlockStyle) -> SubstitutionGroup {
             SubstitutionGroup::Normal
         }
     }
+}
+
+/// Reports whether `style`, declared on a paragraph, makes it a block of its
+/// own whose lines are kept as written — any style in Asciidoctor's
+/// `PARAGRAPH_STYLES` other than `normal`, or an admonition style.
+///
+/// Such a paragraph is never a literal paragraph, even when its first line is
+/// indented (`Parser.next_block` builds a literal paragraph only when `indented
+/// && !style`). A `normal` or unrecognized style does not count: Asciidoctor
+/// resets an unrecognized style, so an indented paragraph carrying one is a
+/// literal paragraph, and an indented `[normal]` paragraph loses its common
+/// indentation.
+fn is_styled_paragraph_style(style: &str) -> bool {
+    matches!(
+        style,
+        "abstract"
+            | "comment"
+            | "example"
+            | "listing"
+            | "literal"
+            | "open"
+            | "partintro"
+            | "pass"
+            | "quote"
+            | "sidebar"
+            | "source"
+            | "verse"
+    ) || AdmonitionVariant::from_style(style).is_some()
 }
 
 /// Returns `true` if this paragraph carries the `comment` block style (i.e.

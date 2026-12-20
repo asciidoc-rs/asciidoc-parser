@@ -12,9 +12,9 @@ track_file!("ref/asciidoc-lang/docs/modules/ROOT/pages/syntax-quick-reference.ad
 // headings, page metadata, authoring comments, and rendering/output-only notes
 // (which this parser does not implement) are `non_normative!`.
 //
-// One feature described on the page is not yet implemented; it is marked
-// `to_do_verifies!` with assertions documenting current behavior:
-//   * `book` doctype parts / multi-part books (issue #380).
+// The page's description of `book` doctype parts is verified against what the
+// crate models (an additional level-0 heading is accepted as a part); the
+// fuller part semantics are out of scope (see the note in `section_titles`).
 //
 // Language-aware fenced code blocks (```lang, issue #615) are now recognized;
 // both the bare ``` fence and the language-on-fence form are verified in

@@ -56,7 +56,12 @@ fn every_quote_sub_has_a_candidate_needle() {
         // (`derive_groups`) trusts both needles as the match's own edges.
         let closing = closing_needle(sub.variant, sub.form);
         let closing_text = std::str::from_utf8(closing).unwrap();
-        let end = tail.strip_suffix(r"\b{end-half}").unwrap_or(tail);
+        // (The constrained monospace sub ends instead in the one-character
+        // class that stands in for its wider look-ahead.)
+        let end = tail
+            .strip_suffix(r"\b{end-half}")
+            .or_else(|| tail.strip_suffix(r#"(?:\z|[^\w"'`])"#))
+            .unwrap_or(tail);
         let closing_literal = end.replace('\\', "");
 
         assert!(
@@ -82,7 +87,7 @@ fn candidate_scan_matches_the_unanchored_reference() {
     // before the candidate that anchors it), escapes riding the prefix
     // class, doubled and tripled delimiters, matches at either edge,
     // multi-byte characters beside delimiters, unclosed brackets, and
-    // the constrained-monospace retry.
+    // the constrained-monospace look-ahead.
     let fixtures = [
         // Nothing to find.
         "",
@@ -141,13 +146,21 @@ fn candidate_scan_matches_the_unanchored_reference() {
         // Multi-line bodies (dot_matches_new_line).
         "*a\nb*",
         "**a\nb**",
-        // The constrained-monospace retry chain.
+        // The constrained-monospace look-ahead: a closing backtick followed
+        // by a quote or backtick is skipped for a later one.
         "`a`'",
         "x `a`' y",
         "`a`'`b`'",
         r"\`a`'",
         "`a`\"",
         "`a`` b``",
+        "The `foo`'s value and `bar` here.",
+        "`a`'s and `b` and `c`",
+        "`a`'s `b`' `c`\" `d`",
+        "`a``b` c",
+        "\\\\``not mono``",
+        "`'`y`'`",
+        "x `'`y`'` '`z`'",
         // Smart quotes beside their own markers.
         "\"`a`\"b",
         "'`a`'.",
