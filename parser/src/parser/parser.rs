@@ -263,15 +263,18 @@ pub struct Parser {
     /// restored around each section body.
     pub(crate) enclosing_special_section_numbered: Option<bool>,
 
-    /// Number of components in the section number of the section whose body
-    /// is being parsed (`0` at the top of a document or nested document, and
-    /// inside a level-0 part).
+    /// One entry per component in the section number of the section whose
+    /// body is being parsed (empty at the top of a document or nested
+    /// document, and inside a level-0 part): `true` where the ancestor that
+    /// contributes that component is numbered, `false` where it is not.
     ///
     /// A section's number has one more component than its parent's, or just
     /// one when it is a level-1 section or its parent is the document,
     /// regardless of how many heading levels it skips (mirroring Asciidoctor's
-    /// `Section#sectnum`). Saved and restored around each section body.
-    pub(crate) enclosing_section_number_depth: usize,
+    /// `Section#sectnum`). A component contributed by an unnumbered ancestor
+    /// (one written before `sectnums` was set) is left blank, as Asciidoctor
+    /// does (`.1.`). Saved and restored around each section body.
+    pub(crate) enclosing_section_numbered: Vec<bool>,
 
     /// True while parsing the direct block children of a section that carries
     /// the `bibliography` style.
@@ -770,7 +773,7 @@ impl Default for Parser {
             sectnumlevels: 3,
             topmost_section_type: SectionType::Normal,
             enclosing_special_section_numbered: None,
-            enclosing_section_number_depth: 0,
+            enclosing_section_numbered: Vec::new(),
             parsing_bibliography_section_body: false,
             in_delimited_block: false,
             in_bibliography_list_item: Cell::new(false),
@@ -2637,6 +2640,18 @@ impl Parser {
         std::mem::take(&mut *self.owned_cell_warnings.borrow_mut())
     }
 
+    /// Resolves the separator used in auto-generated IDs from the `idseparator`
+    /// attribute, as Asciidoctor's `Section.generate_id` does: `_` when the
+    /// attribute is unset, `None` (no separator) when it is set to an empty
+    /// value, and otherwise only its first character.
+    pub(crate) fn id_separator(&self) -> Option<char> {
+        match &*self.attribute_value("idseparator") {
+            InterpretedValue::Unset => Some('_'),
+            InterpretedValue::Set => None,
+            InterpretedValue::Value(value) => value.chars().next(),
+        }
+    }
+
     /// Generate a unique ID derived from `base_id` and register it in the
     /// document catalog, returning the ID that was assigned.
     pub(crate) fn generate_and_register_unique_id(
@@ -2647,14 +2662,10 @@ impl Parser {
     ) -> String {
         // A synthetic ID that collides with an existing one is enumerated using
         // the `idseparator` (e.g. `_section_one`, `_section_one_2`), matching
-        // Ruby Asciidoctor — not a hardcoded hyphen. Mirrors the separator
-        // resolution in `generate_section_id`.
+        // Ruby Asciidoctor — not a hardcoded hyphen. An empty separator
+        // appends the number directly (`_section_one2`).
         let separator = self
-            .attribute_value("idseparator")
-            .as_str()
-            .unwrap_or_default()
-            .chars()
-            .next()
+            .id_separator()
             .map(|c| c.to_string())
             .unwrap_or_default();
 
@@ -3600,6 +3611,24 @@ impl Parser {
                 self.last_section_number.clone()
             }
         }
+    }
+
+    /// Records that a section whose number would have `depth` components is
+    /// not numbered.
+    ///
+    /// An unnumbered section does not advance its siblings' ordinal, so the
+    /// counter at `depth` keeps the previous sibling's value; the components
+    /// below it are dropped, so the section's own subsections start again at
+    /// `1`. Mirrors Asciidoctor's per-parent `next_section_ordinal`, which
+    /// only an unnumbered section leaves alone.
+    pub(crate) fn skip_section_number(&mut self, depth: usize) {
+        let number = match self.topmost_section_type {
+            SectionType::Appendix => &mut self.last_appendix_section_number,
+            SectionType::Normal | SectionType::Discrete => &mut self.last_section_number,
+        };
+
+        number.components.truncate(depth);
+        number.components.resize(depth, 0);
     }
 
     /// Resolves a [counter] of the given `name`, advancing it to the next value
