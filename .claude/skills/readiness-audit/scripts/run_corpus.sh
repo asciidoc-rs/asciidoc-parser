@@ -2,7 +2,8 @@
 # Usage: run_corpus.sh
 #
 # The corpus run, start to finish:
-#   1. extract every AsciiDoc input the repository contains (extract_corpus.py),
+#   1. extract the AsciiDoc inputs the repository contains (extract_corpus.py;
+#      its header says which forms it picks up and which it leaves out),
 #   2. convert each with the crate (difftool) and with Asciidoctor (rb_convert.rb),
 #   3. compare, and tag the differences that use out-of-scope features,
 #   4. convert a CRLF copy of the corpus with the crate and list the inputs

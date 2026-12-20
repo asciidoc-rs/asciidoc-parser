@@ -1,13 +1,23 @@
 #!/usr/bin/env python3
-"""Build the differential corpus: every AsciiDoc input the repository already
-contains, de-duplicated, as corpus/<set>/NNNNN.adoc plus corpus/manifest.txt
-(paths) and corpus/origin.txt (where each input came from).
+"""Build the differential corpus: the AsciiDoc inputs the repository already
+contains that can be picked out mechanically, de-duplicated, as
+corpus/<set>/NNNNN.adoc plus corpus/manifest.txt (paths) and corpus/origin.txt
+(where each input came from).
 
 Sets:
     lang  pages, partials and examples of the vendored language documentation
     rb    heredoc inputs in the vendored Asciidoctor test suite
-    rb1   single-line inputs in the same suite
+    rb1   single-line inputs in the same suite: a quoted string assigned to
+          `input`, `str` or `para`
     rs    string literals passed to `.parse(...)` in this crate's own tests
+
+This is a large sample, not the whole of either test suite. It leaves out Ruby
+inputs written as %q(...) or %(...) literals, built by interpolation, or passed
+straight to a helper such as block_from_string, and Rust inputs that do not go
+through `.parse(...)` (a `Span::new(...)` handed to a block or inline parser).
+`cargo test` exercises those; the differential run does not. Say so in a report
+rather than calling the corpus complete, and cover a construct that matters
+with a probe.
 
 Usage: extract_corpus.py
 """

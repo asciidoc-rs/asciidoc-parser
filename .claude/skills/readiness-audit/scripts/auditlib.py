@@ -38,7 +38,10 @@ _ESC = re.compile(r'⟦U\+([0-9A-Fa-f]{4,6})⟧')
 def decode(text):
     """Probe files spell invisible characters visibly so that editors and git
     cannot strip or mangle them: ␠ is a space, ␉ is a tab, and ⟦U+XXXX⟧ is that
-    code point (⟦U+000D⟧ for a carriage return, ⟦U+FEFF⟧ for a BOM, ...)."""
+    code point (⟦U+000D⟧ for a carriage return, ⟦U+FEFF⟧ for a BOM, ...).
+    A probe that ends with <<NONL>> has no final newline."""
+    if text.endswith('<<NONL>>\n'):
+        text = text[:-len('<<NONL>>\n')]
     text = text.replace('␠', ' ').replace('␉', '\t')
     return _ESC.sub(lambda m: chr(int(m.group(1), 16)), text)
 
@@ -63,6 +66,13 @@ def to_lf(src):
 
 def to_crlf(src):
     return to_lf(src).replace('\n', '\r\n')
+
+
+def fenced(text, lang=''):
+    """A Markdown code block for `text`. The fence is longer than any run of
+    backticks in the text, so AsciiDoc that has its own ``` blocks stays whole."""
+    fence = '`' * max(3, max((len(run) for run in re.findall(r'`+', text)), default=0) + 1)
+    return [fence + lang, text, fence]
 
 
 def body_only(html):

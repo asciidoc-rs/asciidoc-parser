@@ -18,7 +18,9 @@ Usage: pairs.py [options] <probes-file>
 Probe file format: each probe starts with a line `@@@ <label>`; the lines up to
 the next `@@@` are its AsciiDoc source. ␠ stands for a space, ␉ for a tab and
 ⟦U+XXXX⟧ for that code point, so trailing whitespace and control characters stay
-visible and survive editors.
+visible and survive editors. Every probe ends with exactly one newline: end the
+last line with <<NONL>> for a source with no final newline, and spell extra
+trailing newlines as ⟦U+000A⟧.
 
 Blank lines in the HTML are ignored. The exit status is 0 either way; read the
 last line (`-- N/M identical`) for the tally.

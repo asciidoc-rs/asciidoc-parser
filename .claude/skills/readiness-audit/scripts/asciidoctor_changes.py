@@ -7,8 +7,9 @@ Without arguments it compares the release the crate tracks with the release the
 work directory was set up for (setup.sh with AUDIT_ASCIIDOCTOR_VERSION=<new>).
 
 This is the first step when the crate moves to a newer Asciidoctor release. It
-does not run the crate at all: it converts the corpus (every AsciiDoc input in
-the repository) and the single-file seed probes with both releases and writes
+does not run the crate at all: it converts the corpus (the AsciiDoc inputs that
+extract_corpus.py finds in the repository) and the single-file seed probes with
+both releases and writes
 asciidoctor_changes.tsv, one row per input whose HTML changed:
 
     corpus|probe   id or set   origin or label   -old line || +new line
@@ -51,10 +52,15 @@ for version in (old, new):
                                 '--no-document']).returncode != 0:
             sys.exit(f'could not install asciidoctor {version}')
 
-if not os.path.exists('corpus/manifest.txt'):
-    subprocess.run([sys.executable, 'extract_corpus.py'], check=True)
+# Extract the corpus now: one left over from an earlier run may come from another
+# revision of the repository (setup keeps the folder when it is re-run).
+before = open('corpus/origin.txt').read() if os.path.exists('corpus/origin.txt') else None
+subprocess.run([sys.executable, 'extract_corpus.py'], check=True)
 paths = [p for p in open('corpus/manifest.txt').read().split('\n') if p]
 origin = open('corpus/origin.txt').read().split('\n')
+if before is not None and before != '\n'.join(origin) and os.path.isdir('out_rs'):
+    print('NOTE: the corpus changed since the last corpus run, so out_rs/, out_rb/ and difflist.tsv no longer '
+          'line up with it. Re-run run_corpus.sh before using compare.py.')
 
 
 def first_change(a, b):

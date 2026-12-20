@@ -16,6 +16,10 @@ Format:
 The same visible spellings as pairs.py apply (␠, ␉, ⟦U+XXXX⟧). A file body that
 ends with <<NONL>> is written without a final newline. The temporary directory
 appears as <DIR> in the output.
+
+File names are relative paths inside the probe's own directory. A name that is
+absolute or climbs out with `..` is refused, because it would be written
+wherever it points.
 """
 import argparse
 import difflib
@@ -23,6 +27,7 @@ import os
 import re
 import shutil
 import subprocess
+import sys
 import tempfile
 
 from auditlib import HERE, INCFILE, decode, norm
@@ -43,8 +48,12 @@ for line in open(args.probes, encoding='utf-8').read().split('\n'):
     elif cur is None:
         continue
     elif line.startswith('--- file: '):
-        cur['at'] = line[len('--- file: '):].strip()
-        cur['files'][cur['at']] = []
+        name = line[len('--- file: '):].strip()
+        inside = os.path.normpath(name)
+        if not name or os.path.isabs(name) or inside == '..' or inside.startswith('..' + os.sep):
+            sys.exit(f"probe {cur['label']!r}: file name {name!r} must be a relative path inside the probe's directory")
+        cur['at'] = name
+        cur['files'][name] = []
     else:
         cur['files'][cur['at']].append(line)
 

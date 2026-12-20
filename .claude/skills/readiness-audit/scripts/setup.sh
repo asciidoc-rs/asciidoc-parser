@@ -8,8 +8,10 @@
 #   * writes audit.json (versions and paths the other scripts read),
 #   * runs a one-probe smoke test through both implementations.
 #
-# Re-running it on an existing work directory refreshes the scripts and rebuilds
-# the tool; corpus and output folders already there are left alone.
+# Re-running it on an existing work directory refreshes the scripts, resolves the
+# converter again and rebuilds the tool. Corpus and output folders already there
+# are left alone, so they still describe whatever revision produced them:
+# run_corpus.sh and asciidoctor_changes.py extract the corpus afresh when they run.
 #
 # Environment overrides:
 #   AUDIT_REPO_ROOT            repository root to audit (default: the checkout this skill is
@@ -24,6 +26,9 @@ set -euo pipefail
 [ $# -eq 1 ] || { echo "usage: setup.sh <workdir>" >&2; exit 2; }
 SKILL="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 REPO="${AUDIT_REPO_ROOT:-$(git -C "$SKILL" rev-parse --show-toplevel)}"
+# Absolute, because it is written into Cargo manifests under the work directory,
+# where a relative path would point somewhere else.
+REPO="$(cd "$REPO" 2>/dev/null && pwd)" || { echo "AUDIT_REPO_ROOT is not a directory: ${AUDIT_REPO_ROOT:-}" >&2; exit 2; }
 mkdir -p "$1"
 W="$(cd "$1" && pwd)"
 case "$W/" in
@@ -76,6 +81,8 @@ asciidoc-html5 = "${AUDIT_HTML5_VERSION:-*}"
 
 [workspace]
 EOF
+  # Without this, a re-run keeps whatever release an earlier run locked.
+  rm -f "$W/_fetch/Cargo.lock"
   (cd "$W/_fetch" && cargo metadata --format-version 1 > meta.json)
   SRC="$(python3 -c '
 import json, os, sys

@@ -28,7 +28,9 @@ A spec file is Python that defines ISSUES, a list of dicts:
     }]
 
 Tabs and trailing spaces go into the issue as they are. Where one matters, say
-so in the summary, because nobody can see it in the rendered code block.
+so in the summary, because nobody can see it in the rendered code block. A repro
+that must not end in a newline is written without one in 'src'; the draft says
+so under the block.
 
 If the work directory has an issue_footer.md, its text is appended to every
 body (for sessions that must sign what they post).
@@ -37,7 +39,7 @@ import importlib.util
 import os
 import sys
 
-from auditlib import HERE, Asciidoctor, body_only, config, crate, norm, to_crlf, usage
+from auditlib import HERE, Asciidoctor, body_only, config, crate, fenced, norm, to_crlf, usage
 
 usage(__doc__, need_args=True)
 cfg = config()
@@ -71,20 +73,22 @@ for s in mod.ISSUES:
             sys.exit(f"{s['key']}: this repro no longer differs, so the draft was not written:\n{src}")
         if r.get('label'):
             parts += [f"### {r['label']}", '']
-        parts += ['```asciidoc', src.rstrip('\n'), '```', '']
+        parts += [*fenced(src.rstrip('\n'), 'asciidoc'), '']
         # issue_repros.py reads these notes back when it re-runs a filed issue.
+        if not src.endswith('\n'):
+            parts += ['(no final newline)', '']
         if r.get('crlf'):
             parts += ['(saved with CRLF line endings)', '']
         if flags:
             parts += [f"(both sides run with `{' '.join(flags)}`)", '']
         if a == b:
             parts += ['(control: the two agree on this one)', '']
-        parts += [f"Asciidoctor {cfg['asciidoctor_version']}:", '', '```html', a, '```', '',
-                  'asciidoc-parser:', '', '```html', b, '```', '']
+        parts += [f"Asciidoctor {cfg['asciidoctor_version']}:", '', *fenced(a, 'html'), '',
+                  'asciidoc-parser:', '', *fenced(b, 'html'), '']
         if r.get('tree'):
             mode = [f for f in flags if f in ('--unsafe', '--safe', '--server')]
             parts += ['Parser block tree (context, attributes, rendered inline content, warnings):', '',
-                      '```', crate(run, '--tree', *mode).rstrip('\n'), '```', '']
+                      *fenced(crate(run, '--tree', *mode).rstrip('\n')), '']
     for sec in ('cause', 'impact', 'notes'):
         if s.get(sec):
             parts += [f'## {sec.capitalize()}', '', s[sec].strip(), '']

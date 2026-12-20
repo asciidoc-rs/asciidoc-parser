@@ -362,11 +362,9 @@ b
 @@@ no final newline listing
 ----
 a
-----@@@ multiple trailing newlines
-a
-
-
-
+----<<NONL>>
+@@@ multiple trailing newlines
+a⟦U+000A⟧⟦U+000A⟧⟦U+000A⟧
 @@@ leading blank lines
 
 

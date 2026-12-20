@@ -28,6 +28,7 @@ that probe against Asciidoctor.
 import argparse
 import glob
 import os
+import re
 import subprocess
 import sys
 
@@ -52,12 +53,20 @@ def run_sets(*extra):
             cmd = [sys.executable, 'incpairs.py', '-v', path]
         else:
             cmd = [sys.executable, 'pairs.py', '-v', *extra, path]
-        out = subprocess.run(cmd, capture_output=True, text=True).stdout
-        for line in out.split('\n'):
+        r = subprocess.run(cmd, capture_output=True, text=True)
+        found = {}
+        for line in r.stdout.split('\n'):
             if line.startswith('DIFF  '):
-                result[(name, line[6:].strip())] = 'DIFF'
+                found[(name, line[6:].strip())] = 'DIFF'
             elif line.startswith('  same  '):
-                result[(name, line[8:].strip())] = 'same'
+                found[(name, line[8:].strip())] = 'same'
+        # A set that crashed part-way would otherwise just be missing from the
+        # counts, and --write-baseline would record a baseline without it.
+        tally = re.search(r'^-- (\d+)/(\d+) identical$', r.stdout, re.M)
+        if r.returncode != 0 or not tally or int(tally.group(2)) != len(found):
+            sys.exit(f"{name}: the run did not complete ({' '.join(cmd[1:])}, exit {r.returncode}, "
+                     f"{len(found)} results); nothing was written.\n{r.stderr.strip()[-600:]}")
+        result.update(found)
     return result
 
 

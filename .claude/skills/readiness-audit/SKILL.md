@@ -125,9 +125,12 @@ gap (`grep -rnE '^\s*//[/!].*\b(currently|limitation|not supported|unsupported)\
 bash run_corpus.sh        # run in the background; prints the tally at the end
 ```
 
-It extracts every AsciiDoc input the repository already contains (language docs, the vendored Asciidoctor
+It extracts the AsciiDoc inputs the repository already contains (language docs, the vendored Asciidoctor
 test suite, this crate's own test inputs), converts each with both implementations, and writes
-`difflist.tsv` and `classified.tsv`. For scale, at 0.33.0 the run had 4,314 inputs: 3,819 byte-identical,
+`difflist.tsv` and `classified.tsv`. The corpus is a large sample, not the whole of either suite: the
+extractor takes heredocs and simple quoted inputs from the Ruby tests and the strings passed to
+`.parse(...)` in the Rust tests, and leaves out inputs written in other forms (`extract_corpus.py --help`
+lists them). Describe it that way in the report. For scale, at 0.33.0 the run had 4,314 inputs: 3,819 byte-identical,
 244 differing only in whitespace, 250 really differing (167 of those tagged with an out-of-scope
 feature), and one that Asciidoctor itself fails on. Numbers far from that shape mean the harness is
 broken, not the crate.

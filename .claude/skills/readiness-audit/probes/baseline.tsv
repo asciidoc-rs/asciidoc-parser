@@ -1,69 +1,69 @@
-# baseline: asciidoc-parser 0.33.0 at c48190d, Asciidoctor 2.0.26, asciidoc-html5 0.4.0, 2026-12-20
+# baseline: asciidoc-parser 0.33.0 at 7b6b7bb, Asciidoctor 2.0.26, asciidoc-html5 0.4.0, 2026-12-20
 blocks.txt	F01 trailing space after callout in listing	same
 blocks.txt	F01b trailing spaces kept in listing content	same
 blocks.txt	F02 source paragraph with subs modifier	same
 blocks.txt	F03 table open delimiter with trailing space	same
-blocks.txt	F04 title= in block image macro	DIFF
+blocks.txt	F04 title= in block image macro	same
 blocks.txt	F04b title= in toc macro	DIFF
-blocks.txt	F04c reftext in image macro	DIFF
-blocks.txt	F05 anchor blank title block	DIFF
-blocks.txt	F05b attr blank block in list continuation	DIFF
+blocks.txt	F04c reftext in image macro	same
+blocks.txt	F05 anchor blank title block	same
+blocks.txt	F05b attr blank block in list continuation	same
 blocks.txt	F06 verse block subs ignored	same
 blocks.txt	F06b subs on admonition paragraph	same
 blocks.txt	F06c hardbreaks on admonition paragraph	same
 blocks.txt	F07 source paragraph caption	same
-blocks.txt	F08 NOTE style over list	DIFF
-blocks.txt	F08b quote style over block image	DIFF
-blocks.txt	F09 styled non-admonition over admonition paragraph	DIFF
+blocks.txt	F08 NOTE style over list	same
+blocks.txt	F08b quote style over block image	same
+blocks.txt	F09 styled non-admonition over admonition paragraph	same
 blocks.txt	F10 example style over indented paragraph	same
 blocks.txt	F10b verse paragraph all lines indented	same
 blocks.txt	F11 verse paragraph with attr-like line	same
-blocks.txt	F12 reftext substitutions	DIFF
-blocks.txt	F13 anchor then id attr	DIFF
-blocks.txt	F13b dot title then title attr	DIFF
+blocks.txt	F12 reftext substitutions	same
+blocks.txt	F13 anchor then id attr	same
+blocks.txt	F13b dot title then title attr	same
 blocks.txt	F14 dlist text then admonition line	same
-blocks.txt	F15 unset note-caption	DIFF
+blocks.txt	F15 unset note-caption	same
 blocks.txt	F16 indented md hr	DIFF
-blocks.txt	F16b md hr double-spaced	DIFF
-blocks.txt	F16c long page break	DIFF
+blocks.txt	F16b md hr double-spaced	same
+blocks.txt	F16c long page break	same
 blocks.txt	F17 literal paragraph tabsize	DIFF
 blocks.txt	F17b verse tabsize	same
 blocks.txt	F18 subs single-letter on block	same
 blocks.txt	F19 trailing tab after attr line	same
 blocks.txt	F19b trailing tab after listing delimiter	same
-blocks.txt	F20 md quote first line bare >	DIFF
+blocks.txt	F20 md quote first line bare >	same
 blocks.txt	F21 attr entry last in block	DIFF
-blocks.txt	F22 quote style on listing delimiter	DIFF
-blocks.txt	F22b sidebar style on titled example	DIFF
-blocks.txt	F22c source style on pass delimiter	DIFF
-blocks.txt	F23 shorthand with space	DIFF
-blocks.txt	F23b quoted style	DIFF
-blocks.txt	F24 shorthand id in image macro	DIFF
-blocks.txt	F25 role order same line	DIFF
+blocks.txt	F22 quote style on listing delimiter	same
+blocks.txt	F22b sidebar style on titled example	same
+blocks.txt	F22c source style on pass delimiter	same
+blocks.txt	F23 shorthand with space	same
+blocks.txt	F23b quoted style	same
+blocks.txt	F24 shorthand id in image macro	same
+blocks.txt	F25 role order same line	same
 blocks.txt	F26 attr line after list item text	DIFF
-blocks.txt	F27 example on md quote	DIFF
+blocks.txt	F27 example on md quote	same
 blocks.txt	F28 pass paragraph +quotes	same
 blocks.txt	F29 source on literal delimiter caption	same
 blocks.txt	MT10 role in macro (control)	same
 blocks.txt	MT13 toc levels in macro (control)	same
-blocks.txt	MT14 image title positional? alt,w,h,title	DIFF
-blocks.txt	MT2 image title + caption in macro	DIFF
-blocks.txt	MT3 dot title + macro title	DIFF
-blocks.txt	MT4 video title in macro	DIFF
-blocks.txt	MT5 audio title in macro	DIFF
-blocks.txt	MT6 image title macro then xref	DIFF
-blocks.txt	MT7 two images numbering	DIFF
-blocks.txt	MT8 title with formatting	DIFF
+blocks.txt	MT14 image title positional? alt,w,h,title	same
+blocks.txt	MT2 image title + caption in macro	same
+blocks.txt	MT3 dot title + macro title	same
+blocks.txt	MT4 video title in macro	same
+blocks.txt	MT5 audio title in macro	same
+blocks.txt	MT6 image title macro then xref	same
+blocks.txt	MT7 two images numbering	same
+blocks.txt	MT8 title with formatting	same
 blocks.txt	MT9 block attr title control	same
 blocks.txt	V1 literal para subs modifier	same
 blocks.txt	V10 pass indented	same
 blocks.txt	V11 quote indented	same
 blocks.txt	V12 NOTE style indented	same
-blocks.txt	V13 #a#b	DIFF
-blocks.txt	V14 #seven then id=eight	DIFF
+blocks.txt	V13 #a#b	same
+blocks.txt	V14 #seven then id=eight	same
 blocks.txt	V15 empty example-caption	DIFF
-blocks.txt	V16 roles across blank	DIFF
-blocks.txt	V17 anchor above image with id in macro	DIFF
+blocks.txt	V16 roles across blank	same
+blocks.txt	V17 anchor above image with id in macro	same
 blocks.txt	V18 quoted para subs none	same
 blocks.txt	V19 dlist then hr	same
 blocks.txt	V2 listing para subs modifier	same
@@ -92,13 +92,13 @@ crlf.txt	CR6 callout after a slash comment in a listing block	same
 crlf.txt	CR7 counters in a pass block with attribute subs	same
 crlf.txt	CR8 markdown-style blockquote	DIFF
 crlf.txt	CR9 quote block with two lines	same
-document.txt	CB1 comment block then title w/ toc attr	DIFF
+document.txt	CB1 comment block then title w/ toc attr	same
 document.txt	CB2 line comments then title (control)	same
-document.txt	CB3 attr entries then comment block then title	DIFF
+document.txt	CB3 attr entries then comment block then title	same
 document.txt	CB4 comment block only attrs no title	same
 document.txt	CB5 comment block inside header after title (control)	same
-document.txt	CB6 two comment blocks before title	DIFF
-document.txt	F1 comment block before doctitle	DIFF
+document.txt	CB6 two comment blocks before title	same
+document.txt	F1 comment block before doctitle	same
 document.txt	F10 arrow in attr value	same
 document.txt	F11a idprefix with dash	same
 document.txt	F11b empty idseparator	same
@@ -107,21 +107,21 @@ document.txt	F11d no-word title	same
 document.txt	F11e idseparator changed inside body	same
 document.txt	F12a continuation + entry + blank	same
 document.txt	F12b continuation + entry + continuation	same
-document.txt	F13 unset admonition caption	DIFF
-document.txt	F14 doctitle inline anchor	DIFF
-document.txt	F15 dot title + title attr	DIFF
-document.txt	F16a author entry vs author line	DIFF
+document.txt	F13 unset admonition caption	same
+document.txt	F14 doctitle inline anchor	same
+document.txt	F15 dot title + title attr	same
+document.txt	F16a author entry vs author line	same
 document.txt	F16b author entry w/ email	DIFF
-document.txt	F16c rev line starting with colon	DIFF
-document.txt	F16d author fallback &	DIFF
-document.txt	F16e author space before semicolon	DIFF
+document.txt	F16c rev line starting with colon	same
+document.txt	F16d author fallback &	same
+document.txt	F16e author space before semicolon	same
 document.txt	F17 sectnums enabled inside unnumbered section	same
 document.txt	F18 a-cell nested header	DIFF
-document.txt	F19a title attr in body	DIFF
-document.txt	F19b unset both bangs	DIFF
-document.txt	F19c ifdef space in names	DIFF
+document.txt	F19a title attr in body	same
+document.txt	F19b unset both bangs	same
+document.txt	F19c ifdef space in names	same
 document.txt	F19d ifeval mixed quotes	DIFF
-document.txt	F19e redefine sp	DIFF
+document.txt	F19e redefine sp	same
 document.txt	F19f embedded attr	DIFF
 document.txt	F19g section id footnote	DIFF
 document.txt	F19h counter empty seed	same
@@ -132,23 +132,23 @@ document.txt	F2d trailing space after callout in listing	same
 document.txt	F2e tab-only line between paragraphs	same
 document.txt	F2f trailing tab on delimiter	same
 document.txt	F2g trailing tab on section title	same
-document.txt	F3a image macro title=	DIFF
-document.txt	F3b image macro id+reftext	DIFF
+document.txt	F3a image macro title=	same
+document.txt	F3b image macro id+reftext	same
 document.txt	F3c toc macro title	DIFF
 document.txt	F4a section id punctuation+entity	same
 document.txt	F4b section id ?...	same
 document.txt	F4c section id smart quote in parens	same
 document.txt	F5 doctitle attr markup	same
 document.txt	F6 counter then plain ref	same
-document.txt	F7a reftext subs/escaping	DIFF
-document.txt	F7b block anchor reftext	DIFF
+document.txt	F7a reftext subs/escaping	same
+document.txt	F7b block anchor reftext	same
 document.txt	F8a dlist adjacent admonition	same
 document.txt	F8b dlist adjacent block macro	same
 document.txt	F8c dlist adjacent attribute entry	DIFF
 document.txt	F9 entry at end of block	DIFF
-escaping.txt	E1 block anchor reftext raw	DIFF
+escaping.txt	E1 block anchor reftext raw	same
 escaping.txt	E10 block title used as xref text (control)	same
-escaping.txt	E11 xrefstyle full with reftext	DIFF
+escaping.txt	E11 xrefstyle full with reftext	same
 escaping.txt	E12 inter-document xref with specials	DIFF
 escaping.txt	E13 image alt specials block	same
 escaping.txt	E14 image target specials	DIFF
@@ -157,7 +157,7 @@ escaping.txt	E16 role specials	DIFF
 escaping.txt	E17 section id from idprefix with specials	DIFF
 escaping.txt	E18 footnote id specials	same
 escaping.txt	E19 link with id/role attr specials	DIFF
-escaping.txt	E2 block attr reftext	DIFF
+escaping.txt	E2 block attr reftext	same
 escaping.txt	E20 source language specials	DIFF
 escaping.txt	E21 admonition caption attr specials	same
 escaping.txt	E22 table caption attr specials	same
@@ -166,17 +166,17 @@ escaping.txt	E24 video target specials	same
 escaping.txt	E25 icon specials	DIFF
 escaping.txt	E26 kbd/btn/menu specials	same
 escaping.txt	E27 mailto specials	same
-escaping.txt	E28 xref to section with title markup + reftext sub	DIFF
+escaping.txt	E28 xref to section with title markup + reftext sub	same
 escaping.txt	E29 doc title specials in standalone-ish	same
-escaping.txt	E3 section reftext attr	DIFF
+escaping.txt	E3 section reftext attr	same
 escaping.txt	E30 author specials	same
 escaping.txt	E31 escaped unconstrained strong	same
 escaping.txt	E32 escaped unconstrained emphasis	same
 escaping.txt	E33 escaped unconstrained mark	same
 escaping.txt	E34 escaped unconstrained mono	same
 escaping.txt	E35 single backslash before unconstrained mono	same
-escaping.txt	E4 section anchor reftext	DIFF
-escaping.txt	E5 unresolved xref id with specials	DIFF
+escaping.txt	E4 section anchor reftext	same
+escaping.txt	E5 unresolved xref id with specials	same
 escaping.txt	E6 xref id with quote	DIFF
 escaping.txt	E7 list item anchor reftext	same
 escaping.txt	E8 table cell anchor	same
@@ -288,7 +288,7 @@ includes.inc.txt	W2 trailing ws in included adoc paragraph with hard break plus	
 includes.inc.txt	W3 trailing ws included in listing .adoc	same
 includes.inc.txt	W4 trailing ws included literal para	same
 includes.inc.txt	W5 included section title trailing ws	same
-includes.inc.txt	W6 included attr entry trailing ws	DIFF
+includes.inc.txt	W6 included attr entry trailing ws	same
 includes.inc.txt	W7 included block delimiter trailing ws	same
 includes.inc.txt	W8 included crlf	same
 includes.inc.txt	W9 include passthrough block trailing ws	same
@@ -302,45 +302,45 @@ includes.inc.txt	X6 include indent=2 space-indented deeper	same
 includes.inc.txt	X7 include indent=0 with blank line between	same
 includes.inc.txt	X8 include adoc indent=0 outside listing	same
 includes.inc.txt	X9 include with doc tabsize and indent	same
-inline.txt	M1 anchor trailing space	DIFF
-inline.txt	M2 xref text trailing space	DIFF
-inline.txt	M3 url after inline image	DIFF
+inline.txt	M1 anchor trailing space	same
+inline.txt	M2 xref text trailing space	same
+inline.txt	M3 url after inline image	same
 inline.txt	M4 single curved after backtick	same
-inline.txt	M5 unicode attr name link text	DIFF
+inline.txt	M5 unicode attr name link text	same
 inline.txt	M6 role option on span	DIFF
 inline.txt	M7 counter empty seed	same
 inline.txt	M8 stem in attr value	same
 inline.txt	M9 drop-line title id	same
 inline.txt	R10 counter + ref	same
 inline.txt	R11 doctitle	same
-inline.txt	R12 xref macro spaces	DIFF
+inline.txt	R12 xref macro spaces	same
 inline.txt	R13 span attrs	DIFF
 inline.txt	R14 block subs letters	same
-inline.txt	R15 nested link	DIFF
+inline.txt	R15 nested link	same
 inline.txt	R16 natural xref formatting	DIFF
 inline.txt	R17 ui macros	DIFF
 inline.txt	R17b kbd zoom	DIFF
 inline.txt	R18 attribute-missing drop multi-line span	DIFF
 inline.txt	R19 triple	DIFF
-inline.txt	R1a link text + attr -> class leak	DIFF
-inline.txt	R1b link text hash -> id leak	DIFF
-inline.txt	R1c inline image alt -> class leak	DIFF
-inline.txt	R1d block image alt -> id leak	DIFF
-inline.txt	R1e xref macro text	DIFF
+inline.txt	R1a link text + attr -> class leak	same
+inline.txt	R1b link text hash -> id leak	same
+inline.txt	R1c inline image alt -> class leak	same
+inline.txt	R1d block image alt -> id leak	same
+inline.txt	R1e xref macro text	same
 inline.txt	R2 attr entry passthrough	same
 inline.txt	R20 counters order	DIFF
 inline.txt	R2b attr entry raw html	same
-inline.txt	R3 block reftext	DIFF
+inline.txt	R3 block reftext	same
 inline.txt	R4 apostrophe	same
 inline.txt	R5 em dash	same
-inline.txt	R6 shift ops	DIFF
+inline.txt	R6 shift ops	same
 inline.txt	R7 mono lookahead	same
-inline.txt	R8 block image title=	DIFF
+inline.txt	R8 block image title=	same
 inline.txt	R9 attr value arrows/xref	same
-inline.txt	S1 C++ stream operators in prose	DIFF
-inline.txt	S2 shell heredoc and append in prose	DIFF
-inline.txt	S3 empty cross reference	DIFF
-inline.txt	S4 shift operators in prose	DIFF
+inline.txt	S1 C++ stream operators in prose	same
+inline.txt	S2 shell heredoc and append in prose	same
+inline.txt	S3 empty cross reference	same
+inline.txt	S4 shift operators in prose	same
 lists-tables.txt	C1 wrap first row	same
 lists-tables.txt	C2 first line one cell, continuation line has two more	same
 lists-tables.txt	C3 first line two cells, last wraps then more cells	same
@@ -488,6 +488,7 @@ whitespace.txt	literal para ws line	same
 whitespace.txt	md heading	same
 whitespace.txt	md heading tab	same
 whitespace.txt	md quote	same
+whitespace.txt	multiple trailing newlines	same
 whitespace.txt	nbsp trailing para	same
 whitespace.txt	nbsp-only line	same
 whitespace.txt	no final newline listing	same

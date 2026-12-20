@@ -20,10 +20,11 @@ a `DIFF` there means the fix is incomplete or was undone, unless the block is an
 example of syntax and not a repro, which only reading the issue can tell you.
 A block the issue marks as a control is expected to be `same` either way.
 
-Blocks are decoded the way probe files are (␠, ␉, ⟦U+XXXX⟧). The issues from the
-first audit spell a tab as → , so that is read as a tab too and the line says so.
-The notes mkissue.py writes under a block are honored: CRLF line endings, the
-safe mode or --standalone, and controls.
+Blocks are decoded the way probe files are (␠, ␉, ⟦U+XXXX⟧). An issue from the
+first audit that spells a tab as → says so in its text ("`→` is a tab"); only in
+such an issue is the arrow read as a tab, and the line says so. Anywhere else an
+arrow is ordinary text. The notes mkissue.py writes under a block are honored:
+no final newline, CRLF line endings, the safe mode or --standalone, and controls.
 """
 import argparse
 import glob
@@ -44,7 +45,10 @@ if not os.path.isdir('tracker'):
 if not args.numbers and not args.state:
     ap.error('name some issues, or give --state')
 
-BLOCK = re.compile(r'```asciidoc\n(.*?)\n```[ \t]*\n((?:[ \t]*\n|\([^\n]*\)[ \t]*\n)*)', re.S)
+# group 1: the fence (three or more backticks; the block ends at the same run),
+# group 2: the source, group 3: the parenthesized notes that follow the block.
+BLOCK = re.compile(r'^(`{3,})asciidoc[ \t]*\n(.*?)\n\1[ \t]*\n((?:[ \t]*\n|\([^\n]*\)[ \t]*\n)*)', re.S | re.M)
+ARROW_IS_TAB = re.compile(r'→`?\s+(?:is|marks|means|stands for)\s+a\s+tab')
 rb = Asciidoctor()
 counts = {'same': 0, 'DIFF': 0, 'skip': 0}
 reopen = []
@@ -60,7 +64,8 @@ for path in paths:
             continue
     elif number < args.first or (args.state != 'all' and state != args.state):
         continue
-    blocks = BLOCK.findall(body + '\n')
+    blocks = [(m.group(2), m.group(3)) for m in BLOCK.finditer(body + '\n')]
+    arrow_tabs = bool(ARROW_IS_TAB.search(body))
     if not blocks:
         if args.numbers:
             print(f'#{number} [{state}] {title[:80]}\n   no asciidoc blocks')
@@ -72,8 +77,8 @@ for path in paths:
             verdict = 'skip'
             remarks.append('needs files on disk')
         else:
-            src = decode(shown) + '\n'
-            if '→' in src:
+            src = decode(shown) + ('' if '(no final newline)' in notes else '\n')
+            if arrow_tabs and '→' in src:
                 src = src.replace('→', '\t')
                 remarks.append('→ read as a tab')
             flags = []
