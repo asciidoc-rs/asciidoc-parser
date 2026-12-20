@@ -478,26 +478,29 @@ struct DocumentOrder {
 }
 
 impl DocumentOrder {
-    /// The number of the level at `path`, recording it if it is new.
+    /// Records the level at `path`, which the walk visits exactly once (a
+    /// `Styled` node is recursed into once, from its own level), and returns
+    /// its number.
     fn intern_level(&mut self, path: &[usize]) -> usize {
-        if let Some(level) = self.levels.get(path) {
-            return *level;
-        }
-
         let level = self.levels.len();
         self.levels.insert(path.to_vec(), level);
         level
     }
 
     /// The decisions for the level at `path`. A level the walk did not visit
-    /// has none.
+    /// gets [`UNVISITED_LEVEL`], which no recorded key uses, so it has none.
     fn level(&self, path: &[usize]) -> LevelOrder<'_> {
         LevelOrder {
             order: self,
-            level: self.levels.get(path).copied(),
+            level: self.levels.get(path).copied().unwrap_or(UNVISITED_LEVEL),
         }
     }
 }
+
+/// The level number [`DocumentOrder::level`] gives a level the walk did not
+/// visit. Levels are numbered from 0 in the order they are visited, so no
+/// visited level has it.
+const UNVISITED_LEVEL: usize = usize::MAX;
 
 /// The [`DocumentOrder`] decisions for one level, looked up by a match's
 /// offset in that level's match string.
@@ -505,15 +508,14 @@ impl DocumentOrder {
 struct LevelOrder<'o> {
     order: &'o DocumentOrder,
 
-    /// The level's number, or `None` when the walk recorded nothing for it.
-    level: Option<usize>,
+    /// The level's number (see [`DocumentOrder::levels`]).
+    level: usize,
 }
 
 impl<'o> LevelOrder<'o> {
     /// Whether the budget refused the reference matched at `start`.
     fn is_refused(self, start: usize) -> bool {
-        self.level
-            .is_some_and(|level| self.order.refused.contains(&(level, start)))
+        self.order.refused.contains(&(self.level, start))
     }
 
     /// The value the plain reference matched at `start` had where it sits,
@@ -521,11 +523,9 @@ impl<'o> LevelOrder<'o> {
     /// [`DocumentOrder::snapshots`]); `None` when the attribute's current value
     /// is the one to read.
     fn snapshot(self, start: usize) -> Option<&'o InterpretedValue> {
-        let level = self.level?;
-
         self.order
             .snapshots
-            .get(&(level, start))
+            .get(&(self.level, start))
             .and_then(|index| self.order.snapshot_values.get(*index))
     }
 
@@ -537,8 +537,9 @@ impl<'o> LevelOrder<'o> {
     /// only an admitted one is ever looked up; the empty fallback only guards
     /// against the two passes somehow disagreeing, which would itself be a bug.
     fn counter(self, start: usize) -> &'o str {
-        self.level
-            .and_then(|level| self.order.counters.get(&(level, start)))
+        self.order
+            .counters
+            .get(&(self.level, start))
             .map_or("", String::as_str)
     }
 }
