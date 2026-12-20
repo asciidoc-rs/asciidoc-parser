@@ -462,7 +462,7 @@ fn build_built_in_attrs() -> HashMap<String, AttributeValue> {
     // Only attributes that are *set by default* are registered here, so they
     // resolve on a pristine parser. Attributes that are not set by default but
     // have a default value (the reference page's implied `(x)` and effective
-    // `_empty_[=x]` values, e.g. `lang`, `toclevels`, `icons`) are recorded in
+    // `_empty_[=x]` values, e.g. `lang`, `icons`) are recorded in
     // [`build_built_in_default_values`] instead: they stay absent (so an
     // attribute reference such as `{lang}` is treated as missing), but the
     // default value is applied when the attribute is later set with an empty
@@ -766,8 +766,11 @@ fn build_built_in_default_values() -> HashMap<String, String> {
     // ordinary sections, while `:sectnums: all` numbers special sections too,
     // so the two must read back differently (as they do in Asciidoctor, where
     // the bare form is an empty string).
+    //
+    // `toclevels` is deliberately absent too: Asciidoctor reads a bare
+    // `:toclevels:` as an empty string, whose `to_i` is 0, so the TOC lists
+    // only level-1 sections rather than falling back to the default depth.
     defaults.insert("toc".to_owned(), "auto".to_owned());
-    defaults.insert("toclevels".to_owned(), "2".to_owned());
 
     // Numbering seeds (localization and numbering attributes).
     defaults.insert("appendix-number".to_owned(), "@".to_owned());

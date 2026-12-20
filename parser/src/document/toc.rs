@@ -1,7 +1,7 @@
 //! Describes where (and whether) a document's table of contents is rendered,
 //! together with the resolved depth, title, and CSS class.
 
-use crate::{Parser, document::InterpretedValue};
+use crate::{Parser, document::InterpretedValue, parser::preprocessor::ruby_to_i};
 
 /// Where (and whether) a document's table of contents (TOC) is generated,
 /// resolved from the [`toc` attribute] and, when `toc` carries no placement
@@ -303,18 +303,19 @@ impl TocConfig {
     }
 }
 
-/// Resolves the `toclevels` depth. Accepted values are the integers 0 through
-/// 5: the value `0` is coerced to `1` (this crate has no multipart-book parts,
-/// so level 0 sections never appear) and values above `5` are clamped to `5`,
-/// matching the documented range. Any unparseable value falls back to the
-/// default of 2.
+/// Resolves the `toclevels` depth. Like Asciidoctor, which reads the value
+/// with Ruby's `String#to_i`, a set value is coerced to its leading integer,
+/// so a value with no leading digits (including an empty `:toclevels:`) reads
+/// as `0`. The result is clamped to `1..=5`: level-1 sections are always
+/// listed (this crate has no multipart-book parts, so level 0 sections never
+/// appear) and no section is deeper than level 5. Only an unset attribute
+/// falls back to the default of 2.
 fn resolve_levels(parser: &Parser) -> usize {
-    parser
-        .attribute_value("toclevels")
-        .as_str()
-        .and_then(|s| s.trim().parse::<usize>().ok())
-        .map(|n| n.clamp(1, 5))
-        .unwrap_or(DEFAULT_TOCLEVELS)
+    match &*parser.attribute_value("toclevels") {
+        InterpretedValue::Value(value) => ruby_to_i(value).clamp(1, 5) as usize,
+        InterpretedValue::Set => 1,
+        InterpretedValue::Unset => DEFAULT_TOCLEVELS,
+    }
 }
 
 /// Resolves the `toc-title`. An empty `:toc-title:` (set but with no value)
@@ -547,11 +548,16 @@ mod tests {
         assert_eq!(doc_with(":toc:").toc_levels(), 2);
         assert_eq!(doc_with(":toc:\n:toclevels: 5").toc_levels(), 5);
 
-        // `0` is coerced to `1`, values above `5` are clamped to `5`, and an
-        // unparseable value falls back to the default.
+        // `0` is coerced to `1` and values above `5` are clamped to `5`.
         assert_eq!(doc_with(":toc:\n:toclevels: 0").toc_levels(), 1);
         assert_eq!(doc_with(":toc:\n:toclevels: 6").toc_levels(), 5);
-        assert_eq!(doc_with(":toc:\n:toclevels: nope").toc_levels(), 2);
+
+        // As with Ruby's `to_i`, the leading integer is used and a value
+        // without one reads as `0`, so only level-1 sections are listed.
+        assert_eq!(doc_with(":toc:\n:toclevels: 3x").toc_levels(), 3);
+        assert_eq!(doc_with(":toc:\n:toclevels: -2").toc_levels(), 1);
+        assert_eq!(doc_with(":toc:\n:toclevels: nope").toc_levels(), 1);
+        assert_eq!(doc_with(":toc:\n:toclevels:").toc_levels(), 1);
     }
 
     #[test]

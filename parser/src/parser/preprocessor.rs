@@ -1974,7 +1974,7 @@ fn include_budget_limit(parser: &Parser, name: &str) -> Option<usize> {
     }
 }
 
-pub(super) fn ruby_to_i(s: &str) -> i64 {
+pub(crate) fn ruby_to_i(s: &str) -> i64 {
     let mut digits = String::new();
 
     for (idx, ch) in s.trim().char_indices() {

@@ -3741,13 +3741,15 @@ mod tests {
         }
 
         #[test]
-        fn invalid_toclevels_falls_back_to_default() {
+        fn non_numeric_toclevels_lists_only_level_1() {
+            // Asciidoctor reads `toclevels` with Ruby's `to_i`, and
+            // `"huge".to_i` is 0.
             let doc = Parser::default()
                 .parse("= Title\n:toc:\n:toclevels: huge\n\n== L1\n\n=== L2\n\n==== L3\n\nx");
 
-            assert_eq!(doc.toc_levels(), 2);
-            assert_css(&doc, "ul.sectlevel2", 1);
-            assert_css(&doc, "ul.sectlevel3", 0);
+            assert_eq!(doc.toc_levels(), 1);
+            assert_css(&doc, "ul.sectlevel1", 1);
+            assert_css(&doc, "ul.sectlevel2", 0);
         }
 
         #[test]
