@@ -106,8 +106,9 @@ impl<'src> Header<'src> {
             } else if line.starts_with("//") && !line.starts_with("///") {
                 comments.push(line);
                 source = line_mi.after;
-            } else if title.is_some()
-                && let Some((after, terminated)) = skip_block_comment(line, line_mi.after)
+            } else if let Some((after, terminated)) = skip_block_comment(line, line_mi.after)
+                && (title.is_some()
+                    || document_title_follows_comment_block(after, parser.level_offset()))
             {
                 // Once a title has been seen, a `////` block comment delimiter
                 // opens a comment block within the header. Skip every line
@@ -118,9 +119,14 @@ impl<'src> Header<'src> {
                 // Blank lines inside the block do not terminate
                 // the header.
                 //
-                // Before a title is seen there is no header author/revision
-                // context to protect, so a leading `////` is left for the block
-                // parser, which retains it as a body-level comment block.
+                // A comment block *above* the title (a license notice at the
+                // top of the file, say) is skipped the same way, as
+                // Asciidoctor's `parse_block_metadata_lines` does before it
+                // looks for the document title, but only when a document title
+                // does follow it (see
+                // [`document_title_follows_comment_block`]). Otherwise the
+                // block is left for the block parser, which retains it as a
+                // body-level comment block.
                 comments.push(source.trim_remainder(after).trim_trailing_line_end());
 
                 // An unterminated comment block swallows the rest of the header
@@ -780,6 +786,36 @@ fn skip_block_comment<'src>(line: Span<'src>, after: Span<'src>) -> Option<(Span
     }
 
     Some((next, terminated))
+}
+
+/// Reports whether a document title follows a `////` comment block that
+/// appears before the title, where `source` is the source immediately after
+/// the block's closing delimiter.
+///
+/// The lines Asciidoctor's `parse_block_metadata_lines` skips or absorbs on
+/// its way to the document title are passed over: blank lines, line comments,
+/// further comment blocks, and attribute entries (recognized without
+/// interpreting their values, so the look-ahead has no side effects). The first
+/// other line must be the document title, or the start of a block metadata run
+/// that ends in one (see [`document_title_follows_block_metadata`]).
+fn document_title_follows_comment_block(mut source: Span<'_>, level_offset: i32) -> bool {
+    while !source.is_empty() {
+        let line_mi = source.take_normalized_line();
+        let line = line_mi.item;
+
+        if line.is_empty() || (line.starts_with("//") && !line.starts_with("///")) {
+            source = line_mi.after;
+        } else if let Some((after, _)) = skip_block_comment(line, line_mi.after) {
+            source = after;
+        } else if let Some(after) = Attribute::skip_entry(source) {
+            source = after;
+        } else {
+            return document_title_marker(line, level_offset).is_some()
+                || document_title_follows_block_metadata(source, level_offset);
+        }
+    }
+
+    false
 }
 
 /// Returns the ATX marker character and its run length for a `line` that is a
@@ -3383,6 +3419,82 @@ mod tests {
             parser.attribute_value("revnumber"),
             InterpretedValue::Value("1.0")
         );
+    }
+
+    #[test]
+    fn block_comment_before_title_is_skipped() {
+        // A comment block above the document title (a license notice, say) is
+        // skipped as Asciidoctor's `parse_block_metadata_lines` skips it, so
+        // the title, author line, revision line and header attribute entries
+        // below it are all parsed as the header (#1670).
+        let mut parser = Parser::default();
+        let doc = parser.parse(
+            "////\nCopyright 2026 Example Corp.\n////\n= Guide\nJane Doe <jane@example.org>\nv1.2, 2026-01-01\n:toc:\n\n== First\n\nWritten by {author}, version {revnumber}.",
+        );
+
+        let header = doc.header();
+        assert_eq!(header.title(), Some("Guide"));
+        assert_eq!(header.authors().first().unwrap().name(), "Jane Doe");
+        assert_eq!(header.comments().count(), 1);
+        assert_eq!(
+            header.comments().next().unwrap().data(),
+            "////\nCopyright 2026 Example Corp.\n////"
+        );
+
+        assert_eq!(doc.attribute_value("revnumber"), InterpretedValue::Value("1.2"));
+        assert!(doc.is_attribute_set("toc"));
+        assert!(doc.warnings().next().is_none());
+
+        let blocks: Vec<_> = doc.child_blocks().collect();
+        assert_eq!(blocks.len(), 1);
+        assert_eq!(blocks[0].raw_context().as_ref(), "section");
+    }
+
+    #[test]
+    fn block_comments_entries_and_blank_lines_before_title_are_skipped() {
+        // Attribute entries, blank lines, line comments and further comment
+        // blocks may sit around the leading comment block; the title below
+        // them is still the document title.
+        let doc = Parser::default().parse(
+            ":a: b\n////\none\n////\n\n// line\n////\ntwo\n////\n:c: d\n\n= Guide\nJane Doe\n\n{a}{c}{author}",
+        );
+
+        let header = doc.header();
+        assert_eq!(header.title(), Some("Guide"));
+        assert_eq!(header.comments().count(), 3);
+        assert_eq!(header.authors().first().unwrap().name(), "Jane Doe");
+
+        let blocks: Vec<_> = doc.child_blocks().collect();
+        assert_eq!(blocks.len(), 1);
+        assert_eq!(blocks[0].rendered_content(), Some("bdJane Doe"));
+    }
+
+    #[test]
+    fn block_comment_before_title_with_block_metadata() {
+        // A block attribute line between the comment block and the title is
+        // document metadata, as it is without the comment block.
+        let doc = Parser::default().parse("////\nnotice\n////\n[#doc-id]\n= Guide\n\nbody");
+
+        assert_eq!(doc.header().title(), Some("Guide"));
+        assert_eq!(doc.header().id(), Some("doc-id"));
+    }
+
+    #[test]
+    fn block_comment_without_a_following_title_stays_in_the_body() {
+        // With no document title below it, a leading comment block is left
+        // for the block parser, which keeps it as a body comment block.
+        let doc = Parser::default().parse("////\nnotice\n////\n:a: b\n\nbody {a}");
+
+        assert_eq!(doc.header().comments().count(), 0);
+
+        let blocks: Vec<_> = doc.child_blocks().collect();
+        assert_eq!(blocks[0].raw_context().as_ref(), "comment");
+        assert_eq!(blocks.last().unwrap().rendered_content(), Some("body b"));
+
+        // An unterminated comment block never reaches a title either.
+        let doc = Parser::default().parse("////\nnotice\n= Not a title");
+        assert_eq!(doc.header().title(), None);
+        assert_eq!(doc.header().comments().count(), 0);
     }
 
     mod markdown_style_document_title {
