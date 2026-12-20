@@ -87,7 +87,8 @@ static INLINE_ANCHOR: LazyLock<Regex> = LazyLock::new(|| {
           [\p{Alphabetic}_:]        #     first char: letter, '_' or ':'
           [\p{Alphabetic}\p{Nd}_\-:.]*  # rest: letters/digits/_ or '-', ':', '.'
         )
-        (?: , \s* (.+?) )?          # (3) optional reftext after comma (lazy)
+        (?: , [\ ]* (.+?) )?        # (3) optional reftext after comma (lazy)
+        [\ ]?                       #     one optional space before the ]]
         \]\]                        # ]]
       |
         anchor:                     # 'anchor:' prefix
@@ -493,8 +494,9 @@ fn build_anchor_node<'src>(
 /// the anchor as a whole).
 ///
 /// A `shorthand` reference text has its trailing whitespace stripped
-/// (`trim_end`, matching Asciidoctor; leading whitespace was already excluded
-/// by the pattern's `, \s*`). A macro reference text unescapes an escaped `\]`
+/// (`trim_end`; the pattern's optional space before `]]` takes one, as
+/// Asciidoctor's does, and leading spaces were already excluded by the
+/// pattern's `, *`). A macro reference text unescapes an escaped `\]`
 /// into an owned value, matching Asciidoctor's `replace("\\]", "]")`.
 ///
 /// The verbatim case (the common one) keeps its exact prior shape: the value
@@ -1762,9 +1764,10 @@ mod tests {
 
     #[test]
     fn an_anchor_shorthand_reftext_is_trimmed() {
-        // A shorthand's trailing whitespace is stripped (`trim_end`, matching
-        // Asciidoctor); leading whitespace was already excluded by the
-        // pattern's `, \s*`.
+        // A shorthand's trailing whitespace is stripped (`trim_end`; the
+        // pattern's own optional space before `]]` takes one of them, as
+        // Asciidoctor's does); leading spaces were already excluded by the
+        // pattern's `, *`.
         let nodes = build_src(Span::new("[[install, Installation ]]"));
 
         let anchor = assert_anchor(&nodes[0]);
@@ -1773,6 +1776,32 @@ mod tests {
         // `[[install, ` is 11 characters, so the trimmed text starts at column
         // 12.
         assert_text(&reftext[0], "Installation", 1, 12);
+    }
+
+    #[test]
+    fn an_anchor_shorthand_allows_one_space_before_its_closing_brackets() {
+        // Asciidoctor's `InlineAnchorRx` admits one optional space before the
+        // `]]`, so `[[a ]]` is an anchor with the id `a`, not literal text.
+        let source = "[[a ]]x";
+        let nodes = build_src(Span::new(source));
+
+        let anchor = assert_anchor(&nodes[0]);
+        assert_eq!(anchor.id.as_ref(), "a");
+        assert!(anchor.reftext.is_none());
+        assert_eq!(anchor.location.data(), "[[a ]]");
+
+        assert_eq!(
+            fold_html(&nodes, &HtmlInlineRenderer::new()),
+            r#"<a id="a"></a>x"#
+        );
+
+        // Only one: two spaces leave the shorthand literal, as they do in
+        // Asciidoctor.
+        let nodes = build_src(Span::new("[[a  ]]x"));
+        assert!(
+            nodes.iter().all(|n| !matches!(n, InlineNode::Anchor(_))),
+            "{nodes:?}"
+        );
     }
 
     #[test]
