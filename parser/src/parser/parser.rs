@@ -3239,20 +3239,20 @@ impl Parser {
     }
 
     /// Called from [`Header::parse()`] to accept or reject an attribute value.
+    /// Returns whether the value was stored.
     ///
     /// [`Header::parse()`]: crate::document::Header::parse
     pub(crate) fn set_attribute_from_header<'src>(
         &mut self,
         attr: &Attribute<'src>,
         warnings: &mut Vec<Warning<'src>>,
-    ) {
+    ) -> bool {
         // The header of an AsciiDoc table cell's nested document lies in the
         // body of the document that holds the table, so an entry in it is
         // accepted or rejected as an entry in that body is: by the body's
         // modification contexts, and by the locks on what the cell inherited.
         if self.nested_document_depth > 0 {
-            self.set_attribute_from_body(attr, warnings);
-            return;
+            return self.set_attribute_from_body(attr, warnings);
         }
 
         let attr_name = remap_attr_name(attr.name().data());
@@ -3261,7 +3261,7 @@ impl Parser {
         // intrinsic; a document must not write any of it (see
         // [`is_reserved_derived_attr`]).
         if is_reserved_derived_attr(&attr_name) {
-            return;
+            return false;
         }
 
         // Verify that we have permission to overwrite any existing attribute
@@ -3280,7 +3280,7 @@ impl Parser {
                     WarningKind::AttributeValueIsLocked { name: attr_name },
                 ));
             }
-            return;
+            return false;
         }
 
         let mut value = unset_falls_back_to_intrinsic(&attr_name, attr.value().clone());
@@ -3319,7 +3319,7 @@ impl Parser {
             false,
             Some(DocumentWriteScope::Header),
         ) {
-            return;
+            return false;
         }
 
         let attribute_value = AttributeValue {
@@ -3336,6 +3336,7 @@ impl Parser {
         // The derived `backend-html5-doctype-*` attribute tracks `doctype`
         // automatically (it is synthesized on lookup), so no refresh is needed.
         self.attribute_values.insert(attr_name, attribute_value);
+        true
     }
 
     /// Records the text a cross reference to the whole document shows for the
@@ -3544,27 +3545,28 @@ impl Parser {
 
     /// Called while parsing a block (see [`Block::parse_with_outcome()`]) to
     /// accept or reject an attribute value from a document (body) attribute.
+    /// Returns whether the value was stored.
     ///
     /// [`Block::parse_with_outcome()`]: crate::blocks::Block::parse_with_outcome
     pub(crate) fn set_attribute_from_body<'src>(
         &mut self,
         attr: &Attribute<'src>,
         warnings: &mut Vec<Warning<'src>>,
-    ) {
+    ) -> bool {
         let attr_name = remap_attr_name(attr.name().data());
 
         // The derived backend-family namespace is a read-only synthesized
         // intrinsic; a document must not write any of it (see
         // [`is_reserved_derived_attr`]).
         if is_reserved_derived_attr(&attr_name) {
-            return;
+            return false;
         }
 
         // An attribute inherited from the parent document of an AsciiDoc table
         // cell is locked for the duration of that cell: a body assignment to it
         // is silently ignored (no warning), matching Asciidoctor.
         if self.locked_attribute_names.contains(attr_name.as_str()) {
-            return;
+            return false;
         }
 
         // Verify that we have permission to overwrite any existing attribute
@@ -3583,7 +3585,7 @@ impl Parser {
                     WarningKind::AttributeValueIsLocked { name: attr_name },
                 ));
             }
-            return;
+            return false;
         }
 
         let mut value = unset_falls_back_to_intrinsic(&attr_name, attr.value().clone());
@@ -3616,7 +3618,7 @@ impl Parser {
             false,
             Some(DocumentWriteScope::Body),
         ) {
-            return;
+            return false;
         }
 
         let attribute_value = AttributeValue {
@@ -3651,6 +3653,8 @@ impl Parser {
                 .and_then(|s| s.parse::<usize>().ok())
                 .unwrap_or(3);
         }
+
+        true
     }
 
     /// Removes the `title` attribute once the header has been parsed (and the

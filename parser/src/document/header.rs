@@ -77,6 +77,13 @@ impl<'src> Header<'src> {
         let mut title_resolves_lazily = false;
         let mut doctitle_entry_after_title = false;
 
+        // Each accepted `doctitle` entry that gave the attribute a value: the
+        // value stored, and where the entry wrote it. A title that the
+        // attribute supplies is located at the entry that stored its value
+        // (see `doctitle_entry_value_source`). An entry that a lock rejected
+        // stored nothing and is not here.
+        let mut doctitle_entries: Vec<(String, Span<'src>)> = vec![];
+
         let mut id: Option<String> = None;
         let mut roles: Vec<String> = vec![];
         let mut attributes: Vec<Attribute> = vec![];
@@ -251,7 +258,15 @@ impl<'src> Header<'src> {
                     author_attribute = Some(author);
                 }
 
-                parser.set_attribute_from_header(&attr.item, &mut warnings);
+                let accepted = parser.set_attribute_from_header(&attr.item, &mut warnings);
+
+                if accepted
+                    && stored_name == "doctitle"
+                    && let Some(raw_value) = attr.item.raw_value()
+                    && let InterpretedValue::Value(stored) = &*parser.attribute_value("doctitle")
+                {
+                    doctitle_entries.push((stored.clone(), raw_value));
+                }
 
                 if let Some(author_name) = author_name_override {
                     parser.set_attribute_by_value_from_header("author", author_name);
@@ -615,7 +630,7 @@ impl<'src> Header<'src> {
         // the API was written nowhere in the document, so it is located at the
         // top of the header, with no text.
         if let Some(value) = doctitle_value {
-            let location = doctitle_entry_value_source(&attributes, &value)
+            let location = doctitle_entry_value_source(&doctitle_entries, &value)
                 .unwrap_or_else(|| original_source.slice_to(..0));
 
             let built = build_title_from_value(&value, location, parser);
@@ -1688,19 +1703,20 @@ fn build_title_from_value<'src>(
     }
 }
 
-/// The raw value of the header entry that assigned `value` to the `doctitle`
-/// attribute: the last entry for that attribute with that value. `None` when
-/// no entry did, which is the case for a value set through the API.
+/// The raw value of the header entry that stored `value` in the `doctitle`
+/// attribute: the last of the accepted `doctitle` entries (each the value it
+/// stored and its raw value) that stored that value. `None` when no entry did,
+/// which is the case for a value set through the API, whatever an entry that
+/// the API's lock rejected says.
 fn doctitle_entry_value_source<'src>(
-    attributes: &[Attribute<'src>],
+    entries: &[(String, Span<'src>)],
     value: &str,
 ) -> Option<Span<'src>> {
-    attributes
+    entries
         .iter()
         .rev()
-        .filter(|attr| remap_attr_name(attr.name().data()) == "doctitle")
-        .find(|attr| attr.value().as_str() == Some(value))
-        .and_then(Attribute::raw_value)
+        .find(|(stored, _)| stored == value)
+        .map(|(_, raw_value)| *raw_value)
 }
 
 /// Commits a [`build_title`] result as the document title's **authoritative**
@@ -2339,12 +2355,14 @@ mod tests {
 
     #[test]
     fn a_doctitle_set_through_the_api_gets_the_title_substitutions() {
-        // The attribute is locked, so the entry below the title line does
-        // not replace it.
+        // The attribute is locked, so an entry does not replace it, even one
+        // whose value is the same text.
         for source in [
             "= T\n:foo: bar",
             ":foo: bar\n\nBody.",
             "= T\n:doctitle: Entry\n:foo: bar",
+            "= T\n:doctitle: *X* {foo}\n:foo: bar",
+            ":doctitle: *X* {foo}\n= T\n:foo: bar",
         ] {
             let doc = Parser::default()
                 .with_intrinsic_attribute("doctitle", "*X* {foo}", ModificationContext::ApiOnly)
