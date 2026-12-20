@@ -352,6 +352,36 @@ impl Author {
         author
     }
 
+    /// Partitions the author-line `entry` this author was parsed from again as
+    /// a names-only value, keeping this author's email. Unlike
+    /// [`repartitioned_names_only`](Self::repartitioned_names_only), the
+    /// entry is substituted afresh, so an underscore that joins two names
+    /// (`{fn}_Marie Jenson`) still joins them when the value is split, as it
+    /// does when Asciidoctor partitions its substituted `author_N` value.
+    ///
+    /// Any `attribute-missing` warning was already recorded when the entry was
+    /// first parsed, so one recorded here is discarded.
+    pub(crate) fn reparsed_entry_names_only(&self, entry: Span<'_>, parser: &Parser) -> Self {
+        let entry = entry.trim_surrounding_whitespace();
+        let warnings_before = parser.substitution_warnings_len();
+        let escaped = apply_author_subs(entry, parser);
+        parser.truncate_substitution_warnings(warnings_before);
+        let raw = resolve_attribute_references(entry.data(), parser);
+
+        let mut author = partition_names_only(&escaped, &raw);
+        author.email.clone_from(&self.email);
+        author.raw_email.clone_from(&self.raw_email);
+        author
+    }
+
+    /// Reports whether an author-line `entry` matches the author pattern as
+    /// written, before any attribute reference in it is resolved. Such an
+    /// entry's name is made of name words only, so a reference in it can only
+    /// be in its email.
+    pub(crate) fn line_entry_matches_pattern(entry: &str) -> bool {
+        AUTHOR.is_match(entry)
+    }
+
     /// Overrides the author's email address, unless `email` is `None`.
     ///
     /// Used when an author is assembled from `author_N` document attributes,

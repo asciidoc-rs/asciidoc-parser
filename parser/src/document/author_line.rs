@@ -54,9 +54,21 @@ impl<'src> AuthorLine<'src> {
         // `Alice &Development; Bob` gives `Alice` a last name of
         // `&amp;Development`, although the line itself does not match the
         // author pattern.
+        //
+        // An attribute reference changes the name only when Asciidoctor took
+        // the whole entry as the name, because the entry did not match the
+        // author pattern as written. In an entry that does match, the name is
+        // made of name words, so a reference can only be in the email
+        // (`Ann_Marie Jenson <{mail}>`), and the name is left as it was
+        // partitioned. Asciidoctor partitions the substituted entry, in
+        // which a joining underscore is still in place.
         if authors.len() > 1 {
             for (raw_author, author) in &mut authors {
-                if author.name() != author.raw_name() || raw_author.contains('{') {
+                if raw_author.contains('{')
+                    && !Author::line_entry_matches_pattern(raw_author.data())
+                {
+                    *author = author.reparsed_entry_names_only(*raw_author, parser);
+                } else if author.name() != author.raw_name() {
                     *author = author.repartitioned_names_only();
                 }
             }
@@ -1491,6 +1503,32 @@ mod tests {
             assert_eq!(
                 rendered("= T\n John Doe\n\n{author} / {firstname} / {lastname}"),
                 "John Doe / John Doe / {lastname}"
+            );
+        }
+
+        #[test]
+        fn reference_in_email_keeps_compound_name() {
+            // The entry matches the author pattern as written, so the
+            // reference is only in its email and the name is not partitioned
+            // again: `Ann_Marie` stays one first name, as in Asciidoctor.
+            assert_eq!(
+                rendered(
+                    ":mail: a@b\n= T\nAnn_Marie Jenson <{mail}>; Bob Jones\n\n{author} / {firstname} / {middlename} / {lastname} / {authorinitials} / {email}"
+                ),
+                "Ann Marie Jenson / Ann Marie / {middlename} / Jenson / AJ / a@b"
+            );
+        }
+
+        #[test]
+        fn reference_in_name_keeps_joining_underscore() {
+            // The reference stops the entry matching as written, so the whole
+            // substituted entry (`Ann_Marie Jenson`) is partitioned again, and
+            // its underscore still joins `Ann Marie`, as in Asciidoctor.
+            assert_eq!(
+                rendered(
+                    ":fn: Ann\n= T\n{fn}_Marie Jenson; Bob Jones\n\n{author} / {firstname} / {middlename} / {lastname} / {authorinitials} / {author_2}"
+                ),
+                "Ann Marie Jenson / Ann Marie / {middlename} / Jenson / AJ / Bob Jones"
             );
         }
     }
