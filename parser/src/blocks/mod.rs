@@ -41,8 +41,8 @@ mod compound_delimited;
 pub use compound_delimited::{CompoundDelimitedBlock, CompoundDelimitedContext};
 
 mod context;
-pub(crate) use context::is_built_in_context;
 pub use context::{AdmonitionVariant, BuiltInContext};
+pub(crate) use context::{context_accepts_style, is_built_in_context, is_paragraph_style};
 
 mod find;
 pub use find::{

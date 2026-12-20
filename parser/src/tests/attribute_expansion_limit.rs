@@ -101,9 +101,9 @@ fn once_the_limit_is_reached_a_value_that_would_still_fit_is_refused_too() {
 
 #[test]
 fn an_empty_value_costs_nothing_and_still_expands_once_the_limit_is_reached() {
-    let doc = parser_with_limit("0").parse(":empty:\n:full: x\n\n[{empty}] [{full}]");
+    let doc = parser_with_limit("0").parse(":empty:\n:full: x\n\nx [{empty}] [{full}]");
 
-    assert_eq!(rendered_paragraphs(&doc), ["[] [{full}]"]);
+    assert_eq!(rendered_paragraphs(&doc), ["x [] [{full}]"]);
 }
 
 #[test]

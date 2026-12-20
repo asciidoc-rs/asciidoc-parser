@@ -8,6 +8,7 @@
 
 mod attached_paragraph;
 mod attribute_entry_after_metadata;
+mod block_metadata;
 mod r#break;
 mod compound_delimited;
 mod indented_below_attached_block;
@@ -427,13 +428,10 @@ mod error_cases {
     fn title_with_only_blank_lines_after_still_warns() {
         // A title followed by nothing but blank lines has no block to attach
         // to, so the `MissingBlockAfterTitleOrAttributeList` warning
-        // still fires and the title line is demoted to paragraph
-        // content.
+        // still fires and the title is dropped.
         let doc = Parser::default().parse(".My Title\n\n");
 
-        let blocks: Vec<_> = doc.child_blocks().collect();
-        assert_eq!(blocks.len(), 1);
-        assert!(blocks[0].title().is_none());
+        assert!(doc.child_blocks().next().is_none());
         assert_eq!(
             doc.warnings().map(|w| w.kind.clone()).collect::<Vec<_>>(),
             vec![WarningKind::MissingBlockAfterTitleOrAttributeList]
@@ -782,27 +780,26 @@ mod error_cases {
 
 mod dangling_metadata {
     use crate::{
-        blocks::{ContentModel, IsBlock},
+        blocks::{ContentModel, FindBlocks, IsBlock},
         tests::{
             linear_time::{assert_roughly_linear, timed_parse},
             prelude::*,
         },
     };
 
-    /// Each line of a run of block attribute lines with no block below it
-    /// becomes a paragraph of its own, and the metadata from that line on is
-    /// reported as missing its block.
+    /// A run of block attribute lines with no block below it decorates
+    /// nothing, so it is dropped, as Asciidoctor drops it. The run is reported
+    /// once as metadata missing its block.
     #[test]
-    fn each_line_of_a_dangling_run_becomes_a_paragraph() {
-        let doc = Parser::default().parse("[.a]\n[.b]\n[.c]\n");
+    fn dangling_run_is_dropped() {
+        let doc = Parser::default().parse("para\n\n[.a]\n[.b]\n[.c]\n");
 
         let content: Vec<_> = doc
             .child_blocks()
             .map(|b| b.rendered_content().unwrap())
             .collect();
 
-        assert_eq!(content, vec!["[.a]", "[.b]", "[.c]"]);
-        assert!(doc.child_blocks().all(|b| b.attrlist().is_none()));
+        assert_eq!(content, vec!["para"]);
 
         let warnings: Vec<_> = doc
             .warnings()
@@ -811,28 +808,54 @@ mod dangling_metadata {
 
         assert_eq!(
             warnings,
+            vec![(
+                WarningKind::MissingBlockAfterTitleOrAttributeList,
+                "[.a]\n[.b]\n[.c]\n"
+            )]
+        );
+    }
+
+    /// A block title and a block anchor with no block below them are dropped
+    /// in the same way, here at the end of a delimited block.
+    #[test]
+    fn dangling_title_and_anchor_are_dropped() {
+        let doc =
+            Parser::default().parse("para\n\n.My Title\n\n====\ninside\n\n[[anchor]]\n====\n");
+
+        let blocks: Vec<_> = doc
+            .descendant_blocks()
+            .map(|b| {
+                (
+                    b.resolved_context().to_string(),
+                    b.title().map(str::to_owned),
+                )
+            })
+            .collect();
+
+        assert_eq!(
+            blocks,
             vec![
-                (
-                    WarningKind::MissingBlockAfterTitleOrAttributeList,
-                    "[.a]\n[.b]\n[.c]\n"
-                ),
-                (
-                    WarningKind::MissingBlockAfterTitleOrAttributeList,
-                    "[.b]\n[.c]\n"
-                ),
-                (WarningKind::MissingBlockAfterTitleOrAttributeList, "[.c]\n"),
+                ("paragraph".to_owned(), None),
+                ("example".to_owned(), Some("My Title".to_owned())),
+                ("paragraph".to_owned(), None),
             ]
+        );
+
+        assert!(doc.find_block_by_id("anchor").is_none());
+
+        assert_eq!(
+            doc.warnings()
+                .filter(|w| w.kind == WarningKind::MissingBlockAfterTitleOrAttributeList)
+                .count(),
+            1
         );
     }
 
     #[test]
     fn dangling_run_reports_a_malformed_line_once() {
-        // The malformed shorthand on the second line is reported when the run
-        // is first read, and not again when that line's own paragraph is
-        // parsed.
         let doc = Parser::default().parse("[.r]\n[%%x]\n");
 
-        assert_eq!(doc.child_blocks().count(), 2);
+        assert_eq!(doc.child_blocks().count(), 0);
 
         assert_eq!(
             doc.warnings()
@@ -844,48 +867,41 @@ mod dangling_metadata {
 
     #[test]
     fn dangling_run_advances_a_counter_once_per_line() {
-        // Reading the run evaluates each line's counter reference once; each
-        // line is then evaluated once more as paragraph text.
-        let doc = Parser::default().parse("[.{counter:c}]\n[.{counter:c}]\n[.{counter:c}]\n");
+        // Reading the run evaluates each line's counter reference once.
+        let doc = Parser::default()
+            .parse("====\n[.{counter:c}]\n[.{counter:c}]\n====\n\n[.{counter:c}]\npara\n");
+
+        let para = doc.child_blocks().nth(1).unwrap();
+        assert_eq!(para.roles(), vec!["3"]);
+    }
+
+    #[test]
+    fn dangling_anchor_is_not_registered() {
+        // The anchor (and its reftext) is dropped with the rest of the
+        // metadata, so it names nothing that a cross reference can reach.
+        let doc = Parser::default().parse("<<a2>>\n\n[[a2,Ref text]]\n");
 
         let content: Vec<_> = doc
             .child_blocks()
             .map(|b| b.rendered_content().unwrap())
             .collect();
 
-        assert_eq!(content, vec!["[.4]", "[.5]", "[.6]"]);
-    }
-
-    #[test]
-    fn dangling_anchor_reftext_is_discarded() {
-        // The anchor's reftext is dropped along with the anchor itself.
-        let doc = Parser::default().parse("[[a2,Ref text]]\n");
-
-        // The line is read as paragraph text, where it is an inline anchor.
-        let block = doc.child_blocks().next().unwrap();
-        assert_eq!(block.rendered_content(), Some("<a id=\"a2\"></a>"));
-        assert!(block.id().is_none());
-        assert!(block.anchor_reftext().is_none());
+        assert_eq!(content, vec!["<a href=\"#a2\">[a2]</a>"]);
     }
 
     #[test]
     fn dangling_run_ending_in_an_empty_anchor() {
-        // An empty `[[]]` anchor supplies no metadata, so the run's last line
-        // is dropped rather than reported as metadata missing its block.
+        // An empty `[[]]` anchor supplies no metadata, but is dropped with the
+        // rest of the run.
         let doc = Parser::default().parse("[.r]\n[.s]\n[[]]\n");
 
-        let content: Vec<_> = doc
-            .child_blocks()
-            .map(|b| b.rendered_content().unwrap())
-            .collect();
-
-        assert_eq!(content, vec!["[.r]", "[.s]"]);
+        assert_eq!(doc.child_blocks().count(), 0);
 
         assert_eq!(
             doc.warnings()
                 .filter(|w| w.kind == WarningKind::MissingBlockAfterTitleOrAttributeList)
                 .count(),
-            2
+            1
         );
     }
 
@@ -894,27 +910,18 @@ mod dangling_metadata {
         let doc = Parser::default().parse("====\n[.a]\n[.b]\n====\n");
 
         let example = doc.child_blocks().next().unwrap();
-
-        let content: Vec<_> = example
-            .child_blocks()
-            .map(|b| b.rendered_content().unwrap())
-            .collect();
-
-        assert_eq!(content, vec!["[.a]", "[.b]"]);
+        assert_eq!(example.child_blocks().count(), 0);
 
         assert_eq!(
             doc.warnings()
                 .filter(|w| w.kind == WarningKind::MissingBlockAfterTitleOrAttributeList)
                 .count(),
-            2
+            1
         );
     }
 
     /// A long run of block attribute lines with nothing below it must parse in
-    /// roughly linear time. Each line of the run is read as a paragraph in
-    /// turn, and the metadata from the next line on dangles in the same way;
-    /// scanning (and merging) the rest of the run again for every line made
-    /// this input cubic, taking minutes for a few thousand lines.
+    /// roughly linear time.
     ///
     /// The test compares the time for a run against the time for a run a
     /// quarter as long, rather than against a fixed budget, so that it measures
@@ -927,8 +934,8 @@ mod dangling_metadata {
 
             let (doc, elapsed) = timed_parse(&source);
 
-            assert_eq!(doc.child_blocks().count(), lines + 1);
-            assert_eq!(doc.warnings().count(), lines);
+            assert_eq!(doc.child_blocks().count(), 0);
+            assert_eq!(doc.warnings().count(), 1);
 
             elapsed
         });
@@ -936,8 +943,7 @@ mod dangling_metadata {
 
     /// The same holds for a run inside a section. Before each block in a
     /// section, the parser checks whether the next line starts a peer or
-    /// ancestor section, which scanned the rest of the run again for every
-    /// line of it.
+    /// ancestor section.
     #[test]
     fn long_dangling_attribute_run_in_a_section_parses_in_roughly_linear_time() {
         assert_roughly_linear(
@@ -951,8 +957,8 @@ mod dangling_metadata {
 
                 let section = doc.child_blocks().next().unwrap();
                 assert_eq!(section.content_model(), ContentModel::Compound);
-                assert_eq!(section.child_blocks().count(), lines);
-                assert_eq!(doc.warnings().count(), lines);
+                assert_eq!(section.child_blocks().count(), 0);
+                assert_eq!(doc.warnings().count(), 1);
 
                 elapsed
             },
@@ -968,7 +974,7 @@ mod dangling_metadata {
             ("", "[.r]\n"),
             ("", "[.r%o]\n"),
             ("[role=a]\n", "[.r]\n"),
-            ("[role=a]\n", "[.x y]\n"),
+            ("[role=a]\n", "[.x.y]\n"),
         ] {
             assert_roughly_linear(&format!("lines of {line:?}"), 25_000, |lines| {
                 let mut source = String::from(head);

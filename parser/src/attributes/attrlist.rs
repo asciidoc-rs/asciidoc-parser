@@ -687,6 +687,26 @@ impl<'src> Attrlist<'src> {
         roles
     }
 
+    /// Returns the roles of a block that this attribute list decorates.
+    ///
+    /// These are the same roles as [`roles`](Self::roles) returns, but in the
+    /// order Asciidoctor gives a block: the roles of a formal `role=` attribute
+    /// first, followed by any shorthand roles (`[.a,role=b]` gives `b`, `a`),
+    /// since Asciidoctor appends a block attribute line's shorthand roles to
+    /// its `role` attribute.
+    pub(crate) fn block_roles(&self) -> Vec<&str> {
+        let mut roles: Vec<&str> = self
+            .named_attribute("role")
+            .map(|role_attr| split_role_value(role_attr.value()).collect())
+            .unwrap_or_default();
+
+        if let Some(attr1) = self.nth_attribute(1) {
+            roles.extend(attr1.roles());
+        }
+
+        roles
+    }
+
     /// [`roles`](Self::roles), pairing each role with the offset into a
     /// global body/node list where *its own* placeholder occurrences begin
     /// (see [`token_offset_before`](Self::token_offset_before)) — a role
@@ -1101,6 +1121,24 @@ impl<'src> BlockAttributeLines<'src> {
             None
         };
 
+        // A formal `id=` on the later line replaces an ID that an earlier line
+        // set with shorthand (`[#seven]` / `[id=eight]` gives `eight`), unless
+        // the later line's own shorthand sets one, which wins over its `id=`.
+        if later.named_attribute("id").is_some()
+            && later.nth_attribute(1).and_then(|attr| attr.id()).is_none()
+        {
+            if self.first_positional.is_none()
+                && let Some(existing) = self.attrlist.nth_positional_mut(1)
+                && existing.id().is_some()
+            {
+                self.first_positional = Some(BlockStyleShorthand::of(existing));
+            }
+
+            if let Some(shorthand) = self.first_positional.as_mut() {
+                shorthand.clear_id();
+            }
+        }
+
         let Attrlist {
             attributes: later_attributes,
             anchor: later_anchor,
@@ -1242,7 +1280,7 @@ impl<'src> BlockAttributeLines<'src> {
         FoldedRoles {
             roles: self
                 .attrlist
-                .roles()
+                .block_roles()
                 .iter()
                 .map(|r| r.to_string())
                 .collect(),

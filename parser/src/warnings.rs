@@ -257,9 +257,14 @@ pub enum WarningKind {
     #[error("closing marker for delimited block not found")]
     UnterminatedDelimitedBlock,
 
-    /// A block title (`.Title`) or attribute list (`[…]`) was found at the end
-    /// of the document or immediately before a blank line, with no block for it
-    /// to describe.
+    /// A block title (`.Title`), block anchor (`[[id]]`) or attribute list
+    /// (`[…]`) was found with no block for it to describe: at the end of the
+    /// document or of a delimited block.
+    ///
+    /// As in Asciidoctor, such metadata is dropped: it neither appears as text
+    /// nor registers an ID. Asciidoctor drops it silently; this warning exists
+    /// so that tooling can point out the dangling lines. (Metadata left
+    /// dangling at the end of a list item is dropped without it.)
     #[error("a block title or attribute list was found without a subsequent block")]
     MissingBlockAfterTitleOrAttributeList,
 

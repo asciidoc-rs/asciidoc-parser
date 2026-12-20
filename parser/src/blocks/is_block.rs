@@ -3,7 +3,7 @@ use std::fmt::Debug;
 use crate::{
     Span,
     attributes::Attrlist,
-    blocks::is_built_in_context,
+    blocks::{context_accepts_style, is_built_in_context},
     content::{Content, SubstitutionGroup},
     inlines::InlineNode,
     strings::CowStr,
@@ -84,16 +84,21 @@ pub trait IsBlock<'src>: Debug + sealed::Sealed<'src> {
     ///
     /// A block's context can be replaced by a block style that matches a
     /// built-in context. Unlike [`raw_context()`], that transformation _is_
-    /// performed by this function. A section is the exception: its context
-    /// stays `section` whatever style is declared above its heading, as in
-    /// Asciidoctor.
+    /// performed by this function. As in Asciidoctor, a delimited block adopts
+    /// only the styles its delimiter accepts (`[literal]` above `----`, but
+    /// not `[quote]`), and a section, list, break, or block macro keeps its
+    /// context whatever style is declared above it.
     ///
     /// [`raw_context()`]: Self::raw_context
     fn resolved_context<'a>(&'a self) -> CowStr<'a>
     where
         'src: 'a,
     {
-        if let Some(declared_style) = self.declared_style() {
+        // A delimited block adopts only the styles its delimiter accepts (see
+        // `context_accepts_style`); under any other, it keeps its own context.
+        if let Some(declared_style) = self.declared_style()
+            && context_accepts_style(&self.raw_context(), declared_style)
+        {
             if is_built_in_context(declared_style) {
                 return declared_style.into();
             }
@@ -244,13 +249,17 @@ pub trait IsBlock<'src>: Debug + sealed::Sealed<'src> {
     /// identified and styled in CSS using class selectors (e.g.,
     /// `sidebarblock.role1`).
     ///
+    /// As in Asciidoctor, the roles of a formal `role` attribute come before
+    /// shorthand roles from the same attribute list (`[.a,role=b]` gives `b`,
+    /// `a`).
+    ///
     /// [named attribute]: https://docs.asciidoctor.org/asciidoc/latest/attributes/positional-and-named-attributes/#named
     fn roles<'a>(&'a self) -> Vec<&'a str>
     where
         'src: 'a,
     {
         match self.attrlist() {
-            Some(attrlist) => attrlist.roles(),
+            Some(attrlist) => attrlist.block_roles(),
             None => vec![],
         }
     }

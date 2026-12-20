@@ -166,7 +166,7 @@ impl<'src> BlockMetadata<'src> {
         parser: &mut Parser,
     ) -> MatchAndWarnings<'src, Self> {
         let checkpoint = parser.look_ahead_checkpoint();
-        let metadata = Self::parse_impl(source, context, Mode::LookAhead, parser).0;
+        let metadata = Self::parse_impl(source, context, Mode::LookAhead, parser);
         parser.roll_back_look_ahead(checkpoint);
         metadata
     }
@@ -182,7 +182,7 @@ impl<'src> BlockMetadata<'src> {
         context: MetadataContext,
         parser: &mut Parser,
     ) -> MatchAndWarnings<'src, Self> {
-        Self::parse_impl(source, context, Mode::Keep(AttributeEntries::Stop), parser).0
+        Self::parse_impl(source, context, Mode::Keep(AttributeEntries::Stop), parser)
     }
 
     /// Parse the title and attribute list for a block, if any, continuing past
@@ -200,19 +200,6 @@ impl<'src> BlockMetadata<'src> {
         context: MetadataContext,
         parser: &mut Parser,
     ) -> MatchAndWarnings<'src, Self> {
-        Self::parse_impl(source, context, Mode::Keep(AttributeEntries::Apply), parser).0
-    }
-
-    /// Like [`parse_with_attribute_entries`](Self::parse_with_attribute_entries),
-    /// but also returns the start of the last source line that contributed a
-    /// title, anchor, or attribute list to the metadata (`None` if no line
-    /// did). Lines read past that point, such as an empty `[[]]` anchor, are
-    /// consumed without adding anything.
-    pub(crate) fn parse_noting_last_item_line(
-        source: Span<'src>,
-        context: MetadataContext,
-        parser: &mut Parser,
-    ) -> (MatchAndWarnings<'src, Self>, Option<Span<'src>>) {
         Self::parse_impl(source, context, Mode::Keep(AttributeEntries::Apply), parser)
     }
 
@@ -221,7 +208,7 @@ impl<'src> BlockMetadata<'src> {
         context: MetadataContext,
         mode: Mode,
         parser: &mut Parser,
-    ) -> (MatchAndWarnings<'src, Self>, Option<Span<'src>>) {
+    ) -> MatchAndWarnings<'src, Self> {
         let mut warnings: Vec<Warning<'src>> = vec![];
         let source = source.discard_empty_lines();
 
@@ -234,9 +221,41 @@ impl<'src> BlockMetadata<'src> {
         let mut attrlist: Option<BlockAttributeLines<'src>> = None;
         let mut attribute_entries: Vec<Attribute<'src>> = vec![];
         let mut block_start = source;
-        let mut last_item_line: Option<Span<'src>> = None;
 
         loop {
+            // Blank lines may separate one metadata line from the next, or from
+            // the block, as Asciidoctor skips them after each one
+            // (`parse_block_metadata_lines`). Inside a list item, a blank line
+            // ends the item unless a list continuation attaches the metadata;
+            // then a single blank line is skipped this way, while two or more
+            // detach whatever follows (Asciidoctor's
+            // `read_lines_for_list_item`). A further list continuation (`+`)
+            // there is looked past as well, so the metadata still reaches the
+            // block it attaches.
+            match context {
+                MetadataContext::Block => block_start = block_start.discard_empty_lines(),
+
+                MetadataContext::ListItem {
+                    is_continuation: true,
+                    ..
+                } if block_start.byte_offset() != source.byte_offset() => loop {
+                    if let Some(blank) = block_start.take_empty_line()
+                        && blank.after.take_empty_line().is_none()
+                        && !blank.after.is_empty()
+                    {
+                        block_start = blank.after;
+                    }
+
+                    let line = block_start.take_normalized_line();
+                    if line.item.data() != "+" {
+                        break;
+                    }
+                    block_start = line.after;
+                },
+
+                MetadataContext::ListItem { .. } => {}
+            }
+
             let original_block_start = block_start;
 
             // Try to parse a title. A block title is a line introduced by a
@@ -249,7 +268,6 @@ impl<'src> BlockMetadata<'src> {
             let maybe_title = block_start.take_normalized_line();
             if let Some(title) = block_title_text(maybe_title.item) {
                 title_source = Some(title);
-                last_item_line = Some(block_start);
                 block_start = maybe_title.after;
                 continue;
             }
@@ -288,7 +306,6 @@ impl<'src> BlockMetadata<'src> {
                         if anchor_span.is_xml_name() {
                             anchor = Some(anchor_span);
                             reftext = Some(reftext_span);
-                            last_item_line = Some(block_start);
                             block_start = mi.after;
                         } else {
                             warnings.push(Warning::new(
@@ -299,15 +316,11 @@ impl<'src> BlockMetadata<'src> {
                     } else {
                         // Validate anchor name.
                         if anchor_content.is_xml_name() {
+                            // A later plain anchor (`[[foo]]`) replaces the
+                            // ID but keeps any reftext of an earlier
+                            // `[[bar,text]]`, as in Asciidoctor, which only
+                            // sets the reftext when an anchor supplies one.
                             anchor = Some(anchor_content);
-
-                            // A later plain anchor (`[[foo]]`) clears any
-                            // reftext carried by an
-                            // earlier `[[bar,text]]`, keeping the
-                            // last-wins semantics consistent across both
-                            // fields.
-                            reftext = None;
-                            last_item_line = Some(block_start);
                             block_start = mi.after;
                         } else {
                             warnings.push(Warning::new(
@@ -350,12 +363,23 @@ impl<'src> BlockMetadata<'src> {
                     warnings.append(&mut attrlist_warnings);
                 }
 
+                // The last metadata line to set the ID or the title wins, as in
+                // Asciidoctor, so an ID (`[#two]`, `[id=two]`) or a `title=`
+                // in this line replaces an anchor or a `.Title` line above it.
+                // (An anchor or a `.Title` line below it wins in turn.)
+                if attrlist_item.id().is_some() {
+                    anchor = None;
+                }
+
+                if attrlist_item.named_attribute("title").is_some() {
+                    title_source = None;
+                }
+
                 match attrlist {
                     Some(ref mut existing) => existing.push(attrlist_item),
                     None => attrlist = Some(BlockAttributeLines::new(attrlist_item)),
                 }
 
-                last_item_line = Some(block_start);
                 block_start = new_block_start;
                 continue;
             }
@@ -429,37 +453,17 @@ impl<'src> BlockMetadata<'src> {
             }
             None => attrlist.as_ref().and_then(Attrlist::title_attribute).map(
                 |(value, value_is_substituted)| {
-                    // A single-quoted `title=` value already had the normal
-                    // substitution group applied when the attribute list was
-                    // parsed; substituting it again here would double-escape
-                    // special characters (and re-process inline markup), so it
-                    // is used verbatim. Any other form
-                    // receives the title (normal)
-                    // substitutions now, matching a `.Title` line. (Attribute
-                    // references in the value were resolved when the attribute
-                    // list was parsed, so they are not re-evaluated here.)
-                    //
-                    // A `title=` value's rendered text is anchored at the
-                    // block's source (rather than at the
-                    // attribute value, which is
-                    // borrowed from `attrlist` and would outlive this borrow):
-                    // any cross-reference in it is rendered to its fallback
-                    // here and not re-resolved later,
-                    // matching the pre-existing
-                    // treatment of a substituted value.
-                    let rendered = if value_is_substituted || mode == Mode::LookAhead {
-                        value.to_string()
-                    } else {
-                        let mut content = Content::from_span(Span::new(value));
-                        SubstitutionGroup::Normal.apply(&mut content, parser, None);
-                        content.rendered.into_string()
-                    };
-                    Content::from_filtered(source, rendered)
+                    title_from_attribute(
+                        value,
+                        value_is_substituted || mode == Mode::LookAhead,
+                        source,
+                        parser,
+                    )
                 },
             ),
         };
 
-        let metadata = MatchAndWarnings {
+        MatchAndWarnings {
             item: Self {
                 title_source,
                 title,
@@ -472,9 +476,7 @@ impl<'src> BlockMetadata<'src> {
                 attribute_entries,
             },
             warnings,
-        };
-
-        (metadata, last_item_line)
+        }
     }
 
     /// Returns the block's rendered title text, if any.
@@ -504,78 +506,36 @@ impl<'src> BlockMetadata<'src> {
     }
 }
 
-/// A run of block metadata lines that reaches the end of its source with no
-/// block below it, remembered so that its lines are not scanned again.
+/// Builds a block title from the value of a `title=` attribute, anchored at
+/// `anchor`.
 ///
-/// Such metadata is reported with
-/// [`MissingBlockAfterTitleOrAttributeList`](WarningKind::MissingBlockAfterTitleOrAttributeList)
-/// and its first line is then read as a paragraph. The block parse that follows
-/// starts on the run's next line, which is itself dangling metadata running to
-/// the same end. Scanning the rest of the run again for every line (and merging
-/// its attribute lists again) makes a long run cost far more than linear time,
-/// so the parse that finds the run records how far it reaches, and each later
-/// line of the run skips straight to the outcome the scan would reach.
+/// A single-quoted `title=` value in a block attribute list already had the
+/// normal substitution group applied when the attribute list was parsed
+/// (`value_is_substituted`); substituting it again would double-escape special
+/// characters (and re-process inline markup), so it is used verbatim. Any other
+/// value receives the title (normal) substitutions now, matching a `.Title`
+/// line. (Attribute references in the value were resolved when the attribute
+/// list was parsed, so they are not re-evaluated here.)
 ///
-/// The run is identified by address within the source text, so it can only
-/// match a suffix of the very text it was found in. It is held by the
-/// [`Parser`] only between one block parse and the next.
-#[derive(Clone, Copy, Debug)]
-pub(crate) struct DanglingMetadataRun {
-    /// Address of the line on which the next block parse must start.
-    resume_at: usize,
+/// The rendered text is anchored at `anchor`, the block's source, rather than
+/// at the attribute value, which is borrowed from its attribute list: any
+/// cross-reference in it is rendered to its fallback here and not re-resolved
+/// later.
+pub(crate) fn title_from_attribute<'src>(
+    value: &str,
+    value_is_substituted: bool,
+    anchor: Span<'src>,
+    parser: &Parser,
+) -> Content<'src> {
+    let rendered = if value_is_substituted {
+        value.to_string()
+    } else {
+        let mut content = Content::from_span(Span::new(value));
+        SubstitutionGroup::Normal.apply(&mut content, parser, None);
+        content.rendered.into_string()
+    };
 
-    /// Address of the start of the last line in the run that supplies a title,
-    /// anchor, or attribute list. From any later line, the metadata would be
-    /// empty, which has a different outcome.
-    last_item_line: usize,
-
-    /// Address just past the end of the source holding the run.
-    source_end: usize,
-}
-
-impl DanglingMetadataRun {
-    /// Describe the rest of a dangling metadata run whose block ended at
-    /// `after`, if any line that supplies metadata remains in it.
-    ///
-    /// `last_item_line` is the start of the run's last such line.
-    pub(crate) fn resume_after(after: Span<'_>, last_item_line: usize) -> Option<Self> {
-        let resume_at = after.discard_empty_lines();
-        let resume_at_address = span_address(resume_at);
-
-        (resume_at_address <= last_item_line).then(|| Self {
-            resume_at: resume_at_address,
-            last_item_line,
-            source_end: resume_at_address + resume_at.len(),
-        })
-    }
-
-    /// Describe a run of dangling block metadata — metadata followed by
-    /// nothing but blank lines in its source — once its first line has been
-    /// read as a paragraph ending at `after`. `last_item_line` (from
-    /// [`BlockMetadata::parse_noting_last_item_line`]) is the start of the
-    /// run's last line that supplies a title, anchor, or attribute list.
-    pub(crate) fn new(after: Span<'_>, last_item_line: Span<'_>) -> Option<Self> {
-        Self::resume_after(after, span_address(last_item_line))
-    }
-
-    /// Return the address of the start of the run's last line that supplies a
-    /// title, anchor, or attribute list.
-    pub(crate) fn last_item_line(&self) -> usize {
-        self.last_item_line
-    }
-
-    /// Return `true` if a block parse of `source` starts on the run's next line
-    /// (after skipping blank lines), within the same source text.
-    pub(crate) fn resumes_at(&self, source: Span<'_>) -> bool {
-        let source = source.discard_empty_lines();
-        let address = span_address(source);
-        address == self.resume_at && address + source.len() == self.source_end
-    }
-}
-
-/// Return the address of the first byte of `span` within its source text.
-fn span_address(span: Span<'_>) -> usize {
-    span.data().as_ptr() as usize
+    Content::from_filtered(anchor, rendered)
 }
 
 /// Looks past a run of comment lines (`//`) and comment blocks (`////`) to the
@@ -592,12 +552,15 @@ fn span_address(span: Span<'_>) -> usize {
 /// `has_attribute_line` is true if that metadata includes an anchor or an
 /// attribute list.
 ///
+/// Outside a list item, the comments are looked past even if no block follows
+/// them, so that the metadata dangles and is dropped with them.
+///
 /// Returns `None`, which leaves the comment in place as a block of its own that
 /// owns the metadata, if there is no comment or no block for the metadata to
 /// decorate:
 ///
-/// * Nothing but comments, or nothing but further metadata and attribute
-///   entries, remains.
+/// * Within a list item, nothing but comments, or nothing but further metadata
+///   and attribute entries, remains.
 /// * Within a list item, Asciidoctor wouldn't attach the block below the
 ///   comment to that item. The comment uses up any list continuation above it.
 ///   So, as for a block that has no continuation, a blank line detaches
@@ -626,7 +589,10 @@ fn skip_comments<'src>(
     let first_line_below = loop {
         let probe = cursor.discard_empty_lines();
         if probe.is_empty() {
-            return None;
+            // Outside a list item, metadata above nothing but comments
+            // dangles, and it is dropped along with them (as Asciidoctor reads
+            // the comments as metadata lines).
+            return (skipped_any && matches!(context, MetadataContext::Block)).then_some(probe);
         }
 
         // Compare offsets rather than spans (here and below). Comparing spans
@@ -703,15 +669,24 @@ fn skip_comments<'src>(
     };
 
     if block.is_empty() {
-        return None;
+        return matches!(context, MetadataContext::Block).then_some(first_line_below);
     }
 
     if matches!(context, MetadataContext::ListItem { .. }) {
         let is_detached = if skipped_blank_line {
             ListItemMarker::parse(block, parser).is_none()
         } else {
-            // A further list continuation attaches a block of its own.
-            block_line.data() == "+"
+            // A further list continuation attaches a block of its own, unless
+            // the metadata itself was attached by one: then the metadata
+            // carries across it (see the top of `parse_impl`).
+            (block_line.data() == "+"
+                && !matches!(
+                    context,
+                    MetadataContext::ListItem {
+                        is_continuation: true,
+                        ..
+                    }
+                ))
                 || RawDelimitedBlock::is_valid_delimiter(&block_line)
                 || CompoundDelimitedBlock::is_valid_delimiter(&block_line)
         };
@@ -1449,11 +1424,18 @@ mod tests {
         }
 
         #[test]
-        fn dot_title_line_wins_over_attribute() {
+        fn later_title_wins() {
             // When both a `.Title` line and a `title=` attribute are present,
-            // the `.Title` line takes precedence.
+            // the later one wins, as in Asciidoctor.
             let metadata = crate::blocks::metadata::BlockMetadata::new(
                 ".Line Title\n[title=\"Attr Title\"]\ncontent\n",
+            );
+
+            assert_eq!(metadata.title_str(), Some("Attr Title"));
+            assert!(metadata.title_source.is_none());
+
+            let metadata = crate::blocks::metadata::BlockMetadata::new(
+                "[title=\"Attr Title\"]\n.Line Title\n[role=x]\ncontent\n",
             );
 
             assert_eq!(metadata.title_str(), Some("Line Title"));

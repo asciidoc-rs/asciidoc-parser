@@ -1570,8 +1570,9 @@ mod comment_directly_above_block {
         check("[NOTE]\n// comment\n> a", "admonition:&gt; a");
 
         // Other styles rule out only the forms that depend on there being no
-        // style.
-        check("[normal]\n// comment\nNOTE: a", "paragraph:NOTE: a");
+        // style. `normal` is not one of them for an admonition label, which
+        // Asciidoctor still recognizes below it.
+        check("[normal]\n// comment\nNOTE: a", "admonition:a");
         check("[example]\n// comment\n* a", "list(list_item(paragraph:a))");
     }
 
@@ -1816,13 +1817,15 @@ mod standalone_comment {
     }
 
     #[test]
-    fn comment_with_metadata_is_kept() {
-        // Metadata above a comment with nothing below it to decorate stays on
-        // the comment, so the comment keeps its block.
+    fn comment_with_metadata_is_dropped() {
+        // Metadata above a comment with nothing below it to decorate dangles,
+        // so, as in Asciidoctor, it is dropped along with the comment rather
+        // than leaving an empty, titled block.
         let doc = Parser::default().parse("first\n\n.Title\n// comment\n");
         let blocks: Vec<_> = doc.child_blocks().collect();
-        assert_eq!(blocks.len(), 2);
-        assert_eq!(blocks[1].title(), Some("Title"));
+        assert_eq!(blocks.len(), 1);
+        assert_eq!(blocks[0].title(), None);
+        assert_eq!(doc.warnings().count(), 1);
     }
 }
 
@@ -1963,25 +1966,23 @@ mod metadata_above_comment {
             "example(listing.Ti:x)",
         );
 
-        // The metadata doesn't escape the enclosing block.
-        check(
-            "====\n.Ti\n// c\n====\n\nx",
-            "example(line_comment.Ti) paragraph:x",
-        );
+        // The metadata doesn't escape the enclosing block: it dangles there and
+        // is dropped.
+        let doc = Parser::default().parse("====\n.Ti\n// c\n====\n\nx");
+        assert_eq!(outline(doc.child_blocks()), "example paragraph:x");
+        assert_eq!(doc.warnings().count(), 1);
     }
 
     #[test]
     fn no_block_below_comment() {
-        check(".Ti\n// c", "line_comment.Ti");
-        check(".Ti\n////\nc\n////", "comment.Ti:c");
-
-        // Dangling metadata must not turn the title into text.
-        let doc = Parser::default().parse(".Ti\n// c\n[.r]");
-        assert_eq!(
-            outline(doc.child_blocks()),
-            "line_comment.Ti paragraph:[.r]"
-        );
-        assert_eq!(doc.warnings().count(), 1);
+        // With no block below the comment, the metadata dangles and is
+        // dropped along with the comment, as in Asciidoctor. Dangling metadata
+        // never turns into text.
+        for input in [".Ti\n// c", ".Ti\n////\nc\n////", ".Ti\n// c\n[.r]"] {
+            let doc = Parser::default().parse(input);
+            assert_eq!(outline(doc.child_blocks()), "", "input: {input:?}");
+            assert_eq!(doc.warnings().count(), 1, "input: {input:?}");
+        }
     }
 
     #[test]
@@ -2014,9 +2015,9 @@ mod metadata_above_comment {
 
     #[test]
     fn attribute_entry_below_comment_without_block() {
-        // With no block for the metadata to decorate, the comment keeps it,
-        // and the attribute entry still takes effect.
-        check(".Ti\n// c\n:foo: bar\n", "line_comment.Ti attribute");
+        // With no block for the metadata to decorate, it is dropped along with
+        // the comment, and the attribute entry still takes effect.
+        check(".Ti\n// c\n:foo: bar\n", "attribute");
     }
 
     #[test]
@@ -2124,29 +2125,47 @@ mod metadata_above_comment {
     #[test]
     fn in_list_continuation_above_detached_block() {
         // The comment uses up the continuation, so the list item ends before
-        // these blocks (matching Asciidoctor). The metadata stays with the
-        // comment.
+        // these blocks (matching Asciidoctor). The metadata, and any metadata
+        // lines directly below the comment, are read into the item, where they
+        // decorate nothing and are dropped.
         for (below, expected) in [
             ("----\nx\n----", "listing:x"),
             ("====\nx\n====", "example(paragraph:x)"),
-            ("[.r]\n----\nx\n----", "listing@r:x"),
+            ("[.r]\n----\nx\n----", "listing:x"),
             ("\nx", "paragraph:x"),
             ("\n// d\nx", "paragraph:x"),
-            ("[.r]\n\nx", "paragraph@r:x"),
+            ("[.r]\n\nx", "paragraph:x"),
         ] {
             check(
                 &format!("* a\n+\n.Ti\n// c\n{below}"),
-                &format!("list(list_item(paragraph:a line_comment.Ti)) {expected}"),
+                &format!("list(list_item(paragraph:a)) {expected}"),
             );
         }
     }
 
     #[test]
     fn in_list_continuation_above_continuation() {
-        check(
+        // A further list continuation doesn't detach the metadata: it carries
+        // across it to the block that the continuation attaches.
+        for input in [
             "* a\n+\n.Ti\n// c\n+\nx",
-            "list(list_item(paragraph:a line_comment.Ti paragraph:x))",
+            "* a\n+\n.Ti\n// c\n+\n\nx",
+            "* a\n+\n.Ti\n+\nx",
+            "* a\n+\n.Ti\n\n+\nx",
+        ] {
+            check(input, "list(list_item(paragraph:a paragraph.Ti:x))");
+        }
+
+        check(
+            "* a\n+\n.Ti\n// c\n[.r]\n+\nx",
+            "list(list_item(paragraph:a paragraph.Ti@r:x))",
         );
+    }
+
+    #[test]
+    fn in_list_continuation_at_the_end() {
+        check("* a\n+\n.Ti\n// c", "list(list_item(paragraph:a))");
+        check("* a\n+\n.Ti\n+", "list(list_item(paragraph:a))");
     }
 }
 
