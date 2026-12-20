@@ -257,6 +257,25 @@ mod counters_and_references_in_one_block {
     }
 
     #[test]
+    fn a_removed_comment_line_between_references_and_counters() {
+        // Removing a comment line joins the paragraph's remaining lines into
+        // one synthesized text, whose every offset maps back to the same coarse
+        // source position. Each reference and directive in it must still be
+        // told apart, or all of them read the same recorded value.
+        let doc = Parser::default().parse(":n: 4\n\n{n}\n// removed comment\n{counter2:n} {n}");
+        assert_eq!(rendered(&doc), ["4\n 5"]);
+
+        let doc = Parser::default().parse("{counter:a}\n// c\n{counter:a}");
+        assert_eq!(rendered(&doc), ["1\n2"]);
+
+        let doc = Parser::default().parse("{counter:a}\n// c\n*{counter:a}* {counter:a}");
+        assert_eq!(rendered(&doc), ["1\n<strong>2</strong> 3"]);
+
+        let doc = Parser::default().parse(":n: 4\n\n{n}\n// c\n*{counter2:n} {n}*");
+        assert_eq!(rendered(&doc), ["4\n<strong> 5</strong>"]);
+    }
+
+    #[test]
     fn an_empty_counter_empties_its_line_under_drop() {
         let doc = Parser::default()
             .parse(":attribute-missing: drop\n\nkept\n{missing}{counter:e:}\nalso");

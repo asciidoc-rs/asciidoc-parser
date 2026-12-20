@@ -3031,15 +3031,6 @@ pub(super) fn source_slice_at<'src>(
     root.slice(start.saturating_sub(base)..end.saturating_sub(base))
 }
 
-/// The [`byte_offset`](Span::byte_offset) of what [`source_slice`] gives for
-/// a range starting at `x` — without slicing `root`, so without the scan of
-/// its prefix that finding a slice's line and column costs. For a caller that
-/// needs only the offset (a key, say), at many places in one level.
-pub(super) fn source_offset(pieces: &[Piece], x: usize, root: Span<'_>) -> usize {
-    let base = root.byte_offset();
-    s_to_src(pieces, x, Bias::Start).clamp(base, base + root.data().len())
-}
-
 /// Maps each of `ranges` back to its source [`Span`] as [`source_slice`]
 /// does, slicing them from `root` in one batch so that many ranges cost one
 /// scan of `root` rather than one each.

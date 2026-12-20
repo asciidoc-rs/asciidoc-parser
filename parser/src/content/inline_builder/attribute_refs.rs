@@ -5,8 +5,7 @@ use std::collections::{HashMap, HashSet};
 use super::{
     passthrough_step::is_special,
     quotes::{
-        LevelSlicer, Piece, build_match_string, single_text_value, source_offset, source_slice,
-        source_slices,
+        LevelSlicer, Piece, build_match_string, single_text_value, source_slice, source_slices,
     },
     special_chars::Masked,
 };
@@ -140,7 +139,7 @@ pub(super) fn apply_attribute_references<'src>(
     // here, ahead of the recursion below, precisely because it must read the
     // content's own **pre-expansion** text (see [`styled_drop_indices`]).
     let span_drops = if missing == MissingHandling::DropLine {
-        styled_drop_indices(&nodes, root, parser, &order)
+        styled_drop_indices(&nodes, parser, &order)
     } else {
         Vec::new()
     };
@@ -159,6 +158,7 @@ pub(super) fn apply_attribute_references<'src>(
         &span_drops,
         specials,
         &mut diagnostics,
+        &mut Vec::new(),
     );
 
     record_missing_reference_warnings(diagnostics, parser);
@@ -271,6 +271,7 @@ fn apply_attribute_references_recursive<'src>(
     span_drops: &[usize],
     specials: SplicedSpecials,
     diagnostics: &mut Vec<(Span<'src>, String)>,
+    path: &mut Vec<usize>,
 ) -> Vec<InlineNode<'src>> {
     // A level with no `Styled` child — the common leaf-only case — has
     // nothing to descend into, so it skips the walk over its nodes entirely.
@@ -283,9 +284,10 @@ fn apply_attribute_references_recursive<'src>(
         .iter()
         .any(|node| matches!(node, InlineNode::Styled(_)))
     {
-        for node in nodes.iter_mut() {
+        for (index, node) in nodes.iter_mut().enumerate() {
             if let InlineNode::Styled(styled) = node {
                 let children = std::mem::take(&mut styled.children);
+                path.push(index);
                 styled.children = apply_attribute_references_recursive(
                     children,
                     root,
@@ -295,7 +297,9 @@ fn apply_attribute_references_recursive<'src>(
                     &[],
                     specials,
                     diagnostics,
+                    path,
                 );
+                path.pop();
             }
         }
     }
@@ -304,7 +308,7 @@ fn apply_attribute_references_recursive<'src>(
         nodes,
         root,
         parser,
-        order,
+        order.level(path),
         missing,
         span_drops,
         specials,
@@ -416,17 +420,37 @@ fn line_structure_is_faithful(nodes: &[InlineNode<'_>]) -> bool {
     })
 }
 
+/// Where a reference or directive sits: the level it was matched at (see
+/// [`DocumentOrder::levels`]) and its byte offset in that level's match
+/// string.
+///
+/// The key cannot be the match's absolute source byte offset. A
+/// [`synthesized`](super::quotes::Piece::synthesized) piece, such as the
+/// joined text of a paragraph that a line comment was removed from, maps every
+/// offset inside it back to one coarse source position, so every reference and
+/// directive in it would share a key.
+type MatchKey = (usize, usize);
+
 /// What [`resolve_in_document_order`] decided for one content's references,
-/// keyed by each reference's absolute source byte offset.
+/// keyed by [`MatchKey`].
 #[derive(Default)]
 struct DocumentOrder {
+    /// The levels the walk visited, by the path of node indices that leads to
+    /// each from the content's top level (empty for the top level itself):
+    /// the first component of a [`MatchKey`].
+    ///
+    /// Every pass over the content walks the same tree and builds each level's
+    /// match string the same way, so a path and an offset in that level's
+    /// match string name the same match in every pass.
+    levels: HashMap<Vec<usize>, usize>,
+
     /// Each displayed `counter` directive's advanced value, for the directives
     /// the attribute-expansion budget admitted.
-    counters: HashMap<usize, String>,
+    counters: HashMap<MatchKey, String>,
 
     /// The plain references and displayed `counter` directives the
     /// attribute-expansion budget refused. Each stays literal.
-    refused: HashSet<usize>,
+    refused: HashSet<MatchKey>,
 
     /// The value a plain reference had where it sits, for each reference that
     /// a later `counter`/`counter2` directive in the same content changes:
@@ -439,38 +463,83 @@ struct DocumentOrder {
     /// directive has advanced, so a reference with no entry here reads the
     /// attribute's final value, which is right for every reference that no
     /// later directive changes, and this map records the others.
-    snapshots: HashMap<usize, usize>,
+    snapshots: HashMap<MatchKey, usize>,
 
     /// The values [`snapshots`](Self::snapshots) points into: one per
     /// directive that changed an attribute an earlier reference read, shared
     /// by every such reference, so a long value referenced many times is held
     /// once per directive rather than once per reference.
+    ///
+    /// Only a reference the budget admitted (or a missing one, whose value is
+    /// empty) is snapshotted, and the budget charged that reference for the
+    /// very value its snapshot holds, so these values never add up to more
+    /// than the budget allows.
     snapshot_values: Vec<InterpretedValue>,
 }
 
 impl DocumentOrder {
-    /// Whether the budget refused the reference matched at `start` (a
-    /// match-string offset into the level `pieces` describes).
-    fn is_refused(&self, pieces: &[Piece], start: usize, root: Span<'_>) -> bool {
-        !self.refused.is_empty() && self.refused.contains(&source_offset(pieces, start, root))
+    /// The number of the level at `path`, recording it if it is new.
+    fn intern_level(&mut self, path: &[usize]) -> usize {
+        if let Some(level) = self.levels.get(path) {
+            return *level;
+        }
+
+        let level = self.levels.len();
+        self.levels.insert(path.to_vec(), level);
+        level
+    }
+
+    /// The decisions for the level at `path`. A level the walk did not visit
+    /// has none.
+    fn level(&self, path: &[usize]) -> LevelOrder<'_> {
+        LevelOrder {
+            order: self,
+            level: self.levels.get(path).copied(),
+        }
+    }
+}
+
+/// The [`DocumentOrder`] decisions for one level, looked up by a match's
+/// offset in that level's match string.
+#[derive(Clone, Copy)]
+struct LevelOrder<'o> {
+    order: &'o DocumentOrder,
+
+    /// The level's number, or `None` when the walk recorded nothing for it.
+    level: Option<usize>,
+}
+
+impl<'o> LevelOrder<'o> {
+    /// Whether the budget refused the reference matched at `start`.
+    fn is_refused(self, start: usize) -> bool {
+        self.level
+            .is_some_and(|level| self.order.refused.contains(&(level, start)))
     }
 
     /// The value the plain reference matched at `start` had where it sits,
-    /// when a later directive changed it (see [`snapshots`](Self::snapshots));
-    /// `None` when the attribute's current value is the one to read.
-    fn snapshot(
-        &self,
-        pieces: &[Piece],
-        start: usize,
-        root: Span<'_>,
-    ) -> Option<&InterpretedValue> {
-        if self.snapshots.is_empty() {
-            return None;
-        }
+    /// when a later directive changed it (see
+    /// [`DocumentOrder::snapshots`]); `None` when the attribute's current value
+    /// is the one to read.
+    fn snapshot(self, start: usize) -> Option<&'o InterpretedValue> {
+        let level = self.level?;
 
-        self.snapshots
-            .get(&source_offset(pieces, start, root))
-            .and_then(|index| self.snapshot_values.get(*index))
+        self.order
+            .snapshots
+            .get(&(level, start))
+            .and_then(|index| self.order.snapshot_values.get(*index))
+    }
+
+    /// The value the displayed `counter` directive matched at `start` advanced
+    /// to.
+    ///
+    /// A value is recorded for every displayed counter match this module's own
+    /// regex sweep finds that the budget admitted, under this exact key, and
+    /// only an admitted one is ever looked up; the empty fallback only guards
+    /// against the two passes somehow disagreeing, which would itself be a bug.
+    fn counter(self, start: usize) -> &'o str {
+        self.level
+            .and_then(|level| self.order.counters.get(&(level, start)))
+            .map_or("", String::as_str)
     }
 }
 
@@ -511,7 +580,7 @@ fn resolve_in_document_order<'src>(
     // References are only worth tracking for a directive to snapshot when
     // the content can hold a directive at all.
     let mut pending = may_hold_a_directive(nodes).then(HashMap::new);
-    resolve_level_in_document_order(nodes, root, parser, out, &mut pending);
+    resolve_level_in_document_order(nodes, root, parser, out, &mut pending, &mut Vec::new());
 }
 
 /// Whether any text in `nodes`, at any depth of
@@ -525,17 +594,19 @@ fn may_hold_a_directive(nodes: &[InlineNode<'_>]) -> bool {
     })
 }
 
-/// One level of [`resolve_in_document_order`]. `pending` holds, by lookup
-/// name, the source offsets of the plain references found so far whose value
-/// no directive has changed since: the references a directive for that name
-/// snapshots before it advances. It is `None` when the content holds no
-/// directive (see [`may_hold_a_directive`]).
+/// One level of [`resolve_in_document_order`], the one at `path` (see
+/// [`DocumentOrder::levels`]). `pending` holds, by lookup name, the keys of
+/// the plain references found so far whose value no directive has changed
+/// since: the references a directive for that name snapshots before it
+/// advances. It is `None` when the content holds no directive (see
+/// [`may_hold_a_directive`]).
 fn resolve_level_in_document_order<'nodes, 'src>(
     nodes: &'nodes [InlineNode<'src>],
     root: Span<'src>,
     parser: &Parser,
     out: &mut DocumentOrder,
-    pending: &mut Option<HashMap<String, Vec<usize>>>,
+    pending: &mut Option<HashMap<String, Vec<MatchKey>>>,
+    path: &mut Vec<usize>,
 ) {
     // Cheap pre-filter, taken *before* the match string is materialized: a
     // lone `Text` node has no `Styled` sibling to recurse into, so a `{`-free
@@ -546,6 +617,7 @@ fn resolve_level_in_document_order<'nodes, 'src>(
     }
 
     let (s, pieces) = build_match_string(nodes, Masked::UNKNOWN);
+    let level = out.intern_level(path);
 
     // A counter's `name`/`seed` are owned, and a reference's name is a range
     // into `s`, a local match string that does not outlive this call; a
@@ -564,6 +636,7 @@ fn resolve_level_in_document_order<'nodes, 'src>(
         },
         Recurse {
             start: usize,
+            index: usize,
             children: &'nodes [InlineNode<'src>],
         },
     }
@@ -613,10 +686,11 @@ fn resolve_level_in_document_order<'nodes, 'src>(
         }
     }
 
-    for (node, piece) in nodes.iter().zip(&pieces) {
+    for (index, (node, piece)) in nodes.iter().zip(&pieces).enumerate() {
         if let InlineNode::Styled(styled) = node {
             events.push(Event::Recurse {
                 start: piece.s_start,
+                index,
                 children: &styled.children,
             });
         }
@@ -638,7 +712,7 @@ fn resolve_level_in_document_order<'nodes, 'src>(
         ExpansionCharge::Expand => true,
 
         ExpansionCharge::Refuse(warning) => {
-            out.refused.insert(source_offset(&pieces, full.start, root));
+            out.refused.insert((level, full.start));
 
             if let Some(warning) = warning {
                 parser.record_builder_diagnostic(source_slice(&pieces, full, root), warning);
@@ -669,8 +743,8 @@ fn resolve_level_in_document_order<'nodes, 'src>(
                     out.snapshot_values
                         .push(parser.attribute_value(&lookup_name).into_owned());
 
-                    for offset in offsets {
-                        out.snapshots.insert(offset, index);
+                    for key in offsets {
+                        out.snapshots.insert(key, index);
                     }
                 }
 
@@ -679,10 +753,10 @@ fn resolve_level_in_document_order<'nodes, 'src>(
                 // `counter2` advances silently, so only `counter` expands
                 // anything, and only its value is ever read back.
                 if display {
-                    let offset = source_offset(&pieces, full.start, root);
+                    let key = (level, full.start);
 
                     if admit(full, value.len(), out) {
-                        out.counters.insert(offset, value);
+                        out.counters.insert(key, value);
                     }
                 }
             }
@@ -690,22 +764,33 @@ fn resolve_level_in_document_order<'nodes, 'src>(
             Event::Reference { full, name } => {
                 let lookup_name = attribute_lookup_name(s.get(name).unwrap_or_default());
 
-                if let Some(pending) = pending.as_mut() {
+                // A missing reference expands to nothing, so it is never
+                // charged.
+                let key = (level, full.start);
+                let expands = match expansion_len(parser, &lookup_name) {
+                    Some(len) => admit(full, len, out),
+                    None => true,
+                };
+
+                // Only a reference that will be spliced needs its value kept
+                // for a later directive: a refused one stays literal. Keeping
+                // a refused one would let a document hold any number of
+                // copies of a long value without the budget ever charging
+                // for them.
+                if expands && let Some(pending) = pending.as_mut() {
                     pending
                         .entry(lookup_name.to_string())
                         .or_default()
-                        .push(source_offset(&pieces, full.start, root));
-                }
-
-                // A missing reference expands to nothing, so it is never
-                // charged.
-                if let Some(len) = expansion_len(parser, &lookup_name) {
-                    admit(full, len, out);
+                        .push(key);
                 }
             }
 
-            Event::Recurse { children, .. } => {
-                resolve_level_in_document_order(children, root, parser, out, pending);
+            Event::Recurse {
+                index, children, ..
+            } => {
+                path.push(index);
+                resolve_level_in_document_order(children, root, parser, out, pending, path);
+                path.pop();
             }
         }
     }
@@ -802,7 +887,7 @@ fn attribute_references_level<'src>(
     nodes: Vec<InlineNode<'src>>,
     root: Span<'src>,
     parser: &Parser,
-    order: &DocumentOrder,
+    order: LevelOrder<'_>,
     missing: MissingHandling,
     span_drops: &[usize],
     specials: SplicedSpecials,
@@ -838,9 +923,7 @@ fn attribute_references_level<'src>(
     }
 
     let matches = if s.contains('{') {
-        let scan = find_attribute_matches(&s, parser, missing, |start| {
-            order.snapshot(&pieces, start, root)
-        });
+        let scan = find_attribute_matches(&s, parser, missing, |start| order.snapshot(start));
 
         // Each level's own missing references, located against `'src` exactly
         // as every other node this step builds is (the coarse
@@ -863,8 +946,7 @@ fn attribute_references_level<'src>(
                 empty,
             } = &mut m.kind
             {
-                *empty = !order.is_refused(&pieces, m.full.start, root)
-                    && counter_value(&pieces, &m.full, root, order).is_empty();
+                *empty = !order.is_refused(m.full.start) && order.counter(m.full.start).is_empty();
             }
         }
 
@@ -918,16 +1000,15 @@ fn attribute_references_level<'src>(
 /// is pre-expansion content in its own right.
 fn styled_drop_indices(
     nodes: &[InlineNode<'_>],
-    root: Span<'_>,
     parser: &Parser,
     order: &DocumentOrder,
 ) -> Vec<usize> {
     nodes
         .iter()
         .enumerate()
-        .filter(|(_, node)| match node {
+        .filter(|(index, node)| match node {
             InlineNode::Styled(styled) => {
-                subtree_has_missing_reference(&styled.children, root, parser, order)
+                subtree_has_missing_reference(&styled.children, parser, order, &mut vec![*index])
             }
             _ => false,
         })
@@ -941,11 +1022,14 @@ fn styled_drop_indices(
 ///
 /// Recognition is [`find_attribute_matches`]'s own, so the two cannot disagree
 /// about what counts as a missing reference.
+///
+/// `path` is the level's path from the content's top level (see
+/// [`DocumentOrder::levels`]).
 fn subtree_has_missing_reference(
     nodes: &[InlineNode<'_>],
-    root: Span<'_>,
     parser: &Parser,
     order: &DocumentOrder,
+    path: &mut Vec<usize>,
 ) -> bool {
     // Cheap pre-filter, taken *before* the match string is materialized: a
     // lone `Text` node has no `Styled` child to recurse into either, so a
@@ -954,11 +1038,12 @@ fn subtree_has_missing_reference(
         return false;
     }
 
-    let (s, pieces) = build_match_string(nodes, Masked::UNKNOWN);
+    let (s, _) = build_match_string(nodes, Masked::UNKNOWN);
+    let level = order.level(path);
 
     if s.contains('{')
         && find_attribute_matches(&s, parser, MissingHandling::DropLine, |start| {
-            order.snapshot(&pieces, start, root)
+            level.snapshot(start)
         })
         .matches
         .iter()
@@ -967,9 +1052,12 @@ fn subtree_has_missing_reference(
         return true;
     }
 
-    nodes.iter().any(|node| match node {
+    nodes.iter().enumerate().any(|(index, node)| match node {
         InlineNode::Styled(styled) => {
-            subtree_has_missing_reference(&styled.children, root, parser, order)
+            path.push(index);
+            let found = subtree_has_missing_reference(&styled.children, parser, order, path);
+            path.pop();
+            found
         }
         _ => false,
     })
@@ -1134,28 +1222,6 @@ fn matches_in<'m>(
     matches
         .iter()
         .filter(move |m| m.full.start >= range.start && m.full.end <= range.end)
-}
-
-/// The value [`resolve_in_document_order`] recorded for the displayed directive
-/// matched at `full`, keyed by its absolute source byte offset.
-///
-/// A value is recorded for every displayed counter match this module's own
-/// regex sweep finds that the budget admitted, keyed by this exact offset, and
-/// only an admitted one is ever looked up; the empty fallback only guards
-/// against the two passes somehow disagreeing, which would itself be a bug.
-fn counter_value<'c>(
-    pieces: &[Piece],
-    full: &std::ops::Range<usize>,
-    root: Span<'_>,
-    order: &'c DocumentOrder,
-) -> &'c str {
-    let offset = source_offset(pieces, full.start, root);
-
-    order
-        .counters
-        .get(&offset)
-        .map(String::as_str)
-        .unwrap_or_default()
 }
 
 /// One reference to a **missing** attribute, as this level's match string
@@ -1358,7 +1424,7 @@ fn rebuild_attribute_level<'src>(
     matches: &[AttributeMatch],
     slicer: &mut LevelSlicer<'src>,
     parser: &Parser,
-    order: &DocumentOrder,
+    order: LevelOrder<'_>,
     lines: &[std::ops::Range<usize>],
     specials: SplicedSpecials,
 ) -> Vec<InlineNode<'src>> {
@@ -1404,7 +1470,7 @@ fn rebuild_attribute_level<'src>(
                 // all, as a missing reference keeps it.
                 AttributeMatchKind::Expand { .. }
                 | AttributeMatchKind::Counter { display: true, .. }
-                    if order.is_refused(pieces, m.full.start, slicer.root()) =>
+                    if order.is_refused(m.full.start) =>
                 {
                     slicer.emit_range(nodes, pieces, cursor..m.full.end, &mut out);
                 }
@@ -1417,7 +1483,7 @@ fn rebuild_attribute_level<'src>(
                     let looked_up;
                     let value = match value {
                         Some(value) => value.as_str(),
-                        None => match order.snapshot(pieces, m.full.start, slicer.root()) {
+                        None => match order.snapshot(m.full.start) {
                             Some(snapshot) => snapshot.as_str().unwrap_or_default(),
                             None => {
                                 looked_up = parser.attribute_value(name);
@@ -1438,7 +1504,7 @@ fn rebuild_attribute_level<'src>(
                     // directive-name check.
                     if *display {
                         let location = slicer.source_slice(pieces, m.full.clone());
-                        let value = counter_value(pieces, &m.full, slicer.root(), order);
+                        let value = order.counter(m.full.start);
                         split_attribute_value(value, location, specials, &mut out);
                     }
                 }
@@ -1646,6 +1712,58 @@ mod tests {
     /// its own.
     fn golden_attributes_in(corpus: &str, source: &str, _parser: &Parser) -> String {
         crate::content::inline_builder::snapshot::recorded(corpus, source)
+    }
+
+    #[test]
+    fn a_refused_reference_keeps_no_snapshot() {
+        // A directive snapshots the value each earlier reference to its
+        // attribute read, so the rebuild can splice that value after the
+        // counter has moved on. A reference the expansion budget refused stays
+        // literal and needs none: keeping one would let a document hold a copy
+        // of a long value per `{n}{counter2:n}` pair, with nothing ever charged
+        // for it.
+        let long = "x".repeat(4096);
+        let parser = parser_with_attribute("n", &long);
+
+        // Spend the whole budget up front, so every reference below is refused.
+        let limit = parser.attribute_expansion_limit().unwrap();
+        let _ = parser.charge_attribute_expansion(limit);
+
+        let source = "{n}{counter2:n}".repeat(100);
+        let root = Span::new(&source);
+        let nodes = vec![InlineNode::Text {
+            value: CowStr::from(source.as_str()),
+            location: root,
+        }];
+
+        let mut order = super::DocumentOrder::default();
+        super::resolve_in_document_order(&nodes, root, &parser, &mut order);
+
+        assert_eq!(order.refused.len(), 100);
+        assert!(order.snapshots.is_empty());
+        assert!(order.snapshot_values.is_empty());
+    }
+
+    #[test]
+    fn an_admitted_reference_is_snapshotted_once_per_directive() {
+        // With budget to spare, each `{n}` is admitted and the directive after
+        // it snapshots the value it read: one snapshot per directive, shared
+        // by the references before it.
+        let parser = parser_with_attribute("n", "4");
+
+        let source = "{n} {n} {counter2:n} {n}";
+        let root = Span::new(source);
+        let nodes = vec![InlineNode::Text {
+            value: CowStr::from(source),
+            location: root,
+        }];
+
+        let mut order = super::DocumentOrder::default();
+        super::resolve_in_document_order(&nodes, root, &parser, &mut order);
+
+        assert!(order.refused.is_empty());
+        assert_eq!(order.snapshots.len(), 2);
+        assert_eq!(order.snapshot_values.len(), 1);
     }
 
     #[test]
