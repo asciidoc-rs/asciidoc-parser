@@ -3054,7 +3054,9 @@ static CONDITIONAL_DIRECTIVE: LazyLock<Regex> = LazyLock::new(|| {
 
         ::                              # Literal '::' separator
 
-        ([^\[]*)                        # (3) Target (attribute expression), may be empty
+        ([^\[\s]*)                      # (3) Target (attribute expression), may be
+                                        #     empty; like Asciidoctor's `\S*?`, it
+                                        #     cannot contain whitespace
 
         \[                             # Literal '[' opening the brackets
 
@@ -4319,6 +4321,16 @@ mod tests {
         assert_eq!(
             conditional_output(":foo:\n\nifdef::foo[kept on one line]"),
             ":foo:\n\nkept on one line\n"
+        );
+    }
+
+    #[test]
+    fn ifdef_with_a_space_in_the_target_is_not_a_directive() {
+        // Asciidoctor's directive pattern allows no whitespace in the target,
+        // so the line is ordinary text.
+        assert_eq!(
+            conditional_output(":a:\n\nifdef::a, b[spaced]\ntail"),
+            ":a:\n\nifdef::a, b[spaced]\ntail\n"
         );
     }
 
