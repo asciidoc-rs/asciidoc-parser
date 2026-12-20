@@ -1,7 +1,7 @@
 "*xref:{id}[{label}]*"	"<strong><a href=\"#install\">Install Now</a></strong>"
 "<<foo,a<{trailing-backslash}]x>>"	"<a href=\"#foo\">a&lt;b\\]x</a>"
 "<<install,{label}>>"	"<a href=\"#install\">Install Now</a>"
-"<<{id}, {label} >>"	"<a href=\"#install\">Install Now</a>"
+"<<{id}, {label} >>"	"<a href=\"#install\">Install Now </a>"
 "<<{id},>>"	"<a href=\"#install\"></a>"
 "<<{id},{label}>>"	"<a href=\"#install\">Install Now</a>"
 "<<{id}>>"	"<a href=\"#install\">[install]</a>"

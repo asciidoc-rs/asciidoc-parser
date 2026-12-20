@@ -775,18 +775,14 @@ fn xref_macro_neutralizes_vbscript_path() {
 
 #[test]
 fn xref_macro_neutralizes_character_reference_path() {
-    // A `#` right after `&` belongs to a character reference, not a fragment,
-    // so this path names a document through its `.adoc` extension alone.
+    // A target cannot start with `&` (Asciidoctor's `InlineXrefMacroRx` admits
+    // only a word character or one of `#`, `/`, `.`, `:`, `{` there), so a
+    // character reference that would spell out a scheme is never read as a
+    // target at all: the macro stays literal text.
     let src = "xref:&#106;avascript:alert(1)//x.adoc[t]";
 
     assert_eq!(render_paragraph(src), src);
-
-    assert_eq!(
-        warnings_of(src),
-        [WarningKind::UnsafeLinkSchemeRejected {
-            target: "&#106;avascript:alert(1)//x.html".to_string()
-        }]
-    );
+    assert!(warnings_of(src).is_empty());
 }
 
 #[test]
@@ -814,7 +810,7 @@ fn xref_to_another_document_remains_a_live_link() {
         r#"<a href="../other.html#frag">ok</a>"#
     );
 
-    assert_eq!(warnings_of(src), []);
+    assert!(warnings_of(src).is_empty());
 }
 
 #[test]

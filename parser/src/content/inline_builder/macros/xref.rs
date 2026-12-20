@@ -56,11 +56,11 @@ static INLINE_XREF: LazyLock<Regex> = LazyLock::new(|| {
         (\\)?                           # (1) optional escape backslash
         (?:
             &lt;&lt;                     #   shorthand: << (post special-chars)
-              ( .*? )                    # (2) refid plus optional ", reftext"
+              ( [\w\#/.:{] .*? )         # (2) refid plus optional ", reftext"
             &gt;&gt;                     #   >>
           |
             xref:                        #   'xref:' macro form
-              ( [^:\s\[] [^\s\[]* )      # (3) target
+              ( [\w\#/.:{] [^\[]* )      # (3) target
             \[                           #   opening '['
               ( | .*?[^\\] )             # (4) reftext: empty or ends non-escaped
             \]                           #   closing ']'
@@ -887,9 +887,10 @@ fn plain_xref_text<'src>(
 ///
 /// `inner` is the shorthand's inner text (`INLINE_XREF` group 2) in
 /// match-string coordinates. It is split on the first `,` into an id and an
-/// optional reference text, each trimmed — matching Asciidoctor's
-/// `inner.split_once(',')` with `id.trim()` / `text.trim()`, which runs over
-/// the very same bytes.
+/// optional reference text. The id is trimmed and the text has only its
+/// *leading* whitespace removed — matching Asciidoctor's
+/// `inner.partition(',')` with `link_text.lstrip`, which runs over the very
+/// same bytes.
 ///
 /// The caller guarantees the **id half** (see [`shorthand_id_range`]) crosses
 /// no **opaque** piece (see [`range_has_no_opaque_piece`]), so the match string
@@ -991,7 +992,11 @@ fn build_xref_shorthand_node<'src>(
 
         Some(index) => {
             let raw_text = &inner_data[index + 1..];
-            let trimmed = raw_text.trim();
+
+            // Only *leading* whitespace is dropped, matching Asciidoctor's own
+            // `link_text.lstrip`: `<<s, text >>` keeps the trailing space of
+            // `text `.
+            let trimmed = raw_text.trim_start();
 
             // Locate the trimmed reference text at its source. A verbatim text
             // borrows the very bytes its location covers — a zero-length borrow
@@ -999,7 +1004,7 @@ fn build_xref_shorthand_node<'src>(
             // present-but-empty text the doc comment describes — while a
             // synthesized one keeps its exact expanded bytes against the
             // enclosing run's coarse location.
-            let lead = raw_text.len() - raw_text.trim_start().len();
+            let lead = raw_text.len() - trimmed.len();
 
             let text_start = inner.start + index + 1 + lead;
             let text_range = text_start..text_start + trimmed.len();
@@ -1066,7 +1071,6 @@ mod tests {
         let haystacks = [
             "&lt;&lt;a&gt;&gt;",
             "&lt;&lt;a,Reference Text&gt;&gt;",
-            "&lt;&lt;&gt;&gt;",
             r"\&lt;&lt;a&gt;&gt;",
             "&lt;&lt;a&gt;b&gt;&gt; tail",
             "xref:t[]",
@@ -1449,9 +1453,10 @@ mod tests {
 
     #[test]
     fn an_xref_shorthand_display_text_is_located_at_its_trimmed_source() {
-        // The reference text's `Text` child locates at the *trimmed* text
-        // within the shorthand, not at the whole shorthand and not
-        // including the surrounding whitespace that gets trimmed.
+        // The reference text's `Text` child locates at the *left-trimmed* text
+        // within the shorthand, not at the whole shorthand and not including
+        // the leading whitespace that gets trimmed. Trailing whitespace is
+        // kept, as Asciidoctor's own `link_text.lstrip` keeps it.
         let nodes = build_src(Span::new("<<install, Install Now >>"));
 
         let reference = assert_xref(&nodes[0]);
@@ -1459,7 +1464,7 @@ mod tests {
         assert_eq!(reference.children.len(), 1);
 
         // `<<install, ` is 11 characters, so the text starts at column 12.
-        assert_text(&reference.children[0], "Install Now", 1, 12);
+        assert_text(&reference.children[0], "Install Now ", 1, 12);
     }
 
     #[test]
@@ -1525,30 +1530,84 @@ mod tests {
     }
 
     #[test]
-    fn an_empty_xref_shorthand_becomes_a_ref_node() {
-        // `<<>>` names the document as a whole: an empty id that resolves
-        // through a *derived* destination computed from the document's
-        // own attributes, exactly as the empty `xref:#[]` macro form
-        // does.
+    fn an_empty_xref_shorthand_stays_literal() {
+        // `<<>>` is not a cross reference: Asciidoctor's `InlineXrefMacroRx`
+        // requires the shorthand's first character to be one that can start a
+        // target (a word character or one of `#`, `/`, `.`, `:`, `{`), so the
+        // text is left as is. The document as a whole is named by `<<#>>` or
+        // `xref:#[]` instead.
         let source = "<<>>";
         let nodes = build_src(Span::new(source));
 
-        let reference = assert_xref(&nodes[0]);
-        assert_eq!(reference.target.as_ref(), "");
-        assert!(reference.children.is_empty());
-        assert_eq!(reference.resolved, None);
-
-        #[allow(clippy::expect_used)]
-        let derived = reference
-            .derived
-            .as_ref()
-            .expect("a document-as-a-whole shorthand carries a derived destination");
-        assert_eq!(derived.href, "#");
+        assert!(
+            nodes.iter().all(|n| !matches!(n, InlineNode::Ref(_))),
+            "an empty shorthand must not produce a reference node: {nodes:?}"
+        );
 
         assert_eq!(
             fold_html(&nodes, &HtmlInlineRenderer::new()),
             golden_xref(source)
         );
+    }
+
+    #[test]
+    fn an_xref_whose_first_character_cannot_start_a_target_stays_literal() {
+        // Shift and stream operators in prose (`1 << 3 and 8 >> 2`), a shell
+        // here-document (`cat << EOF >> file`), and macro targets opening
+        // with a quote or a dash: none of them can start a target in
+        // Asciidoctor's `InlineXrefMacroRx`, so each stays literal text.
+        for source in [
+            "Use 1 << 3 and 8 >> 2 here.",
+            "Run cat << EOF >> file to append.",
+            "<< spaced , Trimmed Text >>",
+            "xref:\"a\"[x]",
+            "xref:-a[x]",
+            "xref: a[x]",
+        ] {
+            let nodes = build_src(Span::new(source));
+
+            assert!(
+                nodes.iter().all(|n| !matches!(n, InlineNode::Ref(_))),
+                "{source:?} must not produce a reference node: {nodes:?}"
+            );
+        }
+
+        // Each character the class admits does start one.
+        for (source, target) in [
+            ("<<a>>", "a"),
+            ("<<_a>>", "_a"),
+            ("<<\u{e9}>>", "\u{e9}"),
+            ("<<#a>>", "a"),
+            ("<<.a>>", ".a"),
+            ("<<{a}>>", "{a}"),
+            ("xref:/a[x]", "/a"),
+            ("xref::a[x]", ":a"),
+        ] {
+            let nodes = build_src(Span::new(source));
+            assert_eq!(
+                assert_xref(&nodes[0]).target.as_ref(),
+                target,
+                "for {source:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn an_xref_macro_target_may_contain_spaces() {
+        // Asciidoctor's macro target is `[\p{Word}#/.:{].*?` up to the `[`,
+        // so a space (or a line break) inside it does not end it.
+        for (source, target) in [
+            ("xref:Getting Started[the start]", "Getting Started"),
+            ("xref:a b[]", "a b"),
+            ("xref:foo\nbar[x]", "foo\nbar"),
+        ] {
+            let nodes = build_src(Span::new(source));
+            assert_eq!(
+                assert_xref(&nodes[0]).target.as_ref(),
+                target,
+                "for {source:?}"
+            );
+        }
     }
 
     #[test]
@@ -1759,14 +1818,14 @@ mod tests {
         // read from the match string (where an escaped special is its entity,
         // so the `id.contains('<')` guard never fires there
         // either) and the trimmed reference text becomes structured children.
-        let source = "<< spaced , Tom & Jerry >>";
+        let source = "<<spaced , Tom & Jerry>>";
         let nodes = build_src(Span::new(source));
 
         let reference = assert_xref(&nodes[0]);
         assert_eq!(reference.target.as_ref(), "spaced");
         assert_eq!(reference.children.len(), 3);
 
-        assert_text(&reference.children[0], "Tom ", 1, 13);
+        assert_text(&reference.children[0], "Tom ", 1, 12);
         assert!(matches!(
             reference.children[1],
             InlineNode::CharRef {
@@ -1774,7 +1833,7 @@ mod tests {
                 ..
             }
         ));
-        assert_text(&reference.children[2], " Jerry", 1, 18);
+        assert_text(&reference.children[2], " Jerry", 1, 17);
 
         assert_eq!(
             fold_html(&nodes, &HtmlInlineRenderer::new()),
@@ -2919,7 +2978,7 @@ mod tests {
     #[test]
     fn an_xref_shorthand_inside_an_expanded_value_keeps_its_exact_text() {
         // The shorthand's own version of the split above: the id and the
-        // trimmed reference text are read out of the match string, which
+        // left-trimmed reference text are read out of the match string, which
         // carries the expanded bytes exactly, while the node's location keeps
         // the coarse fallback.
         let parser = expanding_parser();
@@ -2932,7 +2991,7 @@ mod tests {
 
         assert_eq!(reference.children.len(), 1);
         match &reference.children[0] {
-            InlineNode::Text { value, .. } => assert_eq!(value.as_ref(), "Install Now"),
+            InlineNode::Text { value, .. } => assert_eq!(value.as_ref(), "Install Now "),
             other => panic!("expected a Text child, got {other:?}"),
         }
 
