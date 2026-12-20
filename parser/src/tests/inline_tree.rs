@@ -2293,3 +2293,50 @@ fn styled_roles_match_the_rendered_class_list_issue_1480() {
         );
     }
 }
+
+#[test]
+fn a_concealed_index_term_records_its_levels_in_a_real_document() {
+    // A concealed term's levels are read after the earlier substitutions, as
+    // Asciidoctor reads them: an attribute reference is expanded, and the
+    // result is the same already-substituted text a visible term holds.
+    let doc = Parser::default().parse(
+        ":product: Coffee\n\nindexterm:[{product}, robusta] (((+*x*+, b))) ((Tea)) (((Tea, green)))",
+    );
+
+    let terms: Vec<(bool, Vec<String>)> = doc
+        .descendant_blocks()
+        .filter_map(|block| match block {
+            Block::Simple(simple) => Some(simple.content()),
+            _ => None,
+        })
+        .flat_map(|content| content.inlines().to_vec())
+        .filter_map(|node| match node {
+            InlineNode::IndexTerm(term) => Some((
+                term.visible,
+                term.terms.iter().map(|t| t.to_string()).collect(),
+            )),
+            _ => None,
+        })
+        .collect();
+
+    assert_eq!(
+        terms,
+        [
+            (false, vec!["Coffee".to_owned(), "robusta".to_owned()]),
+            (false, vec![]),
+            (true, vec!["Tea".to_owned()]),
+            (false, vec!["Tea".to_owned(), "green".to_owned()]),
+        ]
+    );
+
+    // Recording the levels changes nothing about the output.
+    assert_eq!(
+        doc.descendant_blocks()
+            .find_map(|block| match block {
+                Block::Simple(simple) => Some(simple.content().rendered().to_owned()),
+                _ => None,
+            })
+            .unwrap(),
+        "  Tea "
+    );
+}
