@@ -924,7 +924,12 @@ fn bracket_attrlist<'src>(
         return parse_attrlist(bracket.slice(0..0), parser);
     }
 
-    if range_is_verbatim(pieces, &bracket_range) {
+    // Verbatim pieces alone do not make the source slice the bracket's text:
+    // an escaped attribute reference (`\{name}`) is a verbatim run whose text
+    // the attributes step has already unescaped (`{name}`), so only a slice
+    // byte-identical to the match string may stand for it. Anything else takes
+    // the tokened path below, which parses the match string's own bytes.
+    if range_is_verbatim(pieces, &bracket_range) && bracket.data() == bracket_text {
         return parse_attrlist(bracket, parser);
     }
 
@@ -939,7 +944,7 @@ fn bracket_attrlist<'src>(
 
     let bodies: Vec<&str> = masked.iter().map(|piece| piece.body.as_ref()).collect();
 
-    parse_tokened_attrlist(Span::new(&tokened), parser).into_owned_restoring(bracket, &bodies)
+    parse_attrlist(Span::new(&tokened), parser).into_owned_restoring(bracket, &bodies)
 }
 
 /// One masked piece a [`tokened_bracket`] token stands for: the node itself,
@@ -1108,21 +1113,20 @@ pub(in crate::content::inline_builder) fn tokened_bracket<'a, 'src>(
 }
 
 /// Parses one inline attribute list, discarding the warnings — the shared
-/// spelling of [`bracket_attrlist`]'s two **untokened** paths, the empty
-/// bracket and the verbatim one, whose bytes are the author's own.
+/// spelling of [`bracket_attrlist`]'s three paths: the empty bracket, the
+/// verbatim one whose bytes are the author's own, and the one whose text came
+/// back from [`tokened_bracket`].
+///
+/// The parse substitutes no attribute references of its own, as Asciidoctor's
+/// image and icon macros (`parse_attributes` without `sub_input`) do not: the
+/// content-level attributes step has already expanded every reference that is
+/// going to be expanded. It is also what keeps the placeholders
+/// [`Attrlist::into_owned_restoring`] walks to the ones the tokener wrote. See
+/// [`Attrlist::parse_substituted`].
 fn parse_attrlist<'a>(source: Span<'a>, parser: &Parser) -> Attrlist<'a> {
-    Attrlist::parse(source, parser, AttrlistContext::Macro)
+    Attrlist::parse_substituted(source, parser, AttrlistContext::Macro)
         .item
         .item
-}
-
-/// [`parse_attrlist`] for [`bracket_attrlist`]'s third path, whose text came
-/// back from [`tokened_bracket`]: this parse's own attribute-reference
-/// substitution escapes each value it splices, so the placeholders
-/// [`Attrlist::into_owned_restoring`] then walks are still only the ones the
-/// tokener wrote. See [`Attrlist::parse_tokened`].
-fn parse_tokened_attrlist<'a>(source: Span<'a>, parser: &Parser) -> Attrlist<'a> {
-    Attrlist::parse_tokened(source, parser).item.item
 }
 
 /// Performs the recognition side effects an `image:`/`icon:` match needs —
