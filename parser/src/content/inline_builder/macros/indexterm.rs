@@ -868,9 +868,10 @@ fn concealed_macro_terms<'src>(arg: &str, parser: &Parser) -> Vec<CowStr<'src>> 
     let normalized = arg.trim().replace('\n', " ").replace("\\]", "]");
 
     let terms = if normalized.contains('=') {
-        let attrlist = Attrlist::parse(Span::new(&normalized), parser, AttrlistContext::Inline)
-            .item
-            .item;
+        let attrlist =
+            Attrlist::parse_substituted(Span::new(&normalized), parser, AttrlistContext::Inline)
+                .item
+                .item;
 
         if attrlist.nth_attribute(1).is_some() {
             (1..=3)

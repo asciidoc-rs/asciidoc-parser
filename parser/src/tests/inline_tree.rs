@@ -2340,3 +2340,38 @@ fn a_concealed_index_term_records_its_levels_in_a_real_document() {
         "  Tea "
     );
 }
+
+#[test]
+fn a_concealed_attrlist_index_term_does_not_substitute_its_attributes_again() {
+    // The argument of a concealed `indexterm:[…]` has already been through the
+    // attribute substitution when its levels are read, so reading them must
+    // not run that substitution a second time. If it did, the escaped
+    // `\{counter:n}` (left as the text `{counter:n}` by the first pass) would
+    // advance the counter, and the later paragraph would show `2`. Asciidoctor
+    // shows `1`.
+    let doc = Parser::default().parse("indexterm:[\\{counter:n}, see=x]\n\n{counter:n}");
+
+    let paragraphs: Vec<&Content> = doc
+        .descendant_blocks()
+        .filter_map(|block| match block {
+            Block::Simple(simple) => Some(simple.content()),
+            _ => None,
+        })
+        .collect();
+
+    let [first, second] = paragraphs.as_slice() else {
+        panic!("expected two paragraphs, got {paragraphs:?}");
+    };
+
+    let terms: Vec<Vec<String>> = first
+        .inlines()
+        .iter()
+        .filter_map(|node| match node {
+            InlineNode::IndexTerm(term) => Some(term.terms.iter().map(|t| t.to_string()).collect()),
+            _ => None,
+        })
+        .collect();
+
+    assert_eq!(terms, [vec!["{counter:n}".to_owned()]]);
+    assert_eq!(second.rendered(), "1");
+}
