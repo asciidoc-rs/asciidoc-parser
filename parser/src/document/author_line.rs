@@ -62,16 +62,26 @@ impl<'src> AuthorLine<'src> {
         // (`Ann_Marie Jenson <{mail}>`), and the name is left as it was
         // partitioned. Asciidoctor partitions the substituted entry, in
         // which a joining underscore is still in place.
+        //
+        // An entry that the substitutions leave with no name at all
+        // (`{empty}`) names no author there, so it is left out.
         if authors.len() > 1 {
-            for (raw_author, author) in &mut authors {
-                if raw_author.contains('{')
-                    && !Author::line_entry_matches_pattern(raw_author.data())
-                {
-                    *author = author.reparsed_entry_names_only(*raw_author, parser);
-                } else if author.name() != author.raw_name() {
-                    *author = author.repartitioned_names_only();
-                }
-            }
+            authors = authors
+                .into_iter()
+                .filter_map(|(raw_author, author)| {
+                    let author = if raw_author.contains('{')
+                        && !Author::line_entry_matches_pattern(raw_author.data())
+                    {
+                        author.reparsed_entry_names_only(raw_author, parser)?
+                    } else if author.name() != author.raw_name() {
+                        author.repartitioned_names_only()
+                    } else {
+                        author
+                    };
+
+                    Some((raw_author, author))
+                })
+                .collect();
         }
 
         let authors: Vec<Author> = authors.into_iter().map(|(_, author)| author).collect();
@@ -1529,6 +1539,30 @@ mod tests {
                     ":fn: Ann\n= T\n{fn}_Marie Jenson; Bob Jones\n\n{author} / {firstname} / {middlename} / {lastname} / {authorinitials} / {author_2}"
                 ),
                 "Ann Marie Jenson / Ann Marie / {middlename} / Jenson / AJ / Bob Jones"
+            );
+        }
+
+        #[test]
+        fn entry_that_resolves_to_nothing_names_no_author() {
+            // Among several authors, an entry that the substitutions leave
+            // with no name at all is left out: Asciidoctor 2.0.26 skips the
+            // empty `author_N` value when it partitions the values again.
+            for line in ["{empty}; Jane Doe", "Jane Doe; {empty}"] {
+                assert_eq!(
+                    rendered(&format!(
+                        "= T\n{line}\n\n{{author}} / {{firstname}} / {{lastname}} / {{authorinitials}} / {{authors}} / {{authorcount}}"
+                    )),
+                    "Jane Doe / Jane / Doe / JD / Jane Doe / 1",
+                    "line: {line:?}"
+                );
+            }
+
+            // The authors that remain are numbered without a gap.
+            assert_eq!(
+                rendered(
+                    "= T\nA B; {empty}; C D\n\n{author} / {authors} / {authorcount} / {author_1} / {author_2}"
+                ),
+                "A B / A B, C D / 2 / A B / C D"
             );
         }
     }
