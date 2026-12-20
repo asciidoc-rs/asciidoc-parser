@@ -521,13 +521,14 @@ impl Author {
 /// companions. The `authors` attribute is rewritten to the comma-joined list of
 /// resolved author names.
 ///
-/// This intentionally does **not** honor `authorinitials_from_entry`: the
-/// derived `authorinitials` always overwrites an explicit `:authorinitials:`
-/// entry for the `authors` and `author_N` forms. Only a single `:author:` entry
-/// (handled inline in [`Header::parse`](crate::document::Header)) preserves an
-/// explicit override, exactly as Asciidoctor does — its `authorinitials`
-/// deletion guard lives only in the `author` branch of `process_authors`, not
-/// the `authors`/indexed branches.
+/// This intentionally overwrites an explicit `:authorinitials:` entry: the
+/// derived `authorinitials` always wins for the `authors` and `author_N`
+/// forms. Only a single `:author:` entry (resolved at the end of
+/// [`Header::parse`](crate::document::Header), through
+/// [`set_author_metadata_keeping`]) preserves an explicit override, exactly as
+/// Asciidoctor does — its `authorinitials` deletion guard lives only in the
+/// `author` branch of `parse_header_metadata`, not the `authors`/indexed
+/// branches.
 pub(crate) fn set_author_metadata(parser: &mut Parser, authors: &[Author]) {
     set_author_metadata_keeping(parser, authors, |_| false);
 }
