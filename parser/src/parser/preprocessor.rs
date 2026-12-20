@@ -2150,8 +2150,6 @@ fn directive_text(keyword: &str, target: &str, content: &str) -> String {
     format!("{keyword}::{target}[{content}]")
 }
 
-/// Returns `true` if `target` names an AsciiDoc file, based on its extension.
-///
 /// The characters Ruby's `String#rstrip` removes from the end of a line.
 const TRAILING_WHITESPACE: &[char] = &[' ', '\t', '\n', '\r', '\u{0B}', '\u{0C}', '\0'];
 
@@ -2197,6 +2195,8 @@ pub(crate) fn trim_trailing_whitespace_per_line(source: &str) -> Cow<'_, str> {
     Cow::Owned(trimmed)
 }
 
+/// Returns `true` if `target` names an AsciiDoc file, based on its extension.
+///
 /// Per the [include directive] spec, a file is treated as AsciiDoc if it has
 /// one of these extensions: `.asciidoc`, `.adoc`, `.ad`, `.asc`, or `.txt`. The
 /// comparison is case-sensitive, and a target with no extension is not
