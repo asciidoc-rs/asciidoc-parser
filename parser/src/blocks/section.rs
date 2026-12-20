@@ -1037,7 +1037,7 @@ static EMBEDDED_SECTION_ANCHOR: LazyLock<Regex> = LazyLock::new(|| {
 /// *escaped* anchor (`Title \[[id]]`) is intentionally left intact — the ID is
 /// not adopted and the title is returned unchanged so the inline-anchor
 /// substitution can unescape it — mirroring Ruby Asciidoctor.
-fn match_embedded_section_anchor<'src>(
+pub(crate) fn match_embedded_section_anchor<'src>(
     title: Span<'src>,
 ) -> (Span<'src>, Option<&'src str>, Option<Span<'src>>) {
     // A quick reject avoids running the regex on the common no-anchor title.

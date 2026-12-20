@@ -351,6 +351,18 @@ impl<'src> Header<'src> {
                     marker,
                     count,
                 );
+
+                // An anchor at the end of the title (`= Title [[id]]`) is
+                // removed from it and becomes the document ID, unless a block
+                // attribute line above the title already supplied one. As in
+                // Asciidoctor, the anchor's reftext (if any) is ignored.
+                let (title_span, embedded_id, _) =
+                    crate::blocks::match_embedded_section_anchor(title_span);
+
+                if id.is_none() {
+                    id = embedded_id.map(str::to_owned);
+                }
+
                 saw_implicit_title = true;
 
                 title_source = Some(title_span);
@@ -2348,6 +2360,27 @@ mod tests {
             .collect();
 
         assert_eq!(texts, [": remark only", "{revremark}"]);
+    }
+
+    #[test]
+    fn anchor_at_the_end_of_the_title_is_the_document_id() {
+        // A trailing anchor is removed from the title and becomes the
+        // document ID, as it does for a section title (#1672, item 6).
+        let doc = Parser::default().parse("= Title [[tid]]\n\n<<tid>> / {doctitle}");
+
+        assert_eq!(doc.header().title(), Some("Title"));
+        assert_eq!(doc.header().id(), Some("tid"));
+        assert_eq!(
+            doc.child_blocks().last().unwrap().rendered_content(),
+            Some("<a href=\"#tid\">Title</a> / Title")
+        );
+
+        // An ID from a block attribute line above the title wins, but the
+        // anchor is still removed from the title.
+        let doc = Parser::default().parse("[#other]\n= Title [[tid,Ref]]\n\nbody");
+
+        assert_eq!(doc.header().title(), Some("Title"));
+        assert_eq!(doc.header().id(), Some("other"));
     }
 
     #[test]
