@@ -251,8 +251,13 @@ impl<'src> SectionBlock<'src> {
             // 'appendix-number', 'A'`): each appendix advances the counter, so
             // a document-set `appendix-number` value is the letter *before* the
             // first appendix (`:appendix-number: α` letters the appendices β,
-            // γ, …) and the attribute always reads back as the current letter.
-            let letter = parser.counter("appendix-number", Some("A"));
+            // γ, …).
+            //
+            // The counter is advanced privately: Asciidoctor restores the
+            // header attributes before it converts the body, so a
+            // `{appendix-number}` reference in body text does not see the
+            // letter.
+            let letter = parser.private_counter("appendix-number", Some("A"));
 
             parser
                 .last_appendix_section_number
@@ -4561,16 +4566,32 @@ mod tests {
         }
 
         #[test]
-        fn attribute_reads_back_as_the_current_letter() {
-            // Advancing the counter stores the new value back into the
-            // attribute, so a reference inside the appendix sees its letter.
+        fn body_reference_does_not_see_the_current_letter() {
+            // Asciidoctor advances the counter while parsing but restores the
+            // header attributes before converting the body, so a reference
+            // inside the appendix is unresolved (#1641, item 2)...
             let doc = Parser::default().parse("[appendix]\n== One\n\nLetter {appendix-number}.\n");
 
             let section = first_section(&doc);
             let Some(Block::Simple(paragraph)) = section.child_blocks().next() else {
                 panic!("expected a simple block");
             };
-            assert_eq!(paragraph.content().rendered(), "Letter A.");
+            assert_eq!(paragraph.content().rendered(), "Letter {appendix-number}.");
+            assert!(!doc.is_attribute_set("appendix-number"));
+
+            // ... or, when the document set it, reads the document's value.
+            let doc = Parser::default().parse(
+                ":appendix-number: C\n\n[appendix]\n== One\n\nLetter {appendix-number}.\n\n[appendix]\n== Two\n",
+            );
+
+            let sections = all_sections(&doc);
+            let caps: Vec<Option<&str>> = sections.iter().map(|s| s.caption()).collect();
+            assert_eq!(caps, vec![Some("Appendix D: "), Some("Appendix E: ")]);
+
+            let Some(Block::Simple(paragraph)) = sections[0].child_blocks().next() else {
+                panic!("expected a simple block");
+            };
+            assert_eq!(paragraph.content().rendered(), "Letter C.");
         }
     }
 

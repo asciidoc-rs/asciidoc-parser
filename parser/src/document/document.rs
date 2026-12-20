@@ -186,6 +186,11 @@ impl Document {
             // `Parser::unlock_flexible_attributes`).
             parser.unlock_flexible_attributes();
 
+            // The document title has been derived from any `title` entry, so
+            // the body no longer sees the attribute (Asciidoctor deletes it
+            // before converting the body).
+            parser.remove_title_attribute();
+
             let mut maw_blocks = parse_blocks_until(after_header, |_, _| false, parser);
 
             if !maw_blocks.warnings.is_empty() {
@@ -1530,6 +1535,42 @@ mod tests {
             .collect();
 
         assert_eq!(preamble, ["paragraph", "floating_title", "paragraph"]);
+    }
+
+    #[test]
+    fn title_attribute_is_removed_before_the_body() {
+        // A `title` entry sets the document title, but Asciidoctor removes the
+        // attribute before it converts the body, so `{title}` in body text is
+        // unresolved unless the body sets it again (#1672, item 11).
+        let doc =
+            Parser::default().parse("= T\n:title: Override\n\n{title}\n\n:title: B\n\n{title}");
+
+        assert_eq!(doc.doctitle(), Some("Override"));
+
+        let texts: Vec<_> = doc
+            .child_blocks()
+            .filter_map(|b| b.rendered_content())
+            .collect();
+
+        assert_eq!(texts, ["{title}", "B"]);
+        assert_eq!(doc.attribute_value("title"), InterpretedValue::Value("B"));
+    }
+
+    #[test]
+    fn api_locked_title_attribute_is_removed_but_stays_locked() {
+        let doc = Parser::default()
+            .with_intrinsic_attribute("title", "API", ModificationContext::ApiOnly)
+            .parse("= T\n\n{title}\n\n:title: B\n\n{title}");
+
+        assert_eq!(doc.doctitle(), Some("API"));
+
+        let texts: Vec<_> = doc
+            .child_blocks()
+            .filter_map(|b| b.rendered_content())
+            .collect();
+
+        assert_eq!(texts, ["{title}", "{title}"]);
+        assert!(!doc.is_attribute_set("title"));
     }
 
     #[test]

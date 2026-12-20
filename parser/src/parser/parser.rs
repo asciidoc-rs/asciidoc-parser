@@ -1994,7 +1994,7 @@ impl Parser {
 
         // Either way the partner supersedes (and resets) any counter of the
         // same name, mirroring a direct assignment.
-        self.counter_values.borrow_mut().remove(partner);
+        self.reset_counter(partner);
 
         if let InterpretedValue::Unset = value {
             // The toggle is off, so the partner turns on. This mirroring
@@ -3314,7 +3314,7 @@ impl Parser {
 
         // An explicit assignment supersedes (and resets) any counter of the
         // same name.
-        self.counter_values.borrow_mut().remove(&attr_name);
+        self.reset_counter(&attr_name);
 
         // The derived `backend-html5-doctype-*` attribute tracks `doctype`
         // automatically (it is synthesized on lookup), so no refresh is needed.
@@ -3339,7 +3339,7 @@ impl Parser {
             value: InterpretedValue::Value(value.as_ref().to_owned()),
         };
 
-        self.counter_values.borrow_mut().remove(&attr_name);
+        self.reset_counter(&attr_name);
         self.attribute_values.insert(attr_name, attribute_value);
     }
 
@@ -3526,7 +3526,7 @@ impl Parser {
 
         // An explicit assignment supersedes (and resets) any counter of the
         // same name. This is what lets `:!name:` reset a counter.
-        self.counter_values.borrow_mut().remove(&attr_name);
+        self.reset_counter(&attr_name);
 
         // The derived `backend-html5-doctype-*` attribute tracks `doctype`
         // automatically (it is synthesized on lookup), so no refresh is needed.
@@ -3538,6 +3538,27 @@ impl Parser {
                 .as_str()
                 .and_then(|s| s.parse::<usize>().ok())
                 .unwrap_or(3);
+        }
+    }
+
+    /// Removes the `title` attribute once the header has been parsed (and the
+    /// document title derived from it), so the body does not see it.
+    ///
+    /// Mirrors Asciidoctor's `Document#content`, which deletes `title` before
+    /// it converts the body ("per AsciiDoc-spec, remove the title before
+    /// converting the body"), so a `{title}` reference in body text is
+    /// unresolved unless the body assigns `title` itself. An API-locked
+    /// `title` is deleted all the same, but stays locked: its entry becomes an
+    /// unset tombstone with the same modification context.
+    pub(crate) fn remove_title_attribute(&mut self) {
+        let Some(entry) = self.attribute_values.get_mut("title") else {
+            return;
+        };
+
+        if entry.modification_context == ModificationContext::ApiOnly {
+            entry.value = InterpretedValue::Unset;
+        } else {
+            self.attribute_values.remove("title");
         }
     }
 
@@ -3697,6 +3718,39 @@ impl Parser {
         commit_when_locked: bool,
     ) -> (String, bool) {
         let use_private_state = !commit_when_locked && self.attribute_is_locked(name);
+        self.advance_counter(name, seed, use_private_state)
+    }
+
+    /// Advances the `name` counter as [`counter`](Self::counter) does, but
+    /// keeps the running value in the private
+    /// [`locked_counter_values`](Self::locked_counter_values) map whether or not
+    /// the attribute is locked, so the advanced value is never readable as the
+    /// attribute.
+    ///
+    /// This is for a counter Asciidoctor advances while *parsing* (such as the
+    /// `appendix-number` that letters each appendix). Asciidoctor restores the
+    /// header attributes before it converts the body, so an attribute
+    /// reference in body text never sees such a counter's value. An attribute
+    /// entry for the same name still resets the sequence (see
+    /// [`reset_counter`](Self::reset_counter)).
+    pub(crate) fn private_counter(&self, name: &str, seed: Option<&str>) -> String {
+        self.advance_counter(name, seed, true).0
+    }
+
+    /// Forgets the running value of the `name` counter, for an explicit
+    /// assignment to the attribute of the same name: the assignment supersedes
+    /// (and resets) the counter.
+    fn reset_counter(&self, name: &str) {
+        self.counter_values.borrow_mut().remove(name);
+        self.locked_counter_values.borrow_mut().remove(name);
+    }
+
+    fn advance_counter(
+        &self,
+        name: &str,
+        seed: Option<&str>,
+        use_private_state: bool,
+    ) -> (String, bool) {
 
         // The value to advance from: the private running state first (only
         // populated when it is in use), otherwise the current readable value of
