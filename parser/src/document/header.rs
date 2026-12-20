@@ -473,7 +473,7 @@ impl<'src> Header<'src> {
         // a title's remaining attribute references against the finished
         // header: a title such as `= {firstname}'s Guide` shows the author
         // that an `:author:` entry further down names.
-        let authors = resolve_authors(
+        let resolved_authors = resolve_authors(
             author_line.as_ref(),
             implicit_author,
             implicit_authors,
@@ -483,13 +483,38 @@ impl<'src> Header<'src> {
             parser,
         );
 
-        // Asciidoctor exposes the number of resolved authors via the
-        // `authorcount` document attribute. It defaults to `0` (a built-in
-        // default), so only a non-zero count is materialized here — this keeps
-        // an author-less parse from touching the attribute map at all.
-        if !authors.is_empty() {
-            parser.set_attribute_by_value_from_header("authorcount", authors.len().to_string());
-        }
+        // The `authorcount` attribute is the number of authors, which nothing
+        // assigns before the header does, so a reference to it above the
+        // author line, or anywhere in a header without one, is unresolved.
+        // An author line assigns it as it is read (see
+        // [`AuthorLine::parse_keeping`]); otherwise it is assigned here,
+        // `0` included, as Asciidoctor does at the end of the header
+        // (`Parser.parse_header_metadata` and `parse_document_header`). That
+        // also replaces any value an entry gave it.
+        //
+        // Where the author line's authors stand, the count is left as an
+        // entry below the line may have changed it (`:authorcount: 5` stays
+        // `5`, and `:authorcount!:` leaves it unset): Asciidoctor assigns it
+        // again only when an entry below the line replaces the authors.
+        //
+        // The header of an AsciiDoc table cell with neither an author line nor
+        // an attribute entry leaves the count the cell inherited. Asciidoctor
+        // counts the author the cell inherits there (one, if the enclosing
+        // document has any), which is the inherited count unless the enclosing
+        // document counts two or more authors.
+        let authors = match resolved_authors {
+            ResolvedAuthors::AuthorLine(authors) => authors,
+            ResolvedAuthors::Attributes(authors) => {
+                parser.assign_authorcount(authors.len());
+                authors
+            }
+            ResolvedAuthors::Unnamed => {
+                if parser.nested_document_depth == 0 {
+                    parser.assign_authorcount(0);
+                }
+                vec![]
+            }
+        };
 
         // Finalize the document (section) title, mirroring Asciidoctor's
         // `parse_document_header` doctitle handling. The `doctitle` attribute
@@ -1318,6 +1343,9 @@ fn assign_author_entry(
 /// entries. When it did not, none of the `author` / `authors` / `author_N`
 /// attributes can be set, so the attribute lookups are skipped — the common
 /// case for a document whose header is just a title (or absent).
+///
+/// The result says where the list came from, which decides whether the end of
+/// the header assigns `authorcount` (see [`Header::parse`]).
 fn resolve_authors(
     author_line: Option<&AuthorLine>,
     implicit_author: Option<String>,
@@ -1326,7 +1354,7 @@ fn resolve_authors(
     author_entry: Option<AuthorEntry>,
     header_has_attributes: bool,
     parser: &mut Parser,
-) -> Vec<Author> {
+) -> ResolvedAuthors {
     if let Some(author_line) = author_line {
         let line_authors: Vec<Author> = author_line.authors().cloned().collect();
 
@@ -1340,11 +1368,11 @@ fn resolve_authors(
             && let Some(current) = attribute_string(parser, "author")
             && Some(&current) != implicit_author.as_ref()
         {
-            return vec![assign_author_entry(
+            return ResolvedAuthors::Attributes(vec![assign_author_entry(
                 author_entry,
                 implicit_authorinitials,
                 parser,
-            )];
+            )]);
         }
 
         // Reconcile an explicit `:authors:` entry *below* the author line
@@ -1377,7 +1405,7 @@ fn resolve_authors(
             // divergence is Asciidoctor's; see the shrinking-replacement
             // regression test in this module.
             set_author_metadata(parser, &authors);
-            return authors;
+            return ResolvedAuthors::Attributes(authors);
         }
 
         // Reconcile explicit indexed `:author_N:` entries against the implicit
@@ -1430,15 +1458,15 @@ fn resolve_authors(
 
                 set_author_metadata(parser, &reconciled);
 
-                return reconciled;
+                return ResolvedAuthors::Attributes(reconciled);
             }
         }
 
-        return line_authors;
+        return ResolvedAuthors::AuthorLine(line_authors);
     }
 
     if !header_has_attributes {
-        return vec![];
+        return ResolvedAuthors::Unnamed;
     }
 
     // A directly-assigned `author` attribute describes a single author — but
@@ -1447,11 +1475,11 @@ fn resolve_authors(
     if attribute_string(parser, "author").is_some()
         && let Some(author_entry) = author_entry
     {
-        return vec![assign_author_entry(
+        return ResolvedAuthors::Attributes(vec![assign_author_entry(
             author_entry,
             implicit_authorinitials,
             parser,
-        )];
+        )]);
     }
 
     // A semicolon-separated `authors` attribute entry contributes one author
@@ -1460,7 +1488,7 @@ fn resolve_authors(
         && let Some(authors) = authors_from_authors_attribute(&authors_value, parser)
     {
         set_author_metadata(parser, &authors);
-        return authors;
+        return ResolvedAuthors::Attributes(authors);
     }
 
     // Otherwise, walk the indexed `author_N` attributes until one is missing.
@@ -1483,7 +1511,24 @@ fn resolve_authors(
         set_author_metadata(parser, &authors);
     }
 
-    authors
+    ResolvedAuthors::Attributes(authors)
+}
+
+/// The author list that the end of the header settles on, and where it came
+/// from (see [`resolve_authors`]).
+enum ResolvedAuthors {
+    /// The author line's authors, which no entry below the line replaced. The
+    /// line assigned `authorcount` when it was read.
+    AuthorLine(Vec<Author>),
+
+    /// The authors that the document's attributes describe, in place of an
+    /// author line or of the one that an entry below it replaced. There may be
+    /// none.
+    Attributes(Vec<Author>),
+
+    /// The header has neither an author line nor an attribute entry, so
+    /// nothing in it names an author.
+    Unnamed,
 }
 
 /// Builds the author list described by an `authors` attribute value, splitting
@@ -3187,6 +3232,243 @@ mod tests {
             doc.attribute_value("authorcount"),
             InterpretedValue::Value("0")
         );
+    }
+
+    /// Asserts, for each `(source, expected)` pair, that the last block of
+    /// `source` reads `expected`.
+    fn assert_body_texts(cases: &[(&str, &str)]) {
+        for (source, expected) in cases {
+            assert_eq!(body_text(source), *expected, "source: {source:?}");
+        }
+    }
+
+    #[test]
+    fn authorcount_is_assigned_by_the_author_line_as_it_is_read() {
+        // Nothing assigns `authorcount` before the author line does, so a
+        // reference above the line is unresolved, while one below it sees the
+        // line's count, and so does the title, whose remaining references
+        // resolve at the end of the header. Each expectation is Asciidoctor's.
+        let doc = Parser::default()
+            .parse("= T\nJane Q Doe; Ann Lee\n:doctitle: {authorcount} authors: {authors}");
+
+        assert_eq!(
+            doc.attribute_value("doctitle"),
+            InterpretedValue::Value("2 authors: Jane Q Doe, Ann Lee")
+        );
+        assert_eq!(doc.header().title(), Some("2 authors: Jane Q Doe, Ann Lee"));
+
+        let doc =
+            Parser::default().parse("= {authorcount} authors: {author_2}\nJane Q Doe; Ann Lee");
+
+        assert_eq!(
+            doc.attribute_value("doctitle"),
+            InterpretedValue::Value("{authorcount} authors: {author_2}")
+        );
+        assert_eq!(doc.header().title(), Some("2 authors: Ann Lee"));
+
+        let doc = Parser::default().parse("= {authorcount} by {author}\nJane Doe");
+        assert_eq!(doc.header().title(), Some("1 by Jane Doe"));
+
+        assert_body_texts(&[
+            (
+                "= T\n:x: {authorcount}\nJane Doe\n:y: {authorcount}\n\nx={x} y={y} count={authorcount}",
+                "x={authorcount} y=1 count=1",
+            ),
+            (
+                "= T\nJane Doe; Ann Lee\n:x: {authorcount}\n\nx={x} count={authorcount}",
+                "x=2 count=2",
+            ),
+            // The revision line sees the count, and so do the author line's
+            // own values, which are substituted once the line is counted.
+            (
+                "= T\nJane Doe\nv1.0, 2020-01-01: rev {authorcount}\n\n{revremark}",
+                "rev 1",
+            ),
+            ("= T\nJane {authorcount}\n\n{author}", "Jane 1"),
+            // An entry below the line that replaces its authors changes the
+            // count only once the header has been read.
+            (
+                "= T\nJane Doe; Ann Lee\n:author: Bob Smith\n:x: {authorcount}\n\nx={x} count={authorcount}",
+                "x=2 count=1",
+            ),
+            (
+                "= T\nJane Doe\n:authors: Bob Smith; Al Ray; Cy Dee\n:x: {authorcount}\n\nx={x} count={authorcount}",
+                "x=1 count=3",
+            ),
+            (
+                "= T\nJane Doe; Ann Lee\n:author_2: Bob Smith\n:x: {authorcount}\n\nx={x} count={authorcount}",
+                "x=2 count=2",
+            ),
+        ]);
+    }
+
+    #[test]
+    fn authorcount_without_an_author_line_is_assigned_at_the_end_of_the_header() {
+        // Without an author line the count, `0` included, is assigned once the
+        // header has been read, so no header entry sees it. Each expectation
+        // is Asciidoctor's.
+        let doc = Parser::default().parse(
+            ":authors: Jane Q Doe; Ann Lee\n:doctitle: {authorcount} by {author_2} and {firstname}",
+        );
+
+        assert_eq!(
+            doc.attribute_value("doctitle"),
+            InterpretedValue::Value("{authorcount} by {author_2} and {firstname}")
+        );
+        assert_eq!(
+            doc.attribute_value("authorcount"),
+            InterpretedValue::Value("2")
+        );
+
+        assert_body_texts(&[
+            (
+                ":x: {authorcount}\n\nx={x} count={authorcount}",
+                "x={authorcount} count=0",
+            ),
+            (
+                "= T\n:x: {authorcount}\n\nx={x} count={authorcount}",
+                "x={authorcount} count=0",
+            ),
+            (
+                "= T\n:author: Jane Doe\n:x: {authorcount}\n\nx={x} count={authorcount}",
+                "x={authorcount} count=1",
+            ),
+            (
+                ":author: Jane Doe\n:x: {authorcount}\n\nx={x} count={authorcount}",
+                "x={authorcount} count=1",
+            ),
+            (
+                "= T\n:authors: Jane Doe; Ann Lee\n:x: {authorcount}\n\nx={x} count={authorcount}",
+                "x={authorcount} count=2",
+            ),
+            (
+                ":authors: Jane Doe; Ann Lee\n:x: {authorcount}\n\nx={x} count={authorcount}",
+                "x={authorcount} count=2",
+            ),
+            // The body of a document with no author sees `0`, header or not.
+            ("Body: {authorcount}", "Body: 0"),
+            ("= T\n\nBody: {authorcount}", "Body: 0"),
+        ]);
+
+        // So does one whose title a block title above it demotes.
+        let doc = Parser::default().parse(".Block title\n= T\n\ncount={authorcount}");
+        assert_rendered_contains(&doc, "count=0");
+    }
+
+    #[test]
+    fn authorcount_entry_gives_way_to_the_header() {
+        // The header assigns the count wherever an author line's count does
+        // not stand, replacing what an entry gave it. Below an author line
+        // whose authors stand, an entry has the last word. Each expectation
+        // is Asciidoctor's.
+        assert_body_texts(&[
+            (
+                "= T\n:authorcount: 5\n:x: {authorcount}\n\nx={x} count={authorcount}",
+                "x=5 count=0",
+            ),
+            (
+                ":authorcount: 5\n:x: {authorcount}\n\nx={x} count={authorcount}",
+                "x=5 count=0",
+            ),
+            ("= T\n:authorcount!:\n\ncount={authorcount}", "count=0"),
+            (
+                "= T\n:author: Jane Doe\n:authorcount: 5\n\ncount={authorcount}",
+                "count=1",
+            ),
+            (
+                ":author: Jane Doe\n:authorcount: 5\n\ncount={authorcount}",
+                "count=1",
+            ),
+            // The author line replaces what an entry above it assigned …
+            (
+                "= T\n:authorcount: 5\nJane Doe\n:x: {authorcount}\n\nx={x} count={authorcount}",
+                "x=1 count=1",
+            ),
+            // … while an entry below it stands, unless another entry below it
+            // replaces the line's authors.
+            (
+                "= T\nJane Doe\n:authorcount: 5\n:x: {authorcount}\n\nx={x} count={authorcount}",
+                "x=5 count=5",
+            ),
+            (
+                "= T\nJane Doe; Ann Lee\n:authorcount: 5\n\ncount={authorcount}",
+                "count=5",
+            ),
+            (
+                "= T\nJane Doe\n:authorcount!:\n\ncount={authorcount}",
+                "count={authorcount}",
+            ),
+            (
+                "= T\nJane Doe; Ann Lee\n:authorcount: 5\n:author_2: Bob Smith\n\ncount={authorcount}",
+                "count=2",
+            ),
+            // An entry in the body is not overridden.
+            ("= T\n\n:authorcount: 5\n\ncount={authorcount}", "count=5"),
+        ]);
+    }
+
+    #[test]
+    fn authorcount_set_through_the_api_is_assigned_by_the_header() {
+        // Asciidoctor assigns the count past the lock on a value the API set,
+        // which still keeps the body from changing it. Each expectation is
+        // Asciidoctor's, with `authorcount` set hard (`9`) or soft (`9@`).
+        let body = |ctx, source: &str| {
+            let doc = Parser::default()
+                .with_intrinsic_attribute("authorcount", "9", ctx)
+                .parse(source);
+
+            doc.child_blocks()
+                .last()
+                .and_then(|b| b.rendered_content())
+                .unwrap_or_default()
+                .to_string()
+        };
+
+        for ctx in [ModificationContext::ApiOnly, ModificationContext::Anywhere] {
+            assert_eq!(
+                body(ctx, "= T\n:x: {authorcount}\n\n{x} {authorcount}"),
+                "9 0"
+            );
+            assert_eq!(body(ctx, "= T\nJane Doe\n\n{authorcount}"), "1");
+        }
+
+        let source = "= T\n\n:authorcount: 3\n\n{authorcount}";
+        assert_eq!(body(ModificationContext::ApiOnly, source), "0");
+        assert_eq!(body(ModificationContext::Anywhere, source), "3");
+    }
+
+    #[test]
+    fn authorcount_in_the_header_of_an_asciidoc_cell() {
+        // A cell's author line assigns the cell's count past the lock on the
+        // count the cell inherited, as Asciidoctor does. At the end of the
+        // cell's header, the authors the cell inherited replace the line's, as
+        // entries below it would. Each expectation is Asciidoctor's.
+        let doc = Parser::default().parse(
+            "= Doc\nJane Doe; Ann Lee\n\n|===\na|\n= Cell\n:x: {authorcount}\nBob Smith\n:y: {authorcount}\n\nx={x} y={y} count={authorcount}\n|===\n\nafter={authorcount}",
+        );
+        assert_rendered_contains(&doc, "x=2 y=1 count=2");
+        assert_rendered_contains(&doc, "after=2");
+
+        let doc = Parser::default().parse(
+            "= Doc\n\n|===\na|\n= Cell\n:x: {authorcount}\nBob Smith; Al Ray; Cy Dee\n:y: {authorcount}\n\nx={x} y={y} count={authorcount}\n|===",
+        );
+        assert_rendered_contains(&doc, "x=0 y=3 count=3");
+
+        // An entry in the cell cannot change the count, which it inherited.
+        let doc = Parser::default().parse(
+            "= Doc\nJane Doe; Ann Lee\n\n|===\na|\n= Cell\nBob Smith\n:authorcount: 7\n\ncount={authorcount}\n|===",
+        );
+        assert_rendered_contains(&doc, "count=2");
+
+        // A count that the enclosing document unset is not inherited.
+        let doc = Parser::default().parse(
+            "= Doc\nJane Doe\n:authorcount!:\n\n|===\na|\n= Cell\n:x: {authorcount}\n\nx={x} count={authorcount}\n|===",
+        );
+        assert_rendered_contains(&doc, "x={authorcount} count=1");
+
+        // A cell without a header keeps the count it inherited.
+        let doc = Parser::default().parse("= T\nJane Doe\n\n|===\na|\ncount={authorcount}\n|===");
+        assert_rendered_contains(&doc, "count=1");
     }
 
     #[test]

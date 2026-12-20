@@ -3456,6 +3456,38 @@ impl Parser {
         self.attribute_values.insert(attr_name, attribute_value);
     }
 
+    /// Assigns the `authorcount` attribute, as the author line and the end of
+    /// the document header do (see [`Header::parse()`]).
+    ///
+    /// Asciidoctor assigns the count straight into the document's attributes
+    /// (`doc_attrs['authorcount'] = …`), past every lock, so this is not
+    /// rejected by one either: neither a value set through the API nor one
+    /// that the header of an AsciiDoc table cell inherits keeps the count from
+    /// changing. Only the value changes, though: an attribute that the API
+    /// locked stays locked, so the body of the document still cannot assign
+    /// it.
+    ///
+    /// [`Header::parse()`]: crate::document::Header::parse
+    pub(crate) fn assign_authorcount(&mut self, count: usize) {
+        let value = InterpretedValue::Value(count.to_string());
+
+        self.reset_counter("authorcount");
+
+        if let Some(existing) = self.attribute_values.get_mut("authorcount") {
+            existing.value = value;
+        } else {
+            self.attribute_values.insert(
+                "authorcount".to_owned(),
+                AttributeValue {
+                    allowable_value: AllowableValue::Any,
+                    modification_context: ModificationContext::Anywhere,
+                    silent_when_locked: false,
+                    value,
+                },
+            );
+        }
+    }
+
     /// Called from [`Header::parse()`] for a value that is derived from a
     /// block attribute above the document title (e.g. `[separator=::]` sets
     /// `title-separator`) and that has a direct document-attribute-entry
