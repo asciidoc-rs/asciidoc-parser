@@ -360,13 +360,13 @@ impl<'src> ElementAttribute<'src> {
             // declared later in the same attrlist.
             next_item = next_item.trim_end();
 
-            if next_item == "#" || next_item == "." || next_item == "%" {
+            // An empty item (a whitespace-only block style ahead of the first
+            // delimiter) carries nothing either.
+            if next_item.is_empty() || next_item == "#" || next_item == "." || next_item == "%" {
                 continue;
             }
 
-            if !next_item.is_empty() {
-                result.push(next_item);
-            }
+            result.push(next_item);
         }
 
         result
