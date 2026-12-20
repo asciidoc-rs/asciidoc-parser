@@ -13,11 +13,13 @@ mod r#break;
 mod compound_delimited;
 mod indented_below_attached_block;
 mod line_after_attached_block;
+mod list_edge_cases;
 mod look_ahead_side_effects;
 mod media;
 mod raw_delimited;
 mod section;
 mod simple;
+mod styled_paragraph;
 mod table;
 mod toc;
 

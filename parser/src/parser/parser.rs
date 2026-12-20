@@ -38,7 +38,7 @@ use crate::{
             max_attribute_value_size_default, synthesized_attr, user_home_default,
         },
         is_datetime_attribute,
-        preprocessor::{SharedIncludeBudget, preprocess},
+        preprocessor::{SharedIncludeBudget, preprocess, trim_trailing_whitespace_per_line},
         safe_mode::masked_doc_path,
     },
     warnings::{Warning, WarningKind},
@@ -263,15 +263,18 @@ pub struct Parser {
     /// restored around each section body.
     pub(crate) enclosing_special_section_numbered: Option<bool>,
 
-    /// Number of components in the section number of the section whose body
-    /// is being parsed (`0` at the top of a document or nested document, and
-    /// inside a level-0 part).
+    /// One entry per component in the section number of the section whose
+    /// body is being parsed (empty at the top of a document or nested
+    /// document, and inside a level-0 part): `true` where the ancestor that
+    /// contributes that component is numbered, `false` where it is not.
     ///
     /// A section's number has one more component than its parent's, or just
     /// one when it is a level-1 section or its parent is the document,
     /// regardless of how many heading levels it skips (mirroring Asciidoctor's
-    /// `Section#sectnum`). Saved and restored around each section body.
-    pub(crate) enclosing_section_number_depth: usize,
+    /// `Section#sectnum`). A component contributed by an unnumbered ancestor
+    /// (one written before `sectnums` was set) is left blank, as Asciidoctor
+    /// does (`.1.`). Saved and restored around each section body.
+    pub(crate) enclosing_section_numbered: Vec<bool>,
 
     /// True while parsing the direct block children of a section that carries
     /// the `bibliography` style.
@@ -650,6 +653,15 @@ pub struct Parser {
     /// `&Parser` attribute readers (which the substitution code paths reach
     /// with only a shared reference).
     datetime_context: RefCell<Option<DatetimeContext>>,
+
+    /// The `doctitle` attribute value an implicit `= Title` line set, paired
+    /// with that title's fully substituted text: the text a cross reference to
+    /// the document as a whole (`<<#>>`) shows while the attribute still holds
+    /// that value. The attribute carries the title with only the header
+    /// substitutions applied (see `doctitle_attribute_value` in
+    /// `document::header`), which is not what the reference shows. Reset at
+    /// the start of every parse.
+    implicit_doctitle: Option<(String, String)>,
 }
 
 // `Parser` is `Send` (see "Threads" in its docs). Pinned at compile time so a
@@ -766,7 +778,7 @@ impl Default for Parser {
             sectnumlevels: 3,
             topmost_section_type: SectionType::Normal,
             enclosing_special_section_numbered: None,
-            enclosing_section_number_depth: 0,
+            enclosing_section_numbered: Vec::new(),
             parsing_bibliography_section_body: false,
             in_delimited_block: false,
             in_bibliography_list_item: Cell::new(false),
@@ -792,6 +804,7 @@ impl Default for Parser {
             reference_time: None,
             input_mtime: None,
             datetime_context: RefCell::new(None),
+            implicit_doctitle: None,
         }
     }
 }
@@ -962,6 +975,7 @@ impl Parser {
         // capture so each parse sees a fresh "now"; a parse that never
         // references one does no datetime work.
         *self.datetime_context.borrow_mut() = None;
+        self.implicit_doctitle = None;
 
         // Strip a leading UTF-8 byte-order mark (U+FEFF), which is valid but
         // non-content in a UTF-8 document. Left in place it becomes the first
@@ -972,6 +986,16 @@ impl Parser {
         // UTF-8 encoding of the mark. This must precede front-matter handling
         // and preprocessing, both of which key off the first line.
         let source = source.strip_prefix('\u{feff}').unwrap_or(source);
+
+        // Remove the trailing whitespace from every line, as Asciidoctor does
+        // before it reads the document (`Helpers.prepare_source_string`), so
+        // that trailing spaces or tabs never change how a line is parsed and
+        // never reach the content of a verbatim block. Like the steps above,
+        // this precedes front-matter handling and preprocessing. Line and
+        // column numbers are unchanged; byte offsets are relative to the
+        // normalized source, as they already are to the preprocessed one.
+        let normalized_source = trim_trailing_whitespace_per_line(source);
+        let source = &*normalized_source;
 
         // Drop leading YAML-style front matter (and record it in the
         // `front-matter` attribute) when `skip-front-matter` is set, before the
@@ -1985,7 +2009,7 @@ impl Parser {
 
         // Either way the partner supersedes (and resets) any counter of the
         // same name, mirroring a direct assignment.
-        self.counter_values.borrow_mut().remove(partner);
+        self.reset_counter(partner);
 
         if let InterpretedValue::Unset = value {
             // The toggle is off, so the partner turns on. This mirroring
@@ -2628,6 +2652,18 @@ impl Parser {
         std::mem::take(&mut *self.owned_cell_warnings.borrow_mut())
     }
 
+    /// Resolves the separator used in auto-generated IDs from the `idseparator`
+    /// attribute, as Asciidoctor's `Section.generate_id` does: `_` when the
+    /// attribute is unset, `None` (no separator) when it is set to an empty
+    /// value, and otherwise only its first character.
+    pub(crate) fn id_separator(&self) -> Option<char> {
+        match &*self.attribute_value("idseparator") {
+            InterpretedValue::Unset => Some('_'),
+            InterpretedValue::Set => None,
+            InterpretedValue::Value(value) => value.chars().next(),
+        }
+    }
+
     /// Generate a unique ID derived from `base_id` and register it in the
     /// document catalog, returning the ID that was assigned.
     pub(crate) fn generate_and_register_unique_id(
@@ -2638,14 +2674,10 @@ impl Parser {
     ) -> String {
         // A synthetic ID that collides with an existing one is enumerated using
         // the `idseparator` (e.g. `_section_one`, `_section_one_2`), matching
-        // Ruby Asciidoctor — not a hardcoded hyphen. Mirrors the separator
-        // resolution in `generate_section_id`.
+        // Ruby Asciidoctor — not a hardcoded hyphen. An empty separator
+        // appends the number directly (`_section_one2`).
         let separator = self
-            .attribute_value("idseparator")
-            .as_str()
-            .unwrap_or_default()
-            .chars()
-            .next()
+            .id_separator()
             .map(|c| c.to_string())
             .unwrap_or_default();
 
@@ -3305,11 +3337,29 @@ impl Parser {
 
         // An explicit assignment supersedes (and resets) any counter of the
         // same name.
-        self.counter_values.borrow_mut().remove(&attr_name);
+        self.reset_counter(&attr_name);
 
         // The derived `backend-html5-doctype-*` attribute tracks `doctype`
         // automatically (it is synthesized on lookup), so no refresh is needed.
         self.attribute_values.insert(attr_name, attribute_value);
+    }
+
+    /// Records the text a cross reference to the whole document shows for the
+    /// implicit document title whose `doctitle` attribute value is
+    /// `attribute_value` (see [`implicit_doctitle`](Self::implicit_doctitle)).
+    pub(crate) fn set_doctitle_reference_text(&mut self, attribute_value: &str, rendered: &str) {
+        self.implicit_doctitle = Some((attribute_value.to_string(), rendered.to_string()));
+    }
+
+    /// The fully substituted document title, when the `doctitle` attribute
+    /// still holds `attribute_value`, the value the implicit title set.
+    /// `None` for a `doctitle` that came from anywhere else, which a reference
+    /// shows as it stands.
+    pub(crate) fn doctitle_reference_text(&self, attribute_value: &str) -> Option<&str> {
+        self.implicit_doctitle
+            .as_ref()
+            .filter(|(value, _)| value == attribute_value)
+            .map(|(_, rendered)| rendered.as_str())
     }
 
     /// Called from [`Header::parse()`] for a value that is derived from parsing
@@ -3323,6 +3373,16 @@ impl Parser {
     ) {
         let attr_name = remap_attr_name(name);
 
+        // Inside an AsciiDoc table cell, the author and revision lines of the
+        // cell's header set only the attributes the cell doesn't already hold
+        // from the enclosing document or the API (which are locked for the
+        // cell), matching Asciidoctor, which applies each header-derived key
+        // only when the nested document lacks it. The lock set is empty
+        // outside a cell.
+        if self.locked_attribute_names.contains(attr_name.as_str()) {
+            return;
+        }
+
         let attribute_value = AttributeValue {
             allowable_value: AllowableValue::Any,
             modification_context: ModificationContext::Anywhere,
@@ -3330,7 +3390,7 @@ impl Parser {
             value: InterpretedValue::Value(value.as_ref().to_owned()),
         };
 
-        self.counter_values.borrow_mut().remove(&attr_name);
+        self.reset_counter(&attr_name);
         self.attribute_values.insert(attr_name, attribute_value);
     }
 
@@ -3517,7 +3577,7 @@ impl Parser {
 
         // An explicit assignment supersedes (and resets) any counter of the
         // same name. This is what lets `:!name:` reset a counter.
-        self.counter_values.borrow_mut().remove(&attr_name);
+        self.reset_counter(&attr_name);
 
         // The derived `backend-html5-doctype-*` attribute tracks `doctype`
         // automatically (it is synthesized on lookup), so no refresh is needed.
@@ -3529,6 +3589,27 @@ impl Parser {
                 .as_str()
                 .and_then(|s| s.parse::<usize>().ok())
                 .unwrap_or(3);
+        }
+    }
+
+    /// Removes the `title` attribute once the header has been parsed (and the
+    /// document title derived from it), so the body does not see it.
+    ///
+    /// Mirrors Asciidoctor's `Document#content`, which deletes `title` before
+    /// it converts the body ("per AsciiDoc-spec, remove the title before
+    /// converting the body"), so a `{title}` reference in body text is
+    /// unresolved unless the body assigns `title` itself. An API-locked
+    /// `title` is deleted all the same, but stays locked: its entry becomes an
+    /// unset tombstone with the same modification context.
+    pub(crate) fn remove_title_attribute(&mut self) {
+        let Some(entry) = self.attribute_values.get_mut("title") else {
+            return;
+        };
+
+        if entry.modification_context == ModificationContext::ApiOnly {
+            entry.value = InterpretedValue::Unset;
+        } else {
+            self.attribute_values.remove("title");
         }
     }
 
@@ -3591,6 +3672,24 @@ impl Parser {
                 self.last_section_number.clone()
             }
         }
+    }
+
+    /// Records that a section whose number would have `depth` components is
+    /// not numbered.
+    ///
+    /// An unnumbered section does not advance its siblings' ordinal, so the
+    /// counter at `depth` keeps the previous sibling's value; the components
+    /// below it are dropped, so the section's own subsections start again at
+    /// `1`. Mirrors Asciidoctor's per-parent `next_section_ordinal`, which
+    /// only an unnumbered section leaves alone.
+    pub(crate) fn skip_section_number(&mut self, depth: usize) {
+        let number = match self.topmost_section_type {
+            SectionType::Appendix => &mut self.last_appendix_section_number,
+            SectionType::Normal | SectionType::Discrete => &mut self.last_section_number,
+        };
+
+        number.components.truncate(depth);
+        number.components.resize(depth, 0);
     }
 
     /// Resolves a [counter] of the given `name`, advancing it to the next value
@@ -3688,7 +3787,39 @@ impl Parser {
         commit_when_locked: bool,
     ) -> (String, bool) {
         let use_private_state = !commit_when_locked && self.attribute_is_locked(name);
+        self.advance_counter(name, seed, use_private_state)
+    }
 
+    /// Advances the `name` counter as [`counter`](Self::counter) does, but
+    /// keeps the running value in the private
+    /// [`locked_counter_values`](Self::locked_counter_values) map whether or not
+    /// the attribute is locked, so the advanced value is never readable as the
+    /// attribute.
+    ///
+    /// This is for a counter Asciidoctor advances while *parsing* (such as the
+    /// `appendix-number` that letters each appendix). Asciidoctor restores the
+    /// header attributes before it converts the body, so an attribute
+    /// reference in body text never sees such a counter's value. An attribute
+    /// entry for the same name still resets the sequence (see
+    /// [`reset_counter`](Self::reset_counter)).
+    pub(crate) fn private_counter(&self, name: &str, seed: Option<&str>) -> String {
+        self.advance_counter(name, seed, true).0
+    }
+
+    /// Forgets the running value of the `name` counter, for an explicit
+    /// assignment to the attribute of the same name: the assignment supersedes
+    /// (and resets) the counter.
+    fn reset_counter(&self, name: &str) {
+        self.counter_values.borrow_mut().remove(name);
+        self.locked_counter_values.borrow_mut().remove(name);
+    }
+
+    fn advance_counter(
+        &self,
+        name: &str,
+        seed: Option<&str>,
+        use_private_state: bool,
+    ) -> (String, bool) {
         // The value to advance from: the private running state first (only
         // populated when it is in use), otherwise the current readable value of
         // the attribute (which, for an unlocked counter, already reflects the
@@ -3707,9 +3838,12 @@ impl Parser {
 
         let next = match current {
             Some(current) => next_counter_value(&current),
+            // An empty seed (`{counter:name:}`) is still a seed, so the
+            // counter starts at the empty string, as in Asciidoctor; the next
+            // directive finds no value to advance and starts at `1`.
             None => match seed {
-                Some(seed) if !seed.is_empty() => seed.to_string(),
-                _ => "1".to_string(),
+                Some(seed) => seed.to_string(),
+                None => "1".to_string(),
             },
         };
 
@@ -6164,9 +6298,18 @@ mod tests {
         }
 
         #[test]
-        fn counter_empty_seed_falls_back_to_one() {
+        fn counter_empty_seed_starts_empty() {
+            // Asciidoctor's `Document#counter` takes any seed it is given,
+            // the empty one included; the next advance finds an empty value
+            // and starts over at `1`.
             let p = Parser::default();
-            assert_eq!(p.counter("c", Some("")), "1");
+            assert_eq!(p.counter("c", Some("")), "");
+            assert_eq!(
+                p.attribute_value("c"),
+                InterpretedValue::Value(String::new())
+            );
+            assert_eq!(p.counter("c", Some("")), "");
+            assert_eq!(p.counter("c", None), "1");
         }
     }
 

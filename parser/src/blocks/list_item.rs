@@ -3,10 +3,10 @@ use crate::{
     attributes::Attrlist,
     blocks::{
         Block, ChildBlocks, CommonMetadata, CompoundDelimitedBlock, ContentModel, IsBlock,
-        IsBlockSealed, ListBlock, ListItemMarker, RawDelimitedBlock, SimpleBlock,
+        IsBlockSealed, ListBlock, ListItemMarker, RawDelimitedBlock, SimpleBlock, TableBlock,
         block::BlockParseOutcome,
         metadata::{BlockMetadata, FollowsMarker, MetadataContext},
-        simple::is_block_attribute_line,
+        simple::{is_block_attribute_line, starts_block_below_description_text},
     },
     content::Content,
     internal::debug::DebugSliceReference,
@@ -134,6 +134,10 @@ impl<'src> ListItem<'src> {
 
         let mut has_empty_principal_text = false;
 
+        // `true` if a description-list item's own text ended at a line that
+        // starts a block of its own; see below.
+        let mut description_text_ends_at_block = false;
+
         let mut next = if let Some(simple_block_mi) = simple_block_for_list_item {
             // If the principal text is present but renders empty (e.g. from an
             // `{empty}` attribute reference), the node for the principal text
@@ -149,6 +153,18 @@ impl<'src> ListItem<'src> {
             } else {
                 blocks.push(Block::Simple(simple_block_mi.item));
             }
+
+            // Asciidoctor reads the lines below a description-list item's own
+            // text as a block of their own, so a line there that starts a block
+            // other than a paragraph (such as `NOTE: x`, or a title above a
+            // nested list) is read into this item as that block, as if a
+            // continuation had attached it.
+            description_text_ends_at_block = matches!(marker, ListItemMarker::DefinedTerm { .. })
+                && starts_block_below_description_text(
+                    simple_block_mi.after,
+                    parser,
+                    &list_markers_including_peer,
+                );
 
             simple_block_mi.after
         } else if matches!(marker, ListItemMarker::DefinedTerm { .. }) {
@@ -193,6 +209,7 @@ impl<'src> ListItem<'src> {
                 }
             } else if RawDelimitedBlock::is_valid_delimiter(&next_line_mi.item)
                 || CompoundDelimitedBlock::is_valid_delimiter(&next_line_mi.item)
+                || TableBlock::is_table_delimiter(&next_line_mi.item)
             {
                 // Delimited block breaks the list.
                 marker_mi.after
@@ -252,9 +269,14 @@ impl<'src> ListItem<'src> {
         // separates it from the next line. Asciidoctor reads that line into
         // this item too, as it does every line up to a blank line or another
         // list boundary, so it needn't be indented or reintroduced with a `+`.
-        let mut directly_below_attached_block = false;
+        let mut directly_below_attached_block = description_text_ends_at_block;
 
         let mut had_content_starting_with_plus = false;
+
+        // `true` if the previous line was a document attribute entry read while
+        // a continuation was active. A `+` directly below it is a continuation
+        // again (rather than a second, adjacent `+`), as in Asciidoctor.
+        let mut directly_below_attached_attribute_entry = false;
 
         // `true` if the previous line was a blank line that this (outermost
         // description-list) item keeps, together with the attribute or anchor
@@ -272,6 +294,8 @@ impl<'src> ListItem<'src> {
             let next_line_mi: MatchedItem<'_, Span<'_>> = next.take_normalized_line();
             let is_attached = continuation_active || directly_below_attached_comment;
             directly_below_attached_comment = false;
+            let after_attached_attribute_entry = directly_below_attached_attribute_entry;
+            directly_below_attached_attribute_entry = false;
             let below_block = directly_below_block;
             directly_below_block = false;
 
@@ -287,11 +311,12 @@ impl<'src> ListItem<'src> {
 
             // Don't consume `+` as continuation if:
             // - A continuation is already active (consecutive `+` - second one
-            //   becomes content)
+            //   becomes content), unless only an attribute entry has been read
+            //   since it was
             // - We've already had a block that started with `+` as content
             //   (trailing `+` markers)
             if next_line_mi.item.data() == "+"
-                && !continuation_active
+                && (!continuation_active || after_attached_attribute_entry)
                 && !had_content_starting_with_plus
             {
                 next = next_line_mi.after;
@@ -301,6 +326,22 @@ impl<'src> ListItem<'src> {
             }
 
             if next_line_mi.item.data().is_empty() {
+                // An active continuation survives a single blank line, as in
+                // Asciidoctor's `read_lines_for_list_item`: the block below it
+                // is still attached to this item. A second blank line ends the
+                // continuation (handled below).
+                if continuation_active
+                    && !next_line_mi
+                        .after
+                        .take_normalized_line()
+                        .item
+                        .data()
+                        .is_empty()
+                {
+                    next = next_line_mi.after;
+                    continue;
+                }
+
                 let after_blanks = next.discard_empty_lines();
 
                 // A blank line that genuinely separates this item's content
@@ -319,6 +360,19 @@ impl<'src> ListItem<'src> {
                 // continuation marker likewise keeps such metadata as part of
                 // this item.
                 if !continuation_active && (!blocks.is_empty() || has_empty_principal_text) {
+                    // A callout list is not one of the list types that nest
+                    // after a blank line (Asciidoctor's
+                    // `NESTABLE_LIST_CONTEXTS`), so one that begins below the
+                    // blank lines ends this list, and every list it is nested
+                    // in, unless it continues a callout list in the hierarchy.
+                    if starts_unnested_callout_list(
+                        after_blanks,
+                        &list_markers_including_peer,
+                        parser,
+                    ) {
+                        break;
+                    }
+
                     let following_metadata =
                         BlockMetadata::parse(after_blanks, metadata_context, parser).item;
 
@@ -609,6 +663,7 @@ impl<'src> ListItem<'src> {
                 let next_block_line = metadata.item.block_start.take_normalized_line().item;
                 if RawDelimitedBlock::is_valid_delimiter(&next_block_line)
                     || CompoundDelimitedBlock::is_valid_delimiter(&next_block_line)
+                    || TableBlock::is_table_delimiter(&next_block_line)
                 {
                     break;
                 }
@@ -759,6 +814,7 @@ impl<'src> ListItem<'src> {
                 // continuation logic. Keep continuation_active
                 // and next_block_must_be_indented unchanged.
                 directly_below_attached_comment = is_attached;
+                directly_below_attached_attribute_entry = continuation_active;
             } else if is_comment_only && continuation_active {
                 // A comment uses up the continuation, but a block directly
                 // below the comment still attaches to this item. (If a blank
@@ -936,6 +992,27 @@ fn extend_metadata_past_empty_lines<'src>(
         follows_marker: FollowsMarker::Nothing,
         attribute_entries: vec![],
     }
+}
+
+/// Returns `true` if `source` begins with an unindented callout list item
+/// whose marker matches none of the `list_markers` in the hierarchy.
+///
+/// An indented `<1>` line is not a callout list item in Asciidoctor
+/// (`CalloutListRx` is anchored at the start of the line), so it is left to
+/// the other checks.
+fn starts_unnested_callout_list<'src>(
+    source: Span<'src>,
+    list_markers: &[ListItemMarker<'src>],
+    parser: &Parser,
+) -> bool {
+    !source.starts_with(' ')
+        && !source.starts_with('\t')
+        && ListItemMarker::parse(source, parser).is_some_and(|new_item_marker| {
+            matches!(new_item_marker.item, ListItemMarker::Callout(_))
+                && !list_markers
+                    .iter()
+                    .any(|marker| marker.is_match_for(&new_item_marker.item))
+        })
 }
 
 fn description_list_keeps_metadata<'src>(

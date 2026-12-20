@@ -76,6 +76,13 @@ pub(crate) fn quote_subs() -> &'static [QuoteSub] {
 //   looks like the `\b{end-half}` pattern can take its place. (This pattern
 //   requires that a non-word character or end of haystack follow the match
 //   point.)
+// * The constrained monospace sub's look-ahead `(?![#{CC_WORD}"'`])` is wider
+//   than `\b{end-half}`, so its pattern *consumes* the one character after the
+//   closing backtick instead, `(?:\z|[^\w"'`])`, and [`find_matches`] gives
+//   that character back before using the match (see [`trailing_context_len`]).
+//   Matching the character rather than rejecting the match afterward is what
+//   lets the lazy body run on to a later backtick, as the look-ahead does: in
+//   `` `foo`'s value and `bar` `` the span closes at the last backtick.
 // * `#{CC_ALL}` just means any character (`.`).
 // * Replace `#{QuoteAttributeListRxt}` with `\\[([^\\[\\]]+)\\]`. (This seems
 //   preferable to having yet another level of backslash escaping.)
@@ -106,10 +113,13 @@ static QUOTE_SUBS: LazyLock<Vec<QuoteSub>> = LazyLock::new(|| {
             r#"(^|[^\w&;:}])(?:\[([^\[\]]+)\])?"`(\S|\S.*?\S)`"\b{end-half}"#,
         ),
         // '`single-quoted`'
+        //
+        // Unlike its siblings, the boundary class excludes a backtick, as
+        // Asciidoctor's does: `` `'`y`'` `` is monospace, not a quote.
         quote_sub(
             StyleVariant::SingleQuote,
             SpanForm::Constrained,
-            r#"(^|[^\w&;:}])(?:\[([^\[\]]+)\])?'`(\S|\S.*?\S)`'\b{end-half}"#,
+            r#"(^|[^\w&;:`}])(?:\[([^\[\]]+)\])?'`(\S|\S.*?\S)`'\b{end-half}"#,
         ),
         // ``monospaced``
         quote_sub(
@@ -119,13 +129,13 @@ static QUOTE_SUBS: LazyLock<Vec<QuoteSub>> = LazyLock::new(|| {
         ),
         // `monospaced`
         //
-        // NB: We don't have look-ahead in Rust Regex, so we might miss some
-        // edge cases because Ruby's version matches `(?![#{CC_WORD}"'`])`
-        // which is slightly more detailed than our `\b{end-half}`.
+        // Ruby's version ends in the look-ahead `(?![#{CC_WORD}"'`])`, which
+        // the trailing `(?:\z|[^\w"'`])` stands in for by consuming the
+        // character it inspects (see the translation notes above).
         quote_sub(
             StyleVariant::Code,
             SpanForm::Constrained,
-            r#"(^|[^\w&;:"'`}])(?:\[([^\[\]]+)\])?`(\S|\S.*?\S)`\b{end-half}"#,
+            r#"(^|[^\w&;:"'`}])(?:\[([^\[\]]+)\])?`(\S|\S.*?\S)`(?:\z|[^\w"'`])"#,
         ),
         // __emphasis__
         quote_sub(
@@ -1732,157 +1742,147 @@ pub(crate) enum QuoteMatchKind {
     },
 }
 
-/// Drives `sub` over the match string with a look-ahead retry: a rejected
-/// monospace-before-quote match slices the haystack forward and re-searches,
-/// rather than giving up on the level.
-pub(crate) fn find_matches(sub: &QuoteSub, s: &str) -> Vec<QuoteMatch> {
+/// Drives `sub` over the match string `haystack`, left to right, returning
+/// every match its pattern makes there.
+pub(crate) fn find_matches(sub: &QuoteSub, haystack: &str) -> Vec<QuoteMatch> {
     let mut matches = Vec::new();
-
-    // Absolute offset of the current (possibly sliced) haystack within `s`.
-    let mut base = 0usize;
 
     let delim = candidate_needle(sub.variant, sub.form);
     let close = closing_needle(sub.variant, sub.form);
 
-    'retry: loop {
-        let haystack = &s[base..];
-        let bytes = haystack.as_bytes();
-        let mut at = 0usize;
+    let bytes = haystack.as_bytes();
+    let mut at = 0usize;
 
-        // The last position known to hold a closing delimiter a match could
-        // end on ([`next_closer`]). Candidates are visited in ascending
-        // order, so the closer search only ever moves forward, and the whole
-        // scan costs one pass over the haystack however many candidates
-        // consult it.
-        let mut closer: Option<usize> = None;
+    // The last position known to hold a closing delimiter a match could
+    // end on ([`next_closer`]). Candidates are visited in ascending
+    // order, so the closer search only ever moves forward, and the whole
+    // scan costs one pass over the haystack however many candidates
+    // consult it.
+    let mut closer: Option<usize> = None;
 
-        // The bracket positions [`candidate_starts`] reads, maintained
-        // incrementally for the same reason.
-        let mut brackets = BracketTracker::default();
+    // The bracket positions [`candidate_starts`] reads, maintained
+    // incrementally for the same reason.
+    let mut brackets = BracketTracker::default();
 
-        // The candidate scan. Every match of a quote pattern contains its
-        // whole opening delimiter — so instead of handing the whole haystack
-        // to an unanchored search that spends most of its time sweeping text
-        // between constructs, hop between occurrences of that delimiter with
-        // `memmem` and run the pattern **anchored** at each position a match
-        // containing that occurrence could start at ([`candidate_starts`]).
-        // An anchored attempt either matches exactly there or fails within a
-        // few bytes; the gaps are never swept by the regex engine at all.
-        //
-        // Left-to-right order is preserved: candidates are visited in
-        // position order, each candidate's possible starts are tried in
-        // ascending order, and `candidate_starts` enumerates every start a
-        // match could structurally have — including one whose attribute list
-        // *contains* this candidate's bytes, which is the one way a match can
-        // begin well before the delimiter that anchors it.
-        // One searcher for the whole scan rather than one per hop:
-        // `memmem::find` builds a fresh searcher on every call, which over a
-        // long run of candidates costs as much as the searches themselves.
-        let delim_finder = memchr::memmem::Finder::new(delim);
+    // The candidate scan. Every match of a quote pattern contains its
+    // whole opening delimiter — so instead of handing the whole haystack
+    // to an unanchored search that spends most of its time sweeping text
+    // between constructs, hop between occurrences of that delimiter with
+    // `memmem` and run the pattern **anchored** at each position a match
+    // containing that occurrence could start at ([`candidate_starts`]).
+    // An anchored attempt either matches exactly there or fails within a
+    // few bytes; the gaps are never swept by the regex engine at all.
+    //
+    // Left-to-right order is preserved: candidates are visited in
+    // position order, each candidate's possible starts are tried in
+    // ascending order, and `candidate_starts` enumerates every start a
+    // match could structurally have — including one whose attribute list
+    // *contains* this candidate's bytes, which is the one way a match can
+    // begin well before the delimiter that anchors it.
+    // One searcher for the whole scan rather than one per hop:
+    // `memmem::find` builds a fresh searcher on every call, which over a
+    // long run of candidates costs as much as the searches themselves.
+    let delim_finder = memchr::memmem::Finder::new(delim);
 
-        'candidates: while at < haystack.len() {
-            let Some(found) = delim_finder.find(bytes.get(at..).unwrap_or_default()) else {
+    'candidates: while at < haystack.len() {
+        let Some(found) = delim_finder.find(bytes.get(at..).unwrap_or_default()) else {
+            break;
+        };
+
+        let d = at + found;
+
+        // Every match reachable from this candidate opens at `d` or
+        // later and has a non-empty body, so it closes on a delimiter at
+        // or beyond `min`. With no such delimiter left, neither this
+        // candidate nor any later one can match — and without this
+        // check each of them would hand the engine an attempt that
+        // sweeps the lazy body to the end of the haystack before
+        // failing, which is quadratic over a run of unclosed openers
+        // (`*a *a *a …`).
+        let min = d + delim.len() + 1;
+
+        if closer.is_none_or(|c| c < min) {
+            closer = next_closer(sub, haystack, close, min);
+
+            if closer.is_none() {
                 break;
-            };
-
-            let d = at + found;
-
-            // Every match reachable from this candidate opens at `d` or
-            // later and has a non-empty body, so it closes on a delimiter at
-            // or beyond `min`. With no such delimiter left, neither this
-            // candidate nor any later one can match — and without this
-            // check each of them would hand the engine an attempt that
-            // sweeps the lazy body to the end of the haystack before
-            // failing, which is quadratic over a run of unclosed openers
-            // (`*a *a *a …`).
-            let min = d + delim.len() + 1;
-
-            if closer.is_none_or(|c| c < min) {
-                closer = next_closer(sub, haystack, close, min);
-
-                if closer.is_none() {
-                    break;
-                }
             }
-
-            let mut starts = [0usize; 6];
-            let count = candidate_starts(haystack, d, &mut starts, &mut brackets);
-
-            for &start in starts.get(..count).unwrap_or_default() {
-                if start < at {
-                    continue;
-                }
-
-                let input = regex_automata::Input::new(haystack)
-                    .anchored(regex_automata::Anchored::Yes)
-                    .range(start..);
-
-                // Bounds only: the groups are derived from the span below,
-                // so the capture-resolving engine never runs on the hot path.
-                let Some(found) = sub.pattern.search(&input) else {
-                    continue;
-                };
-
-                let whole = found.range();
-                let full = (base + whole.start)..(base + whole.end);
-                let after = &haystack[whole.end..];
-
-                // The monospace-constrained-before-quote look-ahead: reject
-                // and resume a few bytes in, so the following quote can be
-                // recognized.
-                if sub.variant == StyleVariant::Code
-                    && sub.form == SpanForm::Constrained
-                    && after.starts_with(['"', '\'', '`'])
-                {
-                    let matched = &haystack[whole.clone()];
-
-                    let skip = if matched.starts_with('\\') {
-                        2
-                    } else {
-                        matched.chars().next().map_or(1, char::len_utf8)
-                    };
-
-                    base = full.start + skip;
-                    continue 'retry;
-                }
-
-                // The span's own decomposition, with the capture engine as
-                // the cold fallback for a span it cannot decompose; a match
-                // neither can read (possible only for a synthetic pattern
-                // whose body group can sit out a match — no shared quote
-                // pattern's can) is skipped rather than mis-shaped.
-                let Some(groups) = derive_groups(sub, haystack, whole.clone())
-                    .or_else(|| derive_via_captures(sub, haystack, start))
-                else {
-                    continue;
-                };
-
-                if let Some(m) = classify_match(sub, haystack, &whole, &groups, base) {
-                    matches.push(QuoteMatch { full, kind: m });
-                } else {
-                    matches.push(QuoteMatch {
-                        full,
-                        kind: QuoteMatchKind::Unescape,
-                    });
-                }
-
-                // Every accepted match extends past `d` (its own delimiter
-                // sits at or beyond it), so the cursor always advances; `max`
-                // spells the guarantee out rather than trusting it.
-                at = whole.end.max(at + 1);
-                continue 'candidates;
-            }
-
-            // No match can start at any position this candidate allows; move
-            // to the next occurrence of the delimiter (which may overlap this
-            // one from `d + 1` on — `***` holds two occurrences of `**`).
-            at = d + 1;
         }
 
-        break;
+        let mut starts = [0usize; 6];
+        let count = candidate_starts(haystack, d, &mut starts, &mut brackets);
+
+        for &start in starts.get(..count).unwrap_or_default() {
+            if start < at {
+                continue;
+            }
+
+            let input = regex_automata::Input::new(haystack)
+                .anchored(regex_automata::Anchored::Yes)
+                .range(start..);
+
+            // Bounds only: the groups are derived from the span below,
+            // so the capture-resolving engine never runs on the hot path.
+            let Some(found) = sub.pattern.search(&input) else {
+                continue;
+            };
+
+            // A character the pattern consumed only to inspect it (the
+            // stand-in for a look-ahead) is not part of the match.
+            let mut whole = found.range();
+            whole.end -= trailing_context_len(sub, haystack.get(whole.clone()).unwrap_or_default());
+
+            // The span's own decomposition, with the capture engine as
+            // the cold fallback for a span it cannot decompose; a match
+            // neither can read (possible only for a synthetic pattern
+            // whose body group can sit out a match — no shared quote
+            // pattern's can) is skipped rather than mis-shaped.
+            let Some(groups) = derive_groups(sub, haystack, whole.clone())
+                .or_else(|| derive_via_captures(sub, haystack, start))
+            else {
+                continue;
+            };
+
+            matches.push(QuoteMatch {
+                full: whole.clone(),
+                kind: classify_match(sub, haystack, &whole, &groups)
+                    .unwrap_or(QuoteMatchKind::Unescape),
+            });
+
+            // Every accepted match extends past `d` (its own delimiter
+            // sits at or beyond it), so the cursor always advances; `max`
+            // spells the guarantee out rather than trusting it.
+            at = whole.end.max(at + 1);
+            continue 'candidates;
+        }
+
+        // No match can start at any position this candidate allows; move
+        // to the next occurrence of the delimiter (which may overlap this
+        // one from `d + 1` on — `***` holds two occurrences of `**`).
+        at = d + 1;
     }
 
     matches
+}
+
+/// How many bytes at the end of `matched` (a match of `sub`'s pattern) are
+/// trailing context rather than match: the one character the constrained
+/// monospace pattern consumes after its closing backtick in place of
+/// Asciidoctor's `(?![#{CC_WORD}"'`])` look-ahead, or nothing when the match
+/// ends on that backtick itself (the `\z` alternative) and for every other
+/// sub.
+///
+/// The consumed character can never be a backtick (the class excludes it), so
+/// a match that ends on one ended on its own closing delimiter.
+pub(crate) fn trailing_context_len(sub: &QuoteSub, matched: &str) -> usize {
+    if sub.variant == StyleVariant::Code
+        && sub.form == SpanForm::Constrained
+        && !matched.ends_with('`')
+    {
+        matched.chars().next_back().map_or(0, char::len_utf8)
+    } else {
+        0
+    }
 }
 
 /// `sub`'s **whole opening** delimiter — the literal byte string every match
@@ -2123,8 +2123,12 @@ fn derive_via_captures(sub: &QuoteSub, haystack: &str, start: usize) -> Option<D
 /// sub's match ends with its closing delimiter, and a constrained sub's body
 /// ends in `\S` and its delimiter is followed by `\b{end-half}`, both of which
 /// are checked here with the engine's own definitions (`char::is_whitespace`
-/// is the same `White_Space` property `\s` reads). Unconstrained bodies have
-/// no edge classes, so for them any occurrence counts.
+/// is the same `White_Space` property `\s` reads). The constrained monospace
+/// sub's delimiter must not be followed by a quote or backtick either (see
+/// [`trailing_context_len`]); without that check every opener before a run of
+/// `` `x`' `` would sweep its lazy body to the end of the haystack.
+/// Unconstrained bodies have no edge classes, so for them any occurrence
+/// counts.
 fn next_closer(sub: &QuoteSub, haystack: &str, close: &[u8], min: usize) -> Option<usize> {
     let bytes = haystack.as_bytes();
     let look = regex_automata::util::look::LookMatcher::new();
@@ -2144,7 +2148,9 @@ fn next_closer(sub: &QuoteSub, haystack: &str, close: &[u8], min: usize) -> Opti
                 .is_some_and(|ch| !ch.is_whitespace())
                 && look
                     .is_word_end_half_unicode(bytes, p + close.len())
-                    .unwrap_or(true))
+                    .unwrap_or(true)
+                && !(sub.variant == StyleVariant::Code
+                    && matches!(bytes.get(p + close.len()), Some(b'"' | b'\'' | b'`'))))
         {
             return Some(p);
         }
@@ -2301,26 +2307,22 @@ fn prev_char_start(haystack: &str, i: usize) -> Option<usize> {
 ///
 /// `groups` is the span decomposition [`derive_groups`] (or its capture
 /// fallback) read for the match — the same offsets the pattern's own capture
-/// groups report. `base` maps a haystack offset back to an absolute offset
-/// in the whole match string.
+/// groups report.
 fn classify_match(
     sub: &QuoteSub,
     h: &str,
     whole: &std::ops::Range<usize>,
     groups: &DerivedGroups,
-    base: usize,
 ) -> Option<QuoteMatchKind> {
-    let abs = |r: std::ops::Range<usize>| (base + r.start)..(base + r.end);
-
     // The first byte of the match; the escape marker is ASCII, so the byte
     // test and a `starts_with('\\')` over the matched text agree.
     let escaped = h.as_bytes().get(whole.start) == Some(&b'\\');
 
     match sub.form {
         SpanForm::Constrained => {
-            let prefix_end = base + groups.prefix_end;
-            let attrlist = groups.attrlist.clone().map(&abs);
-            let body = abs(groups.body.clone());
+            let prefix_end = groups.prefix_end;
+            let attrlist = groups.attrlist.clone();
+            let body = groups.body.clone();
 
             if escaped {
                 // `\[a]*x*`: the escape keeps `[a]` literal but still wraps the
@@ -2332,7 +2334,7 @@ fn classify_match(
                     // capture through one byte after it.
                     keep_literal: Some((attrlist.start - 1)..(attrlist.end + 1)),
                     body,
-                    construct: (attrlist.end + 1)..(base + whole.end),
+                    construct: (attrlist.end + 1)..whole.end,
                     attrlist: None,
                     variant: style_variant(sub.variant, false),
                     form: SpanForm::Constrained,
@@ -2347,7 +2349,7 @@ fn classify_match(
             // the prefix into one contiguous run of kept text.
             Some(QuoteMatchKind::Wrap {
                 keep_literal: None,
-                construct: prefix_end..(base + whole.end),
+                construct: prefix_end..whole.end,
                 body,
                 attrlist,
                 variant: style_variant(sub.variant, has_attrs),
@@ -2362,13 +2364,13 @@ fn classify_match(
                 return None;
             }
 
-            let attrlist = groups.attrlist.clone().map(&abs);
-            let body = abs(groups.body.clone());
+            let attrlist = groups.attrlist.clone();
+            let body = groups.body.clone();
             let has_attrs = attrlist.is_some();
 
             Some(QuoteMatchKind::Wrap {
                 keep_literal: None,
-                construct: (base + whole.start)..(base + whole.end),
+                construct: whole.clone(),
                 body,
                 attrlist,
                 variant: style_variant(sub.variant, has_attrs),
@@ -3031,15 +3033,6 @@ pub(super) fn source_slice_at<'src>(
     root.slice(start.saturating_sub(base)..end.saturating_sub(base))
 }
 
-/// The [`byte_offset`](Span::byte_offset) of what [`source_slice`] gives for
-/// a range starting at `x` — without slicing `root`, so without the scan of
-/// its prefix that finding a slice's line and column costs. For a caller that
-/// needs only the offset (a key, say), at many places in one level.
-pub(super) fn source_offset(pieces: &[Piece], x: usize, root: Span<'_>) -> usize {
-    let base = root.byte_offset();
-    s_to_src(pieces, x, Bias::Start).clamp(base, base + root.data().len())
-}
-
 /// Maps each of `ranges` back to its source [`Span`] as [`source_slice`]
 /// does, slicing them from `root` in one batch so that many ranges cost one
 /// scan of `root` rather than one each.
@@ -3186,16 +3179,15 @@ pub(crate) fn reference_find_matches(sub: &QuoteSub, s: &str) -> Vec<QuoteMatch>
         .build()
         .unwrap();
 
-    let abs_kind = |caps: &regex::Captures<'_>, base: usize| -> Option<QuoteMatchKind> {
-        let abs = |r: std::ops::Range<usize>| (base + r.start)..(base + r.end);
+    let abs_kind = |caps: &regex::Captures<'_>, end: usize| -> Option<QuoteMatchKind> {
         let whole = caps.get(0).unwrap();
         let escaped = whole.as_str().starts_with('\\');
 
         match sub.form {
             SpanForm::Constrained => {
-                let prefix_end = caps.get(1).map_or(base, |m| base + m.end());
-                let attrlist = caps.get(2).map(|m| abs(m.range()));
-                let body = caps.get(3).map(|m| abs(m.range()))?;
+                let prefix_end = caps.get(1).map_or(whole.start(), |m| m.end());
+                let attrlist = caps.get(2).map(|m| m.range());
+                let body = caps.get(3).map(|m| m.range())?;
 
                 if escaped {
                     let attrlist = attrlist?;
@@ -3203,7 +3195,7 @@ pub(crate) fn reference_find_matches(sub: &QuoteSub, s: &str) -> Vec<QuoteMatch>
                     return Some(QuoteMatchKind::Wrap {
                         keep_literal: Some((attrlist.start - 1)..(attrlist.end + 1)),
                         body,
-                        construct: (attrlist.end + 1)..(base + whole.end()),
+                        construct: (attrlist.end + 1)..end,
                         attrlist: None,
                         variant: style_variant(sub.variant, false),
                         form: crate::inlines::SpanForm::Constrained,
@@ -3214,7 +3206,7 @@ pub(crate) fn reference_find_matches(sub: &QuoteSub, s: &str) -> Vec<QuoteMatch>
 
                 Some(QuoteMatchKind::Wrap {
                     keep_literal: None,
-                    construct: prefix_end..(base + whole.end()),
+                    construct: prefix_end..end,
                     body,
                     attrlist,
                     variant: style_variant(sub.variant, has_attrs),
@@ -3227,13 +3219,13 @@ pub(crate) fn reference_find_matches(sub: &QuoteSub, s: &str) -> Vec<QuoteMatch>
                     return None;
                 }
 
-                let attrlist = caps.get(1).map(|m| abs(m.range()));
-                let body = caps.get(2).map(|m| abs(m.range()))?;
+                let attrlist = caps.get(1).map(|m| m.range());
+                let body = caps.get(2).map(|m| m.range())?;
                 let has_attrs = attrlist.is_some();
 
                 Some(QuoteMatchKind::Wrap {
                     keep_literal: None,
-                    construct: (base + whole.start())..(base + whole.end()),
+                    construct: whole.start()..end,
                     body,
                     attrlist,
                     variant: style_variant(sub.variant, has_attrs),
@@ -3244,42 +3236,23 @@ pub(crate) fn reference_find_matches(sub: &QuoteSub, s: &str) -> Vec<QuoteMatch>
     };
 
     let mut matches = Vec::new();
-    let mut base = 0usize;
+    let mut from = 0usize;
 
-    'retry: loop {
-        let haystack = &s[base..];
+    // `captures_iter` would resume after the whole match, including the
+    // trailing context character the constrained monospace pattern consumes
+    // only to inspect it (see [`trailing_context_len`]); resume where the
+    // match proper ends instead, as a look-ahead would.
+    while let Some(caps) = pattern.captures_at(s, from) {
+        let whole = caps.get(0).unwrap();
+        let end = whole.end() - trailing_context_len(sub, whole.as_str());
 
-        for caps in pattern.captures_iter(haystack) {
-            let whole = caps.get(0).unwrap();
+        let full = whole.start()..end;
+        let kind = abs_kind(&caps, end).unwrap_or(QuoteMatchKind::Unescape);
 
-            let full = (base + whole.start())..(base + whole.end());
-            let after = &haystack[whole.end()..];
+        matches.push(QuoteMatch { full, kind });
 
-            if sub.variant == StyleVariant::Code
-                && sub.form == SpanForm::Constrained
-                && after.starts_with(['"', '\'', '`'])
-            {
-                let skip = if whole.as_str().starts_with('\\') {
-                    2
-                } else {
-                    whole.as_str().chars().next().map_or(1, char::len_utf8)
-                };
-
-                base = full.start + skip;
-                continue 'retry;
-            }
-
-            if let Some(kind) = abs_kind(&caps, base) {
-                matches.push(QuoteMatch { full, kind });
-            } else {
-                matches.push(QuoteMatch {
-                    full,
-                    kind: QuoteMatchKind::Unescape,
-                });
-            }
-        }
-
-        break;
+        // Every match is non-empty, so this always moves forward.
+        from = end.max(from + 1);
     }
 
     matches
@@ -4614,8 +4587,8 @@ mod tests {
             "foo \\_bar_",
             "x \\`code`",
             "word \\#m#",
-            // Monospace-constrained followed by a quote character triggers the
-            // look-ahead retry.
+            // Monospace-constrained followed by a quote character cannot close
+            // there (the look-ahead), and closes on a later backtick if any.
             "a `b`\" c",
             "x `y`' z",
             "\\`m`\" n",
@@ -6188,6 +6161,67 @@ mod tests {
     }
 
     #[test]
+    fn constrained_monospace_closes_past_a_backtick_followed_by_a_quote_issue_1665() {
+        // Asciidoctor's constrained monospace pattern ends in the look-ahead
+        // `(?![\p{Word}"'`])` behind a lazy body, so a closing backtick
+        // followed by a quote or another backtick is passed over for a later
+        // one rather than giving up on the opening backtick. Each expectation
+        // is Asciidoctor 2.0.26's own rendering through the whole inline
+        // pipeline.
+        for (source, expected) in [
+            (
+                "The `foo`'s value and `bar` here.",
+                "The <code>foo&#8217;s value and `bar</code> here.",
+            ),
+            ("`a`'s and `b`.", "<code>a&#8217;s and `b</code>."),
+            (
+                "`a`'s\nnext `b` line",
+                "<code>a&#8217;s\nnext `b</code> line",
+            ),
+            ("`a`\"b` c", "<code>a`\"b</code> c"),
+            ("`a``b` c", "<code>a``b</code> c"),
+            // No later backtick to close on: nothing is wrapped, and the
+            // `` `' `` is then a typographic apostrophe.
+            ("`a`'s", "`a&#8217;s"),
+            ("\\`code`\" n", "\\`code`\" n"),
+            // The double-backslash escape of unconstrained monospace: the
+            // unconstrained pass unescapes the inner pair, and the constrained
+            // pass then reads the outer backslash as escaping the rest.
+            ("\\\\``not mono``", "``not mono``"),
+        ] {
+            let nodes = build_src(Span::new(source));
+
+            assert_eq!(
+                fold_html(&nodes, &HtmlInlineRenderer::new()),
+                expected,
+                "{source:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_single_quoted_span_cannot_open_right_after_a_backtick_issue_1669_item_8() {
+        // Asciidoctor's single-quote pattern excludes a backtick from its
+        // boundary class, so `` `'`y`'` `` is a monospace span holding the
+        // quote marks rather than a monospace span around a single-quoted
+        // one. Each expectation is Asciidoctor 2.0.26's own rendering.
+        for (source, expected) in [
+            ("`'`y`'`", "<code>'`y&#8217;</code>"),
+            ("x `'`y`'`", "x <code>'`y&#8217;</code>"),
+            ("'`y`'", "&#8216;y&#8217;"),
+            ("x '`y`' z", "x &#8216;y&#8217; z"),
+        ] {
+            let nodes = build_src(Span::new(source));
+
+            assert_eq!(
+                fold_html(&nodes, &HtmlInlineRenderer::new()),
+                expected,
+                "{source:?}"
+            );
+        }
+    }
+
+    #[test]
     fn a_run_of_unclosed_openers_is_scanned_in_linear_time() {
         // Each unclosed opener used to hand the engine an anchored attempt
         // that swept its lazy body to the end of the haystack before failing
@@ -6199,6 +6233,9 @@ mod tests {
 
         for unit in [
             "*a ", "_a ", "`a ", "#a ", "\"`a ", "*a b\n", "*a*a ", "[*a ",
+            // A monospace closer followed by a quote is no closer at all, so
+            // the scan must not hand every opener before it to the engine.
+            "`a`' ", "`a`\" ",
         ] {
             assert_roughly_linear(&format!("runs of {unit:?}"), 10_000, |n| {
                 let text = unit.repeat(n);

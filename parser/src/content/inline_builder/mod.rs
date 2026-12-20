@@ -576,7 +576,7 @@ pub(crate) fn build_from_value<'src>(
 /// [`passthrough_text`](passthrough_step::passthrough_text)) — so this is also
 /// exactly the set of groups whose builds can recurse.
 pub(super) fn extracts_passthroughs(group: &SubstitutionGroup) -> bool {
-    group.steps().contains(&SubstitutionStep::Macros) || group == &SubstitutionGroup::Header
+    group.steps().contains(&SubstitutionStep::Macros)
 }
 
 /// Builds the inline tree from an already-computed content **value** under the
@@ -586,8 +586,12 @@ pub(super) fn extracts_passthroughs(group: &SubstitutionGroup) -> bool {
 ///
 /// - Passthrough (and, with it, inline-STEM) extraction runs first, ahead of
 ///   every step, **iff** the group's steps include
-///   [`Macros`](SubstitutionStep::Macros) or the group is
-///   [`Header`](SubstitutionGroup::Header).
+///   [`Macros`](SubstitutionStep::Macros), as in Asciidoctor's `apply_subs`. So
+///   the [`Header`](SubstitutionGroup::Header) group does not extract them:
+///   Asciidoctor's header substitutions are special characters and attribute
+///   references only, and a `pass:[…]` or `++…++` in an attribute entry's value
+///   stays literal text (only a value that is *entirely* a `pass:` macro is
+///   special, and the attribute entry handles that itself).
 /// - Each of the group's [`steps()`](SubstitutionGroup::steps) then runs in the
 ///   group's own order, each recast as its node transducer. The
 ///   [`Macros`](SubstitutionStep::Macros) step runs [`apply_macros`] and then
@@ -2098,8 +2102,8 @@ mod tests {
     /// The group-aware entry point ([`build_for_group`]) against the real
     /// pipeline, for the substitution groups whose step lists differ from
     /// [`SubstitutionGroup::Normal`] — pinning both the per-group step
-    /// selection and the passthrough-extraction gate (`Macros` in the steps,
-    /// or the `Header` group), which mirror `run_pipeline`'s own.
+    /// selection and the passthrough-extraction gate (`Macros` in the steps),
+    /// which mirror `run_pipeline`'s own.
     mod build_for_group {
         #![allow(clippy::panic)]
         #![allow(clippy::unwrap_used)]
@@ -2182,20 +2186,19 @@ mod tests {
         }
 
         #[test]
-        fn header_group_extracts_passthroughs_and_expands_attributes() {
+        fn header_group_does_not_extract_passthroughs_and_expands_attributes() {
             // The header group runs special characters and attribute
-            // references only — but, uniquely among the non-`Macros` groups,
-            // it *does* extract passthroughs (`run_pipeline`'s own gate).
-            let source = "v pass:[<raw>] {product} *plain* < end";
+            // references only, like Asciidoctor's `HEADER_SUBS`. With no
+            // `Macros` step it extracts no passthroughs either, so a
+            // `pass:[…]` or `++…++` stays literal text (#1661).
+            let source = "v pass:[<raw>] C++ and C++11 {product} *plain* < end";
             let parser = parser_with_product();
             let nodes = build_group(&SubstitutionGroup::Header, source, &parser);
 
-            // The pass macro was extracted (a `Raw` leaf) …
+            // No passthrough was extracted …
             assert!(
-                nodes.iter().any(
-                    |n| matches!(n, InlineNode::Raw { value, .. } if value.as_ref() == "<raw>")
-                ),
-                "expected the pass macro's Raw leaf: {nodes:?}"
+                !nodes.iter().any(|n| matches!(n, InlineNode::Raw { .. })),
+                "a pass macro must stay literal for the header group: {nodes:?}"
             );
 
             // … the attribute reference expanded …

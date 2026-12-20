@@ -608,7 +608,7 @@
 "[Custom([])] xref:sec[a *bold* c,role=hl] and a < b"	"xref:sec[a *bold* c,role=hl] and a < b"
 "[Custom([])] xref:sec[a *bold* c] and a < b"	"xref:sec[a *bold* c] and a < b"
 "[Custom([])] xref:sec[{product} &lt; y,role=hl] here"	"xref:sec[{product} &lt; y,role=hl] here"
-"[Header] v pass:[<raw>] {product} *plain* < end"	"v <raw> Widget *plain* &lt; end"
+"[Header] v pass:[<raw>] C++ and C++11 {product} *plain* < end"	"v pass:[&lt;raw&gt;] C++ and C++11 Widget *plain* &lt; end"
 "[None] \"``end points``\" and a < b"	"\"``end points``\" and a < b"
 "[None] \"`a`\"`code` and a < b"	"\"`a`\"`code` and a < b"
 "[None] &"	"&"

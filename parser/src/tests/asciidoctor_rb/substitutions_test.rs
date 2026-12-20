@@ -7133,16 +7133,36 @@ mod macros {
         //!
         //! These were previously stubbed (un-ported Ruby) because index terms
         //! weren't implemented. The crate targets HTML5 output, which never
-        //! builds an index catalog, so the original `catalog[:indexterms]`
-        //! assertions (commented out even in Ruby) and the DocBook-only
-        //! `see`/`see-also` cases are intentionally omitted. What remains is
-        //! the inline rendering each macro produces: a concealed term
-        //! (`indexterm:[…]` / `(((…)))`) disappears, and a flow term
-        //! (`indexterm2:[…]` / `((…))`) leaves its primary term in the text.
+        //! builds an index catalog, so the DocBook-only `see`/`see-also` cases
+        //! are intentionally omitted. What remains is the inline rendering
+        //! each macro produces: a concealed term (`indexterm:[…]` / `(((…)))`)
+        //! disappears, and a flow term (`indexterm2:[…]` / `((…))`) leaves its
+        //! primary term in the text. Where the Ruby test has a (commented-out)
+        //! `catalog[:indexterms]` assertion, the same levels are checked
+        //! against each node's `IndexTerm::terms`.
 
         use crate::tests::prelude::*;
 
         const SENTENCE: &str = "The tiger (Panthera tigris) is the largest cat species.";
+
+        /// The `terms` of every index term in the document's paragraphs, in
+        /// document order — the crate's counterpart to the Ruby suite's
+        /// (commented-out) `catalog[:indexterms]` assertions.
+        fn index_terms(doc: &crate::Document) -> Vec<Vec<String>> {
+            doc.descendant_blocks()
+                .filter_map(|block| match block {
+                    crate::blocks::Block::Simple(simple) => Some(simple.content()),
+                    _ => None,
+                })
+                .flat_map(|content| content.inlines().to_vec())
+                .filter_map(|node| match node {
+                    crate::inlines::InlineNode::IndexTerm(term) => {
+                        Some(term.terms.iter().map(|t| t.to_string()).collect())
+                    }
+                    _ => None,
+                })
+                .collect()
+        }
 
         #[test]
         fn concealed_macro_with_primary_term() {
@@ -7168,6 +7188,7 @@ mod macros {
             for macro_ in ["indexterm:[Tigers]", "(((Tigers)))"] {
                 let doc = Parser::default().parse(&format!("{SENTENCE}\n{macro_}"));
                 assert_eq!(rendered_paragraphs(&doc), &[format!("{SENTENCE}\n")]);
+                assert_eq!(index_terms(&doc), [["Tigers"]]);
             }
         }
 
@@ -7195,6 +7216,7 @@ mod macros {
             for macro_ in ["indexterm:[Big cats, Tigers]", "(((Big cats, Tigers)))"] {
                 let doc = Parser::default().parse(&format!("{SENTENCE}\n{macro_}"));
                 assert_eq!(rendered_paragraphs(&doc), &[format!("{SENTENCE}\n")]);
+                assert_eq!(index_terms(&doc), [["Big cats", "Tigers"]]);
             }
         }
 
@@ -7225,6 +7247,10 @@ mod macros {
             ] {
                 let doc = Parser::default().parse(&format!("{SENTENCE}\n{macro_}"));
                 assert_eq!(rendered_paragraphs(&doc), &[format!("{SENTENCE}\n")]);
+                assert_eq!(
+                    index_terms(&doc),
+                    [["Big cats", "Tigers", "Panthera tigris"]]
+                );
             }
         }
 
@@ -7252,6 +7278,7 @@ mod macros {
             for macro_ in ["indexterm:[Panthera\ntigris]", "(((Panthera\ntigris)))"] {
                 let doc = Parser::default().parse(&format!("{SENTENCE}\n{macro_}"));
                 assert_eq!(rendered_paragraphs(&doc), &[format!("{SENTENCE}\n")]);
+                assert_eq!(index_terms(&doc), [["Panthera tigris"]]);
             }
         }
 
@@ -7305,6 +7332,7 @@ mod macros {
                 rendered_paragraphs(&doc),
                 &["National Institute of Science and Technology (NIST)"]
             );
+            assert_eq!(index_terms(&doc), [["NIST"]]);
         }
 
         #[test]
@@ -7352,6 +7380,7 @@ mod macros {
                     rendered_paragraphs(&doc),
                     &["Tigers are big, scary cats.\n"]
                 );
+                assert_eq!(index_terms(&doc), [["Tigers", "[Big], scary cats"]]);
             }
         }
 
@@ -7377,9 +7406,15 @@ mod macros {
             // 'normal substitutions are performed on an index term macro'
             // The concealed term renders nothing regardless of inner
             // formatting.
+            //
+            // Ruby's (commented-out) catalog assertion expects the level
+            // `<strong>Tigers</strong>`. That markup exists only at fold time
+            // in this crate, and a concealed term has no `children` to carry
+            // it, so its `terms` is empty instead (see `IndexTerm::terms`).
             for macro_ in ["indexterm:[*Tigers*]", "(((*Tigers*)))"] {
                 let doc = Parser::default().parse(&format!("{SENTENCE}\n{macro_}"));
                 assert_eq!(rendered_paragraphs(&doc), &[format!("{SENTENCE}\n")]);
+                assert_eq!(index_terms(&doc), [Vec::<String>::new()]);
             }
         }
 
@@ -7405,6 +7440,7 @@ mod macros {
             let doc =
                 Parser::default().parse(&format!("{SENTENCE}\n(((Tigers)))\n(((Animals,Cats)))"));
             assert_eq!(rendered_paragraphs(&doc), &[format!("{SENTENCE}\n\n")]);
+            assert_eq!(index_terms(&doc), [vec!["Tigers"], vec!["Animals", "Cats"]]);
         }
 
         #[test]
@@ -7429,6 +7465,7 @@ mod macros {
             let doc =
                 Parser::default().parse(&format!("{SENTENCE}\n(((Tiger (Panthera tigris))))"));
             assert_eq!(rendered_paragraphs(&doc), &[format!("{SENTENCE}\n")]);
+            assert_eq!(index_terms(&doc), [["Tiger (Panthera tigris)"]]);
         }
 
         #[test]
@@ -7820,7 +7857,10 @@ mod macros {
     //   analogue (concealed term renders nothing).
     // - 'should honor secondary and tertiary index terms when primary index
     //   term is quoted and contains equals sign': DocBook backend not
-    //   supported; asserts <indexterm> primary/secondary/tertiary markup.
+    //   supported; asserts <indexterm> primary/secondary/tertiary markup. The
+    //   levels themselves (`IndexTerm::terms`) are checked for both inputs by
+    //   `concealed_terms_record_the_levels_asciidoctor_reads` in
+    //   `content/inline_builder/macros/indexterm.rs`.
     non_normative!(
         r#"
     test 'should parse concealed index term macro with see and seealso' do
