@@ -9,10 +9,12 @@ use crate::{
     document::{
         Attribute, Author, AuthorLine, InterpretedValue, RefType, RevisionLine,
         is_attribute_entry_pass_macro, set_author_metadata, set_author_metadata_keeping,
+        title_freeze::{self, RecomputableDocumentTitle, RecomputableTitle, Resolution},
+        title_refs::DocumentReference,
     },
     inlines::InlineNode,
     internal::{debug::DebugSliceReference, opaque_iter::opaque_slice_iter},
-    parser::{DeferredWarning, remap_attr_name},
+    parser::{DeferredWarning, InlineRenderer, ReferenceWarnings, remap_attr_name},
     span::MatchedItem,
     strings::CowStr,
     warnings::{MatchAndWarnings, Warning, WarningKind},
@@ -35,10 +37,37 @@ opaque_slice_iter! {
 ///
 /// `Parsed` is built from a `= Title` line. `ResolvedText` comes from a
 /// `:doctitle:` entry: no substitution ran for it, so it has no tree.
-#[derive(Clone, Debug, Eq, PartialEq)]
-enum TitleValue<'src> {
+#[derive(Clone, Debug, Eq, Hash, PartialEq)]
+pub(crate) enum TitleValue<'src> {
     Parsed(Content<'src>),
     ResolvedText(String),
+}
+
+impl TitleValue<'_> {
+    /// The title's text: its rendering, for a parsed title.
+    pub(crate) fn text(&self) -> &str {
+        match self {
+            Self::Parsed(content) => content.rendered_str(),
+            Self::ResolvedText(text) => text,
+        }
+    }
+}
+
+/// What a document title that holds a cross-reference keeps, so that
+/// resolving the reference can bring the values derived from the title up to
+/// date (see [`Header::install_resolved_title`]).
+#[derive(Clone, Debug, Eq, PartialEq)]
+struct ResolvableTitle {
+    /// The subtitle separator the title was partitioned at, with its space.
+    separator: String,
+
+    /// Whether [`Header::doctitle`] is the title, which it is unless a
+    /// `title` attribute entry overrides it.
+    doctitle_follows_title: bool,
+
+    /// What a reference to the document that shows the title is recognized
+    /// by.
+    reference: DocumentReference,
 }
 
 /// An AsciiDoc document may begin with a document header. The document header
@@ -51,6 +80,7 @@ pub struct Header<'src> {
     doctitle: Option<String>,
     main_title: Option<String>,
     subtitle: Option<String>,
+    resolvable_title: Option<ResolvableTitle>,
     id: Option<String>,
     roles: Vec<String>,
     attributes: Vec<Attribute<'src>>,
@@ -593,9 +623,11 @@ impl<'src> Header<'src> {
         // and an optional subtitle. This happens after the header has
         // been fully parsed so that a `title-separator` attribute takes
         // effect even when it is defined below the document title line.
+        let separator = title_separator(parser);
+
         let (main_title, subtitle) = match &title {
             Some(title) => {
-                let (main_title, subtitle) = partition_title(title, parser);
+                let (main_title, subtitle) = partition_title(title, &separator);
                 (Some(main_title), subtitle)
             }
             None => (None, None),
@@ -632,6 +664,73 @@ impl<'src> Header<'src> {
             let _ = parser.register_ref(doc_id, reftext.as_deref(), RefType::Section);
         }
 
+        // A title that holds a cross-reference is rendered with the reference
+        // unresolved until the whole document has been parsed; resolution
+        // installs the resolved one (see `install_resolved_title`). What a
+        // reference to the document shows is recognized here, by the title it
+        // was given as parsed, so resolution can give it the resolved one.
+        //
+        // The title of an AsciiDoc table cell's nested document is not the
+        // document's: a reference to the document as a whole names the
+        // outermost one, and a cell title is resolved on its own, like any
+        // other content of the cell (see `AsciiDocCell`).
+        let resolvable_title = title_content
+            .as_ref()
+            .filter(|content| content.deferred_parts().is_some())
+            .map(|content| {
+                let reftext = parser
+                    .attribute_value("reftext")
+                    .as_str()
+                    .is_some_and(|reftext| !reftext.is_empty());
+
+                let outermost = parser.nested_document_depth == 0;
+
+                // The ID registered above shows the title when nothing took
+                // its place: no `reftext`, and no `title` entry overriding
+                // `doctitle`. The text that `<<#>>` shows is the one
+                // `this_document_reference` builds.
+                let doctitle_follows_title =
+                    matches!(&*parser.attribute_value("title"), InterpretedValue::Unset);
+
+                let reference = DocumentReference {
+                    id: id
+                        .clone()
+                        .filter(|_| outermost && !reftext && doctitle_follows_title),
+                    self_reference_text: parser
+                        .reference_title()
+                        .filter(|_| outermost && !reftext)
+                        .map(|title| sanitize_title(&title)),
+                };
+
+                // Only the outermost document's title is the one a reference
+                // to the document demands while the document is parsed.
+                if outermost
+                    && let Some((deferred, snapshot)) = content
+                        .to_owned_title(parser)
+                        .deferred_parts()
+                        .zip(content.render_snapshot())
+                {
+                    title_freeze::register_document_title(
+                        parser,
+                        RecomputableDocumentTitle {
+                            title: RecomputableTitle {
+                                block: deferred.block.to_vec(),
+                                footnote: deferred.footnote.to_vec(),
+                                template: deferred.template.to_vec(),
+                                render_snapshot: snapshot.clone(),
+                            },
+                            reference: reference.clone(),
+                        },
+                    );
+                }
+
+                ResolvableTitle {
+                    separator,
+                    doctitle_follows_title,
+                    reference,
+                }
+            });
+
         let title = match title_content {
             Some(content) => Some(TitleValue::Parsed(content)),
             None => title.map(TitleValue::ResolvedText),
@@ -645,6 +744,7 @@ impl<'src> Header<'src> {
                     doctitle,
                     main_title,
                     subtitle,
+                    resolvable_title,
                     id,
                     roles,
                     attributes,
@@ -687,11 +787,71 @@ impl<'src> Header<'src> {
     /// [`subtitle`]: Self::subtitle
     /// [`main_title`]: Self::main_title
     pub fn title(&self) -> Option<&str> {
+        self.title.as_ref().map(TitleValue::text)
+    }
+
+    /// The content of the title parsed from the `= Title` line, which holds
+    /// its unresolved cross-references (if any) until resolution runs.
+    pub(crate) fn title_content(&self) -> Option<&Content<'src>> {
         match self.title.as_ref() {
-            Some(TitleValue::Parsed(content)) => Some(content.rendered_str()),
-            Some(TitleValue::ResolvedText(text)) => Some(text),
-            None => None,
+            Some(TitleValue::Parsed(content)) => Some(content),
+            Some(TitleValue::ResolvedText(_)) | None => None,
         }
+    }
+
+    /// What a reference to the document that shows the title is recognized
+    /// by, when the title holds a cross-reference. `None` for any other
+    /// title, which resolution cannot change.
+    pub(crate) fn document_reference(&self) -> Option<&DocumentReference> {
+        self.resolvable_title
+            .as_ref()
+            .map(|resolvable| &resolvable.reference)
+    }
+
+    /// Installs `resolution`, the resolution of a title that holds a
+    /// cross-reference, when there is one: the title's rendering, and the
+    /// destinations of its cross-references in its inline tree. The values
+    /// derived from the title follow it: the main title and subtitle are
+    /// partitioned again, at the separator they were partitioned at, and the
+    /// effective title is the resolved one unless a `title` entry overrides it.
+    ///
+    /// The footnotes the title defines are folded from its tree once the
+    /// destinations are in it, for the footnote pass to install (see
+    /// [`Content::collect_own_folded_footnotes`]).
+    pub(crate) fn install_resolved_title(
+        &mut self,
+        resolution: Option<&Resolution>,
+        renderer: &dyn InlineRenderer,
+        warnings: &mut ReferenceWarnings<'src>,
+    ) {
+        // A title that holds a cross-reference is always a parsed one, and
+        // always has a `ResolvableTitle`.
+        if let Some(resolution) = resolution
+            && let Some(TitleValue::Parsed(content)) = self.title.as_mut()
+            && let Some(resolvable) = &self.resolvable_title
+        {
+            content.set_rendered(resolution.rendered.clone());
+            content.mirror_tree_xref_resolution(
+                &resolution.block_ordered,
+                &resolution.footnote_ordered,
+            );
+            content.collect_own_folded_footnotes(renderer, warnings);
+
+            let (main_title, subtitle) =
+                partition_title(&resolution.rendered, &resolvable.separator);
+            self.main_title = Some(main_title);
+            self.subtitle = subtitle;
+
+            if resolvable.doctitle_follows_title {
+                self.doctitle = Some(resolution.rendered.clone());
+            }
+        }
+    }
+
+    /// Takes the title out of the header, as an AsciiDoc table cell keeps it
+    /// for its nested document.
+    pub(crate) fn take_title(&mut self) -> Option<TitleValue<'src>> {
+        self.title.take()
     }
 
     /// Return the effective document title, applying the override precedence of
@@ -1201,22 +1361,10 @@ fn parse_document_metadata_anchor<'src>(
 /// for from the end of the title, so only the last occurrence partitions the
 /// title. When the separator is not present, the entire title is the main
 /// title and there is no subtitle.
-fn partition_title(title: &str, parser: &Parser) -> (String, Option<String>) {
-    // Read the configured `title-separator` document attribute directly. Unlike
-    // `Parser::attribute_value`, this bypasses the counter overlay: the title
-    // separator is a configuration attribute, never a counter, and Asciidoctor
-    // likewise resolves it with a plain attribute lookup.
-    let separator = match parser.effective_attribute("title-separator") {
-        Some(av) => match &av.value {
-            InterpretedValue::Value(value) if !value.is_empty() => value.clone(),
-            _ => ":".to_string(),
-        },
-        None => ":".to_string(),
-    };
-
-    let separator = format!("{separator} ");
-
-    match title.rfind(&separator) {
+///
+/// `separator` is the one [`title_separator`] reads, with its space.
+fn partition_title(title: &str, separator: &str) -> (String, Option<String>) {
+    match title.rfind(separator) {
         Some(index) => {
             let main_title = title[..index].to_string();
             let subtitle = title[index + separator.len()..].to_string();
@@ -1224,6 +1372,25 @@ fn partition_title(title: &str, parser: &Parser) -> (String, Option<String>) {
         }
         None => (title.to_string(), None),
     }
+}
+
+/// The separator [`partition_title`] partitions a title at: the
+/// `title-separator` document attribute (defaulting to `:`) with a single
+/// space appended.
+fn title_separator(parser: &Parser) -> String {
+    // Read the configured `title-separator` document attribute directly. Unlike
+    // `Parser::attribute_value`, this bypasses the counter overlay: the title
+    // separator is a configuration attribute, never a counter, and Asciidoctor
+    // likewise resolves it with a plain attribute lookup.
+    let separator = match parser.effective_attribute("title-separator") {
+        Some(av) => match &av.value {
+            InterpretedValue::Value(value) if !value.is_empty() => value.as_str(),
+            _ => ":",
+        },
+        None => ":",
+    };
+
+    format!("{separator} ")
 }
 
 /// The author named by the latest `:author:` entry in the header, held until
@@ -1678,9 +1845,14 @@ fn build_title<'src>(location: Span<'src>, parser: &Parser) -> BuiltTitle<'src> 
     let render_context = parser.render_context();
     let text = inline_builder::fold_html(&tree, &*parser.renderer, &render_context);
 
+    // The title's cross-references, and the document state to render them
+    // under, are kept the way `SubstitutionGroup::apply` keeps a block's, so
+    // the title is resolved once the catalog is complete.
     let mut content = Content::from_span(location);
+    content.set_tree_xrefs(&tree, &*parser.renderer, &render_context);
     content.set_rendered(text);
     content.set_inlines(tree);
+    content.set_render_snapshot(parser.render_snapshot());
 
     BuiltTitle {
         content,
@@ -1914,6 +2086,7 @@ mod tests {
 
         assert_eq!(doc.header().title(), Some("Override"));
         assert!(doc.header().title_inlines().is_none());
+        assert!(doc.header().title_content().is_none());
         assert!(doc.header().title_source().is_some());
     }
 
@@ -1981,6 +2154,190 @@ mod tests {
         let doc = Parser::default().parse("No title here.");
 
         assert_eq!(doc.doctitle_sanitized(), None);
+    }
+
+    /// A cross reference in the document title is resolved once the whole
+    /// document has been parsed, as Asciidoctor converts the title only once
+    /// its catalog is complete. The expected values are Asciidoctor 2.0.26's
+    /// (`Document#header.title`, `Document#doctitle` with `partition: true`
+    /// and `sanitize: true`).
+    mod cross_references {
+        use crate::{inlines::InlineNode, tests::prelude::*};
+
+        #[test]
+        fn a_macro_shows_the_title_of_a_later_section() {
+            let doc = Parser::default().parse("= xref:later[]\n\n[#later]\n== Later");
+            let header = doc.header();
+
+            assert_eq!(header.title(), Some(r##"<a href="#later">Later</a>"##));
+            assert_eq!(header.main_title(), Some(r##"<a href="#later">Later</a>"##));
+            assert_eq!(header.subtitle(), None);
+            assert_eq!(doc.doctitle(), Some(r##"<a href="#later">Later</a>"##));
+            assert_eq!(doc.doctitle_sanitized().as_deref(), Some("Later"));
+            assert_eq!(doc.warnings().count(), 0);
+
+            // The tree carries the destination the rendering shows.
+            let [InlineNode::Ref(xref)] = header.title_inlines().unwrap() else {
+                panic!("expected a cross reference: {:?}", header.title_inlines());
+            };
+            assert_eq!(
+                xref.resolved.as_ref().map(|r| r.href.as_str()),
+                Some("#later")
+            );
+        }
+
+        #[test]
+        fn shorthand_references_show_the_target_title_or_their_own_text() {
+            let doc =
+                Parser::default().parse("= <<later>> and <<later,Shown>>\n\n[#later]\n== Later");
+
+            assert_eq!(
+                doc.header().title(),
+                Some(r##"<a href="#later">Later</a> and <a href="#later">Shown</a>"##)
+            );
+            assert_eq!(doc.doctitle_sanitized().as_deref(), Some("Later and Shown"));
+        }
+
+        #[test]
+        fn a_reference_to_an_earlier_block_shows_its_reftext() {
+            let doc = Parser::default().parse("= Doc <<p>>\n\n[[p,Para Text]]\nPara.");
+
+            assert_eq!(
+                doc.header().title(),
+                Some(r##"Doc <a href="#p">Para Text</a>"##)
+            );
+        }
+
+        #[test]
+        fn a_reference_to_a_section_with_reftext_shows_the_reftext() {
+            let doc =
+                Parser::default().parse("= Doc <<later>>\n\n[#later,reftext=Custom]\n== Later");
+
+            assert_eq!(
+                doc.header().title(),
+                Some(r##"Doc <a href="#later">Custom</a>"##)
+            );
+        }
+
+        #[test]
+        fn empty_reference_text_falls_back_to_the_target_title() {
+            let doc = Parser::default().parse("= Doc <<later,>>\n\n[#later]\n== Later");
+
+            assert_eq!(
+                doc.header().title(),
+                Some(r##"Doc <a href="#later">Later</a>"##)
+            );
+        }
+
+        #[test]
+        fn a_reference_inside_formatting_resolves() {
+            let doc =
+                Parser::default().parse("= *<<later>>* and _xref:later[]_\n\n[#later]\n== Later");
+
+            assert_eq!(
+                doc.header().title(),
+                Some(concat!(
+                    r##"<strong><a href="#later">Later</a></strong> and "##,
+                    r##"<em><a href="#later">Later</a></em>"##,
+                ))
+            );
+            assert_eq!(doc.doctitle_sanitized().as_deref(), Some("Later and Later"));
+        }
+
+        #[test]
+        fn an_unknown_target_is_bracketed_and_reported() {
+            let doc = Parser::default().parse("= <<nope>> Title\n\n== Intro");
+
+            assert_eq!(
+                doc.header().title(),
+                Some(r##"<a href="#nope">[nope]</a> Title"##)
+            );
+            assert_eq!(doc.doctitle_sanitized().as_deref(), Some("[nope] Title"));
+
+            let warnings: Vec<_> = doc.warnings().collect();
+            assert_eq!(warnings.len(), 1);
+            assert_eq!(
+                warnings[0].kind,
+                WarningKind::PossibleInvalidReference {
+                    target: "nope".to_owned()
+                }
+            );
+            assert_eq!(warnings[0].location.line(), 1);
+        }
+
+        #[test]
+        fn a_reference_in_the_subtitle_resolves() {
+            let doc = Parser::default().parse("= Main: <<later>>\n\n[#later]\n== Later");
+            let header = doc.header();
+
+            assert_eq!(
+                header.title(),
+                Some(r##"Main: <a href="#later">Later</a>"##)
+            );
+            assert_eq!(header.main_title(), Some("Main"));
+            assert_eq!(header.subtitle(), Some(r##"<a href="#later">Later</a>"##));
+            assert_eq!(doc.subtitle(), Some(r##"<a href="#later">Later</a>"##));
+            assert_eq!(doc.doctitle_sanitized().as_deref(), Some("Main: Later"));
+        }
+
+        #[test]
+        fn a_reference_in_the_main_title_resolves() {
+            let doc = Parser::default().parse("= <<later>>: Sub\n\n[#later]\n== Later");
+            let header = doc.header();
+
+            assert_eq!(header.main_title(), Some(r##"<a href="#later">Later</a>"##));
+            assert_eq!(header.subtitle(), Some("Sub"));
+            assert_eq!(doc.doctitle_sanitized().as_deref(), Some("Later: Sub"));
+        }
+
+        #[test]
+        fn a_separator_set_below_the_title_partitions_the_resolved_title() {
+            let doc = Parser::default()
+                .parse("= A | <<later>>\n:title-separator: |\n\n[#later]\n== Later");
+            let header = doc.header();
+
+            assert_eq!(header.title(), Some(r##"A | <a href="#later">Later</a>"##));
+            assert_eq!(header.main_title(), Some("A "));
+            assert_eq!(header.subtitle(), Some(r##"<a href="#later">Later</a>"##));
+            assert_eq!(doc.doctitle_sanitized().as_deref(), Some("A | Later"));
+        }
+
+        #[test]
+        fn a_title_entry_still_overrides_the_doctitle() {
+            let doc =
+                Parser::default().parse("= Doc <<later>>\n:title: Over\n\n[#later]\n== Later");
+
+            assert_eq!(
+                doc.header().title(),
+                Some(r##"Doc <a href="#later">Later</a>"##)
+            );
+            assert_eq!(doc.doctitle(), Some("Over"));
+            assert_eq!(doc.doctitle_sanitized().as_deref(), Some("Over"));
+        }
+
+        #[test]
+        fn a_reference_in_a_title_footnote_resolves() {
+            let doc =
+                Parser::default().parse("= Doc footnote:[See <<later>>.]\n\n[#later]\n== Later");
+
+            assert_eq!(doc.doctitle_sanitized().as_deref(), Some("Doc [1]"));
+
+            let footnotes = doc.catalog().footnotes();
+            assert_eq!(footnotes.len(), 1);
+            assert_eq!(footnotes[0].text, r##"See <a href="#later">Later</a>."##);
+        }
+
+        #[test]
+        fn a_reference_to_another_document_keeps_its_destination() {
+            let doc = Parser::default().parse("= Doc xref:other.adoc[]\n\ntext");
+
+            assert_eq!(
+                doc.header().title(),
+                Some(r#"Doc <a href="other.html">other.html</a>"#)
+            );
+            assert_eq!(doc.doctitle_sanitized().as_deref(), Some("Doc other.html"));
+            assert_eq!(doc.warnings().count(), 0);
+        }
     }
 
     #[test]

@@ -25,6 +25,7 @@ pub(crate) use document::first_inline_candidate;
 pub use document::{Document, Warnings};
 
 mod header;
+pub(crate) use header::TitleValue;
 pub use header::{Comments, Header, HeaderAttributes};
 
 mod revision_line;
