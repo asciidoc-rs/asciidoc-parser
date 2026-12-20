@@ -995,9 +995,8 @@ fn asciidoc_cell_may_set_an_attribute_unset_in_the_parent() {
 
 #[test]
 fn asciidoc_cell_may_set_sectnumlevels() {
-    // `sectnumlevels` has a built-in default value (`3`), but the parent did
-    // not set it, so the built-in default must not lock it inside the cell.
-    // An AsciiDoc cell is a nested, standalone document whose leading
+    // The parent did not set `sectnumlevels`, so nothing locks it inside the
+    // cell. An AsciiDoc cell is a nested, standalone document whose leading
     // attribute lines are its own header, and `sectnumlevels` is
     // header-settable, so a cell-body assignment is honored: the cell's
     // resolved `sectnumlevels` reflects the value the cell set (`1`), not
@@ -1052,11 +1051,11 @@ fn asciidoc_cell_may_set_sectnumlevels() {
         .unwrap();
     assert!(beta.section_number().is_none());
 
-    // The parent document is unaffected: its `sectnumlevels` stays at the
-    // default.
+    // The parent document is unaffected: its `sectnumlevels` stays unset
+    // (so its sections are numbered to the default depth of 3).
     assert_eq!(
         doc.attribute_value("sectnumlevels"),
-        crate::document::InterpretedValue::Value("3".to_string())
+        crate::document::InterpretedValue::Unset
     );
 }
 

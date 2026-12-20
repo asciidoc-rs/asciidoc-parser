@@ -527,15 +527,21 @@ fn build_built_in_attrs() -> HashMap<String, AttributeValue> {
     attrs.insert("warning-caption".to_owned(), set(Anywhere, "Warning"));
 
     // ### Section title and table of contents attributes
-    attrs.insert("idprefix".to_owned(), any(Anywhere, Value("_".into())));
-    attrs.insert("idseparator".to_owned(), any(Anywhere, Value("_".into())));
+    //
+    // `idprefix`, `idseparator` and `sectnumlevels` are *not* registered here,
+    // although they have defaults (`_`, `_` and `3`): Asciidoctor leaves them
+    // unset and applies the default where the value is used, so
+    // `ifndef::idprefix[]` fires and `{idprefix}` is unresolved until the
+    // document or the API assigns one (#1628). See `generate_section_id`, the
+    // unique-ID enumeration in `Parser::generate_and_register_unique_id`, and
+    // the `sectnumlevels` reads in `Document::parse`.
+    //
+    // `toc-placement`, on the other hand, *is* set by default to `auto`, as in
+    // Asciidoctor's `DEFAULT_ATTRIBUTES`.
     attrs.insert("sectids".to_owned(), empty(Anywhere, Set));
     attrs.insert("sectnums".to_owned(), empty(Anywhere, Unset));
-    attrs.insert(
-        "sectnumlevels".to_owned(),
-        any(ApiOrHeader, Value("3".into())),
-    );
     attrs.insert("toc".to_owned(), any(ApiOrHeader, Unset));
+    attrs.insert("toc-placement".to_owned(), set(ApiOrHeader, "auto"));
 
     // ### Author attributes
     //
@@ -577,24 +583,30 @@ fn build_built_in_attrs() -> HashMap<String, AttributeValue> {
     );
 
     // `relfilesuffix` — the path suffix added to relative (inter-document)
-    // xrefs — is intentionally *not* registered here. When it has not been
-    // explicitly set it tracks the current value of `outfilesuffix` rather than
-    // a hardcoded `.html`, since the two diverge for non-HTML backends (e.g.
-    // `.xml` for DocBook). That read-only default is resolved on the fly by the
-    // attribute readers (see `Parser::effective_attribute_for_read`); it stays
-    // absent from this table so that, like Asciidoctor, it is genuinely unset
-    // (and hence freely modifiable anywhere) until an author assigns it.
+    // xrefs — is intentionally *not* registered here. As in Asciidoctor it is
+    // unset until an author assigns it, and an unset `relfilesuffix` falls back
+    // to the current `outfilesuffix` where an xref path is built (see
+    // `content::xref_target`), since the two diverge for non-HTML backends
+    // (e.g. `.xml` for DocBook).
     attrs.insert("webfonts".to_owned(), empty(ApiOrHeader, Set));
+
+    // The HTML syntax the output uses. Asciidoctor sets it to `html` for an
+    // `html` backend (`xml` for `xhtml`), the only family this crate renders.
+    attrs.insert("htmlsyntax".to_owned(), set(Anywhere, "html"));
 
     // ### Image and icon attributes
     attrs.insert("iconfont-remote".to_owned(), empty(ApiOrHeader, Set));
 
-    // The default is `{imagesdir}/icons`; when `imagesdir` is left empty this
-    // resolves to `./images/icons`. The `imagesdir`-relative derivation for a
-    // non-empty `imagesdir` is applied after the header is parsed (see
+    // The default is `{imagesdir}/icons`; when `imagesdir` is unset or empty
+    // this resolves to `./images/icons`. The `imagesdir`-relative derivation
+    // for a non-empty `imagesdir` is applied after the header is parsed (see
     // `Document::parse`).
+    //
+    // `imagesdir` itself is not registered: Asciidoctor leaves it unset (an
+    // unset `imagesdir` resolves images against the document directory, just
+    // as an empty one does), so the common `ifndef::imagesdir[:imagesdir:
+    // images]` idiom works (#1628).
     attrs.insert("iconsdir".to_owned(), set(Anywhere, DEFAULT_ICONSDIR));
-    attrs.insert("imagesdir".to_owned(), any(Anywhere, Set));
 
     // ### Source highlighting and formatting attributes
     attrs.insert("prewrap".to_owned(), empty(Anywhere, Set));

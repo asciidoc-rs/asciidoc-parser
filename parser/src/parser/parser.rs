@@ -1298,8 +1298,7 @@ impl Parser {
     /// [owned](Cow::Owned): a counter's current value, a value-less built-in
     /// that reads as its default, `docdir` / `docfile` as masked under
     /// [`SafeMode::Server`], the derived `basebackend` / `filetype`, and the
-    /// time-dependent `docdate` family. An unset `relfilesuffix` reads as
-    /// `outfilesuffix` and is borrowed or owned exactly as that lookup is.
+    /// time-dependent `docdate` family.
     ///
     /// Either way the value dereferences to an [`InterpretedValue`], so
     /// [`as_str`](InterpretedValue::as_str) and
@@ -1320,18 +1319,10 @@ impl Parser {
             return Cow::Owned(InterpretedValue::Value(value.clone()));
         }
 
-        // An unset `relfilesuffix` reads as the *effective* value of
-        // `outfilesuffix` — routed through this same reader so an
-        // `outfilesuffix` counter overlay is honored too (see
-        // [`tracks_outfilesuffix`](Self::tracks_outfilesuffix)).
-        if self.tracks_outfilesuffix(name) {
-            return self.attribute_value("outfilesuffix");
-        }
-
         // Under `SafeMode::Server` or greater, `docdir` reads as empty and
         // `docfile` is relativized (its `docdir` prefix stripped), matching
         // Ruby Asciidoctor's document-init masking. Resolved here at read time
-        // (like `relfilesuffix` above and `max-attribute-value-size`) so the
+        // (like `max-attribute-value-size`) so the
         // API-provided values are never rewritten and builder-call order does
         // not matter (see [`masked_doc_path`]).
         //
@@ -1370,6 +1361,19 @@ impl Parser {
         }
     }
 
+    /// Returns the value of `name` as a string, or `default` when the
+    /// attribute is unset. A value-less (`Set`) attribute reads as empty.
+    ///
+    /// For an attribute that, as in Asciidoctor, is not predefined but has a
+    /// default applied where it is used (`idprefix`, `idseparator`, ...).
+    pub(crate) fn attribute_value_or(&self, name: &str, default: &str) -> String {
+        match &*self.attribute_value(name) {
+            InterpretedValue::Value(value) => value.clone(),
+            InterpretedValue::Set => String::new(),
+            InterpretedValue::Unset => default.to_owned(),
+        }
+    }
+
     /// Returns the raw stored string value of `name` if it currently resolves
     /// to a plain [`Value`](InterpretedValue::Value), *before* any
     /// safe-mode masking is applied. Returns `None` when the attribute is unset
@@ -1393,9 +1397,7 @@ impl Parser {
     /// materialized in either table.
     ///
     /// This is the *raw* lookup used by the attribute writers to decide whether
-    /// a name is locked against modification. The attribute *readers*
-    /// additionally resolve the read-only default of `relfilesuffix` (see
-    /// [`tracks_outfilesuffix`](Self::tracks_outfilesuffix)).
+    /// a name is locked against modification.
     ///
     /// [unset]: https://docs.asciidoctor.org/asciidoc/latest/attributes/unset-attributes/
     pub(crate) fn effective_attribute(&self, name: &str) -> Option<&AttributeValue> {
@@ -1442,26 +1444,6 @@ impl Parser {
             .or_else(|| inactive_safe_mode_flag_lock(name, &self.attribute_values))
     }
 
-    /// Reports whether `name` is `relfilesuffix` in its unset state, in which
-    /// case a *read* resolves it to the current value of `outfilesuffix` (the
-    /// two diverge for non-HTML backends, e.g. `.xml` for DocBook — see
-    /// [issue #657](https://github.com/asciidoc-rs/asciidoc-parser/issues/657)).
-    ///
-    /// Returns `false` once `relfilesuffix` is explicitly set or unset (an
-    /// entry — a value or an [unset] tombstone — then lives in the
-    /// per-parser map), and for every other name. The redirect is
-    /// deliberately confined to the value *readers*: the attribute
-    /// *writers* consult [`effective_attribute`](Self::effective_attribute)
-    /// directly, so `relfilesuffix` stays modifiable anywhere rather than
-    /// inheriting the header-only modification context of `outfilesuffix`.
-    /// Callers must apply a like-named counter overlay first, so a
-    /// `{counter:relfilesuffix}` still wins over the tracked default.
-    ///
-    /// [unset]: https://docs.asciidoctor.org/asciidoc/latest/attributes/unset-attributes/
-    pub(crate) fn tracks_outfilesuffix(&self, name: &str) -> bool {
-        name == "relfilesuffix" && !self.attribute_values.contains_key(name)
-    }
-
     /// Returns `true` if the parser has a [document attribute] by this name.
     ///
     /// Like [`attribute_value()`](Self::attribute_value), this reflects the
@@ -1472,9 +1454,6 @@ impl Parser {
     pub fn has_attribute(&self, name: &str) -> bool {
         if self.counter_values.borrow().contains_key(name) {
             return true;
-        }
-        if self.tracks_outfilesuffix(name) {
-            return self.has_attribute("outfilesuffix");
         }
 
         // A derived `basebackend` / `filetype` is present only while `backend`
@@ -1498,10 +1477,6 @@ impl Parser {
         // A counter always holds a concrete (set) value.
         if self.counter_values.borrow().contains_key(name) {
             return true;
-        }
-
-        if self.tracks_outfilesuffix(name) {
-            return self.is_attribute_set("outfilesuffix");
         }
 
         // A derived `basebackend` / `filetype` holds a concrete (set) value
@@ -2650,9 +2625,7 @@ impl Parser {
         // Ruby Asciidoctor — not a hardcoded hyphen. Mirrors the separator
         // resolution in `generate_section_id`.
         let separator = self
-            .attribute_value("idseparator")
-            .as_str()
-            .unwrap_or_default()
+            .attribute_value_or("idseparator", "_")
             .chars()
             .next()
             .map(|c| c.to_string())

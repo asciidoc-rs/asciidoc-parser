@@ -25,10 +25,11 @@ If the `sectnumlevels` attribute has the value 3, this sentence is included.
 "#
     );
 
-    // `sectnumlevels` defaults to 3, so the expression is true and the sentence
-    // is included.
+    // `sectnumlevels` is not predefined (as in Asciidoctor, its default of 3
+    // applies where it is used), so the document sets it here; the expression
+    // is then true and the sentence is included.
     let doc = Parser::default().parse(
-        "ifeval::[{sectnumlevels} == 3]\nIf the sectnumlevels attribute has the value 3, this sentence is included.\nendif::[]",
+        ":sectnumlevels: 3\n\nifeval::[{sectnumlevels} == 3]\nIf the sectnumlevels attribute has the value 3, this sentence is included.\nendif::[]",
     );
     assert_eq!(
         rendered_paragraphs(&doc),

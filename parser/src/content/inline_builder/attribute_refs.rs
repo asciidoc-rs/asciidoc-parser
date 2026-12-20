@@ -619,7 +619,7 @@ fn resolve_in_document_order<'nodes, 'src>(
 ///
 /// This is the test [`find_attribute_matches`] applies, without its
 /// [`Parser::has_attribute`] half: every way a name can resolve to a `Value` or
-/// `Set` (a counter, the `relfilesuffix` redirect, a masked `docdir` or
+/// `Set` (a counter, a masked `docdir` or
 /// `docfile`, a derived backend attribute, a stored attribute, a time-dependent
 /// one) is also one `has_attribute` reports as present, so only `Unset` can be
 /// missing. Skipping that second lookup matters here, on every reference.

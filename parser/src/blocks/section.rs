@@ -1383,17 +1383,11 @@ pub(crate) fn root_section_sequence_warnings<'src>(blocks: &[Block<'src>]) -> Ve
 ///
 /// [How a section ID is computed](https://docs.asciidoctor.org/asciidoc/latest/sections/auto-ids/)
 fn generate_section_id(title: &str, parser: &Parser) -> String {
-    let idprefix = parser
-        .attribute_value("idprefix")
-        .as_str()
-        .unwrap_or_default()
-        .to_owned();
-
-    let idseparator = parser
-        .attribute_value("idseparator")
-        .as_str()
-        .unwrap_or_default()
-        .to_owned();
+    // `idprefix` and `idseparator` are not predefined: an unset one takes the
+    // default `_` (Asciidoctor's `attrs['idprefix'] || '_'`), while one set to
+    // an empty value stays empty.
+    let idprefix = parser.attribute_value_or("idprefix", "_");
+    let idseparator = parser.attribute_value_or("idseparator", "_");
 
     // Real HTML tags are stripped *first*, as their own pass, via the same
     // tag-stripper `Document::doctitle_sanitized` uses — not folded into the

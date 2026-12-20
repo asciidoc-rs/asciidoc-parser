@@ -4639,10 +4639,9 @@ mod tests {
 
     #[test]
     fn ifeval_attribute_reference() {
-        // `sectnumlevels` defaults to 3.
         assert_eq!(
-            conditional_output("head\n\nifeval::[{sectnumlevels} == 3]\nkept\nendif::[]"),
-            "head\n\nkept\n"
+            conditional_output("head\n\n:levels: 3\nifeval::[{levels} == 3]\nkept\nendif::[]"),
+            "head\n\n:levels: 3\nkept\n"
         );
     }
 

@@ -799,12 +799,14 @@ mod tests {
 
     #[test]
     fn disabled_toc_materializes_no_derived_attributes() {
-        // With no TOC enabled, the whole family stays unset (Asciidoctor's
-        // defaults), so none of the attributes is even present.
+        // With no TOC enabled, the derived attributes stay unset
+        // (Asciidoctor's defaults), so neither is even present, and
+        // `toc-placement` keeps its predefined `auto`.
         let doc = doc_with("");
-        for name in ["toc-position", "toc-placement", "toc-class"] {
+        for name in ["toc-position", "toc-class"] {
             assert!(!doc.has_attribute(name), "{name} should be absent");
         }
+        assert_eq!(doc.attribute_value("toc-placement"), InterpretedValue::Value("auto".into()));
     }
 
     /// Exercises the derived-attribute mapping directly for every [`TocMode`]
