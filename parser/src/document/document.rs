@@ -8,7 +8,7 @@ use crate::{
     HasSpan, Parser, Span,
     attributes::Attrlist,
     blocks::{
-        Block, ContentModel, IsBlock, IsBlockSealed, Preamble, parse_utils::parse_blocks_until,
+        Block, ContentModel, IsBlock, IsBlockSealed, Preamble, SectionType, parse_utils::parse_blocks_until,
     },
     content::SubstitutionGroup,
     document::{
@@ -261,7 +261,14 @@ impl Document {
                 for (index, block) in blocks.iter().enumerate() {
                     match block {
                         Block::DocumentAttribute(_) => (),
-                        Block::Section(_) => {
+
+                        // A discrete heading is an ordinary block, not a
+                        // section: it neither ends the preamble nor, on its
+                        // own, causes one to be created (Asciidoctor keeps a
+                        // preamble only when a real section follows it).
+                        Block::Section(section)
+                            if section.section_type() != SectionType::Discrete =>
+                        {
                             if has_content_blocks {
                                 preamble_split_index = Some(index);
                             }
@@ -1487,6 +1494,42 @@ mod tests {
                 catalog: Catalog::default(),
             }
         );
+    }
+
+    #[test]
+    fn a_discrete_heading_does_not_create_a_preamble() {
+        // A discrete heading is an ordinary block: with no real section in the
+        // document, the content before it is not wrapped in a preamble
+        // (#1635).
+        let doc = Parser::default().parse("= Title\n\nintro\n\n[discrete]\n== Not a section\n");
+
+        let contexts: Vec<_> = doc
+            .child_blocks()
+            .map(|b| b.raw_context().to_string())
+            .collect();
+
+        assert_eq!(contexts, ["paragraph", "floating_title"]);
+    }
+
+    #[test]
+    fn a_discrete_heading_stays_in_the_preamble() {
+        // Nor does a discrete heading end the preamble: everything up to the
+        // first real section belongs to it.
+        let doc = Parser::default().parse(
+            "= Title\n\nintro\n\n[discrete]\n== Heading\n\nmore\n\n== Section\n\nbody",
+        );
+
+        let blocks: Vec<_> = doc.child_blocks().collect();
+        assert_eq!(blocks.len(), 2);
+        assert_eq!(blocks[0].raw_context().as_ref(), "preamble");
+        assert_eq!(blocks[1].raw_context().as_ref(), "section");
+
+        let preamble: Vec<_> = blocks[0]
+            .child_blocks()
+            .map(|b| b.raw_context().to_string())
+            .collect();
+
+        assert_eq!(preamble, ["paragraph", "floating_title", "paragraph"]);
     }
 
     #[test]
