@@ -432,7 +432,10 @@ impl<'src> Header<'src> {
                         title_str
                     };
 
-                    parser.set_attribute_by_value_from_header("doctitle", &doctitle_attr);
+                    // The title line assigns the attribute whether or not it
+                    // is locked, and leaves a lock in place (see
+                    // `Parser::assign_doctitle`).
+                    parser.assign_doctitle(InterpretedValue::Value(doctitle_attr.clone()));
 
                     implicit_doctitle_str = Some(doctitle_attr);
                     title = Some(title_str);
@@ -2608,6 +2611,175 @@ mod tests {
         assert_eq!(
             doc.child_blocks().last().unwrap().rendered_content(),
             Some("Other")
+        );
+    }
+
+    /// A parser with `doctitle` closed to the document through the API, left
+    /// unset (`None`) or given `value`.
+    fn parser_with_locked_doctitle(value: Option<&str>) -> Parser {
+        match value {
+            Some(value) => Parser::default().with_intrinsic_attribute(
+                "doctitle",
+                value,
+                ModificationContext::ApiOnly,
+            ),
+            None => Parser::default().with_intrinsic_attribute_bool(
+                "doctitle",
+                false,
+                ModificationContext::ApiOnly,
+            ),
+        }
+    }
+
+    #[test]
+    fn title_line_assigns_a_locked_doctitle_and_leaves_it_locked() {
+        // A `doctitle` that the API leaves unset or empty, and closes to the
+        // document, still takes the title line's title. It stays closed: an
+        // entry below the title line, or in the body, does not replace it.
+        // Each expectation is Asciidoctor's, for `'doctitle' => nil` and for
+        // `'doctitle' => ''`.
+        for locked in [None, Some("")] {
+            let text = |source: &str| {
+                let doc = parser_with_locked_doctitle(locked).parse(source);
+                doc.child_blocks()
+                    .last()
+                    .and_then(|b| b.rendered_content())
+                    .unwrap_or_default()
+                    .to_owned()
+            };
+
+            assert_eq!(text("= T\n\nx{doctitle}x"), "xTx", "{locked:?}");
+            assert_eq!(
+                text("= T\n:doctitle: Other\n\nx{doctitle}x"),
+                "xTx",
+                "{locked:?}"
+            );
+            assert_eq!(
+                text("= T\n:!doctitle:\n\nx{doctitle}x"),
+                "xTx",
+                "{locked:?}"
+            );
+            assert_eq!(
+                text("= T\n:doctitle:\n\nx{doctitle}x"),
+                "xTx",
+                "{locked:?}"
+            );
+            assert_eq!(
+                text("= T\n\n:doctitle: Body\n\nx{doctitle}x"),
+                "xTx",
+                "{locked:?}"
+            );
+            assert_eq!(
+                text("= T\n\n:!doctitle:\n\nx{doctitle}x"),
+                "xTx",
+                "{locked:?}"
+            );
+
+            // The rejected entry is not in force for the rest of the header
+            // either.
+            assert_eq!(
+                text(
+                    "= T\n:seen: a{doctitle}b\n:doctitle: Other\n:seen2: a{doctitle}b\n\n{seen} {seen2}"
+                ),
+                "aTb aTb",
+                "{locked:?}"
+            );
+
+            // The title is the title line's, in a reference to the document
+            // as well.
+            let doc = parser_with_locked_doctitle(locked).parse("= T\n:doctitle: Other\n\n<<#>>");
+            assert_eq!(doc.header().title(), Some("T"), "{locked:?}");
+            assert_eq!(doc.doctitle(), Some("T"), "{locked:?}");
+            assert_eq!(
+                doc.attribute_value("doctitle"),
+                InterpretedValue::Value("T"),
+                "{locked:?}"
+            );
+            assert_eq!(
+                doc.child_blocks().last().unwrap().rendered_content(),
+                Some(r##"<a href="#">T</a>"##),
+                "{locked:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn entry_for_a_locked_doctitle_is_reported() {
+        // Asciidoctor drops the entry silently; this crate says so, as it
+        // does for every locked attribute.
+        let doc = parser_with_locked_doctitle(None).parse("= T\n:doctitle: Other\n\ntext");
+
+        let locked: Vec<_> = doc
+            .warnings()
+            .filter_map(|warning| match &warning.kind {
+                WarningKind::AttributeValueIsLocked { name } => Some(name.as_str()),
+                _ => None,
+            })
+            .collect();
+
+        assert_eq!(locked, ["doctitle"]);
+    }
+
+    #[test]
+    fn title_line_stores_the_header_substituted_title_in_a_locked_doctitle() {
+        // What the title line stores is the same as for an open `doctitle`.
+        // The expectation is Asciidoctor's.
+        let doc = parser_with_locked_doctitle(None).parse("= *T* {x}\n:x: Y\n\nx{doctitle}x");
+
+        assert_eq!(doc.header().title(), Some("<strong>T</strong> Y"));
+        assert_eq!(
+            doc.child_blocks().last().unwrap().rendered_content(),
+            Some("x*T* {x}x")
+        );
+    }
+
+    #[test]
+    fn locked_doctitle_without_a_title_line_stays_as_the_api_left_it() {
+        // With no title line there is nothing to assign, and an entry is
+        // rejected. Each expectation is Asciidoctor's.
+        for source in ["x{doctitle}x", ":doctitle: Above\n\nx{doctitle}x"] {
+            let doc = parser_with_locked_doctitle(None).parse(source);
+            assert_eq!(doc.header().title(), None, "{source}");
+            assert_eq!(
+                doc.child_blocks().last().unwrap().rendered_content(),
+                Some("x{doctitle}x"),
+                "{source}"
+            );
+
+            let doc = parser_with_locked_doctitle(Some("")).parse(source);
+            assert_eq!(doc.header().title(), None, "{source}");
+            assert_eq!(
+                doc.child_blocks().last().unwrap().rendered_content(),
+                Some("xx"),
+                "{source}"
+            );
+        }
+
+        // An entry above the title line is rejected too, and the title line
+        // then assigns the attribute.
+        for locked in [None, Some("")] {
+            let doc =
+                parser_with_locked_doctitle(locked).parse(":doctitle: Above\n= T\n\nx{doctitle}x");
+            assert_eq!(doc.header().title(), Some("T"), "{locked:?}");
+            assert_eq!(
+                doc.child_blocks().last().unwrap().rendered_content(),
+                Some("xTx"),
+                "{locked:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn title_line_leaves_other_api_modification_contexts_in_place() {
+        // The title line's assignment changes the value only, so a `doctitle`
+        // that the API closed to the body alone is still closed to it.
+        let doc = Parser::default()
+            .with_intrinsic_attribute_bool("doctitle", false, ModificationContext::ApiOrHeader)
+            .parse("= T\n\n:doctitle: Body\n\nx{doctitle}x");
+
+        assert_eq!(
+            doc.child_blocks().last().unwrap().rendered_content(),
+            Some("xTx")
         );
     }
 

@@ -3387,9 +3387,15 @@ impl Parser {
     /// unlike other attributes: Asciidoctor removes it from the enclosing
     /// document while it builds the cell's document, so that the cell has a
     /// title only if it declares one. The attribute is removed and unlocked
-    /// here, so the cell's header may set its own. A `doctitle` hard set
-    /// through the API stays, as it does in Asciidoctor, where it is an
-    /// attribute override that the cell inherits.
+    /// here, so the cell's header may set its own.
+    ///
+    /// A `doctitle` that the API closed to the document is the exception. In
+    /// Asciidoctor it is an attribute override, which the cell inherits as
+    /// the API gave it: a value stays, and an unset or empty one starts the
+    /// cell unset or empty again, whatever title the enclosing document's
+    /// title line has assigned since (see
+    /// [`assign_doctitle`](Self::assign_doctitle)). It stays locked in the
+    /// cell either way.
     ///
     /// The caller restores the attribute and its lock, along with the rest of
     /// the enclosing document's attributes, when the cell ends.
@@ -3400,13 +3406,20 @@ impl Parser {
         }
 
         let set_by_api = self
-            .attribute_values
+            .baseline_attribute_values
             .get("doctitle")
-            .is_some_and(|value| value.modification_context == ModificationContext::ApiOnly);
+            .filter(|value| value.modification_context == ModificationContext::ApiOnly)
+            .cloned();
 
-        if !set_by_api {
-            self.locked_attribute_names.remove("doctitle");
-            self.attribute_values.remove("doctitle");
+        match set_by_api {
+            Some(api_value) => {
+                self.attribute_values
+                    .insert("doctitle".to_owned(), api_value);
+            }
+            None => {
+                self.locked_attribute_names.remove("doctitle");
+                self.attribute_values.remove("doctitle");
+            }
         }
 
         HiddenDocumentTitle {
@@ -3454,6 +3467,38 @@ impl Parser {
 
         self.reset_counter(&attr_name);
         self.attribute_values.insert(attr_name, attribute_value);
+    }
+
+    /// Called from [`Header::parse()`] to assign the `doctitle` attribute a
+    /// value that the header itself derives: the title of a `= Title` line.
+    ///
+    /// The assignment is the processor's own, not an attribute entry's, so no
+    /// lock stops it: Asciidoctor writes the attribute directly
+    /// (`doc_attrs['doctitle'] = …`), whether or not it is locked. Nor does
+    /// the assignment lift a lock. A `doctitle` that the API left unset or
+    /// empty, and closed to the document, takes the title line's title and
+    /// stays closed, so an entry for it further down is still rejected.
+    ///
+    /// [`Header::parse()`]: crate::document::Header::parse
+    pub(crate) fn assign_doctitle(&mut self, value: InterpretedValue) {
+        let (modification_context, silent_when_locked) = self
+            .attribute_values
+            .get("doctitle")
+            .map_or((ModificationContext::Anywhere, false), |existing| {
+                (existing.modification_context, existing.silent_when_locked)
+            });
+
+        self.reset_counter("doctitle");
+
+        self.attribute_values.insert(
+            "doctitle".to_owned(),
+            AttributeValue {
+                allowable_value: AllowableValue::Any,
+                modification_context,
+                silent_when_locked,
+                value,
+            },
+        );
     }
 
     /// Called from [`Header::parse()`] for a value that is derived from a

@@ -2821,6 +2821,54 @@ mod asciidoc_cell_header {
     }
 
     #[test]
+    fn document_title_locked_through_the_api_is_locked_in_the_cell() {
+        // A `doctitle` that the API leaves unset or empty, and closes to the
+        // document, reaches the cell as the API left it, not with the title
+        // that the enclosing document's title line gave it since. The cell's
+        // own title line assigns it; an entry in the cell does not.
+        for (locked, untitled) in [(None, "T={doctitle}"), (Some(""), "T=")] {
+            for (cell, in_cell) in [
+                ("text", untitled),
+                (":doctitle: Entry", untitled),
+                ("= Cell", "T=Cell"),
+                ("= Cell\n:doctitle: Entry", "T=Cell"),
+            ] {
+                let source = format!(
+                    "= Doc\n\n|===\na|{cell}\n\nT={{doctitle}}\n|===\n\nafter T={{doctitle}}"
+                );
+
+                let mut parser = match locked {
+                    Some(value) => Parser::default().with_intrinsic_attribute(
+                        "doctitle",
+                        value,
+                        ModificationContext::ApiOnly,
+                    ),
+                    None => Parser::default().with_intrinsic_attribute_bool(
+                        "doctitle",
+                        false,
+                        ModificationContext::ApiOnly,
+                    ),
+                };
+
+                let doc = parser.parse(&source);
+
+                assert_eq!(
+                    last_text(first_cell(doc.child_blocks())),
+                    in_cell,
+                    "{locked:?} {cell:?}"
+                );
+
+                // The enclosing document has its title back after the table.
+                assert_eq!(
+                    doc.child_blocks().last().unwrap().rendered_content(),
+                    Some("after T=Doc"),
+                    "{locked:?} {cell:?}"
+                );
+            }
+        }
+    }
+
+    #[test]
     fn title_attribute_ends_with_the_cells_header() {
         let doc = Parser::default()
             .parse("= Doc\n\n|===\na|= Cell\n:showtitle:\n\nT={doctitle} ({title})\n|===");
