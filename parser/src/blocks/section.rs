@@ -212,7 +212,7 @@ impl<'src> SectionBlock<'src> {
         let number_depth = if level <= 1 {
             level
         } else {
-            parser.enclosing_section_number_depth + 1
+            parser.enclosing_section_numbered.len() + 1
         };
 
         // A cross-reference builds `full`/`short` xrefstyle text from a
@@ -275,7 +275,21 @@ impl<'src> SectionBlock<'src> {
             let section_number = if sectnums_active { Some(number) } else { None };
             (section_number, Some(caption), signifier)
         } else if sectnums_active {
-            let number = parser.assign_section_number(number_depth);
+            let mut number = parser.assign_section_number(number_depth);
+
+            // A component contributed by an ancestor that is not numbered
+            // (one written before `sectnums` was set) is left blank, as in
+            // Asciidoctor's `.1.`.
+            for (component, numbered) in number
+                .components
+                .iter_mut()
+                .zip(&parser.enclosing_section_numbered)
+            {
+                if !numbered {
+                    *component = 0;
+                }
+            }
+
             let signifier = (!has_explicit_reftext).then(|| XrefSignifier {
                 label: join_signifier(
                     parser.attribute_value("section-refsig").as_str(),
@@ -285,6 +299,12 @@ impl<'src> SectionBlock<'src> {
             });
             (Some(number), None, signifier)
         } else {
+            // An unnumbered section does not consume an ordinal, and its own
+            // subsections are numbered from `1` should `sectnums` be set in
+            // its body.
+            if !discrete && number_depth > 0 {
+                parser.skip_section_number(number_depth);
+            }
             (None, None, None)
         };
 
@@ -385,110 +405,13 @@ impl<'src> SectionBlock<'src> {
             ),
         };
 
-        // A section carrying the `bibliography` style implicitly adds that
-        // style to each top-level unordered list in its body (see the
-        // "Bibliography section syntax" section of the spec). Record
-        // that we are parsing such a section's body so
-        // `ListBlock::parse` can detect it, and restore the
-        // previous value afterward so the style does not leak into sibling
-        // sections (or, via a non-bibliography subsection, into its children).
-        let is_bibliography_section = !discrete
-            && metadata
-                .attrlist
-                .as_ref()
-                .and_then(|attrlist| attrlist.block_style())
-                == Some("bibliography");
-
-        let previously_in_bibliography_section = parser.parsing_bibliography_section_body;
-        parser.parsing_bibliography_section_body = is_bibliography_section;
-
-        let previous_special_section_numbered = parser.enclosing_special_section_numbered;
-        let previous_section_number_depth = parser.enclosing_section_number_depth;
-        if !discrete {
-            parser.enclosing_special_section_numbered = special_section_numbered_for_children;
-            parser.enclosing_section_number_depth = number_depth;
-        }
-
-        // A special section that does not support nested sections (a
-        // `glossary`, `bibliography`, `colophon`, `dedication`, or
-        // `index` section) logs an error for each subsection found
-        // directly within it. Only a level-1 section carries a
-        // special-section style, and a discrete heading is not
-        // part of the section hierarchy, so the check is limited accordingly.
-        // The offending subsections are detected below, once the body is
-        // parsed.
-        let no_subsection_style = if !discrete && level == 1 {
-            metadata
-                .attrlist
-                .as_ref()
-                .and_then(|attrlist| attrlist.block_style())
-                .filter(|style| special_section_forbids_subsections(style))
-        } else {
-            None
-        };
-
-        // A block title above a section heading does not become the section's
-        // title; it is carried over to the first block inside the section
-        // (matching Asciidoctor). Stash it on the parser: the next block parsed
-        // claims it — usually the section's first child, or (when the section
-        // body is empty) the sibling section that follows, which re-stashes it
-        // for its own first block. A discrete heading is an ordinary block, not
-        // a section, so it keeps its title. See `Block::parse_internal` for the
-        // claiming side.
-        if !discrete && let Some(title) = metadata.title.as_ref() {
-            // The carried title travels as an owned snapshot, keeping any
-            // deferred cross-references so an embedded `<<id>>` still resolves
-            // for the claiming block once the catalog is complete. The snapshot
-            // is taken here, while the title's inline tree is still alive: its
-            // placeholder template is synthesized from that tree (see
-            // `Content::to_owned_title`), which the restored content — whose
-            // nodes cannot cross this hop — renders from.
-            let owned_title = title.to_owned_title(parser);
-            parser.pending_block_title = Some(owned_title);
-        }
-
-        let mut maw_blocks = parse_blocks_until(
-            level_and_title.after,
-            |i, parser| {
-                discrete
-                    || peer_or_ancestor_section(*i, level, &mut most_recent_level, warnings, parser)
-            },
-            parser,
-        );
-
-        parser.parsing_bibliography_section_body = previously_in_bibliography_section;
-        parser.enclosing_special_section_numbered = previous_special_section_numbered;
-        parser.enclosing_section_number_depth = previous_section_number_depth;
-
-        let blocks = maw_blocks.item;
-        let source = metadata.source.trim_remainder(blocks.after);
-
-        // Emit an error for each subsection found directly inside a special
-        // section that does not support nested sections. The error points at
-        // the offending subsection's heading line, mirroring
-        // Asciidoctor's `<sectname> sections do not support nested
-        // sections` diagnostic. The subsection's title source is used
-        // rather than its whole span, whose first line is any block
-        // metadata (an anchor, attribute list, or block title) that
-        // precedes the heading.
-        if let Some(style) = no_subsection_style {
-            for block in &blocks.item {
-                if let Block::Section(subsection) = block
-                    && subsection.section_type() != SectionType::Discrete
-                {
-                    warnings.push(Warning::new(
-                        subsection
-                            .section_title_source()
-                            .take_normalized_line()
-                            .item,
-                        WarningKind::SpecialSectionCannotHaveNestedSections {
-                            style: style.to_string(),
-                        },
-                    ));
-                }
-            }
-        }
-
+        // Generate and register the section's ID BEFORE parsing the section
+        // body, as Asciidoctor does in `Parser.initialize_section`, so that
+        // IDs are assigned in document order (parent before children): a
+        // subsection that repeats its parent's title gets the `_2` suffix, an
+        // explicit ID repeated on a subsection is the subsection's duplicate,
+        // and `idprefix`/`idseparator` entries in the body apply only to
+        // later sections.
         let proposed_base_id = generate_section_id(&title_reftext, parser);
 
         // An explicit ID above the heading wins; otherwise an anchor embedded
@@ -606,6 +529,120 @@ impl<'src> SectionBlock<'src> {
             && let Some(recomputable_title) = recomputable_title
         {
             title_freeze::register_recomputable_title(parser, id, recomputable_title);
+        }
+
+        // A section carrying the `bibliography` style implicitly adds that
+        // style to each top-level unordered list in its body (see the
+        // "Bibliography section syntax" section of the spec). Record
+        // that we are parsing such a section's body so
+        // `ListBlock::parse` can detect it, and restore the
+        // previous value afterward so the style does not leak into sibling
+        // sections (or, via a non-bibliography subsection, into its children).
+        let is_bibliography_section = !discrete
+            && metadata
+                .attrlist
+                .as_ref()
+                .and_then(|attrlist| attrlist.block_style())
+                == Some("bibliography");
+
+        let previously_in_bibliography_section = parser.parsing_bibliography_section_body;
+        parser.parsing_bibliography_section_body = is_bibliography_section;
+
+        let previous_special_section_numbered = parser.enclosing_special_section_numbered;
+        let previous_section_numbered = parser.enclosing_section_numbered.clone();
+        if !discrete {
+            parser.enclosing_special_section_numbered = special_section_numbered_for_children;
+
+            // What this section's subsections inherit: the ancestors'
+            // numbered flags, then this section's own. A level-0 part
+            // contributes no component.
+            let mut numbered_for_children = previous_section_numbered.clone();
+            numbered_for_children.truncate(number_depth.saturating_sub(1));
+            numbered_for_children.resize(number_depth.saturating_sub(1), true);
+            if number_depth > 0 {
+                numbered_for_children.push(section_number.is_some() || is_appendix_root);
+            }
+            parser.enclosing_section_numbered = numbered_for_children;
+        }
+
+        // A special section that does not support nested sections (a
+        // `glossary`, `bibliography`, `colophon`, `dedication`, or
+        // `index` section) logs an error for each subsection found
+        // directly within it. Only a level-1 section carries a
+        // special-section style, and a discrete heading is not
+        // part of the section hierarchy, so the check is limited accordingly.
+        // The offending subsections are detected below, once the body is
+        // parsed.
+        let no_subsection_style = if !discrete && level == 1 {
+            metadata
+                .attrlist
+                .as_ref()
+                .and_then(|attrlist| attrlist.block_style())
+                .filter(|style| special_section_forbids_subsections(style))
+        } else {
+            None
+        };
+
+        // A block title above a section heading does not become the section's
+        // title; it is carried over to the first block inside the section
+        // (matching Asciidoctor). Stash it on the parser: the next block parsed
+        // claims it — usually the section's first child, or (when the section
+        // body is empty) the sibling section that follows, which re-stashes it
+        // for its own first block. A discrete heading is an ordinary block, not
+        // a section, so it keeps its title. See `Block::parse_internal` for the
+        // claiming side.
+        if !discrete && let Some(title) = metadata.title.as_ref() {
+            // The carried title travels as an owned snapshot, keeping any
+            // deferred cross-references so an embedded `<<id>>` still resolves
+            // for the claiming block once the catalog is complete. The snapshot
+            // is taken here, while the title's inline tree is still alive: its
+            // placeholder template is synthesized from that tree (see
+            // `Content::to_owned_title`), which the restored content — whose
+            // nodes cannot cross this hop — renders from.
+            let owned_title = title.to_owned_title(parser);
+            parser.pending_block_title = Some(owned_title);
+        }
+
+        let mut maw_blocks = parse_blocks_until(
+            level_and_title.after,
+            |i, parser| {
+                discrete
+                    || peer_or_ancestor_section(*i, level, &mut most_recent_level, warnings, parser)
+            },
+            parser,
+        );
+
+        parser.parsing_bibliography_section_body = previously_in_bibliography_section;
+        parser.enclosing_special_section_numbered = previous_special_section_numbered;
+        parser.enclosing_section_numbered = previous_section_numbered;
+
+        let blocks = maw_blocks.item;
+        let source = metadata.source.trim_remainder(blocks.after);
+
+        // Emit an error for each subsection found directly inside a special
+        // section that does not support nested sections. The error points at
+        // the offending subsection's heading line, mirroring
+        // Asciidoctor's `<sectname> sections do not support nested
+        // sections` diagnostic. The subsection's title source is used
+        // rather than its whole span, whose first line is any block
+        // metadata (an anchor, attribute list, or block title) that
+        // precedes the heading.
+        if let Some(style) = no_subsection_style {
+            for block in &blocks.item {
+                if let Block::Section(subsection) = block
+                    && subsection.section_type() != SectionType::Discrete
+                {
+                    warnings.push(Warning::new(
+                        subsection
+                            .section_title_source()
+                            .take_normalized_line()
+                            .item,
+                        WarningKind::SpecialSectionCannotHaveNestedSections {
+                            style: style.to_string(),
+                        },
+                    ));
+                }
+            }
         }
 
         // Restore "normal" top-level section type if exiting a level 1
@@ -1379,76 +1416,82 @@ pub(crate) fn root_section_sequence_warnings<'src>(blocks: &[Block<'src>]) -> Ve
 /// and (2) the `sectids` document attribute is set.
 ///
 /// The ID is generated as described in the AsciiDoc language definition in [How
-/// a section ID is computed].
+/// a section ID is computed], following Asciidoctor's `Section.generate_id`:
 ///
-/// [How a section ID is computed](https://docs.asciidoctor.org/asciidoc/latest/sections/auto-ids/)
+/// 1. Tags are removed from the converted title, which is lowercased.
+/// 2. Character references (`&amp;`, `&#8212;`, `&#x2014;`) and every character
+///    that is not a word character, a space, a hyphen, or a period are removed.
+/// 3. The `idprefix` (default `_`) is prepended.
+/// 4. With an empty `idseparator`, spaces are removed. Otherwise each run of
+///    spaces, periods, hyphens, and separator characters — in the prefix and
+///    the title alike — becomes one separator (default `_`), and a trailing
+///    separator is removed, as is a leading one when the prefix is empty.
+///
+/// The result can be empty (a title with no word characters and an `idprefix`
+/// made only of separator characters), as it is in Asciidoctor.
+///
+/// [How a section ID is computed]: https://docs.asciidoctor.org/asciidoc/latest/sections/auto-ids/
 fn generate_section_id(title: &str, parser: &Parser) -> String {
-    let idprefix = parser
-        .attribute_value("idprefix")
-        .as_str()
-        .unwrap_or_default()
-        .to_owned();
-
-    let idseparator = parser
-        .attribute_value("idseparator")
-        .as_str()
-        .unwrap_or_default()
-        .to_owned();
+    let idprefix = match &*parser.attribute_value("idprefix") {
+        InterpretedValue::Value(value) => value.clone(),
+        InterpretedValue::Set => String::new(),
+        InterpretedValue::Unset => "_".to_owned(),
+    };
 
     // Real HTML tags are stripped *first*, as their own pass, via the same
     // tag-stripper `Document::doctitle_sanitized` uses — not folded into the
-    // regex below alongside the "invalid character" alternative. A single
-    // combined regex with both alternatives is order-dependent: at a
-    // position where a run of invalid characters happens to run straight
-    // into a tag's `<` (e.g. the `][forward]</a>`-shaped text a title's own
-    // *unresolved* cross-reference rendering produces — `[forward]` is the
-    // reference's bracketed fallback, `</a>` its enclosing anchor's closing
-    // tag), the greedy `[^ \w\-.]+` alternative — which matches starting at
-    // the `]`, not the `<` — already claims the tag's `<` and `/` before the
-    // tag alternative ever gets a chance to match the *whole* tag as one
-    // unit, leaking the tag name (`a`) through into the generated id. Tags
-    // are gone before that regex ever runs, so this can no longer happen.
-    let mut gen_id = crate::content::sanitize_title(title).to_lowercase();
+    // regex below alongside the "invalid character" alternative. A literal
+    // `<` written in the source is already `&lt;` in the converted title, so
+    // only the markup the title's own conversion produced is removed here, and
+    // text written between angle brackets (`Vec<T>`) is kept.
+    let title = crate::content::sanitize_title(title).to_lowercase();
 
+    // Asciidoctor's `InvalidSectionIdCharsRx`, less its tag alternative. The
+    // last alternative is lazy: it removes one character at a time, so a
+    // character reference that directly follows punctuation (`)&#8201;`) is
+    // still matched whole by the reference alternative at the next position
+    // instead of having its `&#` swallowed by a greedy run and its digits
+    // left behind.
     #[allow(clippy::unwrap_used)]
     static INVALID_SECTION_ID_CHARS: LazyLock<Regex> = LazyLock::new(|| {
-        Regex::new(r"&lt;[^&]*&gt;|&(?:[a-z][a-z]+\d{0,2}|#\d{2,5}|#x[\da-f]{2,4});|[^ \w\-.]+")
-            .unwrap()
+        Regex::new(r"&(?:[a-z][a-z]+\d{0,2}|#\d{2,6}|#x[\da-f]{2,5});|[^ \w\-.]+?").unwrap()
     });
 
-    gen_id = INVALID_SECTION_ID_CHARS
-        .replace_all(&gen_id, "")
-        .to_string();
+    let mut gen_id = idprefix.clone();
+    gen_id.push_str(&INVALID_SECTION_ID_CHARS.replace_all(&title, ""));
 
-    // Take only first character of separator if multiple provided.
-    let sep = idseparator
-        .chars()
-        .next()
-        .map(|s| s.to_string())
-        .unwrap_or_default();
+    let Some(sep) = parser.id_separator() else {
+        gen_id.retain(|c| c != ' ');
+        return gen_id;
+    };
 
-    gen_id = gen_id.replace([' ', '.', '-'], &sep);
-
-    if !sep.is_empty() {
-        while gen_id.contains(&format!("{}{}", sep, sep)) {
-            gen_id = gen_id.replace(&format!("{}{}", sep, sep), &sep);
-        }
-
-        if gen_id.ends_with(&sep) {
-            gen_id.pop();
-        }
-
-        // Strip a leading separator (e.g. from a title beginning with a space
-        // or hyphen) before the prefix is applied, matching Ruby
-        // Asciidoctor. This keeps a leading separator out of the final
-        // ID and avoids doubling it up against a non-empty `idprefix`
-        // (e.g. `=== {sp}Heading` → `_heading`, not `__heading`).
-        if gen_id.starts_with(&sep) {
-            gen_id = gen_id[sep.len()..].to_string();
+    // Ruby's `tr_s`: every space, period, hyphen, or separator character
+    // becomes the separator, and each run of them is squeezed to one.
+    let mut squeezed = String::with_capacity(gen_id.len());
+    let mut after_separator = false;
+    for c in gen_id.chars() {
+        if matches!(c, ' ' | '.' | '-') || c == sep {
+            if !after_separator {
+                squeezed.push(sep);
+            }
+            after_separator = true;
+        } else {
+            squeezed.push(c);
+            after_separator = false;
         }
     }
 
-    format!("{idprefix}{gen_id}")
+    if squeezed.ends_with(sep) {
+        squeezed.pop();
+    }
+
+    if idprefix.is_empty()
+        && let Some(rest) = squeezed.strip_prefix(sep)
+    {
+        return rest.to_owned();
+    }
+
+    squeezed
 }
 
 /// Represents the type of a section.
@@ -1536,6 +1579,12 @@ impl SectionNumber {
     }
 
     /// Iterate over the components of the section number.
+    ///
+    /// A component is `0` when the ancestor section it stands for is not
+    /// numbered, as happens when `sectnums` is set inside a section's body:
+    /// that section is not numbered, but its subsections are. The component
+    /// is displayed as an empty string, so the number reads `.1`, matching
+    /// Asciidoctor.
     pub fn components(&self) -> &[usize] {
         &self.components
     }
@@ -1569,6 +1618,9 @@ impl fmt::Display for SectionNumber {
                                 .unwrap_or('?')
                                 .to_string()
                         }
+                    } else if *x == 0 {
+                        // The component of an ancestor that is not numbered.
+                        String::new()
                     } else {
                         x.to_string()
                     }
@@ -2513,7 +2565,7 @@ mod tests {
                 "Section with &lt;brackets&gt; &amp; ampersands"
             );
 
-            assert_eq!(mi.item.id().unwrap(), "_section_with_ampersands");
+            assert_eq!(mi.item.id().unwrap(), "_section_with_brackets_ampersands");
         }
 
         #[test]
@@ -3825,6 +3877,223 @@ mod tests {
         let entry = catalog.entry("_section_title");
         assert!(entry.is_some());
         assert_eq!(entry.unwrap().reftext, Some("Section Title".to_string()));
+    }
+
+    mod generated_ids {
+        use crate::{
+            blocks::{Block, BlockSelector},
+            tests::prelude::*,
+        };
+
+        /// The IDs of every section in `source`, in document order, including
+        /// sections nested in AsciiDoc table cells.
+        fn section_ids(source: &str) -> Vec<String> {
+            let doc = Parser::default().parse(source);
+            doc.find_blocks(&BlockSelector::new().context("section"))
+                .map(|block| block.id().unwrap_or("<none>").to_owned())
+                .collect()
+        }
+
+        #[test]
+        fn child_repeating_parent_title_gets_the_suffix() {
+            assert_eq!(section_ids("== A\n\n=== A"), ["_a", "_a_2"]);
+        }
+
+        #[test]
+        fn ids_are_assigned_in_document_order() {
+            assert_eq!(
+                section_ids("== A\n\n=== A\n\n==== A\n\n== A"),
+                ["_a", "_a_2", "_a_3", "_a_4"]
+            );
+        }
+
+        #[test]
+        fn section_in_table_cell_comes_after_its_enclosing_section() {
+            let doc = Parser::default().parse("== No ID\n\n|===\na|\n== No ID\n|===");
+            let outer = doc.child_blocks().next().unwrap();
+            assert_eq!(outer.id(), Some("_no_id"));
+
+            // The section in the cell is the only other one, so it holds the
+            // suffixed ID.
+            assert!(doc.catalog().contains_id("_no_id_2"));
+        }
+
+        #[test]
+        fn explicit_id_repeated_on_child_belongs_to_parent() {
+            let doc = Parser::default().parse("[#a]\n== Parent\n\n[#a]\n=== Child\n\nSee <<a>>.");
+
+            assert_eq!(
+                rendered_paragraphs(&doc),
+                ["See <a href=\"#a\">Parent</a>."]
+            );
+
+            let mut warnings = doc.warnings();
+            let warning = warnings.next().unwrap();
+            assert_eq!(warning.location.data().trim_end(), "[#a]\n=== Child");
+            assert_eq!(warning.location.line(), 4);
+            assert_eq!(
+                warning.kind,
+                WarningKind::DuplicateId { id: "a".to_owned() }
+            );
+            assert!(warnings.next().is_none());
+        }
+
+        #[test]
+        fn child_title_can_reference_its_parent() {
+            let doc = Parser::default().parse("== A\n\n=== See <<_a>>");
+            let child = doc
+                .find_blocks(&BlockSelector::new().context("section"))
+                .nth(1)
+                .unwrap();
+
+            let Block::Section(child) = child else {
+                panic!("Expected section: {child:#?}");
+            };
+
+            assert_eq!(child.id(), Some("_see_a"));
+            assert_eq!(child.section_title(), "See <a href=\"#_a\">A</a>");
+        }
+
+        #[test]
+        fn id_attributes_set_in_body_apply_only_to_later_sections() {
+            assert_eq!(
+                section_ids("== A b\n\n:idseparator: -\n:idprefix: p\n\n=== C d\n\n== E f"),
+                ["_a_b", "pc-d", "pe-f"]
+            );
+        }
+
+        #[test]
+        fn text_between_angle_brackets_is_kept() {
+            assert_eq!(
+                section_ids("== Vec<T> usage\n\n== Foo <Bar> baz\n\n== List<A>\n\n== List<B>"),
+                ["_vect_usage", "_foo_bar_baz", "_lista", "_listb"]
+            );
+        }
+
+        #[test]
+        fn character_reference_after_punctuation_is_removed_whole() {
+            assert_eq!(
+                section_ids(
+                    "== Setup (Linux) -- Notes\n\n== Really?... Yes\n\n== The (\"`fast`\") option"
+                ),
+                ["_setup_linuxnotes", "_really_yes", "_the_fast_option"]
+            );
+        }
+
+        #[test]
+        fn long_character_references_are_removed() {
+            assert_eq!(
+                section_ids(
+                    "== Smile &#128512; now\n\n== Smile &#x1F600; now\n\n== z &#1234567; w"
+                ),
+                ["_smile_now", "_smile_now_2", "_z_1234567_w"]
+            );
+        }
+
+        #[test]
+        fn idprefix_separator_characters_are_squeezed() {
+            assert_eq!(
+                section_ids(":idprefix: sec-\n\n== Hello World"),
+                ["sec_hello_world"]
+            );
+        }
+
+        #[test]
+        fn empty_idprefix_drops_leading_separator() {
+            assert_eq!(section_ids(":idprefix:\n\n== -A b"), ["a_b"]);
+        }
+
+        #[test]
+        fn empty_idseparator_only_removes_spaces() {
+            assert_eq!(
+                section_ids(":idseparator:\n\n== Hello-World v1.2\n\n== A\n\n== A"),
+                ["_hello-worldv1.2", "_a", "_a2"]
+            );
+        }
+
+        #[test]
+        fn idseparator_uses_its_first_character() {
+            assert_eq!(
+                section_ids(":idseparator: ab\n\n== A b\n\n== A b"),
+                ["_ab", "_aba2"]
+            );
+        }
+
+        #[test]
+        fn unset_idprefix_and_idseparator_use_defaults() {
+            assert_eq!(
+                section_ids(":idprefix!:\n:idseparator!:\n\n== A b\n\n== A b"),
+                ["_a_b", "_a_b_2"]
+            );
+        }
+
+        #[test]
+        fn title_without_word_characters_gets_empty_id() {
+            assert_eq!(section_ids("== ???\n\n== !!!"), ["", "_2"]);
+        }
+
+        #[test]
+        fn title_emptied_by_drop_line_gets_empty_id() {
+            assert_eq!(
+                section_ids(":attribute-missing: drop-line\n\n== Title {missing}\n\ntext"),
+                [""]
+            );
+        }
+    }
+
+    mod numbering_enabled_in_section_body {
+        use crate::{
+            blocks::{BlockSelector, SectionBlock},
+            tests::prelude::*,
+        };
+
+        /// The displayed number of every section in `source`, in document
+        /// order (`-` for an unnumbered section).
+        fn section_numbers(source: &str) -> Vec<String> {
+            let doc = Parser::default().parse(source);
+            doc.find_blocks(&BlockSelector::new().context("section"))
+                .map(|block| {
+                    let crate::blocks::Block::Section(section) = block else {
+                        panic!("Expected section: {block:#?}");
+                    };
+                    number_of(section)
+                })
+                .collect()
+        }
+
+        fn number_of(section: &SectionBlock<'_>) -> String {
+            section
+                .section_number()
+                .map_or_else(|| "-".to_owned(), |number| number.to_string())
+        }
+
+        #[test]
+        fn subsection_of_unnumbered_section_has_blank_component() {
+            assert_eq!(
+                section_numbers("== A\n\n:sectnums:\n\n=== A1\n\n== B\n\n=== B1"),
+                ["-", ".1", "1", "1.1"]
+            );
+
+            let doc = Parser::default().parse("== A\n\n:sectnums:\n\n=== A1");
+            let a1 = doc
+                .find_blocks(&BlockSelector::new().context("section"))
+                .nth(1)
+                .unwrap();
+            let crate::blocks::Block::Section(a1) = a1 else {
+                panic!("Expected section: {a1:#?}");
+            };
+            assert_eq!(a1.section_number().unwrap().components(), [0, 1]);
+        }
+
+        #[test]
+        fn unnumbered_section_does_not_advance_its_siblings() {
+            assert_eq!(
+                section_numbers(
+                    ":sectnums:\n\n== A\n\n=== A1\n\n:sectnums!:\n\n== B\n\n:sectnums:\n\n=== B1\n\n== C"
+                ),
+                ["1", "1.1", "-", ".1", "2"]
+            );
+        }
     }
 
     mod section_numbering {

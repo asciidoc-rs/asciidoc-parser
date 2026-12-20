@@ -139,7 +139,7 @@ The AsciiDoc processor builds an ID from the title using the following order of 
         let mut warnings: Vec<crate::warnings::Warning<'_>> = vec![];
 
         let mi = crate::blocks::SectionBlock::parse(
-            &BlockMetadata::new("== Section <i>title</i>"),
+            &BlockMetadata::new("== Section _title_"),
             &mut parser,
             &mut warnings,
         )
@@ -147,6 +147,22 @@ The AsciiDoc processor builds an ID from the title using the following order of 
         .item;
 
         assert_eq!(mi.section_id().unwrap(), "_section_title");
+
+        // A `<…>` written in the source is not a tag: it is escaped to
+        // `&lt;…&gt;` before the ID is computed, so only the brackets are
+        // removed (matching Asciidoctor).
+        let mut parser = Parser::default();
+        let mut warnings: Vec<crate::warnings::Warning<'_>> = vec![];
+
+        let mi = crate::blocks::SectionBlock::parse(
+            &BlockMetadata::new("== Section <i>title</i>"),
+            &mut parser,
+            &mut warnings,
+        )
+        .unwrap()
+        .item;
+
+        assert_eq!(mi.section_id().unwrap(), "_section_ititlei");
 
         // Non-word characters.
         let mut parser = Parser::default();

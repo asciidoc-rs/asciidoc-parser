@@ -2184,7 +2184,7 @@ fn parse_asciidoc_cell_body<'src>(
     // The cell's top-level sections have the cell document as their parent,
     // not the section enclosing the table, so a `=== …` opening the cell is
     // numbered `1`, not `1.1`.
-    let saved_section_number_depth = std::mem::take(&mut parser.enclosing_section_number_depth);
+    let saved_section_numbered = std::mem::take(&mut parser.enclosing_section_numbered);
 
     let mut maw = parse_blocks_until(body, |_, _| false, parser);
 
@@ -2192,7 +2192,7 @@ fn parse_asciidoc_cell_body<'src>(
     parser.last_section_number = saved_last_section_number;
     parser.last_appendix_section_number = saved_last_appendix_section_number;
     parser.topmost_section_type = saved_topmost_section_type;
-    parser.enclosing_section_number_depth = saved_section_number_depth;
+    parser.enclosing_section_numbered = saved_section_numbered;
     parser.in_delimited_block = previously_in_delimited_block;
     parser.owned_subsource_depth -= 1;
     parser.nested_document_depth -= 1;
