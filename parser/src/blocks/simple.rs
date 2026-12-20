@@ -1040,13 +1040,19 @@ fn classify_line_below_description_text<'src>(
     let mut after_titles = source;
     let mut has_title = false;
 
+    // Skip the block titles, and any line comments among or after them, as
+    // Asciidoctor's `parse_block_metadata_lines` does: a comment between a
+    // title and the block it decorates does not detach the title.
     loop {
         let line_mi = after_titles.take_normalized_line();
-        if block_title_text(line_mi.item).is_none() {
+        let line = line_mi.item.data();
+
+        if block_title_text(line_mi.item).is_some() {
+            has_title = true;
+        } else if !is_comment_line(line) {
             break;
         }
 
-        has_title = true;
         after_titles = line_mi.after;
     }
 

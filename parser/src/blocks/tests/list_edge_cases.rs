@@ -314,6 +314,30 @@ mod line_below_description_text {
     }
 
     #[test]
+    fn comment_between_a_title_and_an_admonition_paragraph() {
+        // A line comment among the titles does not detach them from the block
+        // they decorate, as in Asciidoctor's `parse_block_metadata_lines`.
+        check(
+            "a:: A\n.T\n// c\nNOTE: x\n",
+            "list(list_item(paragraph(A) admonition[T](x)))",
+        );
+        check(
+            "a:: A\n// c\n.T\nNOTE: x\n",
+            "list(list_item(paragraph(A) admonition[T](x)))",
+        );
+    }
+
+    #[test]
+    fn comment_between_a_title_and_text() {
+        // The title still has nothing to decorate, so it is dropped, and so is
+        // the comment.
+        check(
+            "a:: A\n.T\n// c\nmore\n",
+            "list(list_item(paragraph(A\nmore)))",
+        );
+    }
+
+    #[test]
     fn thematic_break_then_more_text() {
         check(
             "a:: A\n'''\nmore\n",
