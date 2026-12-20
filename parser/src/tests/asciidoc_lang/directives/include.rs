@@ -695,8 +695,11 @@ If the file is recognized as an AsciiDoc file (i.e., it has one of the following
     assert_eq!(paras, vec!["Chapter intro.", "Fragment body."]);
 }
 
-// Trailing-whitespace stripping is not implemented, so the normalization detail
-// below remains non-normative. (The `includes` bullet is covered by the
+// Trailing whitespace is removed from each line of an AsciiDoc include file
+// (see `include_file_lines_are_normalized_only_for_asciidoc_files` in
+// `root/normalization.rs`), but a CRLF line ending is kept rather than replaced
+// with a line feed, so the normalization detail below remains non-normative.
+// (The `includes` bullet is covered by the
 // nested-include test that follows; the conditionals bullet is verified below,
 // with full coverage in the dedicated `conditionals`/`ifdef_ifndef`/`ifeval`
 // spec files.)
