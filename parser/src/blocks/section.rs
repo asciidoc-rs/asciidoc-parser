@@ -155,8 +155,8 @@ impl<'src> SectionBlock<'src> {
         // advances the appendix counter so it (and the numbering of any
         // subsection) can derive its letter, even when `sectnums` is unset.
         // A level-0 section (a book part) is not numbered through `sectnums`
-        // (parts use the separate `partnums` attribute, which this crate does
-        // not yet model), so section numbering is restricted to level 1
+        // (parts use the separate `partnums` attribute; book parts are out of
+        // scope for this crate), so section numbering is restricted to level 1
         // and deeper.
         //
         // A section with a style other than `sect0` ... `sect9` (or `abstract`

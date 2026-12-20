@@ -1855,8 +1855,6 @@ fn a_footnotes_rendering_is_refolded_from_its_subtree_at_resolution() {
         "the parse-time rendering should carry an ordinal: {at_parse:?}"
     );
 
-    println!("AT_PARSE={at_parse:?}\nAT_RESOLUTION={at_resolution:?}");
-
     assert_ne!(
         at_parse, at_resolution,
         "a footnote's rendering must be refolded from its subtree at resolution, \
