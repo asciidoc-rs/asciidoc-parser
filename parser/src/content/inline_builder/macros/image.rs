@@ -1111,7 +1111,7 @@ pub(in crate::content::inline_builder) fn tokened_bracket<'a, 'src>(
 /// spelling of [`bracket_attrlist`]'s two **untokened** paths, the empty
 /// bracket and the verbatim one, whose bytes are the author's own.
 fn parse_attrlist<'a>(source: Span<'a>, parser: &Parser) -> Attrlist<'a> {
-    Attrlist::parse(source, parser, AttrlistContext::Inline)
+    Attrlist::parse(source, parser, AttrlistContext::Macro)
         .item
         .item
 }
@@ -2222,16 +2222,16 @@ mod tests {
         let image = assert_image(&nodes[0]);
         assert_eq!(image.alt.as_deref(), Some("a,b=c"));
 
-        // The shorthand items keep pointing at the same characters after the
-        // restore lengthens the value ahead of them.
+        // A `.` or `#` in the alt text is part of it: a macro's attribute list
+        // has no shorthand items, as in Asciidoctor.
         let nodes = build_src(Span::new("image:x.png[++abc++.myrole#myid]"));
         let image = assert_image(&nodes[0]);
         assert_eq!(image.alt.as_deref(), Some("abc.myrole#myid"));
 
         let attrlist = &image.attrs;
 
-        assert_eq!(attrlist.id(), Some("myid"));
-        assert_eq!(attrlist.roles(), vec!["myrole"]);
+        assert_eq!(attrlist.id(), None);
+        assert!(attrlist.roles().is_empty());
     }
 
     #[test]

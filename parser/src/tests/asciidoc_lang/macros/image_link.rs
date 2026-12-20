@@ -73,7 +73,7 @@ image::logo.png[Logo]
                         attributes: &[ElementAttribute {
                             name: None,
                             value: "Logo",
-                            shorthand_items: &["Logo"],
+                            shorthand_items: &[],
                         },],
                         anchor: None,
                         source: Span {
@@ -168,7 +168,7 @@ image::logo.png[Logo,link=https://example.org]
                             ElementAttribute {
                                 name: None,
                                 value: "Logo",
-                                shorthand_items: &["Logo"],
+                                shorthand_items: &[],
                             },
                             ElementAttribute {
                                 name: Some("link",),
@@ -349,7 +349,7 @@ image::logo.png[Logo,link=https://example.org,window=_blank,opts=nofollow]
                             ElementAttribute {
                                 name: None,
                                 value: "Logo",
-                                shorthand_items: &["Logo"],
+                                shorthand_items: &[],
                             },
                             ElementAttribute {
                                 name: Some("link",),

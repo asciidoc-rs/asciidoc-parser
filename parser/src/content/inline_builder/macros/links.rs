@@ -152,7 +152,7 @@ fn extract_attributes_from_text<'src>(
     escaping: SplicedValueEscaping,
 ) -> (String, Attrlist<'src>) {
     let attrlist_maw = match escaping {
-        SplicedValueEscaping::Verbatim => Attrlist::parse(text, parser, AttrlistContext::Inline),
+        SplicedValueEscaping::Verbatim => Attrlist::parse(text, parser, AttrlistContext::Macro),
         SplicedValueEscaping::MaskedPieceBytes => Attrlist::parse_tokened(text, parser),
     };
 
@@ -170,7 +170,7 @@ fn extract_attributes_from_text<'src>(
         if resolved_text.value() == text.data() {
             // A zero-length span: no bytes to splice into, so it takes the
             // plain parse whichever path the caller is on.
-            let empty_attrs = Attrlist::parse(Span::default(), parser, AttrlistContext::Inline)
+            let empty_attrs = Attrlist::parse(Span::default(), parser, AttrlistContext::Macro)
                 .item
                 .item;
             (text.data().to_owned(), empty_attrs)
@@ -8385,6 +8385,51 @@ mod tests {
             (
                 "*https://q.r* https://x.y[a]",
                 r#"<strong><a href="https://q.r" class="bare">https://q.r</a></strong> <a href="https://x.y">a</a>"#,
+            ),
+        ] {
+            let nodes = build_src(Span::new(source));
+
+            assert_eq!(
+                fold_html(&nodes, &HtmlInlineRenderer::new()),
+                expected,
+                "for {source:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_macro_attribute_list_has_no_shorthand() {
+        // Asciidoctor parses a macro's bracketed attributes without the
+        // `#id` / `.role` / `%option` shorthand, so a `.` or `#` in an alt
+        // text or a link text stays part of it and adds no class or id.
+        for (source, expected) in [
+            (
+                "image:logo.png[Version 2.0 logo]",
+                r#"<span class="image"><img src="logo.png" alt="Version 2.0 logo"></span>"#,
+            ),
+            (
+                "icon:heart[C# heart,role=r]",
+                r#"<span class="icon r">[heart&#93;</span>"#,
+            ),
+            (
+                "https://example.com[example.com,window=_blank]",
+                r#"<a href="https://example.com" target="_blank" rel="noopener">example.com</a>"#,
+            ),
+            (
+                "https://example.com[Issue #42,role=ext]",
+                r#"<a href="https://example.com" class="ext">Issue #42</a>"#,
+            ),
+            (
+                "link:a.html[%opt.x#y,role=z]",
+                r#"<a href="a.html" class="z">%opt.x#y</a>"#,
+            ),
+            (
+                "mailto:a@b.c[Mail a.b,role=m]",
+                r#"<a href="mailto:a@b.c" class="m">Mail a.b</a>"#,
+            ),
+            (
+                "xref:s[Section 1.2,role=r]",
+                r##"<a href="#s" class="r">Section 1.2</a>"##,
             ),
         ] {
             let nodes = build_src(Span::new(source));

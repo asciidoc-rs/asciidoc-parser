@@ -802,9 +802,9 @@ fn xref_macro_text<'src>(
                 ))
             });
 
-            // A role from the first positional attribute's own shorthand
-            // items and one from a named `role=` attribute are two different
-            // attributes, so each needs its own starting offset (see
+            // Only a named `role=` attribute contributes: a macro's attribute
+            // list recognizes no `.role` shorthand in its display text. Each
+            // role still needs its own starting offset (see
             // `Attrlist::roles_with_token_offset`'s own doc comment).
             let roles = attrlist
                 .roles_with_token_offset()

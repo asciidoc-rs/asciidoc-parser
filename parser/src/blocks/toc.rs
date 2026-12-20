@@ -110,7 +110,7 @@ impl<'src> TocBlock<'src> {
 
         // Note that we already checked that this line ends with a close brace.
 
-        let macro_attrlist = Attrlist::parse(attrlist, parser, AttrlistContext::Inline);
+        let macro_attrlist = Attrlist::parse(attrlist, parser, AttrlistContext::Macro);
 
         let source: Span = metadata.source.trim_remainder(line.after);
         let source = source.slice(0..source.trim().len());

@@ -144,13 +144,7 @@ impl<'src> Attrlist<'src> {
             // match at the first `]`, so `[x]` never arrives here intact.
             anchor: self.anchor.map(CowStr::into_owned),
             source,
-            source_text: Some(restore_into(
-                source_text,
-                bodies,
-                &mut 0usize,
-                &mut [],
-                &mut Vec::new(),
-            )),
+            source_text: Some(restore_into(source_text, bodies, &mut 0usize, &mut Vec::new())),
         }
     }
 
@@ -252,7 +246,7 @@ impl<'src> Attrlist<'src> {
         Self::parse_escaping(
             source,
             parser,
-            AttrlistContext::Inline,
+            AttrlistContext::Macro,
             SplicedValueEscaping::MaskedPieceBytes,
         )
     }
@@ -264,7 +258,7 @@ impl<'src> Attrlist<'src> {
         escaping: SplicedValueEscaping,
     ) -> MatchAndWarnings<'src, MatchedItem<'src, Self>> {
         let mut attributes: Vec<ElementAttribute> = vec![];
-        let mut parse_shorthand_items = true;
+        let mut parse_shorthand_items = attrlist_context != AttrlistContext::Macro;
         let mut warnings: Vec<Warning<'src>> = vec![];
 
         // Apply attribute value substitutions before parsing attrlist content.
@@ -1302,8 +1296,23 @@ fn split_role_value(value: &str) -> impl Iterator<Item = &str> {
 /// Context for attribute list parsing.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) enum AttrlistContext {
+    /// A block attribute line (`[source,ruby]`).
     Block,
+
+    /// The attribute list in front of formatted text (`[.role]#text#`), and
+    /// the other inline lists that are not a macro's own brackets.
     Inline,
+
+    /// The bracketed attribute list of an inline or block macro
+    /// (`image:a.png[Alt]`, `https://example.org[text,role=x]`,
+    /// `xref:id[text,role=x]`, `image::a.png[Alt]`, `toc::[]`). Parsed as
+    /// [`Inline`](Self::Inline) is, except that the `#id`, `.role` and
+    /// `%option` **shorthand** is not recognized in the first positional
+    /// attribute: Asciidoctor parses a macro's attributes with a plain
+    /// `AttributeList`, which knows nothing of shorthand, so `.` and `#` in an
+    /// alt or link text (`Version 2.0 logo`, `C# logo`, `Issue #42`) stay part
+    /// of that text.
+    Macro,
 }
 
 #[cfg(test)]

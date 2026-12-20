@@ -128,7 +128,7 @@ image::sunset.jpg[Sunset]
                     macro_attrlist: Attrlist {
                         attributes: &[ElementAttribute {
                             name: None,
-                            shorthand_items: &["Sunset"],
+                            shorthand_items: &[],
                             value: "Sunset"
                         }],
                         anchor: None,

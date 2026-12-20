@@ -83,7 +83,7 @@ The second macro is the same as the first, but written out in longhand form.
             a1.named_or_positional_attribute("alt", 1).unwrap(),
             ElementAttribute {
                 name: None,
-                shorthand_items: &["Sunset"],
+                shorthand_items: &[],
                 value: "Sunset"
             },
         );
