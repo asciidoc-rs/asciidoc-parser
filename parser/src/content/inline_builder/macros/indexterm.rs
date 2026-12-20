@@ -104,8 +104,10 @@ struct RecognizedIndexterm<'src> {
 /// emits no output for it — so, much like an inline anchor whose output is a
 /// function of its id alone (see
 /// [`find_anchor_matches`](super::anchors::find_anchor_matches)), it is
-/// recognized regardless of what its argument crosses; the node simply carries
-/// an empty `terms`. That holds even when the level is nothing but concealed
+/// recognized regardless of what its argument crosses. Its node records the
+/// argument's levels in `terms` (see [`concealed_macro_terms`] and
+/// [`concealed_shorthand_terms`]), or none when the argument crosses an opaque
+/// span. That holds even when the level is nothing but concealed
 /// shorthand terms (`(((coffee)))`, `(((a)))(((b)))`): the level is replaced
 /// like any other, and folds to nothing (asciidoc-rs/asciidoc-parser#1123).
 ///
@@ -475,8 +477,9 @@ fn emit_shown_term_range<'src>(
 /// Builds the [`MacroMatch`] for an index-term **macro** (`indexterm:[…]` /
 /// `indexterm2:[…]`), or `None` when it is deferred.
 ///
-/// A concealed `indexterm:[…]` is always recognized (it renders nothing, so its
-/// argument is never reconstructed). A visible `indexterm2:[…]`'s term is
+/// A concealed `indexterm:[…]` is always recognized (it renders nothing); its
+/// node records the argument's levels, read by [`concealed_macro_terms`]. A
+/// visible `indexterm2:[…]`'s term is
 /// normalized via `normalize_index_text`
 /// with bracket-unescaping, and reduced through [`shown_macro_term`] when the
 /// argument is an attribute list, then baked into the node's `terms` in its
@@ -583,9 +586,10 @@ fn build_indexterm_macro_match<'src>(
         }))
     } else {
         // A concealed term renders nothing, so it is always recognized; its
-        // argument (which never reaches the flow) is not reconstructed.
+        // argument never reaches the flow, but it is read back into the
+        // authored levels an index is built from.
         InlineNode::IndexTerm(Box::new(IndexTerm {
-            terms: vec![],
+            terms: concealed_macro_terms(&s[arg], parser),
             children: vec![],
             visible: false,
             location,
@@ -818,7 +822,7 @@ fn push_indexterm_shorthand_matches<'src>(
         }))
     } else {
         InlineNode::IndexTerm(Box::new(IndexTerm {
-            terms: vec![],
+            terms: concealed_shorthand_terms(&encl.narrow(&term_sub).text(s)),
             children: vec![],
             visible: false,
             location,
@@ -839,6 +843,132 @@ fn push_indexterm_shorthand_matches<'src>(
             full,
         },
     });
+}
+
+/// The authored levels of a concealed `indexterm:[…]` macro, read from its
+/// argument as it stands in this level's escaped match string.
+///
+/// This is Asciidoctor's own reading: the argument is normalized
+/// (`normalize_index_text` with bracket-unescaping), and then
+///
+/// - an argument carrying an `=` is an **attribute list**, whose first, second
+///   and third positional attributes are the primary, secondary and tertiary
+///   levels (a `see=` / `see-also=` beside them names no level). Where the list
+///   has no first positional attribute (`indexterm:[see=HTML]`), Asciidoctor
+///   keeps the whole argument as the term, and so does this;
+/// - any other argument is split as [`split_simple_csv`] splits it.
+///
+/// Empty when the argument crosses a construct whose rendering exists only at
+/// fold time (see [`concealed_terms_computable`]).
+fn concealed_macro_terms<'src>(arg: &str, parser: &Parser) -> Vec<CowStr<'src>> {
+    if !concealed_terms_computable(arg) {
+        return vec![];
+    }
+
+    let normalized = arg.trim().replace('\n', " ").replace("\\]", "]");
+
+    let terms = if normalized.contains('=') {
+        let attrlist =
+            Attrlist::parse_substituted(Span::new(&normalized), parser, AttrlistContext::Inline)
+                .item
+                .item;
+
+        if attrlist.nth_attribute(1).is_some() {
+            (1..=3)
+                .map_while(|n| attrlist.nth_attribute(n).map(|a| a.value().to_string()))
+                .collect()
+        } else {
+            vec![normalized]
+        }
+    } else {
+        split_simple_csv(&normalized)
+    };
+
+    terms.into_iter().map(CowStr::from).collect()
+}
+
+/// The authored levels of a concealed `(((…)))` shorthand, given the text
+/// between its innermost parentheses.
+///
+/// As Asciidoctor reads it: the text is normalized (`normalize_index_text`
+/// without bracket-unescaping), a trailing `see` (`>>`) or `see-also` (`&>`)
+/// clause is dropped, and what is left is split as [`split_simple_csv`] splits
+/// it.
+///
+/// Empty when the text crosses a construct whose rendering exists only at fold
+/// time (see [`concealed_terms_computable`]).
+fn concealed_shorthand_terms<'src>(text: &str) -> Vec<CowStr<'src>> {
+    if !concealed_terms_computable(text) {
+        return vec![];
+    }
+
+    let range = shown_term_range(text, true);
+
+    #[allow(clippy::indexing_slicing)]
+    let normalized = text[range].replace('\n', " ");
+
+    split_simple_csv(&normalized)
+        .into_iter()
+        .map(CowStr::from)
+        .collect()
+}
+
+/// Whether a concealed term's levels can be computed from its text in this
+/// level's escaped match string.
+///
+/// They cannot when the text crosses an earlier-recognized construct (a
+/// formatted span, a passthrough, …), which stands in the match string as one
+/// opaque [`SPAN_PLACEHOLDER`] whose markup exists only at fold time — the same
+/// boundary a visible term's computed text stops at (see [`shown_term`]). A
+/// concealed term has no [`children`](IndexTerm::children) to fall back to, so
+/// its `terms` is then left empty rather than holding a level with a hole in
+/// it.
+fn concealed_terms_computable(text: &str) -> bool {
+    !text.contains(SPAN_PLACEHOLDER)
+}
+
+/// Asciidoctor's `split_simple_csv`: splits `text` at commas into trimmed
+/// values, except that a comma inside a double-quoted run does not split
+/// (and the double quotes themselves are dropped).
+///
+/// The unquoted case follows Ruby's `String#split`, which drops *trailing*
+/// empty fields (`a,,b,` is `["a", "", "b"]`); the quoted case keeps every
+/// field. Empty text has no values at all.
+fn split_simple_csv(text: &str) -> Vec<String> {
+    if text.is_empty() {
+        return vec![];
+    }
+
+    if !text.contains('"') {
+        let mut fields: Vec<&str> = text.split(',').collect();
+
+        while fields.last().is_some_and(|field| field.is_empty()) {
+            fields.pop();
+        }
+
+        return fields
+            .into_iter()
+            .map(|field| field.trim().to_owned())
+            .collect();
+    }
+
+    let mut values = vec![];
+    let mut accum = String::new();
+    let mut quote_open = false;
+
+    for c in text.chars() {
+        match c {
+            ',' if !quote_open => {
+                values.push(accum.trim().to_owned());
+                accum.clear();
+            }
+            '"' => quote_open = !quote_open,
+            _ => accum.push(c),
+        }
+    }
+
+    values.push(accum.trim().to_owned());
+    values
 }
 
 #[cfg(test)]
@@ -862,6 +992,11 @@ mod tests {
 
             other => panic!("expected an IndexTerm, got {other:?}"),
         }
+    }
+
+    /// The node's `terms`, as plain strings.
+    fn term_strs<'a>(index_term: &'a IndexTerm<'_>) -> Vec<&'a str> {
+        index_term.terms.iter().map(AsRef::as_ref).collect()
     }
 
     #[test]
@@ -945,15 +1080,17 @@ mod tests {
     }
 
     #[test]
-    fn a_concealed_indexterm_macro_becomes_an_empty_node() {
+    fn a_concealed_indexterm_macro_records_its_levels() {
         let nodes = build_src(Span::new("indexterm:[coffee, robusta]"));
 
         assert_eq!(nodes.len(), 1);
         let index_term = assert_index_term(&nodes[0]);
 
-        // A concealed term carries no shown text and renders nothing.
+        // A concealed term carries no shown text and renders nothing, but it
+        // records its authored levels.
         assert!(!index_term.visible);
-        assert!(index_term.terms.is_empty());
+        assert_eq!(term_strs(index_term), ["coffee", "robusta"]);
+        assert!(index_term.children.is_empty());
 
         // Its location covers the whole macro.
         assert_eq!(index_term.location.data(), "indexterm:[coffee, robusta]");
@@ -995,7 +1132,7 @@ mod tests {
     }
 
     #[test]
-    fn a_concealed_shorthand_becomes_an_empty_node() {
+    fn a_concealed_shorthand_records_its_levels() {
         // Embedded after literal text so the level is not the all-concealed
         // no-op that gets left untouched (see the parity test
         // below); the concealed term is then recognized as an empty node.
@@ -1006,9 +1143,110 @@ mod tests {
 
         let index_term = assert_index_term(&nodes[1]);
         assert!(!index_term.visible);
-        assert!(index_term.terms.is_empty());
+        assert_eq!(term_strs(index_term), ["coffee", "robusta"]);
+        assert!(index_term.children.is_empty());
         assert_eq!(index_term.location.data(), "(((coffee, robusta)))");
         assert_eq!(index_term.location.col(), 3);
+    }
+
+    #[test]
+    fn concealed_terms_record_the_levels_asciidoctor_reads() {
+        // Each expectation is Asciidoctor 2.0.26's `terms` attribute for the
+        // same source (as its DocBook backend shows it): the macro's argument
+        // or the shorthand's enclosed text, normalized, split as
+        // `split_simple_csv` splits it or, for an attribute list, read from
+        // its first three positional attributes.
+        let cases: &[(&str, &[&str])] = &[
+            // The three levels, in both spellings.
+            ("indexterm:[a,b,c]", &["a", "b", "c"]),
+            ("(((a,b,c)))", &["a", "b", "c"]),
+            // Values are trimmed.
+            ("indexterm:[ a , b ]", &["a", "b"]),
+            // A double-quoted value keeps its comma.
+            (r#"(((a, "b, c", d)))"#, &["a", "b, c", "d"]),
+            (r#"indexterm:["a, b", c]"#, &["a, b", "c"]),
+            // Levels past the third are kept, as Asciidoctor keeps them.
+            ("(((a,b,c,d)))", &["a", "b", "c", "d"]),
+            // Ruby's `split` drops trailing empty fields, not inner ones.
+            ("(((a,,b,)))", &["a", "", "b"]),
+            ("(((,)))", &[]),
+            // An attribute list: the first three positional attributes, up to
+            // the first one missing; a named attribute names no level.
+            ("indexterm:[a, b, c, see=x]", &["a", "b", "c"]),
+            ("indexterm:[a, b, c, d, see=x]", &["a", "b", "c"]),
+            ("indexterm:[a,,c, see=x]", &["a"]),
+            (r#"indexterm:[a, "b, c", region=x]"#, &["a", "b, c"]),
+            // A quoted first positional attribute may hold an `=` (from
+            // Asciidoctor's 'should honor secondary and tertiary index terms
+            // when primary index term is quoted and contains equals sign').
+            (
+                r#"indexterm:["name=value",variable,assignment]"#,
+                &["name=value", "variable", "assignment"],
+            ),
+            (
+                "(((name=value,variable,assignment)))",
+                &["name=value", "variable", "assignment"],
+            ),
+            // No first positional attribute: the whole argument is the term.
+            ("indexterm:[see=x]", &["see=x"]),
+            // The shorthand's `see` / `see-also` clause names no level.
+            ("(((a, b >> c)))", &["a", "b"]),
+            ("(((a, b &> c, d)))", &["a", "b"]),
+            // The macro unescapes a closing bracket; a newline becomes a space.
+            (r"indexterm:[a\], b]", &["a]", "b"]),
+            ("(((a\nb, c)))", &["a b", "c"]),
+            // Levels are already-substituted text, as a visible term's is.
+            ("(((a&b, c)))", &["a&amp;b", "c"]),
+            ("(((A <b>)))", &["A &lt;b&gt;"]),
+        ];
+
+        for (source, expected) in cases {
+            let nodes = build_src(Span::new(source));
+
+            let index_term = match &nodes[..] {
+                [InlineNode::IndexTerm(index_term)] => index_term,
+                other => panic!("expected one index term for {source:?}, got {other:?}"),
+            };
+
+            assert!(!index_term.visible, "{source:?}");
+            assert_eq!(term_strs(index_term), *expected, "{source:?}");
+
+            // Recording the levels changes nothing about the output.
+            assert_eq!(fold_html(&nodes, &HtmlInlineRenderer::new()), "");
+        }
+    }
+
+    #[test]
+    fn a_concealed_term_crossing_a_span_records_no_levels() {
+        // Asciidoctor's primary level here is the substituted
+        // `<strong>bold</strong> term`, markup that exists only at fold time
+        // in this crate. A concealed term has no `children` to carry it, so
+        // `terms` is left empty rather than holding a level with a hole in it.
+        for source in ["(((*bold* term, b)))", "indexterm:[*bold*, b]"] {
+            let nodes = build_src(Span::new(source));
+
+            let index_term = match &nodes[..] {
+                [InlineNode::IndexTerm(index_term)] => index_term,
+                other => panic!("expected one index term for {source:?}, got {other:?}"),
+            };
+
+            assert!(!index_term.visible, "{source:?}");
+            assert!(index_term.terms.is_empty(), "{source:?}");
+            assert!(index_term.children.is_empty(), "{source:?}");
+        }
+    }
+
+    #[test]
+    fn split_simple_csv_matches_asciidoctor() {
+        use super::split_simple_csv;
+
+        assert!(split_simple_csv("").is_empty());
+        assert_eq!(split_simple_csv("a, b"), ["a", "b"]);
+        assert_eq!(split_simple_csv("a,,b,,"), ["a", "", "b"]);
+        assert_eq!(split_simple_csv(r#""a, b" , c"#), ["a, b", "c"]);
+
+        // The quoted spelling keeps a trailing empty field.
+        assert_eq!(split_simple_csv(r#""a","#), ["a", ""]);
     }
 
     #[test]

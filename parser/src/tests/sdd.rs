@@ -1,6 +1,7 @@
-// EXPERIMENT: Use no-op macros to indicate spec coverage.
+// No-op macros that mark spec coverage.
 
-// These macros are read by the temporary parser in the sdd folder.
+// These macros are read by the `sdd` tool (the `sdd` workspace member), which
+// CI runs to produce `spec-coverage.json`.
 
 // Use the track_file macro to indicate which .adoc spec file is being tracked.
 macro_rules! track_file( ($($tt:tt)*) => {} );

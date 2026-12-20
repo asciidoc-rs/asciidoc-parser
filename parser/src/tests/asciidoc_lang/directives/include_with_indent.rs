@@ -58,11 +58,33 @@ WARNING: If any line in the verbatim content is not indented, the `indent` attri
         "----\n  def names\n    @name.split ' '\n  end\n----"
     );
 
-    // A line with no indentation makes the common indent zero, so `indent` is
-    // effectively ignored and the content is left unchanged.
+    // A line with no indentation makes the common indent zero, so there is no
+    // block indent to strip and `indent=0` leaves the content unchanged.
+    assert_eq!(
+        listing_include("indent=0", "def names\n  @name.split ' '\nend"),
+        "----\ndef names\n  @name.split ' '\nend\n----"
+    );
+
+    // A positive `indent` is still applied to such content, though: as in
+    // Asciidoctor (whose include directive and verbatim blocks share
+    // `Parser.adjust_indentation!`), every non-empty line is indented by that
+    // many columns. This is the same result `[indent=4]` gives on a listing
+    // block holding these lines.
     assert_eq!(
         listing_include("indent=4", "def names\n  @name.split ' '\nend"),
-        "----\ndef names\n  @name.split ' '\nend\n----"
+        "----\n    def names\n      @name.split ' '\n    end\n----"
+    );
+
+    // Tabs count toward the leading block indent, as they do in Asciidoctor
+    // (which measures it with Ruby's `lstrip`), even when `tabsize` is not
+    // set.
+    assert_eq!(
+        listing_include("indent=0", "\tdef names\n\t\t@name.split ' '\n\tend"),
+        "----\ndef names\n\t@name.split ' '\nend\n----"
+    );
+    assert_eq!(
+        listing_include("indent=4", "\tdef names\n\tend"),
+        "----\n    def names\n    end\n----"
     );
 }
 
