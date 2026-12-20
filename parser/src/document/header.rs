@@ -486,6 +486,10 @@ impl<'src> Header<'src> {
         //     the header still resolves ("lazy" resolution),
         //   - a `:doctitle:` attribute entry (above or below the title, or in a
         //     document with no title line at all) can supply or override it.
+        //
+        // A `:doctitle:` entry below the title that leaves the attribute empty
+        // or unset changes neither the title nor, in the end, the attribute,
+        // which gets back the value it held at the title line.
         let final_doctitle_attr = match &*parser.attribute_value("doctitle") {
             InterpretedValue::Value(v) if !v.is_empty() => Some(v.clone()),
             _ => None,
@@ -535,6 +539,20 @@ impl<'src> Header<'src> {
                 && let (Some(attribute_value), Some(text)) = (&implicit_doctitle_str, &base)
             {
                 parser.set_doctitle_reference_text(attribute_value, text);
+            }
+
+            // A `:doctitle:` entry below the title that leaves the attribute
+            // empty or unset does not stand. The attribute goes back to the
+            // value it held at the title line, as in Asciidoctor
+            // (`doc_attrs['doctitle'] = doctitle_attr_val`), so `{doctitle}`
+            // in the body and a cross reference to the whole document still
+            // name the title. The entry is in force until here, so a header
+            // entry after it that references `{doctitle}` sees what it left.
+            if doctitle_entry_after_title
+                && final_doctitle_attr.is_none()
+                && let Some(value) = &implicit_doctitle_str
+            {
+                parser.set_attribute_by_value_from_header("doctitle", value);
             }
 
             // A `:doctitle:` entry below the title overrides the section title
@@ -1853,6 +1871,28 @@ mod tests {
     }
 
     #[test]
+    fn a_doctitle_entry_below_the_title_that_empties_it_keeps_the_parsed_title() {
+        // An entry that leaves `doctitle` empty or unset replaces nothing: the
+        // title line's title stands, tree included, and the attribute gets
+        // back the value the title line gave it, as in Asciidoctor.
+        for entry in [":doctitle:", ":!doctitle:", ":doctitle!:"] {
+            let doc = Parser::default().parse(&format!("= *Document* Title\n{entry}"));
+
+            assert_eq!(
+                doc.header().title(),
+                Some("<strong>Document</strong> Title"),
+                "{entry}"
+            );
+            assert!(doc.header().title_inlines().is_some(), "{entry}");
+            assert_eq!(
+                doc.attribute_value("doctitle"),
+                InterpretedValue::Value("*Document* Title"),
+                "{entry}"
+            );
+        }
+    }
+
+    #[test]
     fn a_doctitle_entry_above_the_title_reports_no_tree() {
         let doc = Parser::default().parse(":doctitle: Override\n= Document Title");
 
@@ -2299,6 +2339,147 @@ mod tests {
         assert_eq!(
             parser.attribute_value("doctitle"),
             InterpretedValue::Value("Document Title Goes Here")
+        );
+    }
+
+    #[test]
+    fn doctitle_entry_below_the_title_that_empties_it_is_undone() {
+        // A `doctitle` entry below the title line that leaves the attribute
+        // empty or unset does not stand: the attribute gets back the value
+        // the title line gave it. Each expectation is Asciidoctor's.
+        assert_eq!(body_text("= T\n:doctitle:\n\nx{doctitle}x"), "xTx");
+        assert_eq!(body_text("= T\n:!doctitle:\n\n{doctitle}"), "T");
+        assert_eq!(body_text("= T\n:doctitle!:\n\n{doctitle}"), "T");
+
+        // What an earlier entry assigned does not matter, only what the last
+        // one leaves.
+        assert_eq!(
+            body_text("= T\n:doctitle: Other\n:!doctitle:\n\n{doctitle}"),
+            "T"
+        );
+        assert_eq!(
+            body_text("= T\n:doctitle: Other\n:doctitle:\n\nx{doctitle}x"),
+            "xTx"
+        );
+        assert_eq!(
+            body_text("= T\n:!doctitle:\n:doctitle: Other\n\n{doctitle}"),
+            "Other"
+        );
+
+        // The title is the title line's throughout.
+        let doc = Parser::default().parse("= T\n:doctitle: Other\n:!doctitle:\n\n{doctitle}");
+        assert_eq!(doc.header().title(), Some("T"));
+        assert_eq!(doc.doctitle(), Some("T"));
+    }
+
+    #[test]
+    fn doctitle_restored_after_an_entry_is_the_title_lines_attribute_value() {
+        // What comes back is what the title line stored: the title with only
+        // the header substitutions applied, not the section title. Each
+        // expectation is Asciidoctor's.
+        assert_eq!(
+            body_text("= *T* & U\n:doctitle:\n\nx{doctitle}x"),
+            "x*T* &amp; Ux"
+        );
+
+        // A title that waits for an attribute defined below it stored the
+        // reference unresolved.
+        let source = "= T {x}\n:x: Y\n:!doctitle:\n\nx{doctitle}x";
+        assert_eq!(body_text(source), "xT {x}x");
+        assert_eq!(
+            Parser::default().parse(source).header().title(),
+            Some("T Y")
+        );
+
+        // An empty value is put back as an empty value, not left unset.
+        assert_eq!(body_text("= {empty}\n:!doctitle:\n\nx{doctitle}x"), "xx");
+    }
+
+    #[test]
+    fn doctitle_entry_below_the_title_is_in_force_for_the_rest_of_the_header() {
+        // The attribute is put back once the header ends, so an entry further
+        // down the header still sees what the `doctitle` entry left. Each
+        // expectation is Asciidoctor's.
+        assert_eq!(
+            body_text("= T\n:!doctitle:\n:seen: a{doctitle}b\n\n{seen} / {doctitle}"),
+            "a{doctitle}b / T"
+        );
+        assert_eq!(
+            body_text("= T\n:doctitle:\n:seen: a{doctitle}b\n\n{seen} / {doctitle}"),
+            "ab / T"
+        );
+    }
+
+    #[test]
+    fn doctitle_set_above_the_title_is_restored_after_an_entry_below_it() {
+        // A `doctitle` that was set before the title line replaces the title
+        // line's title, and is the value an entry below the title gives way
+        // to. Each expectation is Asciidoctor's.
+        assert_eq!(
+            body_text(":doctitle: Other\n= T\n:doctitle:\n\nx{doctitle}x"),
+            "xOtherx"
+        );
+        assert_eq!(
+            body_text(":doctitle: Other\n= T\n:!doctitle:\n\n{doctitle}"),
+            "Other"
+        );
+
+        // So is one that the API set and left open to the document.
+        let doc = Parser::default()
+            .with_intrinsic_attribute("doctitle", "API", ModificationContext::Anywhere)
+            .parse("= T\n:!doctitle:\n\nx{doctitle}x");
+
+        assert_eq!(doc.header().title(), Some("API"));
+        assert_eq!(
+            doc.child_blocks().last().unwrap().rendered_content(),
+            Some("xAPIx")
+        );
+    }
+
+    #[test]
+    fn doctitle_entry_that_empties_it_elsewhere_is_left_alone() {
+        // Only an entry below a title line is undone. Above the title line,
+        // the line assigns the attribute after the entry anyway; with no title
+        // line, there is nothing to put back. Each expectation is
+        // Asciidoctor's.
+        assert_eq!(body_text(":doctitle:\n= T\n\nx{doctitle}x"), "xTx");
+        assert_eq!(body_text(":!doctitle:\n= T\n\n{doctitle}"), "T");
+        assert_eq!(
+            body_text(":doctitle: Other\n:!doctitle:\n= T\n\n{doctitle}"),
+            "T"
+        );
+
+        assert_eq!(body_text(":doctitle:\n\nx{doctitle}x"), "xx");
+        assert_eq!(body_text(":!doctitle:\n\n{doctitle}"), "{doctitle}");
+        assert_eq!(
+            body_text(":doctitle: Other\n:!doctitle:\n\n{doctitle}"),
+            "{doctitle}"
+        );
+    }
+
+    #[test]
+    fn reference_to_the_document_names_the_title_after_a_doctitle_entry_emptied_it() {
+        // A cross reference to the whole document shows the title, which an
+        // entry that leaves `doctitle` empty or unset does not take away.
+        // Each expectation is Asciidoctor's.
+        assert_eq!(
+            body_text("= T\n:doctitle:\n\nsee <<#>>"),
+            r##"see <a href="#">T</a>"##
+        );
+        assert_eq!(
+            body_text("= T\n:!doctitle:\n\nsee <<#>>"),
+            r##"see <a href="#">T</a>"##
+        );
+
+        // It is the section title, not the restored attribute's value.
+        assert_eq!(
+            body_text("= T {x}\n:x: Y\n:!doctitle:\n\nsee <<#>>"),
+            r##"see <a href="#">T Y</a>"##
+        );
+
+        assert_eq!(
+            body_text(":doctitle: Other\n= T\n:!doctitle:\n\nsee <<#>>"),
+            r##"see <a href="#">Other</a>"##
         );
     }
 

@@ -2813,6 +2813,39 @@ mod asciidoc_cell_header {
     }
 
     #[test]
+    fn doctitle_entry_below_a_title_that_empties_it_is_undone() {
+        // As in the header of a top-level document, an entry below the cell's
+        // title that leaves `doctitle` empty or unset does not stand. Each
+        // expectation is Asciidoctor's.
+        for entry in [":doctitle:", ":!doctitle:"] {
+            let source = format!(
+                "= Doc\n\n|===\na|= Cell\n{entry}\n\nT={{doctitle}}\n|===\n\nafter T={{doctitle}}"
+            );
+            let doc = Parser::default().parse(&source);
+
+            assert_eq!(last_text(first_cell(doc.child_blocks())), "T=Cell");
+            assert_eq!(
+                doc.child_blocks().last().unwrap().rendered_content(),
+                Some("after T=Doc")
+            );
+        }
+
+        // The title that the enclosing document gets back is still hidden
+        // from the cell, and still what a reference to the document shows.
+        let doc = Parser::default()
+            .parse("= Doc\n:!doctitle:\n\n|===\na|T={doctitle} <<#>>\n|===\n\nafter T={doctitle}");
+
+        assert_eq!(
+            last_text(first_cell(doc.child_blocks())),
+            r##"T={doctitle} <a href="#">Doc</a>"##
+        );
+        assert_eq!(
+            doc.child_blocks().last().unwrap().rendered_content(),
+            Some("after T=Doc")
+        );
+    }
+
+    #[test]
     fn document_title_set_through_the_api_reaches_the_cell() {
         let doc = Parser::default()
             .with_intrinsic_attribute("doctitle", "From API", ModificationContext::ApiOnly)
