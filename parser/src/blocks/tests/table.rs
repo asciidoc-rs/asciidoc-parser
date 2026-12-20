@@ -2420,6 +2420,66 @@ mod minor_differences {
     }
 
     #[test]
+    fn author_line_in_asciidoc_cell_header() {
+        // Item 9: the line below the cell's title is its author line.
+        let doc = Parser::default().parse("|===\na|= T\nAuthor Name\n\ntext {author}\n|===");
+        assert_css(&doc, "td .paragraph", 1);
+        assert_rendered_contains(&doc, "text Author Name");
+
+        // The line below that is its revision line.
+        let doc = Parser::default().parse(
+            "|===\na|= T\nAuthor Name\nv1.0, 2020-01-01\n\n{author} {revnumber} {revdate}\n|===",
+        );
+        assert_css(&doc, "td .paragraph", 1);
+        assert_rendered_contains(&doc, "Author Name 1.0 2020-01-01");
+
+        // The author attributes stay in the cell.
+        let doc = Parser::default().parse("|===\na|= T\nAuthor Name\n|===\n\n{author}");
+        assert_rendered_contains(&doc, "{author}");
+    }
+
+    #[test]
+    fn comment_lines_around_author_line_in_asciidoc_cell() {
+        // A comment line in front of the author or revision line is skipped.
+        // (The cell comes from an included file, as a comment line written in
+        // the table itself never reaches the cell.)
+        let handler =
+            crate::tests::prelude::inline_file_handler::InlineFileHandler::from_pairs([(
+                "cell.adoc",
+                "= T\n// one\nAuthor Name\n// two\nv2.0\n\n{author} {revnumber}",
+            )]);
+        let doc = Parser::default()
+            .with_safe_mode(SafeMode::Server)
+            .with_include_file_handler(handler)
+            .parse("|===\na|include::cell.adoc[]\n|===");
+        assert_css(&doc, "td .paragraph", 1);
+        assert_rendered_contains(&doc, "Author Name 2.0");
+    }
+
+    #[test]
+    fn author_line_in_asciidoc_cell_keeps_inherited_author() {
+        let doc = Parser::default()
+            .parse(":author: Parent\n\n|===\na|= T\nCell Author\n\n{author} {firstname}\n|===");
+        assert_css(&doc, "td .paragraph", 1);
+        assert_rendered_contains(&doc, "Parent Parent");
+    }
+
+    #[test]
+    fn line_below_asciidoc_cell_title_that_is_not_an_author_line() {
+        // A blank line or an attribute entry directly below the title is not
+        // an author line. (`noheader` keeps the first row, which the blank line
+        // would otherwise make an implicit header, a body row.)
+        for source in [
+            "[%noheader]\n|===\na|= T\n\ntext\n|===",
+            "|===\na|= T\n:x: y\n\ntext {x}\n|===",
+        ] {
+            let doc = Parser::default().parse(source);
+            assert_css(&doc, "td .paragraph", 1);
+            assert_rendered_contains(&doc, "text");
+        }
+    }
+
+    #[test]
     fn dsv_escaped_separator_at_end_of_line() {
         // Item 8: the value stays open across the line end.
         let table = parse_table(":===\na:b\\:\nc:d\n:===");

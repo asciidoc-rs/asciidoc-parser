@@ -13,7 +13,9 @@ use crate::{
         parse_utils::{normalize_line_endings, parse_blocks_until},
     },
     content::{Content, SubstitutionGroup, SubstitutionStep},
-    document::{FootnoteEntry, InterpretedValue, TocConfig, TocMode},
+    document::{
+        Attribute, AuthorLine, FootnoteEntry, InterpretedValue, RevisionLine, TocConfig, TocMode,
+    },
     parser::{
         AttributeValue, DeferredWarning, Fidelity, InlineRenderer, ModificationContext,
         ReferenceResolver, ReferenceWarnings, ResolvedAttributes, SourceLine, SourceMap,
@@ -2321,7 +2323,7 @@ fn parse_asciidoc_cell_body<'src>(
     let (title_source, body) = if first_line.item.data().starts_with("= ") {
         (
             Some(first_line.item.discard(2).discard_whitespace()),
-            first_line.after,
+            parse_asciidoc_cell_header_lines(first_line.after, parser),
         )
     } else {
         (None, content)
@@ -2457,6 +2459,52 @@ fn parse_asciidoc_cell_body<'src>(
     attributes.materialize_toc_attributes(toc.mode);
 
     (title, inline, toc, maw.item.item, attributes, footnotes)
+}
+
+/// Reads the author line and the revision line of an AsciiDoc cell's nested
+/// document header, if present, from `source` (the lines directly below the
+/// cell's `= Title` line), and returns what follows them.
+///
+/// As in a top-level document header, the line directly below the title is the
+/// author line and the one below that is the revision line, unless the line is
+/// blank or an attribute entry; a comment line in front of either is skipped.
+/// (Unlike a top-level header, an author line below an attribute entry is not
+/// recognized; the cell's body parse reads such a line as text.) Each line sets
+/// the attributes it sets for a top-level document (`author`, `revnumber`,
+/// ...), scoped to the cell. An author line does not replace an author the cell
+/// inherited from the enclosing document, matching Asciidoctor, which applies
+/// the implicit author's attributes only to keys the nested document doesn't
+/// hold yet.
+fn parse_asciidoc_cell_header_lines<'src>(source: Span<'src>, parser: &mut Parser) -> Span<'src> {
+    /// Returns the header metadata line at the start of `source`, past any
+    /// comment lines, if there is one.
+    fn metadata_line(mut source: Span<'_>) -> Option<MatchedItem<'_, Span<'_>>> {
+        loop {
+            let line = source.take_normalized_line();
+            if is_line_comment(line.item.data()) {
+                source = line.after;
+            } else if line.item.is_empty() || Attribute::is_entry(line.item) {
+                return None;
+            } else {
+                return Some(line);
+            }
+        }
+    }
+
+    let Some(author) = metadata_line(source) else {
+        return source;
+    };
+
+    if matches!(*parser.attribute_value("author"), InterpretedValue::Unset) {
+        AuthorLine::parse(author.item, parser);
+    }
+
+    let Some(revision) = metadata_line(author.after) else {
+        return author.after;
+    };
+
+    RevisionLine::parse(revision.item, parser);
+    revision.after
 }
 
 /// Returns `true` when the first line of an AsciiDoc cell's content holds a
