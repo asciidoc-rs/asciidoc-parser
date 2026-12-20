@@ -778,8 +778,8 @@ impl<'src> Attrlist<'src> {
     /// the order an HTML `class` attribute lists them.
     ///
     /// Quoted text reads its attribute list differently from a block, so this
-    /// is a superset of [`roles`](Self::roles). Following Asciidoctor, the
-    /// roles come from three places:
+    /// is a superset of [`roles`](Self::roles). The roles come from three
+    /// places:
     ///
     /// 1. A bare first positional attribute is a role, not a style: `[x]#y#`
     ///    gives `x`, and `[x y]#y#` gives `x` and `y`.
@@ -789,6 +789,18 @@ impl<'src> Attrlist<'src> {
     /// 3. When neither of those gives a role and the list assigns no
     ///    [`id`](Self::id), a quote-delimited first positional attribute
     ///    becomes the role verbatim, quotes included: `["q"]#y#` gives `"q"`.
+    ///
+    /// Points 1 and 3 follow Asciidoctor; point 2 is a **deliberate
+    /// divergence**. Asciidoctor 2.0.26's `parse_quoted_text_attributes`
+    /// reads only the text before the first comma, splits it on `#` and `.`
+    /// only when it *starts* with one of them, and otherwise takes the whole
+    /// text as the role, so `[role=red]#a#` gets the class `role=red`,
+    /// `[x.y]#b#` the class `x.y`, `[id=i]#d#` the class `id=i`,
+    /// `[.a,role=b]#c#` only `a`, and `[#i.a%opt]#x#` the class `a%opt`. This
+    /// crate parses the list as a full attribute list instead — named
+    /// `role=` and `id=` attributes, every shorthand item, and `%option`
+    /// shorthand — which is what an author writing those lists means (#1669,
+    /// items 3 and 10).
     ///
     /// Entries are split on any HTML whitespace (space, tab, line feed, form
     /// feed, carriage return), as a browser splits the `class` attribute, so
