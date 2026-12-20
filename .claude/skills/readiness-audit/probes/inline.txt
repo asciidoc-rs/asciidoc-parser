@@ -1,0 +1,127 @@
+@@@ R1a link text + attr -> class leak
+https://example.com[example.com,window=_blank]
+@@@ R1b link text hash -> id leak
+https://example.com[Issue #42,role=ext]
+@@@ R1c inline image alt -> class leak
+image:logo.png[Version 2.0 logo]
+@@@ R1d block image alt -> id leak
+image::a.png[C# logo]
+@@@ R1e xref macro text
+[#s]
+== S
+
+xref:s[Section 1.2,role=r]
+@@@ R2 attr entry passthrough
+:langs: C++ and C++11
+
+We support {langs}.
+@@@ R2b attr entry raw html
+:raw: +++<br>+++
+
+a{raw}b
+@@@ R3 block reftext
+[[s1,Q&A <Guide>]]
+== Section
+
+[reftext="What's *New*"]
+== Other
+
+See <<s1>> and <<_other>>.
+@@@ R4 apostrophe
+l'été José's rock'n'roll
+@@@ R5 em dash
+`i--` and x-- y and "a"--'b' and foo-->bar
+@@@ R6 shift ops
+Use 1 << 3 and 8 >> 2 here.
+@@@ R7 mono lookahead
+The `foo`'s value and `bar` here.
+@@@ R8 block image title=
+image::a.png[Alt,title="A title"]
+@@@ R9 attr value arrows/xref
+:nav: File -> Open
+:intro: <<intro,Introduction>>
+:home: <https://x.y>
+
+[#intro]
+== Intro
+
+{nav}; see {intro}; {home}.
+@@@ R10 counter + ref
+Step {counter:s}: do it (step {s}).
+Step {counter:s}: again (step {s}).
+@@@ R11 doctitle
+= Doc *Title* `code`
+
+{doctitle}
+@@@ R12 xref macro spaces
+== Getting Started
+
+Go to xref:Getting Started[the start] or xref:my doc.adoc[T].
+@@@ R13 span attrs
+[role=red]#a# [x.y]#b# [.a,role=b]#c# [id=i]#d#
+@@@ R14 block subs letters
+[subs="q,a"]
+A *b* {nbsp} <c>
+@@@ R15 nested link
+link:https://x.y/docs[`https://x.y/docs`]
+@@@ R16 natural xref formatting
+== Using `foo`
+
+See <<Using `foo`>>.
+@@@ R17 ui macros
+:experimental:
+
+btn:[Save _All_] btn:[Save{nbsp}As] kbd:[Ctrl+{plus}]
+@@@ R17b kbd zoom
+:experimental:
+
+Press kbd:[Ctrl++] to zoom in and kbd:[Ctrl+-] to zoom out.
+@@@ R18 attribute-missing drop multi-line span
+:attribute-missing: drop
+
+A *bold
+span* and {missing} here.
+@@@ R19 triple
+***bold italic***
+@@@ R20 counters order
+Para {counter:c}.
+
+== Sec {counter:c}
+
+Para {counter:c}.
+@@@ M1 anchor trailing space
+[[a ]]x
+@@@ M2 xref text trailing space
+[#s]
+== S
+
+<<s, text >>
+@@@ M3 url after inline image
+image:a.png[]https://x.y
+@@@ M4 single curved after backtick
+`'`y`'`
+@@@ M5 unicode attr name link text
+https://x.y[é=è]
+@@@ M6 role option on span
+[#i.a%opt]#x#
+@@@ M7 counter empty seed
+{counter:e:}
+@@@ M8 stem in attr value
+:stem:
+:s: stem:[a]
+
+{s}
+@@@ M9 drop-line title id
+:attribute-missing: drop-line
+
+== Title {missing}
+
+text
+@@@ S1 C++ stream operators in prose
+cout << "a" << b; then cin >> x;
+@@@ S2 shell heredoc and append in prose
+Run cat << EOF >> file to append.
+@@@ S3 empty cross reference
+<<>>
+@@@ S4 shift operators in prose
+The value of x << 2 is larger; y >> 1 is smaller.

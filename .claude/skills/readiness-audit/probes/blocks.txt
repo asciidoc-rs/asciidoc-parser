@@ -1,0 +1,299 @@
+@@@ F01 trailing space after callout in listing
+----
+a <1>␠
+----
+<1> one
+@@@ F01b trailing spaces kept in listing content
+----
+a␠␠
+----
+@@@ F02 source paragraph with subs modifier
+:v: 1
+
+[source,subs="attributes+"]
+echo {v} *x* -> y
+@@@ F03 table open delimiter with trailing space
+|===␠
+|a
+|===
+@@@ F04 title= in block image macro
+image::a.png[title="T"]
+@@@ F04b title= in toc macro
+:toc: macro
+
+toc::[title=Contents]
+
+== A
+@@@ F04c reftext in image macro
+image::a.png[id=i,reftext=RT]
+
+<<i>>
+@@@ F05 anchor blank title block
+[[a]]
+
+.T
+----
+x
+----
+@@@ F05b attr blank block in list continuation
+* x
++
+[source,ruby]
+
+----
+y
+----
+@@@ F06 verse block subs ignored
+[verse,subs=none]
+____
+*a*
+____
+@@@ F06b subs on admonition paragraph
+[subs=none]
+NOTE: *a*
+@@@ F06c hardbreaks on admonition paragraph
+[%hardbreaks]
+NOTE: a
+b
+@@@ F07 source paragraph caption
+:listing-caption: Listing
+
+.T
+[source]
+x
+@@@ F08 NOTE style over list
+[NOTE]
+* a
+@@@ F08b quote style over block image
+[quote]
+image::a.png[]
+@@@ F09 styled non-admonition over admonition paragraph
+[normal]
+NOTE: x
+@@@ F10 example style over indented paragraph
+[example]
+  x
+@@@ F10b verse paragraph all lines indented
+[verse]
+  a
+    b
+@@@ F11 verse paragraph with attr-like line
+[verse]
+a
+[Chorus]
+b
+@@@ F12 reftext substitutions
+[[a,A & *B*]]
+para
+
+<<a>>
+@@@ F13 anchor then id attr
+[[one]]
+[#two]
+para
+@@@ F13b dot title then title attr
+.Dot
+[title=Attr]
+para
+@@@ F14 dlist text then admonition line
+a:: b
+NOTE: x
+@@@ F15 unset note-caption
+:!note-caption:
+
+NOTE: x
+@@@ F16 indented md hr
+ ---
+@@@ F16b md hr double-spaced
+-  -  -
+@@@ F16c long page break
+<<<<
+@@@ F17 literal paragraph tabsize
+:tabsize: 4
+
+␉a
+␉␉b
+@@@ F17b verse tabsize
+:tabsize: 4
+
+[verse]
+a␉b
+@@@ F18 subs single-letter on block
+[subs="q"]
+----
+*a* <b>
+----
+@@@ F19 trailing tab after attr line
+[.r]␉
+para
+@@@ F19b trailing tab after listing delimiter
+----␉
+x
+----
+@@@ F20 md quote first line bare >
+>
+> a
+@@@ F21 attr entry last in block
+====
+a
+
+:x: 1
+====
+
+[{x}] b
+@@@ F22 quote style on listing delimiter
+[quote]
+----
+x
+----
+@@@ F22b sidebar style on titled example
+.T
+[sidebar]
+====
+x
+====
+@@@ F22c source style on pass delimiter
+[source]
+++++
+<b>x</b>
+++++
+@@@ F23 shorthand with space
+[#my id]
+para
+@@@ F23b quoted style
+["quote",A]
+x
+@@@ F24 shorthand id in image macro
+image::a.png[#x]
+@@@ F25 role order same line
+[.a,role=b]
+para
+@@@ F26 attr line after list item text
+* item
+[.r]
+para
+@@@ F27 example on md quote
+[example]
+> x
+@@@ F28 pass paragraph +quotes
+[pass,subs="+quotes"]
+*a* <b>
+@@@ F29 source on literal delimiter caption
+:listing-caption: Listing
+
+.T
+[source]
+....
+x
+....
+@@@ V1 literal para subs modifier
+:v: 1
+
+[literal,subs="attributes+"]
+echo {v} *x* -> y
+@@@ V2 listing para subs modifier
+:v: 1
+
+[listing,subs="attributes+"]
+echo {v} *x* -> y
+@@@ V3 listing style para caption (expect same)
+:listing-caption: Listing
+
+.T
+[listing]
+x
+@@@ V4 source para explicit caption
+.T
+[source,caption="Code "]
+x
+@@@ V5 verse paragraph subs=none (expect same)
+[verse,subs=none]
+*a*
+@@@ V6 hardbreaks paragraph (expect same)
+[%hardbreaks]
+a
+b
+@@@ V7 sidebar indented
+[sidebar]
+  x
+@@@ V8 open indented
+[open]
+  x
+@@@ V9 abstract indented
+[abstract]
+  x
+@@@ V10 pass indented
+[pass]
+  <b>x</b>
+@@@ V11 quote indented
+[quote]
+  a
+    b
+@@@ V12 NOTE style indented
+[NOTE]
+  a
+    b
+@@@ V13 #a#b
+[#a#b]
+para
+@@@ V14 #seven then id=eight
+[#seven]
+[id=eight]
+para
+@@@ V15 empty example-caption
+:example-caption:
+
+.T
+====
+x
+====
+@@@ V16 roles across blank
+[.a]
+
+[.b]
+para
+@@@ V17 anchor above image with id in macro
+[#a]
+image::a.png[id=b]
+@@@ V18 quoted para subs none
+[subs=none]
+"*a*"
+-- Someone
+@@@ V19 dlist then hr
+a:: b
+'''
+@@@ MT2 image title + caption in macro
+image::a.png[title=T,caption="Fig A. "]
+@@@ MT3 dot title + macro title
+.Dot
+image::a.png[title=Macro]
+@@@ MT4 video title in macro
+video::a.mp4[title=V]
+@@@ MT5 audio title in macro
+audio::a.mp3[title=A]
+@@@ MT6 image title macro then xref
+image::a.png[id=fig,title=The figure]
+
+See <<fig>>.
+@@@ MT7 two images numbering
+image::a.png[title=One]
+
+.Two
+image::b.png[]
+@@@ MT8 title with formatting
+image::a.png[title="A *bold* title"]
+@@@ MT9 block attr title control
+[title=T]
+image::a.png[]
+@@@ MT10 role in macro (control)
+image::a.png[role=r]
+@@@ MT13 toc levels in macro (control)
+:toc: macro
+
+toc::[levels=1]
+
+== A
+
+=== B
+@@@ MT14 image title positional? alt,w,h,title
+image::a.png[Alt,100,50,title=T2]

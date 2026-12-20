@@ -5,6 +5,11 @@ name: Watch Asciidoctor releases
 # If Asciidoctor has moved ahead, file an issue to track parity with the new
 # release. Prereleases (alpha, beta, rc, …) are ignored.
 #
+# The issue recommends starting with the `readiness-audit` skill
+# (`.claude/skills/readiness-audit/`), which re-does the differential audit
+# against the new release; see "Auditing against a new Asciidoctor release" in
+# its SKILL.md.
+#
 # The baseline is read from the source, so once the crate moves to a newer
 # Asciidoctor release (and `ASCIIDOCTOR_VERSION` is bumped), this workflow
 # starts watching for the release after that one. An issue is filed at most
@@ -85,12 +90,16 @@ jobs:
           - Changes since $tracked: https://github.com/asciidoctor/asciidoctor/compare/v$tracked...v$latest
           - Gem: https://rubygems.org/gems/asciidoctor/versions/$latest
 
+          **Start with the audit.** The \`readiness-audit\` skill (\`.claude/skills/readiness-audit/\`) re-does the differential audit against the new release. In Claude Code, ask: _Run the readiness audit against Asciidoctor $latest._ It reports the inputs that Asciidoctor $tracked and $latest convert differently, and then the inputs on which this crate and Asciidoctor $latest disagree, without changing anything in the repository. That turns the checklist below into a concrete list of behavior to follow.
+
           Moving to the new release likely involves:
 
+          - [ ] Running the \`readiness-audit\` skill against Asciidoctor $latest and triaging what it reports
           - [ ] Reviewing upstream changes for behavior that affects parsing or the parse output
           - [ ] Re-vendoring the reference test suite under \`ref/asciidoctor/\` from v$latest and updating its README
           - [ ] Updating the Rust test modules under \`parser/src/tests/asciidoctor_rb/\` to match
           - [ ] Bumping \`ASCIIDOCTOR_VERSION\` and the version noted in \`README.md\`
+          - [ ] Re-running the audit after the bump, and re-recording the skill's seed baseline (\`probes/baseline.tsv\`) against Asciidoctor $latest
 
           _Filed automatically by the \`${{ github.workflow }}\` workflow._
           EOF

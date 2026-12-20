@@ -1,0 +1,145 @@
+@@@ E1 block anchor reftext raw
+[[a,<i>x</i> & y]]
+para
+
+<<a>>
+@@@ E2 block attr reftext
+[#a,reftext="<i>x</i> & y"]
+para
+
+<<a>>
+@@@ E3 section reftext attr
+[reftext="<i>x</i> & y"]
+== Sec
+
+<<_sec>>
+@@@ E4 section anchor reftext
+[[s,<i>x</i> & y]]
+== Sec
+
+<<s>>
+@@@ E5 unresolved xref id with specials
+<<a&b<c>>>
+
+<<"x">>
+@@@ E6 xref id with quote
+xref:a"b[]
+
+<<a"onmouseover="x>>
+@@@ E7 list item anchor reftext
+* [[li,<i>x</i> & y]]item
+
+<<li>>
+@@@ E8 table cell anchor
+|===
+|[[c,<i>x</i> & y]]cell
+|===
+
+<<c>>
+@@@ E9 bibliography reftext
+[bibliography]
+* [[[ref,<i>X</i> & y]]] entry
+
+<<ref>>
+@@@ E10 block title used as xref text (control)
+[[b]]
+.A <i>t</i> & t
+====
+x
+====
+
+<<b>>
+@@@ E11 xrefstyle full with reftext
+:xrefstyle: full
+
+[[f,<i>R</i> & r]]
+.Title
+image::a.png[]
+
+<<f>>
+@@@ E12 inter-document xref with specials
+<<other.adoc#frag<b>,text>>
+
+xref:other.adoc#a"b[text]
+@@@ E13 image alt specials block
+image::a.png[<b>alt</b> & "q"]
+@@@ E14 image target specials
+image::a"b<c>.png[]
+
+image:a"b<c>.png[]
+@@@ E15 block id specials
+[[a"b]]
+para
+
+[#"c<d"]
+para2
+@@@ E16 role specials
+[role="a\"b<c"]
+para
+
+[.x"y]
+para2
+@@@ E17 section id from idprefix with specials
+:idprefix: a"b<
+
+== Sec
+@@@ E18 footnote id specials
+footnote:a"b[text] and footnote:a"b[]
+@@@ E19 link with id/role attr specials
+https://x.org[t,id=a"b,role=c"d,window=e"f,title=g"h]
+@@@ E20 source language specials
+[source,a"b<c>]
+----
+x
+----
+@@@ E21 admonition caption attr specials
+:note-caption: <b>N</b> & n
+
+NOTE: x
+@@@ E22 table caption attr specials
+[caption="<b>C</b> & "]
+.T
+|===
+|a
+|===
+@@@ E23 attribution specials
+[quote,<b>A</b> & a,<i>C</i> & c]
+x
+@@@ E24 video target specials
+video::a"b<c>.mp4[poster=p"q<r>.png,start=1"2]
+@@@ E25 icon specials
+:icons: font
+
+icon:a"b<c>[role=x"y,title=t"u]
+@@@ E26 kbd/btn/menu specials
+:experimental:
+
+kbd:[<b>+&] btn:[<i>x</i>] menu:A<b>[B<i> > C&]
+@@@ E27 mailto specials
+mailto:a@b.c[t,s<b>,body"x]
+
+a"b@example.org
+@@@ E28 xref to section with title markup + reftext sub
+[[s2,*bold* reftext]]
+== Sec
+
+<<s2>>
+@@@ E29 doc title specials in standalone-ish
+= T <b>x</b> & "q"
+
+{doctitle}
+@@@ E30 author specials
+= T
+A<b>uthor "Q" <a@b.c>
+
+{author} {email} {authorinitials}
+@@@ E31 escaped unconstrained strong
+\\**not bold**
+@@@ E32 escaped unconstrained emphasis
+\\__not em__
+@@@ E33 escaped unconstrained mark
+\\##not mark##
+@@@ E34 escaped unconstrained mono
+\\``not mono``
+@@@ E35 single backslash before unconstrained mono
+\``x``

@@ -1,0 +1,743 @@
+@@@ T1 listing trailing spaces
+----
+a␠␠
+b
+----
+@@@ T2 listing whitespace-only line in the middle
+----
+a
+␠␠␠
+b
+----
+@@@ T3 listing whitespace-only last line
+----
+a
+␠␠␠
+----
+@@@ T4 listing whitespace-only first line
+----
+␠␠␠
+a
+----
+@@@ T5 source with callout then trailing spaces
+[source,ruby]
+----
+puts 1 # <1>␠␠
+puts 2 # <2>
+----
+<1> one
+<2> two
+@@@ T6 literal block
+....
+a␠␠
+....
+@@@ T7 pass block
+++++
+<b>x</b>␠␠
+<i>y</i>
+++++
+@@@ T8 verse block
+[verse]
+____
+roses␠␠
+red
+____
+@@@ T9 fenced
+```ruby
+puts 1␠␠
+```
+@@@ T10 listing paragraph style
+[listing]
+a␠␠
+b
+@@@ T11 source paragraph
+[source,ruby]
+puts 1␠␠
+puts 2
+@@@ T12 literal paragraph
+ a␠␠
+ b
+@@@ T13 literal style paragraph
+[literal]
+a␠␠
+b
+@@@ T14 stem block
+[stem]
+++++
+x = y␠␠
+z
+++++
+@@@ T15 literal table cell
+|===
+l|a␠␠
+b
+|===
+@@@ T16 listing in list continuation
+* item
++
+----
+a␠␠
+----
+@@@ T17 delimiter with trailing ws (control)
+----␠␠
+a
+----␠␠
+@@@ T18 verse hard break lookalike
+[verse]
+____
+one +␠␠
+two
+____
+@@@ T19 passthrough paragraph style
+[pass]
+<b>x</b>␠␠
+<i>y</i>
+@@@ T20 comment-like whitespace line in open/listing
+[listing]
+--
+a␠␠
+␠␠␠
+b
+--
+@@@ T21 trailing tab
+----
+a␉
+----
+@@@ T22 quoted paragraph verse style
+[verse]
+roses␠␠
+red
+@@@ T23 listing with nbsp at end (not stripped by rstrip? U+00A0)
+----
+a␠
+----
+@@@ T24 listing with form feed/vt at end
+----
+a
+b
+----
+@@@ T25 source block with indent=0 and ws-only line
+[source,indent=0]
+----
+  a
+␠␠␠␠
+  b
+----
+@@@ T26 csv table trailing spaces
+[format=csv]
+|===
+a  ,b␠␠
+c,d
+|===
+@@@ T27 listing nested in example
+====
+----
+a␠␠
+----
+====
+@@@ T28 listing callout with trailing ws, xml style
+[source,xml]
+----
+<a/> <!--1-->␠␠
+----
+<1> one
+@@@ section title
+== Title␠␠
+
+text
+@@@ doc title + author
+= Title␠␠
+Author Name␠␠
+v1.0, 2020-01-01␠␠
+:attr: v␠␠
+
+text {attr}.
+@@@ block title
+.Title␠␠
+----
+a
+----
+@@@ attr line
+[source,ruby]␠␠
+----
+a
+----
+@@@ anchor line
+[[x]]␠␠
+para
+@@@ list items
+* a␠␠
+* b␠␠
+** c␠␠
+@@@ olist
+. a␠␠
+. b␠␠
+@@@ dlist
+term::␠␠
+  def␠␠
+term2:: def2␠␠
+@@@ list continuation
+* a
++␠␠
+more
+@@@ table
+|===␠␠
+|a |b␠␠
+|c |d␠␠
+|===␠␠
+@@@ table header blank w/ spaces
+|===
+|a |b
+␠␠
+|c |d
+|===
+@@@ hr with trailing space
+'''␠␠
+@@@ page break
+<<<␠␠
+@@@ block image
+image::a.png[]␠␠
+@@@ ifdef
+:x:
+
+ifdef::x[]␠␠
+yes
+endif::[]␠␠
+@@@ ifdef single line
+:x:
+
+ifdef::x[yes]␠␠
+@@@ ifeval
+ifeval::[1 == 1]␠␠
+yes
+endif::[]
+@@@ comment line
+//␠␠
+para
+// c␠␠
+more
+@@@ comment block
+////␠␠
+hidden
+////␠␠
+shown
+@@@ admonition
+NOTE: text␠␠
+more␠␠
+@@@ hard break
+line +␠␠
+next
+@@@ attribute continuation
+:x: a \␠␠
+b
+
+{x}
+@@@ attribute soft wrap +
+:x: a + \␠␠
+b
+
+{x}
+@@@ quote attribution
+____
+q
+____␠␠
+
+[quote,who]␠␠
+text␠␠
+@@@ md quote
+> a␠␠
+> b␠␠
+@@@ md heading
+## Title␠␠
+
+text
+@@@ example w/ nested
+====␠␠
+para␠␠
+====␠␠
+@@@ open block
+--␠␠
+para
+--␠␠
+@@@ sidebar
+****␠␠
+para
+****␠␠
+@@@ fenced
+```ruby␠␠
+puts 1
+```␠␠
+@@@ toc macro
+:toc: macro
+
+toc::[]␠␠
+
+== A
+@@@ callout list
+----
+a <1>
+----
+<1> one␠␠
+@@@ ws-only line splits paragraph
+a
+␠␠
+b
+@@@ tab-only line splits paragraph
+a
+␉
+b
+@@@ ws-only line in listing end
+----
+a
+␠␠
+----
+@@@ ws-only first line of doc
+␠␠
+= Title
+
+text
+@@@ literal para ws line
+ a
+␠␠
+ b
+@@@ list with ws-only separator
+* a
+␠␠
+* b
+@@@ dlist with ws-only between term and def
+term::
+␠␠
+def
+@@@ CRLF doc
+= Title
+Author
+:a: b
+
+== Sec
+
+para {a}
+line2
+
+----
+code
+----
+
+* x
+* y
+
+|===
+|a |b
+|===
+@@@ CR-only? (old mac)
+para one
+
+para two
+@@@ BOM
+⟦U+FEFF⟧= Title
+
+text
+@@@ BOM then attr
+⟦U+FEFF⟧:a: b
+
+{a}
+@@@ form feed line
+a
+⟦U+000C⟧
+b
+@@@ vt trailing
+a⟦U+000B⟧
+b
+@@@ nbsp trailing para
+a⟦U+00A0⟧
+b
+@@@ nbsp-only line
+a
+⟦U+00A0⟧
+b
+@@@ NUL char
+a⟦U+0000⟧b
+@@@ trailing NUL
+a⟦U+0000⟧
+b
+@@@ no final newline listing
+----
+a
+----<<NONL>>
+@@@ multiple trailing newlines
+a⟦U+000A⟧⟦U+000A⟧⟦U+000A⟧
+@@@ leading blank lines
+
+
+
+= Title
+
+text
+@@@ tab after list marker
+*␉a
+*␉b
+@@@ tab in dlist
+term::␉def
+@@@ tab in table
+|===
+|a␉|b
+|===
+@@@ tab indented literal
+␉literal
+␉more
+@@@ tab in section title
+==␉Title
+
+text
+@@@ tab attr entry
+:x:␉val
+
+[{x}] here
+@@@ tab in paragraph
+a␉b
+@@@ tab before admonition text
+NOTE:␉text
+@@@ zero width space trailing
+a⟦U+200B⟧
+b
+@@@ unicode line separator
+a⟦U+2028⟧b
+@@@ NEL char
+a⟦U+0085⟧b
+@@@ ifdef open only ws
+:x:
+
+ifdef::x[]␠␠
+yes
+endif::[]
+
+after
+@@@ endif only ws
+:x:
+
+ifdef::x[]
+yes
+endif::[]␠␠
+
+after
+@@@ ifdef false + ws
+ifdef::nope[]␠␠
+hidden
+endif::[]
+
+after
+@@@ ifdef false, endif ws
+ifdef::nope[]
+hidden
+endif::[]␠␠
+
+after
+@@@ ifndef ws
+ifndef::nope[]␠␠
+yes
+endif::[]
+@@@ ifdef tab ws
+:x:
+
+ifdef::x[]␉
+yes
+endif::[]
+@@@ include secure ws
+include::a.adoc[]␠␠
+@@@ include secure no ws (control)
+include::a.adoc[]
+@@@ escaped ifdef ws
+\ifdef::x[]␠␠
+@@@ space+tab line
+a
+␠␉␠
+b
+@@@ tab-only line between list items
+* a
+␉
+* b
+@@@ tab-only line ends list continuation?
+* a
+␉
+para
+@@@ tab-only line before section
+para
+␉
+== Sec
+@@@ tab-only line after header
+= T
+␉
+para
+@@@ tab-only line in header (ends header?)
+= T
+␉
+:a: b
+
+{a}
+@@@ tab-only between block title and block
+.T
+␉
+para
+@@@ tab-only in listing
+----
+a
+␉
+b
+----
+@@@ tab-only line inside table
+|===
+|a |b
+␉
+|c |d
+|===
+@@@ |=== ws open
+|===␠␠
+|a
+|===
+@@@ |=== ws close
+|===
+|a
+|===␠␠
+
+after
+@@@ ,=== ws
+,===␠␠
+a,b
+,===
+@@@ :=== ws
+:===␠␠
+a:b
+:===
+@@@ !=== ws nested
+|===
+a|
+!===␠␠
+!x
+!===
+|===
+@@@ |==== longer
+|====
+|a
+|====
+@@@ title then table ws
+.T
+|===␠␠
+|a
+|===
+@@@ attr then table ws
+[cols=2]
+|===␠␠
+|a |b
+|===
+@@@ listing delim tab
+----␉
+a
+----␉
+
+after
+@@@ listing close delim tab only
+----
+a
+----␉
+
+after
+@@@ example delim tab
+====␉
+para
+====␉
+
+after
+@@@ open delim tab
+--␉
+para
+--␉
+
+after
+@@@ fenced delim tab
+```␉
+a
+```␉
+
+after
+@@@ comment block delim tab
+////␉
+hidden
+////␉
+shown
+@@@ section title tab
+== Title␉
+
+text
+@@@ doc title tab
+= Title␉
+Author Name␉
+:attr: v␉
+
+text [{attr}] {author}.
+@@@ block title tab
+.Title␉
+----
+a
+----
+@@@ attr line tab
+[source,ruby]␉
+----
+a
+----
+@@@ anchor line tab
+[[x]]␉
+para
+@@@ list items tab
+* a␉
+* b␉
+@@@ dlist tab
+term::␉
+def
+@@@ list continuation tab
+* a
++␉
+more
+@@@ hr tab
+'''␉
+@@@ page break tab
+<<<␉
+@@@ block image tab
+image::a.png[]␉
+@@@ comment line tab
+para
+//␉
+more
+@@@ hard break tab
+line +␉
+next
+@@@ para trailing tab
+line␉
+next␉
+@@@ attr entry tab
+:x: v␉
+
+[{x}]x
+@@@ attr entry continuation tab
+:x: a \␉
+b
+
+[{x}]x
+@@@ admonition tab
+NOTE: text␉
+@@@ table rows tab
+|===
+|a |b␉
+|c |d␉
+|===
+@@@ table close tab
+|===
+|a
+|===␉
+
+after
+@@@ toc macro tab
+:toc: macro
+
+toc::[]␉
+
+== A
+@@@ md heading tab
+## Title␉
+
+text
+@@@ quote delim tab
+____␉
+q
+____␉
+@@@ literal delim tab
+....␉
+q
+....␉
+@@@ pass delim tab
+++++␉
+<b>q</b>
+++++␉
+@@@ sidebar delim tab
+****␉
+q
+****␉
+@@@ callout list tab
+----
+a <1>
+----
+<1> one␉
+@@@ literal para tab-trailing
+ a␉
+ b
+@@@ author line tab
+= T
+Jane Doe <j@example.org>␉
+v1.0␉
+
+{author} {email} {revnumber}
+@@@ discrete attr tab
+[discrete]␉
+== T
+@@@ block macro video tab
+video::a.mp4[]␉
+@@@ endif tab
+ifdef::nope[]
+x
+endif::[]␉
+after
+@@@ TB1 indent=0 tabs in block
+[source,go,indent=0]
+----
+␉func a() {
+␉␉return
+␉}
+----
+@@@ TB2 indent=2 tabs in block
+[source,go,indent=2]
+----
+␉func a() {
+␉␉return
+␉}
+----
+@@@ TB3 mixed tab/space indent=0
+[indent=0]
+----
+␉a
+    b
+----
+@@@ TB4 tabsize=4 indent=0
+[source,indent=0,tabsize=4]
+----
+␉a
+␉␉b
+----
+@@@ TB5 literal para with tab indent
+␉a
+␉␉b
+@@@ TB6 doc tabsize attr
+:tabsize: 2
+
+----
+␉a
+␉␉b
+----
+@@@ TB7 indent=0 spaces control
+[indent=0]
+----
+  a
+    b
+----
+@@@ TB8 indent=0 tab then space
+[indent=0]
+----
+␉ a
+␉  b
+----
+@@@ TB9 literal para tab + space indent
+ ␉a
+ ␉␉b
+@@@ TB10 indent=0 on literal block
+[indent=0]
+....
+␉a
+␉␉b
+....

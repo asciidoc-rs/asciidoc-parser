@@ -221,7 +221,6 @@ pub(super) fn other_document_reference(
 /// one thing removed is an anchor (see below).
 pub(super) fn this_document_reference(parser: &Parser) -> DerivedReference {
     let reftext = parser.attribute_value("reftext");
-    let doctitle = parser.attribute_value("doctitle");
 
     // An empty `reftext` names nothing, so it falls through to the title just
     // as an unset one does. A `reftext` is shown with the reference text
@@ -233,11 +232,10 @@ pub(super) fn this_document_reference(parser: &Parser) -> DerivedReference {
 
     // The `doctitle` attribute an implicit title set holds that title with
     // only the header substitutions applied; the reference shows the fully
-    // substituted title instead.
-    let doctitle = doctitle
-        .as_str()
-        .map(|value| parser.doctitle_reference_text(value).unwrap_or(value))
-        .filter(|title| !title.is_empty());
+    // substituted title instead. Inside an AsciiDoc table cell, the title is
+    // still that of the outermost document (see `Parser::reference_title`).
+    let doctitle = parser.reference_title();
+    let doctitle = doctitle.as_deref().filter(|title| !title.is_empty());
 
     // The title carries real rendered markup, which is kept. An anchor is the
     // exception — a link, a live one from an autolinked bare URL, or a
