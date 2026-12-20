@@ -93,6 +93,13 @@ impl<'src> Header<'src> {
         let mut comments: Vec<Span<'src>> = vec![];
         let mut warnings: Vec<Warning<'src>> = vec![];
 
+        // Whether a document title has been found to follow the run of comment
+        // blocks (and the lines between them) at the top of the document.
+        // The look-ahead that finds it passes over every later block in the
+        // run, so it is made once, for the first block, and not again for each
+        // block after it; that keeps a long run of comment blocks linear.
+        let mut title_follows_leading_comments = false;
+
         // Aside from the title line, items can appear in almost any order.
         while !source.is_empty() {
             let line_mi = source.take_normalized_line();
@@ -108,8 +115,11 @@ impl<'src> Header<'src> {
                 comments.push(line);
                 source = line_mi.after;
             } else if let Some((after, terminated)) = skip_block_comment(line, line_mi.after)
-                && (title.is_some()
-                    || document_title_follows_comment_block(after, parser.level_offset()))
+                && (title.is_some() || title_follows_leading_comments || {
+                    title_follows_leading_comments =
+                        document_title_follows_comment_block(after, parser);
+                    title_follows_leading_comments
+                })
             {
                 // Once a title has been seen, a `////` block comment delimiter
                 // opens a comment block within the header. Skip every line
@@ -824,11 +834,18 @@ fn skip_block_comment<'src>(line: Span<'src>, after: Span<'src>) -> Option<(Span
 ///
 /// The lines Asciidoctor's `parse_block_metadata_lines` skips or absorbs on
 /// its way to the document title are passed over: blank lines, line comments,
-/// further comment blocks, and attribute entries (recognized without
-/// interpreting their values, so the look-ahead has no side effects). The first
-/// other line must be the document title, or the start of a block metadata run
-/// that ends in one (see [`document_title_follows_block_metadata`]).
-fn document_title_follows_comment_block(mut source: Span<'_>, level_offset: i32) -> bool {
+/// further comment blocks, and attribute entries. The first other line must be
+/// the document title, or the start of a block metadata run that ends in one
+/// (see [`document_title_follows_block_metadata`]).
+///
+/// The attribute entries are applied, as the header will apply them, but to a
+/// scratch copy of `parser`, so the look-ahead has no side effects. That is
+/// what lets a `:leveloffset:` entry decide, as it does in Asciidoctor,
+/// whether the heading below it is the document title (under `-1`, a `==`
+/// heading is).
+fn document_title_follows_comment_block(mut source: Span<'_>, parser: &Parser) -> bool {
+    let mut scratch = parser.clone();
+
     while !source.is_empty() {
         let line_mi = source.take_normalized_line();
         let line = line_mi.item;
@@ -837,9 +854,11 @@ fn document_title_follows_comment_block(mut source: Span<'_>, level_offset: i32)
             source = line_mi.after;
         } else if let Some((after, _)) = skip_block_comment(line, line_mi.after) {
             source = after;
-        } else if let Some(after) = Attribute::skip_entry(source) {
-            source = after;
+        } else if let Some(attr) = Attribute::parse(source, &scratch) {
+            scratch.set_attribute_from_header(&attr.item, &mut vec![]);
+            source = attr.after;
         } else {
+            let level_offset = scratch.level_offset();
             return document_title_marker(line, level_offset).is_some()
                 || document_title_follows_block_metadata(source, level_offset);
         }
@@ -3638,6 +3657,58 @@ mod tests {
 
         assert_eq!(doc.header().title(), Some("Guide"));
         assert_eq!(doc.header().id(), Some("doc-id"));
+    }
+
+    #[test]
+    fn block_comment_before_title_follows_leveloffset_entries() {
+        // A `:leveloffset:` entry between the comment block and the title
+        // decides whether the heading below is the document title, as it does
+        // without the comment block. Under `-1` a `==` heading is the title,
+        // so its author line is parsed with it, as in Asciidoctor.
+        let doc = Parser::default()
+            .parse("////\nnotice\n////\n:leveloffset: -1\n== Title\nJane Doe\n\nbody");
+
+        assert_eq!(doc.header().title(), Some("Title"));
+        assert_eq!(doc.header().comments().count(), 1);
+        assert_eq!(doc.header().authors().first().unwrap().name(), "Jane Doe");
+
+        // A relative offset accumulates on the one already in effect.
+        let doc = Parser::default().parse(
+            ":leveloffset: 1\n////\nnotice\n////\n:leveloffset: -2\n== Title\nJane Doe\n\nbody",
+        );
+        assert_eq!(doc.header().title(), Some("Title"));
+        assert_eq!(doc.header().comments().count(), 1);
+
+        // Under `1`, a `=` heading is not the document title, so the comment
+        // block is left in the body.
+        let doc = Parser::default().parse("////\nnotice\n////\n:leveloffset: 1\n= Title\n\nbody");
+        assert_eq!(doc.header().title(), None);
+        assert_eq!(doc.header().comments().count(), 0);
+
+        // The look-ahead applies the entries to a scratch copy of the parser,
+        // so a counter in one still advances only once.
+        let doc =
+            Parser::default().parse("////\nnotice\n////\n:a: {counter:c}\n= T\n\n{a} {counter:c}");
+        assert_eq!(doc.header().title(), Some("T"));
+        assert_eq!(
+            doc.child_blocks().last().unwrap().rendered_content(),
+            Some("1 2")
+        );
+    }
+
+    #[test]
+    fn many_block_comments_before_title_are_skipped_in_one_pass() {
+        // Each comment block above the title once ran its own look-ahead over
+        // every block after it, so this took quadratic time. The look-ahead
+        // is now made once for the whole run.
+        let source = format!(
+            "{}= Title\nJane Doe\n\nbody",
+            "////\nx\n////\n".repeat(20_000)
+        );
+        let doc = Parser::default().parse(&source);
+
+        assert_eq!(doc.header().title(), Some("Title"));
+        assert_eq!(doc.header().comments().count(), 20_000);
     }
 
     #[test]
