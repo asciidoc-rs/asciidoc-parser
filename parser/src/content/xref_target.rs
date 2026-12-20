@@ -15,7 +15,10 @@
 //! [inter-document cross reference]: https://docs.asciidoctor.org/asciidoc/latest/macros/inter-document-xref/
 
 use crate::{
-    Parser, content::sanitize_title, document::InterpretedValue, parser::DerivedReference,
+    Parser,
+    content::sanitize_title,
+    document::InterpretedValue,
+    parser::{DerivedReference, drop_anchor_tags},
 };
 
 /// The file extensions an AsciiDoc processor recognizes as AsciiDoc source.
@@ -211,22 +214,25 @@ pub(super) fn this_document_reference(parser: &Parser) -> DerivedReference {
     let reftext = parser.attribute_value("reftext");
 
     // An empty `reftext` names nothing, so it falls through to the title just
-    // as an unset one does. The doctitle carries real rendered markup —
-    // formatting, or even a live link from an autolinked bare URL — which
-    // cannot be embedded as-is inside this reference's own wrapping `<a>`,
-    // so it is sanitized down to plain text first, mirroring Asciidoctor.
-    // The `doctitle` attribute an implicit title set holds that title with
-    // only the header substitutions applied; the reference shows the fully
-    // substituted title instead. Inside an AsciiDoc table cell, the title is
-    // still that of the outermost document (see `Parser::reference_title`).
-    let doctitle = parser.reference_title();
+    // as an unset one does.
+    let text = match reftext.as_str().filter(|reftext| !reftext.is_empty()) {
+        // The `reftext` attribute is not substituted as a title is, so it is
+        // reduced to plain text: markup in it would be whatever a passthrough
+        // or a block attribute put there unescaped.
+        Some(reftext) => sanitize_title(reftext),
 
-    let text = reftext
-        .as_str()
-        .filter(|reftext| !reftext.is_empty())
-        .or_else(|| doctitle.as_deref().filter(|title| !title.is_empty()))
-        .map(sanitize_title)
-        .unwrap_or_else(|| SELF_REFERENCE_FALLBACK_TEXT.to_string());
+        // The title is the document's fully substituted title, as its header
+        // left it, and not the `doctitle` attribute: see
+        // `Parser::reference_title`. It keeps its markup, as the title of a
+        // section does in a reference to that section. Only an anchor in it —
+        // a link, or a cross reference — cannot stay, since it would be
+        // nested in this reference's own `<a>`; its tags are dropped and its
+        // text kept, as in Asciidoctor (`DropAnchorRx`).
+        None => match parser.reference_title().filter(|title| !title.is_empty()) {
+            Some(title) => drop_anchor_tags(title),
+            None => SELF_REFERENCE_FALLBACK_TEXT.to_string(),
+        },
+    };
 
     DerivedReference {
         href: "#".to_string(),
@@ -369,22 +375,64 @@ mod tests {
     #[test]
     fn this_document_is_named_by_its_reftext_then_its_title() {
         // With neither, there is nothing to name the document by.
-        let parser = Parser::default();
+        let mut parser = Parser::default();
         assert_eq!(this_document_reference(&parser).href, "#");
         assert_eq!(this_document_reference(&parser).text, "[^top]");
 
-        let parser =
-            parser.with_intrinsic_attribute("doctitle", "Doc Title", ModificationContext::Anywhere);
-
+        parser.set_document_title(Some("Doc Title"));
         assert_eq!(this_document_reference(&parser).text, "Doc Title");
 
         // An empty `reftext` names nothing, so the title still wins.
-        let parser = parser.with_intrinsic_attribute("reftext", "", ModificationContext::Anywhere);
+        let mut parser =
+            parser.with_intrinsic_attribute("reftext", "", ModificationContext::Anywhere);
+        parser.set_document_title(Some("Doc Title"));
         assert_eq!(this_document_reference(&parser).text, "Doc Title");
 
         let parser =
             parser.with_intrinsic_attribute("reftext", "Ref Text", ModificationContext::Anywhere);
 
         assert_eq!(this_document_reference(&parser).text, "Ref Text");
+    }
+
+    #[test]
+    fn this_document_is_not_named_by_its_doctitle_attribute() {
+        // The `doctitle` attribute is not the document's title: an entry in
+        // the body can set it in a document that has none.
+        let parser = Parser::default().with_intrinsic_attribute(
+            "doctitle",
+            "Attribute",
+            ModificationContext::Anywhere,
+        );
+
+        assert_eq!(this_document_reference(&parser).text, "[^top]");
+    }
+
+    #[test]
+    fn this_document_title_keeps_its_markup_except_for_anchors() {
+        let mut parser = Parser::default();
+
+        parser.set_document_title(Some(
+            r#"A  <strong>bold</strong> <a href="https://example.org">link</a> &amp; <span class="image"><img src="a.png" alt="a"></span>"#,
+        ));
+
+        assert_eq!(
+            this_document_reference(&parser).text,
+            r#"A  <strong>bold</strong> link &amp; <span class="image"><img src="a.png" alt="a"></span>"#
+        );
+
+        // An empty title names nothing.
+        parser.set_document_title(Some(""));
+        assert_eq!(this_document_reference(&parser).text, "[^top]");
+    }
+
+    #[test]
+    fn this_document_reftext_is_reduced_to_plain_text() {
+        let parser = Parser::default().with_intrinsic_attribute(
+            "reftext",
+            "A <b>raw</b> name",
+            ModificationContext::Anywhere,
+        );
+
+        assert_eq!(this_document_reference(&parser).text, "A raw name");
     }
 }

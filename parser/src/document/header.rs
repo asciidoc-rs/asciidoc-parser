@@ -534,14 +534,6 @@ impl<'src> Header<'src> {
                 title
             };
 
-            // A cross reference to the whole document shows the section
-            // title, not the `doctitle` attribute's header-substituted text.
-            if !implicit_overridden_from_above
-                && let (Some(attribute_value), Some(text)) = (&implicit_doctitle_str, &base)
-            {
-                parser.set_doctitle_reference_text(attribute_value, text);
-            }
-
             // A `:doctitle:` entry below the title overrides the section title
             // when it sets a new, non-empty value (an empty or unchanged value
             // leaves the implicit title in place).
@@ -573,6 +565,10 @@ impl<'src> Header<'src> {
             None => (None, None),
         };
 
+        // A cross reference to the document as a whole shows this title (see
+        // `Parser::reference_title`), which nothing below the header changes.
+        parser.set_document_title(title.as_deref());
+
         // The value returned by `Document::doctitle()`: a `title` attribute
         // entry overrides the section title (Asciidoctor's
         // `Document#doctitle`), even when it is blank; otherwise the
@@ -591,14 +587,16 @@ impl<'src> Header<'src> {
         // reference text. The reference text follows the same precedence as a
         // whole-document self-reference (see
         // [`this_document_reference`](crate::content::this_document_reference)):
-        // an explicit `reftext` attribute, otherwise the document title. The
-        // header is parsed before the body, so this ID registers ahead of any
-        // body anchor; a later duplicate is ignored here and reported by the
-        // body parse.
+        // an explicit `reftext` attribute, otherwise the document title. That
+        // is the title itself, not the `title` attribute that overrides it in
+        // `Document::doctitle()`: Asciidoctor has removed that attribute by
+        // the time it converts the reference. The header is parsed before the
+        // body, so this ID registers ahead of any body anchor; a later
+        // duplicate is ignored here and reported by the body parse.
         if let Some(doc_id) = id.as_deref() {
             let reftext = match &*parser.attribute_value("reftext") {
                 InterpretedValue::Value(reftext) if !reftext.is_empty() => Some(reftext.clone()),
-                _ => doctitle.clone().filter(|title| !title.is_empty()),
+                _ => title.clone().filter(|title| !title.is_empty()),
             };
 
             let _ = parser.register_ref(doc_id, reftext.as_deref(), RefType::Section);
@@ -2659,11 +2657,7 @@ mod tests {
                 "xTx",
                 "{locked:?}"
             );
-            assert_eq!(
-                text("= T\n:doctitle:\n\nx{doctitle}x"),
-                "xTx",
-                "{locked:?}"
-            );
+            assert_eq!(text("= T\n:doctitle:\n\nx{doctitle}x"), "xTx", "{locked:?}");
             assert_eq!(
                 text("= T\n\n:doctitle: Body\n\nx{doctitle}x"),
                 "xTx",
@@ -2780,6 +2774,141 @@ mod tests {
         assert_eq!(
             doc.child_blocks().last().unwrap().rendered_content(),
             Some("xTx")
+        );
+    }
+
+    /// The rendered text of the last paragraph of `source`, wherever it is.
+    fn last_paragraph(source: &str) -> String {
+        let doc = Parser::default().parse(source);
+        rendered_paragraphs(&doc).pop().unwrap_or_default()
+    }
+
+    #[test]
+    fn reference_to_the_document_names_its_title_not_the_doctitle_attribute() {
+        // A cross reference to the document as a whole shows the document's
+        // title. An entry in the body changes the `doctitle` attribute, and
+        // not the title. Each expectation is Asciidoctor's.
+        assert_eq!(
+            last_paragraph("= T\n\n:doctitle: Body\n\n<<#>>"),
+            r##"<a href="#">T</a>"##
+        );
+        assert_eq!(
+            last_paragraph("= T\n\n:!doctitle:\n\n<<#>>"),
+            r##"<a href="#">T</a>"##
+        );
+
+        // The attribute itself does change.
+        assert_eq!(
+            last_paragraph("= T\n\n:doctitle: Body\n\n<<#>> {doctitle}"),
+            r##"<a href="#">T</a> Body"##
+        );
+
+        // A title that an attribute reference completes is fixed at the end
+        // of the header as well.
+        assert_eq!(
+            last_paragraph("= T {x}\n:x: Y\n\n:x: Z\n\n<<#>>"),
+            r##"<a href="#">T Y</a>"##
+        );
+
+        // So is a title that the `doctitle` attribute supplied. Without a
+        // title line the header runs up to the first block, so the second
+        // entry here is part of it and the third is not.
+        assert_eq!(
+            last_paragraph(":doctitle: D\n\n:doctitle: Body\n\npara\n\n:doctitle: Body2\n\n<<#>>"),
+            r##"<a href="#">Body</a>"##
+        );
+
+        // A `doctitle` that only the body sets is no title at all.
+        assert_eq!(
+            last_paragraph("para\n\n:doctitle: Body\n\n<<#>>"),
+            r##"<a href="#">[^top]</a>"##
+        );
+    }
+
+    #[test]
+    fn reference_to_the_document_in_a_section_title_names_its_title() {
+        // The reference is part of the section's title, so of its ID and of
+        // the text of a reference to the section. Each expectation is
+        // Asciidoctor's.
+        assert_eq!(
+            last_paragraph("= T\n\n:doctitle: Body\n\n== S <<#>>\n\ntext <<_s_t>>"),
+            r##"text <a href="#_s_t">S T</a>"##
+        );
+        assert_eq!(
+            last_paragraph("= *T* x\n\n== S <<#>>\n\n<<_s_t_x>>"),
+            r##"<a href="#_s_t_x">S <strong>T</strong> x</a>"##
+        );
+    }
+
+    #[test]
+    fn reference_to_the_document_by_its_id_names_its_title() {
+        // A reference by the document's ID shows the title too: not the
+        // `title` attribute, which overrides the title only in
+        // `Document::doctitle`, and not the `doctitle` attribute. Each
+        // expectation is Asciidoctor's.
+        let doc = Parser::default().parse("[#did]\n= T\n:title: Ti\n\n<<did>>");
+        assert_eq!(doc.doctitle(), Some("Ti"));
+        assert_eq!(
+            doc.child_blocks().last().unwrap().rendered_content(),
+            Some(r##"<a href="#did">T</a>"##)
+        );
+
+        assert_eq!(
+            last_paragraph("[#did]\n= T\n\n:doctitle: Body\n\n<<did>>"),
+            r##"<a href="#did">T</a>"##
+        );
+    }
+
+    #[test]
+    fn reference_to_the_document_keeps_the_markup_of_its_title() {
+        // The title is shown as it is converted, as a section's title is in a
+        // reference to the section. Each expectation is Asciidoctor's.
+        assert_eq!(
+            last_paragraph("= *T*\n\n<<#>>"),
+            r##"<a href="#"><strong>T</strong></a>"##
+        );
+        assert_eq!(
+            last_paragraph("= T `code` _em_ & <x>\n\n<<#>>"),
+            r##"<a href="#">T <code>code</code> <em>em</em> &amp; &lt;x&gt;</a>"##
+        );
+        assert_eq!(
+            last_paragraph("= T image:a.png[] x\n\n<<#>>"),
+            r##"<a href="#">T <span class="image"><img src="a.png" alt="a"></span> x</a>"##
+        );
+        assert_eq!(
+            last_paragraph("= T icon:heart[] x\n\n<<#>>"),
+            r##"<a href="#">T <span class="icon">[heart&#93;</span> x</a>"##
+        );
+
+        // Spaces are kept as they are, too.
+        assert_eq!(
+            last_paragraph("= T  *a*   b\n\n<<#>>"),
+            r##"<a href="#">T  <strong>a</strong>   b</a>"##
+        );
+    }
+
+    #[test]
+    fn reference_to_the_document_drops_the_anchors_of_its_title() {
+        // An anchor in the title would be nested in the reference's own, so
+        // its tags are dropped and its text kept. Each expectation is
+        // Asciidoctor's.
+        assert_eq!(
+            last_paragraph("= T https://example.org[link] x\n\n<<#>>"),
+            r##"<a href="#">T link x</a>"##
+        );
+        assert_eq!(
+            last_paragraph("= T https://example.org x\n\n<<#>>"),
+            r##"<a href="#">T https://example.org x</a>"##
+        );
+        assert_eq!(
+            last_paragraph("= T [[a1]]anch\n\n<<#>>"),
+            r##"<a href="#">T anch</a>"##
+        );
+
+        // That goes for the anchor of a footnote's mark, and only for it.
+        assert_eq!(
+            last_paragraph("= T footnote:[note]\n\n<<#>>"),
+            r##"<a href="#">T <sup class="footnote">[1]</sup></a>"##
         );
     }
 

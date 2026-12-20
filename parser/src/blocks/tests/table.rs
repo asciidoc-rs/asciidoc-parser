@@ -2918,6 +2918,27 @@ mod asciidoc_cell_header {
     }
 
     #[test]
+    fn reference_to_the_document_from_a_cell_names_its_title() {
+        // What the reference shows is the title of the outermost document,
+        // with its markup, and not that document's `doctitle` attribute,
+        // which an entry in the body has changed here. Each expectation is
+        // Asciidoctor's.
+        with_cell(
+            "= T\n\n:doctitle: Body\n\n|===\na|see <<#>>\n|===",
+            |cell| {
+                assert_eq!(last_text(cell), r##"see <a href="#">T</a>"##);
+            },
+        );
+
+        with_cell("= *T*\n\n|===\na|see <<#>>\n|===", |cell| {
+            assert_eq!(
+                last_text(cell),
+                r##"see <a href="#"><strong>T</strong></a>"##
+            );
+        });
+    }
+
+    #[test]
     fn id_above_the_cells_title() {
         for anchor in ["[[cid]]", "[#cid]"] {
             let source = format!("|===\na|{anchor}\n= Cell\n:showtitle:\n\ntext\n|===");

@@ -309,12 +309,13 @@ mod doctitle {
 
     #[test]
     fn a_reference_to_the_whole_document_still_shows_the_converted_title() {
-        // Not the attribute's `Doc *Title*`. (Asciidoctor keeps the
-        // `<strong>` too; the crate's reference text is sanitized to plain
-        // text, as it was before.)
+        // Not the attribute's `Doc *Title*`.
         let doc = Parser::default().parse("= Doc *Title*\n\n<<#>>");
 
-        assert_eq!(rendered(&doc), [r##"<a href="#">Doc Title</a>"##]);
+        assert_eq!(
+            rendered(&doc),
+            [r##"<a href="#">Doc <strong>Title</strong></a>"##]
+        );
     }
 
     #[test]

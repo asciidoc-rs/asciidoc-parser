@@ -194,7 +194,9 @@ pub struct DerivedReference {
     /// For another document this is its output path (e.g. `tigers.html`),
     /// since that document's reference text is not available to a
     /// single-document parse. For the current document it is the document's
-    /// `reftext` or, failing that, its title.
+    /// `reftext` or, failing that, its title: the converted title, with its
+    /// inline markup, less the tags of any anchor in it (a link, say), which
+    /// could not be nested in the reference's own.
     pub text: String,
 }
 
