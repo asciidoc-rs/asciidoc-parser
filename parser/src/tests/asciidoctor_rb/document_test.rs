@@ -557,11 +557,12 @@ mod converter {
 }
 
 // The document structure suite. The header-parsing behaviors this crate
-// implements are ported as `verifies!`; the rest (standalone-HTML and
-// DocBook conversion, the Ruby `Document::Title` partition API, embedded
-// vs. standalone toggles, footnote-footer rendering, and several
-// document-model behaviors this crate does not yet match) stay
-// `non_normative!` with notes.
+// implements are ported as `verifies!`; the rest stay `non_normative!` with
+// notes. Those are out of scope: standalone-HTML and DocBook conversion, the
+// Ruby `Document::Title` partition API, embedded vs. standalone toggles, and
+// footnote-footer rendering. Two document-model contracts are intentional
+// divergences: a document without a header still has an (untitled) header,
+// and a legacy (setext) doctitle does not enable compat mode.
 mod structure {
     use crate::tests::prelude::*;
 

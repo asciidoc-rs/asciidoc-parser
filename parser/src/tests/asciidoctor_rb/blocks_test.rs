@@ -39,10 +39,8 @@
 //! compatibility mode and icon-font/asset-resolution concerns. Ruby tests
 //! exercising those are reproduced verbatim in `non_normative!` blocks
 //! (accounting for those Ruby lines without asserting behavior this crate does
-//! not model); each carries a comment noting why it is not ported. Tests
-//! blocked on an unimplemented but planned feature are kept as `#[ignore]`d
-//! `#[test] fn`s whose body preserves the Ruby assertions, tagged with a
-//! `TODO`.
+//! not model); each carries a comment noting why it is not ported. The same
+//! applies to tests that assert HTML only a converter produces.
 
 use crate::tests::sdd::*;
 
@@ -4043,12 +4041,12 @@ mod math_blocks {
         // Backend-specific test omitted: DocBook.
     }
 
-    // TODO: emit MathJax equationNumbers configuration in standalone output.
-    #[ignore]
-    #[test]
-    fn should_set_auto_number_option_for_latexmath_to_none_by_default() {
-        verifies!(
-            r#"
+    // Out of scope: the MathJax `equationNumbers` configuration is emitted in
+    // the standalone HTML document's `<head>`, which is the converter's job
+    // (`asciidoc-html5` implements it), not the parser's. The parser exposes
+    // `stem` and `eqnums` as ordinary document attributes.
+    non_normative!(
+        r#"
     test 'should set autoNumber option for latexmath to none by default' do
       input = <<~'EOS'
       :stem: latexmath
@@ -4064,18 +4062,10 @@ mod math_blocks {
     end
 
 "#
-        );
+    );
 
-        let doc = Parser::default().parse(":stem: latexmath\n\n[stem]\n++++\ny = x^2\n++++\n");
-        assert_rendered_contains(&doc, "TeX: { equationNumbers: { autoNumber: \"none\" } }");
-    }
-
-    // TODO: emit MathJax equationNumbers configuration in standalone output.
-    #[ignore]
-    #[test]
-    fn should_set_auto_number_option_for_latexmath_to_none_if_eqnums_is_set_to_none() {
-        verifies!(
-            r#"
+    non_normative!(
+        r#"
     test 'should set autoNumber option for latexmath to none if eqnums is set to none' do
       input = <<~'EOS'
       :stem: latexmath
@@ -4092,19 +4082,10 @@ mod math_blocks {
     end
 
 "#
-        );
+    );
 
-        let doc = Parser::default()
-            .parse(":stem: latexmath\n:eqnums: none\n\n[stem]\n++++\ny = x^2\n++++\n");
-        assert_rendered_contains(&doc, "TeX: { equationNumbers: { autoNumber: \"none\" } }");
-    }
-
-    // TODO: emit MathJax equationNumbers configuration in standalone output.
-    #[ignore]
-    #[test]
-    fn should_set_auto_number_option_for_latexmath_to_ams_if_eqnums_is_set() {
-        verifies!(
-            r#"
+    non_normative!(
+        r#"
     test 'should set autoNumber option for latexmath to AMS if eqnums is set' do
       input = <<~'EOS'
       :stem: latexmath
@@ -4123,20 +4104,10 @@ mod math_blocks {
     end
 
 "#
-        );
+    );
 
-        let doc = Parser::default().parse(
-            ":stem: latexmath\n:eqnums:\n\n[stem]\n++++\n\\begin{equation}\ny = x^2\n\\end{equation}\n++++\n",
-        );
-        assert_rendered_contains(&doc, "TeX: { equationNumbers: { autoNumber: \"AMS\" } }");
-    }
-
-    // TODO: emit MathJax equationNumbers configuration in standalone output.
-    #[ignore]
-    #[test]
-    fn should_set_auto_number_option_for_latexmath_to_all_if_eqnums_is_set_to_all() {
-        verifies!(
-            r#"
+    non_normative!(
+        r#"
     test 'should set autoNumber option for latexmath to all if eqnums is set to all' do
       input = <<~'EOS'
       :stem: latexmath
@@ -4153,12 +4124,7 @@ mod math_blocks {
     end
 
 "#
-        );
-
-        let doc = Parser::default()
-            .parse(":stem: latexmath\n:eqnums: all\n\n[stem]\n++++\ny = x^2\n++++\n");
-        assert_rendered_contains(&doc, "TeX: { equationNumbers: { autoNumber: \"all\" } }");
-    }
+    );
 
     #[test]
     fn should_not_split_equation_in_asciimath_block_at_single_newline() {
@@ -6493,17 +6459,13 @@ mod media {
         );
     }
 
-    // The vimeo/youtube service video tests below require rendering a custom
-    // `<iframe>` embed (with a service-specific URL and query string) instead
-    // of a `<video>` element. This crate does not model service video
-    // embedding, so they are kept `#[ignore]`d with the Ruby-intended
-    // assertions. TODO: render vimeo/youtube service videos as `<iframe>`
-    // embeds.
-    #[ignore]
-    #[test]
-    fn video_macro_should_output_custom_html_with_iframe_for_vimeo_service() {
-        verifies!(
-            r#"
+    // Out of scope: the vimeo/youtube service video tests below assert a
+    // service-specific `<iframe>` embed (URL and query string) in place of a
+    // `<video>` element. That is HTML conversion, which belongs to the
+    // converter (`asciidoc-html5` implements it), not the parser. The parser
+    // exposes the media block's target and attributes.
+    non_normative!(
+        r#"
     test 'video macro should output custom HTML with iframe for vimeo service' do
       input = 'video::67480300[vimeo, 400, 300, start=60, options="autoplay,muted"]'
       output = convert_string_to_embedded input
@@ -6515,19 +6477,10 @@ mod media {
     end
 
 "#
-        );
+    );
 
-        let doc = Parser::default()
-            .parse("video::67480300[vimeo, 400, 300, start=60, options=\"autoplay,muted\"]");
-        assert_css(&doc, "video", 0);
-        assert_css(&doc, "iframe", 1);
-    }
-
-    #[ignore]
-    #[test]
-    fn video_macro_should_allow_hash_for_vimeo_video_to_be_specified_in_video_id() {
-        verifies!(
-            r#"
+    non_normative!(
+        r#"
     test 'video macro should allow hash for vimeo video to be specified in video ID' do
       input = 'video::67480300/123456789[vimeo, 400, 300, options=loop]'
       output = convert_string_to_embedded input
@@ -6539,18 +6492,10 @@ mod media {
     end
 
 "#
-        );
+    );
 
-        let doc =
-            Parser::default().parse("video::67480300/123456789[vimeo, 400, 300, options=loop]");
-        assert_css(&doc, "iframe", 1);
-    }
-
-    #[ignore]
-    #[test]
-    fn video_macro_should_allow_hash_for_vimeo_video_to_be_specified_using_hash_attribute() {
-        verifies!(
-            r#"
+    non_normative!(
+        r#"
     test 'video macro should allow hash for vimeo video to be specified using hash attribute' do
       input = 'video::67480300[vimeo, 400, 300, options=loop, hash=123456789]'
       output = convert_string_to_embedded input
@@ -6562,18 +6507,10 @@ mod media {
     end
 
 "#
-        );
+    );
 
-        let doc = Parser::default()
-            .parse("video::67480300[vimeo, 400, 300, options=loop, hash=123456789]");
-        assert_css(&doc, "iframe", 1);
-    }
-
-    #[ignore]
-    #[test]
-    fn video_macro_should_output_custom_html_with_iframe_for_youtube_service() {
-        verifies!(
-            r#"
+    non_normative!(
+        r#"
     test 'video macro should output custom HTML with iframe for youtube service' do
       input = 'video::U8GBXvdmHT4/PLg7s6cbtAD15Das5LK9mXt_g59DLWxKUe[youtube, 640, 360, start=60, options="autoplay,muted,modest", theme=light]'
       output = convert_string_to_embedded input
@@ -6585,20 +6522,10 @@ mod media {
     end
 
 "#
-        );
+    );
 
-        let doc = Parser::default().parse(
-            "video::U8GBXvdmHT4/PLg7s6cbtAD15Das5LK9mXt_g59DLWxKUe[youtube, 640, 360, start=60, options=\"autoplay,muted,modest\", theme=light]",
-        );
-        assert_css(&doc, "iframe", 1);
-    }
-
-    #[ignore]
-    #[test]
-    fn video_macro_should_output_custom_html_with_iframe_for_youtube_service_with_dynamic_playlist()
-    {
-        verifies!(
-            r#"
+    non_normative!(
+        r#"
     test 'video macro should output custom HTML with iframe for youtube service with dynamic playlist' do
       input = 'video::SCZF6I-Rc4I,AsKGOeonbIs,HwrPhOp6-aM[youtube, 640, 360, start=60, options=autoplay]'
       output = convert_string_to_embedded input
@@ -6610,12 +6537,7 @@ mod media {
     end
 
 "#
-        );
-
-        let doc = Parser::default()
-            .parse("video::SCZF6I-Rc4I,AsKGOeonbIs,HwrPhOp6-aM[youtube, 640, 360, start=60, options=autoplay]");
-        assert_css(&doc, "iframe", 1);
-    }
+    );
 
     #[test]
     fn should_detect_and_convert_audio_macro() {
