@@ -407,23 +407,15 @@ pub trait InlineRenderer: Debug + Send + Sync {
     /// index terms only contribute markup in output formats (such as DocBook or
     /// PDF) that generate an index.
     ///
-    /// # What the node can and cannot tell you yet
+    /// # Reading the term's levels
     ///
     /// The node is passed so that a backend which *does* build an index has
-    /// somewhere to read the term from. Be aware of what it currently holds:
-    /// for a **flow** term, [`terms`](crate::inlines::IndexTerm) is the shown
-    /// term as a single already-substituted string (empty when the shown text
-    /// contains markup only the fold can produce, such as `((*tiger*))`); for
-    /// a **concealed** term it is **empty**, along with `children` — the
-    /// builder does not reconstruct a concealed term's argument, because
-    /// nothing in it reaches the flow.
-    ///
-    /// So an index-building backend cannot yet get the authored
-    /// primary/secondary/tertiary levels out of a concealed
-    /// `indexterm:[p, s, t]` or `(((p, s, t)))`, which are exactly the terms
-    /// that exist only to build an index. Populating them is a change to what
-    /// the builder records, not to this seam, as [`IndexTerm::terms`]
-    /// describes.
+    /// somewhere to read the term from. Its [`terms`](IndexTerm::terms) holds
+    /// the authored primary, secondary and tertiary levels of a concealed
+    /// `indexterm:[p, s, t]` or `(((p, s, t)))`, and the shown term of a flow
+    /// one, as already-substituted strings. It is empty when the term's text
+    /// contains markup only the fold can produce, such as `((*tiger*))`; see
+    /// that field for the details.
     ///
     /// [index term]: https://docs.asciidoctor.org/asciidoc/latest/sections/user-index/
     fn render_index_term(
@@ -1445,7 +1437,7 @@ impl InlineRenderer for HtmlInlineRenderer {
         // visible term text. The node itself is unused *here* — it is passed
         // so that a backend which does build an index has somewhere to read
         // the term from; see the trait method's own docs for what that node
-        // does and does not carry today.
+        // carries.
         if let Some(term) = visible_term {
             dest.push_str(term);
         }

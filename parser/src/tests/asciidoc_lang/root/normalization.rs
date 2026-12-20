@@ -113,6 +113,136 @@ fn strips_trailing_crlf() {
     );
 }
 
+/// Parses `source` and returns the rendered content of its first block.
+fn first_block_content(source: &str) -> String {
+    let doc = Parser::default().parse(source);
+    assert!(
+        doc.warnings().next().is_none(),
+        "{:#?}",
+        doc.warnings().collect::<Vec<_>>()
+    );
+    doc.child_blocks()
+        .next()
+        .unwrap()
+        .rendered_content()
+        .unwrap()
+        .to_string()
+}
+
+#[test]
+fn verbatim_block_lines_are_normalized() {
+    // "All lines get normalized", including those of a delimited verbatim,
+    // passthrough or verse block, whose content is not otherwise trimmed.
+    assert_eq!(first_block_content("----\na  \nb\t\n----"), "a\nb");
+    assert_eq!(first_block_content("....\na  \nb\n...."), "a\nb");
+    assert_eq!(first_block_content("```\na \t \nb\n```"), "a\nb");
+    assert_eq!(first_block_content("++++\n<b>a</b>  \n++++"), "<b>a</b>");
+    assert_eq!(first_block_content("[stem]\n++++\nx^2  \n++++"), "x^2");
+
+    // A callout followed by trailing spaces is still a callout.
+    let doc = Parser::default()
+        .parse("[source,ruby]\n----\nputs 1 # <1>  \nputs 2 # <2>\n----\n<1> one\n<2> two");
+    assert!(
+        doc.warnings().next().is_none(),
+        "{:#?}",
+        doc.warnings().collect::<Vec<_>>()
+    );
+    let listing = doc
+        .child_blocks()
+        .next()
+        .unwrap()
+        .rendered_content()
+        .unwrap();
+    assert!(
+        !listing.contains("&lt;1&gt;") && !listing.contains("  \n"),
+        "{listing:?}"
+    );
+
+    // A hard line break in a verse block is still recognized.
+    assert_eq!(
+        first_block_content("[verse]\n____\none +  \ntwo\n____"),
+        "one<br>\ntwo"
+    );
+
+    // A closing delimiter followed by a tab still closes the block.
+    assert_eq!(first_block_content("----\na\n----\t\n\nb"), "a");
+}
+
+#[test]
+fn trailing_whitespace_does_not_change_how_a_line_is_parsed() {
+    // A preprocessor directive followed by spaces is still a directive.
+    let doc = Parser::default().parse(
+        "ifdef::nope[]\nhidden\nendif::[]  \n\nThe rest of the document.\n\n== Section\n\nMore.",
+    );
+    assert!(
+        doc.warnings().next().is_none(),
+        "{:#?}",
+        doc.warnings().collect::<Vec<_>>()
+    );
+    assert_eq!(
+        rendered_paragraphs(&doc),
+        vec!["The rest of the document.", "More."]
+    );
+
+    let doc = Parser::default().parse(":x:\n\nifdef::x[]  \nyes\nendif::[]\t");
+    assert!(
+        doc.warnings().next().is_none(),
+        "{:#?}",
+        doc.warnings().collect::<Vec<_>>()
+    );
+    assert_eq!(rendered_paragraphs(&doc), vec!["yes"]);
+
+    // An opening table delimiter followed by a space still opens a table.
+    let doc = Parser::default().parse("|=== \n|a\n|===");
+    assert!(matches!(
+        doc.child_blocks().next().unwrap(),
+        crate::blocks::Block::Table(_)
+    ));
+
+    // A line holding only a tab is a blank line: it separates paragraphs ...
+    let doc = Parser::default().parse("first\n\t\nsecond");
+    assert_eq!(rendered_paragraphs(&doc), vec!["first", "second"]);
+
+    // ... and ends the document header.
+    let doc = Parser::default().parse("= T\n\t\npara");
+    assert!(doc.header().author_line().is_none());
+    assert!(doc.header().revision_line().is_none());
+    assert_eq!(rendered_paragraphs(&doc), vec!["para"]);
+
+    // An attribute entry's value does not keep a trailing tab, and a line
+    // continuation followed by a tab is still a line continuation.
+    let doc = Parser::default().parse(":name: value\t\n:multi: a \\\t\nb\n\n{name}|{multi}");
+    assert_eq!(rendered_paragraphs(&doc), vec!["value|a b"]);
+
+    // A section title, block title and block attribute line lose a trailing
+    // tab.
+    let doc = Parser::default()
+        .parse(".Title\t\n[source,ruby]\t\n----\nx\n----\n\n== Section\t\n\nBody.");
+    let listing = doc.child_blocks().next().unwrap();
+    assert_eq!(listing.title(), Some("Title"));
+    assert_eq!(listing.declared_style(), Some("source"));
+    assert_eq!(first_section(&doc).section_title(), "Section");
+}
+
+#[test]
+fn include_file_lines_are_normalized_only_for_asciidoc_files() {
+    use crate::tests::fixtures::inline_file_handler::InlineFileHandler;
+
+    // An include file with an AsciiDoc extension is normalized like the
+    // primary document; any other file only loses its line endings.
+    let handler = InlineFileHandler::from_pairs([("a.adoc", "x = 1  \n"), ("a.rb", "x = 1  \n")]);
+    let doc = Parser::default()
+        .with_safe_mode(SafeMode::Server)
+        .with_include_file_handler(handler)
+        .parse("----\ninclude::a.adoc[]\n----\n\n----\ninclude::a.rb[]\n----");
+
+    let contents: Vec<&str> = doc
+        .child_blocks()
+        .map(|block| block.rendered_content().unwrap())
+        .collect();
+    assert_eq!(contents, vec!["x = 1", "x = 1  "]);
+}
+
 // Treating the following as non-normative because there is more detailed
 // coverage of this topic in the includes module.
 

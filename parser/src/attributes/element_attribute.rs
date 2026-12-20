@@ -210,7 +210,13 @@ impl<'src> ElementAttribute<'src> {
             let value = match first_char {
                 Some('\'') | Some('"') => match after.take_quoted_string() {
                     Some(v) => {
-                        parse_shorthand = ParseShorthand(false);
+                        // Asciidoctor reads the shorthand of a block attribute
+                        // list's first positional from its value, quoted or
+                        // not (`["quote.r",A]` is a `quote` block with role
+                        // `r`).
+                        if attrlist_context != AttrlistContext::Block {
+                            parse_shorthand = ParseShorthand(false);
+                        }
                         value_is_quoted = true;
                         v
                     }
@@ -246,7 +252,13 @@ impl<'src> ElementAttribute<'src> {
                 }
             }
 
-            let shorthand_item_indices = if name.is_none() && parse_shorthand.0 {
+            // In a block attribute list, a first positional that contains a
+            // space is not shorthand at all (Asciidoctor's
+            // `parse_style_attribute`), so `[#my id]` declares no ID.
+            let shorthand_item_indices = if name.is_none()
+                && parse_shorthand.0
+                && !(attrlist_context == AttrlistContext::Block && value.contains(' '))
+            {
                 parse_shorthand_items(&value, &mut warnings)
             } else {
                 vec![]
@@ -388,8 +400,9 @@ impl<'src> ElementAttribute<'src> {
 
     /// Return the ID attribute from shorthand syntax.
     ///
-    /// If multiple ID attributes were specified, only the first
-    /// match is returned. (Multiple IDs are not supported.)
+    /// If multiple ID attributes were specified, the last one is returned, as
+    /// in Asciidoctor (`[#a#b]` has the ID `b`). (Multiple IDs are not
+    /// supported.)
     ///
     /// You can assign an ID to a block using the shorthand syntax, the longhand
     /// syntax, or a legacy block anchor.
@@ -427,7 +440,7 @@ impl<'src> ElementAttribute<'src> {
     fn id_internal(&self) -> Option<&str> {
         self.shorthand_items_internal()
             .into_iter()
-            .find(|v| v.starts_with('#'))
+            .rfind(|v| v.starts_with('#'))
             .map(|v| &v[1..])
     }
 
@@ -729,6 +742,11 @@ impl BlockStyleShorthand {
         }
 
         self.options.extend(to_strings(later.options_internal()));
+    }
+
+    /// Remove the ID item.
+    pub(crate) fn clear_id(&mut self) {
+        self.id = None;
     }
 
     /// Remove the role items.

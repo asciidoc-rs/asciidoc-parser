@@ -99,11 +99,19 @@ impl Author {
     }
 
     fn parse_span(source: Span<'_>, parser: &Parser, names_only: bool) -> Option<Self> {
+        // Asciidoctor matches an author-line entry against its pattern as it
+        // stands, so an entry with surrounding whitespace (`Jane Roe ; Bob`
+        // leaves a trailing space on `Jane Roe `) does not match and falls
+        // back to a single name. A names-only value is split on whitespace
+        // instead, so it is unaffected.
+        let untrimmed_len = source.len();
         let source = source.trim_surrounding_whitespace();
         let data = source.data();
         if data.is_empty() {
             return None;
         }
+
+        let may_match = names_only || data.len() == untrimmed_len;
 
         // Parse the raw input first to extract components, then apply attribute
         // substitution to individual components afterwards. Special case: If
@@ -136,7 +144,7 @@ impl Author {
                     replace_underscores_with_spaces(raw_expanded),
                 ))
             }
-        } else if let Some(captures) = AUTHOR.captures(data) {
+        } else if may_match && let Some(captures) = AUTHOR.captures(data) {
             // Raw input matches author pattern: Extract each component and
             // apply substitutions to it. The rendered components
             // escape literal special characters
@@ -169,34 +177,25 @@ impl Author {
             let expanded_source = apply_author_subs(source, parser);
             let raw_expanded = resolve_attribute_references(data, parser);
 
-            if let Some(captures) = AUTHOR.captures(&expanded_source) {
+            if may_match && let Some(captures) = AUTHOR.captures(&expanded_source) {
                 // After expansion, it matches the pattern: Parse normally. The
                 // components are already substituted, so the transform is the
                 // identity here.
                 let (name, firstname, middlename, lastname, email) =
                     matched_parts(&captures, |m| m.as_str().to_string());
 
-                // Derive the raw components from the raw expansion, but only
-                // when it matches the same pattern *and* agrees
-                // on whether a trailing `<email>` is present,
-                // so the two representations keep the same
-                // structure and differ only in escaping. They can disagree only
-                // if a literal author-line bracket was escaped in the rendered
-                // value; in that case fall back to the rendered components.
-                let (raw_name, raw_firstname, raw_middlename, raw_lastname, raw_email) =
-                    match AUTHOR.captures(&raw_expanded) {
-                        Some(raw_captures) if raw_captures.get(4).is_some() == email.is_some() => {
-                            matched_parts(&raw_captures, |m| m.as_str().to_string())
-                        }
-
-                        _ => (
-                            name.clone(),
-                            firstname.clone(),
-                            middlename.clone(),
-                            lastname.clone(),
-                            email.clone(),
-                        ),
-                    };
+                // The raw expansion differs from the rendered one only where a
+                // literal `<`, `>` or `&` was escaped, and an escaped value
+                // (`&lt;`, `&amp;`, ...) cannot match the author pattern. So a
+                // rendered value that matches had nothing to escape, and the
+                // raw components are the rendered ones.
+                let (raw_name, raw_firstname, raw_middlename, raw_lastname, raw_email) = (
+                    name.clone(),
+                    firstname.clone(),
+                    middlename.clone(),
+                    lastname.clone(),
+                    email.clone(),
+                );
 
                 Some(Self {
                     name,
@@ -343,6 +342,46 @@ impl Author {
         })
     }
 
+    /// Partitions this author's (substituted) name again as a names-only
+    /// value, keeping its email. See `AuthorLine::parse` for when Asciidoctor
+    /// does this.
+    pub(crate) fn repartitioned_names_only(&self) -> Self {
+        let mut author = partition_names_only(&self.name, &self.raw_name);
+        author.email.clone_from(&self.email);
+        author.raw_email.clone_from(&self.raw_email);
+        author
+    }
+
+    /// Partitions the author-line `entry` this author was parsed from again as
+    /// a names-only value, keeping this author's email. Unlike
+    /// [`repartitioned_names_only`](Self::repartitioned_names_only), the
+    /// entry is substituted afresh, so an underscore that joins two names
+    /// (`{fn}_Marie Jenson`) still joins them when the value is split, as it
+    /// does when Asciidoctor partitions its substituted `author_N` value.
+    ///
+    /// Any `attribute-missing` warning was already recorded when the entry was
+    /// first parsed, so one recorded here is discarded.
+    pub(crate) fn reparsed_entry_names_only(&self, entry: Span<'_>, parser: &Parser) -> Self {
+        let entry = entry.trim_surrounding_whitespace();
+        let warnings_before = parser.substitution_warnings_len();
+        let escaped = apply_author_subs(entry, parser);
+        parser.truncate_substitution_warnings(warnings_before);
+        let raw = resolve_attribute_references(entry.data(), parser);
+
+        let mut author = partition_names_only(&escaped, &raw);
+        author.email.clone_from(&self.email);
+        author.raw_email.clone_from(&self.raw_email);
+        author
+    }
+
+    /// Reports whether an author-line `entry` matches the author pattern as
+    /// written, before any attribute reference in it is resolved. Such an
+    /// entry's name is made of name words only, so a reference in it can only
+    /// be in its email.
+    pub(crate) fn line_entry_matches_pattern(entry: &str) -> bool {
+        AUTHOR.is_match(entry)
+    }
+
     /// Overrides the author's email address, unless `email` is `None`.
     ///
     /// Used when an author is assembled from `author_N` document attributes,
@@ -480,14 +519,34 @@ impl Author {
 /// deletion guard lives only in the `author` branch of `process_authors`, not
 /// the `authors`/indexed branches.
 pub(crate) fn set_author_metadata(parser: &mut Parser, authors: &[Author]) {
+    set_author_metadata_keeping(parser, authors, |_| false);
+}
+
+/// Like [`set_author_metadata`], but leaves alone every attribute for which
+/// `keep` returns `true`.
+pub(crate) fn set_author_metadata_keeping(
+    parser: &mut Parser,
+    authors: &[Author],
+    keep: impl Fn(&str) -> bool,
+) {
+    let mut set = |name: String, value: &str| {
+        if !keep(&name) {
+            parser.set_attribute_by_value_from_header(name, value);
+        }
+    };
+
     for (idx, author) in authors.iter().enumerate() {
-        set_author_keys(parser, author, if idx == 0 { None } else { Some(idx + 1) });
+        set_author_keys(
+            &mut set,
+            author,
+            if idx == 0 { None } else { Some(idx + 1) },
+        );
 
         // The `_1` companions are only assigned once a second author is seen.
         if idx == 1
             && let Some(first) = authors.first()
         {
-            set_author_keys(parser, first, Some(1));
+            set_author_keys(&mut set, first, Some(1));
         }
     }
 
@@ -497,33 +556,33 @@ pub(crate) fn set_author_metadata(parser: &mut Parser, authors: &[Author]) {
         .collect::<Vec<_>>()
         .join(", ");
 
-    parser.set_attribute_by_value_from_header("authors", joined);
+    set("authors".to_owned(), &joined);
 }
 
-/// Sets the author attributes for a single author, either as the unsuffixed
-/// keys (`index` is `None`) or the `_N` companions (`index` is `Some(n)`).
-fn set_author_keys(parser: &mut Parser, author: &Author, index: Option<usize>) {
+/// Sets the author attributes for a single author through `set`, either as the
+/// unsuffixed keys (`index` is `None`) or the `_N` companions (`index` is
+/// `Some(n)`).
+fn set_author_keys(set: &mut impl FnMut(String, &str), author: &Author, index: Option<usize>) {
     let key = |name: &str| match index {
         None => name.to_string(),
         Some(n) => format!("{name}_{n}"),
     };
 
-    parser.set_attribute_by_value_from_header(key("author"), author.name());
-
-    parser.set_attribute_by_value_from_header(key("firstname"), author.firstname());
+    set(key("author"), author.name());
+    set(key("firstname"), author.firstname());
 
     if let Some(middlename) = author.middlename() {
-        parser.set_attribute_by_value_from_header(key("middlename"), middlename);
+        set(key("middlename"), middlename);
     }
 
     if let Some(lastname) = author.lastname() {
-        parser.set_attribute_by_value_from_header(key("lastname"), lastname);
+        set(key("lastname"), lastname);
     }
 
-    parser.set_attribute_by_value_from_header(key("authorinitials"), author.initials());
+    set(key("authorinitials"), &author.initials());
 
     if let Some(email) = author.email() {
-        parser.set_attribute_by_value_from_header(key("email"), email);
+        set(key("email"), email);
     }
 }
 
@@ -816,6 +875,15 @@ static XML_TAG: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(r"<[^>]+>").unwrap()
 });
 
+/// Matches an implicit author line entry, mirroring Asciidoctor's
+/// `AuthorInfoLineRx`: up to three names made of word characters (plus `-`,
+/// `'` and `.` after the first character), then an optional `<email>`.
+///
+/// As a deliberate extension (issue #757), a numeric character reference such
+/// as `&#174;` also counts as a name character, so `AsciiDoc&#174; WG` is a
+/// two-part name. Any other `&`, `#` or `;` is not a name character: a line
+/// such as `Tom & Jerry` does not match, and becomes a single first name, as
+/// in Asciidoctor.
 static AUTHOR: LazyLock<Regex> = LazyLock::new(|| {
     #[allow(clippy::unwrap_used)]
     Regex::new(
@@ -823,13 +891,13 @@ static AUTHOR: LazyLock<Regex> = LazyLock::new(|| {
             ^
 
             # Group 1: First name (required)
-            ([a-zA-Z0-9_\p{L}\p{N}&\#;][a-zA-Z0-9_\p{L}\p{N}\-'.&\#;]*)
+            ((?:[a-zA-Z0-9_\p{L}\p{N}]|&\#(?:[0-9]+|[xX][0-9a-fA-F]+);)(?:[a-zA-Z0-9_\p{L}\p{N}\-'.]|&\#(?:[0-9]+|[xX][0-9a-fA-F]+);)*)
 
             # Group 2: Middle name (optional)
-            (?:\ +([a-zA-Z0-9_\p{L}\p{N}&\#;][a-zA-Z0-9_\p{L}\p{N}\-'.&\#;]*))?
+            (?:\ +((?:[a-zA-Z0-9_\p{L}\p{N}]|&\#(?:[0-9]+|[xX][0-9a-fA-F]+);)(?:[a-zA-Z0-9_\p{L}\p{N}\-'.]|&\#(?:[0-9]+|[xX][0-9a-fA-F]+);)*))?
 
             # Group 3: Last name (optional)
-            (?:\ +([a-zA-Z0-9_\p{L}\p{N}&\#;][a-zA-Z0-9_\p{L}\p{N}\-'.&\#;]*))?
+            (?:\ +((?:[a-zA-Z0-9_\p{L}\p{N}]|&\#(?:[0-9]+|[xX][0-9a-fA-F]+);)(?:[a-zA-Z0-9_\p{L}\p{N}\-'.]|&\#(?:[0-9]+|[xX][0-9a-fA-F]+);)*))?
 
             # Group 4: Email address (optional)
             (?:\ +<([^>]+)>)?
@@ -849,18 +917,6 @@ static NAMES_ONLY_EMAIL: LazyLock<Regex> = LazyLock::new(|| {
     #[allow(clippy::unwrap_used)]
     Regex::new(r"^(.*\S)\s+<([^>]+)>$").unwrap()
 });
-
-/// Returns whether `source` matches the author pattern — at most three
-/// space-separated names with an optional trailing `<email>`.
-///
-/// The `:author:` attribute-entry path uses this to tell whether a plain-name
-/// value was partitioned by the fallback whitespace split (a name with four or
-/// more parts, or one containing punctuation such as a comma) rather than by
-/// the pattern. Only in the fallback case is the stored `author` value replaced
-/// with the reconstructed, whitespace-condensed name (issue #758).
-pub(crate) fn matches_author_pattern(source: &str) -> bool {
-    AUTHOR.is_match(source.trim())
-}
 
 /// Apply the header substitution group to an author-line fragment: special
 /// characters first, then attribute references — matching Asciidoctor's
@@ -1035,12 +1091,18 @@ mod tests {
             // single level of escaping rather than the
             // double-escaped `&amp;amp;` it would
             // get from re-escaping the already-escaped rendered value.
+            //
+            // A bare `&` is not a name character, so the line does not match
+            // the author pattern and the whole of it is the first name, as in
+            // Asciidoctor.
             let a = only_author("= Doc\nBen & Jerry\n\nbody\n");
 
             assert_eq!(a.name(), "Ben &amp; Jerry");
             assert_eq!(a.raw_name(), "Ben & Jerry");
-            assert_eq!(a.middlename(), Some("&amp;"));
-            assert_eq!(a.raw_middlename(), Some("&"));
+            assert_eq!(a.firstname(), "Ben &amp; Jerry");
+            assert_eq!(a.raw_firstname(), "Ben & Jerry");
+            assert_eq!(a.middlename(), None);
+            assert_eq!(a.lastname(), None);
         }
 
         #[test]
@@ -1080,16 +1142,11 @@ mod tests {
         }
 
         #[test]
-        fn raw_components_fall_back_when_they_disagree_about_a_trailing_email() {
-            // The implicit-author-line counterpart of
-            // `names_only_email_split_stays_aligned_between_raw_and_rendered`.
-            // Escaping the literal brackets makes the rendered expansion
-            // (`Jane Smith &lt;Third&gt;`) match the author pattern as three
-            // *names*, while the raw expansion (`Jane Smith <Third>`) matches
-            // it as two names plus an `<email>`. The two disagree
-            // about whether a trailing email is present, so the raw
-            // components fall back to the rendered ones rather than
-            // storing a differently-shaped split.
+        fn escaped_brackets_after_a_reference_keep_a_single_name() {
+            // Escaping the literal brackets turns the expanded value into
+            // `Jane Smith &lt;Third&gt;`, which does not match the author
+            // pattern, so the whole value is a single name (Asciidoctor
+            // gives the same `author` and `firstname`, and no `lastname`).
             let src = concat!(
                 ":first-name: Jane\n",
                 "= Doc\n",
@@ -1100,17 +1157,14 @@ mod tests {
             let a = only_author(src);
 
             assert_eq!(a.name(), "Jane Smith &lt;Third&gt;");
+            assert_eq!(a.firstname(), "Jane Smith &lt;Third&gt;");
             assert_eq!(a.email(), None);
-            assert_eq!(a.lastname(), Some("&lt;Third&gt;"));
+            assert_eq!(a.lastname(), None);
 
-            // The fallback: every raw component equals its rendered
-            // counterpart, brackets escaped and all, rather than
-            // the `Jane Smith` + `<Third>`-as-email split the raw
-            // expansion would have yielded on its own.
-            assert_eq!(a.raw_name(), "Jane Smith &lt;Third&gt;");
-            assert_eq!(a.raw_firstname(), "Jane");
-            assert_eq!(a.raw_middlename(), Some("Smith"));
-            assert_eq!(a.raw_lastname(), Some("&lt;Third&gt;"));
+            assert_eq!(a.raw_name(), "Jane Smith <Third>");
+            assert_eq!(a.raw_firstname(), "Jane Smith <Third>");
+            assert_eq!(a.raw_middlename(), None);
+            assert_eq!(a.raw_lastname(), None);
             assert_eq!(a.raw_email(), None);
         }
 

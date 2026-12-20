@@ -87,7 +87,9 @@ impl SourceLine {
 /// different column for a line containing multi-scalar graphemes. `col` is
 /// `Some` only when [`fidelity`](Self::fidelity) is [`Fidelity::Verbatim`]: on
 /// a line the preprocessor rewrote, the column can no longer be mapped back to
-/// the origin, so it is reported as `None`.
+/// the origin, so it is reported as `None`. Removing trailing whitespace from a
+/// line does not count as a rewrite, because it leaves every column of the
+/// remaining text unchanged; see [`Fidelity::Verbatim`].
 ///
 /// [include file]: https://docs.asciidoctor.org/asciidoc/latest/directives/include/
 /// [`Span::col`]: crate::Span::col
@@ -117,8 +119,19 @@ pub struct Origin<'a> {
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 #[non_exhaustive]
 pub enum Fidelity {
-    /// The preprocessed line is byte-for-byte identical to the origin line. Its
-    /// line and column map straight back to the original file.
+    /// The preprocessed line is byte-for-byte identical to the origin line,
+    /// except that trailing whitespace may have been removed. Its line and
+    /// column map straight back to the original file.
+    ///
+    /// The parser removes trailing whitespace from every line of the root
+    /// document and of an AsciiDoc include before anything else reads it, as
+    /// Asciidoctor does. Only text after the last non-whitespace character is
+    /// removed, so every column of the remaining text is unchanged, and such a
+    /// line is still reported as `Verbatim`. To check a line for equality,
+    /// compare it with the origin line after removing trailing spaces, tabs,
+    /// carriage returns, vertical tabs, form feeds and NUL characters (the set
+    /// Ruby's `String#rstrip` removes). Lines of a non-AsciiDoc include are
+    /// not trimmed, and are identical to their origin lines.
     Verbatim,
 
     /// The preprocessed line corresponds to a real origin line, but the

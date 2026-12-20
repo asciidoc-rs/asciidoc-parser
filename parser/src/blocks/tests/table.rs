@@ -306,25 +306,56 @@ fn cols_with_empty_specifier() {
 }
 
 #[test]
-fn no_cols_and_first_line_without_a_cell() {
-    // With no `cols` attribute and a first line that contains no cell
-    // separator, the column count is zero and the body loop is skipped
-    // entirely.
-    let table = parse_table("|===\nnot a cell\n|===");
+fn no_cols_and_no_cell_separator() {
+    // A table whose text contains no cell separator at all is recovered as a
+    // single cell (with a warning about the missing leading separator), so it
+    // has one column and one row, matching Asciidoctor.
+    let (table, warnings) = parse_table_with_warnings("|===\nnot a cell\n|===");
 
-    assert!(table.columns().is_empty());
+    assert_eq!(table.columns().len(), 1);
     assert!(table.header_row().is_none());
-    assert!(table.body_rows().is_empty());
+    assert_eq!(table.body_rows().len(), 1);
+    assert_eq!(
+        row_text(&table.body_rows()[0]),
+        vec!["not a cell".to_string()]
+    );
+
+    assert_eq!(warnings.len(), 1);
+    assert_eq!(
+        warnings[0].kind,
+        crate::warnings::WarningKind::TableMissingLeadingSeparator
+    );
+    assert_eq!(warnings[0].location.data(), "not a cell\n");
 }
 
 #[test]
 fn header_option_without_cells() {
     // The `header` option forces header handling even when the table has no
-    // cells, exercising the empty-header-row branch.
-    let table = parse_table("[%header,cols=\"1,1\"]\n|===\nnot a cell\n|===");
+    // complete row, exercising the empty-header-row branch. The text recovered
+    // as a cell doesn't fill the two columns, so its row is dropped.
+    let (table, warnings) =
+        parse_table_with_warnings("[%header,cols=\"1,1\"]\n|===\nnot a cell\n|===");
 
     assert_eq!(table.columns().len(), 2);
     assert!(table.header_row().is_none());
+    assert!(table.body_rows().is_empty());
+
+    let kinds: Vec<_> = warnings.iter().map(|w| w.kind.clone()).collect();
+    assert_eq!(
+        kinds,
+        vec![
+            crate::warnings::WarningKind::TableMissingLeadingSeparator,
+            crate::warnings::WarningKind::TableIncompleteRowAtEndOfTable,
+        ]
+    );
+}
+
+#[test]
+fn table_with_only_blank_lines_has_no_cells() {
+    // Blank text is not recovered as a cell.
+    let table = parse_table("|===\n\n|===");
+
+    assert!(table.columns().is_empty());
     assert!(table.body_rows().is_empty());
 }
 
@@ -554,22 +585,19 @@ fn empty_caption_attribute_does_not_consume_a_table_number() {
 }
 
 #[test]
-fn malformed_vertical_operator_falls_back_to_defaults() {
+fn malformed_vertical_operator_is_skipped() {
     // A dot in a column specifier introduces a vertical alignment operator,
-    // which must be followed by `<`, `>`, or `^`. When the dot is followed
-    // by anything else (here the letter `x`), the operator is malformed;
-    // rather than panic, the parser leaves the dot unconsumed so the column
-    // falls back to the default vertical alignment (top) and default width.
-    // The leftover `.x` is not a recognized single-letter style operator,
-    // so the style also defaults.
+    // which must be followed by `<`, `>`, or `^` (a dot may stand alone only
+    // directly after a horizontal alignment operator). When the dot is followed
+    // by anything else (here the letter `x`), the specifier is not a valid
+    // column specifier, and Asciidoctor skips it: the table has the one
+    // column that `1` describes.
     let table = parse_table("[cols=\".x,1\"]\n|===\n|a |b\n|===");
 
     let columns = table.columns();
-    assert_eq!(columns.len(), 2);
+    assert_eq!(columns.len(), 1);
     assert_eq!(columns[0].width(), 1);
-    assert_eq!(columns[0].h_align(), HorizontalAlignment::Left);
-    assert_eq!(columns[0].v_align(), VerticalAlignment::Top);
-    assert_eq!(columns[0].style(), ColumnStyle::Default);
+    assert_eq!(table.body_rows().len(), 2);
 }
 
 #[test]
@@ -591,13 +619,16 @@ fn literal_column_processes_content_verbatim() {
 }
 
 #[test]
-fn malformed_style_operator_falls_back_to_default() {
-    // The style operator is the entire remainder after the width, so trailing
-    // junk (here `em`, perhaps a typo for the `e` style) is not a recognized
-    // single-letter operator and the column falls back to the default style
-    // rather than silently honoring the first letter.
-    let table = parse_table("[cols=\"1em\"]\n|===\n|a\n|===");
+fn malformed_style_operator_is_skipped() {
+    // The style operator is a single letter in the last position, so a
+    // specifier with trailing junk (here `em`, perhaps a typo for the `e`
+    // style) is not a valid column specifier. Asciidoctor skips it rather than
+    // honoring the first letter, so the table has the one column that `2`
+    // describes, with the default style.
+    let table = parse_table("[cols=\"1em,2\"]\n|===\n|a\n|===");
 
+    assert_eq!(table.columns().len(), 1);
+    assert_eq!(table.columns()[0].width(), 2);
     assert_eq!(table.columns()[0].style(), ColumnStyle::Default);
 }
 
@@ -1898,5 +1929,675 @@ mod crlf_line_endings_issue_1601 {
             }
             TableCellContent::Simple(_) => panic!("expected AsciiDoc cell content"),
         }
+    }
+}
+
+/// Line comments inside a table are dropped before the table is read, as
+/// Asciidoctor's `read_lines_until(skip_line_comments: true)` does (#1631).
+mod line_comments {
+    use super::{parse_table, row_text};
+    use crate::{
+        blocks::{ColumnStyle, TableCellContent},
+        tests::prelude::*,
+    };
+
+    #[test]
+    fn comment_line_is_not_part_of_a_cell() {
+        // The commented-out cell neither ends the first cell nor becomes one.
+        let table = parse_table("|===\n|a\n//|commented-out cell\n|b\n|===");
+
+        let rows: Vec<_> = table.body_rows().iter().map(row_text).collect();
+        assert_eq!(rows, vec![vec!["a".to_string()], vec!["b".to_string()]]);
+
+        // A comment removed at the end of a cell is not part of its source span
+        // either.
+        let cell = &table.body_rows()[0].cells()[0];
+        assert_eq!(cell.span().data(), "a\n");
+    }
+
+    #[test]
+    fn comment_line_in_the_middle_of_a_cell() {
+        let table = parse_table("|===\n|one\n// gone\ntwo |b\n|===");
+
+        let rows: Vec<_> = table.body_rows().iter().map(row_text).collect();
+        assert_eq!(rows, vec![vec!["one\ntwo".to_string(), "b".to_string()]]);
+
+        // One removed from its middle is part of its source span.
+        let cell = &table.body_rows()[0].cells()[0];
+        assert_eq!(cell.span().data(), "one\n// gone\ntwo ");
+    }
+
+    #[test]
+    fn comment_after_first_row_keeps_implicit_header() {
+        let table = parse_table("|===\n|a |b\n\n// comment\n|c |d\n|===");
+
+        let header = table.header_row().unwrap();
+        assert_eq!(row_text(header), vec!["a".to_string(), "b".to_string()]);
+
+        let rows: Vec<_> = table.body_rows().iter().map(row_text).collect();
+        assert_eq!(rows, vec![vec!["c".to_string(), "d".to_string()]]);
+    }
+
+    #[test]
+    fn comment_before_first_row_keeps_implicit_header() {
+        let table = parse_table("|===\n// comment\n|a |b\n\n|c |d\n|===");
+
+        assert!(table.header_row().is_some());
+        assert_eq!(table.columns().len(), 2);
+        assert_eq!(table.body_rows().len(), 1);
+    }
+
+    #[test]
+    fn comment_line_in_literal_column() {
+        let table = parse_table("[cols=\"1l\"]\n|===\n|a\n// not kept by Asciidoctor\n|===");
+
+        let cell = &table.body_rows()[0].cells()[0];
+        assert_eq!(cell.style(), ColumnStyle::Literal);
+        assert_eq!(row_text(&table.body_rows()[0]), vec!["a".to_string()]);
+    }
+
+    #[test]
+    fn comment_block_delimiter_and_triple_slash_lines_are_kept() {
+        // Only a line comment (`//` not followed by a third `/`) is dropped.
+        let table = parse_table("|===\n|a\n/// x\n|b\n////\n|===");
+
+        let rows: Vec<_> = table.body_rows().iter().map(row_text).collect();
+        assert_eq!(
+            rows,
+            vec![vec!["a\n/// x".to_string()], vec!["b\n////".to_string()]]
+        );
+    }
+
+    #[test]
+    fn comment_line_in_asciidoc_cell_listing_is_dropped() {
+        // Even a comment inside a listing block of an AsciiDoc cell is dropped,
+        // because the table never hands it to the cell's nested document.
+        let doc = Parser::default().parse("|===\na|x\n// c\n----\nfoo\n// comment\n----\n|===");
+
+        assert_css(&doc, "td .listingblock pre", 1);
+        assert_rendered_contains(&doc, "foo");
+        refute_rendered_contains(&doc, "comment");
+
+        let table = first_table(&doc);
+        let TableCellContent::AsciiDoc(cell) = table.body_rows()[0].cells()[0].content() else {
+            panic!("expected an AsciiDoc cell");
+        };
+        assert_eq!(cell.blocks().len(), 2);
+    }
+
+    #[test]
+    fn comment_lines_in_asciidoc_cell_keep_warning_lines() {
+        // A warning from an AsciiDoc cell points at the line it was raised on,
+        // even when line comments were removed from the cell above that line.
+        let origin_lines = |source: &str| -> Vec<usize> {
+            let doc = Parser::default().parse(source);
+            doc.warnings()
+                .map(|w| w.origin.as_ref().map_or(0, |origin| origin.line))
+                .collect()
+        };
+
+        assert_eq!(
+            origin_lines(":attribute-missing: warn\n\n|===\na|text\n// gone\n{missing}\n|==="),
+            vec![6]
+        );
+
+        // A comment at the start of the cell, and two in a row.
+        assert_eq!(
+            origin_lines(
+                ":attribute-missing: warn\n\n|===\na|\n// c\n{missing}\n// d\n// e\n\n{missing}\n|==="
+            ),
+            vec![6, 10]
+        );
+
+        // A quoted CSV value that spans the comment.
+        assert_eq!(
+            origin_lines(
+                ":attribute-missing: warn\n\n[format=csv,cols=\"1,1a\"]\n|===\na,\"text\n// gone\n{missing}\"\n|==="
+            ),
+            vec![7]
+        );
+    }
+
+    #[test]
+    fn comment_line_in_csv_table() {
+        // A comment line is dropped from a CSV table, even from inside a quoted
+        // value.
+        let table = parse_table(",===\n// heading\na,\"b\n// c\nd\"\n,===");
+
+        assert_eq!(table.columns().len(), 2);
+        let rows: Vec<_> = table.body_rows().iter().map(row_text).collect();
+        assert_eq!(rows, vec![vec!["a".to_string(), "b\nd".to_string()]]);
+    }
+
+    #[test]
+    fn comment_line_in_dsv_table() {
+        let table = parse_table(":===\n// c\na:b\n// d\nc:d\n:===");
+
+        assert_eq!(table.columns().len(), 2);
+        let rows: Vec<_> = table.body_rows().iter().map(row_text).collect();
+        assert_eq!(
+            rows,
+            vec![
+                vec!["a".to_string(), "b".to_string()],
+                vec!["c".to_string(), "d".to_string()]
+            ]
+        );
+    }
+
+    #[test]
+    fn comment_line_inside_dsv_value() {
+        // A DSV value kept open by an escaped separator at the end of its line
+        // runs across a comment line, which is dropped from its text.
+        let table = parse_table(":===\na:b\\:\n// c\nc:d\n:===");
+
+        let rows: Vec<_> = table.body_rows().iter().map(row_text).collect();
+        assert_eq!(
+            rows,
+            vec![vec!["a".to_string(), "b:\nc".to_string(), "d".to_string()]]
+        );
+    }
+
+    fn first_table(doc: &crate::Document) -> &crate::blocks::TableBlock<'_> {
+        match doc.child_blocks().next() {
+            Some(crate::blocks::Block::Table(table)) => table,
+            other => panic!("expected a table, got {other:?}"),
+        }
+    }
+}
+
+/// A table delimiter ends the paragraph or list item text directly above it,
+/// like any other block delimiter (#1632).
+mod delimiter_ends_paragraph {
+    use crate::{
+        blocks::{Block, IsBlock},
+        tests::prelude::*,
+    };
+
+    fn top_level_contexts(source: &str) -> Vec<String> {
+        Parser::default()
+            .parse(source)
+            .child_blocks()
+            .map(|b| b.raw_context().to_string())
+            .collect()
+    }
+
+    #[test]
+    fn table_after_paragraph_text() {
+        for delimiter in ["|===", ",===", ":===", "!==="] {
+            let source = format!("text\n{delimiter}\n|a\n{delimiter}");
+            assert_eq!(
+                top_level_contexts(&source),
+                ["paragraph", "table"],
+                "{delimiter}"
+            );
+        }
+    }
+
+    #[test]
+    fn table_after_list_item_text() {
+        let doc = Parser::default().parse("* item\n|===\n|a\n|===");
+        let blocks: Vec<_> = doc.child_blocks().collect();
+        assert_eq!(blocks.len(), 2);
+
+        let Block::List(list) = blocks[0] else {
+            panic!("expected a list, got {:?}", blocks[0]);
+        };
+        assert_eq!(list.child_blocks().count(), 1);
+        assert!(matches!(blocks[1], Block::Table(_)));
+        assert_css(&doc, "li table", 0);
+    }
+
+    #[test]
+    fn table_after_list_item_and_blank_line() {
+        assert_eq!(
+            top_level_contexts("* item\n\n|===\n|a\n|==="),
+            ["list", "table"]
+        );
+    }
+
+    #[test]
+    fn table_after_description_list_terms() {
+        assert_eq!(
+            top_level_contexts("term::\n|===\n|a\n|==="),
+            ["list", "table"]
+        );
+        assert_eq!(
+            top_level_contexts("term:: desc\n|===\n|a\n|==="),
+            ["list", "table"]
+        );
+    }
+
+    #[test]
+    fn table_after_admonition_and_literal_paragraphs() {
+        assert_eq!(
+            top_level_contexts("NOTE: note\n|===\n|a\n|==="),
+            ["admonition", "table"]
+        );
+        assert_eq!(
+            top_level_contexts(" literal\n|===\n|a\n|==="),
+            ["paragraph", "table"]
+        );
+    }
+}
+
+/// An escaped separator loses its backslash in every cell style, an AsciiDoc
+/// cell included (#1646).
+mod escaped_separator {
+    use super::row_text;
+    use crate::{blocks::TableCellContent, tests::prelude::*};
+
+    #[test]
+    fn in_a_listing_in_an_asciidoc_cell() {
+        let doc = Parser::default().parse("|===\na|\n----\nls \\| wc\n----\n|===");
+
+        assert_css(&doc, "td .listingblock pre", 1);
+        assert_rendered_contains(&doc, "ls | wc");
+        refute_rendered_contains(&doc, "\\|");
+    }
+
+    #[test]
+    fn same_text_in_default_and_asciidoc_cells() {
+        let doc = Parser::default().parse("[cols=\"1,1a\"]\n|===\n|x \\| y |x \\| y\n|===");
+
+        let Some(crate::blocks::Block::Table(table)) = doc.child_blocks().next() else {
+            panic!("expected a table");
+        };
+        let cells = table.body_rows()[0].cells();
+        let TableCellContent::Simple(content) = cells[0].content() else {
+            panic!("expected a simple cell");
+        };
+        assert_eq!(content.rendered(), "x | y");
+
+        let TableCellContent::AsciiDoc(cell) = cells[1].content() else {
+            panic!("expected an AsciiDoc cell");
+        };
+        assert_eq!(cell.blocks().len(), 1);
+        assert_eq!(cell.blocks()[0].rendered_content(), Some("x | y"));
+
+        // The cell's span is still the document text, backslash included.
+        assert_eq!(cells[1].span().data(), "x \\| y\n");
+    }
+
+    #[test]
+    fn in_a_nested_table() {
+        // The nested table's own (`!`) separator is unescaped by the nested
+        // table; the outer table leaves it alone.
+        let doc = Parser::default().parse("|===\na|\n!===\n!a \\! b\n!===\n|===");
+        assert_rendered_contains(&doc, "a ! b");
+        refute_rendered_contains(&doc, "\\!");
+    }
+
+    #[test]
+    fn in_a_header_cell() {
+        let table = super::parse_table("|===\n|a \\| b\n\n|c\n|===");
+        assert_eq!(
+            row_text(table.header_row().unwrap()),
+            vec!["a | b".to_string()]
+        );
+    }
+}
+
+/// A percentage width can be followed by a style operator (#1647), and an
+/// entry that is not a valid column specifier contributes no column (#1652,
+/// item 5).
+mod column_specifiers {
+    use super::parse_table;
+    use crate::blocks::{ColumnStyle, HorizontalAlignment, VerticalAlignment};
+
+    #[test]
+    fn percentage_width_with_style() {
+        let table = parse_table("[cols=\"30%,70%a\"]\n|===\n|x |* item\n|===");
+
+        let columns = table.columns();
+        assert_eq!(columns.len(), 2);
+        assert_eq!(columns[0].width(), 30);
+        assert_eq!(columns[0].style(), ColumnStyle::Default);
+        assert_eq!(columns[1].width(), 70);
+        assert_eq!(columns[1].style(), ColumnStyle::AsciiDoc);
+    }
+
+    #[test]
+    fn every_part_of_a_specifier() {
+        let table = parse_table("[cols=\"2*>.^3%m,^.1,.>e\"]\n|===\n|a |b |c |d\n|===");
+
+        let columns = table.columns();
+        assert_eq!(columns.len(), 4);
+        for column in &columns[..2] {
+            assert_eq!(column.h_align(), HorizontalAlignment::Right);
+            assert_eq!(column.v_align(), VerticalAlignment::Middle);
+            assert_eq!(column.width(), 3);
+            assert_eq!(column.style(), ColumnStyle::Monospace);
+        }
+
+        // A dot directly after a horizontal alignment operator may stand alone.
+        assert_eq!(columns[2].h_align(), HorizontalAlignment::Center);
+        assert_eq!(columns[2].v_align(), VerticalAlignment::Top);
+
+        assert_eq!(columns[3].h_align(), HorizontalAlignment::Left);
+        assert_eq!(columns[3].v_align(), VerticalAlignment::Bottom);
+        assert_eq!(columns[3].width(), 1);
+        assert_eq!(columns[3].style(), ColumnStyle::Emphasis);
+    }
+
+    #[test]
+    fn unparseable_entry_is_skipped() {
+        let table = parse_table("[cols=\"1,x2,3\"]\n|===\n|a |b\n|===");
+
+        let widths: Vec<_> = table.columns().iter().map(|c| c.width()).collect();
+        assert_eq!(widths, [1, 3]);
+    }
+
+    #[test]
+    fn entries_that_contribute_no_column() {
+        // `1A` (an uppercase style), `%` (a percent sign with no width), `*`
+        // (a multiplier with no count), and `0*` (a count of zero) all
+        // contribute nothing.
+        for cols in ["1A,2", "%,2", "*,2", "0*,2"] {
+            let source = format!("[cols=\"{cols}\"]\n|===\n|a\n|===");
+            let table = parse_table(&source);
+            let widths: Vec<_> = table.columns().iter().map(|c| c.width()).collect();
+            assert_eq!(widths, [2], "{cols}");
+        }
+    }
+
+    #[test]
+    fn no_valid_entry_falls_back_to_first_row() {
+        let table = parse_table("[cols=\"*\"]\n|===\n|a |b\n|===");
+        assert_eq!(table.columns().len(), 2);
+    }
+
+    #[test]
+    fn non_canonical_integer_is_a_specifier() {
+        // Only the canonical spelling of an integer is the deprecated column
+        // count, so `02` is one column of width 2.
+        let table = parse_table("[cols=\"02\"]\n|===\n|a\n|===");
+        assert_eq!(table.columns().len(), 1);
+        assert_eq!(table.columns()[0].width(), 2);
+    }
+}
+
+/// The implicit column count comes from the whole first row, even when a cell
+/// in it wraps onto the next line (#1649).
+mod implicit_column_count {
+    use super::{parse_table, parse_table_with_warnings, row_text};
+    use crate::warnings::WarningKind;
+
+    #[test]
+    fn header_row_that_wraps() {
+        let table = parse_table("[%header]\n|===\n|Name |A longer\nheader |Third\n|1 |2 |3\n|===");
+
+        assert_eq!(table.columns().len(), 3);
+        assert_eq!(
+            row_text(table.header_row().unwrap()),
+            vec![
+                "Name".to_string(),
+                "A longer\nheader".to_string(),
+                "Third".to_string()
+            ]
+        );
+        assert_eq!(table.body_rows().len(), 1);
+    }
+
+    #[test]
+    fn first_line_without_a_separator() {
+        let (table, warnings) = parse_table_with_warnings("|===\njunk\n|a |b\n|===");
+
+        assert_eq!(table.columns().len(), 1);
+        let rows: Vec<_> = table.body_rows().iter().map(row_text).collect();
+        assert_eq!(
+            rows,
+            vec![
+                vec!["junk".to_string()],
+                vec!["a".to_string()],
+                vec!["b".to_string()]
+            ]
+        );
+
+        assert_eq!(warnings.len(), 1);
+        assert_eq!(warnings[0].kind, WarningKind::TableMissingLeadingSeparator);
+    }
+
+    #[test]
+    fn cell_that_starts_mid_line_after_a_wrap() {
+        // `|b` starts mid-line, so the first row runs until `|c`, which is the
+        // first cell to start a line. An indented separator still starts a
+        // line.
+        let table = parse_table("|===\n|a\nmore |b\n  |c\n|d\n|===");
+
+        assert_eq!(table.columns().len(), 2);
+        let rows: Vec<_> = table.body_rows().iter().map(row_text).collect();
+        assert_eq!(
+            rows,
+            vec![
+                vec!["a\nmore".to_string(), "b".to_string()],
+                vec!["c".to_string(), "d".to_string()]
+            ]
+        );
+    }
+
+    #[test]
+    fn first_line_comment() {
+        let table = parse_table("|===\n// note\n|a |b\n|c |d\n|===");
+        assert_eq!(table.columns().len(), 2);
+        assert_eq!(table.body_rows().len(), 2);
+    }
+}
+
+/// A preprocessor directive on the first line of an AsciiDoc cell is processed
+/// (#1651).
+mod directive_on_first_line_of_asciidoc_cell {
+    use crate::tests::prelude::*;
+
+    #[test]
+    fn single_line_conditional() {
+        let doc = Parser::default().parse("|===\na|ifdef::backend-html5[yes]\n|===");
+        assert_rendered_contains(&doc, "yes");
+        refute_rendered_contains(&doc, "ifdef");
+
+        let doc = Parser::default().parse("|===\na|ifndef::backend-html5[no]\n|===");
+        refute_rendered_contains(&doc, "no");
+        refute_rendered_contains(&doc, "ifndef");
+    }
+
+    #[test]
+    fn escaped_directive_loses_its_backslash() {
+        let doc = Parser::default().parse("|===\na|\\include::foo.adoc[]\n|===");
+        assert_rendered_contains(&doc, "include::foo.adoc[]");
+        refute_rendered_contains(&doc, "\\include");
+    }
+
+    #[test]
+    fn directive_on_a_later_line_is_text() {
+        // A later line starts a line of the document, so its directive was
+        // processed (here: unescaped) there already and is text in the cell.
+        let doc = Parser::default()
+            .with_safe_mode(SafeMode::Server)
+            .parse("|===\na|text\n\\include::foo.adoc[]\n\\ifdef::backend-html5[yes]\n|===");
+        assert_rendered_contains(&doc, "text\ninclude::foo.adoc[]\nifdef::backend-html5[yes]");
+    }
+}
+
+/// Smaller differences from Asciidoctor, from #1652.
+mod minor_differences {
+    use super::{parse_table, row_text};
+    use crate::{blocks::HorizontalAlignment, tests::prelude::*};
+
+    #[test]
+    fn literal_cell_has_no_callouts() {
+        // Item 1: a literal cell gets only the special-characters substitution.
+        let table = parse_table("|===\nl|see <1>\n|===");
+        assert_eq!(
+            row_text(&table.body_rows()[0]),
+            vec!["see &lt;1&gt;".to_string()]
+        );
+    }
+
+    #[test]
+    fn nested_titled_table_is_numbered_first() {
+        // Item 2: a table's caption is assigned once its cells are parsed.
+        let doc = Parser::default().parse(".Outer\n|===\na|\n.Inner\n!===\n!x\n!===\n|===");
+        assert_css(&doc, "caption", 2);
+        assert_rendered_contains(&doc, "Table 2. Outer");
+        assert_rendered_contains(&doc, "Table 1. Inner");
+    }
+
+    #[test]
+    fn cell_specifier_with_dangling_dot() {
+        // Item 6: `^.` is a horizontal alignment with no vertical alignment.
+        let table = parse_table("|===\n^.|a |b\n|===");
+
+        assert_eq!(table.columns().len(), 2);
+        let cells = table.body_rows()[0].cells();
+        assert_eq!(cells[0].h_align(), HorizontalAlignment::Center);
+        assert_eq!(row_text(&table.body_rows()[0]), vec!["a", "b"]);
+    }
+
+    #[test]
+    fn author_line_in_asciidoc_cell_header() {
+        // Item 9: the line below the cell's title is its author line.
+        let doc = Parser::default().parse("|===\na|= T\nAuthor Name\n\ntext {author}\n|===");
+        assert_css(&doc, "td .paragraph", 1);
+        assert_rendered_contains(&doc, "text Author Name");
+
+        // The line below that is its revision line.
+        let doc = Parser::default().parse(
+            "|===\na|= T\nAuthor Name\nv1.0, 2020-01-01\n\n{author} {revnumber} {revdate}\n|===",
+        );
+        assert_css(&doc, "td .paragraph", 1);
+        assert_rendered_contains(&doc, "Author Name 1.0 2020-01-01");
+
+        // The author attributes stay in the cell.
+        let doc = Parser::default().parse("|===\na|= T\nAuthor Name\n|===\n\n{author}");
+        assert_rendered_contains(&doc, "{author}");
+    }
+
+    #[test]
+    fn comment_lines_around_author_line_in_asciidoc_cell() {
+        // A comment line in front of the author or revision line is skipped.
+        // (The cell comes from an included file, as a comment line written in
+        // the table itself never reaches the cell.)
+        let handler =
+            crate::tests::prelude::inline_file_handler::InlineFileHandler::from_pairs([(
+                "cell.adoc",
+                "= T\n// one\nAuthor Name\n// two\nv2.0\n\n{author} {revnumber}",
+            )]);
+        let doc = Parser::default()
+            .with_safe_mode(SafeMode::Server)
+            .with_include_file_handler(handler)
+            .parse("|===\na|include::cell.adoc[]\n|===");
+        assert_css(&doc, "td .paragraph", 1);
+        assert_rendered_contains(&doc, "Author Name 2.0");
+    }
+
+    #[test]
+    fn author_line_in_asciidoc_cell_keeps_inherited_author() {
+        let doc = Parser::default()
+            .parse(":author: Parent\n\n|===\na|= T\nCell Author\n\n{author} {firstname}\n|===");
+        assert_css(&doc, "td .paragraph", 1);
+        assert_rendered_contains(&doc, "Parent Parent");
+    }
+
+    #[test]
+    fn asciidoc_cell_header_lines_keep_each_inherited_attribute() {
+        // Each attribute an author or revision line sets is kept, one by one,
+        // when the cell inherits it, as in Asciidoctor.
+        let doc = Parser::default().parse(
+            ":revnumber: Parent\n:firstname: Pfirst\n\n|===\na|= T\nCell Author\nv2.0, 2020-01-01\n\n{revnumber} {revdate} {firstname} {author} {lastname}\n|===",
+        );
+        assert_css(&doc, "td .paragraph", 1);
+        assert_rendered_contains(&doc, "Parent 2020-01-01 Pfirst Cell Author Author");
+
+        // An inherited `author` alone doesn't keep the cell's author line from
+        // setting the other author attributes.
+        let doc = Parser::default().parse(
+            "Intro\n\n:author: Par Ent\n\n|===\na|= T\nCell Author\n\nA={author} F={firstname} L={lastname} S={authors}\n|===",
+        );
+        assert_rendered_contains(&doc, "A=Par Ent F=Cell L=Author S=Cell Author");
+
+        // An attribute set through the API is kept too.
+        let doc = Parser::default()
+            .with_intrinsic_attribute("revnumber", "9.9", ModificationContext::ApiOnly)
+            .parse("|===\na|= T\nCell Author\nv2.0\n\n{revnumber}\n|===");
+        assert_css(&doc, "td .paragraph", 1);
+        assert_rendered_contains(&doc, "9.9");
+        refute_rendered_contains(&doc, "2.0");
+    }
+
+    #[test]
+    fn line_below_asciidoc_cell_title_that_is_not_an_author_line() {
+        // A blank line or an attribute entry directly below the title is not
+        // an author line. (`noheader` keeps the first row, which the blank line
+        // would otherwise make an implicit header, a body row.)
+        for source in [
+            "[%noheader]\n|===\na|= T\n\ntext\n|===",
+            "|===\na|= T\n:x: y\n\ntext {x}\n|===",
+        ] {
+            let doc = Parser::default().parse(source);
+            assert_css(&doc, "td .paragraph", 1);
+            assert_rendered_contains(&doc, "text");
+        }
+    }
+
+    #[test]
+    fn dsv_escaped_separator_at_end_of_line() {
+        // Item 8: the value stays open across the line end.
+        let table = parse_table(":===\na:b\\:\nc:d\n:===");
+
+        assert_eq!(table.columns().len(), 3);
+        assert_eq!(row_text(&table.body_rows()[0]), vec!["a", "b:\nc", "d"]);
+    }
+
+    #[test]
+    fn dsv_escaped_separator_at_end_of_line_before_blank_line() {
+        // A blank line closes the value instead (and, here, makes the first row
+        // an implicit header).
+        let table = parse_table(":===\na:b\\:\n\nc:d\n:===");
+
+        assert_eq!(table.columns().len(), 2);
+        assert_eq!(row_text(table.header_row().unwrap()), vec!["a", "b:"]);
+        let rows: Vec<_> = table.body_rows().iter().map(row_text).collect();
+        assert_eq!(rows, vec![vec!["c", "d"]]);
+    }
+
+    #[test]
+    fn dsv_escaped_separator_at_end_of_last_line() {
+        let table = parse_table(":===\na:b\\:\n:===");
+
+        assert_eq!(row_text(&table.body_rows()[0]), vec!["a", "b:"]);
+    }
+}
+
+/// Edge cases of the table reading changed for the issues above.
+mod table_text_edge_cases {
+    use super::{column_clamp_sources, parse_table, parse_table_with_warnings, row_text};
+
+    #[test]
+    fn clamped_column_count_points_at_the_first_rows_line() {
+        let (table, warnings) = parse_table_with_warnings("|===\n\n1000*|a 1000*|b\n|===");
+        assert_eq!(table.columns().len(), 1_000);
+        assert_eq!(column_clamp_sources(&warnings), vec!["1000*|a 1000*|b"]);
+    }
+
+    #[test]
+    fn zero_or_oversized_column_width_is_the_default() {
+        let table = parse_table("[cols=\"0,99999999999999999999999\"]\n|===\n|a |b\n|===");
+
+        let widths: Vec<_> = table.columns().iter().map(|c| c.width()).collect();
+        assert_eq!(widths, [1, 1]);
+    }
+
+    #[test]
+    fn dsv_without_a_final_line_end() {
+        let (table, _) = parse_table_with_warnings(":===\na:b\\:");
+
+        assert_eq!(row_text(&table.body_rows()[0]), vec!["a", "b:"]);
+    }
+
+    #[test]
+    fn dsv_escaped_separator_at_end_of_crlf_line() {
+        let table = parse_table(":===\r\na:b\\:\r\nc:d\r\n:===");
+
+        assert_eq!(table.columns().len(), 3);
+        assert_eq!(row_text(&table.body_rows()[0]), vec!["a", "b:\nc", "d"]);
     }
 }

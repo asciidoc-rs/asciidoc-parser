@@ -269,77 +269,30 @@ mod comment {
 
     #[test]
     fn title() {
-        let mut parser = Parser::default();
+        // As in Asciidoctor, a comment block is read past as if it were one of
+        // the metadata lines, so a title above it decorates the block below it
+        // or, with no block below it, is dropped along with it.
+        let doc = Parser::default().parse(".comment\n////\nline1  \nline2\n////\npara");
 
-        let mi = crate::blocks::Block::parse(
-            crate::Span::new(".comment\n////\nline1  \nline2\n////"),
-            &mut parser,
-        )
-        .unwrap_if_no_warnings()
-        .unwrap();
-
-        assert_eq!(
-            mi.item,
-            Block::RawDelimited(RawDelimitedBlock {
-                content: Content {
-                    original: Span {
-                        data: "line1  \nline2",
-                        line: 3,
-                        col: 1,
-                        offset: 14,
-                    },
-                    rendered: "line1  \nline2",
-                },
-                content_model: ContentModel::Raw,
-                context: "comment",
-                source: Span {
-                    data: ".comment\n////\nline1  \nline2\n////",
-                    line: 1,
-                    col: 1,
-                    offset: 0,
-                },
-                title_source: Some(Span {
-                    data: "comment",
-                    line: 1,
-                    col: 2,
-                    offset: 1,
-                },),
-                title: Some("comment"),
-                caption: None,
-                number: None,
-                anchor: None,
-                anchor_reftext: None,
-                attrlist: None,
-                substitution_group: SubstitutionGroup::None,
-            })
-        );
-
-        assert_eq!(mi.item.content_model(), ContentModel::Raw);
-        assert_eq!(mi.item.rendered_content(), Some("line1  \nline2"));
-        assert_eq!(mi.item.raw_context().as_ref(), "comment");
-        assert_eq!(mi.item.resolved_context().as_ref(), "comment");
-        assert!(mi.item.declared_style().is_none());
-        assert!(mi.item.id().is_none());
-        assert!(mi.item.roles().is_empty());
-        assert!(mi.item.options().is_empty());
-        assert_eq!(mi.item.substitution_group(), SubstitutionGroup::None);
+        let blocks: Vec<_> = doc
+            .child_blocks()
+            .map(|b| (b.raw_context().to_string(), b.title().map(str::to_owned)))
+            .collect();
 
         assert_eq!(
-            mi.item.title_source().unwrap(),
-            Span {
-                data: "comment",
-                line: 1,
-                col: 2,
-                offset: 1,
-            }
+            blocks,
+            vec![("paragraph".to_owned(), Some("comment".to_owned()))]
         );
+        assert!(doc.warnings().next().is_none());
 
-        assert_eq!(mi.item.title_source().unwrap().data(), "comment");
-        assert_eq!(mi.item.title().unwrap(), "comment");
+        let doc = Parser::default().parse(".comment\n////\nline1  \nline2\n////");
+        assert!(doc.child_blocks().next().is_none());
 
-        assert!(mi.item.anchor().is_none());
-        assert!(mi.item.anchor_reftext().is_none());
-        assert!(mi.item.attrlist().is_none());
+        let warnings: Vec<_> = doc.warnings().map(|w| w.kind.clone()).collect();
+        assert_eq!(
+            warnings,
+            vec![WarningKind::MissingBlockAfterTitleOrAttributeList]
+        );
     }
 
     #[test]
@@ -2557,10 +2510,11 @@ mod unterminated {
         // A comment block is never interpreted: its text keeps its special
         // characters, its unexpanded references and its blank edge lines,
         // and a `subs` attribute does not override its empty substitution
-        // group.
+        // group. (An attribute line above a `////` comment block is not the
+        // block's: it looks past the comment block, as in Asciidoctor.)
         for source in [
             "////\n\n<a> & {empty}\n\n",
-            "[subs=\"normal\"]\n////\n\n<a> & {empty}\n\n",
+            "[comment,subs=\"normal\"]\n--\n\n<a> & {empty}\n\n",
             "[comment]\n--\n\n<a> & {empty}\n\n",
         ] {
             let (rendered, group, warnings) = parse(source);

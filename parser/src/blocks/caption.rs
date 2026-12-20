@@ -20,7 +20,7 @@
 use crate::{
     Parser,
     attributes::Attrlist,
-    blocks::{AdmonitionVariant, is_built_in_context},
+    blocks::{AdmonitionVariant, context_accepts_style, is_built_in_context},
     document::InterpretedValue,
 };
 
@@ -83,7 +83,9 @@ pub(crate) fn assign_block_caption(
     attrlist: Option<&Attrlist<'_>>,
     has_title: bool,
 ) -> Option<Caption> {
-    let style = attrlist.and_then(|attrlist| attrlist.block_style());
+    let style = attrlist
+        .and_then(|attrlist| attrlist.block_style())
+        .filter(|style| context_accepts_style(raw_context, style));
 
     // An admonition style masquerades over an example block. The result isn't
     // an example, so it must not consume that context's counter.
@@ -91,9 +93,18 @@ pub(crate) fn assign_block_caption(
         return None;
     }
 
-    let resolved_context = style
-        .filter(|style| is_built_in_context(style))
-        .unwrap_or(raw_context);
+    let resolved_context = match style {
+        Some(style) if is_built_in_context(style) => style,
+
+        // The `source` style is not a context name, but it makes a paragraph
+        // or a literal block a listing block (see `resolved_context`), so the
+        // block is captioned and numbered as a listing. Over any other
+        // delimiter Asciidoctor does not accept the style, and the block keeps
+        // its own context (and caption).
+        Some("source") if matches!(raw_context, "paragraph" | "literal") => "listing",
+
+        _ => raw_context,
+    };
 
     let explicit_caption =
         if let Some(caption) = attrlist.and_then(|attrlist| attrlist.named_attribute("caption")) {

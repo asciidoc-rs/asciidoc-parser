@@ -216,8 +216,24 @@ impl<'src> Attrlist<'src> {
             source,
             parser,
             attrlist_context,
-            SplicedValueEscaping::Verbatim,
+            Some(SplicedValueEscaping::Verbatim),
         )
+    }
+
+    /// [`parse`](Self::parse) over text whose attribute references have
+    /// **already been substituted**, so this parse does not run that
+    /// substitution again.
+    ///
+    /// Substituting twice is not only redundant but wrong: an escaped
+    /// reference (`\{name}`) is unescaped by the first pass and would be
+    /// expanded by the second, and a `{counter:name}` that the first pass left
+    /// as text would be advanced, changing every later value of that counter.
+    pub(crate) fn parse_substituted(
+        source: Span<'src>,
+        parser: &Parser,
+        attrlist_context: AttrlistContext,
+    ) -> MatchAndWarnings<'src, MatchedItem<'src, Self>> {
+        Self::parse_escaping(source, parser, attrlist_context, None)
     }
 
     /// [`parse`](Self::parse) over **tokened** macro-bracket text — what
@@ -252,7 +268,7 @@ impl<'src> Attrlist<'src> {
             source,
             parser,
             AttrlistContext::Macro,
-            SplicedValueEscaping::MaskedPieceBytes,
+            Some(SplicedValueEscaping::MaskedPieceBytes),
         )
     }
 
@@ -260,19 +276,21 @@ impl<'src> Attrlist<'src> {
         source: Span<'src>,
         parser: &Parser,
         attrlist_context: AttrlistContext,
-        escaping: SplicedValueEscaping,
+        escaping: Option<SplicedValueEscaping>,
     ) -> MatchAndWarnings<'src, MatchedItem<'src, Self>> {
         let mut attributes: Vec<ElementAttribute> = vec![];
         let mut parse_shorthand_items = attrlist_context != AttrlistContext::Macro;
         let mut warnings: Vec<Warning<'src>> = vec![];
 
-        // Apply attribute value substitutions before parsing attrlist content.
-        let source_cow = if source.contains('{') && source.contains('}') {
-            let mut content = Content::from_span(source);
-            apply_attributes(&mut content, parser, escaping);
-            CowStr::from(content.rendered.to_string())
-        } else {
-            CowStr::from(source.data())
+        // Apply attribute value substitutions before parsing attrlist content,
+        // unless the caller has already applied them (`escaping` is `None`).
+        let source_cow = match escaping {
+            Some(escaping) if source.contains('{') && source.contains('}') => {
+                let mut content = Content::from_span(source);
+                apply_attributes(&mut content, parser, escaping);
+                CowStr::from(content.rendered.to_string())
+            }
+            _ => CowStr::from(source.data()),
         };
 
         // Every *parsed* field below comes out of `source_cow`, so an attribute
@@ -681,6 +699,26 @@ impl<'src> Attrlist<'src> {
 
         if let Some(role_attr) = self.named_attribute("role") {
             roles.extend(split_role_value(role_attr.value()));
+        }
+
+        roles
+    }
+
+    /// Returns the roles of a block that this attribute list decorates.
+    ///
+    /// These are the same roles as [`roles`](Self::roles) returns, but in the
+    /// order Asciidoctor gives a block: the roles of a formal `role=` attribute
+    /// first, followed by any shorthand roles (`[.a,role=b]` gives `b`, `a`),
+    /// since Asciidoctor appends a block attribute line's shorthand roles to
+    /// its `role` attribute.
+    pub(crate) fn block_roles(&self) -> Vec<&str> {
+        let mut roles: Vec<&str> = self
+            .named_attribute("role")
+            .map(|role_attr| split_role_value(role_attr.value()).collect())
+            .unwrap_or_default();
+
+        if let Some(attr1) = self.nth_attribute(1) {
+            roles.extend(attr1.roles());
         }
 
         roles
@@ -1112,6 +1150,24 @@ impl<'src> BlockAttributeLines<'src> {
             None
         };
 
+        // A formal `id=` on the later line replaces an ID that an earlier line
+        // set with shorthand (`[#seven]` / `[id=eight]` gives `eight`), unless
+        // the later line's own shorthand sets one, which wins over its `id=`.
+        if later.named_attribute("id").is_some()
+            && later.nth_attribute(1).and_then(|attr| attr.id()).is_none()
+        {
+            if self.first_positional.is_none()
+                && let Some(existing) = self.attrlist.nth_positional_mut(1)
+                && existing.id().is_some()
+            {
+                self.first_positional = Some(BlockStyleShorthand::of(existing));
+            }
+
+            if let Some(shorthand) = self.first_positional.as_mut() {
+                shorthand.clear_id();
+            }
+        }
+
         let Attrlist {
             attributes: later_attributes,
             anchor: later_anchor,
@@ -1253,7 +1309,7 @@ impl<'src> BlockAttributeLines<'src> {
         FoldedRoles {
             roles: self
                 .attrlist
-                .roles()
+                .block_roles()
                 .iter()
                 .map(|r| r.to_string())
                 .collect(),

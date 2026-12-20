@@ -2,6 +2,70 @@ pub(crate) fn is_built_in_context(context: &str) -> bool {
     BuiltInContext::from_name(context).is_some()
 }
 
+/// Returns `true` if a block whose raw context is `context` adopts `style` in
+/// place of that context.
+///
+/// Each kind of delimited block accepts a fixed set of styles, as in
+/// Asciidoctor's `DELIMITED_BLOCKS`: a listing block (`----`) accepts `literal`
+/// and `source`, an example block (`====`) an admonition label, and so on. A
+/// delimited block keeps its own context under any other style (`[quote]` above
+/// `----` is still a listing block). Any other context (a paragraph's, for
+/// example) accepts every style.
+pub(crate) fn context_accepts_style(context: &str, style: &str) -> bool {
+    if style == context {
+        return true;
+    }
+
+    match context {
+        "listing" => matches!(style, "literal" | "source"),
+        "literal" => matches!(style, "listing" | "source"),
+        "example" => AdmonitionVariant::from_style(style).is_some(),
+        "quote" => style == "verse",
+        "pass" | "stem" => matches!(style, "stem" | "latexmath" | "asciimath"),
+        "open" => {
+            matches!(
+                style,
+                "comment"
+                    | "example"
+                    | "literal"
+                    | "listing"
+                    | "pass"
+                    | "quote"
+                    | "sidebar"
+                    | "source"
+                    | "verse"
+                    | "abstract"
+                    | "partintro"
+            ) || AdmonitionVariant::from_style(style).is_some()
+        }
+        "sidebar" | "comment" | "table" | "verse" => false,
+        _ => true,
+    }
+}
+
+/// Returns `true` if `style` is one of Asciidoctor's `PARAGRAPH_STYLES`: the
+/// styles that it applies to a paragraph. Asciidoctor resets any other style on
+/// a paragraph (other than an admonition label), which is then read as if it
+/// had none.
+pub(crate) fn is_paragraph_style(style: &str) -> bool {
+    matches!(
+        style,
+        "comment"
+            | "example"
+            | "literal"
+            | "listing"
+            | "normal"
+            | "open"
+            | "pass"
+            | "quote"
+            | "sidebar"
+            | "source"
+            | "verse"
+            | "abstract"
+            | "partintro"
+    )
+}
+
 /// The set of built-in block contexts defined by the AsciiDoc language.
 ///
 /// A block's context (see [`IsBlock::resolved_context`]) is a stringly-typed

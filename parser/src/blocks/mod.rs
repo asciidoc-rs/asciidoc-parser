@@ -41,8 +41,8 @@ mod compound_delimited;
 pub use compound_delimited::{CompoundDelimitedBlock, CompoundDelimitedContext};
 
 mod context;
-pub(crate) use context::is_built_in_context;
 pub use context::{AdmonitionVariant, BuiltInContext};
+pub(crate) use context::{context_accepts_style, is_built_in_context, is_paragraph_style};
 
 mod find;
 pub use find::{
@@ -79,7 +79,9 @@ pub use raw_delimited::RawDelimitedBlock;
 
 mod section;
 pub use section::{SectionBlock, SectionNumber, SectionType};
-pub(crate) use section::{root_section_sequence_warnings, strip_symmetric_title_close};
+pub(crate) use section::{
+    match_embedded_section_anchor, root_section_sequence_warnings, strip_symmetric_title_close,
+};
 
 mod simple;
 pub use simple::{SimpleBlock, SimpleBlockStyle};
@@ -98,7 +100,7 @@ pub(crate) use source_language::{
     fenced_code_attrlist, fenced_code_linenums, promoted_listing_attrlist, source_block_attrlist,
 };
 
-mod verbatim_indent;
+pub(crate) mod verbatim_indent;
 pub(crate) use verbatim_indent::adjust_verbatim_indentation;
 
 #[cfg(test)]

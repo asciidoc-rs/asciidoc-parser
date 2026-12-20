@@ -8,6 +8,7 @@ use crate::{
     blocks::{
         Block, ChildBlocks, CommonMetadata, CompoundDelimitedBlock, ContentModel, IsBlock,
         IsBlockSealed, ListItemMarker, RawDelimitedBlock, SimpleBlock, TableBlock,
+        is_paragraph_style,
         metadata::BlockMetadata,
         parse_utils::{normalize_line_endings, parse_blocks_until},
         simple::interrupts_paragraph,
@@ -229,6 +230,14 @@ impl<'src> QuoteBlock<'src> {
             ));
         }
 
+        // The Markdown-style and quoted-paragraph forms below apply only to
+        // an unstyled paragraph. As in Asciidoctor, a paragraph style other
+        // than `normal` (`[example]` above `> x`) applies to the raw text
+        // instead, while a style it does not recognize is reset.
+        if style.is_some_and(|style| style != "normal" && is_paragraph_style(style)) {
+            return None;
+        }
+
         // A Markdown-style blockquote, introduced by a `>` marker.
         if first_line.data().starts_with('>') {
             return Self::parse_markdown(metadata, parser, parent_list_markers);
@@ -286,9 +295,11 @@ impl<'src> QuoteBlock<'src> {
             }
 
             // A verse block preserves its content verbatim (line breaks
-            // included), with normal substitutions applied.
+            // included), with normal substitutions applied unless the block's
+            // `subs` attribute says otherwise.
             QuoteBlockType::Verse => {
-                let content = render_verbatim(inside_delimiters, parser);
+                let content =
+                    render_verbatim(inside_delimiters, metadata.attrlist.as_ref(), parser);
                 (ContentModel::Simple, Some(content), vec![], vec![])
             }
         };
@@ -399,8 +410,17 @@ impl<'src> QuoteBlock<'src> {
         // blockquote content. Build a span that points just past the opening
         // quote so source positions stay meaningful.
         let inner_span = para.slice(1..1 + inner.len());
+
+        // The block's own attribute list governs the content's substitutions:
+        // a `subs` attribute replaces or adjusts the normal group, and the
+        // `hardbreaks` option keeps its line breaks. (The attribution line
+        // below always gets the normal substitutions, as in Asciidoctor,
+        // which substitutes it before the block's own `subs` are resolved.)
+        let attrlist = metadata.attrlist.as_ref();
         let mut content = Content::from_span(inner_span);
-        SubstitutionGroup::Normal.apply(&mut content, parser, None);
+        SubstitutionGroup::Normal
+            .override_via_attrlist(attrlist, Some(parser))
+            .apply(&mut content, parser, attrlist);
 
         // The attribution line provides the attribution and (optional)
         // citation.
@@ -446,8 +466,9 @@ impl<'src> QuoteBlock<'src> {
         let first_line = metadata.block_start.take_normalized_line().item;
 
         // The first line must begin the Markdown blockquote: a `>` followed by
-        // a space, or a bare `>`. A `>` immediately followed by other
-        // text (e.g. `>foo`) is not a blockquote.
+        // a space. A `>` immediately followed by other text (e.g. `>foo`) is
+        // not a blockquote, and nor (as in Asciidoctor) is a bare `>`, which
+        // only later lines may use for a blank line.
         if !is_markdown_marker_line(first_line.data()) {
             return None;
         }
@@ -480,19 +501,25 @@ impl<'src> QuoteBlock<'src> {
         // making a long blockquote quadratic to parse.
         let mut cursor = SpanCursor::new(chunk);
         let mut line_start = 0;
+        //
+        // A comment line (with no marker) is dropped, as Asciidoctor drops it
+        // while reading the paragraph, so it does not hide an attribution line
+        // above it.
         let mut lines: Vec<Span<'src>> = chunk
             .data()
             .split('\n')
-            .map(|line| {
+            .filter_map(|line| {
                 let line_span = cursor.slice(line_start..line_start + line.len());
                 line_start += line.len() + 1;
 
                 if line == ">" {
-                    line_span.slice_from(1..)
+                    Some(line_span.slice_from(1..))
                 } else if line.starts_with("> ") {
-                    line_span.slice_from(2..)
+                    Some(line_span.slice_from(2..))
+                } else if line.starts_with("//") && !line.starts_with("///") {
+                    None
                 } else {
-                    line_span
+                    Some(line_span)
                 }
             })
             .collect();
@@ -710,9 +737,9 @@ impl<'src> QuoteBlock<'src> {
 }
 
 /// Returns `true` if `line` introduces a Markdown-style blockquote: a `>`
-/// followed by a space, or a bare `>`.
+/// followed by a space. (A bare `>` only stands for a blank line within one.)
 fn is_markdown_marker_line(line: &str) -> bool {
-    line == ">" || line.starts_with("> ")
+    line.starts_with("> ")
 }
 
 /// Removes a trailing attribution line (introduced by `--`) from `lines`,
@@ -752,16 +779,24 @@ pub(crate) fn is_quote_verse_delimiter(line: &Span<'_>) -> bool {
 }
 
 /// Builds a verse block's verbatim content: the text between the delimiters
-/// with normal substitutions applied and line breaks preserved.
+/// with line breaks preserved and the block's substitutions applied — the
+/// normal group, adjusted by a `subs` attribute in `attrlist`, with the
+/// `hardbreaks` option honored.
 ///
 /// Line endings are normalized to LF, as Asciidoctor's reader does for every
 /// line it reads, so the content of a verse block read from a CRLF source
 /// carries no carriage returns. The trailing whitespace trim has already
 /// dropped the last line's line ending, so each line loses exactly one.
-fn render_verbatim<'src>(inside: Span<'src>, parser: &Parser) -> Content<'src> {
+fn render_verbatim<'src>(
+    inside: Span<'src>,
+    attrlist: Option<&Attrlist<'src>>,
+    parser: &Parser,
+) -> Content<'src> {
     let trimmed = inside.discard_empty_lines().trim_trailing_whitespace();
     let mut content = Content::from_filtered(trimmed, normalize_line_endings(trimmed.data()));
-    SubstitutionGroup::Normal.apply(&mut content, parser, None);
+    SubstitutionGroup::Normal
+        .override_via_attrlist(attrlist, Some(parser))
+        .apply(&mut content, parser, attrlist);
     content
 }
 
@@ -1074,6 +1109,29 @@ mod tests {
             .item
     }
 
+    /// Parses `input`, which declares a style that its delimited block does
+    /// not accept, and returns the block's raw and resolved contexts. The only
+    /// warning such a style may produce is the debug-level unknown-style
+    /// diagnostic, as Asciidoctor logs it.
+    fn contexts_ignoring_style(input: &'static str) -> (String, String) {
+        let mut parser = Parser::default();
+        let maw = Block::parse(crate::Span::new(input), &mut parser);
+
+        assert!(
+            maw.warnings
+                .iter()
+                .all(|w| matches!(w.kind, WarningKind::UnknownBlockStyle { .. })),
+            "{:?}",
+            maw.warnings
+        );
+
+        let block = maw.item.unwrap().item;
+        (
+            block.raw_context().to_string(),
+            block.resolved_context().to_string(),
+        )
+    }
+
     fn as_quote<'a>(block: &'a Block<'a>) -> &'a QuoteBlock<'a> {
         match block {
             Block::Quote(quote) => quote,
@@ -1213,18 +1271,17 @@ mod tests {
     fn quote_or_verse_style_over_other_container_is_not_a_quote() {
         // A `quote`/`verse` style over an example, sidebar, listing, literal,
         // or passthrough block keeps that container's own context.
-        assert_eq!(
-            parse_one("[quote]\n====\nx\n====").raw_context().deref(),
-            "example"
-        );
-        assert_eq!(
-            parse_one("[verse]\n****\nx\n****").raw_context().deref(),
-            "sidebar"
-        );
-        assert_eq!(
-            parse_one("[quote]\n----\nx\n----").raw_context().deref(),
-            "listing"
-        );
+        for (input, context) in [
+            ("[quote]\n====\nx\n====", "example"),
+            ("[verse]\n****\nx\n****", "sidebar"),
+            ("[quote]\n----\nx\n----", "listing"),
+        ] {
+            assert_eq!(
+                contexts_ignoring_style(input),
+                (context.to_string(), context.to_string()),
+                "{input:?}"
+            );
+        }
     }
 
     #[test]
@@ -1330,11 +1387,10 @@ mod tests {
     #[test]
     fn styled_paragraph_with_no_content_is_not_a_quote() {
         // A `[quote]` style with no following content cannot form a styled
-        // paragraph; the lone attribute list is treated as an ordinary block.
+        // paragraph; the lone attribute list has no block, so it is dropped.
         let mut parser = Parser::default();
         let maw = Block::parse(crate::Span::new("[quote]\n"), &mut parser);
-        let block = maw.item.unwrap().item;
-        assert_eq!(block.raw_context().deref(), "paragraph");
+        assert!(maw.item.is_none());
     }
 
     #[test]

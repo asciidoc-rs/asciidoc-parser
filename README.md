@@ -8,7 +8,7 @@
 
 This is a semantic parser for the [AsciiDoc language](https://docs.asciidoctor.org/asciidoc/latest/) written in the [Rust](https://rust-lang.org) language.
 
-As of version 0.25.0 (July 2026) this crate is feature-complete, heavily tested, and ready to be used.
+This crate has been feature-complete since version 0.25.0 (July 2026). It is heavily tested and ready to be used.
 
 Now that the core is in place, I’ll be building the downstream projects described below. Expect the API to evolve slightly in the coming months as those projects mature. I do expect to publish a mature (1.0) release within the year.
 
