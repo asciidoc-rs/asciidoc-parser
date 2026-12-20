@@ -401,6 +401,7 @@ impl<'src> QuoteBlock<'src> {
         // blockquote content. Build a span that points just past the opening
         // quote so source positions stay meaningful.
         let inner_span = para.slice(1..1 + inner.len());
+
         // The block's own attribute list governs the content's substitutions:
         // a `subs` attribute replaces or adjusts the normal group, and the
         // `hardbreaks` option keeps its line breaks. (The attribution line
