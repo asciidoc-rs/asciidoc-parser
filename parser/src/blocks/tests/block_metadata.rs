@@ -208,6 +208,40 @@ mod several_metadata_lines {
     }
 
     #[test]
+    fn last_id_wins_on_a_section() {
+        // A section chooses, registers and reports the same ID as any other
+        // block: the last metadata line's.
+        for (input, id, unresolved) in [
+            ("[#old]\n[[new]]\n== H\n\n<<new>> <<old>>", "new", "old"),
+            ("[[new]]\n[#old]\n== H\n\n<<new>> <<old>>", "old", "new"),
+            ("[[old]]\n[id=new]\n== H\n\n<<new>> <<old>>", "new", "old"),
+        ] {
+            let doc = Parser::default().parse(input);
+            let section = doc.child_blocks().next().unwrap();
+            assert_eq!(section.id(), Some(id), "input: {input:?}");
+
+            let xrefs = section.child_blocks().next().unwrap();
+            assert_eq!(
+                xrefs.rendered_content(),
+                Some(if id == "new" {
+                    "<a href=\"#new\">H</a> <a href=\"#old\">[old]</a>"
+                } else {
+                    "<a href=\"#new\">[new]</a> <a href=\"#old\">H</a>"
+                }),
+                "input: {input:?}"
+            );
+
+            assert!(
+                doc.warnings().any(|w| matches!(
+                    &w.kind,
+                    WarningKind::PossibleInvalidReference { target } if target == unresolved
+                )),
+                "input: {input:?}"
+            );
+        }
+    }
+
+    #[test]
     fn later_anchor_keeps_the_earlier_reftext() {
         let doc = Parser::default().parse("[[x,Ref]]\n[[y]]\nE\n\n<<y>>");
         let blocks: Vec<_> = doc.child_blocks().collect();
@@ -322,6 +356,39 @@ mod several_attribute_lines_with_ids {
 
 mod metadata_at_the_end_of_a_list_item {
     use super::tree;
+    use crate::tests::prelude::*;
+
+    #[test]
+    fn a_dropped_comment_registers_no_id() {
+        // The anchor above a comment that ends the list item decorates nothing,
+        // so a cross reference to it finds no target, as in Asciidoctor.
+        let doc = Parser::default().parse("<<ghost>>\n\n* a\n+\n[[ghost,Ref]]\n// c");
+        let xref = doc.child_blocks().next().unwrap();
+        assert_eq!(
+            xref.rendered_content(),
+            Some("<a href=\"#ghost\">[ghost]</a>")
+        );
+
+        // A later block may take the ID without a duplicate-ID warning. The
+        // blank line below the comment ends the item, so that block, and the
+        // anchor above it, are not read into it.
+        let input = "<<ghost>>\n\n* a\n+\n[[ghost,Ref]]\n// c\n\n[[ghost]]\nP";
+        assert_eq!(
+            tree(input),
+            "paragraph :\"<a href=\\\"#ghost\\\">[ghost]</a>\"\nlist\n  list_item\n    paragraph :\"a\"\nparagraph #ghost :\"P\""
+        );
+        assert!(super::warnings(input).is_empty());
+    }
+
+    #[test]
+    fn metadata_above_a_comment_reaches_a_paragraph_directly_below() {
+        // With paragraph text directly below the comment, the metadata above
+        // it (and any below it) decorates that paragraph, as in Asciidoctor.
+        assert_eq!(
+            tree("* a\n+\n[[g]]\n// c\n[.r]\nP\n\n<<g>>"),
+            "list\n  list_item\n    paragraph :\"a\"\n    paragraph #g @r :\"P\"\nparagraph :\"<a href=\\\"#g\\\">[g]</a>\""
+        );
+    }
 
     #[test]
     fn dropped_before_an_item_of_an_enclosing_list() {

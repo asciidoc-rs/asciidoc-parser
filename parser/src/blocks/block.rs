@@ -832,14 +832,21 @@ impl<'src> Block<'src> {
 
         let block = Self::Simple(simple_block_mi.item);
 
-        Self::register_block_id(
-            block.id(),
-            Self::block_reftext(&block, anchor_reftext.as_deref()).as_deref(),
-            Self::block_signifier(&block, parser),
-            block.span(),
-            parser,
-            &mut warnings,
-        );
+        // A list item drops a comment that carries metadata (see
+        // `is_comment_with_metadata`), so that metadata decorates nothing and
+        // its ID must not reach the catalog, where a cross reference would
+        // resolve to it and a later block with the same ID would be reported
+        // as a duplicate.
+        if parent_list_markers.is_none() || !block.is_comment_with_metadata() {
+            Self::register_block_id(
+                block.id(),
+                Self::block_reftext(&block, anchor_reftext.as_deref()).as_deref(),
+                Self::block_signifier(&block, parser),
+                block.span(),
+                parser,
+                &mut warnings,
+            );
+        }
 
         MatchAndWarnings {
             item: BlockParseOutcome::Parsed(MatchedItem {
@@ -985,6 +992,19 @@ impl<'src> Block<'src> {
                 }
             }
         }
+    }
+
+    /// Whether this is a paragraph of nothing but comment lines that carries
+    /// block metadata (a title, an anchor or an attribute list).
+    ///
+    /// In a list item, such metadata has no block below it to decorate: as in
+    /// Asciidoctor, which reads the comment as one more metadata line, the
+    /// list item drops it along with the comment.
+    pub(crate) fn is_comment_with_metadata(&self) -> bool {
+        matches!(self, Self::Simple(simple) if simple.is_comment_only())
+            && (self.title_source().is_some()
+                || self.anchor().is_some()
+                || self.attrlist().is_some())
     }
 
     /// Returns a reference to the inner [`ListItem`] if this is a

@@ -106,11 +106,16 @@ impl<'src> SectionBlock<'src> {
         // attribute or a `[[id]]` block anchor) always wins. It also suppresses
         // embedded-anchor processing below, so a `[[id]]` embedded in the title
         // is then left in place and rendered as an ordinary inline anchor.
+        //
+        // When there are several, the last metadata line wins, as for any
+        // block: the metadata parser drops an anchor that a later attribute
+        // line's ID replaces, so an anchor still present here came after any
+        // attribute-list ID and is read first (see `IsBlock::id`).
         let attr_or_anchor_id = metadata
-            .attrlist
+            .anchor
             .as_ref()
-            .and_then(|a| a.id())
-            .or_else(|| metadata.anchor.as_ref().map(|anchor| anchor.data()));
+            .map(|anchor| anchor.data())
+            .or_else(|| metadata.attrlist.as_ref().and_then(|a| a.id()));
 
         // AsciiDoc lets a section define its ID via an anchor embedded at the
         // end of the title (`== Title [[id]] ==`, optionally
@@ -782,11 +787,16 @@ impl<'src> SectionBlock<'src> {
     /// the auto-generated section ID) copied out, so the document-order title
     /// resolution pass can key titles by ID while walking `&mut` blocks.
     pub(crate) fn reference_id(&self) -> Option<String> {
+        // The same precedence as `attr_or_anchor_id` in `SectionBlock::parse`.
         self.meta
-            .attrlist()
-            .and_then(|attrlist| attrlist.id())
-            .map(str::to_string)
-            .or_else(|| self.meta.anchor().map(|a| a.data().to_string()))
+            .anchor()
+            .map(|a| a.data().to_string())
+            .or_else(|| {
+                self.meta
+                    .attrlist()
+                    .and_then(|attrlist| attrlist.id())
+                    .map(str::to_string)
+            })
             .or_else(|| self.section_id.clone())
     }
 
@@ -936,14 +946,14 @@ impl<'src> IsBlock<'src> for SectionBlock<'src> {
     where
         'src: 'a,
     {
-        // An explicit ID above the heading wins, and an attribute-list ID
-        // (`[id=…]`/`[#id]`) takes precedence over a `[[id]]` block anchor —
-        // matching the precedence used when the section registers itself in the
-        // catalog (see `attr_or_anchor_id` in `SectionBlock::parse`), so this
-        // accessor reports the same ID the section is cross-referenced under.
-        self.attrlist()
-            .and_then(|attrlist| attrlist.id())
-            .or_else(|| self.anchor().map(|a| a.data()))
+        // An explicit ID above the heading wins, the last metadata line's when
+        // there are several — the precedence used when the section registers
+        // itself in the catalog (see `attr_or_anchor_id` in
+        // `SectionBlock::parse`), so this accessor reports the same ID the
+        // section is cross-referenced under.
+        self.anchor()
+            .map(|a| a.data())
+            .or_else(|| self.attrlist().and_then(|attrlist| attrlist.id()))
             // Fall back to auto-generated ID if no explicit ID is set.
             .or(self.section_id.as_deref())
     }

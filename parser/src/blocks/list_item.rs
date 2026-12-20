@@ -729,10 +729,9 @@ impl<'src> ListItem<'src> {
             // Metadata above a comment that no block of this item follows
             // decorates nothing. As in Asciidoctor, which reads the comment as
             // one more metadata line, it is dropped along with the comment.
-            let is_dangling_comment = is_comment_only
-                && (indented_block_mi.item.title_source().is_some()
-                    || indented_block_mi.item.anchor().is_some()
-                    || indented_block_mi.item.attrlist().is_some());
+            //
+            // (`Block::parse_for_list_item` has not registered its ID either.)
+            let is_dangling_comment = indented_block_mi.item.is_comment_with_metadata();
 
             if !is_document_attribute && !is_dangling_comment {
                 blocks.push(indented_block_mi.item);
@@ -742,8 +741,12 @@ impl<'src> ListItem<'src> {
             // Any metadata lines directly below such a comment are read into
             // this item as well, and so dangle with it rather than reach the
             // block that the comment detached. (The comment has used up the
-            // continuation, so a blank line ends those lines.)
-            if is_dangling_comment && continuation_active {
+            // continuation, so a blank line ends those lines: the metadata
+            // scan below would otherwise read past one.)
+            if is_dangling_comment
+                && continuation_active
+                && next.discard_empty_lines().byte_offset() == next.byte_offset()
+            {
                 let context = MetadataContext::list_item(&list_markers_including_peer, false);
                 let below = BlockMetadata::parse(next, context, parser).item;
                 if !below.is_empty() {
