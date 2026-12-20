@@ -35,11 +35,11 @@ impl<'src> Span<'src> {
     ///
     /// An [attribute name] begins with a word character (a letter, numeral, or
     /// underscore) and continues with any number of word, `-`, or `.`
-    /// characters (e.g., `see-also`, `_foo`, or `foo.foo`). This mirrors
+    /// characters (e.g., `see-also`, `_foo`, `foo.foo`, or `é`). This mirrors
     /// Asciidoctor's `AttributeList::NameRx` (`#{CG_WORD}[#{CC_WORD}\-.]*`),
-    /// except that — as elsewhere in this crate — a "word character" is
-    /// restricted to ASCII (`[A-Za-z0-9_]`); accepting the full Unicode word
-    /// class is tracked separately.
+    /// whose word class is Unicode's `\p{Word}` (see
+    /// [`is_word_char`](crate::internal::is_word_char)), so a non-ASCII
+    /// letter starts and continues a name as an ASCII one does.
     ///
     /// [attribute name]: https://docs.asciidoctor.org/asciidoc/latest/attributes/positional-and-named-attributes/#attribute-list-parsing
     pub(crate) fn take_attr_name(self) -> Option<MatchedItem<'src, Self>> {
@@ -179,16 +179,16 @@ impl<'src> Span<'src> {
     }
 }
 
-/// Returns `true` when `c` may begin an attribute-list name token: an ASCII
-/// word character (letter, digit, or underscore). See [`Span::take_attr_name`].
+/// Returns `true` when `c` may begin an attribute-list name token: a (Unicode)
+/// word character, as Asciidoctor's `\p{Word}`. See [`Span::take_attr_name`].
 fn is_attr_name_start(c: char) -> bool {
-    c.is_ascii_alphanumeric() || c == '_'
+    c.is_ascii_alphanumeric() || c == '_' || (!c.is_ascii() && is_word_char(c))
 }
 
-/// Returns `true` when `c` may continue an attribute-list name token: an ASCII
-/// word character, a hyphen, or a dot. See [`Span::take_attr_name`].
+/// Returns `true` when `c` may continue an attribute-list name token: a
+/// (Unicode) word character, a hyphen, or a dot. See [`Span::take_attr_name`].
 fn is_attr_name_continuation(c: char) -> bool {
-    c.is_ascii_alphanumeric() || c == '_' || c == '-' || c == '.'
+    is_attr_name_start(c) || c == '-' || c == '.'
 }
 
 /// Returns `true` when `c` may continue a macro name token: an ASCII word
@@ -456,6 +456,23 @@ mod tests {
         fn starts_with_hyphen() {
             let span = crate::Span::new("-not-a-proper-name");
             assert!(span.take_attr_name().is_none());
+        }
+
+        #[test]
+        fn unicode_word_characters() {
+            // Asciidoctor's `NameRx` is `\p{Word}`-based, so a non-ASCII letter
+            // (or a mark) starts and continues a name; a non-word symbol does
+            // not.
+            let mi = crate::Span::new("\u{e9}t\u{e9}-2.x=\u{e8}")
+                .take_attr_name()
+                .unwrap();
+            assert_eq!(mi.item.data(), "\u{e9}t\u{e9}-2.x");
+            assert_eq!(mi.after.data(), "=\u{e8}");
+
+            let mi = crate::Span::new("e\u{301}=1").take_attr_name().unwrap();
+            assert_eq!(mi.item.data(), "e\u{301}");
+
+            assert!(crate::Span::new("\u{2022}x").take_attr_name().is_none());
         }
 
         #[test]

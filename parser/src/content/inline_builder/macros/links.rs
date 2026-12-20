@@ -8441,4 +8441,29 @@ mod tests {
             );
         }
     }
+
+    #[test]
+    fn a_link_text_attribute_name_may_be_non_ascii() {
+        // Asciidoctor's attribute names are `\p{Word}`-based, so `é=è` is a
+        // named attribute and the link has no text of its own (it shows its
+        // URL, as the bare form does).
+        for (source, expected) in [
+            (
+                "https://x.y[\u{e9}=\u{e8}]",
+                r#"<a href="https://x.y" class="bare">https://x.y</a>"#,
+            ),
+            (
+                "https://x.y[caf\u{e9}=1,role=r]",
+                r#"<a href="https://x.y" class="bare r">https://x.y</a>"#,
+            ),
+        ] {
+            let nodes = build_src(Span::new(source));
+
+            assert_eq!(
+                fold_html(&nodes, &HtmlInlineRenderer::new()),
+                expected,
+                "for {source:?}"
+            );
+        }
+    }
 }
