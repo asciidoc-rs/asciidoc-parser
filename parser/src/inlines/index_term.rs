@@ -3,29 +3,42 @@ use crate::{HasSpan, Span, inlines::InlineNode, strings::CowStr};
 /// An index term (`((term))`, `(((primary, secondary, tertiary)))`,
 /// `indexterm:[…]`, or `indexterm2:[…]`).
 ///
-/// The known gap is [`terms`](Self::terms), which holds less than its name
-/// promises — see that field.
+/// [`terms`](Self::terms) holds the levels an index is built from;
+/// [`children`](Self::children) holds what a visible term shows in the flow.
 #[derive(Clone, Debug, Eq, PartialEq)]
 #[non_exhaustive]
 pub struct IndexTerm<'src> {
-    /// The term levels, from primary to tertiary — the field's *intent*, and
-    /// more than it currently holds.
+    /// The term's levels, from primary to secondary to tertiary, as
+    /// already-substituted strings (`a&b` is `a&amp;b`, as it would be in the
+    /// flow). These are the values Asciidoctor records as the term's `terms`.
     ///
-    /// What the builder records today is at most **one** level, and only for a
-    /// **visible** term: its shown text, as a single already-substituted
-    /// string. It is empty in two cases — when no such string can express the
-    /// shown text (the term encloses a construct whose rendering exists only
-    /// at fold time, `((*tiger*))`, and [`children`](Self::children) is the
-    /// authoritative form instead), and for a **concealed** term, whose
-    /// argument is not reconstructed at all because none of it reaches the
-    /// flow.
+    /// For a **concealed** term, the levels are read from the argument:
     ///
-    /// So a consumer building an index cannot yet recover the authored
-    /// primary/secondary/tertiary levels of an `indexterm:[p, s, t]` or
-    /// `(((p, s, t)))` — which are exactly the terms that exist *only* to be
-    /// indexed. Recording them is a change to what the builder parses; the
-    /// field is named and typed for it so that filling it in later is
-    /// additive.
+    /// - `(((p, s, t)))` and `indexterm:[p, s, t]` give `["p", "s", "t"]`. The
+    ///   values are split at commas and trimmed; a double-quoted value keeps
+    ///   its comma (`(((a, "b, c")))` gives `["a", "b, c"]`). As in
+    ///   Asciidoctor, values past the third are kept, so an index builder that
+    ///   models three levels should read the first three.
+    /// - An `indexterm:[…]` argument that is an attribute list (it contains an
+    ///   `=`) gives its first, second and third positional attributes, stopping
+    ///   at the first one that is missing: `indexterm:[p, s, see=x]` gives
+    ///   `["p", "s"]`. With no first positional attribute
+    ///   (`indexterm:[see=x]`), the whole argument is the one term, as in
+    ///   Asciidoctor.
+    /// - A shorthand's `see` (`>>`) or `see-also` (`&>`) clause is not a level:
+    ///   `(((p, s >> x)))` gives `["p", "s"]`.
+    ///
+    /// For a **visible** term, the one level is the shown text: `((tiger))` and
+    /// `indexterm2:[tiger]` give `["tiger"]`. That text is the string
+    /// [`render_index_term`](crate::parser::InlineRenderer::render_index_term)
+    /// takes as its `visible_term`.
+    ///
+    /// `terms` is empty when the term's text encloses a construct whose
+    /// rendering exists only at fold time, such as a formatted span or a
+    /// passthrough (`((*tiger*))`, `(((*big* cats, tigers)))`), because no
+    /// string built at parse time can hold it. For a visible term,
+    /// [`children`](Self::children) then carries the shown text instead. A
+    /// concealed term has no such fallback.
     pub terms: Vec<CowStr<'src>>,
 
     /// The shown text of a *visible* term, as the child inline nodes it

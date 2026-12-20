@@ -31,7 +31,7 @@ jobs:
           toolchain: stable
 
       - name: Run release-plz
-        uses: MarcoIeni/release-plz-action@f67a7e724bdad4a0f6875f186060a0ca2770d76c # v0.5.147
+        uses: MarcoIeni/release-plz-action@9e6a522cd311cdbedafbbb111a9aa82d2f97f90b # v0.5.149
         env:
           GITHUB_TOKEN: ${{ secrets.RELEASE_PLZ_TOKEN }}
 

@@ -217,8 +217,24 @@ impl<'src> Attrlist<'src> {
             source,
             parser,
             attrlist_context,
-            SplicedValueEscaping::Verbatim,
+            Some(SplicedValueEscaping::Verbatim),
         )
+    }
+
+    /// [`parse`](Self::parse) over text whose attribute references have
+    /// **already been substituted**, so this parse does not run that
+    /// substitution again.
+    ///
+    /// Substituting twice is not only redundant but wrong: an escaped
+    /// reference (`\{name}`) is unescaped by the first pass and would be
+    /// expanded by the second, and a `{counter:name}` that the first pass left
+    /// as text would be advanced, changing every later value of that counter.
+    pub(crate) fn parse_substituted(
+        source: Span<'src>,
+        parser: &Parser,
+        attrlist_context: AttrlistContext,
+    ) -> MatchAndWarnings<'src, MatchedItem<'src, Self>> {
+        Self::parse_escaping(source, parser, attrlist_context, None)
     }
 
     /// [`parse`](Self::parse) over **tokened** macro-bracket text — what
@@ -253,7 +269,7 @@ impl<'src> Attrlist<'src> {
             source,
             parser,
             AttrlistContext::Inline,
-            SplicedValueEscaping::MaskedPieceBytes,
+            Some(SplicedValueEscaping::MaskedPieceBytes),
         )
     }
 
@@ -261,19 +277,21 @@ impl<'src> Attrlist<'src> {
         source: Span<'src>,
         parser: &Parser,
         attrlist_context: AttrlistContext,
-        escaping: SplicedValueEscaping,
+        escaping: Option<SplicedValueEscaping>,
     ) -> MatchAndWarnings<'src, MatchedItem<'src, Self>> {
         let mut attributes: Vec<ElementAttribute> = vec![];
         let mut parse_shorthand_items = true;
         let mut warnings: Vec<Warning<'src>> = vec![];
 
-        // Apply attribute value substitutions before parsing attrlist content.
-        let source_cow = if source.contains('{') && source.contains('}') {
-            let mut content = Content::from_span(source);
-            apply_attributes(&mut content, parser, escaping);
-            CowStr::from(content.rendered.to_string())
-        } else {
-            CowStr::from(source.data())
+        // Apply attribute value substitutions before parsing attrlist content,
+        // unless the caller has already applied them (`escaping` is `None`).
+        let source_cow = match escaping {
+            Some(escaping) if source.contains('{') && source.contains('}') => {
+                let mut content = Content::from_span(source);
+                apply_attributes(&mut content, parser, escaping);
+                CowStr::from(content.rendered.to_string())
+            }
+            _ => CowStr::from(source.data()),
         };
 
         // Every *parsed* field below comes out of `source_cow`, so an attribute

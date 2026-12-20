@@ -1,0 +1,525 @@
+//! Where a list item ends, and what it holds, in edge cases where this crate
+//! used to differ from Asciidoctor: a callout list below a blank line (issue
+//! #1634), a continuation followed by a blank line (issue #1648), a literal
+//! paragraph in a description list (issue #1650), the line below a
+//! description-list item's own text (issues #1652 and #1659), an attribute
+//! entry between two continuations (issue #1652), and a term that ends in a
+//! colon (issue #1652).
+//!
+//! The expected results match the output of Asciidoctor 2.0.26.
+
+use crate::{
+    blocks::{Block, SimpleBlockStyle},
+    tests::prelude::*,
+};
+
+/// Describes each block as its context plus its title (in brackets) and
+/// rendered content, if any, with nested blocks in parentheses.
+///
+/// A simple block is named by its style instead, since its raw context is
+/// `paragraph` whatever the style: an indented (literal) paragraph shows as
+/// `literal(…)`.
+fn outline<'a>(blocks: impl Iterator<Item = &'a Block<'a>>) -> String {
+    blocks
+        .map(|block| {
+            let context = match block {
+                Block::Simple(simple) => match simple.style() {
+                    SimpleBlockStyle::Literal => "literal".into(),
+                    _ => "paragraph".into(),
+                },
+                _ => block.raw_context(),
+            };
+
+            let title = block
+                .title()
+                .map(|title| format!("[{title}]"))
+                .unwrap_or_default();
+
+            format!(
+                "{context}{title}({content}{children})",
+                content = block.rendered_content().unwrap_or_default(),
+                children = outline(block.child_blocks())
+            )
+        })
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
+/// Checks the outline of `input`, which must parse without warnings.
+#[track_caller]
+fn check(input: &str, expected: &str) {
+    let doc = Parser::default().parse(input);
+    assert_eq!(outline(doc.child_blocks()), expected, "input: {input:?}");
+    assert!(doc.warnings().next().is_none(), "input: {input:?}");
+}
+
+/// Checks the outline of `input`, whose callout list items point to no
+/// callout (each reported in a warning).
+#[track_caller]
+fn check_with_callout_warnings(input: &str, expected: &str) {
+    let doc = Parser::default().parse(input);
+    assert_eq!(outline(doc.child_blocks()), expected, "input: {input:?}");
+    assert!(
+        doc.warnings()
+            .all(|warning| matches!(warning.kind, WarningKind::NoCalloutFound { .. })),
+        "input: {input:?}"
+    );
+}
+
+/// A callout list is not a list type that nests below a blank line, so one
+/// there ends the list (issue #1634).
+mod callout_list_after_blank_line {
+    use super::check_with_callout_warnings;
+
+    #[test]
+    fn ends_an_unordered_list() {
+        check_with_callout_warnings(
+            "* foo\n  bar <1>\n\n<1> Not pointing to a callout\n",
+            "list(list_item(paragraph(foo\nbar &lt;1&gt;))) list(list_item(paragraph(Not pointing to a callout)))",
+        );
+    }
+
+    #[test]
+    fn ends_a_description_list() {
+        check_with_callout_warnings(
+            "foo::\n  bar <1>\n\n<1> Not pointing to a callout\n",
+            "list(list_item(paragraph(bar &lt;1&gt;))) list(list_item(paragraph(Not pointing to a callout)))",
+        );
+    }
+
+    #[test]
+    fn ends_every_enclosing_list() {
+        check_with_callout_warnings(
+            "* foo\n** bar\n\n<1> x\n",
+            "list(list_item(paragraph(foo) list(list_item(paragraph(bar))))) list(list_item(paragraph(x)))",
+        );
+    }
+
+    #[test]
+    fn a_list_below_it_nests_in_its_last_item() {
+        check_with_callout_warnings(
+            ". foo\n\n<1> x\n<2> y\n\n. bar\n",
+            "list(list_item(paragraph(foo))) list(list_item(paragraph(x)) list_item(paragraph(y) list(list_item(paragraph(bar)))))",
+        );
+    }
+
+    #[test]
+    fn continues_a_callout_list() {
+        check_with_callout_warnings(
+            "<1> x\n* a\n\n<2> y\n",
+            "list(list_item(paragraph(x) list(list_item(paragraph(a)))) list_item(paragraph(y)))",
+        );
+    }
+
+    #[test]
+    fn nests_without_a_blank_line() {
+        check_with_callout_warnings(
+            "* foo\n<1> x\n",
+            "list(list_item(paragraph(foo) list(list_item(paragraph(x)))))",
+        );
+    }
+
+    #[test]
+    fn nests_below_an_empty_term() {
+        // The blank line below a term with no text of its own doesn't end it.
+        check_with_callout_warnings(
+            "foo::\n\n<1> x\n",
+            "list(list_item(list(list_item(paragraph(x)))))",
+        );
+    }
+
+    #[test]
+    fn after_a_continuation_and_a_blank_line() {
+        // The continuation is still active below the blank line, so the
+        // callout list is attached.
+        check_with_callout_warnings(
+            "* foo\n+\n\n<1> x\n",
+            "list(list_item(paragraph(foo) list(list_item(paragraph(x)))))",
+        );
+    }
+}
+
+/// An active continuation survives a single blank line (issue #1648).
+mod continuation_then_blank_line {
+    use super::check;
+
+    #[test]
+    fn attaches_the_next_paragraph() {
+        check(
+            "* one\n+\n\npara\n* two\n",
+            "list(list_item(paragraph(one) paragraph(para)) list_item(paragraph(two)))",
+        );
+    }
+
+    #[test]
+    fn in_a_nested_list() {
+        check(
+            "* one\n** two\n+\n\npara\n* three\n",
+            "list(list_item(paragraph(one) list(list_item(paragraph(two) paragraph(para)))) list_item(paragraph(three)))",
+        );
+    }
+
+    #[test]
+    fn attaches_a_delimited_block() {
+        check(
+            "* one\n+\n\n----\nx\n----\n* two\n",
+            "list(list_item(paragraph(one) listing(x)) list_item(paragraph(two)))",
+        );
+    }
+
+    #[test]
+    fn attaches_a_titled_paragraph() {
+        check(
+            "* one\n+\n\n.Title\npara\n* two\n",
+            "list(list_item(paragraph(one) paragraph[Title](para)) list_item(paragraph(two)))",
+        );
+    }
+
+    #[test]
+    fn in_a_description_list() {
+        check(
+            "a::\n+\n\npara\nb:: B\n",
+            "list(list_item(paragraph(para)) list_item(paragraph(B)))",
+        );
+    }
+
+    #[test]
+    fn a_sibling_item_still_follows() {
+        check(
+            "* one\n+\n\n* two\n",
+            "list(list_item(paragraph(one)) list_item(paragraph(two)))",
+        );
+    }
+
+    #[test]
+    fn two_blank_lines_end_the_list() {
+        check(
+            "* one\n+\n\n\npara\n* two\n",
+            "list(list_item(paragraph(one))) paragraph(para\n* two)",
+        );
+    }
+
+    #[test]
+    fn at_the_end_of_the_document() {
+        check("* one\n+\n\n", "list(list_item(paragraph(one)))");
+    }
+}
+
+/// A literal paragraph in a description list ends at a term of that list, or of
+/// an enclosing description list (issue #1650).
+mod literal_paragraph_in_description_list {
+    use super::check;
+
+    #[test]
+    fn after_a_continuation() {
+        check(
+            "a:: A\n+\n $ cmd\nb:: B\n",
+            "list(list_item(paragraph(A) literal($ cmd)) list_item(paragraph(B)))",
+        );
+    }
+
+    #[test]
+    fn after_a_blank_line() {
+        check(
+            "a:: A\n\n $ cmd\n more\nb:: B\n",
+            "list(list_item(paragraph(A) literal($ cmd\nmore)) list_item(paragraph(B)))",
+        );
+    }
+
+    #[test]
+    fn at_an_indented_term() {
+        check(
+            "a:: A\n+\n $ cmd\n b:: B\n",
+            "list(list_item(paragraph(A) literal($ cmd)) list_item(paragraph(B)))",
+        );
+    }
+
+    #[test]
+    fn at_a_term_of_an_enclosing_list() {
+        check(
+            "a:: A\n* x\n+\n lit\nb:: B\n",
+            "list(list_item(paragraph(A) list(list_item(paragraph(x) literal(lit)))) list_item(paragraph(B)))",
+        );
+    }
+
+    #[test]
+    fn at_a_term_of_a_nested_list() {
+        check(
+            "a:: A\nb::: B\n+\n lit\nc::: C\na2:: D\n",
+            "list(list_item(paragraph(A) list(list_item(paragraph(B) literal(lit)) list_item(paragraph(C)))) list_item(paragraph(D)))",
+        );
+    }
+
+    #[test]
+    fn not_at_a_term_with_another_delimiter() {
+        check(
+            "a:: A\n+\n lit\nb;; B\n",
+            "list(list_item(paragraph(A) literal( lit\nb;; B)))",
+        );
+    }
+
+    #[test]
+    fn not_in_an_unordered_list() {
+        check(
+            "* x\n+\n lit\n* y\n",
+            "list(list_item(paragraph(x) literal( lit\n* y)))",
+        );
+    }
+}
+
+/// The line directly below a description-list item's own text ends that text
+/// if it starts a block other than a paragraph (issues #1652, item 3, and
+/// #1659, item 4).
+mod line_below_description_text {
+    use super::check;
+
+    #[test]
+    fn title_above_a_nested_list() {
+        check(
+            "a:: A\n.T\n* x\n",
+            "list(list_item(paragraph(A) list[T](list_item(paragraph(x)))))",
+        );
+    }
+
+    #[test]
+    fn title_and_attribute_list_above_a_nested_list() {
+        check(
+            "a:: A\n.T\n[square]\n* x\n",
+            "list(list_item(paragraph(A) list[T](list_item(paragraph(x)))))",
+        );
+    }
+
+    #[test]
+    fn admonition_paragraph() {
+        check(
+            "a:: b\nNOTE: x\n",
+            "list(list_item(paragraph(b) admonition(x)))",
+        );
+    }
+
+    #[test]
+    fn titled_admonition_paragraph_then_a_sibling() {
+        check(
+            "a:: A\nb:: B\n.T\nNOTE: x\nc:: C\n",
+            "list(list_item(paragraph(A)) list_item(paragraph(B) admonition[T](x)) list_item(paragraph(C)))",
+        );
+    }
+
+    #[test]
+    fn admonition_paragraph_below_a_comment() {
+        check(
+            "a:: A\n// c\nNOTE: x\n",
+            "list(list_item(paragraph(A) admonition(x)))",
+        );
+    }
+
+    #[test]
+    fn comment_between_a_title_and_an_admonition_paragraph() {
+        // A line comment among the titles does not detach them from the block
+        // they decorate, as in Asciidoctor's `parse_block_metadata_lines`.
+        check(
+            "a:: A\n.T\n// c\nNOTE: x\n",
+            "list(list_item(paragraph(A) admonition[T](x)))",
+        );
+        check(
+            "a:: A\n// c\n.T\nNOTE: x\n",
+            "list(list_item(paragraph(A) admonition[T](x)))",
+        );
+    }
+
+    #[test]
+    fn comment_between_a_title_and_text() {
+        // The title still has nothing to decorate, so it is dropped, and so is
+        // the comment.
+        check(
+            "a:: A\n.T\n// c\nmore\n",
+            "list(list_item(paragraph(A\nmore)))",
+        );
+    }
+
+    #[test]
+    fn thematic_break_then_more_text() {
+        check(
+            "a:: A\n'''\nmore\n",
+            "list(list_item(paragraph(A) thematic_break() paragraph(more)))",
+        );
+    }
+
+    #[test]
+    fn page_break() {
+        check("a:: A\n<<<\n", "list(list_item(paragraph(A) page_break()))");
+    }
+
+    #[test]
+    fn block_image() {
+        check(
+            "a:: A\nimage::x.png[]\n",
+            "list(list_item(paragraph(A) image()))",
+        );
+    }
+
+    #[test]
+    fn markdown_quote() {
+        check(
+            "a:: A\n> q\n",
+            "list(list_item(paragraph(A) quote(paragraph(q))))",
+        );
+    }
+
+    #[test]
+    fn title_above_text_is_dropped() {
+        check("a:: A\n.T\nmore\n", "list(list_item(paragraph(A\nmore)))");
+        check(
+            "a:: A\n.T\n.U\nmore\n",
+            "list(list_item(paragraph(A\nmore)))",
+        );
+        check("a:: A\n.T\n  more\n", "list(list_item(paragraph(A\nmore)))");
+    }
+
+    #[test]
+    fn title_above_a_sibling_is_dropped() {
+        check(
+            "a:: A\n.T\nb:: B\n",
+            "list(list_item(paragraph(A)) list_item(paragraph(B)))",
+        );
+    }
+
+    #[test]
+    fn title_above_nothing_is_dropped() {
+        check("a:: A\n.T\n", "list(list_item(paragraph(A)))");
+        check(
+            "a:: A\n.T\n\nmore\n",
+            "list(list_item(paragraph(A))) paragraph(more)",
+        );
+    }
+
+    #[test]
+    fn title_above_a_delimited_block_is_dropped() {
+        check(
+            "a:: A\n.T\n----\nx\n----\n",
+            "list(list_item(paragraph(A))) listing(x)",
+        );
+    }
+
+    #[test]
+    fn only_the_first_line_is_looked_at() {
+        check(
+            "a:: A\nmore\nNOTE: x\n",
+            "list(list_item(paragraph(A\nmore\nNOTE: x)))",
+        );
+    }
+
+    #[test]
+    fn not_in_an_unordered_list() {
+        check("* A\nNOTE: x\n", "list(list_item(paragraph(A\nNOTE: x)))");
+        check(
+            "* A\n.T\n* x\n",
+            "list(list_item(paragraph(A\n.T)) list_item(paragraph(x)))",
+        );
+    }
+
+    #[test]
+    fn not_below_text_on_a_later_line() {
+        // With no text on the term's line, the text below it is read greedily.
+        check("a::\nNOTE: x\n", "list(list_item(paragraph(NOTE: x)))");
+    }
+
+    #[test]
+    fn section_heading_is_text() {
+        check("a:: A\n== Sec\n", "list(list_item(paragraph(A\n== Sec)))");
+    }
+}
+
+/// A `+` directly below an attribute entry that a continuation reached is a
+/// continuation again (issue #1652, item 4).
+mod attribute_entry_between_continuations {
+    use super::check;
+
+    #[test]
+    fn attaches_the_next_block() {
+        check(
+            "* item\n+\n:foo: bar\n+\ntext {foo}\n",
+            "list(list_item(paragraph(item) paragraph(text bar)))",
+        );
+    }
+
+    #[test]
+    fn after_two_attribute_entries() {
+        check(
+            "* item\n+\n:foo: bar\n:baz: q\n+\ntext {foo}{baz}\n* two\n",
+            "list(list_item(paragraph(item) paragraph(text barq)) list_item(paragraph(two)))",
+        );
+    }
+
+    #[test]
+    fn attaches_a_delimited_block() {
+        check(
+            "* item\n+\n:foo: bar\n+\n----\nx\n----\n",
+            "list(list_item(paragraph(item) listing(x)))",
+        );
+    }
+
+    #[test]
+    fn a_second_adjacent_plus_is_text() {
+        check(
+            "* item\n+\n:foo: bar\n+\n+\ntext {foo}\n",
+            "list(list_item(paragraph(item) paragraph(+\ntext bar)))",
+        );
+    }
+}
+
+/// A description-list term that ends in a colon is never a sibling of a term
+/// with a colon delimiter (issue #1652, item 10).
+mod term_ending_in_a_colon {
+    use super::check;
+
+    #[test]
+    fn five_colons_nest_below_four() {
+        check(
+            "a::: x\nb:::: y\nc::::: z\n",
+            "list(list_item(paragraph(x) list(list_item(paragraph(y) list(list_item(paragraph(z)))))))",
+        );
+    }
+
+    #[test]
+    fn first_item_ending_in_a_colon() {
+        check(
+            "c::::: z\nd:::: w\ne::::: v\n",
+            "list(list_item(paragraph(z)) list_item(paragraph(w) list(list_item(paragraph(v)))))",
+        );
+    }
+
+    #[test]
+    fn semicolon_delimiter_is_unaffected() {
+        check(
+            "a;; x\nb:;; y\n",
+            "list(list_item(paragraph(x)) list_item(paragraph(y)))",
+        );
+    }
+}
+
+/// A description-list item whose own text renders empty records that the text
+/// is there, so a renderer can emit Asciidoctor's empty `<dd><p></p></dd>`
+/// (issue #1641, item 5).
+mod empty_description_text {
+    use crate::{blocks::Block, tests::prelude::*};
+
+    #[test]
+    fn records_the_empty_text() {
+        let doc = Parser::default().parse("a:: {empty}\nb:: c\n");
+
+        let Some(Block::List(list)) = doc.child_blocks().next() else {
+            panic!("expected a list block");
+        };
+
+        let items: Vec<_> = list
+            .child_blocks()
+            .map(|item| item.as_list_item().unwrap())
+            .collect();
+
+        assert_eq!(items.len(), 2);
+        assert!(items[0].has_empty_principal_text());
+        assert_eq!(items[0].child_blocks().count(), 0);
+        assert!(!items[1].has_empty_principal_text());
+    }
+}

@@ -358,11 +358,20 @@ impl<'src> ListItemMarker<'src> {
                 marker: self_marker,
                 source: _,
             } => match other {
+                // A term that ends in a colon is never a sibling with a
+                // colon delimiter, as Asciidoctor's
+                // `DescriptionListSiblingRx` decides: `c::::: z` has the term
+                // `c:` and the delimiter `::::`, so below a `b:::: y` item it
+                // starts a list nested in that item.
                 Self::DefinedTerm {
-                    term: _,
+                    term: other_term,
                     marker: other_marker,
                     source: _,
-                } => self_marker.data() == other_marker.data(),
+                } => {
+                    self_marker.data() == other_marker.data()
+                        && !(other_marker.starts_with(':')
+                            && other_term.original().data().ends_with(':'))
+                }
                 _ => false,
             },
         }

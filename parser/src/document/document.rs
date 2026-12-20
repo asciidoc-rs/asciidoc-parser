@@ -1146,6 +1146,8 @@ mod tests {
 
     #[test]
     fn only_spaces() {
+        // Trailing whitespace is removed from every line before parsing, so a
+        // document holding only spaces is an empty document.
         assert_eq!(
             Parser::default().parse("    "),
             Document {
@@ -1159,8 +1161,8 @@ mod tests {
                     source: Span {
                         data: "",
                         line: 1,
-                        col: 5,
-                        offset: 4
+                        col: 1,
+                        offset: 0
                     },
                 },
                 source: Span {

@@ -1,0 +1,100 @@
+name: Watch Asciidoctor releases
+
+# Once a week, compare the latest stable Asciidoctor release on RubyGems with
+# the release this crate tracks (`ASCIIDOCTOR_VERSION` in `parser/src/lib.rs`).
+# If Asciidoctor has moved ahead, file an issue to track parity with the new
+# release. Prereleases (alpha, beta, rc, …) are ignored.
+#
+# The baseline is read from the source, so once the crate moves to a newer
+# Asciidoctor release (and `ASCIIDOCTOR_VERSION` is bumped), this workflow
+# starts watching for the release after that one. An issue is filed at most
+# once per Asciidoctor version: if one with the same title already exists,
+# open or closed, nothing new is filed.
+
+on:
+  schedule:
+    # Mondays at 14:17 UTC.
+    - cron: "17 14 * * 1"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  issues: write
+
+# One queue for every run, whatever branch or trigger started it, so that a
+# manual run overlapping a scheduled one can't pass the duplicate-issue check
+# before the other has filed its issue.
+concurrency:
+  group: asciidoctor-release-watch
+  cancel-in-progress: false
+
+jobs:
+  check:
+    name: Check for a newer Asciidoctor release
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Compare with latest Asciidoctor release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+
+          tracked=$(sed -nE 's/^pub\(crate\) const ASCIIDOCTOR_VERSION: &str = "([^"]+)";.*/\1/p' parser/src/lib.rs)
+          if [ -z "$tracked" ]; then
+            echo "::error::Could not find ASCIIDOCTOR_VERSION in parser/src/lib.rs"
+            exit 1
+          fi
+          echo "Tracked Asciidoctor version: $tracked"
+
+          # Stable releases only: RubyGems flags prereleases, and the regex
+          # also rejects anything that isn't a plain X.Y.Z number.
+          latest=$(curl -fsSL --retry 3 https://rubygems.org/api/v1/versions/asciidoctor.json \
+            | jq -r '.[] | select(.prerelease == false) | .number' \
+            | grep -E '^[0-9]+\.[0-9]+\.[0-9]+$' \
+            | sort -V | tail -n 1)
+          if [ -z "$latest" ]; then
+            echo "::error::Could not determine the latest Asciidoctor release from RubyGems"
+            exit 1
+          fi
+          echo "Latest stable Asciidoctor release: $latest"
+
+          newest=$(printf '%s\n%s\n' "$tracked" "$latest" | sort -V | tail -n 1)
+          if [ "$latest" = "$tracked" ] || [ "$newest" != "$latest" ]; then
+            echo "✅ asciidoc-parser is tracking the current Asciidoctor release."
+            exit 0
+          fi
+
+          title="Track Asciidoctor $latest for parity"
+          existing=$(gh issue list --state all --limit 100 \
+            --search "\"$title\" in:title" --json number,title \
+            | jq -r --arg t "$title" '.[] | select(.title == $t) | .number' | head -n 1)
+          if [ -n "$existing" ]; then
+            echo "Issue #$existing already tracks Asciidoctor $latest; nothing to do."
+            exit 0
+          fi
+
+          body=$(cat <<EOF
+          Asciidoctor **$latest** has been released. This crate currently tracks Asciidoctor **$tracked** (\`ASCIIDOCTOR_VERSION\` in \`parser/src/lib.rs\`).
+
+          - Release notes: https://github.com/asciidoctor/asciidoctor/releases/tag/v$latest
+          - Changes since $tracked: https://github.com/asciidoctor/asciidoctor/compare/v$tracked...v$latest
+          - Gem: https://rubygems.org/gems/asciidoctor/versions/$latest
+
+          Moving to the new release likely involves:
+
+          - [ ] Reviewing upstream changes for behavior that affects parsing or the parse output
+          - [ ] Re-vendoring the reference test suite under \`ref/asciidoctor/\` from v$latest and updating its README
+          - [ ] Updating the Rust test modules under \`parser/src/tests/asciidoctor_rb/\` to match
+          - [ ] Bumping \`ASCIIDOCTOR_VERSION\` and the version noted in \`README.md\`
+
+          _Filed automatically by the \`${{ github.workflow }}\` workflow._
+          EOF
+          )
+
+          url=$(gh issue create --title "$title" --body "$body")
+          echo "Filed $url"

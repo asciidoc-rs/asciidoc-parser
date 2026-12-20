@@ -133,8 +133,6 @@ mod tests {
             panic!("Unexpected block: {preamble:#?}");
         };
 
-        dbg!(&preamble);
-
         assert_eq!(
             format!("{preamble:#?}"),
             r#"Preamble {
