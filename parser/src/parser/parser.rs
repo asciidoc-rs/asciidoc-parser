@@ -655,21 +655,12 @@ pub struct Parser {
     /// with only a shared reference).
     datetime_context: RefCell<Option<DatetimeContext>>,
 
-    /// The `doctitle` attribute value that goes with the document title,
-    /// paired with that title's fully substituted text: the text a cross
-    /// reference to the document as a whole (`<<#>>`) shows while the
-    /// attribute still holds that value. The attribute carries the title with
-    /// only the header substitutions applied, whether an implicit `= Title`
-    /// line set it (see `doctitle_attribute_value` in `document::header`) or
-    /// its own value supplies the title, which is not what the reference
-    /// shows. Reset at the start of every parse.
-    rendered_doctitle: Option<(String, String)>,
-
-    /// While an AsciiDoc table cell is parsed, the title of the outermost
-    /// document as [`reference_title`](Self::reference_title) gives it (the
-    /// inner `Option` is `None` for a document without a title). `None` outside
-    /// a cell. See [`hide_document_title`](Self::hide_document_title).
-    root_reference_title: Option<Option<String>>,
+    /// The title of the document being parsed, as its header left it: the
+    /// text a cross reference to the document as a whole (`<<#>>`) shows. See
+    /// [`reference_title`](Self::reference_title). `None` until the header
+    /// has been parsed, and for a document without a title. Reset at the
+    /// start of every parse.
+    document_title: Option<String>,
 }
 
 // `Parser` is `Send` (see "Threads" in its docs). Pinned at compile time so a
@@ -812,8 +803,7 @@ impl Default for Parser {
             reference_time: None,
             input_mtime: None,
             datetime_context: RefCell::new(None),
-            rendered_doctitle: None,
-            root_reference_title: None,
+            document_title: None,
         }
     }
 }
@@ -984,7 +974,7 @@ impl Parser {
         // capture so each parse sees a fresh "now"; a parse that never
         // references one does no datetime work.
         *self.datetime_context.borrow_mut() = None;
-        self.rendered_doctitle = None;
+        self.document_title = None;
 
         // Strip a leading UTF-8 byte-order mark (U+FEFF), which is valid but
         // non-content in a UTF-8 document. Left in place it becomes the first
@@ -3336,94 +3326,77 @@ impl Parser {
         // The derived `backend-html5-doctype-*` attribute tracks `doctype`
         // automatically (it is synthesized on lookup), so no refresh is needed.
         self.attribute_values.insert(attr_name, attribute_value);
+
         true
     }
 
-    /// Records the text a cross reference to the whole document shows for the
-    /// document title whose `doctitle` attribute value is `attribute_value`
-    /// (see [`rendered_doctitle`](Self::rendered_doctitle)).
-    pub(crate) fn set_doctitle_reference_text(&mut self, attribute_value: &str, rendered: &str) {
-        self.rendered_doctitle = Some((attribute_value.to_string(), rendered.to_string()));
-    }
-
-    /// The fully substituted document title, when the `doctitle` attribute
-    /// still holds `attribute_value`, the value that goes with the title.
-    /// `None` for a `doctitle` that has been given another value since (by an
-    /// entry in the body, say), which a reference shows as it stands.
-    pub(crate) fn doctitle_reference_text(&self, attribute_value: &str) -> Option<&str> {
-        self.rendered_doctitle
-            .as_ref()
-            .filter(|(value, _)| value == attribute_value)
-            .map(|(_, rendered)| rendered.as_str())
+    /// Called from [`Header::parse()`] with the title of the document, once
+    /// its header has been parsed, for
+    /// [`reference_title`](Self::reference_title) to give out.
+    ///
+    /// The header of an AsciiDoc table cell's nested document does not change
+    /// it: a reference to the document as a whole names the outermost
+    /// document, whatever title the cell gives itself.
+    ///
+    /// [`Header::parse()`]: crate::document::Header::parse
+    pub(crate) fn set_document_title(&mut self, title: Option<&str>) {
+        if self.nested_document_depth == 0 {
+            self.document_title = title.map(str::to_owned);
+        }
     }
 
     /// The title a cross reference to the document as a whole shows: the
-    /// fully substituted title that goes with the `doctitle` attribute's
-    /// value (see [`doctitle_reference_text`]), or that value itself once the
-    /// attribute has been given another. `None` when the document has no
-    /// title.
+    /// document's title, fully substituted, as its header left it. `None`
+    /// when the document has no title.
+    ///
+    /// This is not the `doctitle` attribute, which holds the title with only
+    /// the header substitutions applied, and which an attribute entry in the
+    /// body may change or unset. Neither affects the document's title, which
+    /// is what Asciidoctor shows (`Document#xreftext`).
     ///
     /// Inside an AsciiDoc table cell this is still the title of the outermost
     /// document, which is what such a reference names in Asciidoctor
     /// (`get_root_document`), although the cell does not see that document's
     /// `doctitle` attribute.
-    ///
-    /// [`doctitle_reference_text`]: Self::doctitle_reference_text
-    pub(crate) fn reference_title(&self) -> Option<String> {
-        if let Some(root) = &self.root_reference_title {
-            return root.clone();
-        }
-
-        self.attribute_value("doctitle").as_str().map(|value| {
-            self.doctitle_reference_text(value)
-                .unwrap_or(value)
-                .to_owned()
-        })
+    pub(crate) fn reference_title(&self) -> Option<&str> {
+        self.document_title.as_deref()
     }
 
     /// Hides the title of the enclosing document from the AsciiDoc table cell
-    /// about to be parsed, and returns what
-    /// [`restore_document_title`](Self::restore_document_title) needs to end
-    /// the cell.
+    /// about to be parsed.
     ///
     /// A cell's nested document does not inherit the `doctitle` attribute,
     /// unlike other attributes: Asciidoctor removes it from the enclosing
     /// document while it builds the cell's document, so that the cell has a
     /// title only if it declares one. The attribute is removed and unlocked
-    /// here, so the cell's header may set its own. A `doctitle` hard set
-    /// through the API stays, as it does in Asciidoctor, where it is an
-    /// attribute override that the cell inherits.
+    /// here, so the cell's header may set its own.
+    ///
+    /// A `doctitle` that the API closed to the document is the exception. In
+    /// Asciidoctor it is an attribute override, which the cell inherits as
+    /// the API gave it: a value stays, and an unset or empty one starts the
+    /// cell unset or empty again, whatever title the enclosing document's
+    /// title line has assigned since (see
+    /// [`assign_doctitle`](Self::assign_doctitle)). It stays locked in the
+    /// cell either way.
     ///
     /// The caller restores the attribute and its lock, along with the rest of
     /// the enclosing document's attributes, when the cell ends.
-    pub(crate) fn hide_document_title(&mut self) -> HiddenDocumentTitle {
-        let outermost = self.root_reference_title.is_none();
-        if outermost {
-            self.root_reference_title = Some(self.reference_title());
-        }
-
+    pub(crate) fn hide_document_title(&mut self) {
         let set_by_api = self
-            .attribute_values
+            .baseline_attribute_values
             .get("doctitle")
-            .is_some_and(|value| value.modification_context == ModificationContext::ApiOnly);
+            .filter(|value| value.modification_context == ModificationContext::ApiOnly)
+            .cloned();
 
-        if !set_by_api {
-            self.locked_attribute_names.remove("doctitle");
-            self.attribute_values.remove("doctitle");
-        }
-
-        HiddenDocumentTitle {
-            rendered_doctitle: self.rendered_doctitle.take(),
-            outermost,
-        }
-    }
-
-    /// Ends what [`hide_document_title`](Self::hide_document_title) began.
-    pub(crate) fn restore_document_title(&mut self, hidden: HiddenDocumentTitle) {
-        self.rendered_doctitle = hidden.rendered_doctitle;
-
-        if hidden.outermost {
-            self.root_reference_title = None;
+        match set_by_api {
+            Some(api_value) => {
+                self.attribute_values
+                    .insert("doctitle".to_owned(), api_value);
+            }
+            None => {
+                self.locked_attribute_names.remove("doctitle");
+                self.attribute_values.remove("doctitle");
+            }
         }
     }
 
@@ -3457,6 +3430,40 @@ impl Parser {
 
         self.reset_counter(&attr_name);
         self.attribute_values.insert(attr_name, attribute_value);
+    }
+
+    /// Called from [`Header::parse()`] to assign the `doctitle` attribute a
+    /// value that the header itself derives: the title of a `= Title` line,
+    /// or the `title` attribute's value at the end of a header that has no
+    /// title line and leaves `doctitle` unset.
+    ///
+    /// The assignment is the processor's own, not an attribute entry's, so no
+    /// lock stops it: Asciidoctor writes the attribute directly
+    /// (`doc_attrs['doctitle'] = …`), whether or not it is locked. Nor does
+    /// the assignment lift a lock. A `doctitle` that the API left unset or
+    /// empty, and closed to the document, takes the derived value and stays
+    /// closed, so an entry for it further down is still rejected.
+    ///
+    /// [`Header::parse()`]: crate::document::Header::parse
+    pub(crate) fn assign_doctitle(&mut self, value: InterpretedValue) {
+        let (modification_context, silent_when_locked) = self
+            .attribute_values
+            .get("doctitle")
+            .map_or((ModificationContext::Anywhere, false), |existing| {
+                (existing.modification_context, existing.silent_when_locked)
+            });
+
+        self.reset_counter("doctitle");
+
+        self.attribute_values.insert(
+            "doctitle".to_owned(),
+            AttributeValue {
+                allowable_value: AllowableValue::Any,
+                modification_context,
+                silent_when_locked,
+                value,
+            },
+        );
     }
 
     /// Called from [`Header::parse()`] for a value that is derived from a
@@ -3777,30 +3784,6 @@ impl Parser {
     ///
     /// [counter]: https://docs.asciidoctor.org/asciidoc/latest/attributes/counters/
     pub(crate) fn counter(&self, name: &str, seed: Option<&str>) -> String {
-        self.counter_impl(name, seed, false).0
-    }
-
-    /// Like [`counter`](Self::counter), but also reports whether the
-    /// returned value was advanced from the counter's own **persisted**
-    /// state (`true`) — a prior counter value, or a plain document attribute
-    /// of the same name — rather than freshly derived from `seed` or the
-    /// `"1"` default (`false`).
-    ///
-    /// A caller splicing this value into text that must stay free of
-    /// [`MASKED_PIECE_PLACEHOLDER`](crate::attributes::element_attribute::MASKED_PIECE_PLACEHOLDER)-shaped
-    /// bytes it did not itself write needs this distinction: `seed` (from
-    /// `{counter:name:seed}`) is a slice of the caller's own already-escaped
-    /// haystack, so a value derived from it needs no further escaping — but
-    /// persisted state was never escaped for *this* haystack. It may be an
-    /// ordinary document attribute (`:name: value`) set anywhere, or this
-    /// same counter's own value from an earlier, unrelated reference
-    /// elsewhere in the document — either way, its bytes did not pass
-    /// through the tokener guarding the text this call is splicing into.
-    pub(crate) fn counter_reporting_provenance(
-        &self,
-        name: &str,
-        seed: Option<&str>,
-    ) -> (String, bool) {
         self.counter_impl(name, seed, false)
     }
 
@@ -3815,7 +3798,7 @@ impl Parser {
     /// reads back as its latest counter value (unlike a plain inline
     /// `{counter:…}`, which leaves the locked value in place).
     pub(crate) fn counter_for_caption(&self, name: &str, seed: Option<&str>) -> String {
-        self.counter_impl(name, seed, true).0
+        self.counter_impl(name, seed, true)
     }
 
     /// Advances the `name` counter and returns its new value. `seed` supplies
@@ -3841,16 +3824,7 @@ impl Parser {
     ///   mirrors Asciidoctor's `Document#counter`, which advances `@counters`
     ///   but leaves `@attributes` untouched while the attribute is
     ///   `attribute_locked?`.
-    ///
-    /// Returns the advanced value alongside whether it was derived from
-    /// persisted state (see
-    /// [`counter_reporting_provenance`](Self::counter_reporting_provenance)).
-    fn counter_impl(
-        &self,
-        name: &str,
-        seed: Option<&str>,
-        commit_when_locked: bool,
-    ) -> (String, bool) {
+    fn counter_impl(&self, name: &str, seed: Option<&str>, commit_when_locked: bool) -> String {
         let use_private_state = !commit_when_locked && self.attribute_is_locked(name);
         self.advance_counter(name, seed, use_private_state)
     }
@@ -3868,7 +3842,7 @@ impl Parser {
     /// entry for the same name still resets the sequence (see
     /// [`reset_counter`](Self::reset_counter)).
     pub(crate) fn private_counter(&self, name: &str, seed: Option<&str>) -> String {
-        self.advance_counter(name, seed, true).0
+        self.advance_counter(name, seed, true)
     }
 
     /// Forgets the running value of the `name` counter, for an explicit
@@ -3879,12 +3853,7 @@ impl Parser {
         self.locked_counter_values.borrow_mut().remove(name);
     }
 
-    fn advance_counter(
-        &self,
-        name: &str,
-        seed: Option<&str>,
-        use_private_state: bool,
-    ) -> (String, bool) {
+    fn advance_counter(&self, name: &str, seed: Option<&str>, use_private_state: bool) -> String {
         // The value to advance from: the private running state first (only
         // populated when it is in use), otherwise the current readable value of
         // the attribute (which, for an unlocked counter, already reflects the
@@ -3898,8 +3867,6 @@ impl Parser {
             InterpretedValue::Value(current) if !current.is_empty() => Some(current.clone()),
             _ => None,
         });
-
-        let from_persisted_state = current.is_some();
 
         let next = match current {
             Some(current) => next_counter_value(&current),
@@ -3922,7 +3889,7 @@ impl Parser {
                 .insert(name.to_string(), next.clone());
         }
 
-        (next, from_persisted_state)
+        next
     }
 
     /// Reports whether `name` currently resolves to an attribute that is
@@ -4113,19 +4080,6 @@ pub(crate) fn remap_attr_name<N: AsRef<str>>(raw_attr_name: N) -> String {
 
     // Some attribute names have aliases. Remap to the primary name.
     alias_attr_name(attr_name)
-}
-
-/// What [`Parser::hide_document_title`] set aside for the duration of an
-/// AsciiDoc table cell.
-pub(crate) struct HiddenDocumentTitle {
-    /// The enclosing document's rendered-title record (see
-    /// `Parser::rendered_doctitle`), which the cell's own title replaces
-    /// while the cell is parsed.
-    rendered_doctitle: Option<(String, String)>,
-
-    /// Whether the cell is not itself inside another cell, so that ending it
-    /// leaves the outermost document.
-    outermost: bool,
 }
 
 /// Document attributes that are *flexible*: an API-supplied *set* value is

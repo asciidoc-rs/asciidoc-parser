@@ -309,26 +309,21 @@ mod doctitle {
 
     #[test]
     fn a_reference_to_the_whole_document_still_shows_the_converted_title() {
-        // Not the attribute's `Doc *Title*`. (Asciidoctor keeps the
-        // `<strong>` too; the crate's reference text is sanitized to plain
-        // text, as it was before.)
+        // Not the attribute's `Doc *Title*`: the title as converted, markup
+        // and all, as in Asciidoctor.
         let doc = Parser::default().parse("= Doc *Title*\n\n<<#>>");
-
-        assert_eq!(rendered(&doc), [r##"<a href="#">Doc Title</a>"##]);
-    }
-
-    #[test]
-    fn a_doctitle_entry_overriding_the_title_is_shown_converted_too() {
-        // The entry's value is the title once the title substitutions have
-        // been applied to it, and that is what the reference shows (sanitized,
-        // as above). The attribute keeps the value as typed.
-        let doc =
-            Parser::default().parse("= Doc *Title*\n:doctitle: *Other* (C)\n\n<<#>> {doctitle}");
 
         assert_eq!(
             rendered(&doc),
-            [r##"<a href="#">Other &#169;</a> *Other* &#169;"##]
+            [r##"<a href="#">Doc <strong>Title</strong></a>"##]
         );
+    }
+
+    #[test]
+    fn a_doctitle_entry_overriding_the_title_is_shown_as_it_stands() {
+        let doc = Parser::default().parse("= Doc *Title*\n:doctitle: Other\n\n<<#>> {doctitle}");
+
+        assert_eq!(rendered(&doc), [r##"<a href="#">Other</a> Other"##]);
     }
 
     #[test]
