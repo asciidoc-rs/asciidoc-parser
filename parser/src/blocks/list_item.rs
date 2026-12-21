@@ -982,16 +982,6 @@ fn extend_metadata_past_empty_lines<'src>(
             ext_anchor = more_maw.item.anchor;
             ext_anchor_reftext = more_maw.item.anchor_reftext;
             ext_anchor_reftext_is_last = more_maw.item.anchor_reftext_is_last;
-        } else if more_maw
-            .item
-            .attrlist
-            .as_ref()
-            .is_some_and(|attrlist| attrlist.named_attribute("reftext").is_some())
-            && ext_attrlist.is_none()
-        {
-            // A `reftext` attribute below an earlier anchor's reftext comes
-            // last, so it wins.
-            ext_anchor_reftext_is_last = false;
         }
 
         if ext_attrlist.is_none() {
