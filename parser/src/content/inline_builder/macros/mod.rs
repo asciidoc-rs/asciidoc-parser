@@ -735,17 +735,23 @@ pub(crate) fn apply_macro_side_effects(
 /// The **asset** side effects alone — [`image::apply_image_side_effects`],
 /// then [`links::apply_link_side_effects`], in the family order
 /// [`apply_macro_side_effects`] composes them in — without registering a
-/// single id: no inline anchor, `[#id]` span or bibliography entry enters the
-/// reference catalog, and no duplicate-id warning is raised.
+/// single id: no inline anchor or bibliography entry enters the reference
+/// catalog, and no duplicate-id warning is raised.
 ///
 /// "Assets" in Asciidoctor's own sense: the images and links that its
 /// `catalog_assets` option catalogs, which Asciidoctor registers while it
 /// *converts* inline text. An inline id, by contrast, it registers while it
 /// *parses* the few blocks that scan for one (paragraphs, list items,
-/// description-list terms), so a content it only converts catalogs its assets
-/// and none of its ids. The document title is such a content, and the one
-/// that calls this (`Header::parse`): `= [[a]]T image:a.png[]` catalogs
-/// `a.png` and leaves `a` free for a body anchor.
+/// description-list terms, table cells), so a content it only converts
+/// catalogs its assets and none of its ids. The document title is such a
+/// content, committed through this by `Header::parse`: `= [[a]]T image:a.png[]`
+/// catalogs `a.png` and leaves `a` free for a body anchor. A section title, a
+/// block title and a single-quoted block attribute value are others. They go
+/// through
+/// [`SubstitutionGroup::apply_without_ids`](crate::content::SubstitutionGroup::apply_without_ids),
+/// whose replay registers no anchor ([`anchors::CatalogedAnchors::Nothing`])
+/// and so amounts to this: its bibliography pass finds nothing, since a
+/// bibliography anchor is recognized only in a bibliography entry's own text.
 pub(crate) fn apply_asset_side_effects(
     nodes: &[InlineNode<'_>],
     parser: &Parser,

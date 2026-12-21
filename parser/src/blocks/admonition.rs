@@ -215,6 +215,7 @@ impl<'src> AdmonitionBlock<'src> {
             title: None,
             anchor: None,
             anchor_reftext: None,
+            anchor_reftext_is_last: false,
             attrlist: metadata.attrlist.clone(),
             source: content_start,
             block_start: content_start,

@@ -39,7 +39,9 @@ use crate::{
             user_home_default,
         },
         is_datetime_attribute,
-        preprocessor::{SharedIncludeBudget, preprocess, trim_trailing_whitespace_per_line},
+        preprocessor::{
+            SharedIncludeBudget, preprocess, ruby_to_i, trim_trailing_whitespace_per_line,
+        },
         safe_mode::masked_doc_path,
     },
     warnings::{Warning, WarningKind},
@@ -253,8 +255,11 @@ pub struct Parser {
     /// count.
     pub(crate) last_part_number: u32,
 
-    /// Saved copy of sectnumlevels at end of document header.
-    pub(crate) sectnumlevels: usize,
+    /// The `sectnumlevels` depth in effect, as
+    /// [`resolve_sectnumlevels`](Self::resolve_sectnumlevels) reads it: cached
+    /// at the end of the document header and refreshed by a body assignment.
+    /// Signed, since a negative value is kept as it is.
+    pub(crate) sectnumlevels: i64,
 
     /// Section type of outermost section. (Used to determine whether to number
     /// child sections as a normal section or appendix.)
@@ -269,18 +274,20 @@ pub struct Parser {
     /// restored around each section body.
     pub(crate) enclosing_special_section_numbered: Option<bool>,
 
-    /// One entry per component in the section number of the section whose
-    /// body is being parsed (empty at the top of a document or nested
-    /// document, and inside a level-0 part): `true` where the ancestor that
-    /// contributes that component is numbered, `false` where it is not.
+    /// The number that a numbered section in the body being parsed extends
+    /// with its own numeral: the number of the section whose body it is (empty
+    /// at the top of a document or nested document, and inside a level-0
+    /// part).
     ///
     /// A section's number has one more component than its parent's, or just
     /// one when it is a level-1 section or its parent is the document,
     /// regardless of how many heading levels it skips (mirroring Asciidoctor's
     /// `Section#sectnum`). A component contributed by an unnumbered ancestor
     /// (one written before `sectnums` was set) is left blank, as Asciidoctor
-    /// does (`.1.`). Saved and restored around each section body.
-    pub(crate) enclosing_section_numbered: Vec<bool>,
+    /// does (`.1.`). The components are the ancestors' own numerals, which are
+    /// not always their ordinals: a chapter's comes from the `chapter-number`
+    /// counter. Saved and restored around each section body.
+    pub(crate) enclosing_section_number: SectionNumber,
 
     /// True while parsing the direct block children of a section that carries
     /// the `bibliography` style.
@@ -783,7 +790,7 @@ impl Default for Parser {
             sectnumlevels: 3,
             topmost_section_type: SectionType::Normal,
             enclosing_special_section_numbered: None,
-            enclosing_section_numbered: Vec::new(),
+            enclosing_section_number: SectionNumber::default(),
             parsing_bibliography_section_body: false,
             in_delimited_block: false,
             in_bibliography_list_item: Cell::new(false),
@@ -1519,12 +1526,15 @@ impl Parser {
     /// heading in scope (see the include directive's `leveloffset` option and
     /// the `:leveloffset:` attribute entry). Relative assignments (`+N` / `-N`)
     /// are resolved to an absolute value when the attribute is set (see
-    /// [`resolve_leveloffset_assignment`](Self::resolve_leveloffset_assignment)),
-    /// so the stored value is always a plain integer; a non-integer or unset
-    /// value yields an offset of `0`.
+    /// [`resolve_leveloffset_assignment`](Self::resolve_leveloffset_assignment)).
+    ///
+    /// The value is read as Asciidoctor reads it, with Ruby's `String#to_i`
+    /// (see [`leveloffset_to_i32`]): `1abc` is an offset of `1`, and a value
+    /// with no leading integer, an empty value, or an unset attribute is an
+    /// offset of `0`.
     pub(crate) fn level_offset(&self) -> i32 {
         match &*self.attribute_value("leveloffset") {
-            InterpretedValue::Value(v) => v.trim().parse::<i32>().unwrap_or(0),
+            InterpretedValue::Value(v) => leveloffset_to_i32(v),
             _ => 0,
         }
     }
@@ -1702,46 +1712,45 @@ impl Parser {
 
     /// Resolves a `leveloffset` assignment value, converting a relative form
     /// (`+N` / `-N`) into the absolute value it produces given the
-    /// `leveloffset` currently in effect. Absolute values, and values that
-    /// aren't a signed integer, are returned unchanged.
+    /// `leveloffset` currently in effect. Absolute values are returned
+    /// unchanged.
     ///
     /// This mirrors Asciidoctor, where a relative `leveloffset` accumulates on
     /// top of the offset already in effect. That accumulation is what lets the
     /// offsets of nested includes compose: each `include::[leveloffset=+1]`
     /// (and its `:leveloffset: +1` wrapper) shifts headings one level further
     /// down relative to wherever the surrounding content already sits.
+    ///
+    /// As in Asciidoctor, the delta is whatever follows the sign, read with
+    /// Ruby's `String#to_i`: `+1abc` adds `1`, `+x` adds `0`, and `+-1`
+    /// subtracts `1`.
     fn resolve_leveloffset_assignment(&self, value: InterpretedValue) -> InterpretedValue {
         let InterpretedValue::Value(ref v) = value else {
             return value;
         };
 
-        // Only a leading `+`/`-` marks a relative assignment; anything else
-        // (an absolute value, or a non-numeric value) is stored unchanged.
+        // Only a leading `+`/`-` marks a relative assignment; anything else is
+        // an absolute value, stored unchanged.
+        //
+        // The running offset is a valid `i32`, so widening it to `i64` leaves
+        // room for any `i32`-sized delta (including `2147483648`, the magnitude
+        // of `-2147483648`); the saturating arithmetic guards the (already
+        // absurd) case of a delta near `i64::MIN/MAX`, and the result is
+        // clamped back into the `i32` the attribute stores. This keeps a
+        // pathological offset from overflowing — which would panic in debug
+        // builds and wrap in release builds — rather than imposing a real bound
+        // the syntax does not otherwise impose.
         let trimmed = v.trim();
-        if !trimmed.starts_with(['+', '-']) {
+        let current = i64::from(self.level_offset());
+        let resolved = if let Some(delta) = trimmed.strip_prefix('+') {
+            current.saturating_add(ruby_to_i(delta))
+        } else if let Some(delta) = trimmed.strip_prefix('-') {
+            current.saturating_sub(ruby_to_i(delta))
+        } else {
             return value;
-        }
+        };
 
-        // Parse the whole signed value as `i64` so the extreme relative delta
-        // `-2147483648` (whose magnitude exceeds `i32::MAX`) is still read as
-        // itself rather than failing and being stored as an absolute value.
-        match trimmed.parse::<i64>() {
-            // The running offset is a valid `i32`, so widening it to `i64`
-            // makes the accumulation itself infallible; `saturating_add` then
-            // guards the (already absurd) case of a delta near `i64::MIN/MAX`,
-            // and the result is clamped back into the `i32` the attribute
-            // stores. This keeps a pathological offset from overflowing —
-            // which would panic in debug builds and wrap in release builds —
-            // rather than imposing a real bound the syntax does not otherwise
-            // impose.
-            Ok(delta) => InterpretedValue::Value(
-                (self.level_offset() as i64)
-                    .saturating_add(delta)
-                    .clamp(i32::MIN as i64, i32::MAX as i64)
-                    .to_string(),
-            ),
-            Err(_) => value,
-        }
+        InterpretedValue::Value(saturate_to_i32(resolved).to_string())
     }
 
     /// Resolves a `leveloffset` assignment (see
@@ -1761,8 +1770,10 @@ impl Parser {
     ) -> InterpretedValue {
         let value = self.resolve_leveloffset_assignment(value);
 
+        // Read the value as `level_offset` will, so the warning reports the
+        // offset that headings actually receive.
         if let InterpretedValue::Value(ref v) = value
-            && let Ok(offset) = v.trim().parse::<i32>()
+            && let offset = leveloffset_to_i32(v)
             && !leveloffset_admits_any_heading(offset)
         {
             warnings.push(Warning::new(
@@ -3703,14 +3714,31 @@ impl Parser {
         self.attribute_values.insert(attr_name, attribute_value);
 
         if refresh_sectnumlevels {
-            self.sectnumlevels = self
-                .attribute_value("sectnumlevels")
-                .as_str()
-                .and_then(|s| s.parse::<usize>().ok())
-                .unwrap_or(3);
+            self.sectnumlevels = self.resolve_sectnumlevels();
         }
 
         true
+    }
+
+    /// Resolves the `sectnumlevels` depth from the current attribute state:
+    /// the deepest section level whose heading shows its number.
+    ///
+    /// Asciidoctor's HTML converter compares a heading's level against
+    /// `(attrs['sectnumlevels'] || 3).to_i` (`convert_section` and
+    /// `convert_outline` in `lib/asciidoctor/converter/html5.rb`), so a set
+    /// value is coerced as Ruby's `String#to_i` would: its leading integer,
+    /// after any leading whitespace (`2abc` and ` 2` read as 2), or 0 when it
+    /// has none (an empty value, or `abc`). A negative value is kept as it is,
+    /// and like 0 shows no number at any section level this crate numbers; in
+    /// Asciidoctor the two differ only for a book part's heading, which 0 still
+    /// numbers when `partnums` is set. Only an unset attribute falls back to
+    /// the default of 3.
+    pub(crate) fn resolve_sectnumlevels(&self) -> i64 {
+        match &*self.attribute_value("sectnumlevels") {
+            InterpretedValue::Value(value) => super::preprocessor::ruby_to_i(value),
+            InterpretedValue::Set => 0,
+            InterpretedValue::Unset => 3,
+        }
     }
 
     /// Removes the `title` attribute once the header has been parsed (and the
@@ -3774,43 +3802,43 @@ impl Parser {
         }
     }
 
-    /// Assign the next section number with the given number of components
-    /// (`depth`).
-    pub(crate) fn assign_section_number(&mut self, depth: usize) -> SectionNumber {
+    /// Advances the ordinal of a section whose number has `depth` components
+    /// among its siblings, and returns it.
+    pub(crate) fn assign_section_ordinal(&mut self, depth: usize) -> usize {
+        let ordinals = self.section_ordinals();
+        ordinals.assign_next_number(depth);
+        ordinals.components.last().copied().unwrap_or_default()
+    }
+
+    /// Records that a section whose number would have `depth` components does
+    /// not advance its siblings' ordinal: one that is not numbered, or a
+    /// chapter, which takes its numeral from the `chapter-number` counter
+    /// instead.
+    ///
+    /// The counter at `depth` keeps the previous sibling's value; the
+    /// components below it are dropped, so the section's own subsections start
+    /// again at `1`. Mirrors Asciidoctor's per-parent `next_section_ordinal`,
+    /// which only such a section leaves alone.
+    pub(crate) fn skip_section_number(&mut self, depth: usize) {
+        let ordinals = self.section_ordinals();
+        ordinals.components.truncate(depth);
+        ordinals.components.resize(depth, 0);
+    }
+
+    /// The ordinals of the sections enclosing the one being parsed, one per
+    /// component of its number: the most recent sibling's at each depth.
+    /// Inside an appendix, they are the appendix's own.
+    fn section_ordinals(&mut self) -> &mut SectionNumber {
         match self.topmost_section_type {
-            SectionType::Appendix => {
-                self.last_appendix_section_number.assign_next_number(depth);
-                self.last_appendix_section_number.clone()
-            }
+            SectionType::Appendix => &mut self.last_appendix_section_number,
 
             // `topmost_section_type` is only ever `Normal` or `Appendix`: a
             // discrete heading never becomes the topmost section type (see
             // `SectionBlock::parse`). `Discrete` therefore cannot reach this
             // point, so it is folded in with `Normal` rather than carried as a
             // separate, untestable arm.
-            SectionType::Normal | SectionType::Discrete => {
-                self.last_section_number.assign_next_number(depth);
-                self.last_section_number.clone()
-            }
-        }
-    }
-
-    /// Records that a section whose number would have `depth` components is
-    /// not numbered.
-    ///
-    /// An unnumbered section does not advance its siblings' ordinal, so the
-    /// counter at `depth` keeps the previous sibling's value; the components
-    /// below it are dropped, so the section's own subsections start again at
-    /// `1`. Mirrors Asciidoctor's per-parent `next_section_ordinal`, which
-    /// only an unnumbered section leaves alone.
-    pub(crate) fn skip_section_number(&mut self, depth: usize) {
-        let number = match self.topmost_section_type {
-            SectionType::Appendix => &mut self.last_appendix_section_number,
             SectionType::Normal | SectionType::Discrete => &mut self.last_section_number,
-        };
-
-        number.components.truncate(depth);
-        number.components.resize(depth, 0);
+        }
     }
 
     /// Resolves a [counter] of the given `name`, advancing it to the next value
@@ -3994,6 +4022,22 @@ impl Parser {
                 }
         })
     }
+}
+
+/// Reads a `leveloffset` value as an offset, the way Asciidoctor does: with
+/// Ruby's `String#to_i` (see [`ruby_to_i`]), which takes the leading integer
+/// after any leading whitespace and yields `0` when there is none. So `1abc`
+/// reads as `1`, ` 1` as `1`, and `abc` or an empty value as `0`.
+///
+/// Ruby's integers are unbounded; a value beyond the range of `i32` saturates
+/// to `i32::MIN`/`i32::MAX` (by sign) rather than wrapping or reading as `0`.
+fn leveloffset_to_i32(value: &str) -> i32 {
+    saturate_to_i32(ruby_to_i(value))
+}
+
+/// Narrows `value` to `i32`, saturating at `i32::MIN`/`i32::MAX`.
+fn saturate_to_i32(value: i64) -> i32 {
+    i32::try_from(value).unwrap_or(if value < 0 { i32::MIN } else { i32::MAX })
 }
 
 /// Whether a `leveloffset` of `offset` leaves at least one syntactic heading
