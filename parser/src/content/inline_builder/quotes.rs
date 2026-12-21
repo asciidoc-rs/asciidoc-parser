@@ -1138,7 +1138,7 @@ fn match_level<'src>(
         reopening_matches(
             sub,
             nodes,
-            (s, pieces),
+            pieces,
             (&haystack, prefix),
             (&mut MatchScan::new(sub, &haystack), &accept),
             parser,
@@ -1244,7 +1244,7 @@ fn may_host_reopening(node: &InlineNode<'_>, sub: &QuoteSub) -> bool {
 fn reopening_matches<'src>(
     sub: &QuoteSub,
     nodes: &[InlineNode<'src>],
-    (s, pieces): (&str, &[Piece]),
+    pieces: &[Piece],
     (haystack, prefix): (&str, usize),
     (scan, accept): (
         &mut MatchScan<'_>,
@@ -1260,6 +1260,9 @@ fn reopening_matches<'src>(
 
     // Nothing at this level before `resume` can start a match.
     let mut resume = 0usize;
+
+    // The last closing-delimiter search: where it started, and what it found.
+    let mut closer_cache: Option<(usize, usize)> = None;
 
     for piece in pieces {
         let Some(node @ InlineNode::Styled(host)) = nodes.get(piece.node_index) else {
@@ -1279,7 +1282,12 @@ fn reopening_matches<'src>(
         }
 
         // An ordinary match covering the host starts before it, so it wins.
-        if next.as_ref().is_some_and(|m| m.full.start < end) {
+        // What counts is where its construct starts, not its kept boundary
+        // character: in `***a***b*`, the ordinary `*b*` keeps the host's own
+        // placeholder as its boundary, but its delimiter follows the host, so
+        // the opener inside the host comes first, as it does in Asciidoctor's
+        // left-to-right pass (`<strong><strong>a</strong>*b</strong>`).
+        if next.as_ref().is_some_and(|m| m.construct_start() < end) {
             continue;
         }
 
@@ -1291,23 +1299,34 @@ fn reopening_matches<'src>(
         // can close on: once the lazy body has run past the host's own end,
         // nothing but [`next_closer`]'s conditions can stop it. With none
         // left, no later host can close either.
-        let Some(closer) = next_closer(sub, haystack, close, prefix + end) else {
-            break;
+        //
+        // Whether a position can close depends on that position alone, and
+        // hosts are visited left to right, so the last search's answer still
+        // holds for any later host that ends at or before it. Reusing it keeps
+        // a run of hosts that all fail below (`[.r]###a## ` repeated, then
+        // `z#`) from searching the same stretch once per host.
+        let min = prefix + end;
+
+        let closer = match closer_cache {
+            Some((from, found)) if from <= min && found >= min => found,
+            _ => {
+                let Some(found) = next_closer(sub, haystack, close, min) else {
+                    break;
+                };
+
+                closer_cache = Some((min, found));
+                found
+            }
         };
 
         let closer = closer - prefix;
         let closed = closer + close.len();
 
-        // The delimiter must be this level's own text, which it always is in
-        // practice (an entity's bytes hold no closing delimiter a pattern
-        // accepts); anything else is left alone rather than cut.
-        if closed > s.len()
-            || overlapping_pieces(pieces, &(closer..closed))
-                .iter()
-                .any(|p| p.atomic)
-        {
-            continue;
-        }
+        // The delimiter is always this level's own text: the haystack is the
+        // match string with a context character in front of it only, and no
+        // atomic piece (an entity) holds a closing delimiter the pattern
+        // accepts — the one delimiter an entity can hold is the `#` of `&#…;`,
+        // which a word character follows, so no constrained match ends on it.
 
         let escaped = matches!(child.kind, QuoteMatchKind::Unescape);
 
@@ -1957,6 +1976,19 @@ pub(crate) struct QuoteMatch {
 }
 
 impl QuoteMatch {
+    /// Where the construct itself starts: past the kept boundary character an
+    /// ordinary match begins with, which belongs to the text before it.
+    fn construct_start(&self) -> usize {
+        match &self.kind {
+            QuoteMatchKind::Wrap {
+                keep_literal: None,
+                construct,
+                ..
+            } => construct.start,
+            _ => self.full.start,
+        }
+    }
+
     /// Maps every range in this match out of the
     /// [`haystack`](LevelContext::haystack) it was found in and back into the
     /// level's own match string (see [`LevelContext::unshift`]).
@@ -6746,6 +6778,22 @@ mod tests {
             // The reopening match wins over an ordinary one it overlaps, and
             // the scan resumes where it ends.
             ("***a** *b* c", "<strong><strong>a</strong> *b</strong> c"),
+            // An ordinary match whose kept boundary is the host's own
+            // placeholder still starts after the host, so the opener inside
+            // it comes first.
+            ("***a***b*", "<strong><strong>a</strong>*b</strong>"),
+            ("x ***a***b* c", "x <strong><strong>a</strong>*b</strong> c"),
+            // So does an escaped match after the host, which starts at its
+            // backslash.
+            ("***a** \\*b*", "<strong><strong>a</strong> \\*b</strong>"),
+            (
+                "***a** \\[.r]*b*",
+                "<strong><strong>a</strong> \\[.r]*b</strong>",
+            ),
+            (
+                "***a** \\*b* c*",
+                "<strong><strong>a</strong> \\*b</strong> c*",
+            ),
             (
                 "***a** b* *c*",
                 "<strong><strong>a</strong> b</strong> <strong>c</strong>",
@@ -6899,5 +6947,24 @@ mod tests {
                 time
             });
         }
+
+        // Hosts that each find the same distant closer and are then rejected
+        // (a `<mark>` would close inside the host's `</span>`): the closer
+        // search is not repeated per host. Each unit's lone ` #` is a `#`
+        // that cannot close (it follows a space), so a search repeated per
+        // host would stop at every later unit on its way to `z#`.
+        assert_roughly_linear("repeated rejected hosts", 5_000, |units| {
+            let (doc, time) = timed_parse(&format!("{}z#", "[.r]###a## # ".repeat(units)));
+
+            let html = doc
+                .child_blocks()
+                .next()
+                .and_then(|block| block.rendered_content())
+                .unwrap_or_default();
+
+            assert!(html.matches(r#"<span class="r">"#).count() >= units);
+
+            time
+        });
     }
 }
