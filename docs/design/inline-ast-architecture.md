@@ -228,12 +228,13 @@ built alongside it (`tokened_bracket`/`tokened_text`). A `Piece` table one layer
 re-scanning; extending that property down through `Attrlist::parse`'s own split was considered
 and rejected, for two reasons that don't show up at the call site:
 
-- **`Attrlist::parse` re-substitutes attribute references over the tokened text** whenever it
-  holds a `{` and a `}` — and that changes byte offsets. A `subs=` list naming `macros` without
-  `attributes` reaches this step with every reference still unresolved, so the inner
-  substitution expands them *after* `tokened_bracket` has already written its placeholder,
-  moving every following occurrence. Ordinal (positional) restoration is indifferent to this; a
-  byte-offset table is not.
+- **`Attrlist::parse` used to re-substitute attribute references over the tokened text**
+  whenever it held a `{` and a `}`, which changed byte offsets: a `subs=` list naming `macros`
+  without `attributes` reached this step with every reference unresolved, so the inner
+  substitution expanded them *after* `tokened_bracket` had written its placeholder, moving
+  every following occurrence. That pass is gone — Asciidoctor never runs one over an inline
+  macro's attribute list, and every tokened call site now parses through
+  `Attrlist::parse_substituted` — so this reason no longer applies on its own.
 - **A parsed attribute's value is not a slice of the text that was split at all.**
   `ElementAttribute::parse` skips whitespace, strips the name/quotes, unescapes `\"`, and
   trims — none of it reported back — so remapping tokened-text coordinates into value
@@ -259,38 +260,17 @@ restored ranges it records stay in the coordinates of the string it is building,
 `untranslated_value`/`computed_value_children` on the runs between occurrences — so a
 document's own copy of a reserved codepoint round-trips to the output as written.
 
-The tokener's copy is not the only way bytes enter a tokened text, though, and the second way is
-the first bullet above: `Attrlist::parse` re-substitutes attribute references over the text
-handed to it, *after* the tokener escaped its copy, so a `subs=` list naming `macros` without
-`attributes` expands a reference whose value the tokener never saw. Escaping is therefore
-applied at **both** points of entry rather than at the tokener alone. The tokened call sites —
-`bracket_attrlist`'s third path (`image.rs`), the cross-reference family's two `tokened_text`
-parses (`xref.rs`), and the link families' display-text list through
-`extract_attributes_from_text` — parse through `Attrlist::parse_tokened`, which runs that inner
-substitution under `SplicedValueEscaping::MaskedPieceBytes`; the replacer performing the splice
-(`AttributeReplacer`, `substitution_step.rs`) then escapes each resolved value as it writes it.
-Because a `Replacer` only ever writes replacement text and never touches the haystack around a
-match, the tokener's own already-escaped bytes are left alone and nothing is escaped twice — and
-because the flag is per-call, the same substitution over ordinary never-tokened prose (which has
-no such invariant, and whose readers never unescape) goes on splicing verbatim. One write is
-deliberately left verbatim even under the tokened flag, because its bytes are the haystack's
-own: the literal `{name}` an `attribute-missing=skip`/`warn` reference keeps.
-
-A `counter`/`counter2` directive's displayed value is not so uniform, and splits on where that
-value came from (`Parser::counter_reporting_provenance`). Freshly derived from *this* call's own
-`seed` (or the `"1"` default) it is verbatim too, for the same reason: a slice of the
-already-escaped expression, free to hold a genuine placeholder the tokener wrote between the
-braces. But a counter with an existing value advances from **persisted** state instead — a
-plain document attribute of the same name (`:name: value`), or this same counter's own value
-from an earlier, unrelated reference elsewhere in the document — and persisted state was never
-escaped for *this* haystack. That value gets exactly the escape a resolved reference's value
-does, caught by Greptile's review of the PR that introduced this mechanism after the initial
-version escaped only the resolved-reference path and left every counter write verbatim
-regardless of provenance.
-
-Ordinal restoration is what makes escaping-at-the-splice sufficient where a byte-offset table
-would still fail: escaping a spliced value changes its length, but it changes neither the count
-nor the order of the placeholder occurrences the tokener wrote, which is all the walk reads.
+The tokener's copy is the only way bytes enter a tokened text. The tokened call sites —
+`bracket_attrlist` (`image.rs`), the cross-reference family's two `tokened_text` parses
+(`xref.rs`), and the link families' display-text list through `extract_attributes_from_text`
+— parse through `Attrlist::parse_substituted`, which runs no attribute-reference substitution
+of its own: Asciidoctor splits every inline macro's attribute list with a bare
+`AttributeList#parse`, so the content-level attributes step (which runs before the tokener
+copies anything) is the only one that expands a reference there. An earlier design ran a second
+substitution inside the bracket parse and escaped each value it spliced
+(`SplicedValueEscaping::MaskedPieceBytes`, with a counter-provenance split for
+`{counter:…}`); it was retired together with that pass, which also double-expanded an escaped
+`\{name}` and expanded references a `subs=` list had excluded.
 
 ## 4. Cross-reference and title resolution
 

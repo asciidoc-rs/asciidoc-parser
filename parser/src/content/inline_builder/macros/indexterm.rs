@@ -639,11 +639,14 @@ fn shown_macro_term(arg: String, parser: &Parser) -> String {
         return arg;
     }
 
-    // Parsed over the normalized copy (`Attrlist::parse(Span::new(&arg), …)`):
-    // the value read back out is owned, so nothing borrows `'src` and the
-    // node keeps the coarse whole-match location a computed value falls
-    // back to.
-    let attrlist = Attrlist::parse(Span::new(&arg), parser, AttrlistContext::Inline)
+    // Parsed over the normalized copy
+    // (`Attrlist::parse_substituted(Span::new(&arg), …)`): the value read back
+    // out is owned, so nothing borrows `'src` and the node keeps the coarse
+    // whole-match location a computed value falls back to. `parse_substituted`,
+    // because `arg` has already been through the content-level attributes step
+    // (or deliberately not), and Asciidoctor's `AttributeList#parse` here
+    // substitutes nothing of its own.
+    let attrlist = Attrlist::parse_substituted(Span::new(&arg), parser, AttrlistContext::Inline)
         .item
         .item;
 

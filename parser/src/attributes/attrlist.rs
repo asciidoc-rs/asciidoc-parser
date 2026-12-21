@@ -3,8 +3,7 @@ use crate::{
     attributes::{
         ElementAttribute,
         element_attribute::{
-            BlockStyleShorthand, MASKED_PIECE_PLACEHOLDER, ParseShorthand, SplicedValueEscaping,
-            restore_into,
+            BlockStyleShorthand, MASKED_PIECE_PLACEHOLDER, ParseShorthand, restore_into,
         },
     },
     content::{Content, apply_attributes},
@@ -207,90 +206,66 @@ impl<'src> Attrlist<'src> {
     /// include the opening or closing square brackets for the attrlist.
     /// This is because the rules for closing brackets differ when parsing
     /// inline, macro, and block elements.
+    ///
+    /// Substitutes attribute references in `source` before splitting it, as
+    /// Asciidoctor's `parse_attributes … sub_input: true` does for a block
+    /// attribute line and a block macro's attribute list. An **inline**
+    /// macro's bracket wants [`parse_substituted`](Self::parse_substituted)
+    /// instead.
     pub(crate) fn parse(
         source: Span<'src>,
         parser: &Parser,
         attrlist_context: AttrlistContext,
     ) -> MatchAndWarnings<'src, MatchedItem<'src, Self>> {
-        Self::parse_escaping(
-            source,
-            parser,
-            attrlist_context,
-            Some(SplicedValueEscaping::Verbatim),
-        )
+        Self::parse_impl(source, parser, attrlist_context, true)
     }
 
     /// [`parse`](Self::parse) over text whose attribute references have
-    /// **already been substituted**, so this parse does not run that
-    /// substitution again.
+    /// **already been substituted** — or must not be — so this parse does not
+    /// run that substitution itself.
     ///
-    /// Substituting twice is not only redundant but wrong: an escaped
-    /// reference (`\{name}`) is unescaped by the first pass and would be
-    /// expanded by the second, and a `{counter:name}` that the first pass left
-    /// as text would be advanced, changing every later value of that counter.
+    /// This is the parse every **inline** macro's bracket takes. Asciidoctor
+    /// never substitutes attributes in an inline macro's attribute list of its
+    /// own (`extract_attributes_from_text` and the image/icon, cross-reference
+    /// and index-term macros all split with a bare `AttributeList#parse`); the
+    /// content-level attributes step is the only one that expands a reference
+    /// there, and it has run before the macros step sees the bracket. So a
+    /// second pass here is not only redundant but wrong:
+    ///
+    /// - an escaped reference (`\{name}`) is unescaped by the first pass and
+    ///   would be expanded by the second (`link:x[\{t},role=r]` shows `{t}` in
+    ///   Asciidoctor);
+    /// - a `subs=` list naming `macros` without `attributes` leaves every
+    ///   reference unexpanded on purpose (`[subs=macros]` +
+    ///   `link:x[{t},role=r]` shows `{t}`);
+    /// - a `{counter:name}` that the first pass left as text would be advanced,
+    ///   changing every later value of that counter.
     pub(crate) fn parse_substituted(
         source: Span<'src>,
         parser: &Parser,
         attrlist_context: AttrlistContext,
     ) -> MatchAndWarnings<'src, MatchedItem<'src, Self>> {
-        Self::parse_escaping(source, parser, attrlist_context, None)
+        Self::parse_impl(source, parser, attrlist_context, false)
     }
 
-    /// [`parse`](Self::parse) over **tokened** macro-bracket text — what
-    /// `tokened_bracket`/`tokened_text` (the macros step) hand back, in which
-    /// each masked passthrough or STEM piece stands as one
-    /// [`MASKED_PIECE_PLACEHOLDER`] occurrence and every other byte is escaped
-    /// ([`escape_masked_piece_bytes`]).
-    ///
-    /// The difference is the attribute-reference substitution this parse runs
-    /// of its own, below. That substitution is the **second** point at which
-    /// bytes enter a tokened text — a `subs=` list naming `macros` without
-    /// `attributes` reaches the macros step with every reference still
-    /// unresolved, so it is this parse, not the content-level step, that
-    /// expands one — and it runs *after* the tokener escaped its copy. Under
-    /// [`SplicedValueEscaping::MaskedPieceBytes`] each resolved value is
-    /// escaped as it is spliced, which is what keeps the tokener's property
-    /// total: every reserved codepoint standing in the text this splits is one
-    /// the tokener wrote, so [`restore_into`]'s positional walk has nothing to
-    /// be fooled by and a document attribute's own reserved bytes come back
-    /// out as the document wrote them.
-    ///
-    /// Every other caller wants [`parse`](Self::parse): ordinary content
-    /// carries no such invariant, and escaping into it would put the escape's
-    /// own bytes in front of a reader that never unescapes.
-    ///
-    /// [`escape_masked_piece_bytes`]: crate::attributes::element_attribute::escape_masked_piece_bytes
-    pub(crate) fn parse_tokened(
-        source: Span<'src>,
-        parser: &Parser,
-    ) -> MatchAndWarnings<'src, MatchedItem<'src, Self>> {
-        Self::parse_escaping(
-            source,
-            parser,
-            AttrlistContext::Macro,
-            Some(SplicedValueEscaping::MaskedPieceBytes),
-        )
-    }
-
-    fn parse_escaping(
+    fn parse_impl(
         source: Span<'src>,
         parser: &Parser,
         attrlist_context: AttrlistContext,
-        escaping: Option<SplicedValueEscaping>,
+        substitute_attributes: bool,
     ) -> MatchAndWarnings<'src, MatchedItem<'src, Self>> {
         let mut attributes: Vec<ElementAttribute> = vec![];
         let mut parse_shorthand_items = attrlist_context != AttrlistContext::Macro;
         let mut warnings: Vec<Warning<'src>> = vec![];
 
         // Apply attribute value substitutions before parsing attrlist content,
-        // unless the caller has already applied them (`escaping` is `None`).
-        let source_cow = match escaping {
-            Some(escaping) if source.contains('{') && source.contains('}') => {
-                let mut content = Content::from_span(source);
-                apply_attributes(&mut content, parser, escaping);
-                CowStr::from(content.rendered.to_string())
-            }
-            _ => CowStr::from(source.data()),
+        // unless the caller has already applied them.
+        let source_cow = if substitute_attributes && source.contains('{') && source.contains('}') {
+            let mut content = Content::from_span(source);
+            apply_attributes(&mut content, parser);
+            CowStr::from(content.rendered.to_string())
+        } else {
+            CowStr::from(source.data())
         };
 
         // Every *parsed* field below comes out of `source_cow`, so an attribute
@@ -1411,24 +1386,12 @@ mod tests {
 
     #[test]
     fn attribute_reference_substitution_shifts_a_placeholder_byte_offset_in_source_text() {
-        // Direct evidence for the first blocker that ruled out carrying a
-        // byte-offset table through `Attrlist::parse`, checked against this
-        // method's own `source_text()`
-        // rather than only a full document's final rendered HTML (as
-        // `tests/sentinels.rs`'s
-        // `an_attrlist_level_reference_expansion_moves_a_placeholder_in_the_tokened_text`
-        // does) — so a future change to how this substitution works cannot
-        // silently stop supporting the claim while rendering still happens to
-        // come out right.
-        //
-        // `tokened_bracket`/`tokened_text` would write
-        // `MASKED_PIECE_PLACEHOLDER` at byte 17 of
-        // `alt={name},title=<placeholder>` — right after `title=`. This
-        // method's own attribute-reference substitution
-        // expands `{name}` before splitting entries — unconditional whenever
-        // the text holds both a `{` and a `}` — so the placeholder the parsed
-        // entries actually see has moved by however much longer the expanded
-        // `alt` value is than the reference that named it.
+        // `parse` substitutes attribute references before it splits, so in a
+        // text holding a `MASKED_PIECE_PLACEHOLDER` the occurrence the parsed
+        // entries see is not where it was written: `{name}` expands ahead of
+        // it. `parse_substituted` — the parse every tokened (inline macro)
+        // bracket takes — runs no such pass, so there the occurrence stays at
+        // the byte it was written at.
         use crate::attributes::element_attribute::MASKED_PIECE_PLACEHOLDER;
 
         let p = Parser::default().with_intrinsic_attribute(
@@ -1460,6 +1423,21 @@ mod tests {
             "the substitution's own extra length must have moved the placeholder: {:?}",
             attrlist.source_text()
         );
+
+        let attrlist = crate::attributes::Attrlist::parse_substituted(
+            crate::Span::new(&source),
+            &p,
+            AttrlistContext::Macro,
+        )
+        .unwrap_if_no_warnings()
+        .item;
+
+        assert_eq!(attrlist.source_text(), source);
+
+        assert_eq!(
+            attrlist.named_attribute("alt").map(|attr| attr.value()),
+            Some("{name}")
+        );
     }
 
     #[test]
@@ -1470,9 +1448,10 @@ mod tests {
         // it, rather than eating one as a tag (see `escaped_literal`), and
         // the genuine placeholder further along still restores.
         //
-        // Both points at which bytes enter a tokened text escape now — the
-        // tokener's own copy, and the splice inside `Attrlist::parse_tokened`
-        // — so the pipeline itself no longer produces an unpaired introducer.
+        // The tokener escapes every byte it copies, and the parse that splits
+        // a tokened text substitutes nothing of its own
+        // (`Attrlist::parse_substituted`), so the pipeline itself never
+        // produces an unpaired introducer.
         // That is exactly why this is pinned here, over a hand-written
         // tokened text, rather than through a document: totality is what lets
         // every consumer run the unescape unconditionally, and it should not
@@ -1482,10 +1461,14 @@ mod tests {
         let p = Parser::default();
         let source = format!("alt=p{MASKED_PIECE_ESCAPE}zq,title={MASKED_PIECE_PLACEHOLDER}");
 
-        let attrlist = crate::attributes::Attrlist::parse_tokened(crate::Span::new(&source), &p)
-            .unwrap_if_no_warnings()
-            .item
-            .into_owned_restoring(crate::Span::new("whatever"), &["real"]);
+        let attrlist = crate::attributes::Attrlist::parse_substituted(
+            crate::Span::new(&source),
+            &p,
+            AttrlistContext::Macro,
+        )
+        .unwrap_if_no_warnings()
+        .item
+        .into_owned_restoring(crate::Span::new("whatever"), &["real"]);
 
         assert_eq!(
             attrlist.named_attribute("alt").map(|attr| attr.value()),
@@ -1507,12 +1490,11 @@ mod tests {
         // *did* supply a body for still restores.
         //
         // No caller can produce this — each tokens exactly as many pieces as
-        // it supplies bodies for, and since the tokened parse's own
-        // attribute-reference splice is escaped
-        // (`SplicedValueEscaping::MaskedPieceBytes`) an expansion can no
-        // longer add an occurrence behind the tokener's back either, which is
-        // what used to reach this arm. It is pinned directly instead, so a
-        // caller that someday breaks the count is caught by this contract
+        // it supplies bodies for, and since the tokened parse substitutes no
+        // attribute references of its own (`Attrlist::parse_substituted`) an
+        // expansion cannot add an occurrence behind the tokener's back either,
+        // which is what used to reach this arm. It is pinned directly instead,
+        // so a caller that someday breaks the count is caught by this contract
         // rather than by a corrupted neighbouring restore.
         use crate::attributes::element_attribute::MASKED_PIECE_PLACEHOLDER;
 
@@ -1520,10 +1502,14 @@ mod tests {
         let source = format!("alt={MASKED_PIECE_PLACEHOLDER},title={MASKED_PIECE_PLACEHOLDER}");
 
         // Two occurrences, one body.
-        let attrlist = crate::attributes::Attrlist::parse_tokened(crate::Span::new(&source), &p)
-            .unwrap_if_no_warnings()
-            .item
-            .into_owned_restoring(crate::Span::new("whatever"), &["real"]);
+        let attrlist = crate::attributes::Attrlist::parse_substituted(
+            crate::Span::new(&source),
+            &p,
+            AttrlistContext::Macro,
+        )
+        .unwrap_if_no_warnings()
+        .item
+        .into_owned_restoring(crate::Span::new("whatever"), &["real"]);
 
         assert_eq!(
             attrlist.named_attribute("alt").map(|attr| attr.value()),
