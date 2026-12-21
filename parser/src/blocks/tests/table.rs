@@ -1090,6 +1090,42 @@ fn asciidoc_cell_may_set_sectnumlevels() {
     );
 }
 
+#[test]
+fn asciidoc_cell_reads_sectnumlevels_as_ruby_to_i() {
+    // A cell reads `sectnumlevels` as Asciidoctor's `to_i` does, whether it
+    // inherits a negative value from the parent's header or sets one itself.
+    // A value the cell sets stays in the cell: the parent's sections after
+    // the table keep the default depth. Expected values are Asciidoctor
+    // 2.0.26's (`asciidoctor -e`).
+    let unnumbered = |pairs: &[&str]| {
+        pairs
+            .iter()
+            .map(|title| (title.to_string(), None))
+            .collect::<Vec<_>>()
+    };
+
+    assert_eq!(
+        section_numbers(
+            "= Article\n:sectnums:\n:sectnumlevels: -1\n\n\
+             |===\na|\n== Cell One\n\n=== Cell Inner\n|===\n"
+        ),
+        unnumbered(&["Cell One", "Cell Inner"])
+    );
+
+    // (No document title here, so the table is not in a preamble, which
+    // `section_numbers` does not descend into.)
+    let mut expected = unnumbered(&["Cell One", "Cell Inner"]);
+    expected.extend(numbered(&[("Outer", "1"), ("Outer Inner", "1.1")]));
+    assert_eq!(
+        section_numbers(
+            ":sectnums:\n\n\
+             |===\na|\n:sectnums:\n:sectnumlevels: -1\n\n== Cell One\n\n=== Cell Inner\n|===\n\n\
+             == Outer\n\n=== Outer Inner\n"
+        ),
+        expected
+    );
+}
+
 /// Collect `(title, section number)` for every section in `blocks`, in
 /// document order, descending into sections and into AsciiDoc table cells.
 fn collect_section_numbers<'a>(

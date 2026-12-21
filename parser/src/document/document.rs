@@ -165,11 +165,7 @@ impl Document {
             let mi = Header::parse(source, parser);
             let after_header = mi.item.after;
 
-            parser.sectnumlevels = parser
-                .attribute_value("sectnumlevels")
-                .as_str()
-                .and_then(|s| s.parse::<usize>().ok())
-                .unwrap_or(3);
+            parser.sectnumlevels = parser.resolve_sectnumlevels();
 
             let header = mi.item.item;
             let mut warnings = mi.warnings;

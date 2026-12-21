@@ -668,18 +668,22 @@ fn structural_anchor_reftext<'src>(
     (!out.is_empty()).then_some(out)
 }
 
-/// Performs the recognition side effects an assigned id needs at two distinct
-/// points — an inline anchor (`[[id]]` / `anchor:id[…]`) and the
+/// Performs the recognition side effects an inline anchor (`[[id]]` /
+/// `anchor:id[…]`) needs, by walking the built tree and reading each
+/// [`Anchor`](InlineNode::Anchor) node's own stored `id`/`reftext`: the id is
+/// registered in the document's reference catalog under [`RefType::Anchor`] so
+/// a later cross-reference can resolve against it, and a duplicate-id warning
+/// is raised when it is already taken.
+///
+/// The id a [`Styled`](crate::inlines::Styled) span is assigned by the
 /// attributed-quote handling in
 /// [`SubstitutionStep::Quotes`](crate::content::SubstitutionStep::Quotes)
-/// (`[#id]#…#`) — by walking the built tree and reading each
-/// [`Anchor`](InlineNode::Anchor) node's own stored `id`/`reftext` and each
-/// [`Styled`](crate::inlines::Styled) span's own optional `id`. Both register
-/// the id in the document's reference catalog
-/// under [`RefType::Anchor`] so a later cross-reference can resolve against
-/// it; only the inline-anchor form also raises a duplicate-id warning (the
-/// attributed-span form is silently non-fatal —
-/// see [`attributes_of`](super::super::quotes::attributes_of)'s own note).
+/// (`[#id]#…#`) is **not** registered. It renders, but Asciidoctor never
+/// catalogs it: `convert_quoted_text` only passes the id to the span's node,
+/// and `catalog_inline_anchors` scans for the anchor forms alone. So
+/// `[#sid]#T#` followed by `<<sid>>` is a possible invalid reference, and
+/// `[#sid]#T# [[sid]]x` defines `sid` once, through the anchor. The walk still
+/// descends into the span's children, which can hold an anchor of their own.
 ///
 /// Every macro family this module recognizes defers exactly this kind of side
 /// effect (see
@@ -699,12 +703,12 @@ fn structural_anchor_reftext<'src>(
 /// `InlineAnchorReplacer` does (against the
 /// content's own span, not the individual anchor's).
 ///
-/// `cataloged` says which of the content's id-bearing nodes are registered:
-/// every one, as for a paragraph, or only some, as for a list item's own text
-/// (see [`CatalogedAnchors`]). Where it is only some, the duplicate-id warning
-/// is likewise raised only for a node that is registered.
+/// `cataloged` says which of the content's inline anchors are registered:
+/// every one, as for a paragraph, only some, as for a list item's own text, or
+/// none (see [`CatalogedAnchors`]). Where it is not every one, the duplicate-id
+/// warning is likewise raised only for an anchor that is registered.
 ///
-/// Recurses into every container an id-bearing node can be nested inside —
+/// Recurses into every container an anchor can be nested inside —
 /// [`Styled`](InlineNode::Styled), [`Ref`](InlineNode::Ref),
 /// [`Footnote`](InlineNode::Footnote), and
 /// [`IndexTerm`](InlineNode::IndexTerm) children, and an
@@ -740,9 +744,9 @@ pub(crate) fn apply_ref_side_effects(
     register_refs(nodes, parser, source, &mut walk);
 }
 
-/// Which of a content's id-bearing nodes — its inline anchors (`[[id]]`,
-/// `anchor:id[]`) and its quoted spans with an id (`[#id]#…#`) —
-/// [`apply_ref_side_effects`] registers in the catalog.
+/// Which of a content's inline anchors (`[[id]]`, `anchor:id[]`)
+/// [`apply_ref_side_effects`] registers in the catalog. A quoted span's id
+/// (`[#id]#…#`) is registered in none of them (see that function).
 ///
 /// Asciidoctor catalogs the inline anchors of a **paragraph** as it reads one,
 /// and those of no other block. A list item's own text is not a paragraph:
@@ -768,7 +772,11 @@ pub(crate) enum CatalogedAnchors {
     /// the latter as a literal paragraph that it turns into a normal one, and
     /// the inline anchors of a literal paragraph are never cataloged.
     ///
-    /// Also the text of a cell in a table of a delimiter-separated format
+    /// Also a content Asciidoctor never scans for an anchor at all, because it
+    /// only converts it: a section title, a block title, or a single-quoted
+    /// block attribute value (see `SubstitutionGroup::apply_without_ids`).
+    ///
+    /// And the text of a cell in a table of a delimiter-separated format
     /// (`csv`, `tsv`, `dsv`), where Asciidoctor catalogs no anchor, and the
     /// text of a header cell in the default `psv` format until the rest of its
     /// table has been read (see [`Leading`](Self::Leading)).
@@ -780,10 +788,10 @@ pub(crate) enum CatalogedAnchors {
     ///
     /// Asciidoctor catalogs that one anchor whatever the cell's style, header
     /// cells included, but no other anchor in the cell, on its first line or
-    /// any line below. An `anchor:id[]` macro, a `[#id]#…#` span, and an anchor
-    /// after other text are rendered but not cataloged. (A `literal` cell is
-    /// not scanned for anchors at all, and an `asciidoc` cell is a nested
-    /// document, whose paragraphs catalog their own.)
+    /// any line below. An `anchor:id[]` macro and an anchor after other text
+    /// are rendered but not cataloged. (A `literal` cell is not scanned for
+    /// anchors at all, and an `asciidoc` cell is a nested document, whose
+    /// paragraphs catalog their own.)
     ///
     /// Asciidoctor catalogs a header cell's anchor only once it has read the
     /// rest of the table, so the table's header cells take
@@ -819,7 +827,7 @@ pub(crate) enum CatalogedAnchors {
 
 /// The state [`register_refs`] carries through one content's tree.
 enum RefWalk<'a, 'src> {
-    /// Every id-bearing node is registered.
+    /// Every anchor is registered.
     All,
 
     /// Only the anchor that leads the content, if there is one; see
@@ -841,13 +849,12 @@ enum RefWalk<'a, 'src> {
 }
 
 impl<'a, 'src> RefWalk<'a, 'src> {
-    /// Whether the id-bearing `node`, at the walk's current point, is
-    /// registered.
-    fn registers(&self, node: &InlineNode<'src>) -> bool {
+    /// Whether `anchor`, at the walk's current point, is registered.
+    fn registers(&self, anchor: &Anchor<'src>) -> bool {
         match self {
             Self::All => true,
 
-            Self::Leading(leading) => is_leading(*leading, node),
+            Self::Leading(leading) => leading.is_some_and(|leading| std::ptr::eq(leading, anchor)),
 
             Self::ListItemText {
                 leading,
@@ -855,7 +862,7 @@ impl<'a, 'src> RefWalk<'a, 'src> {
                 on_first_line,
             } => {
                 if *on_first_line {
-                    is_leading(*leading, node)
+                    leading.is_some_and(|leading| std::ptr::eq(leading, anchor))
                 } else {
                     *below_first_line
                 }
@@ -873,13 +880,6 @@ impl<'a, 'src> RefWalk<'a, 'src> {
             *on_first_line = false;
         }
     }
-}
-
-/// Whether `node` is `leading`, the anchor [`leading_anchor`] found leading
-/// the content (the same node, not merely an equal one).
-fn is_leading(leading: Option<&Anchor<'_>>, node: &InlineNode<'_>) -> bool {
-    matches!((leading, node), (Some(leading), InlineNode::Anchor(anchor))
-        if std::ptr::eq(leading, &**anchor))
 }
 
 /// Whether `node` holds the line feed that ends the first line of `source`,
@@ -914,8 +914,8 @@ fn holds_line_feed(node: &InlineNode<'_>, source: Span<'_>) -> bool {
     }
 }
 
-/// The walk [`apply_ref_side_effects`] performs, registering each id-bearing
-/// node `walk` takes.
+/// The walk [`apply_ref_side_effects`] performs, registering each anchor `walk`
+/// takes.
 fn register_refs<'a, 'src>(
     nodes: &'a [InlineNode<'src>],
     parser: &Parser,
@@ -930,7 +930,7 @@ fn register_refs<'a, 'src>(
                 // [`apply_biblio_side_effects`]), so it is skipped here.
                 if !anchor.is_bibliography
                     && !is_bibliography_inner(anchor, source)
-                    && walk.registers(node)
+                    && walk.registers(anchor)
                 {
                     let reftext = anchor_reftext_string(anchor, parser);
 
@@ -952,13 +952,9 @@ fn register_refs<'a, 'src>(
                 }
             }
 
+            // A `[#id]#…#` span's own id is not registered (see this
+            // function's doc comment); only what it encloses can be.
             InlineNode::Styled(styled) => {
-                if let Some(id) = &styled.id
-                    && walk.registers(node)
-                {
-                    let _ = parser.register_ref(id, None, RefType::Anchor);
-                }
-
                 register_refs(&styled.children, parser, source, walk);
             }
 
@@ -2422,24 +2418,28 @@ mod tests {
     }
 
     #[test]
-    fn registers_an_attributed_spans_id() {
-        // `[#anchor]*bold*` assigns an id to the span via its attribute list
-        // (see `attributes_of`'s own note on this deferred registration).
+    fn does_not_register_an_attributed_spans_id() {
+        // `[#anchor]*bold*` assigns an id to the span via its attribute list,
+        // which Asciidoctor renders and never catalogs.
         let source = "[#anchor]*bold*";
         let parser = Parser::default();
         let nodes = build_with(Span::new(source), &parser);
 
+        assert!(matches!(
+            nodes.as_slice(),
+            [InlineNode::Styled(styled)] if styled.id.as_deref() == Some("anchor")
+        ));
+
         apply_ref_side_effects(&nodes, &parser, Span::new(source), CatalogedAnchors::All);
 
-        assert!(parser.catalog().contains_id("anchor"));
+        assert_eq!(parser.catalog().ids().count(), 0);
     }
 
     #[test]
-    fn an_attributed_spans_duplicate_id_is_silently_non_fatal() {
-        // Unlike an inline anchor, a duplicate id assigned via an attributed
-        // span raises no warning — `attributes_of` performs a
-        // `let _ = register_ref(...)` there too.
-        let source = "[#dup]*a* [#dup]*b*";
+    fn an_attributed_spans_id_does_not_take_an_anchors() {
+        // Neither a repeated span id nor an anchor that shares one is a
+        // duplicate: the anchor is the id's one registration.
+        let source = "[#dup]*a* [#dup]*b* [[dup]]";
         let parser = Parser::default();
         let nodes = build_with(Span::new(source), &parser);
 
@@ -2557,15 +2557,17 @@ mod tests {
     }
 
     #[test]
-    fn list_item_text_registers_every_id_below_its_first_line() {
+    fn list_item_text_registers_every_anchor_below_its_first_line() {
+        // The span's `d` is not among them, there or anywhere: as in
+        // Asciidoctor 2.0.26, which catalogs `a`, `c` and `e` here and reports
+        // `<<d>>` as a possible invalid reference.
         assert_eq!(
             cataloged_ids("[[a]] x [[b]]\ny [[c]] [#d]#z#\nanchor:e[]", LIST_ITEM_TEXT),
-            ["a", "c", "d", "e"]
+            ["a", "c", "e"]
         );
 
-        // An id in a span that runs onto the second line is on the first line
-        // if the span begins there; an anchor inside it is on the line it is
-        // on.
+        // An anchor inside a span that runs onto the second line is on the
+        // line it is on, not the line the span begins on.
         assert_eq!(
             cataloged_ids("x [#a]*b [[c]]\nd [[e]]*", LIST_ITEM_TEXT),
             ["e"]
@@ -2652,16 +2654,20 @@ mod tests {
         // two catalogs, and the suite was green at the commit that deleted
         // it — so the literals below are that implementation's own answer,
         // recorded the same way every frozen corpus's bytes were.
+        //
+        // The two `[#id]` span fixtures are the exception. The implementation
+        // registered a span's id, which Asciidoctor never does, so they now
+        // expect nothing, and the set it recorded is kept beside each.
         let fixtures = [
             ("[[install]]", r#"["install"]"#),
             ("[[install,Installation]]", r#"["install"]"#),
             ("anchor:install[Installation]", r#"["install"]"#),
-            ("[#free_the_world]#free the world#", r#"["free_the_world"]"#),
-            // An id carrying a special character: the *escaped* id is
-            // registered, since the attribute list is parsed out of text the
-            // escaping step already ran over (see
-            // [`quote_attributes`](crate::content::inline_builder::quotes)).
-            ("[#a&b]#x#", r#"["a&amp;b"]"#),
+            // Recorded: `["free_the_world"]`.
+            ("[#free_the_world]#free the world#", "[]"),
+            // Recorded: `["a&amp;b"]`, the *escaped* id, since the attribute
+            // list is parsed out of text the escaping step already ran over
+            // (see [`quote_attributes`](crate::content::inline_builder::quotes)).
+            ("[#a&b]#x#", "[]"),
             ("[[a]] [[a]]", r#"["a"]"#),
             ("[[[id]]]", "[]"),
             ("*see [[x]]* and footnote:[see [[y]]]", r#"["x", "y"]"#),

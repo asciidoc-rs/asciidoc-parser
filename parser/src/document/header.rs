@@ -2049,10 +2049,12 @@ fn build_title<'src>(
 ///
 /// # No id is registered
 ///
-/// Unlike [`SubstitutionGroup::apply`], this registers none of the ids the
-/// title carries: an inline anchor (`[[a]]`, `anchor:a[]`, one in a footnote)
-/// or a `[#a]#…#` span stays out of the reference catalog, and so raises no
-/// `DuplicateId` warning against a body anchor of the same name. This mirrors
+/// Unlike [`SubstitutionGroup::apply`], and like
+/// [`SubstitutionGroup::apply_without_ids`] (which a section or block title
+/// goes through), this registers none of the ids the title carries: an inline
+/// anchor (`[[a]]`, `anchor:a[]`, one in a footnote) stays out of the reference
+/// catalog, and so raises no `DuplicateId` warning against a body anchor of
+/// the same name. This mirrors
 /// Asciidoctor, which never catalogs them: its `parse_section_title` extracts
 /// only a *trailing* `[[id]]`, as the document ID (`Header::parse` registers
 /// that one itself), it never runs `catalog_inline_anchors` over the title,
@@ -2063,6 +2065,7 @@ fn build_title<'src>(
 /// Returns the committed build's [`Content`] for the header to keep.
 ///
 /// [`SubstitutionGroup::apply`]: crate::content::SubstitutionGroup::apply
+/// [`SubstitutionGroup::apply_without_ids`]: crate::content::SubstitutionGroup::apply_without_ids
 /// [`apply_asset_side_effects`]: crate::content::inline_builder::apply_asset_side_effects
 fn commit_title_side_effects<'src>(built: BuiltTitle<'src>, parser: &Parser) -> Content<'src> {
     parser.push_substitution_warnings(built.diagnostics);
@@ -6955,6 +6958,39 @@ mod tests {
                 docid_reftext(&doc).as_deref(),
                 Some("Ref <strong>Text</strong> &amp; &lt;x&gt; &#169;")
             );
+        }
+
+        #[test]
+        fn later_of_reftext_attribute_and_block_anchor_wins() {
+            // Asciidoctor 2.0.26: each line above the title overwrites the
+            // document's `reftext` in turn, and a later `[#id]` keeps it.
+            for (source, id, expected) in [
+                (
+                    "[reftext=\"From Attribute\"]\n[[docid,From Block Anchor]]\n= Doc Title\n\nsee <<docid>>",
+                    "docid",
+                    "From Block Anchor",
+                ),
+                (
+                    "[[docid,From Block Anchor]]\n[reftext=\"From Attribute\"]\n= Doc Title\n\nsee <<docid>>",
+                    "docid",
+                    "From Attribute",
+                ),
+                (
+                    "[[d1,From Block Anchor]]\n[#docid]\n= Doc Title\n\nsee <<docid>>",
+                    "docid",
+                    "From Block Anchor",
+                ),
+            ] {
+                let doc = Parser::default().parse(source);
+
+                assert_eq!(
+                    doc.catalog()
+                        .entry(id)
+                        .and_then(|entry| entry.reftext.as_deref()),
+                    Some(expected),
+                    "source: {source:?}"
+                );
+            }
         }
 
         #[test]
