@@ -7,10 +7,10 @@ use crate::{
         RawDelimitedBlock, SectionBlock, SimpleBlock, TableBlock, TocBlock, context_accepts_style,
         is_built_in_context,
         media::TargetResolution,
-        metadata::{BlockMetadata, MetadataContext},
+        metadata::{AnchorReftext, BlockMetadata, MetadataContext},
         starts_with_admonition_label,
     },
-    content::{Content, SubstitutionGroup, apply_reftext_subs, substitute_attributes_in_reftext},
+    content::{Content, SubstitutionGroup, apply_reftext_subs},
     document::{Attribute, InterpretedValue, RefType},
     inlines::InlineNode,
     parser::{InlineRenderer, ReferenceResolver, ReferenceWarnings, XrefSignifier},
@@ -366,14 +366,7 @@ impl<'src> Block<'src> {
             // This fast path only handles a metadata-free simple block, so
             // there is no `[[id,reftext]]` anchor reftext to
             // resolve.
-            Self::register_block_id(
-                block.id(),
-                Self::block_reftext(&block, None, parser).as_deref(),
-                Self::block_signifier(&block, parser),
-                block.span(),
-                parser,
-                &mut warnings,
-            );
+            Self::register_block_id(&block, None, parser, &mut warnings);
 
             return MatchAndWarnings {
                 item: BlockParseOutcome::Parsed(MatchedItem { item: block, after }),
@@ -445,10 +438,7 @@ impl<'src> Block<'src> {
         // below) can redefine those attributes, so deferring this to
         // registration — after the body — would record the wrong value.
         // The result is threaded into `block_reftext`.
-        let anchor_reftext = metadata
-            .anchor_reftext
-            .as_ref()
-            .map(|span| substitute_attributes_in_reftext(*span, parser));
+        let anchor_reftext = metadata.resolve_anchor_reftext(parser);
 
         // A `literal`, `listing`, or `source` block style with no delimited
         // block below it marks a verbatim *paragraph*. Asciidoctor reads its
@@ -529,14 +519,7 @@ impl<'src> Block<'src> {
 
                 let block = Self::Admonition(adm.item);
 
-                Self::register_block_id(
-                    block.id(),
-                    Self::block_reftext(&block, anchor_reftext.as_deref(), parser).as_deref(),
-                    Self::block_signifier(&block, parser),
-                    block.span(),
-                    parser,
-                    &mut warnings,
-                );
+                Self::register_block_id(&block, anchor_reftext.as_ref(), parser, &mut warnings);
 
                 return MatchAndWarnings {
                     item: BlockParseOutcome::Parsed(MatchedItem {
@@ -558,14 +541,7 @@ impl<'src> Block<'src> {
 
                 let block = Self::Quote(quote.item);
 
-                Self::register_block_id(
-                    block.id(),
-                    Self::block_reftext(&block, anchor_reftext.as_deref(), parser).as_deref(),
-                    Self::block_signifier(&block, parser),
-                    block.span(),
-                    parser,
-                    &mut warnings,
-                );
+                Self::register_block_id(&block, anchor_reftext.as_ref(), parser, &mut warnings);
 
                 return MatchAndWarnings {
                     item: BlockParseOutcome::Parsed(MatchedItem {
@@ -585,14 +561,7 @@ impl<'src> Block<'src> {
 
                 let block = Self::RawDelimited(rdb.item);
 
-                Self::register_block_id(
-                    block.id(),
-                    Self::block_reftext(&block, anchor_reftext.as_deref(), parser).as_deref(),
-                    Self::block_signifier(&block, parser),
-                    block.span(),
-                    parser,
-                    &mut warnings,
-                );
+                Self::register_block_id(&block, anchor_reftext.as_ref(), parser, &mut warnings);
 
                 return MatchAndWarnings {
                     item: BlockParseOutcome::Parsed(MatchedItem {
@@ -612,14 +581,7 @@ impl<'src> Block<'src> {
 
                 let block = Self::CompoundDelimited(cdb.item);
 
-                Self::register_block_id(
-                    block.id(),
-                    Self::block_reftext(&block, anchor_reftext.as_deref(), parser).as_deref(),
-                    Self::block_signifier(&block, parser),
-                    block.span(),
-                    parser,
-                    &mut warnings,
-                );
+                Self::register_block_id(&block, anchor_reftext.as_ref(), parser, &mut warnings);
 
                 return MatchAndWarnings {
                     item: BlockParseOutcome::Parsed(MatchedItem {
@@ -639,14 +601,7 @@ impl<'src> Block<'src> {
 
                 let block = Self::Table(table.item);
 
-                Self::register_block_id(
-                    block.id(),
-                    Self::block_reftext(&block, anchor_reftext.as_deref(), parser).as_deref(),
-                    Self::block_signifier(&block, parser),
-                    block.span(),
-                    parser,
-                    &mut warnings,
-                );
+                Self::register_block_id(&block, anchor_reftext.as_ref(), parser, &mut warnings);
 
                 return MatchAndWarnings {
                     item: BlockParseOutcome::Parsed(MatchedItem {
@@ -694,14 +649,7 @@ impl<'src> Block<'src> {
 
                     let block = Self::Media(media_block.item);
 
-                    Self::register_block_id(
-                        block.id(),
-                        Self::block_reftext(&block, anchor_reftext.as_deref(), parser).as_deref(),
-                        Self::block_signifier(&block, parser),
-                        block.span(),
-                        parser,
-                        &mut warnings,
-                    );
+                    Self::register_block_id(&block, anchor_reftext.as_ref(), parser, &mut warnings);
 
                     return MatchAndWarnings {
                         item: BlockParseOutcome::Parsed(MatchedItem {
@@ -730,14 +678,7 @@ impl<'src> Block<'src> {
 
                     let block = Self::Toc(toc_block.item);
 
-                    Self::register_block_id(
-                        block.id(),
-                        Self::block_reftext(&block, anchor_reftext.as_deref(), parser).as_deref(),
-                        Self::block_signifier(&block, parser),
-                        block.span(),
-                        parser,
-                        &mut warnings,
-                    );
+                    Self::register_block_id(&block, anchor_reftext.as_ref(), parser, &mut warnings);
 
                     return MatchAndWarnings {
                         item: BlockParseOutcome::Parsed(MatchedItem {
@@ -787,14 +728,7 @@ impl<'src> Block<'src> {
                 // leading anchor in an item, a block attached to an item, a
                 // nested list) keeps that registration, and the list's ID is
                 // the duplicate.
-                Self::register_block_id(
-                    block.id(),
-                    Self::block_reftext(&block, anchor_reftext.as_deref(), parser).as_deref(),
-                    Self::block_signifier(&block, parser),
-                    block.span(),
-                    parser,
-                    &mut warnings,
-                );
+                Self::register_block_id(&block, anchor_reftext.as_ref(), parser, &mut warnings);
 
                 return MatchAndWarnings {
                     item: BlockParseOutcome::Parsed(MatchedItem {
@@ -855,14 +789,7 @@ impl<'src> Block<'src> {
         // resolve to it and a later block with the same ID would be reported
         // as a duplicate.
         if parent_list_markers.is_none() || !block.is_comment_with_metadata() {
-            Self::register_block_id(
-                block.id(),
-                Self::block_reftext(&block, anchor_reftext.as_deref(), parser).as_deref(),
-                Self::block_signifier(&block, parser),
-                block.span(),
-                parser,
-                &mut warnings,
-            );
+            Self::register_block_id(&block, anchor_reftext.as_ref(), parser, &mut warnings);
         }
 
         MatchAndWarnings {
@@ -939,46 +866,51 @@ impl<'src> Block<'src> {
 
     /// Determine the reftext (a.k.a. xreflabel) used as the link text when a
     /// block is the target of a cross reference. Asciidoctor's precedence is:
-    /// an explicit `reftext` attribute, then the reftext supplied with a
-    /// block anchor (`[[id,reftext]]`), and finally the block title.
+    /// an explicit reftext — a `reftext` attribute or the reftext supplied
+    /// with a block anchor (`[[id,reftext]]`), whichever of the two metadata
+    /// lines comes last — and failing that the block title. For a block media
+    /// macro, a `reftext` inside the macro's brackets wins over both, as
+    /// Asciidoctor merges the macro's attributes into the block's last.
     ///
     /// `anchor_reftext` is the block's `[[id,reftext]]` anchor reftext with its
-    /// attribute references already resolved (by the caller, against the
-    /// attributes in effect where the anchor appears — captured before the
-    /// block's body is parsed, since a compound block's body may itself
-    /// redefine those attributes). This matches how the anchor ID and a
-    /// `reftext=` attribute (both substituted when the attribute list is
-    /// parsed) are handled.
+    /// attribute references already resolved (see
+    /// [`BlockMetadata::resolve_anchor_reftext`]).
     ///
-    /// An explicit reftext — either of the first two — is then run through
-    /// [`apply_reftext_subs`], as Asciidoctor's own `reftext` reader does, so
-    /// the text a cross reference shows is escaped (and formatted) like any
-    /// other inline text. The title branch is already fully substituted.
-    /// A warning those substitutions raise is reported at the block's span,
-    /// where [`register_block_id`](Self::register_block_id) reports a
-    /// duplicate ID.
+    /// An explicit reftext is then run through [`apply_reftext_subs`], as
+    /// Asciidoctor's own `reftext` reader does, so the text a cross reference
+    /// shows is escaped (and formatted) like any other inline text. The title
+    /// branch is already fully substituted. A warning those substitutions
+    /// raise is reported at the block's span, where
+    /// [`register_block_id`](Self::register_block_id) reports a duplicate ID.
     fn block_reftext<'a>(
         block: &'a Block<'a>,
-        anchor_reftext: Option<&str>,
+        anchor_reftext: Option<&AnchorReftext<'_>>,
         parser: &Parser,
     ) -> Option<CowStr<'a>> {
-        if let Some(attr) = Self::reftext_attribute(block) {
-            return Some(CowStr::from(apply_reftext_subs(
-                attr.value(),
+        let macro_reftext = match block {
+            Block::Media(media) => media.macro_attrlist().named_attribute("reftext"),
+            _ => None,
+        };
+
+        let attribute_reftext = block
+            .attrlist()
+            .and_then(|attrlist| attrlist.named_attribute("reftext"));
+
+        let explicit = match macro_reftext {
+            Some(attr) => Some(attr.value()),
+            None => {
+                AnchorReftext::last_explicit(attribute_reftext.map(|a| a.value()), anchor_reftext)
+            }
+        };
+
+        match explicit {
+            Some(explicit) => Some(CowStr::from(apply_reftext_subs(
+                explicit,
                 block.span(),
                 parser,
-            )));
+            ))),
+            None => block.title().map(CowStr::from),
         }
-
-        if let Some(anchor_reftext) = anchor_reftext {
-            return Some(CowStr::from(apply_reftext_subs(
-                anchor_reftext,
-                block.span(),
-                parser,
-            )));
-        }
-
-        block.title().map(CowStr::from)
     }
 
     /// Returns the block's `reftext` attribute, if any.
@@ -1012,49 +944,75 @@ impl<'src> Block<'src> {
     /// nested in a list item, which [`ListItem`] parses itself.
     pub(crate) fn register_id(
         &self,
-        anchor_reftext: Option<&str>,
+        anchor_reftext: Option<&AnchorReftext<'_>>,
         parser: &mut Parser,
         warnings: &mut Vec<Warning<'src>>,
     ) {
-        Self::register_block_id(
-            self.id(),
-            Self::block_reftext(self, anchor_reftext, parser).as_deref(),
-            Self::block_signifier(self, parser),
-            self.span(),
-            parser,
-            warnings,
-        );
+        Self::register_block_id(self, anchor_reftext, parser, warnings);
     }
 
     /// Register a block's ID with the catalog if the block has an ID.
     ///
+    /// `anchor_reftext` is as for [`block_reftext`](Self::block_reftext).
+    ///
     /// This should be called for all block types except `SectionBlock`,
     /// which handles its own catalog registration.
     fn register_block_id(
-        id: Option<&str>,
-        reftext: Option<&str>,
-        signifier: Option<XrefSignifier>,
-        span: Span<'src>,
+        block: &Block<'src>,
+        anchor_reftext: Option<&AnchorReftext<'_>>,
         parser: &mut Parser,
         warnings: &mut Vec<Warning<'src>>,
     ) {
-        if let Some(id) = id {
-            match parser.register_ref(id, reftext, RefType::Anchor) {
-                Ok(()) => {
-                    if let Some(signifier) = signifier {
-                        parser.set_ref_signifier(id, signifier);
-                    }
+        let Some(id) = block.id() else {
+            return;
+        };
+
+        let reftext = Self::block_reftext(block, anchor_reftext, parser);
+
+        match parser.register_ref(id, reftext.as_deref(), RefType::Anchor) {
+            Ok(()) => {
+                if let Some(signifier) = Self::block_signifier(block, parser) {
+                    parser.set_ref_signifier(id, signifier);
                 }
-                Err(_duplicate_error) => {
-                    // If registration fails due to duplicate ID, issue a
-                    // warning.
-                    warnings.push(Warning::new(
-                        span,
-                        WarningKind::DuplicateId { id: id.to_string() },
-                    ));
+
+                // A title that is this block's reference text and defers a
+                // cross-reference is resolved after the parse, and a reference
+                // to the block shows it as resolved there — see
+                // `document::title_refs`.
+                if let Some(title) = Self::deferring_reftext_title(block, anchor_reftext) {
+                    parser.set_ref_title_reftext(id, title);
                 }
             }
+            Err(_duplicate_error) => {
+                // If registration fails due to duplicate ID, issue a
+                // warning.
+                warnings.push(Warning::new(
+                    block.span(),
+                    WarningKind::DuplicateId { id: id.to_string() },
+                ));
+            }
         }
+    }
+
+    /// The span of the block's title when that title is the block's reference
+    /// text (no explicit reftext wins over it in
+    /// [`block_reftext`](Self::block_reftext)) and defers a cross-reference.
+    ///
+    /// The title's own [`original`](Content::original) span rather than
+    /// [`title_source`](IsBlock::title_source), which a title carried across a
+    /// section heading does not have.
+    fn deferring_reftext_title(
+        block: &Block<'src>,
+        anchor_reftext: Option<&AnchorReftext<'_>>,
+    ) -> Option<Span<'src>> {
+        if Self::reftext_attribute(block).is_some() || anchor_reftext.is_some() {
+            return None;
+        }
+
+        block
+            .title_content()
+            .filter(|title| title.deferred_parts().is_some())
+            .map(Content::original)
     }
 
     /// Whether this is a paragraph of nothing but comment lines that carries

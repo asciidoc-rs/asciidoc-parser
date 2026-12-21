@@ -501,35 +501,20 @@ Here's how to register auxiliary IDs using inline anchors when using an autogene
             },
             warnings: &[],
             source_map: SourceMap(&[]),
+            // The auxiliary IDs are anchor points in the rendered title, for
+            // a URL fragment to name. As in Asciidoctor 2.0.26, they are not
+            // cataloged: only the section's own ID is.
             catalog: Catalog {
-                refs: HashMap::from([
-                    (
-                        "_section_title",
-                        RefEntry {
-                            id: "_section_title",
-                            reftext: Some(
-                                "<a id=\"secondary-id\"></a><a id=\"tertiary-id\"></a>Section Title",
-                            ),
-                            ref_type: RefType::Section,
-                        },
-                    ),
-                    (
-                        "secondary-id",
-                        RefEntry {
-                            id: "secondary-id",
-                            reftext: None,
-                            ref_type: RefType::Anchor,
-                        },
-                    ),
-                    (
-                        "tertiary-id",
-                        RefEntry {
-                            id: "tertiary-id",
-                            reftext: None,
-                            ref_type: RefType::Anchor,
-                        },
-                    ),
-                ]),
+                refs: HashMap::from([(
+                    "_section_title",
+                    RefEntry {
+                        id: "_section_title",
+                        reftext: Some(
+                            "<a id=\"secondary-id\"></a><a id=\"tertiary-id\"></a>Section Title",
+                        ),
+                        ref_type: RefType::Section,
+                    },
+                ),]),
                 reftext_to_id: HashMap::from([(
                     "<a id=\"secondary-id\"></a><a id=\"tertiary-id\"></a>Section Title",
                     "_section_title"
@@ -607,35 +592,20 @@ fn assign_auxiliary_ids_2() {
             },
             warnings: &[],
             source_map: SourceMap(&[]),
+            // The auxiliary IDs are anchor points in the rendered title, for
+            // a URL fragment to name. As in Asciidoctor 2.0.26, they are not
+            // cataloged: only the section's own ID is.
             catalog: Catalog {
-                refs: HashMap::from([
-                    (
-                        "_section_title",
-                        RefEntry {
-                            id: "_section_title",
-                            reftext: Some(
-                                "Section Title<a id=\"secondary-id\"></a><a id=\"tertiary-id\"></a>",
-                            ),
-                            ref_type: RefType::Section,
-                        },
-                    ),
-                    (
-                        "secondary-id",
-                        RefEntry {
-                            id: "secondary-id",
-                            reftext: None,
-                            ref_type: RefType::Anchor,
-                        },
-                    ),
-                    (
-                        "tertiary-id",
-                        RefEntry {
-                            id: "tertiary-id",
-                            reftext: None,
-                            ref_type: RefType::Anchor,
-                        },
-                    ),
-                ]),
+                refs: HashMap::from([(
+                    "_section_title",
+                    RefEntry {
+                        id: "_section_title",
+                        reftext: Some(
+                            "Section Title<a id=\"secondary-id\"></a><a id=\"tertiary-id\"></a>",
+                        ),
+                        ref_type: RefType::Section,
+                    },
+                ),]),
                 reftext_to_id: HashMap::from([(
                     "Section Title<a id=\"secondary-id\"></a><a id=\"tertiary-id\"></a>",
                     "_section_title"
@@ -738,35 +708,20 @@ These additional anchor points don't interfere with the declaration of the prima
             },
             warnings: &[],
             source_map: SourceMap(&[]),
+            // The auxiliary IDs are anchor points in the rendered title, for
+            // a URL fragment to name. As in Asciidoctor 2.0.26, they are not
+            // cataloged: only the section's own ID is.
             catalog: Catalog {
-                refs: HashMap::from([
-                    (
-                        "primary-id",
-                        RefEntry {
-                            id: "primary-id",
-                            reftext: Some(
-                                "<a id=\"secondary-id\"></a><a id=\"tertiary-id\"></a>Section Title",
-                            ),
-                            ref_type: RefType::Section,
-                        },
-                    ),
-                    (
-                        "secondary-id",
-                        RefEntry {
-                            id: "secondary-id",
-                            reftext: None,
-                            ref_type: RefType::Anchor,
-                        },
-                    ),
-                    (
-                        "tertiary-id",
-                        RefEntry {
-                            id: "tertiary-id",
-                            reftext: None,
-                            ref_type: RefType::Anchor,
-                        },
-                    ),
-                ]),
+                refs: HashMap::from([(
+                    "primary-id",
+                    RefEntry {
+                        id: "primary-id",
+                        reftext: Some(
+                            "<a id=\"secondary-id\"></a><a id=\"tertiary-id\"></a>Section Title",
+                        ),
+                        ref_type: RefType::Section,
+                    },
+                ),]),
                 reftext_to_id: HashMap::from([(
                     "<a id=\"secondary-id\"></a><a id=\"tertiary-id\"></a>Section Title",
                     "primary-id"

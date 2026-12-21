@@ -716,18 +716,49 @@ impl LevelSniff {
 /// itself. Across contents that preserves document order, and within one
 /// content the composition below preserves the crate's own macro-family
 /// order, which is what the two orderings above require. `source` and
-/// `leading_anchor_registered` are threaded straight through to
+/// `cataloged` are threaded straight through to
 /// [`anchors::apply_ref_side_effects`] — see its own doc comment for both.
+///
+/// The image and link families' share is [`apply_asset_side_effects`], which
+/// a content that catalogs its assets but registers no id calls on its own.
 pub(crate) fn apply_macro_side_effects(
     nodes: &[InlineNode<'_>],
     parser: &Parser,
     source: Span<'_>,
-    leading_anchor_registered: bool,
+    cataloged: anchors::CatalogedAnchors,
 ) {
     anchors::apply_biblio_side_effects(nodes, parser, source);
+    apply_asset_side_effects(nodes, parser, source);
+    anchors::apply_ref_side_effects(nodes, parser, source, cataloged);
+}
+
+/// The **asset** side effects alone — [`image::apply_image_side_effects`],
+/// then [`links::apply_link_side_effects`], in the family order
+/// [`apply_macro_side_effects`] composes them in — without registering a
+/// single id: no inline anchor or bibliography entry enters the reference
+/// catalog, and no duplicate-id warning is raised.
+///
+/// "Assets" in Asciidoctor's own sense: the images and links that its
+/// `catalog_assets` option catalogs, which Asciidoctor registers while it
+/// *converts* inline text. An inline id, by contrast, it registers while it
+/// *parses* the few blocks that scan for one (paragraphs, list items,
+/// description-list terms, table cells), so a content it only converts
+/// catalogs its assets and none of its ids. The document title is such a
+/// content, committed through this by `Header::parse`: `= [[a]]T image:a.png[]`
+/// catalogs `a.png` and leaves `a` free for a body anchor. A section title, a
+/// block title and a single-quoted block attribute value are others. They go
+/// through
+/// [`SubstitutionGroup::apply_without_ids`](crate::content::SubstitutionGroup::apply_without_ids),
+/// whose replay registers no anchor ([`anchors::CatalogedAnchors::Nothing`])
+/// and so amounts to this: its bibliography pass finds nothing, since a
+/// bibliography anchor is recognized only in a bibliography entry's own text.
+pub(crate) fn apply_asset_side_effects(
+    nodes: &[InlineNode<'_>],
+    parser: &Parser,
+    source: Span<'_>,
+) {
     image::apply_image_side_effects(nodes, parser, source);
     links::apply_link_side_effects(nodes, parser);
-    anchors::apply_ref_side_effects(nodes, parser, source, leading_anchor_registered);
 }
 
 /// One recognized macro match at a level, in absolute match-string byte
@@ -1372,8 +1403,8 @@ mod tests {
     #![allow(clippy::unwrap_used)]
 
     use super::{
-        super::special_chars::Masked, ComputedSpecials, apply_macro_side_effects, apply_macros,
-        escaped_value_children,
+        super::special_chars::Masked, ComputedSpecials, anchors::CatalogedAnchors,
+        apply_macro_side_effects, apply_macros, escaped_value_children,
     };
     use crate::{
         Parser, Span,
@@ -1870,7 +1901,7 @@ mod tests {
         let parser = Parser::default().with_catalog_assets(true);
         let nodes = build(Span::new(source), &parser, None);
 
-        apply_macro_side_effects(&nodes, &parser, Span::new(source), false);
+        apply_macro_side_effects(&nodes, &parser, Span::new(source), CatalogedAnchors::All);
 
         let catalog = parser.catalog();
         assert_eq!(
@@ -1899,7 +1930,12 @@ mod tests {
 
         let builder_parser = Parser::default().with_catalog_assets(true);
         let nodes = build(Span::new(source), &builder_parser, None);
-        apply_macro_side_effects(&nodes, &builder_parser, Span::new(source), false);
+        apply_macro_side_effects(
+            &nodes,
+            &builder_parser,
+            Span::new(source),
+            CatalogedAnchors::All,
+        );
 
         // Frozen at the last differentially-verified parity, like every other
         // registration expectation in this module.
@@ -1949,7 +1985,12 @@ mod tests {
             .unwrap();
 
         let nodes = build(Span::new(source), &builder_parser, None);
-        apply_macro_side_effects(&nodes, &builder_parser, Span::new(source), false);
+        apply_macro_side_effects(
+            &nodes,
+            &builder_parser,
+            Span::new(source),
+            CatalogedAnchors::All,
+        );
 
         let builder_warnings = builder_parser
             .drain_substitution_warnings_since(0)
