@@ -875,17 +875,9 @@ The id (`#`) shorthand can be used on inline quoted text.
                 },
                 warnings: &[],
                 source_map: SourceMap(&[]),
-                catalog: Catalog {
-                    refs: HashMap::from([(
-                        "free_the_world",
-                        RefEntry {
-                            id: "free_the_world",
-                            reftext: None,
-                            ref_type: crate::document::RefType::Anchor,
-                        },
-                    )]),
-                    reftext_to_id: HashMap::default(),
-                },
+                // The span's ID is rendered but not cataloged, as in
+                // Asciidoctor 2.0.26.
+                catalog: Catalog::default(),
             }
         );
     }
@@ -1322,17 +1314,9 @@ The shorthand form in an attribute list does not impose this restriction.
                 },
                 warnings: &[],
                 source_map: SourceMap(&[]),
-                catalog: Catalog {
-                    refs: HashMap::from([(
-                        "1start_with_number",
-                        RefEntry {
-                            id: "1start_with_number",
-                            reftext: None,
-                            ref_type: crate::document::RefType::Anchor,
-                        },
-                    )]),
-                    reftext_to_id: HashMap::default(),
-                },
+                // The span's ID is rendered but not cataloged, as in
+                // Asciidoctor 2.0.26.
+                catalog: Catalog::default(),
             }
         );
     }
@@ -1684,17 +1668,9 @@ include::example$id.adoc[tag=anchor-shorthand]
                 },
                 warnings: &[],
                 source_map: SourceMap(&[]),
-                catalog: Catalog {
-                    refs: HashMap::from([(
-                        "bookmark-b",
-                        RefEntry {
-                            id: "bookmark-b",
-                            reftext: None,
-                            ref_type: crate::document::RefType::Anchor,
-                        },
-                    )]),
-                    reftext_to_id: HashMap::default(),
-                },
+                // The span's ID is rendered but not cataloged, as in
+                // Asciidoctor 2.0.26.
+                catalog: Catalog::default(),
             }
         );
     }
@@ -1802,12 +1778,29 @@ The remaining anchors are auxiliary and are used for making deep links (i.e., ac
 "#
         );
 
-        // Each anchor is rendered as an invisible anchor point and registered
-        // so that it can be the target of a deep link.
-        let doc = Parser::default().parse("* [[a1]][[a2]]Item");
+        // Each anchor is rendered as an invisible anchor point, so it can be
+        // the target of a deep link, but only the first is registered: a
+        // cross reference to the second is unresolved (as in Asciidoctor
+        // 2.0.26, which reports it as a possible invalid reference).
+        let doc = Parser::default().parse("* [[a1]][[a2]]Item\n\n<<a1>> <<a2>>");
 
         assert!(doc.catalog().contains_id("a1"));
-        assert!(doc.catalog().contains_id("a2"));
+        assert!(!doc.catalog().contains_id("a2"));
+
+        assert_eq!(
+            rendered_paragraphs(&doc),
+            [
+                r##"<a id="a1"></a><a id="a2"></a>Item"##,
+                r##"<a href="#a1">[a1]</a> <a href="#a2">[a2]</a>"##,
+            ]
+        );
+
+        assert_eq!(
+            doc.warnings().map(|w| w.kind.clone()).collect::<Vec<_>>(),
+            [WarningKind::PossibleInvalidReference {
+                target: "a2".to_owned()
+            }]
+        );
     }
 
     #[test]
@@ -1918,21 +1911,64 @@ include::example$id.adoc[tag=anchor-header-extra]
 "#
         );
 
-        // The anchors placed in front of the title are registered as additional
-        // (auxiliary) referenceable IDs alongside the section's own ID.
+        // The anchors placed in front of the title are rendered in the heading,
+        // as anchor points for a deep link, alongside the section's own ID.
         let doc = Parser::default().parse("[#version-4_9]\n=== [[current]][[latest]]Version 4.9");
 
+        let Some(crate::blocks::Block::Section(section)) = doc.child_blocks().next() else {
+            panic!("expected a section");
+        };
+
+        assert_eq!(section.id(), Some("version-4_9"));
+
+        assert_eq!(
+            section.section_title(),
+            "<a id=\"current\"></a><a id=\"latest\"></a>Version 4.9"
+        );
+
         assert!(doc.catalog().contains_id("version-4_9"));
-        assert!(doc.catalog().contains_id("current"));
-        assert!(doc.catalog().contains_id("latest"));
     }
 
-    non_normative!(
-        r#"
+    #[test]
+    fn section_extra_anchors_are_not_referenceable() {
+        verifies!(
+            r#"
 CAUTION: You cannot use inline anchors in a section title to make internal references to that section.
 The processor will flag these as possible invalid references.
 These additional anchors are only intended for making deep links using an alternate ID.
 
+"#
+        );
+
+        // Asciidoctor 2.0.26 leaves the anchors out of the catalog, so a
+        // reference to one renders the ID in brackets and is reported.
+        let doc = Parser::default().parse(
+            "[#version-4_9]\n=== [[current]][[latest]]Version 4.9\n\nSee <<current>> and <<version-4_9>>.",
+        );
+
+        assert!(doc.catalog().contains_id("version-4_9"));
+        assert!(!doc.catalog().contains_id("current"));
+        assert!(!doc.catalog().contains_id("latest"));
+
+        assert_eq!(
+            rendered_paragraphs(&doc),
+            [
+                "See <a href=\"#current\">[current]</a> and <a href=\"#version-4_9\">Version 4.9</a>."
+            ]
+        );
+
+        assert_eq!(
+            doc.warnings()
+                .map(|warning| warning.kind.clone())
+                .collect::<Vec<_>>(),
+            [WarningKind::PossibleInvalidReference {
+                target: "current".to_owned()
+            }]
+        );
+    }
+
+    non_normative!(
+        r#"
 Remember that inline anchors are discovered wherever the macros substitution is applied (e.g., paragraph text).
 If text content doesn't belong somewhere, neither does an inline anchor point.
 

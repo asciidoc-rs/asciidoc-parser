@@ -1361,8 +1361,11 @@ mod xrefs_in_titles {
     fn section_with_double_bracket_anchor_is_a_recomputable_target() {
         // The section's ID comes from a `[[a]]` block anchor (rather than a
         // `[#a]` attribute), and a forward reference to it from another title
-        // renders its resolved title.
-        let doc = Parser::default().parse("== See <<a>>\n\n[[a]]\n== A <<b>>\n\n[#b]\n== B");
+        // renders its title, converted for that link text. The first heading
+        // has an explicit ID, so nothing converts its title while the
+        // document is parsed. Expected values are Asciidoctor 2.0.26's.
+        let doc =
+            Parser::default().parse("[#see]\n== See <<a>>\n\n[[a]]\n== A <<b>>\n\n[#b]\n== B");
 
         let sections: Vec<_> = doc
             .child_blocks()
@@ -1375,10 +1378,14 @@ mod xrefs_in_titles {
             })
             .collect();
 
-        // `a`'s resolved title (`A <a href="#b">B</a>`) is spliced into the
-        // first heading's reference with the nested anchor dropped.
-        assert_eq!(sections[0].section_title(), r##"See <a href="#a">A B</a>"##);
-        assert_eq!(sections[1].section_title(), r##"A <a href="#b">B</a>"##);
+        // `a`'s title is converted for the first heading's link text, so its
+        // own reference shows its target in brackets, and `a`'s heading keeps
+        // that first conversion.
+        assert_eq!(
+            sections[0].section_title(),
+            r##"See <a href="#a">A [b]</a>"##
+        );
+        assert_eq!(sections[1].section_title(), r##"A <a href="#b">[b]</a>"##);
     }
 
     #[test]
@@ -1484,23 +1491,23 @@ mod xrefs_in_titles {
         );
     }
 
-    /// Two titles that reference each other, both reached through an
-    /// auto-id section's demand chain, must not deadlock or overflow the
-    /// stack: the second demand reached while the first is still being
-    /// resolved is a cycle, broken exactly like
-    /// `document::title_refs::compute` breaks one — the bracketed fallback,
-    /// without freezing the cycle partner prematurely.
+    /// Two titles that reference each other, the first reached through an
+    /// auto-id section's demand. A demanded title is converted for the
+    /// demanding reference's link text, so its own reference shows its target
+    /// in brackets and demands nothing in turn: the cycle is never followed.
+    /// Expected values are Asciidoctor 2.0.26's.
     #[test]
     fn a_cycle_reached_through_a_demand_chain_does_not_deadlock() {
         let doc = Parser::default().parse("[#x]\n== <<y>>\n\n[#y]\n== <<x>>\n\n== <<x>>");
 
         let sections: Vec<_> = sections(&doc);
 
-        // `x`'s own title demands `y`'s reftext, which in turn demands `x`'s
-        // — but `x` is still mid-resolution, so `y`'s reference to it falls
-        // back to the bracketed form rather than recursing forever.
-        assert_eq!(sections[0].section_title(), r##"<a href="#y">[x]</a>"##);
-        assert_eq!(sections[1].section_title(), r##"<a href="#x">[x]</a>"##);
+        // The auto-id section demands `x`, which freezes with `[y]`; `y` is
+        // never demanded. `y`'s own heading then takes `x`'s frozen title.
+        assert_eq!(sections[0].section_title(), r##"<a href="#y">[y]</a>"##);
+        assert_eq!(sections[1].section_title(), r##"<a href="#x">[y]</a>"##);
+        assert_eq!(sections[2].id(), Some("_y"));
+        assert_eq!(sections[2].section_title(), r##"<a href="#x">[y]</a>"##);
     }
 
     /// A cross-reference that supplies its own display text needs no
@@ -1565,10 +1572,13 @@ mod xrefs_in_titles {
 
         let sections: Vec<_> = sections(&doc);
 
-        // The demand reaches `a`'s own (first, legitimate) title — `<<b>>`
-        // resolved to `B` — never the duplicate's `<<c>>`.
-        assert_eq!(sections[2].section_title(), r##"<a href="#b">B</a>"##);
-        assert_eq!(sections[4].section_title(), r##"<a href="#a">B</a>"##);
+        // The demand reaches `a`'s own (first, legitimate) title — `<<b>>`,
+        // shown in brackets because `a` was converted for the demanding
+        // reference's link text — never the duplicate's `<<c>>`. The duplicate
+        // keeps its own title. Expected values are Asciidoctor 2.0.26's.
+        assert_eq!(sections[2].section_title(), r##"<a href="#b">[b]</a>"##);
+        assert_eq!(sections[3].section_title(), r##"<a href="#c">C</a>"##);
+        assert_eq!(sections[4].section_title(), r##"<a href="#a">[b]</a>"##);
 
         assert!(
             doc.warnings()
@@ -1590,8 +1600,9 @@ mod xrefs_in_titles {
 
         let sections: Vec<_> = sections(&doc);
 
-        assert_eq!(sections[2].section_title(), r##"<a href="#b">B</a>"##);
-        assert_eq!(sections[4].section_title(), r##"<a href="#a">B</a>"##);
+        assert_eq!(sections[2].section_title(), r##"<a href="#b">[b]</a>"##);
+        assert_eq!(sections[3].section_title(), r##"<a href="#c">C</a>"##);
+        assert_eq!(sections[4].section_title(), r##"<a href="#a">[b]</a>"##);
 
         assert!(
             doc.warnings()
@@ -2058,6 +2069,370 @@ mod xrefs_in_titles {
             r##"See <a href="#real">Real Section</a> here"##
         );
     }
+
+    /// The link text a cross-reference takes from its target's title.
+    /// Asciidoctor's HTML converter converts that title under its
+    /// `@resolving_xref` guard, which shows every reference the title holds in
+    /// brackets, and caches the title as it was first converted. Expected
+    /// values are Asciidoctor 2.0.26's (a standalone conversion, and an
+    /// embedded one gives the same here).
+    mod link_text_from_a_title {
+        use crate::{
+            Parser,
+            blocks::IsBlock,
+            parser::{HtmlInlineRenderer, ReferenceResolver, ResolutionContext, ResolvedReference},
+            tests::prelude::all_sections,
+        };
+
+        /// The `(id, title)` of every section, in document order.
+        fn headings(doc: &crate::Document) -> Vec<(&str, &str)> {
+            all_sections(doc)
+                .into_iter()
+                .map(|section| (section.id().unwrap_or_default(), section.section_title()))
+                .collect()
+        }
+
+        #[test]
+        fn a_heading_that_references_itself_shows_its_title_with_the_reference_bracketed() {
+            let doc = Parser::default().parse("[#s]\n== Title <<s>>");
+
+            assert_eq!(
+                headings(&doc),
+                [("s", r##"Title <a href="#s">Title [s]</a>"##)]
+            );
+        }
+
+        #[test]
+        fn a_second_reference_to_itself_takes_the_title_converted_for_the_first() {
+            let doc = Parser::default().parse("[#s]\n== T <<s>> <<s>>");
+
+            assert_eq!(
+                headings(&doc),
+                [(
+                    "s",
+                    r##"T <a href="#s">T [s] [s]</a> <a href="#s">T [s] [s]</a>"##
+                )]
+            );
+        }
+
+        #[test]
+        fn a_chain_two_deep_shows_the_inner_reference_in_brackets() {
+            let doc = Parser::default()
+                .parse("[#a]\n== A <<s2>>\n\n[#s1]\n== First\n\n[#s2]\n=== Nested <<s1>>");
+
+            // `s2`'s title is first converted for `a`'s link text, and its own
+            // heading keeps that conversion.
+            assert_eq!(
+                headings(&doc),
+                [
+                    ("a", r##"A <a href="#s2">Nested [s1]</a>"##),
+                    ("s1", "First"),
+                    ("s2", r##"Nested <a href="#s1">[s1]</a>"##),
+                ]
+            );
+        }
+
+        #[test]
+        fn a_target_converted_first_for_its_own_heading_resolves_its_references() {
+            // `s2`'s heading comes before any reference to it, so its own
+            // reference resolves, and a later reference takes that title.
+            let doc = Parser::default()
+                .parse("[#s1]\n== First\n\n[#s2]\n=== Nested <<s1>>\n\n[#b]\n== B <<s2>>");
+
+            assert_eq!(
+                headings(&doc),
+                [
+                    ("s1", "First"),
+                    ("s2", r##"Nested <a href="#s1">First</a>"##),
+                    ("b", r##"B <a href="#s2">Nested First</a>"##),
+                ]
+            );
+        }
+
+        #[test]
+        fn a_cycle_shows_the_title_converted_first() {
+            let doc = Parser::default().parse("[#x]\n== X <<y>>\n\n[#y]\n== Y <<x>>");
+
+            assert_eq!(
+                headings(&doc),
+                [
+                    ("x", r##"X <a href="#y">Y [x]</a>"##),
+                    ("y", r##"Y <a href="#x">[x]</a>"##),
+                ]
+            );
+        }
+
+        #[test]
+        fn a_target_with_a_reftext_is_bracketed() {
+            let doc = Parser::default().parse(
+                "[#a]\n== A <<s2>>\n\n[#s2]\n== S2 <<r>>\n\n[#r,reftext=Arr]\n== R\n\nSee <<r>>.",
+            );
+
+            assert_eq!(
+                headings(&doc),
+                [
+                    ("a", r##"A <a href="#s2">S2 [r]</a>"##),
+                    ("s2", r##"S2 <a href="#r">[r]</a>"##),
+                    ("r", "R"),
+                ]
+            );
+
+            // Outside a title converted for link text, the reftext shows.
+            assert_eq!(
+                crate::tests::prelude::rendered_paragraphs(&doc),
+                [r##"See <a href="#r">Arr</a>."##]
+            );
+        }
+
+        #[test]
+        fn an_inline_anchor_is_bracketed() {
+            let doc = Parser::default()
+                .parse("[#a]\n== A <<s2>>\n\n[#s2]\n== S2 <<x>>\n\nText [[x,Ex]]here.");
+
+            assert_eq!(
+                headings(&doc),
+                [
+                    ("a", r##"A <a href="#s2">S2 [x]</a>"##),
+                    ("s2", r##"S2 <a href="#x">[x]</a>"##),
+                ]
+            );
+        }
+
+        #[test]
+        fn a_natural_reference_is_bracketed_with_the_id_it_resolved_to() {
+            let doc = Parser::default()
+                .parse("[#a]\n== A <<s2>>\n\n[#s1]\n== First\n\n[#s2]\n== S2 <<First>>");
+
+            assert_eq!(
+                headings(&doc),
+                [
+                    ("a", r##"A <a href="#s2">S2 [s1]</a>"##),
+                    ("s1", "First"),
+                    ("s2", r##"S2 <a href="#s1">[s1]</a>"##),
+                ]
+            );
+        }
+
+        #[test]
+        fn a_reference_to_the_document_is_bracketed_even_with_a_reftext() {
+            let doc = Parser::default()
+                .parse("[reftext=DocRef]\n= Doc\n\n[#a]\n== A <<s2>>\n\n[#s2]\n== S2 <<#>>");
+
+            assert_eq!(
+                headings(&doc),
+                [
+                    ("a", r##"A <a href="#s2">S2 [^top]</a>"##),
+                    ("s2", r##"S2 <a href="#">[^top]</a>"##),
+                ]
+            );
+        }
+
+        #[test]
+        fn explicit_link_text_is_kept_and_empty_link_text_is_bracketed() {
+            let doc = Parser::default().parse(
+                "[#a]\n== A <<s2>> <<s3>>\n\n[#s1]\n== First\n\n[#s2]\n== S2 <<s1,Shown>>\n\n[#s3]\n== S3 <<s1,>>",
+            );
+
+            assert_eq!(
+                headings(&doc),
+                [
+                    (
+                        "a",
+                        r##"A <a href="#s2">S2 Shown</a> <a href="#s3">S3 [s1]</a>"##
+                    ),
+                    ("s1", "First"),
+                    ("s2", r##"S2 <a href="#s1">Shown</a>"##),
+                    ("s3", r##"S3 <a href="#s1">[s1]</a>"##),
+                ]
+            );
+        }
+
+        #[test]
+        fn a_bracketed_reference_takes_no_xrefstyle() {
+            let doc = Parser::default().parse(
+                ":sectnums:\n:xrefstyle: full\n\n[#a]\n== A <<s2>>\n\n[#s1]\n== First\n\n[#s2]\n== S2 <<s1>>",
+            );
+
+            // The outer reference is styled; the bracketed one is not.
+            assert_eq!(
+                headings(&doc),
+                [
+                    (
+                        "a",
+                        r##"A <a href="#s2">Section 3, &#8220;S2 [s1]&#8221;</a>"##
+                    ),
+                    ("s1", "First"),
+                    ("s2", r##"S2 <a href="#s1">[s1]</a>"##),
+                ]
+            );
+        }
+
+        #[test]
+        fn a_reference_in_a_titles_footnote_converts_its_target_for_link_text() {
+            let doc = Parser::default().parse(
+                "[#a]\n== A footnote:[See <<s2>>.]\n\n[#s2]\n== S2 <<s1>>\n\n[#s1]\n== First",
+            );
+
+            assert_eq!(headings(&doc)[1], ("s2", r##"S2 <a href="#s1">[s1]</a>"##));
+            assert_eq!(
+                doc.catalog().footnotes()[0].text,
+                r##"See <a href="#s2">S2 [s1]</a>."##
+            );
+        }
+
+        /// The title is converted twice, for its own reference's link text and
+        /// for its heading. Asciidoctor logs the unknown target once for each
+        /// conversion; the crate reports it once, against the title.
+        #[test]
+        fn an_unresolved_reference_in_a_title_that_references_itself_is_reported_once() {
+            let doc = Parser::default().parse("[#s]\n== T <<s>> <<nope>>");
+
+            assert_eq!(
+                headings(&doc),
+                [(
+                    "s",
+                    r##"T <a href="#s">T [s] [nope]</a> <a href="#nope">[nope]</a>"##
+                )]
+            );
+
+            let unresolved: Vec<_> = doc
+                .warnings()
+                .filter(|warning| format!("{:?}", warning.kind).contains("nope"))
+                .collect();
+
+            assert_eq!(unresolved.len(), 1, "warnings were: {unresolved:?}");
+        }
+
+        /// A host resolver is authoritative in a title converted for link
+        /// text too: text it chose itself, and a destination it chose, are
+        /// kept. Only text that echoes the catalog's reference text is
+        /// bracketed. (Asciidoctor has no host resolver; this is the crate's
+        /// rule for one.)
+        #[test]
+        fn text_and_destinations_a_resolver_chose_are_kept() {
+            struct ChoosingResolver;
+
+            impl ReferenceResolver for ChoosingResolver {
+                fn resolve(&self, context: &ResolutionContext<'_>) -> Option<ResolvedReference> {
+                    match context.target {
+                        "s2" => Some(ResolvedReference::new("#s2".to_owned(), None)),
+                        "s1" => Some(ResolvedReference::new(
+                            "#s1".to_owned(),
+                            Some("Chosen".to_owned()),
+                        )),
+                        "ext" => Some(ResolvedReference::new(
+                            "other.html#ext".to_owned(),
+                            Some("Ext".to_owned()),
+                        )),
+                        "plain" => Some(ResolvedReference::new("#plain".to_owned(), None)),
+                        _ => None,
+                    }
+                }
+            }
+
+            let mut doc = Parser::default().parse_deferred(
+                "[#a]\n== A <<s2>>\n\n[#s1]\n== First\n\n[#plain]\n== Plain\n\n[#s2]\n== S2 <<s1>> <<ext>> <<plain>>",
+            );
+
+            doc.resolve_references(&ChoosingResolver, &HtmlInlineRenderer::new());
+
+            assert_eq!(
+                headings(&doc)[3],
+                (
+                    "s2",
+                    r##"S2 <a href="#s1">Chosen</a> <a href="other.html#ext">Ext</a> <a href="#plain">[plain]</a>"##
+                )
+            );
+        }
+
+        /// A title demanded while the document is parsed (by an auto-id
+        /// section, see `document::title_freeze`) is converted for the
+        /// demanding reference's link text the same way, even though its
+        /// target is known by then, and the auto-id is built from it.
+        #[test]
+        fn a_demanded_title_is_frozen_with_its_references_bracketed() {
+            let doc =
+                Parser::default().parse("[#s0]\n== Zero\n\n[#s1]\n== One <<s0>>\n\n== Auto <<s1>>");
+
+            assert_eq!(
+                headings(&doc),
+                [
+                    ("s0", "Zero"),
+                    ("s1", r##"One <a href="#s0">[s0]</a>"##),
+                    ("_auto_one_s0", r##"Auto <a href="#s1">One [s0]</a>"##),
+                ]
+            );
+        }
+
+        #[test]
+        fn a_demanded_title_brackets_a_natural_reference_with_its_id() {
+            let doc = Parser::default()
+                .parse("[#s0]\n== Zero\n\n[#s1]\n== One <<Zero>>\n\n== Auto <<s1>>");
+
+            assert_eq!(
+                headings(&doc),
+                [
+                    ("s0", "Zero"),
+                    ("s1", r##"One <a href="#s0">[s0]</a>"##),
+                    ("_auto_one_s0", r##"Auto <a href="#s1">One [s0]</a>"##),
+                ]
+            );
+        }
+
+        /// An id-generating section's own title is converted while its id is
+        /// built, and Asciidoctor caches that conversion, so a later section
+        /// whose id demands it gets that one: its references resolved, not
+        /// bracketed.
+        #[test]
+        fn a_title_converted_while_its_id_was_built_is_demanded_as_converted_then() {
+            let doc = Parser::default()
+                .parse("[#s1]\n== First\n\n== See <<s1>>\n\n== Again <<_see_first>>");
+
+            assert_eq!(
+                headings(&doc),
+                [
+                    ("s1", "First"),
+                    ("_see_first", r##"See <a href="#s1">First</a>"##),
+                    (
+                        "_again_see_first",
+                        r##"Again <a href="#_see_first">See First</a>"##
+                    ),
+                ]
+            );
+
+            let doc = Parser::default().parse(
+                "[#s0]\n== Zero\n\n[#s1]\n== One <<s0>>\n\n== See <<s1>>\n\n== Again <<_see_one_s0>>",
+            );
+
+            assert_eq!(
+                headings(&doc),
+                [
+                    ("s0", "Zero"),
+                    ("s1", r##"One <a href="#s0">[s0]</a>"##),
+                    ("_see_one_s0", r##"See <a href="#s1">One [s0]</a>"##),
+                    (
+                        "_again_see_one_s0",
+                        r##"Again <a href="#_see_one_s0">See One [s0]</a>"##
+                    ),
+                ]
+            );
+        }
+
+        #[test]
+        fn a_demanded_title_two_deep_is_frozen_with_its_reference_bracketed() {
+            let doc = Parser::default()
+                .parse("[#s1]\n== First\n\n[#s2]\n== Second <<s1>>\n\n== See <<s2>>");
+
+            assert_eq!(
+                headings(&doc),
+                [
+                    ("s1", "First"),
+                    ("s2", r##"Second <a href="#s1">[s1]</a>"##),
+                    ("_see_second_s1", r##"See <a href="#s2">Second [s1]</a>"##),
+                ]
+            );
+        }
+    }
 }
 
 #[test]
@@ -2097,6 +2472,531 @@ fn explicit_reftext_takes_the_reftext_substitutions() {
         doc.catalog().entry("io").unwrap().reftext.as_deref(),
         Some("Input &amp; Output")
     );
+}
+
+/// A reference from a document's content to a heading (or block title) that
+/// itself holds a cross-reference shows the heading's *resolved* text, not the
+/// text it had when it was parsed, with the nested anchor dropped.
+///
+/// Expected outputs were verified against Ruby Asciidoctor 2.0.26
+/// (`Asciidoctor.load(src, safe: :safe).convert`), except where a test says
+/// otherwise.
+mod references_to_resolved_titles {
+    use std::collections::HashMap;
+
+    use pretty_assertions_sorted::assert_eq;
+
+    use super::{CrossDocResolver, first_paragraph};
+    use crate::{
+        Document, Parser,
+        blocks::{Block, FindBlocks, SectionBlock, TableCellContent},
+        parser::{
+            CatalogResolver, HtmlInlineRenderer, ReferenceResolver, ResolutionContext,
+            ResolvedReference,
+        },
+    };
+
+    /// Every top-level section, in document order.
+    fn sections<'a>(doc: &'a Document) -> Vec<&'a SectionBlock<'a>> {
+        doc.child_blocks()
+            .filter_map(|block| match block {
+                Block::Section(section) => Some(section),
+                _ => None,
+            })
+            .collect()
+    }
+
+    #[test]
+    fn a_reference_after_both_headings() {
+        let doc = Parser::default().parse("[#t]\n== T\n\n[#s]\n== First <<t>>\n\nSee <<s>>.");
+
+        assert_eq!(first_paragraph(&doc), r##"See <a href="#s">First T</a>."##);
+
+        // The heading itself was already right.
+        assert_eq!(
+            sections(&doc)[1].section_title(),
+            r##"First <a href="#t">T</a>"##
+        );
+    }
+
+    #[test]
+    fn a_reference_to_a_heading_whose_target_comes_later() {
+        let doc = Parser::default().parse("[#s]\n== First <<t>>\n\n[#t]\n== T\n\nSee <<s>>.");
+
+        assert_eq!(first_paragraph(&doc), r##"See <a href="#s">First T</a>."##);
+    }
+
+    #[test]
+    fn a_chain_of_headings() {
+        let doc = Parser::default()
+            .parse("[#u]\n== U\n\n[#t]\n== T <<u>>\n\n[#s]\n== First <<t>>\n\nSee <<s>>.");
+
+        assert_eq!(
+            first_paragraph(&doc),
+            r##"See <a href="#s">First T U</a>."##
+        );
+    }
+
+    #[test]
+    fn a_chain_that_ends_in_a_cross_document_reference() {
+        let doc = Parser::default()
+            .parse("[#t]\n== T xref:other.adoc[]\n\n[#s]\n== First <<t>>\n\nSee <<s>>.");
+
+        assert_eq!(
+            first_paragraph(&doc),
+            r##"See <a href="#s">First T other.html</a>."##
+        );
+    }
+
+    /// A host that resolves the other document on its own: its answer for the
+    /// reference inside `t` reaches a reference to `s` through both headings.
+    /// (No Asciidoctor counterpart: the host resolver is this crate's API.)
+    #[test]
+    fn a_hosts_answer_for_a_cross_document_reference_reaches_the_body() {
+        struct Host<'a>(CatalogResolver<'a>);
+
+        impl ReferenceResolver for Host<'_> {
+            fn resolve(&self, context: &ResolutionContext<'_>) -> Option<ResolvedReference> {
+                if context.target == "other.adoc" {
+                    Some(ResolvedReference::new(
+                        "/docs/other/".to_owned(),
+                        Some("The Other Page".to_owned()),
+                    ))
+                } else {
+                    self.0.resolve(context)
+                }
+            }
+        }
+
+        let mut doc = Parser::default()
+            .parse_deferred("[#t]\n== T xref:other.adoc[]\n\n[#s]\n== First <<t>>\n\nSee <<s>>.");
+
+        let catalog = doc.catalog().clone();
+        let warnings = doc.resolve_references(
+            &Host(CatalogResolver::new(&catalog)),
+            &HtmlInlineRenderer::new(),
+        );
+
+        assert!(warnings.is_empty());
+        assert_eq!(
+            first_paragraph(&doc),
+            r##"See <a href="#s">First T The Other Page</a>."##
+        );
+    }
+
+    #[test]
+    fn a_block_title_through_its_attribute_list_id() {
+        let doc = Parser::default()
+            .parse("[#t]\n== T\n\n[#b]\n.Title <<t>>\n----\ncode\n----\n\nSee <<b>>.");
+
+        assert_eq!(first_paragraph(&doc), r##"See <a href="#b">Title T</a>."##);
+    }
+
+    #[test]
+    fn a_block_title_through_its_block_anchor() {
+        let doc = Parser::default()
+            .parse("[#t]\n== T\n\n[[b]]\n.Title <<t>>\n----\ncode\n----\n\nSee <<b>>.");
+
+        assert_eq!(first_paragraph(&doc), r##"See <a href="#b">Title T</a>."##);
+    }
+
+    /// A block title referenced by a heading: block titles are now targets of
+    /// the title pass's own coordination too.
+    #[test]
+    fn a_block_title_from_a_heading() {
+        let doc = Parser::default()
+            .parse("[#t]\n== T\n\n[#b]\n.Title <<t>>\n----\ncode\n----\n\n[#r]\n== Ref <<b>>");
+
+        assert_eq!(
+            sections(&doc)[1].section_title(),
+            r##"Ref <a href="#b">Title T</a>"##
+        );
+    }
+
+    #[test]
+    fn a_block_title_under_xrefstyle_full() {
+        let doc = Parser::default().parse(
+            ":xrefstyle: full\n\n[#t]\n== T\n\n[#b]\n.Title <<t>>\n====\nx\n====\n\nSee <<b>>.",
+        );
+
+        let paragraphs: Vec<_> = doc
+            .descendant_blocks()
+            .filter_map(|block| match block {
+                Block::Simple(simple) => Some(simple.content().rendered()),
+                _ => None,
+            })
+            .collect();
+
+        assert_eq!(
+            paragraphs.last().copied(),
+            Some(r##"See <a href="#b">Example 1, &#8220;Title T&#8221;</a>."##)
+        );
+    }
+
+    /// The nested reference takes the style too, inside the heading and so
+    /// inside the reference to it.
+    #[test]
+    fn a_heading_under_xrefstyle_full() {
+        let doc = Parser::default().parse(
+            "= Doc\n:sectnums:\n:xrefstyle: full\n\n[#t]\n== T\n\n[#s]\n== First <<t>>\n\nSee <<s>>.",
+        );
+
+        assert_eq!(
+            first_paragraph(&doc),
+            concat!(
+                r##"See <a href="#s">Section 2, &#8220;First Section 1, "##,
+                r##"&#8220;T&#8221;&#8221;</a>."##
+            )
+        );
+    }
+
+    #[test]
+    fn a_footnote_that_references_the_heading() {
+        let doc = Parser::default()
+            .parse("[#t]\n== T\n\n[#s]\n== First <<t>>\n\nSee footnote:[Note <<s>>.] here.");
+
+        let footnotes = doc.catalog().footnotes();
+        assert_eq!(footnotes.len(), 1);
+        assert_eq!(footnotes[0].text, r##"Note <a href="#s">First T</a>."##);
+    }
+
+    #[test]
+    fn an_asciidoc_table_cell() {
+        let doc = Parser::default()
+            .parse("[#t]\n== T\n\n[#s]\n== First <<t>>\n\n[cols=\"1a\"]\n|===\n|See <<s>>.\n|===");
+
+        let Some(Block::Table(table)) = doc
+            .descendant_blocks()
+            .find(|b| matches!(b, Block::Table(_)))
+        else {
+            panic!("expected a table");
+        };
+
+        let TableCellContent::AsciiDoc(cell) = table.body_rows()[0].cells()[0].content() else {
+            panic!("expected an AsciiDoc cell");
+        };
+
+        let Block::Simple(paragraph) = &cell.blocks()[0] else {
+            panic!("expected a paragraph in the cell");
+        };
+
+        assert_eq!(
+            paragraph.content().rendered(),
+            r##"See <a href="#s">First T</a>."##
+        );
+    }
+
+    #[test]
+    fn a_simple_table_cell() {
+        let doc = Parser::default()
+            .parse("[#t]\n== T\n\n[#s]\n== First <<t>>\n\n|===\n|See <<s>>.\n|===");
+
+        let Some(Block::Table(table)) = doc
+            .descendant_blocks()
+            .find(|b| matches!(b, Block::Table(_)))
+        else {
+            panic!("expected a table");
+        };
+
+        let TableCellContent::Simple(content) = table.body_rows()[0].cells()[0].content() else {
+            panic!("expected a simple cell");
+        };
+
+        assert_eq!(content.rendered(), r##"See <a href="#s">First T</a>."##);
+    }
+
+    #[test]
+    fn a_markdown_style_blockquote() {
+        let doc = Parser::default().parse("[#t]\n== T\n\n[#s]\n== First <<t>>\n\n> See <<s>>.");
+
+        assert_eq!(first_paragraph(&doc), r##"See <a href="#s">First T</a>."##);
+    }
+
+    /// Explicit reftext wins over the title, for a reference from the body as
+    /// from another heading.
+    #[test]
+    fn explicit_reftext_is_kept() {
+        for src in [
+            "[#t]\n== T\n\n[#s,reftext=Custom]\n== First <<t>>\n\n[#r]\n== Ref <<s>>\n\nSee <<s>>.",
+            "[#t]\n== T\n\n[[s,Custom]]\n== First <<t>>\n\n[#r]\n== Ref <<s>>\n\nSee <<s>>.",
+            // Embedded in the heading. Another heading's reference used to
+            // show the title here instead.
+            "[#t]\n== T\n\n== First <<t>> [[s,Custom]]\n\n[#r]\n== Ref <<s>>\n\nSee <<s>>.",
+        ] {
+            let doc = Parser::default().parse(src);
+
+            assert_eq!(
+                sections(&doc)[2].section_title(),
+                r##"Ref <a href="#s">Custom</a>"##,
+                "{src:?}"
+            );
+            assert_eq!(
+                first_paragraph(&doc),
+                r##"See <a href="#s">Custom</a>."##,
+                "{src:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn explicit_link_text_is_kept() {
+        let doc = Parser::default().parse("[#t]\n== T\n\n[#s]\n== First <<t>>\n\nSee <<s,Mine>>.");
+
+        assert_eq!(first_paragraph(&doc), r##"See <a href="#s">Mine</a>."##);
+    }
+
+    /// A duplicate ID belongs to the element that registered it first, here a
+    /// heading with no cross-reference of its own, and a reference shows that
+    /// heading. The duplicate keeps its own title.
+    #[test]
+    fn a_duplicate_id_does_not_lend_its_title() {
+        let doc = Parser::default()
+            .parse("[#t]\n== T\n\n[#a]\n== Plain\n\n[#a]\n== Dup <<t>>\n\nSee <<a>>.");
+
+        assert_eq!(first_paragraph(&doc), r##"See <a href="#a">Plain</a>."##);
+        assert_eq!(
+            sections(&doc)[2].section_title(),
+            r##"Dup <a href="#t">T</a>"##
+        );
+    }
+
+    #[test]
+    fn a_duplicate_block_id_does_not_lend_its_title() {
+        let doc = Parser::default().parse(
+            "[#t]\n== T\n\n[#b]\n.Plain\n----\none\n----\n\n[#b]\n.Dup <<t>>\n----\ntwo\n----\n\nSee <<b>>.",
+        );
+
+        assert_eq!(first_paragraph(&doc), r##"See <a href="#b">Plain</a>."##);
+    }
+
+    /// A heading's reference text leaves out its footnote markers, as it does
+    /// for a heading without a cross-reference (issue #594, a deliberate
+    /// difference: Asciidoctor shows `First T<sup class="footnote">[1]</sup>`).
+    #[test]
+    fn a_headings_footnote_marker_stays_out_of_the_reference() {
+        let doc = Parser::default()
+            .parse("[#t]\n== T\n\n[#s]\n== First <<t>>footnote:[note]\n\nSee <<s>>.");
+
+        assert_eq!(first_paragraph(&doc), r##"See <a href="#s">First T</a>."##);
+
+        // The heading keeps it.
+        assert!(
+            sections(&doc)[1]
+                .section_title()
+                .contains(r#"<sup class="footnote">"#)
+        );
+    }
+
+    /// Wherever the footnote sits in the heading.
+    ///
+    /// Asciidoctor leaves a footnote macro inside `<<t,…>>` text as literal
+    /// text, where this crate renders the footnote. That difference is not
+    /// this test's subject: it checks only that a marker the crate renders
+    /// stays out of the reference.
+    #[test]
+    fn a_nested_footnote_marker_stays_out_of_the_reference() {
+        for (heading, expected) in [
+            ("== First <<t>> _a footnote:[note]_", "First T <em>a </em>"),
+            ("== First <<t,a footnote:[note]>>", "First a "),
+            ("== First <<t>> ((a footnote:[note]))", "First T a "),
+        ] {
+            let doc =
+                Parser::default().parse(&format!("[#t]\n== T\n\n[#s]\n{heading}\n\nSee <<s>>."));
+
+            assert_eq!(
+                first_paragraph(&doc),
+                format!(r##"See <a href="#s">{expected}</a>."##),
+                "{heading:?}"
+            );
+        }
+    }
+
+    /// A block title's reference text keeps its footnote marker, as a block
+    /// title without a cross-reference does.
+    #[test]
+    fn a_block_titles_footnote_marker_stays_in_the_reference() {
+        let doc = Parser::default().parse(
+            "[#t]\n== T\n\n[#b]\n.Title <<t>>footnote:[note]\n----\ncode\n----\n\nSee <<b>>.",
+        );
+
+        assert_eq!(
+            first_paragraph(&doc),
+            r##"See <a href="#b">Title T<sup class="footnote">[1]</sup></a>."##
+        );
+    }
+
+    /// A host resolver that picks its own text for a local target keeps it.
+    #[test]
+    fn a_host_resolvers_own_text_wins() {
+        struct Chooser<'a>(CatalogResolver<'a>);
+
+        impl ReferenceResolver for Chooser<'_> {
+            fn resolve(&self, context: &ResolutionContext<'_>) -> Option<ResolvedReference> {
+                let mut resolved = self.0.resolve(context)?;
+                if context.target == "s" {
+                    resolved.text = Some("Chosen".to_owned());
+                }
+                Some(resolved)
+            }
+        }
+
+        let mut doc =
+            Parser::default().parse_deferred("[#t]\n== T\n\n[#s]\n== First <<t>>\n\nSee <<s>>.");
+
+        let catalog = doc.catalog().clone();
+        doc.resolve_references(
+            &Chooser(CatalogResolver::new(&catalog)),
+            &HtmlInlineRenderer::new(),
+        );
+
+        assert_eq!(first_paragraph(&doc), r##"See <a href="#s">Chosen</a>."##);
+    }
+
+    /// A host resolver that sends a reference to another document keeps that
+    /// answer, even when its text is the target's reference text here.
+    #[test]
+    fn a_host_resolvers_other_destination_wins() {
+        let mut doc =
+            Parser::default().parse_deferred("[#t]\n== T\n\n[#s]\n== First <<t>>\n\nSee <<s>>.");
+
+        let mut index = HashMap::new();
+        for id in ["s", "t"] {
+            let entry = doc.catalog().entry(id).unwrap();
+            index.insert(
+                id.to_owned(),
+                ResolvedReference::from_entry(format!("elsewhere.html#{id}"), entry),
+            );
+        }
+
+        doc.resolve_references(&CrossDocResolver { index }, &HtmlInlineRenderer::new());
+
+        assert_eq!(
+            first_paragraph(&doc),
+            r##"See <a href="elsewhere.html#s">First [t]</a>."##
+        );
+    }
+
+    /// Each sweep is independent, so a second one shows the same text.
+    #[test]
+    fn resolving_again_shows_the_same_text() {
+        let mut doc =
+            Parser::default().parse_deferred("[#t]\n== T\n\n[#s]\n== First <<t>>\n\nSee <<s>>.");
+
+        for _ in 0..2 {
+            let catalog = doc.catalog().clone();
+            doc.resolve_references(&CatalogResolver::new(&catalog), &HtmlInlineRenderer::new());
+
+            assert_eq!(first_paragraph(&doc), r##"See <a href="#s">First T</a>."##);
+        }
+    }
+
+    /// A heading frozen while parsing (issue #1110) is shown frozen, as before.
+    /// Asciidoctor agrees here, though for a reason of its own: a title it
+    /// converts on behalf of a reference shows every reference nested in it as
+    /// `[id]`.
+    #[test]
+    fn a_frozen_heading_is_shown_frozen() {
+        let doc = Parser::default()
+            .parse("[#s1]\n== <<forward>>\n\n== <<s1>>\n\n[#forward]\n== Forward\n\nSee <<s1>>.");
+
+        assert_eq!(
+            first_paragraph(&doc),
+            r##"See <a href="#s1">[forward]</a>."##
+        );
+    }
+
+    /// The first heading with an ID it lost to a duplicate keeps its own
+    /// resolution, rather than the frozen one of the ID's owner.
+    #[test]
+    fn a_duplicate_of_a_frozen_heading_keeps_its_own_title() {
+        let doc = Parser::default()
+            .parse("[#b]\n== B\n\n[#c]\n== C\n\n[#a]\n== <<b>>\n\n[#a]\n== <<c>>\n\n== <<a>>");
+
+        assert_eq!(sections(&doc)[3].section_title(), r##"<a href="#c">C</a>"##);
+    }
+
+    /// A heading that references the document title, through the document's
+    /// ID: a reference to the heading shows the document title resolved too.
+    /// These are a standalone Asciidoctor conversion's values, which converts
+    /// the document title first.
+    #[test]
+    fn a_heading_that_references_the_document_title() {
+        let doc = Parser::default().parse(
+            "[#top]\n= Doc <<t>>\n\n[#t]\n== T\n\n[#s]\n== About <<top>>\n\nSee <<s>> and <<top>>.",
+        );
+
+        assert_eq!(
+            first_paragraph(&doc),
+            r##"See <a href="#s">About Doc T</a> and <a href="#top">Doc T</a>."##
+        );
+    }
+
+    /// The same, through a reference to the document as a whole.
+    #[test]
+    fn a_heading_that_references_the_document_as_a_whole() {
+        let doc = Parser::default()
+            .parse("= Doc <<t>>\n\n[#t]\n== T\n\n[#s]\n== About <<#>>\n\nSee <<s>> and <<#>>.");
+
+        assert_eq!(
+            first_paragraph(&doc),
+            r##"See <a href="#s">About Doc T</a> and <a href="#">Doc T</a>."##
+        );
+    }
+
+    /// A document title that references the heading as well. A standalone
+    /// Asciidoctor conversion converts the document title first, and with it
+    /// the heading's title, for its link text, so the heading's reference to
+    /// `t` is bracketed (see the module docs of `document::title_refs`). The
+    /// heading and the reference from the body show that conversion too. (An
+    /// embedded conversion never converts the document title, and gives
+    /// `First T` for both.)
+    #[test]
+    fn a_document_title_that_references_the_heading_too() {
+        let doc = Parser::default()
+            .parse("= The <<s>>\n\n[#t]\n== T\n\n[#s]\n== First <<t>>\n\nSee <<s>>.");
+
+        assert_eq!(
+            first_paragraph(&doc),
+            r##"See <a href="#s">First [t]</a>."##
+        );
+
+        assert_eq!(
+            sections(&doc)[1].section_title(),
+            r##"First <a href="#t">[t]</a>"##
+        );
+
+        assert_eq!(
+            doc.header().title(),
+            Some(r##"The <a href="#s">First [t]</a>"##)
+        );
+    }
+
+    /// A heading that references a document title holding a cross-document
+    /// reference, referenced from a paragraph after it: the paragraph shows
+    /// the heading as the heading's own conversion gave it.
+    #[test]
+    fn a_reference_to_a_heading_that_references_the_document() {
+        let doc = Parser::default()
+            .parse("[#top]\n= Doc xref:other.adoc[]\n\n[#s]\n== First <<top>>\n\nSee <<s>>.");
+
+        assert_eq!(
+            first_paragraph(&doc),
+            r##"See <a href="#s">First Doc other.html</a>."##
+        );
+    }
+
+    /// A footnote that references the heading, in a document whose title holds
+    /// no reference.
+    #[test]
+    fn a_footnote_beside_a_plain_document_title() {
+        let doc = Parser::default().parse(
+            "= Doc\n\n[#t]\n== T\n\n[#s]\n== First <<t>>\n\nSee <<s>>.footnote:[Note <<s>>.]",
+        );
+
+        let footnotes = doc.catalog().footnotes();
+        assert_eq!(footnotes.len(), 1);
+        assert_eq!(footnotes[0].text, r##"Note <a href="#s">First T</a>."##);
+    }
 }
 
 #[test]
@@ -2139,4 +3039,235 @@ fn explicit_reftext_substitution_reports_a_missing_attribute_once() {
     );
 
     assert_eq!(warnings[0].location.line(), 3);
+}
+
+/// A `reftext` attribute line and a `[[id,reftext]]` block anchor line above a
+/// block other than a section: Asciidoctor writes both into the same `reftext`
+/// attribute, so whichever line comes last wins. Expected values are
+/// Asciidoctor 2.0.26's output.
+mod block_anchor_and_reftext_attribute {
+    use crate::tests::prelude::*;
+
+    /// Parses each source and checks the rendered text of its last paragraph,
+    /// which holds the cross references.
+    fn assert_last_paragraphs(cases: &[(&str, &str)]) {
+        for (source, expected) in cases {
+            let doc = Parser::default().parse(source);
+            let paragraphs = rendered_paragraphs(&doc);
+            assert_eq!(
+                paragraphs.last().map(String::as_str),
+                Some(*expected),
+                "source: {source:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn paragraph() {
+        assert_last_paragraphs(&[
+            (
+                "[reftext=\"From Attribute\"]\n[[p1,From Block Anchor]]\nA paragraph.\n\nsee <<p1>>\n",
+                r##"see <a href="#p1">From Block Anchor</a>"##,
+            ),
+            (
+                "[[p1,From Block Anchor]]\n[reftext=\"From Attribute\"]\nA paragraph.\n\nsee <<p1>>\n",
+                r##"see <a href="#p1">From Attribute</a>"##,
+            ),
+            (
+                "[reftext=\"From Attribute\"]\n.Title\n[[p1,From Block Anchor]]\nA paragraph.\n\nsee <<p1>>\n",
+                r##"see <a href="#p1">From Block Anchor</a>"##,
+            ),
+            (
+                "[[p1,From Block Anchor]]\n// note\n[reftext=\"From Attribute\"]\nA paragraph.\n\nsee <<p1>>\n",
+                r##"see <a href="#p1">From Attribute</a>"##,
+            ),
+        ]);
+    }
+
+    #[test]
+    fn natural_cross_references() {
+        assert_last_paragraphs(&[
+            (
+                concat!(
+                    "[reftext=\"From Attribute\"]\n",
+                    "[[p1,From Block Anchor]]\n",
+                    "A paragraph.\n",
+                    "\n",
+                    "see <<From Block Anchor>> and <<From Attribute>>\n",
+                ),
+                concat!(
+                    r##"see <a href="#p1">From Block Anchor</a> and "##,
+                    r##"<a href="#From Attribute">[From Attribute]</a>"##,
+                ),
+            ),
+            (
+                concat!(
+                    "[[p1,From Block Anchor]]\n",
+                    "[reftext=\"From Attribute\"]\n",
+                    "A paragraph.\n",
+                    "\n",
+                    "see <<From Block Anchor>> and <<From Attribute>>\n",
+                ),
+                concat!(
+                    r##"see <a href="#From Block Anchor">[From Block Anchor]</a> and "##,
+                    r##"<a href="#p1">From Attribute</a>"##,
+                ),
+            ),
+        ]);
+    }
+
+    #[test]
+    fn later_reftext_attribute_wins() {
+        assert_last_paragraphs(&[(
+            "[reftext=\"First\"]\n[reftext=\"Second\"]\n[[p1]]\nA paragraph.\n\nsee <<p1>>\n",
+            r##"see <a href="#p1">Second</a>"##,
+        )]);
+    }
+
+    #[test]
+    fn later_id_keeps_the_anchor_reftext() {
+        assert_last_paragraphs(&[(
+            "[[p1,From Block Anchor]]\n[#p2]\nA paragraph.\n\nsee <<p2>> and <<p1>>\n",
+            r##"see <a href="#p2">From Block Anchor</a> and <a href="#p1">[p1]</a>"##,
+        )]);
+    }
+
+    #[test]
+    fn anchor_reftext_is_resolved_and_substituted_once() {
+        assert_last_paragraphs(&[
+            (
+                concat!(
+                    ":os: Linux\n",
+                    "\n",
+                    "[reftext=\"From Attribute\"]\n",
+                    "[[p1,Notes for {os}]]\n",
+                    "A paragraph.\n",
+                    "\n",
+                    ":os: Windows\n",
+                    "\n",
+                    "see <<p1>> and <<Notes for Linux>>\n",
+                ),
+                r##"see <a href="#p1">Notes for Linux</a> and <a href="#p1">Notes for Linux</a>"##,
+            ),
+            (
+                "[reftext=\"From Attribute\"]\n[[p1,A *b* & <c>]]\nA paragraph.\n\nsee <<p1>>\n",
+                r##"see <a href="#p1">A <strong>b</strong> &amp; &lt;c&gt;</a>"##,
+            ),
+        ]);
+    }
+
+    #[test]
+    fn other_blocks() {
+        assert_last_paragraphs(&[
+            (
+                "[reftext=\"From Attribute\"]\n[[e1,From Block Anchor]]\n====\nBody\n====\n\nsee <<e1>>\n",
+                r##"see <a href="#e1">From Block Anchor</a>"##,
+            ),
+            (
+                "[reftext=\"From Attribute\"]\n[[t1,From Block Anchor]]\n|===\n|a\n|===\n\nsee <<t1>>\n",
+                r##"see <a href="#t1">From Block Anchor</a>"##,
+            ),
+            (
+                "[reftext=\"From Attribute\"]\n[[a1,From Block Anchor]]\nNOTE: hi\n\nsee <<a1>>\n",
+                r##"see <a href="#a1">From Block Anchor</a>"##,
+            ),
+            (
+                "[reftext=\"From Attribute\"]\n[[l1,From Block Anchor]]\n* item\n\nsee <<l1>>\n",
+                r##"see <a href="#l1">From Block Anchor</a>"##,
+            ),
+        ]);
+    }
+
+    #[test]
+    fn media_block_macro() {
+        // A `reftext` inside the macro's brackets wins over both lines.
+        assert_last_paragraphs(&[
+            (
+                concat!(
+                    "[reftext=\"From Attribute\"]\n",
+                    "[[m1,From Block Anchor]]\n",
+                    "image::a.png[reftext=\"From Macro\"]\n",
+                    "\n",
+                    "see <<m1>>\n",
+                ),
+                r##"see <a href="#m1">From Macro</a>"##,
+            ),
+            (
+                "[reftext=\"From Attribute\"]\n[[m1,From Block Anchor]]\nimage::a.png[]\n\nsee <<m1>>\n",
+                r##"see <a href="#m1">From Block Anchor</a>"##,
+            ),
+        ]);
+    }
+
+    #[test]
+    fn list_nested_in_a_list_item() {
+        assert_last_paragraphs(&[
+            (
+                concat!(
+                    "* item\n",
+                    "+\n",
+                    "[reftext=\"From Attribute\"]\n",
+                    "[[l1,From Block Anchor]]\n",
+                    ". nested\n",
+                    "\n",
+                    "see <<l1>>\n",
+                ),
+                r##"see <a href="#l1">From Block Anchor</a>"##,
+            ),
+            // The metadata lines may be split by a blank line.
+            (
+                concat!(
+                    "* item\n",
+                    "+\n",
+                    "[[l1,From Block Anchor]]\n",
+                    "\n",
+                    "[reftext=\"From Attribute\"]\n",
+                    ". nested\n",
+                    "\n",
+                    "see <<l1>>\n",
+                ),
+                r##"see <a href="#l1">From Attribute</a>"##,
+            ),
+            (
+                concat!(
+                    "* item\n",
+                    "+\n",
+                    "[reftext=\"From Attribute\"]\n",
+                    "\n",
+                    "[[l1,From Block Anchor]]\n",
+                    ". nested\n",
+                    "\n",
+                    "see <<l1>>\n",
+                ),
+                r##"see <a href="#l1">From Block Anchor</a>"##,
+            ),
+            (
+                concat!(
+                    "* item\n",
+                    "+\n",
+                    "[[l1,From Block Anchor]]\n",
+                    "\n",
+                    "[.role]\n",
+                    ". nested\n",
+                    "\n",
+                    "see <<l1>>\n",
+                ),
+                r##"see <a href="#l1">From Block Anchor</a>"##,
+            ),
+            (
+                concat!(
+                    "* item\n",
+                    "+\n",
+                    "[reftext=\"From Attribute\"]\n",
+                    "[[l1,From Block Anchor]]\n",
+                    "\n",
+                    "[.role]\n",
+                    ". nested\n",
+                    "\n",
+                    "see <<l1>>\n",
+                ),
+                r##"see <a href="#l1">From Block Anchor</a>"##,
+            ),
+        ]);
+    }
 }

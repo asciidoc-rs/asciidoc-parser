@@ -225,6 +225,23 @@ fn unconstrained_quotes() {
 }
 
 #[test]
+fn triple_delimiters() {
+    // A constrained span that opens inside a same-tag unconstrained span and
+    // closes after it (`***x***`) puts its new span one level inside that
+    // span's own children, and moves the nodes it closes over one level in.
+    // That happens once per sub per level, so stacking the shape still adds
+    // only a constant.
+    assert_bounded(nest("***", "***"));
+    assert_bounded(nest_cycle(&[
+        ("***", "***"),
+        ("___", "___"),
+        ("###", "###"),
+        ("```", "```"),
+    ]));
+    assert_bounded(nest("***a** ", " b*"));
+}
+
+#[test]
 fn same_quote_repeated() {
     // Each match ends at the first closing `**`, so stacking one quote type
     // yields siblings, not nesting.
@@ -323,8 +340,13 @@ fn every_construct_mixed() {
         ("stem:[", "]"),
     ]));
 
+    // Four rather than five since a constrained `*` may open inside the
+    // cycle's `**` span and close after it (`***x***`, #1669 item 4): here it
+    // does, which pulls the cycle's later `]`s into that span's subtree, so
+    // the leading `footnote:[` macro (matched at the top level) now runs on
+    // past them and holds far more of the cycle as one flatter body.
     assert!(
-        depth >= 5,
+        depth >= 4,
         "expected the mixed nest to build a multi-level tree, got depth {depth}"
     );
 }
