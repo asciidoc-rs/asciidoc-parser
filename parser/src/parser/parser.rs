@@ -253,8 +253,11 @@ pub struct Parser {
     /// count.
     pub(crate) last_part_number: u32,
 
-    /// Saved copy of sectnumlevels at end of document header.
-    pub(crate) sectnumlevels: usize,
+    /// The `sectnumlevels` depth in effect, as
+    /// [`resolve_sectnumlevels`](Self::resolve_sectnumlevels) reads it: cached
+    /// at the end of the document header and refreshed by a body assignment.
+    /// Signed, since a negative value is kept as it is.
+    pub(crate) sectnumlevels: i64,
 
     /// Section type of outermost section. (Used to determine whether to number
     /// child sections as a normal section or appendix.)
@@ -3693,14 +3696,31 @@ impl Parser {
         self.attribute_values.insert(attr_name, attribute_value);
 
         if refresh_sectnumlevels {
-            self.sectnumlevels = self
-                .attribute_value("sectnumlevels")
-                .as_str()
-                .and_then(|s| s.parse::<usize>().ok())
-                .unwrap_or(3);
+            self.sectnumlevels = self.resolve_sectnumlevels();
         }
 
         true
+    }
+
+    /// Resolves the `sectnumlevels` depth from the current attribute state:
+    /// the deepest section level whose heading shows its number.
+    ///
+    /// Asciidoctor's HTML converter compares a heading's level against
+    /// `(attrs['sectnumlevels'] || 3).to_i` (`convert_section` and
+    /// `convert_outline` in `lib/asciidoctor/converter/html5.rb`), so a set
+    /// value is coerced as Ruby's `String#to_i` would: its leading integer,
+    /// after any leading whitespace (`2abc` and ` 2` read as 2), or 0 when it
+    /// has none (an empty value, or `abc`). A negative value is kept as it is,
+    /// and like 0 shows no number at any section level this crate numbers; in
+    /// Asciidoctor the two differ only for a book part's heading, which 0 still
+    /// numbers when `partnums` is set. Only an unset attribute falls back to
+    /// the default of 3.
+    pub(crate) fn resolve_sectnumlevels(&self) -> i64 {
+        match &*self.attribute_value("sectnumlevels") {
+            InterpretedValue::Value(value) => super::preprocessor::ruby_to_i(value),
+            InterpretedValue::Set => 0,
+            InterpretedValue::Unset => 3,
+        }
     }
 
     /// Removes the `title` attribute once the header has been parsed (and the

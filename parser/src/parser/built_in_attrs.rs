@@ -576,7 +576,7 @@ fn build_built_in_attrs() -> HashMap<String, AttributeValue> {
     // `ifndef::idprefix[]` fires and `{idprefix}` is unresolved until the
     // document or the API assigns one (#1628). See `generate_section_id`, the
     // unique-ID enumeration in `Parser::generate_and_register_unique_id`, and
-    // the `sectnumlevels` reads in `Document::parse`.
+    // `Parser::resolve_sectnumlevels`.
     //
     // `toc-placement`, on the other hand, *is* set by default to `auto`, as in
     // Asciidoctor's `DEFAULT_ATTRIBUTES`.
