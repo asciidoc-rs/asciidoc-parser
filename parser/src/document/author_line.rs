@@ -33,12 +33,26 @@ impl<'src> AuthorLine<'src> {
     /// those for which `keep` returns `true`: in Asciidoctor an author line
     /// only assigns an attribute the document has not already assigned, so an
     /// `:author:` or `:email:` entry above the line wins over it.
+    ///
+    /// The line also assigns `authorcount`, whatever assigned it before: as in
+    /// Asciidoctor (`parse_header_metadata`), the count is in place from here
+    /// on, so the header lines below see it, and so do the line's own values,
+    /// which get the header substitutions only once the line has been counted
+    /// (`Jane {authorcount}` is `Jane 1`).
     pub(crate) fn parse_keeping(
         source: Span<'src>,
         parser: &mut Parser,
         keep: impl Fn(&str) -> bool,
     ) -> Self {
-        let mut authors: Vec<(Span<'src>, Author)> = split_authors(source)
+        // An entry that is blank names no author (see `Author::parse`).
+        let raw_authors: Vec<Span<'src>> = split_authors(source)
+            .into_iter()
+            .filter(|raw_author| !raw_author.trim_surrounding_whitespace().is_empty())
+            .collect();
+
+        parser.assign_authorcount(raw_authors.len());
+
+        let mut authors: Vec<(Span<'src>, Author)> = raw_authors
             .into_iter()
             .filter_map(|raw_author| {
                 Author::parse_from_line(raw_author, parser).map(|author| (raw_author, author))
@@ -117,8 +131,8 @@ static NUMERIC_CHARACTER_REFERENCE: LazyLock<Regex> = LazyLock::new(|| {
 /// immediately followed by a space or the end of the line. A semicolon that is
 /// followed by any other character (as in `Joe Doe;Smith Johnson`) is part of a
 /// single author's name. Blank entries — produced by a trailing separator or an
-/// empty middle entry — are left in place; [`Author::parse`] trims each entry
-/// and discards the empty ones.
+/// empty middle entry — are left in place; [`AuthorLine::parse_keeping`]
+/// discards them before it counts the authors.
 ///
 /// Semicolons that terminate a numeric HTML character reference (such as
 /// `&#174;`) are never treated as separators, even when followed by a space, so

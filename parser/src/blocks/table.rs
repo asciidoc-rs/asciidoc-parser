@@ -15,10 +15,9 @@ use crate::{
     content::{Content, SubstitutionGroup, SubstitutionStep},
     document::{FootnoteEntry, Header, InterpretedValue, TocConfig, TocMode},
     parser::{
-        AllowableValue, AttributeValue, DeferredWarning, Fidelity, InlineRenderer,
-        ModificationContext, ReferenceResolver, ReferenceWarnings, ResolvedAttributes, SourceLine,
-        SourceMap, built_in_attr, built_in_attrs_iter,
-        preprocessor::preprocess_with_initial_file_name,
+        AttributeValue, DeferredWarning, Fidelity, InlineRenderer, ModificationContext,
+        ReferenceResolver, ReferenceWarnings, ResolvedAttributes, SourceLine, SourceMap,
+        built_in_attr, built_in_attrs_iter, preprocessor::preprocess_with_initial_file_name,
     },
     span::MatchedItem,
     strings::CowStr,
@@ -2413,22 +2412,6 @@ fn parse_asciidoc_cell_body<'src>(
 
     // As at the top level, the `title` attribute does not outlive the header.
     parser.remove_title_attribute();
-
-    // The header assigns `authorcount` only where the cell's locks allow it,
-    // and the cell locks the count it inherited (the default `0` included).
-    // Asciidoctor assigns the count regardless whenever the header names an
-    // author, so a cell with an author line counts its own authors.
-    if !header.authors().is_empty() {
-        parser.attribute_values.insert(
-            "authorcount".to_owned(),
-            AttributeValue {
-                allowable_value: AllowableValue::Any,
-                modification_context: ModificationContext::Anywhere,
-                silent_when_locked: false,
-                value: InterpretedValue::Value(header.authors().len().to_string()),
-            },
-        );
-    }
 
     let mut maw = parse_blocks_until(body, |_, _| false, parser);
 
