@@ -2922,6 +2922,67 @@ mod tests {
         }
 
         #[test]
+        fn a_heading_that_shows_a_title_never_frozen_is_never_frozen() {
+            // Generating the second section's ID demands `s`, whose heading
+            // shows the document title. That title is never frozen, since it
+            // holds a cross-document reference, so `s` must not be either: a
+            // later sweep that resolves the reference differently changes
+            // both. The IDs are fixed at parse time. (Asciidoctor, which
+            // converts a reference inside another reference's text with the
+            // bracketed fallback, freezes `s` as `First [top]`; that depth
+            // rule is not followed for section headings either.)
+            let source = "[#top]\n= Doc xref:other.adoc[]\n\n[#s]\n== First <<top>>\n\n== Second <<s>>\n\nSee <<top>>.";
+            let mut doc = Parser::default().parse(source);
+
+            assert_eq!(
+                section_titles(&doc),
+                [
+                    (Some("s"), r##"First <a href="#top">Doc other.html</a>"##),
+                    (
+                        Some("_second_first_doc_other_html"),
+                        r##"Second <a href="#s">First Doc other.html</a>"##
+                    ),
+                ]
+            );
+
+            struct RenamingResolver(crate::document::Catalog);
+
+            impl ReferenceResolver for RenamingResolver {
+                fn resolve(&self, context: &ResolutionContext<'_>) -> Option<ResolvedReference> {
+                    match context.derived {
+                        Some(_) => Some(ResolvedReference::new(
+                            "/en/other.html".to_owned(),
+                            Some("Other".to_owned()),
+                        )),
+                        None => CatalogResolver::new(&self.0).resolve(context),
+                    }
+                }
+            }
+
+            let resolver = RenamingResolver(doc.catalog().clone());
+            doc.resolve_references(&resolver, &HtmlInlineRenderer::new());
+
+            assert_eq!(
+                doc.header().title(),
+                Some(r##"Doc <a href="/en/other.html">Other</a>"##)
+            );
+            assert_eq!(
+                section_titles(&doc),
+                [
+                    (Some("s"), r##"First <a href="#top">Doc Other</a>"##),
+                    (
+                        Some("_second_first_doc_other_html"),
+                        r##"Second <a href="#s">First Doc Other</a>"##
+                    ),
+                ]
+            );
+            assert_eq!(
+                rendered_paragraphs(&doc),
+                [r##"See <a href="#top">Doc Other</a>."##]
+            );
+        }
+
+        #[test]
         fn a_reference_in_an_asciidoc_cell_shows_the_resolved_title() {
             let doc = Parser::default()
                 .parse("= Doc <<later>>\n\n|===\na|see <<#>>\n|===\n\n[#later]\n== Later");

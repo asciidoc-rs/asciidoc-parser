@@ -344,21 +344,17 @@ impl<'src> TitlePass<'src> {
         // `document::title_freeze` deliberately reports none of its own,
         // precisely so it lands here: a `PossibleInvalidReference` warning
         // only survives as part of a resolution sweep's own output, and this
-        // pre-seeding happens inside one. `frozen.block_ordered`/
-        // `footnote_ordered` already say which segment never resolved (a
-        // `None` — computed once, at freeze time, against whatever the catalog
-        // knew then, and never revisited); zipped against this same node's
-        // freshly-collected segments, position for position, that becomes the
-        // same `(target, source)` pair `compute` would have reported.
+        // pre-seeding happens inside one. `frozen.block_ordered` already says
+        // which segment never resolved (a `None` — computed once, at freeze
+        // time, against whatever the catalog knew then, and never revisited);
+        // zipped against this same node's freshly-collected segments, position
+        // for position, that becomes the same `(target, source)` pair
+        // `compute` would have reported. A footnote's segments are left to the
+        // footnote pass, as in `compute`.
         for (node, frozen) in nodes.iter().zip(memo.iter()) {
             let Some(frozen) = frozen else { continue };
 
-            for (segment, destination) in node
-                .block
-                .iter()
-                .zip(frozen.block_ordered.iter())
-                .chain(node.footnote.iter().zip(frozen.footnote_ordered.iter()))
-            {
+            for (segment, destination) in node.block.iter().zip(frozen.block_ordered.iter()) {
                 if destination.is_none() && segment.derived.is_none() {
                     warnings.unresolved(&segment.target, node.source);
                 }
@@ -651,11 +647,16 @@ impl<'src> TitlePass<'src> {
         let mut footnote = node.footnote.clone();
 
         // The block-level and footnote-embedded references are resolved by the
-        // same rules here — including the local-title recursion below — where
-        // `Content::resolve_references` reports only the block-level ones.
-        // That difference is pre-existing: a title reports every unresolved
-        // target it carries, wherever in the title it sits.
-        for xref in block.iter_mut().chain(footnote.iter_mut()) {
+        // same rules here — including the local-title recursion below — but,
+        // as in `Content::resolve_references`, only the block-level ones are
+        // reported. Every footnote a title defines is in the catalog, and the
+        // footnote pass reports its references from its own copy; reporting
+        // them here too would report each one twice, where Asciidoctor logs it
+        // once.
+        let segments = (block.iter_mut().map(|xref| (xref, true)))
+            .chain(footnote.iter_mut().map(|xref| (xref, false)));
+
+        for (xref, reported_here) in segments {
             // The catalog holds the document's own text, which is exactly what
             // a tree-read segment's target carries — same as
             // `Content::resolve_references`.
@@ -754,7 +755,7 @@ impl<'src> TitlePass<'src> {
             // A target that resolved to nothing — and did not carry its own
             // derived destination — is an unresolved reference, reported
             // against the title.
-            if resolved.is_none() && xref.derived.is_none() {
+            if reported_here && resolved.is_none() && xref.derived.is_none() {
                 warnings.unresolved(&xref.target, node.source);
             }
 

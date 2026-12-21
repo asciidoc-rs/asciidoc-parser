@@ -2328,6 +2328,26 @@ mod tests {
         }
 
         #[test]
+        fn an_unknown_target_in_a_title_footnote_is_reported_once() {
+            // Asciidoctor logs `possible invalid reference: nope` once.
+            let doc = Parser::default().parse("= Doc footnote:[See <<nope>>.]\n\nBody.");
+
+            assert_eq!(
+                doc.catalog().footnotes()[0].text,
+                r##"See <a href="#nope">[nope]</a>."##
+            );
+
+            let warnings: Vec<_> = doc.warnings().collect();
+            assert_eq!(warnings.len(), 1);
+            assert_eq!(
+                warnings[0].kind,
+                WarningKind::PossibleInvalidReference {
+                    target: "nope".to_owned()
+                }
+            );
+        }
+
+        #[test]
         fn a_reference_to_another_document_keeps_its_destination() {
             let doc = Parser::default().parse("= Doc xref:other.adoc[]\n\ntext");
 

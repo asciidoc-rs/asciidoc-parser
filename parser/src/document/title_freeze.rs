@@ -87,6 +87,11 @@
 //! only its destination is looked up, against the catalog as it stands. See
 //! [`demand_document_title`].
 //!
+//! A document title that is not frozen (one holding a cross-document
+//! reference) keeps every heading that shows it from being frozen too, as a
+//! section target that is not frozen does: a later sweep with a host's
+//! resolver can change the title, and the heading must change with it.
+//!
 //! # Only a top-level splice, like a carried block title
 //!
 //! [`Parser`] cannot itself be generic over the source lifetime (see
@@ -308,16 +313,17 @@ pub(crate) fn register_document_title(parser: &mut Parser, title: RecomputableDo
 /// discards every prior one whenever a new sweep runs, including the one
 /// [`Parser::parse`] itself always performs right after parsing finishes), so
 /// a warning pushed here would be silently wiped moments later. Instead, a
-/// frozen node's [`Resolution::block_ordered`]/[`Resolution::footnote_ordered`]
-/// carries a
-/// `None` for exactly the segments that never resolved, which
+/// frozen node's [`Resolution::block_ordered`] carries a `None` for exactly
+/// the segments that never resolved, which
 /// [`document::title_refs`](super::title_refs)'s own sweep reads back to
 /// report them itself — the one place a warning is safe from being
-/// overwritten by the very sweep it's part of.
+/// overwritten by the very sweep it's part of. (A footnote's segments are
+/// reported by the sweep's footnote pass, from the footnote's own copy.)
 ///
 /// The second element of the returned pair says whether this resolution is
 /// safe to [`freeze`](demand): `false` when any segment reached — directly on
-/// `node`, or transitively through a [`demand`]ed target — carries its own
+/// `node`, or transitively through a [`demand`]ed target or the document title
+/// — carries its own
 /// [`DerivedReference`](crate::parser::DerivedReference) (a cross-document-
 /// shaped target, e.g. `xref:other.adoc#topic[]`). A parse only ever consults
 /// the built-in, same-document [`CatalogResolver`] (a host's own resolver, if
@@ -413,7 +419,10 @@ pub(crate) fn resolve_now(
             .cloned();
 
         if let Some(document) = document {
-            let title = demand_document_title(&document, parser);
+            // A heading that shows a title left open must stay open with it,
+            // or a later sweep would change the title and not the heading.
+            let (title, title_freezable) = demand_document_title(&document, parser);
+            freezable &= title_freezable;
 
             match resolved.as_mut() {
                 Some(reference) => reference.text = Some(title),
@@ -514,10 +523,15 @@ fn demand(
 ///
 /// A title holding a reference with a destination of its own (a
 /// cross-document one, or one to the document as a whole) is not frozen, for
-/// the reason [`resolve_now`] gives.
-fn demand_document_title(document: &RecomputableDocumentTitle, parser: &mut Parser) -> String {
+/// the reason [`resolve_now`] gives. The rendering is returned alongside
+/// whether it was frozen, so a caller folding it into its *own* title knows
+/// whether it, in turn, is still safe to freeze.
+fn demand_document_title(
+    document: &RecomputableDocumentTitle,
+    parser: &mut Parser,
+) -> (String, bool) {
     if let Some(resolution) = parser.title_freeze_state().frozen.document() {
-        return resolution.rendered.clone();
+        return (resolution.rendered.clone(), true);
     }
 
     let title = &document.title;
@@ -567,5 +581,5 @@ fn demand_document_title(document: &RecomputableDocumentTitle, parser: &mut Pars
         });
     }
 
-    rendered
+    (rendered, freezable)
 }
