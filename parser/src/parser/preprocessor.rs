@@ -1679,6 +1679,7 @@ impl<'p> PreprocessorState<'p> {
     ) {
         let mut source_span = Span::new(source);
         let mut has_reported_file = false;
+        let mut comment_block_delimiter: Option<&str> = None;
 
         while !source_span.is_empty() {
             let MatchedItem { item: line, after } = source_span.take_line();
@@ -1691,7 +1692,20 @@ impl<'p> PreprocessorState<'p> {
                 &mut has_reported_file,
             );
 
-            self.note_header_line(line.data());
+            // As in an AsciiDoc include, the lines inside a comment block are
+            // not lines of the document header: the block's opening delimiter
+            // stands for the whole block there.
+            if let Some(delimiter) = comment_block_delimiter {
+                if line.data() == delimiter {
+                    comment_block_delimiter = None;
+                }
+            } else {
+                if is_comment_block_delimiter(line.data()) {
+                    comment_block_delimiter = Some(line.data());
+                }
+
+                self.note_header_line(line.data());
+            }
 
             if line.is_empty() {
                 self.in_document_header = false;
@@ -7030,6 +7044,17 @@ mod tests {
                 [("author.adoc", "Jane Doe")],
             );
             assert_eq!(outline(&doc), "a=Jane Doe");
+
+            // A comment block that a file that is not AsciiDoc brings into the
+            // header is one comment there, blank lines included, as it is in
+            // an AsciiDoc file.
+            for body in ["////\n\n////", "////\na comment\n////"] {
+                let doc = parse_with_files(
+                    "= T\ninclude::notes.rb[]\nJane Doe\n\nifdef::author[yes]",
+                    [("notes.rb", body)],
+                );
+                assert_eq!(outline(&doc), "yes", "notes.rb: {body:?}");
+            }
         }
 
         #[test]
