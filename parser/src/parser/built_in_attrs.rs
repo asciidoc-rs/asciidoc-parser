@@ -587,13 +587,12 @@ fn build_built_in_attrs() -> HashMap<String, AttributeValue> {
 
     // ### Author attributes
     //
-    // `authorcount` reflects the number of resolved authors and defaults to `0`
-    // for a document with none. Registering the default here (rather than
-    // writing it during every header parse) lets an author-less document
-    // resolve `{authorcount}` to `0` without materializing the attribute —
-    // the header parser only writes `authorcount` when the count is
-    // non-zero (see [`Header::parse`](crate::document::Header)).
-    attrs.insert("authorcount".to_owned(), set(Anywhere, "0"));
+    // `authorcount` is *not* registered here, although a document with no
+    // author has a count of `0`: as in Asciidoctor, nothing assigns it before
+    // the document header does, so a reference to it above the author line
+    // (or anywhere in a header without one) is unresolved. The author line
+    // assigns it as it is read, and otherwise the end of the header does (see
+    // [`Header::parse`](crate::document::Header)).
 
     // ### General content and formatting attributes
     //

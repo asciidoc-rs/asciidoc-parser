@@ -456,8 +456,9 @@ The presence of at least one part implicitly makes the document a multi-part boo
     // *part*, so it does not warn — unlike the default doctype, where a second
     // level-0 heading raises `Level0SectionHeadingNotSupported`. The part is
     // modeled as a level-0 section (Asciidoctor's `sect0`); the fuller part
-    // semantics (roman-numeral `partnums` numbering, `partintro`, and the
-    // multi-part book framing) remain out of scope
+    // semantics (roman-numeral `partnums` numbering of the part heading, which
+    // shows only in a cross reference's text, `partintro`, and the multi-part
+    // book framing) remain out of scope
     // (https://github.com/asciidoc-rs/asciidoc-parser/issues/800).
     let doc = Parser::default()
         .parse("= Book Title\n:doctype: book\n\n== Chapter One\n\n= Part Two\n\n== Chapter Two");

@@ -51,6 +51,10 @@
 //! [`InlineFileHandler`](crate::tests::fixtures::inline_file_handler::InlineFileHandler).
 //! * A number of **other surfaced incompatibilities**, each carrying a `//
 //!   NOTE:` describing how the crate diverges from Asciidoctor.
+//!
+//! The tests in [`list_ids`] have no Ruby counterpart in v2.0.26: they cover
+//! cross references to a list that carries an ID, with expected values taken
+//! from Asciidoctor's own output, and so carry no `verifies!` block.
 
 use crate::tests::prelude::*;
 
@@ -4407,3 +4411,295 @@ non_normative!(
 end
 "###
 );
+
+/// Cross references to a list that carries an ID. A list registers its ID with
+/// the catalog like any other block, so a reference to it resolves.
+///
+/// Every expected value here is Asciidoctor 2.0.26's own output for the same
+/// input (`asciidoctor -v -e`).
+mod list_ids {
+    use super::doc_with;
+    use crate::tests::prelude::*;
+
+    /// The rendered text of the document's last paragraph, which in these
+    /// tests holds the cross references.
+    fn last_paragraph(doc: &crate::Document) -> String {
+        rendered_paragraphs(doc).pop().unwrap()
+    }
+
+    /// The kinds of the document's warnings, with the line of each.
+    fn warnings(doc: &crate::Document) -> Vec<(WarningKind, usize)> {
+        doc.warnings()
+            .map(|w| (w.kind.clone(), w.location.line()))
+            .collect()
+    }
+
+    fn duplicate_id(id: &str, line: usize) -> (WarningKind, usize) {
+        (WarningKind::DuplicateId { id: id.to_owned() }, line)
+    }
+
+    #[test]
+    fn xref_to_list_with_id_uses_its_reference_text() {
+        // A list with no reference text shows the `[id]` fallback, as any other
+        // resolved target with none does. An anchor reftext and a `reftext`
+        // attribute get the reftext substitutions.
+        let doc = Parser::default().parse(
+            "[#ul1]\n* one\n* two\n\n[[ol1,Ordered *List*]]\n. one\n. two\n\n[#dl1,reftext=\"Terms\"]\nterm:: def\n\nsee <<ul1>> and <<ol1>> and <<dl1>>\n",
+        );
+
+        assert_eq!(
+            last_paragraph(&doc),
+            r##"see <a href="#ul1">[ul1]</a> and <a href="#ol1">Ordered <strong>List</strong></a> and <a href="#dl1">Terms</a>"##
+        );
+
+        assert!(warnings(&doc).is_empty());
+    }
+
+    #[test]
+    fn xref_to_titled_list_uses_its_title_for_every_xrefstyle() {
+        // A list has no caption or number, so no `xrefstyle` adds a signifier:
+        // the title is the reference text whatever the style.
+        let src = "[#ul1]\n.My *list*\n* one\n* two\n\n[[ol1]]\n.Ordered\n. one\n\n.Terms\n[#dl1]\nterm:: def\n\n<<ul1>> | <<ol1>> | <<dl1>>\n";
+
+        for xrefstyle in [None, Some("full"), Some("short"), Some("basic")] {
+            let attrs: Vec<_> = xrefstyle.map(|s| ("xrefstyle", s)).into_iter().collect();
+            let doc = doc_with(src, &attrs);
+
+            assert_eq!(
+                last_paragraph(&doc),
+                r##"<a href="#ul1">My <strong>list</strong></a> | <a href="#ol1">Ordered</a> | <a href="#dl1">Terms</a>"##,
+                "xrefstyle={xrefstyle:?}"
+            );
+
+            assert!(warnings(&doc).is_empty(), "xrefstyle={xrefstyle:?}");
+        }
+    }
+
+    #[test]
+    fn xref_to_nested_list_with_id() {
+        let cases = [
+            // Directly below the item's text.
+            (
+                "* a\n[[nested,Nested]]\n** b\n\n<<nested>>\n",
+                r##"<a href="#nested">Nested</a>"##,
+            ),
+            // Its metadata separated from it by a blank line.
+            (
+                "* a\n[[sep,Sep]]\n\n** b\n\n<<sep>>\n",
+                r##"<a href="#sep">Sep</a>"##,
+            ),
+            // Attached by a list continuation.
+            (
+                "* a\n+\n[[inner,Inner]]\n. x\n\n<<inner>>\n",
+                r##"<a href="#inner">Inner</a>"##,
+            ),
+            // A description list in an outline list.
+            (
+                "* a\n[#ndl,reftext=NDL]\nterm:: def\n\n<<ndl>>\n",
+                r##"<a href="#ndl">NDL</a>"##,
+            ),
+            // An outline list in a description list, and an ID on both.
+            (
+                "[#outer,reftext=Outer]\nterm::\n+\n[#inner,reftext=Inner]\n. one\n. two\n\n<<outer>> <<inner>>\n",
+                r##"<a href="#outer">Outer</a> <a href="#inner">Inner</a>"##,
+            ),
+            // Three levels deep, each with an ID.
+            (
+                "* a\n[[d2,D2]]\n** b\n[[d3,D3]]\n*** c\n[[d4,D4]]\n**** d\n\n<<d2>> <<d3>> <<d4>>\n",
+                r##"<a href="#d2">D2</a> <a href="#d3">D3</a> <a href="#d4">D4</a>"##,
+            ),
+        ];
+
+        for (src, expected) in cases {
+            let doc = Parser::default().parse(src);
+            assert_eq!(last_paragraph(&doc), expected, "{src:?}");
+            assert!(warnings(&doc).is_empty(), "{src:?}");
+        }
+    }
+
+    #[test]
+    fn xref_to_list_with_id_in_other_contexts() {
+        let cases = [
+            // A callout list.
+            (
+                "----\ncode <1>\n----\n[[co1,Callouts]]\n<1> explain\n\n<<co1>>\n",
+                r##"<a href="#co1">Callouts</a>"##,
+            ),
+            // A checklist, by its title.
+            (
+                ".Tasks\n[#todo]\n* [x] done\n* [ ] not done\n\n<<todo>>\n",
+                r##"<a href="#todo">Tasks</a>"##,
+            ),
+            // A style that yields to the list.
+            (
+                "[NOTE#n1,reftext=Noted]\n* a\n\n<<n1>>\n",
+                r##"<a href="#n1">Noted</a>"##,
+            ),
+            // In a delimited block.
+            (
+                "====\n[#inex,reftext=InEx]\n* a\n====\n\n<<inex>>\n",
+                r##"<a href="#inex">InEx</a>"##,
+            ),
+            // In an AsciiDoc table cell.
+            (
+                "|===\na|\n[#incell,reftext=InCell]\n* a\n|===\n\n<<incell>>\n",
+                r##"<a href="#incell">InCell</a>"##,
+            ),
+            // In a Markdown-style blockquote.
+            (
+                "> [#mq,reftext=MQ]\n> * a\n\n<<mq>>\n",
+                r##"<a href="#mq">MQ</a>"##,
+            ),
+            // In a bibliography section.
+            (
+                "[bibliography]\n== References\n\n[#bl,reftext=BL]\n* [[[x1]]] X\n\n== Other\n\n<<bl>>\n",
+                r##"<a href="#bl">BL</a>"##,
+            ),
+        ];
+
+        for (src, expected) in cases {
+            let doc = Parser::default().parse(src);
+            assert_eq!(last_paragraph(&doc), expected, "{src:?}");
+            assert!(warnings(&doc).is_empty(), "{src:?}");
+        }
+    }
+
+    #[test]
+    fn forward_xref_to_list_with_id() {
+        let doc = Parser::default().parse("see <<later>>\n\n[#later]\n.Later list\n* a\n");
+
+        assert_eq!(
+            rendered_paragraphs(&doc)[0],
+            r##"see <a href="#later">Later list</a>"##
+        );
+
+        assert!(warnings(&doc).is_empty());
+    }
+
+    #[test]
+    fn list_reftext_is_substituted_like_any_reftext() {
+        let doc = Parser::default().parse(
+            "[#r1,reftext=\"A & B -- 'q' *s*\"]\n* a\n\n[[r2,A < B... _e_]]\n* b\n\n<<r1>> <<r2>>\n",
+        );
+
+        assert_eq!(
+            last_paragraph(&doc),
+            r##"<a href="#r1">A &amp; B&#8201;&#8212;&#8201;'q' <strong>s</strong></a> <a href="#r2">A &lt; B&#8230;&#8203; <em>e</em></a>"##
+        );
+    }
+
+    #[test]
+    fn list_anchor_reftext_resolves_attributes_where_the_anchor_appears() {
+        // Each list's item redefines `foo`, after the anchor that uses it.
+        let cases = [
+            (
+                ":foo: one\n[[l1,{foo} list]]\n* a\n+\n:foo: two\n\n<<l1>> {foo}\n",
+                r##"<a href="#l1">one list</a> two"##,
+            ),
+            (
+                ":foo: one\n* a\n[[n1,{foo} nested]]\n** b\n+\n:foo: two\n\n<<n1>> {foo}\n",
+                r##"<a href="#n1">one nested</a> two"##,
+            ),
+            (
+                ":foo: one\n* a\n[[n2,{foo} sep]]\n\n** b\n+\n:foo: two\n\n<<n2>> {foo}\n",
+                r##"<a href="#n2">one sep</a> two"##,
+            ),
+        ];
+
+        for (src, expected) in cases {
+            let doc = Parser::default().parse(src);
+            assert_eq!(last_paragraph(&doc), expected, "{src:?}");
+            assert!(warnings(&doc).is_empty(), "{src:?}");
+        }
+    }
+
+    #[test]
+    fn list_title_resolves_xref_to_later_list() {
+        let doc = Parser::default().parse("[#l1]\n.See <<l2>>\n* a\n\n[#l2]\n.Second\n* b\n");
+
+        let titles: Vec<_> = doc.child_blocks().map(|b| b.title()).collect();
+        assert_eq!(
+            titles,
+            vec![Some(r##"See <a href="#l2">Second</a>"##), Some("Second")]
+        );
+
+        assert!(warnings(&doc).is_empty());
+    }
+
+    // NOTE: Asciidoctor reports a duplicate ID at the block's first content
+    // line, and this crate at its first metadata line (see
+    // `logger_test.rs`), so the lines asserted below are one less than
+    // Asciidoctor's.
+
+    #[test]
+    fn duplicate_list_id_is_reported_and_the_first_registration_wins() {
+        let cases = [
+            (
+                "[#dup,reftext=First]\n* a\n\n[#dup,reftext=Second]\n* b\n\n<<dup>>\n",
+                r##"<a href="#dup">First</a>"##,
+                4,
+            ),
+            (
+                "[#dup,reftext=Para]\npara\n\n[#dup,reftext=List]\n* b\n\n<<dup>>\n",
+                r##"<a href="#dup">Para</a>"##,
+                4,
+            ),
+            (
+                "[#dup,reftext=List]\n* b\n\n[#dup,reftext=Para]\npara\n\n<<dup>>\n",
+                r##"<a href="#dup">List</a>"##,
+                4,
+            ),
+            (
+                "* a\n[[dup,First]]\n** b\n* c\n[[dup,Second]]\n** d\n\n<<dup>>\n",
+                r##"<a href="#dup">First</a>"##,
+                5,
+            ),
+        ];
+
+        for (src, expected, line) in cases {
+            let doc = Parser::default().parse(src);
+            assert_eq!(last_paragraph(&doc), expected, "{src:?}");
+            assert_eq!(warnings(&doc), vec![duplicate_id("dup", line)], "{src:?}");
+        }
+    }
+
+    #[test]
+    fn id_registered_inside_a_list_wins_over_the_lists_id() {
+        // As in Asciidoctor, a list's ID is registered once its items are
+        // parsed, so an ID registered inside the list comes first and the
+        // list's ID is the duplicate.
+        let cases = [
+            // A leading anchor in an outline list item, ...
+            (
+                "[#x,reftext=List]\n* [[x,Item]]a\n\n<<x>>\n",
+                r##"<a href="#x">Item</a>"##,
+            ),
+            // ... in an ordered list item, ...
+            (
+                "[#x,reftext=List]\n. [[x,Item]]a\n\n<<x>>\n",
+                r##"<a href="#x">Item</a>"##,
+            ),
+            // ... and in a description list term.
+            (
+                "[#x,reftext=List]\n[[x,Term]]term:: def\n\n<<x>>\n",
+                r##"<a href="#x">Term</a>"##,
+            ),
+            // A block attached to an item.
+            (
+                "[#x,reftext=List]\n* a\n+\n[#x,reftext=Para]\npara\n\n<<x>>\n",
+                r##"<a href="#x">Para</a>"##,
+            ),
+            // A nested list.
+            (
+                "[#x,reftext=Outer]\n* a\n[#x,reftext=Inner]\n** b\n\n<<x>>\n",
+                r##"<a href="#x">Inner</a>"##,
+            ),
+        ];
+
+        for (src, expected) in cases {
+            let doc = Parser::default().parse(src);
+            assert_eq!(last_paragraph(&doc), expected, "{src:?}");
+            assert_eq!(warnings(&doc), vec![duplicate_id("x", 1)], "{src:?}");
+        }
+    }
+}

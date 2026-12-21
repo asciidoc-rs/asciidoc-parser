@@ -733,9 +733,19 @@ impl<'src> Block<'src> {
             if parent_list_markers.is_none()
                 && let Some(mi_list) = ListBlock::parse(&metadata, parser, &mut warnings)
             {
+                let block = Self::List(mi_list.item);
+
+                // Registered only now that its items are parsed, as Asciidoctor
+                // registers a list once `parse_list` has read them all. An ID
+                // that something inside the list has already registered (a
+                // leading anchor in an item, a block attached to an item, a
+                // nested list) keeps that registration, and the list's ID is
+                // the duplicate.
+                Self::register_block_id(&block, anchor_reftext.as_deref(), parser, &mut warnings);
+
                 return MatchAndWarnings {
                     item: BlockParseOutcome::Parsed(MatchedItem {
-                        item: Self::List(mi_list.item),
+                        item: block,
                         after: mi_list.after,
                     }),
                     warnings,
@@ -918,6 +928,26 @@ impl<'src> Block<'src> {
         })
     }
 
+    /// Register this block's ID, if it has one, with the catalog, and report a
+    /// duplicate ID in `warnings`. The reference text and [`XrefSignifier`]
+    /// are computed as [`parse_internal_inner`](Self::parse_internal_inner)
+    /// computes them for each block it registers.
+    ///
+    /// `anchor_reftext` is the block's `[[id,reftext]]` anchor reftext with
+    /// its attribute references already resolved, as
+    /// [`block_reftext`](Self::block_reftext) describes.
+    ///
+    /// This is for a block parsed outside `parse_internal_inner`: a list
+    /// nested in a list item, which [`ListItem`] parses itself.
+    pub(crate) fn register_id(
+        &self,
+        anchor_reftext: Option<&str>,
+        parser: &mut Parser,
+        warnings: &mut Vec<Warning<'src>>,
+    ) {
+        Self::register_block_id(self, anchor_reftext, parser, warnings);
+    }
+
     /// Register a block's ID with the catalog if the block has an ID.
     ///
     /// `anchor_reftext` is as for [`block_reftext`](Self::block_reftext).
@@ -1020,7 +1050,7 @@ impl<'src> Block<'src> {
         // A section is not resolved here: its resolvable content is its
         // heading, which `content_mut` deliberately does not expose (see
         // `SectionBlock`). Headings are resolved by the document-order title
-        // pass (`title_refs::resolve_title_references`), which coordinates
+        // pass (`title_refs::TitlePass`), which coordinates
         // cross-references *between* titles (forward and circular) — something
         // per-content resolution cannot see.
         if let Some(content) = self.content_mut() {

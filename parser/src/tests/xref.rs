@@ -918,6 +918,32 @@ mod unresolved_reference_warnings {
     }
 
     #[test]
+    fn reported_once_for_a_reference_inside_a_title_footnote() {
+        // The title pass resolves a title's footnote references along with
+        // the rest of the title, but only the footnote pass reports them:
+        // Asciidoctor logs `possible invalid reference: nope` once for each
+        // of these.
+        for source in [
+            "Intro.\n\n== Sec footnote:[See <<nope>>.]\n\nBody.\n",
+            "Intro.\n\n.Block footnote:[See <<nope>>.]\nBody.\n",
+        ] {
+            let doc = Parser::default().parse(source);
+
+            let warnings: Vec<_> = doc.warnings().collect();
+            assert_eq!(warnings.len(), 1, "{source:?}");
+
+            assert_eq!(
+                warnings[0].kind,
+                WarningKind::PossibleInvalidReference {
+                    target: "nope".to_string()
+                }
+            );
+
+            assert_eq!(warnings[0].location.line(), 3);
+        }
+    }
+
+    #[test]
     fn distinguishes_two_footnotes_by_location() {
         // The whole point of #804: two unresolved references in two different
         // footnotes must be distinguishable by location, so a host can point
@@ -2512,5 +2538,66 @@ mod references_to_resolved_titles {
             .parse("[#b]\n== B\n\n[#c]\n== C\n\n[#a]\n== <<b>>\n\n[#a]\n== <<c>>\n\n== <<a>>");
 
         assert_eq!(sections(&doc)[3].section_title(), r##"<a href="#c">C</a>"##);
+    }
+
+    /// A heading that references the document title, through the document's
+    /// ID: a reference to the heading shows the document title resolved too.
+    /// These are a standalone Asciidoctor conversion's values, which converts
+    /// the document title first.
+    #[test]
+    fn a_heading_that_references_the_document_title() {
+        let doc = Parser::default().parse(
+            "[#top]\n= Doc <<t>>\n\n[#t]\n== T\n\n[#s]\n== About <<top>>\n\nSee <<s>> and <<top>>.",
+        );
+
+        assert_eq!(
+            first_paragraph(&doc),
+            r##"See <a href="#s">About Doc T</a> and <a href="#top">Doc T</a>."##
+        );
+    }
+
+    /// The same, through a reference to the document as a whole.
+    #[test]
+    fn a_heading_that_references_the_document_as_a_whole() {
+        let doc = Parser::default()
+            .parse("= Doc <<t>>\n\n[#t]\n== T\n\n[#s]\n== About <<#>>\n\nSee <<s>> and <<#>>.");
+
+        assert_eq!(
+            first_paragraph(&doc),
+            r##"See <a href="#s">About Doc T</a> and <a href="#">Doc T</a>."##
+        );
+    }
+
+    /// A document title that references the heading as well: the reference
+    /// from the body shows the heading as the heading itself does. These are an
+    /// embedded Asciidoctor conversion's values. A standalone one converts the
+    /// document title first, and with it the heading's title, its reference to
+    /// `t` shown as `[t]` (see the module docs of `document::title_refs`), so
+    /// the document title, the heading and this reference all show `[t]`
+    /// there.
+    #[test]
+    fn a_document_title_that_references_the_heading_too() {
+        let doc = Parser::default()
+            .parse("= The <<s>>\n\n[#t]\n== T\n\n[#s]\n== First <<t>>\n\nSee <<s>>.");
+
+        assert_eq!(first_paragraph(&doc), r##"See <a href="#s">First T</a>."##);
+
+        assert_eq!(
+            sections(&doc)[1].section_title(),
+            r##"First <a href="#t">T</a>"##
+        );
+    }
+
+    /// A footnote that references the heading, in a document whose title holds
+    /// no reference.
+    #[test]
+    fn a_footnote_beside_a_plain_document_title() {
+        let doc = Parser::default().parse(
+            "= Doc\n\n[#t]\n== T\n\n[#s]\n== First <<t>>\n\nSee <<s>>.footnote:[Note <<s>>.]",
+        );
+
+        let footnotes = doc.catalog().footnotes();
+        assert_eq!(footnotes.len(), 1);
+        assert_eq!(footnotes[0].text, r##"Note <a href="#s">First T</a>."##);
     }
 }

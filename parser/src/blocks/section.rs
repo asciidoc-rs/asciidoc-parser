@@ -8,6 +8,7 @@ use crate::{
     blocks::{
         Block, ChildBlocks, CommonMetadata, ContentModel, IsBlock, IsBlockSealed,
         block::apply_reftext_subs,
+        list_item_marker::to_roman_numeral_upper,
         metadata::{BlockMetadata, MetadataContext},
         parse_utils::parse_blocks_until,
     },
@@ -161,9 +162,8 @@ impl<'src> SectionBlock<'src> {
         // advances the appendix counter so it (and the numbering of any
         // subsection) can derive its letter, even when `sectnums` is unset.
         // A level-0 section (a book part) is not numbered through `sectnums`
-        // (parts use the separate `partnums` attribute; book parts are out of
-        // scope for this crate), so section numbering is restricted to level 1
-        // and deeper.
+        // (parts use the separate `partnums` attribute; see `part_numeral`
+        // below), so section numbering is restricted to level 1 and deeper.
         //
         // A section with a style other than `sect0` ... `sect9` (or `abstract`
         // in a book, which is a chapter) is a special section, such as a
@@ -250,7 +250,25 @@ impl<'src> SectionBlock<'src> {
         let embedded_reftext =
             embedded_reftext.map(|span| substitute_attributes_in_reftext(span, parser));
 
-        let (section_number, caption, xref_signifier) = if is_appendix_root {
+        // What Asciidoctor calls this section (`Section#sectname`): a
+        // cross-reference to it takes its signifier from the
+        // `<sectname>-refsig` attribute, and a chapter's or appendix's title is
+        // emphasized rather than quoted.
+        let sectname = section_name(style, level, parser);
+
+        // A book part is numbered when `partnums` is set, independently of
+        // `sectnums`, with a Roman numeral that counts the numbered parts so
+        // far, as in Asciidoctor. Only a cross-reference to the part uses the
+        // numeral: the part's own `section_number` stays `None`, so its heading
+        // is not numbered.
+        let part_numeral = (!discrete && sectname == "part" && parser.is_attribute_set("partnums"))
+            .then(|| {
+                parser.last_part_number += 1;
+                to_roman_numeral_upper(parser.last_part_number)
+            });
+
+        // The number a cross-reference shows for this section, if it has one.
+        let (section_number, caption, reference_number) = if is_appendix_root {
             // The appendix letter is resolved through the `appendix-number`
             // counter (mirroring Ruby Asciidoctor's `Document#counter
             // 'appendix-number', 'A'`): each appendix advances the counter, so
@@ -272,18 +290,11 @@ impl<'src> SectionBlock<'src> {
             let number = parser.last_appendix_section_number.clone();
             let caption = appendix_caption(parser, &number);
 
-            // An appendix is always lettered and its title is emphasized, even
-            // when `sectnums` is unset; its reference signifier is
-            // `appendix-refsig`.
-            let signifier = (!has_explicit_reftext).then(|| XrefSignifier {
-                label: join_signifier(
-                    parser.attribute_value("appendix-refsig").as_str(),
-                    &number.to_string(),
-                ),
-                emphasize: true,
-            });
+            // An appendix is always lettered, even when `sectnums` is unset, so
+            // a cross-reference always shows its letter.
+            let reference_number = number.to_string();
             let section_number = if sectnums_active { Some(number) } else { None };
-            (section_number, Some(caption), signifier)
+            (section_number, Some(caption), Some(reference_number))
         } else if sectnums_active {
             let mut number = parser.assign_section_number(number_depth);
 
@@ -300,14 +311,8 @@ impl<'src> SectionBlock<'src> {
                 }
             }
 
-            let signifier = (!has_explicit_reftext).then(|| XrefSignifier {
-                label: join_signifier(
-                    parser.attribute_value("section-refsig").as_str(),
-                    &number.to_string(),
-                ),
-                emphasize: false,
-            });
-            (Some(number), None, signifier)
+            let reference_number = number.to_string();
+            (Some(number), None, Some(reference_number))
         } else {
             if sectnums_eligible {
                 // A section too deep for `sectnumlevels` still takes its
@@ -322,7 +327,31 @@ impl<'src> SectionBlock<'src> {
                 // should `sectnums` be set in its body.
                 parser.skip_section_number(number_depth);
             }
-            (None, None, None)
+            (None, None, part_numeral)
+        };
+
+        // The signifier a cross-reference builds its `full` and `short` text
+        // from: the `<sectname>-refsig` attribute's value (dropped when that
+        // attribute is unset) and the section's number, and whether the title
+        // is emphasized. An unnumbered chapter has no number to show, but
+        // Asciidoctor still emphasizes its title whatever the `xrefstyle`, so
+        // it carries a signifier with an empty label for that alone. A section
+        // with an explicit reftext gets none, as the reftext is used verbatim,
+        // and neither does a discrete heading, which is not a section.
+        let emphasize = matches!(sectname, "chapter" | "appendix");
+        let xref_signifier = if discrete || has_explicit_reftext {
+            None
+        } else if let Some(number) = reference_number {
+            let refsig = parser.attribute_value(&format!("{sectname}-refsig"));
+            Some(XrefSignifier {
+                label: join_signifier(refsig.as_str(), &number),
+                emphasize,
+            })
+        } else {
+            emphasize.then(|| XrefSignifier {
+                label: String::new(),
+                emphasize,
+            })
         };
 
         let mut most_recent_level = level;
@@ -435,19 +464,26 @@ impl<'src> SectionBlock<'src> {
         // in the title supplies the ID.
         let manual_id = attr_or_anchor_id.or(embedded_id);
 
-        // Reftext precedence mirrors `Block::block_reftext`: an explicit
-        // `reftext` attribute, then a `[[id,reftext]]` block-anchor reftext,
-        // then an embedded-anchor reftext (both with their attribute
-        // references already resolved above), then the section title. An
-        // explicit one takes the reftext substitutions as it does there (see
-        // `apply_reftext_subs`); the title's reference text is already
-        // substituted.
-        let reftext: CowStr<'_> = metadata
-            .attrlist
-            .as_ref()
-            .and_then(|a| a.named_attribute("reftext").map(|a| a.value()))
+        // Reftext precedence: an embedded-anchor reftext, then an explicit
+        // `reftext` attribute, then a `[[id,reftext]]` block-anchor reftext
+        // (both anchors' with their attribute references already resolved
+        // above), then the section title. The embedded anchor comes first
+        // because Asciidoctor's `Parser.initialize_section` overwrites the
+        // `reftext` attribute with the reftext parsed from the title. It is
+        // only parsed when no ID was given above the heading, so in practice
+        // it competes with the attribute alone. The other two keep the order
+        // of `Block::block_reftext`. An explicit reftext takes the reftext
+        // substitutions as it does there (see `apply_reftext_subs`); the
+        // title's reference text is already substituted.
+        let reftext: CowStr<'_> = embedded_reftext
+            .as_deref()
+            .or_else(|| {
+                metadata
+                    .attrlist
+                    .as_ref()
+                    .and_then(|a| a.named_attribute("reftext").map(|a| a.value()))
+            })
             .or(anchor_reftext.as_deref())
-            .or(embedded_reftext.as_deref())
             .map_or_else(
                 || CowStr::from(title_reftext.as_str()),
                 |explicit| CowStr::from(apply_reftext_subs(explicit, parser)),
@@ -884,6 +920,35 @@ fn join_signifier(signifier: Option<&str>, number: &str) -> String {
     match signifier {
         Some(signifier) if !signifier.is_empty() => format!("{signifier} {number}"),
         _ => number.to_string(),
+    }
+}
+
+/// Returns what Asciidoctor calls a non-discrete section with the given style
+/// and level (`Section#sectname`), the name that picks the `<sectname>-refsig`
+/// attribute a cross-reference takes its signifier from.
+///
+/// In a book, an unstyled section is a `part` at level 0, a `chapter` at level
+/// 1 and a `section` below that; a section styled `abstract` is a `chapter`
+/// too. A section styled `sect0` … `sect9` is a `section` in any doctype, and
+/// an `appendix` is an `appendix`. Any other style marks a special section
+/// (such as a `preface`), which a book names after its style; as there is no
+/// `preface-refsig` by default, a numbered one (under `sectnums: all`) shows
+/// its number with no signifier.
+///
+/// Outside a book every other section is a `section`. That includes a special
+/// section, which keeps the `section-refsig` signifier it has always had here,
+/// although Asciidoctor names it after its style in every doctype.
+fn section_name<'a>(style: Option<&'a str>, level: usize, parser: &Parser) -> &'a str {
+    let book = is_book_doctype(parser);
+
+    match style {
+        Some("abstract") if book => "chapter",
+        Some("appendix") => "appendix",
+        Some(style) if book && is_special_section_style(style, parser) => style,
+        Some(_) => "section",
+        None if book && level == 0 => "part",
+        None if book && level == 1 => "chapter",
+        None => "section",
     }
 }
 
@@ -3883,6 +3948,183 @@ mod tests {
         let entry = catalog.entry("_section_title");
         assert!(entry.is_some());
         assert_eq!(entry.unwrap().reftext, Some("Section Title".to_string()));
+    }
+
+    /// A reftext in an anchor embedded at the end of a section title
+    /// (`== Title [[id,reftext]]`), and how it combines with a `reftext`
+    /// attribute. Expected values are Asciidoctor 2.0.26's output.
+    mod embedded_anchor_reftext {
+        use crate::tests::prelude::*;
+
+        fn reftext_of(doc: &crate::Document, id: &str) -> Option<String> {
+            doc.catalog()
+                .entry(id)
+                .and_then(|entry| entry.reftext.clone())
+        }
+
+        #[test]
+        fn wins_over_a_reftext_attribute() {
+            // Asciidoctor's `Parser.initialize_section` overwrites the
+            // `reftext` attribute with the reftext parsed from the title, so
+            // the attribute's text is not the section's reference text and a
+            // natural cross reference does not find the section by it. A
+            // forward reference sees the same reference text.
+            let doc = Parser::default().parse(concat!(
+                "see <<s1>> early\n",
+                "\n",
+                "[reftext=\"From Attribute\"]\n",
+                "== Sect [[s1,From Anchor]]\n",
+                "\n",
+                "see <<s1>>, <<From Anchor>> and <<From Attribute>>\n",
+            ));
+
+            assert_eq!(
+                rendered_paragraphs(&doc),
+                [
+                    r##"see <a href="#s1">From Anchor</a> early"##,
+                    concat!(
+                        r##"see <a href="#s1">From Anchor</a>, "##,
+                        r##"<a href="#s1">From Anchor</a> and "##,
+                        r##"<a href="#From Attribute">[From Attribute]</a>"##,
+                    ),
+                ]
+            );
+
+            assert_eq!(reftext_of(&doc, "s1").as_deref(), Some("From Anchor"));
+            assert_eq!(doc.catalog().resolve_id("From Anchor"), Some("s1"));
+            assert_eq!(doc.catalog().resolve_id("From Attribute"), None);
+        }
+
+        #[test]
+        fn without_reftext_leaves_the_attribute_in_place() {
+            let doc = Parser::default().parse(concat!(
+                "[reftext=\"From Attribute\"]\n",
+                "== Sect [[s1]]\n",
+                "\n",
+                "see <<s1>> and <<From Attribute>>\n",
+            ));
+
+            assert_eq!(
+                rendered_paragraphs(&doc),
+                [concat!(
+                    r##"see <a href="#s1">From Attribute</a> and "##,
+                    r##"<a href="#s1">From Attribute</a>"##,
+                )]
+            );
+
+            assert_eq!(reftext_of(&doc, "s1").as_deref(), Some("From Attribute"));
+        }
+
+        #[test]
+        fn without_a_reftext_attribute() {
+            let doc = Parser::default().parse(concat!(
+                "== Sect [[s1,From Anchor]]\n",
+                "\n",
+                "see <<s1>> and <<From Anchor>>\n",
+            ));
+
+            assert_eq!(
+                rendered_paragraphs(&doc),
+                [concat!(
+                    r##"see <a href="#s1">From Anchor</a> and "##,
+                    r##"<a href="#s1">From Anchor</a>"##,
+                )]
+            );
+
+            assert_eq!(reftext_of(&doc, "s1").as_deref(), Some("From Anchor"));
+        }
+
+        #[test]
+        fn is_explicit_for_xrefstyle() {
+            // The reference text is explicit either way, so a numbered
+            // section and an appendix take no signifier under `full`.
+            let doc = Parser::default().parse(concat!(
+                ":sectnums:\n",
+                ":xrefstyle: full\n",
+                "\n",
+                "[reftext=\"From Attribute\"]\n",
+                "== Sect [[s1,From Anchor]]\n",
+                "\n",
+                "see <<s1>>\n",
+                "\n",
+                "[appendix]\n",
+                "[reftext=\"Appx Attribute\"]\n",
+                "== Appx [[a1,Appx Anchor]]\n",
+                "\n",
+                "see <<a1>>\n",
+            ));
+
+            assert_eq!(
+                rendered_paragraphs(&doc),
+                [
+                    r##"see <a href="#s1">From Anchor</a>"##,
+                    r##"see <a href="#a1">Appx Anchor</a>"##,
+                ]
+            );
+        }
+
+        #[test]
+        fn takes_the_reftext_substitutions_once() {
+            // Special characters, quotes and replacements, each applied once:
+            // the `&` is escaped a single time.
+            let doc = Parser::default().parse(concat!(
+                "[reftext=\"From Attribute\"]\n",
+                "== Sect [[s1,Don't *it* -- A & B (C)]]\n",
+                "\n",
+                "see <<s1>>\n",
+            ));
+
+            assert_eq!(
+                rendered_paragraphs(&doc),
+                [concat!(
+                    r##"see <a href="#s1">Don&#8217;t <strong>it</strong>"##,
+                    r##"&#8201;&#8212;&#8201;A &amp; B &#169;</a>"##,
+                )]
+            );
+        }
+
+        #[test]
+        fn wins_over_a_reftext_attribute_on_a_discrete_heading() {
+            // Asciidoctor parses a discrete heading's title the same way and
+            // makes the same overwrite.
+            let doc = Parser::default().parse(concat!(
+                "[discrete]\n",
+                "[reftext=\"From Attribute\"]\n",
+                "== Discrete [[d1,From Anchor]]\n",
+                "\n",
+                "see <<d1>>\n",
+            ));
+
+            assert_eq!(
+                rendered_paragraphs(&doc),
+                [r##"see <a href="#d1">From Anchor</a>"##]
+            );
+        }
+
+        #[test]
+        fn is_not_the_reftext_when_an_id_is_given_above_the_heading() {
+            // With an ID above the heading, the title anchor is an ordinary
+            // inline anchor, so the section keeps the reftext from the lines
+            // above it: here the attribute, given after the block anchor.
+            for source in [
+                "[#b1,reftext=\"From Attribute\"]\n== Sect [[s1,From Anchor]]\n\nsee <<b1>>\n",
+                "[[b1,From Block Anchor]]\n[reftext=\"From Attribute\"]\n== Sect [[s1,From Anchor]]\n\nsee <<b1>>\n",
+            ] {
+                let doc = Parser::default().parse(source);
+
+                let Some(crate::blocks::Block::Section(section)) = doc.child_blocks().next() else {
+                    panic!("Expected section block");
+                };
+                assert_eq!(section.id(), Some("b1"));
+                assert_eq!(section.section_title(), r#"Sect <a id="s1"></a>"#);
+
+                assert_eq!(
+                    rendered_paragraphs(&doc),
+                    [r##"see <a href="#b1">From Attribute</a>"##]
+                );
+                assert_eq!(reftext_of(&doc, "b1").as_deref(), Some("From Attribute"));
+            }
+        }
     }
 
     mod generated_ids {

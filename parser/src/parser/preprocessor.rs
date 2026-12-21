@@ -86,6 +86,18 @@ pub(crate) fn preprocess_with_initial_file_name(
     // while parsing. These get recalculated again later when doing the full
     // document parsing.
     let mut temp_parser = parser.clone();
+
+    // This pass reads no header lines, so it never sees the `authorcount` that
+    // the author line or the end of the header assigns (see `Header::parse`).
+    // Until something else assigns the count, the pass takes it to be `0`, the
+    // count of a document without authors, so that `ifdef::authorcount[]` and
+    // `ifeval::[{authorcount} == 0]` hold in the body, as in Asciidoctor. A
+    // conditional in the header, or in the body of a document that has authors,
+    // can see a different count from Asciidoctor's.
+    if !temp_parser.attribute_values.contains_key("authorcount") {
+        temp_parser.assign_authorcount(0);
+    }
+
     let mut state = PreprocessorState::new(&mut temp_parser);
     state.process_adoc_include(source, initial_file_name, &Reindented::default());
 

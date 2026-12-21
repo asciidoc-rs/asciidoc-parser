@@ -210,6 +210,27 @@ Otherwise, the *basic* style is used.
         r##"See <a href="#data"><em>Data</em></a>."##
     );
 
+    // A chapter is a level-1 section in a `book`; it takes its signifier from
+    // `chapter-refsig`, and its title is emphasized too.
+    let chapter = |style: &str| {
+        format!(
+            ":doctype: book\n:sectnums:\n:xrefstyle: {style}\n\n\
+             See <<install>>.\n\n[#install]\n== Installation\n"
+        )
+    };
+    assert_eq!(
+        first_paragraph(&chapter("full")),
+        r##"See <a href="#install">Chapter 1, <em>Installation</em></a>."##
+    );
+    assert_eq!(
+        first_paragraph(&chapter("short")),
+        r##"See <a href="#install">Chapter 1</a>."##
+    );
+    assert_eq!(
+        first_paragraph(&chapter("basic")),
+        r##"See <a href="#install"><em>Installation</em></a>."##
+    );
+
     // The formatting applies only when the target has no explicit reftext: an
     // explicit reftext is used verbatim, whatever the style.
     let doc = Parser::default().parse(
@@ -296,9 +317,9 @@ The *basic* xrefstyle is unaffected by the value of the signifier.
     );
 
     // Customizing `section-refsig` replaces the word in front of a section's
-    // number. (`chapter-refsig` applies only in the `book` doctype, which this
-    // parser does not model.) The figure signifier, from `figure-caption`, is
-    // unaffected.
+    // number. (`chapter-refsig` applies only in the `book` doctype, where a
+    // level-1 section is a chapter; see `chapter_refsig_customizes_chapters`.)
+    // The figure signifier, from `figure-caption`, is unaffected.
     assert_eq!(
         first_paragraph(&installation_and_figure(
             ":sectnums:\n:xrefstyle: full\n:section-refsig: Sect."
@@ -399,6 +420,350 @@ fn non_integer_caption_counter_keeps_signifier() {
         See <<big-cats>>.\n\n\
         .Big Cats\n[#big-cats]\nimage::big-cats.png[]\n";
     assert_eq!(first_paragraph(document_wide_override), expected);
+}
+
+// The tests below cover cross references in the `book` doctype. Each expected
+// value is Asciidoctor 2.0.26's output for the same input (`asciidoctor -e`).
+
+/// A book with a numbered part, a chapter in it, and a section in the chapter,
+/// cross-referencing all three under the given `xrefstyle`.
+fn book_with_part(style: &str) -> String {
+    format!(
+        "= Book\n:doctype: book\n:sectnums:\n:partnums:\n:xrefstyle: {style}\n\n\
+         [#p1]\n= Part One\n\n[#ch1]\n== First Chapter\n\n[#s1]\n=== Inner\n\n\
+         see <<p1>> and <<ch1>> and <<s1>>\n"
+    )
+}
+
+#[test]
+fn book_parts_and_chapters_use_their_signifiers() {
+    // A part takes `part-refsig` and a Roman numeral; a chapter takes
+    // `chapter-refsig` and an emphasized title; a section below a chapter is
+    // still a section.
+    assert_eq!(
+        first_paragraph(&book_with_part("full")),
+        r##"see <a href="#p1">Part I, &#8220;Part One&#8221;</a> and <a href="#ch1">Chapter 1, <em>First Chapter</em></a> and <a href="#s1">Section 1.1, &#8220;Inner&#8221;</a>"##
+    );
+    assert_eq!(
+        first_paragraph(&book_with_part("short")),
+        r##"see <a href="#p1">Part I</a> and <a href="#ch1">Chapter 1</a> and <a href="#s1">Section 1.1</a>"##
+    );
+    assert_eq!(
+        first_paragraph(&book_with_part("basic")),
+        r##"see <a href="#p1">Part One</a> and <a href="#ch1"><em>First Chapter</em></a> and <a href="#s1">Inner</a>"##
+    );
+
+    // Without `xrefstyle`, every target shows its title.
+    assert_eq!(
+        first_paragraph(&book_with_part("full").replace(":xrefstyle: full\n", "")),
+        r##"see <a href="#p1">Part One</a> and <a href="#ch1">First Chapter</a> and <a href="#s1">Inner</a>"##
+    );
+}
+
+#[test]
+fn book_without_parts_numbers_its_chapters() {
+    let input = |style: &str| {
+        format!(
+            "= Book\n:doctype: book\n:sectnums:\n:xrefstyle: {style}\n\n\
+             [#ch1]\n== First Chapter\n\n[#s1]\n=== Inner\n\n[#ch2]\n== Second Chapter\n\n\
+             see <<ch1>> and <<s1>> and <<ch2>>\n"
+        )
+    };
+    assert_eq!(
+        first_paragraph(&input("full")),
+        r##"see <a href="#ch1">Chapter 1, <em>First Chapter</em></a> and <a href="#s1">Section 1.1, &#8220;Inner&#8221;</a> and <a href="#ch2">Chapter 2, <em>Second Chapter</em></a>"##
+    );
+    assert_eq!(
+        first_paragraph(&input("short")),
+        r##"see <a href="#ch1">Chapter 1</a> and <a href="#s1">Section 1.1</a> and <a href="#ch2">Chapter 2</a>"##
+    );
+    assert_eq!(
+        first_paragraph(&input("basic")),
+        r##"see <a href="#ch1"><em>First Chapter</em></a> and <a href="#s1">Inner</a> and <a href="#ch2"><em>Second Chapter</em></a>"##
+    );
+}
+
+#[test]
+fn book_chapters_are_numbered_across_parts() {
+    // Chapters are numbered through the whole book, not from 1 in each part;
+    // a section takes its chapter's number.
+    let input = "= Book\n:doctype: book\n:sectnums:\n:partnums:\n:xrefstyle: full\n\n\
+        [#p1]\n= Part One\n\n[#ch1]\n== First Chapter\n\n\
+        [#p2]\n= Part Two\n\n[#ch2]\n== Second Chapter\n\n[#s2]\n=== Inner Two\n\n\
+        see <<p1>> and <<ch1>> and <<p2>> and <<ch2>> and <<s2>>\n";
+    assert_eq!(
+        first_paragraph(input),
+        r##"see <a href="#p1">Part I, &#8220;Part One&#8221;</a> and <a href="#ch1">Chapter 1, <em>First Chapter</em></a> and <a href="#p2">Part II, &#8220;Part Two&#8221;</a> and <a href="#ch2">Chapter 2, <em>Second Chapter</em></a> and <a href="#s2">Section 2.1, &#8220;Inner Two&#8221;</a>"##
+    );
+}
+
+#[test]
+fn book_part_is_numbered_by_partnums_alone() {
+    // Without `partnums` a part has no number, so every style shows its title.
+    let unnumbered = |style: &str| book_with_part(style).replace(":partnums:\n", "");
+    assert_eq!(
+        first_paragraph(&unnumbered("full")),
+        r##"see <a href="#p1">Part One</a> and <a href="#ch1">Chapter 1, <em>First Chapter</em></a> and <a href="#s1">Section 1.1, &#8220;Inner&#8221;</a>"##
+    );
+    assert_eq!(
+        first_paragraph(&unnumbered("short")),
+        r##"see <a href="#p1">Part One</a> and <a href="#ch1">Chapter 1</a> and <a href="#s1">Section 1.1</a>"##
+    );
+
+    // `partnums` numbers parts whether or not `sectnums` is set.
+    let parts_only = |style: &str| book_with_part(style).replace(":sectnums:\n", "");
+    assert_eq!(
+        first_paragraph(&parts_only("full")),
+        r##"see <a href="#p1">Part I, &#8220;Part One&#8221;</a> and <a href="#ch1"><em>First Chapter</em></a> and <a href="#s1">Inner</a>"##
+    );
+    assert_eq!(
+        first_paragraph(&parts_only("short")),
+        r##"see <a href="#p1">Part I</a> and <a href="#ch1"><em>First Chapter</em></a> and <a href="#s1">Inner</a>"##
+    );
+
+    // The numerals are Roman.
+    let input = "= Book\n:doctype: book\n:partnums:\n:xrefstyle: short\n\n\
+        [#p1]\n= One\n\n== A\n\n[#p2]\n= Two\n\n== B\n\n\
+        [#p3]\n= Three\n\n== C\n\n[#p4]\n= Four\n\n== D\n\n\
+        see <<p1>> and <<p2>> and <<p3>> and <<p4>>\n";
+    assert_eq!(
+        first_paragraph(input),
+        r##"see <a href="#p1">Part I</a> and <a href="#p2">Part II</a> and <a href="#p3">Part III</a> and <a href="#p4">Part IV</a>"##
+    );
+
+    // A part written while `partnums` is unset has no number and does not count
+    // toward the numerals of the parts after it.
+    let input = "= Book\n:doctype: book\n:partnums:\n:xrefstyle: full\n\n\
+        [#p1]\n= Part One\n\n== Ch A\n\n:partnums!:\n\n\
+        [#p2]\n= Part Two\n\n== Ch B\n\n:partnums:\n\n\
+        [#p3]\n= Part Three\n\n== Ch C\n\n\
+        see <<p1>> and <<p2>> and <<p3>>\n";
+    assert_eq!(
+        first_paragraph(input),
+        r##"see <a href="#p1">Part I, &#8220;Part One&#8221;</a> and <a href="#p2">Part Two</a> and <a href="#p3">Part II, &#8220;Part Three&#8221;</a>"##
+    );
+}
+
+#[test]
+fn unnumbered_chapter_title_is_emphasized() {
+    // A chapter written while `sectnums` is unset has no number, but its title
+    // is still emphasized whatever the `xrefstyle`. Without one, it is plain.
+    let input = "= Book\n:doctype: book\n\n[#ch1]\n== First Chapter\n\n\
+        see <<ch1>> and xref:ch1[xrefstyle=full] and xref:ch1[xrefstyle=short] \
+        and xref:ch1[xrefstyle=basic]\n";
+    assert_eq!(
+        first_paragraph(input),
+        r##"see <a href="#ch1">First Chapter</a> and <a href="#ch1"><em>First Chapter</em></a> and <a href="#ch1"><em>First Chapter</em></a> and <a href="#ch1"><em>First Chapter</em></a>"##
+    );
+}
+
+#[test]
+fn chapter_refsig_customizes_chapters() {
+    let input = |style: &str, refsigs: &str| {
+        book_with_part(style).replace(":partnums:\n", &format!(":partnums:\n{refsigs}\n"))
+    };
+
+    // Each signifier can be replaced ...
+    let custom = ":chapter-refsig: Chap.\n:part-refsig: Pt.";
+    assert_eq!(
+        first_paragraph(&input("full", custom)),
+        r##"see <a href="#p1">Pt. I, &#8220;Part One&#8221;</a> and <a href="#ch1">Chap. 1, <em>First Chapter</em></a> and <a href="#s1">Section 1.1, &#8220;Inner&#8221;</a>"##
+    );
+    assert_eq!(
+        first_paragraph(&input("short", custom)),
+        r##"see <a href="#p1">Pt. I</a> and <a href="#ch1">Chap. 1</a> and <a href="#s1">Section 1.1</a>"##
+    );
+
+    // ... or unset, which drops the word and leaves the number.
+    assert_eq!(
+        first_paragraph(&input("full", ":!chapter-refsig:")),
+        r##"see <a href="#p1">Part I, &#8220;Part One&#8221;</a> and <a href="#ch1">1, <em>First Chapter</em></a> and <a href="#s1">Section 1.1, &#8220;Inner&#8221;</a>"##
+    );
+    assert_eq!(
+        first_paragraph(&input("short", ":!chapter-refsig:")),
+        r##"see <a href="#p1">Part I</a> and <a href="#ch1">1</a> and <a href="#s1">Section 1.1</a>"##
+    );
+    assert_eq!(
+        first_paragraph(&input("full", ":!part-refsig:")),
+        r##"see <a href="#p1">I, &#8220;Part One&#8221;</a> and <a href="#ch1">Chapter 1, <em>First Chapter</em></a> and <a href="#s1">Section 1.1, &#8220;Inner&#8221;</a>"##
+    );
+    assert_eq!(
+        first_paragraph(&input("short", ":!part-refsig:")),
+        r##"see <a href="#p1">I</a> and <a href="#ch1">Chapter 1</a> and <a href="#s1">Section 1.1</a>"##
+    );
+}
+
+#[test]
+fn book_chapter_with_explicit_reftext_has_no_signifier() {
+    // An explicit reftext, from a `reftext` attribute or an anchor above or in
+    // the heading, is used verbatim. An embedded anchor with no reftext still
+    // leaves the chapter its signifier.
+    let input = "= Book\n:doctype: book\n:sectnums:\n:partnums:\n:xrefstyle: full\n\n\
+        [#p1,reftext=The Part]\n= Part One\n\n\
+        [#ch1,reftext=The Chapter]\n== First Chapter\n\n\
+        [[ch2,Chapter Two]]\n== Second Chapter\n\n\
+        == Third Chapter [[ch3,The Third]]\n\n\
+        == Fourth Chapter [[ch4]]\n\n\
+        see <<p1>> and <<ch1>> and <<ch2>> and <<ch3>> and <<ch4>>\n";
+    assert_eq!(
+        first_paragraph(input),
+        r##"see <a href="#p1">The Part</a> and <a href="#ch1">The Chapter</a> and <a href="#ch2">Chapter Two</a> and <a href="#ch3">The Third</a> and <a href="#ch4">Chapter 4, <em>Fourth Chapter</em></a>"##
+    );
+}
+
+#[test]
+fn book_special_sections() {
+    let input = |sectnums: &str, style: &str| {
+        format!(
+            "= Book\n:doctype: book\n:sectnums: {sectnums}\n:xrefstyle: {style}\n\n\
+             [preface#pre]\n== Preface\n\n[abstract#abs]\n== Abstract\n\n\
+             [#ch1]\n== First Chapter\n\n[glossary#glo]\n== Glossary\n\n\
+             see <<pre>> and <<abs>> and <<ch1>> and <<glo>>\n"
+        )
+    };
+
+    // An `abstract` section in a book is a chapter. The other special sections
+    // are not numbered by a plain `sectnums`, so they show their titles.
+    assert_eq!(
+        first_paragraph(&input("", "full")),
+        r##"see <a href="#pre">Preface</a> and <a href="#abs">Chapter 1, <em>Abstract</em></a> and <a href="#ch1">Chapter 2, <em>First Chapter</em></a> and <a href="#glo">Glossary</a>"##
+    );
+
+    // `sectnums: all` numbers them too. A special section takes its signifier
+    // from `<style>-refsig`, which is not set by default, so it shows its
+    // number alone.
+    assert_eq!(
+        first_paragraph(&input("all", "full")),
+        r##"see <a href="#pre">1, &#8220;Preface&#8221;</a> and <a href="#abs">Chapter 2, <em>Abstract</em></a> and <a href="#ch1">Chapter 3, <em>First Chapter</em></a> and <a href="#glo">4, &#8220;Glossary&#8221;</a>"##
+    );
+    assert_eq!(
+        first_paragraph(&input("all", "short").replace(
+            ":xrefstyle: short\n",
+            ":xrefstyle: short\n:preface-refsig: Preface\n"
+        )),
+        r##"see <a href="#pre">Preface 1</a> and <a href="#abs">Chapter 2</a> and <a href="#ch1">Chapter 3</a> and <a href="#glo">4</a>"##
+    );
+    assert_eq!(
+        first_paragraph(&input("all", "basic")),
+        r##"see <a href="#pre">Preface</a> and <a href="#abs"><em>Abstract</em></a> and <a href="#ch1"><em>First Chapter</em></a> and <a href="#glo">Glossary</a>"##
+    );
+}
+
+#[test]
+fn book_sect_style_and_discrete_headings_are_not_chapters() {
+    // A level-1 section styled `sect1` is a section, not a chapter.
+    let input = "= Book\n:doctype: book\n:sectnums:\n:xrefstyle: full\n\n\
+        [sect1#s]\n== Styled\n\n[#s1]\n=== Inner\n\n\
+        see <<s>> and <<s1>>\n";
+    assert_eq!(
+        first_paragraph(input),
+        r##"see <a href="#s">Section 1, &#8220;Styled&#8221;</a> and <a href="#s1">Section 1.1, &#8220;Inner&#8221;</a>"##
+    );
+
+    // A discrete heading is neither a part nor a chapter.
+    let input = "= Book\n:doctype: book\n:sectnums:\n:partnums:\n:xrefstyle: full\n\n\
+        [discrete#d0]\n= Floating Zero\n\n[discrete#d1]\n== Floating One\n\n\
+        [#ch1]\n== First Chapter\n\n\
+        see <<d0>> and <<d1>> and <<ch1>>\n";
+    assert_eq!(
+        first_paragraph(input),
+        r##"see <a href="#d0">Floating Zero</a> and <a href="#d1">Floating One</a> and <a href="#ch1">Chapter 1, <em>First Chapter</em></a>"##
+    );
+}
+
+#[test]
+fn book_doctype_from_the_api() {
+    let body = "= Book\n:sectnums:\n:partnums:\n:xrefstyle: full\n\n\
+        [#p1]\n= Part One\n\n[#ch1]\n== First Chapter\n\n\
+        see <<p1>> and <<ch1>>\n";
+    let book = r##"see <a href="#p1">Part I, &#8220;Part One&#8221;</a> and <a href="#ch1">Chapter 1, <em>First Chapter</em></a>"##;
+    let article = r##"see <a href="#p1">Part One</a> and <a href="#ch1">Section 1, &#8220;First Chapter&#8221;</a>"##;
+
+    let parse = |doctype: &str, context: ModificationContext, input: &str| {
+        rendered_paragraphs(
+            &Parser::default()
+                .with_intrinsic_attribute("doctype", doctype, context)
+                .parse(input),
+        )
+    };
+
+    // A `book` doctype set through the API works as the header entry does,
+    // hard or soft.
+    assert_eq!(parse("book", ModificationContext::ApiOnly, body), [book]);
+    assert_eq!(parse("book", ModificationContext::Anywhere, body), [book]);
+
+    // A soft API value gives way to the header's `:doctype:`; a hard one wins
+    // over it.
+    let with_header = |doctype: &str| {
+        body.replace(
+            ":sectnums:\n",
+            &format!(":doctype: {doctype}\n:sectnums:\n"),
+        )
+    };
+    assert_eq!(
+        parse(
+            "book",
+            ModificationContext::Anywhere,
+            &with_header("article")
+        ),
+        [article]
+    );
+    assert_eq!(
+        parse(
+            "article",
+            ModificationContext::ApiOnly,
+            &with_header("book")
+        ),
+        [article]
+    );
+}
+
+#[test]
+fn book_parts_in_an_asciidoc_table_cell() {
+    // A table cell is a nested document, which starts as an `article` ...
+    let input = "= Book\n:doctype: book\n:partnums:\n:sectnums:\n:xrefstyle: full\n\n\
+        [#p1]\n= Part One\n\n[#ch1]\n== First Chapter\n\n\
+        |===\na|\n[#cs]\n== Cell Section\n\nSee <<cs>>.\n|===\n\n\
+        see <<p1>> and <<ch1>>\n";
+    assert_eq!(
+        all_paragraphs(input),
+        [
+            r##"See <a href="#cs">Section 1, &#8220;Cell Section&#8221;</a>."##,
+            r##"see <a href="#p1">Part I, &#8220;Part One&#8221;</a> and <a href="#ch1">Chapter 1, <em>First Chapter</em></a>"##,
+        ]
+    );
+
+    // ... but can declare itself a book. Its parts are then numbered from `I`,
+    // and they do not count toward the numerals of the enclosing book's parts.
+    let input = "= Book\n:doctype: book\n:partnums:\n:sectnums:\n:xrefstyle: full\n\n\
+        [#p1]\n= Part One\n\n[#ch1]\n== First Chapter\n\n\
+        |===\na|\n= Cell Doc\n:doctype: book\n:partnums:\n\n\
+        [#cp1]\n= Cell Part\n\nSee <<cp1>>.\n|===\n\n\
+        [#p2]\n= Part Two\n\n[#ch2]\n== Second Chapter\n\n\
+        see <<p1>> and <<ch1>> and <<p2>> and <<ch2>>\n";
+    assert_eq!(
+        all_paragraphs(input),
+        [
+            r##"See <a href="#cp1">Part I, &#8220;Cell Part&#8221;</a>."##,
+            r##"see <a href="#p1">Part I, &#8220;Part One&#8221;</a> and <a href="#ch1">Chapter 1, <em>First Chapter</em></a> and <a href="#p2">Part II, &#8220;Part Two&#8221;</a> and <a href="#ch2">Chapter 2, <em>Second Chapter</em></a>"##,
+        ]
+    );
+}
+
+/// Parses `input` and returns the rendered text of every paragraph in document
+/// order, including those in AsciiDoc table cells.
+fn all_paragraphs(input: &str) -> Vec<String> {
+    let doc = Parser::default().parse(input);
+    doc.find_blocks(
+        &crate::blocks::BlockSelector::new()
+            .context("paragraph")
+            .traverse_documents(true),
+    )
+    .filter_map(|block| match block {
+        crate::blocks::Block::Simple(simple) => Some(simple.content().rendered().to_string()),
+        _ => None,
+    })
+    .collect()
 }
 
 non_normative!(

@@ -2091,6 +2091,85 @@ mod tests {
         }
     }
 
+    /// A list registers its ID with the catalog, as Asciidoctor does, once its
+    /// items are parsed. (Cross references to such lists are tested
+    /// end-to-end in `tests::asciidoctor_rb::links_test::list_ids`.)
+    mod catalog_registration {
+        use crate::{document::RefType, tests::prelude::*};
+
+        /// The registered reference text of `id`, which must be registered
+        /// as an anchor with no signifier: a list has no caption or number.
+        fn reftext<'a>(doc: &'a crate::Document, id: &str) -> Option<&'a str> {
+            let entry = doc.catalog().entry(id).unwrap();
+            assert_eq!(entry.ref_type, RefType::Anchor, "{id}");
+            assert_eq!(entry.signifier, None, "{id}");
+            entry.reftext.as_deref()
+        }
+
+        #[test]
+        fn top_level_list() {
+            let doc = Parser::default().parse(
+                "[#ul1]\n* one\n\n[[ol1,Ordered *List*]]\n. one\n\n[#dl1,reftext=\"Terms\"]\nterm:: def\n\n[#tl1]\n.My *list*\n* one\n",
+            );
+
+            assert_eq!(reftext(&doc, "ul1"), None);
+            assert_eq!(reftext(&doc, "ol1"), Some("Ordered <strong>List</strong>"));
+            assert_eq!(reftext(&doc, "dl1"), Some("Terms"));
+            assert_eq!(reftext(&doc, "tl1"), Some("My <strong>list</strong>"));
+
+            assert!(doc.warnings().next().is_none());
+        }
+
+        #[test]
+        fn nested_list() {
+            // The second nested list's metadata is separated from it by a
+            // blank line, which `ListItem::parse` reads on its own path.
+            let doc = Parser::default().parse("* a\n[[n1,N1]]\n** b\n* c\n[[n2,N2]]\n\n** d\n");
+
+            assert_eq!(reftext(&doc, "n1"), Some("N1"));
+            assert_eq!(reftext(&doc, "n2"), Some("N2"));
+
+            assert!(doc.warnings().next().is_none());
+        }
+
+        #[test]
+        fn registered_after_its_items() {
+            // The item's leading anchor is registered first, so the list's ID
+            // is the duplicate.
+            let doc = Parser::default().parse("[#x,reftext=List]\n* [[x,Item]]a\n");
+
+            assert_eq!(reftext(&doc, "x"), Some("Item"));
+
+            let warnings: Vec<_> = doc.warnings().collect();
+            assert_eq!(warnings.len(), 1);
+            assert_eq!(
+                warnings[0].kind,
+                WarningKind::DuplicateId { id: "x".to_owned() }
+            );
+            assert_eq!(warnings[0].location.line(), 1);
+
+            // Likewise a list nested in a nested list, on each of the two
+            // paths that read a nested list.
+            for src in [
+                "* a\n[#y,reftext=Outer]\n** b\n[#y,reftext=Inner]\n*** c\n",
+                "* a\n[#y,reftext=Outer]\n\n** b\n[#y,reftext=Inner]\n\n*** c\n",
+            ] {
+                let doc = Parser::default().parse(src);
+
+                assert_eq!(reftext(&doc, "y"), Some("Inner"), "{src:?}");
+
+                let warnings: Vec<_> = doc.warnings().collect();
+                assert_eq!(warnings.len(), 1, "{src:?}");
+                assert_eq!(
+                    warnings[0].kind,
+                    WarningKind::DuplicateId { id: "y".to_owned() },
+                    "{src:?}"
+                );
+                assert_eq!(warnings[0].location.line(), 2, "{src:?}");
+            }
+        }
+    }
+
     /// Inside another list, a description-list term with no text keeps the
     /// content that follows it.
     mod nested_term_without_text {
