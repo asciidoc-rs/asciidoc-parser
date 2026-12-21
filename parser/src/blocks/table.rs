@@ -2080,7 +2080,7 @@ fn process_content<'src>(
 
         // Nor does a cell inherit the parent's title: it has one only if its
         // own header declares it.
-        let hidden_title = parser.hide_document_title();
+        parser.hide_document_title();
 
         // A cell whose content holds a preprocessor directive (see
         // [`content_has_directive`]), or whose text differs from its source
@@ -2283,7 +2283,6 @@ fn process_content<'src>(
         parser.locked_attribute_names = saved_locks;
         parser.attribute_values = saved_attributes;
         parser.sectnumlevels = saved_sectnumlevels;
-        parser.restore_document_title(hidden_title);
         TableCellContent::AsciiDoc(cell)
     } else {
         // Line endings are normalized to LF, as Asciidoctor's reader does for

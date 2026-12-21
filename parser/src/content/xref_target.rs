@@ -239,12 +239,12 @@ pub(super) fn this_document_reference(root: Span<'_>, parser: &Parser) -> Derive
             })
         });
 
-    // The `doctitle` attribute an implicit title set holds that title with
-    // only the header substitutions applied; the reference shows the fully
-    // substituted title instead. Inside an AsciiDoc table cell, the title is
-    // still that of the outermost document (see `Parser::reference_title`).
-    let doctitle = parser.reference_title();
-    let doctitle = doctitle.as_deref().filter(|title| !title.is_empty());
+    // The title is the document's fully substituted title, as its header
+    // left it, and not the `doctitle` attribute, which holds the title with
+    // only the header substitutions applied and which an entry in the body
+    // may change. Inside an AsciiDoc table cell, the title is still that of
+    // the outermost document (see `Parser::reference_title`).
+    let title = parser.reference_title().filter(|title| !title.is_empty());
 
     // The title carries real rendered markup, which is kept. An anchor is the
     // exception — a link, a live one from an autolinked bare URL, or a
@@ -256,7 +256,7 @@ pub(super) fn this_document_reference(root: Span<'_>, parser: &Parser) -> Derive
     // contexts that take no markup at all, such as the HTML `<title>`.
     let text = reftext
         .as_deref()
-        .or(doctitle)
+        .or(title)
         .map(drop_anchor_tags)
         .unwrap_or_else(|| SELF_REFERENCE_FALLBACK_TEXT.to_string());
 
@@ -401,23 +401,23 @@ mod tests {
     #[test]
     fn this_document_is_named_by_its_reftext_then_its_title() {
         // With neither, there is nothing to name the document by.
-        let parser = Parser::default();
+        let mut parser = Parser::default();
         assert_eq!(this_document_reference(Span::new(""), &parser).href, "#");
         assert_eq!(
             this_document_reference(Span::new(""), &parser).text,
             "[^top]"
         );
 
-        let parser =
-            parser.with_intrinsic_attribute("doctitle", "Doc Title", ModificationContext::Anywhere);
-
+        parser.set_document_title(Some("Doc Title"));
         assert_eq!(
             this_document_reference(Span::new(""), &parser).text,
             "Doc Title"
         );
 
         // An empty `reftext` names nothing, so the title still wins.
-        let parser = parser.with_intrinsic_attribute("reftext", "", ModificationContext::Anywhere);
+        let mut parser =
+            parser.with_intrinsic_attribute("reftext", "", ModificationContext::Anywhere);
+        parser.set_document_title(Some("Doc Title"));
         assert_eq!(
             this_document_reference(Span::new(""), &parser).text,
             "Doc Title"
@@ -432,14 +432,50 @@ mod tests {
         );
     }
 
-    /// A parser whose `doctitle` holds `rendered`: the title as the header
-    /// renders it, which a reference to the document shows as it stands.
-    fn titled(rendered: &str) -> Parser {
-        Parser::default().with_intrinsic_attribute(
+    #[test]
+    fn this_document_is_not_named_by_its_doctitle_attribute() {
+        // The `doctitle` attribute is not the document's title: an entry in
+        // the body can set it in a document that has none.
+        let parser = Parser::default().with_intrinsic_attribute(
             "doctitle",
-            rendered,
+            "Attribute",
             ModificationContext::Anywhere,
-        )
+        );
+
+        assert_eq!(
+            this_document_reference(Span::new(""), &parser).text,
+            "[^top]"
+        );
+    }
+
+    #[test]
+    fn this_document_title_keeps_its_markup_except_for_anchors() {
+        let mut parser = Parser::default();
+
+        parser.set_document_title(Some(
+            r#"A  <strong>bold</strong> <a href="https://example.org">link</a> &amp; <span class="image"><img src="a.png" alt="a"></span>"#,
+        ));
+
+        assert_eq!(
+            this_document_reference(Span::new(""), &parser).text,
+            r#"A  <strong>bold</strong> link &amp; <span class="image"><img src="a.png" alt="a"></span>"#
+        );
+
+        // An empty title names nothing.
+        parser.set_document_title(Some(""));
+        assert_eq!(
+            this_document_reference(Span::new(""), &parser).text,
+            "[^top]"
+        );
+    }
+
+    /// A parser whose document has the title `rendered`: the title as the
+    /// header renders it, which a reference to the document shows as it
+    /// stands.
+    fn titled(rendered: &str) -> Parser {
+        let mut parser = Parser::default();
+        parser.set_document_title(Some(rendered));
+        parser
     }
 
     // The expected text in each of the tests below is the link text Asciidoctor

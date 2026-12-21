@@ -2875,6 +2875,54 @@ mod asciidoc_cell_header {
     }
 
     #[test]
+    fn document_title_locked_through_the_api_is_locked_in_the_cell() {
+        // A `doctitle` that the API leaves unset or empty, and closes to the
+        // document, reaches the cell as the API left it, not with the title
+        // that the enclosing document's title line gave it since. The cell's
+        // own title line assigns it; an entry in the cell does not.
+        for (locked, untitled) in [(None, "T={doctitle}"), (Some(""), "T=")] {
+            for (cell, in_cell) in [
+                ("text", untitled),
+                (":doctitle: Entry", untitled),
+                ("= Cell", "T=Cell"),
+                ("= Cell\n:doctitle: Entry", "T=Cell"),
+            ] {
+                let source = format!(
+                    "= Doc\n\n|===\na|{cell}\n\nT={{doctitle}}\n|===\n\nafter T={{doctitle}}"
+                );
+
+                let mut parser = match locked {
+                    Some(value) => Parser::default().with_intrinsic_attribute(
+                        "doctitle",
+                        value,
+                        ModificationContext::ApiOnly,
+                    ),
+                    None => Parser::default().with_intrinsic_attribute_bool(
+                        "doctitle",
+                        false,
+                        ModificationContext::ApiOnly,
+                    ),
+                };
+
+                let doc = parser.parse(&source);
+
+                assert_eq!(
+                    last_text(first_cell(doc.child_blocks())),
+                    in_cell,
+                    "{locked:?} {cell:?}"
+                );
+
+                // The enclosing document has its title back after the table.
+                assert_eq!(
+                    doc.child_blocks().last().unwrap().rendered_content(),
+                    Some("after T=Doc"),
+                    "{locked:?} {cell:?}"
+                );
+            }
+        }
+    }
+
+    #[test]
     fn title_attribute_ends_with_the_cells_header() {
         let doc = Parser::default()
             .parse("= Doc\n\n|===\na|= Cell\n:showtitle:\n\nT={doctitle} ({title})\n|===");
@@ -2920,6 +2968,128 @@ mod asciidoc_cell_header {
         assert_eq!(
             doc.child_blocks().last().unwrap().rendered_content(),
             Some(r##"then <a href="#">Doc</a>"##)
+        );
+    }
+
+    #[test]
+    fn reference_to_the_document_from_a_cell_names_its_title() {
+        // What the reference shows is the title of the outermost document,
+        // with its markup, and not that document's `doctitle` attribute,
+        // which an entry in the body has changed here. Each expectation is
+        // Asciidoctor's.
+        with_cell(
+            "= T\n\n:doctitle: Body\n\n|===\na|see <<#>>\n|===",
+            |cell| {
+                assert_eq!(last_text(cell), r##"see <a href="#">T</a>"##);
+            },
+        );
+
+        with_cell("= *T*\n\n|===\na|see <<#>>\n|===", |cell| {
+            assert_eq!(
+                last_text(cell),
+                r##"see <a href="#"><strong>T</strong></a>"##
+            );
+        });
+    }
+
+    #[test]
+    fn cell_doctitle_defaults_to_the_title_attribute() {
+        // A cell's header with no title line leaves the cell's `doctitle` to
+        // default from the `title` attribute, as a document's does. Each
+        // expectation is Asciidoctor's.
+        for (source, expected) in [
+            ("|===\na|:title: Ti\n\nx{doctitle}x\n|===", "xTix"),
+            ("= Doc\n\n|===\na|:title: Ti\n\nx{doctitle}x\n|===", "xTix"),
+            ("= Doc\n\n|===\na|:title:\n\nx{doctitle}x\n|===", "xx"),
+            (
+                "= Doc\n\n|===\na|:title: Ti\n:!doctitle:\n\nx{doctitle}x\n|===",
+                "xTix",
+            ),
+            // A `title` that an entry in the document's body sets reaches the
+            // cell.
+            ("= Doc\n\n:title: Ti\n\n|===\na|x{doctitle}x\n|===", "xTix"),
+            // A cell with a title line has its own `doctitle`.
+            (
+                "= Doc\n\n|===\na|= Cell\n:title: Ti\n\nx{doctitle}x\n|===",
+                "xCellx",
+            ),
+            // With no `title` there is nothing to default from.
+            ("= Doc\n\n|===\na|x{doctitle}x\n|===", "x{doctitle}x"),
+        ] {
+            with_cell(source, |cell| {
+                assert_eq!(last_text(cell), expected, "source: {source:?}");
+            });
+        }
+
+        // The default is the cell's alone: below the table, `doctitle` is
+        // the document's again.
+        let doc = Parser::default()
+            .parse("= Doc\n\n|===\na|:title: Ti\n\nx{doctitle}x\n|===\n\nafter {doctitle}");
+
+        assert_eq!(
+            doc.child_blocks()
+                .last()
+                .and_then(|block| block.rendered_content()),
+            Some("after Doc")
+        );
+    }
+
+    #[test]
+    fn cell_doctitle_defaults_to_the_title_attribute_under_an_api_lock() {
+        // Asciidoctor: `attributes: { 'doctitle' => nil }`. The cell takes
+        // the API's lock, and the default is assigned all the same.
+        let mut parser = Parser::default().with_intrinsic_attribute_bool(
+            "doctitle",
+            false,
+            ModificationContext::ApiOnly,
+        );
+        let doc = parser.parse("= Doc\n\n:title: Ti\n\n|===\na|x{doctitle}x\n|===");
+
+        assert_eq!(last_text(first_cell(doc.child_blocks())), "xTix");
+    }
+
+    #[test]
+    fn cell_title_from_the_doctitle_attribute_is_converted_as_a_title() {
+        // An entry in the cell's header supplies the cell's title, which is
+        // converted as a title line is while the attribute stays as written.
+        // (`showtitle` has the cell report its title.) Each expectation is
+        // Asciidoctor's.
+        for source in [
+            "|===\na|:doctitle: *Cell*\n:showtitle:\n\nx{doctitle}x\n|===",
+            "= Doc\n\n|===\na|:showtitle:\n:doctitle: *Cell*\n\nx{doctitle}x\n|===",
+            "= Doc\n\n|===\na|= In\n:doctitle: *Cell*\n:showtitle:\n\nx{doctitle}x\n|===",
+        ] {
+            with_cell(source, |cell| {
+                assert_eq!(
+                    cell.title(),
+                    Some("<strong>Cell</strong>"),
+                    "source: {source:?}"
+                );
+                assert_eq!(last_text(cell), "x*Cell*x", "source: {source:?}");
+            });
+        }
+
+        // The cell's title is not the title of the document it is in, which
+        // is what a reference to the document shows.
+        with_cell(
+            "= Doc\n\n|===\na|:doctitle: *Cell*\n\nsee <<#>>\n|===",
+            |cell| {
+                assert_eq!(last_text(cell), r##"see <a href="#">Doc</a>"##);
+            },
+        );
+
+        // A title that the outer document takes from its `doctitle` attribute
+        // is the one the reference shows, and the cell does not inherit the
+        // attribute.
+        with_cell(
+            "= T\n:doctitle: *Other*\n\n|===\na|<<#>> x{doctitle}x\n|===",
+            |cell| {
+                assert_eq!(cell.title(), None);
+                assert_eq!(
+                    last_text(cell),
+                    r##"<a href="#"><strong>Other</strong></a> x{doctitle}x"##
+                );
+            },
         );
     }
 
