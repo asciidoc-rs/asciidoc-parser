@@ -109,9 +109,9 @@ static INLINE_ANCHOR: LazyLock<Regex> = LazyLock::new(|| {
     .unwrap()
 });
 
-/// Matches an inline anchor at the very start of a list item's text or of a
-/// description-list term: Asciidoctor's `LeadingInlineAnchorRx`, which is
-/// what it catalogs such an anchor by.
+/// Matches an inline anchor at the very start of a list item's text, of a
+/// description-list term, or of a table cell's text: Asciidoctor's
+/// `LeadingInlineAnchorRx`, which is what it catalogs such an anchor by.
 ///
 /// Only the `[[id]]` / `[[id,reftext]]` shorthand counts; an `anchor:id[]`
 /// macro there is not a leading anchor. Unlike [`INLINE_ANCHOR`], the pattern
@@ -131,8 +131,9 @@ static LEADING_INLINE_ANCHOR: LazyLock<Regex> = LazyLock::new(|| {
     .unwrap()
 });
 
-/// Returns the inline anchor that leads `source`, the text a list item or a
-/// description-list term was built from, as `nodes`, the tree built from it.
+/// Returns the inline anchor that leads `source`, the text a list item, a
+/// description-list term, or a table cell was built from, as `nodes`, the tree
+/// built from it.
 ///
 /// The anchor is the tree's first node, and `source` begins with it in the
 /// shorthand spelling ([`LEADING_INLINE_ANCHOR`]). The test is made on the
@@ -692,7 +693,10 @@ fn structural_anchor_reftext<'src>(
 /// own tests can build and inspect a tree without a full `Parser`/`Content`
 /// round trip.
 /// [`SubstitutionGroup::apply`](crate::content::SubstitutionGroup) calls this
-/// once per content, from the tree it just built.
+/// once per content, from the tree it just built. A table's header cells are
+/// the one exception: that call registers nothing for them, and the table
+/// calls this again for each, from a copy of its tree, once the rest of the
+/// table has been read (see [`CatalogedAnchors::Leading`]).
 ///
 /// `source` is the whole original content span being processed, used — like
 /// [`image::apply_image_side_effects`](super::image::apply_image_side_effects)'
@@ -821,6 +825,10 @@ fn scanned_anchor_ids(source: &str) -> HashMap<&str, usize> {
 /// below as a paragraph of their own, cataloged like any other, which it then
 /// folds into the item's text. This crate reads all those lines as one
 /// content, so it says which part of that content is which.
+///
+/// Nor is a table cell's text a paragraph: Asciidoctor catalogs only an anchor
+/// that leads it (`Table::Cell#catalog_inline_anchor`), see
+/// [`Leading`](Self::Leading).
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) enum CatalogedAnchors {
     /// Every one Asciidoctor's scan of the source finds: a paragraph, and
@@ -837,6 +845,11 @@ pub(crate) enum CatalogedAnchors {
     /// Also a content Asciidoctor never scans for an anchor at all, because it
     /// only converts it: a section title, a block title, or a single-quoted
     /// block attribute value (see `SubstitutionGroup::apply_without_ids`).
+    ///
+    /// And the text of a cell in a table of a delimiter-separated format
+    /// (`csv`, `tsv`, `dsv`), where Asciidoctor catalogs no anchor, and the
+    /// text of a header cell in the default `psv` format until the rest of its
+    /// table has been read (see [`Leading`](Self::Leading)).
     Nothing,
 
     /// A list item's own text, read from the line with its marker and any
@@ -857,10 +870,29 @@ pub(crate) enum CatalogedAnchors {
         below_first_line: bool,
     },
 
-    /// Only an anchor that leads the content: a table cell's text, which
-    /// Asciidoctor scans only for that (`Table::Cell#catalog_inline_anchor`),
-    /// so an anchor later in the cell, even at the start of its second line,
-    /// is not cataloged.
+    /// Only an inline anchor that leads the content, spelled `[[id]]` or
+    /// `[[id,reftext]]` (see [`leading_anchor`]): the text of a table cell in
+    /// the default `psv` format, which Asciidoctor scans only for that
+    /// (`Table::Cell#catalog_inline_anchor`).
+    ///
+    /// Asciidoctor catalogs that one anchor whatever the cell's style, header
+    /// cells included, but no other anchor in the cell, on its first line or
+    /// any line below. An `anchor:id[]` macro and an anchor after other text
+    /// are rendered but not cataloged. (A `literal` cell is not scanned for
+    /// anchors at all, and an `asciidoc` cell is a nested document, whose
+    /// paragraphs catalog their own.)
+    ///
+    /// Asciidoctor catalogs a header cell's anchor only once it has read the
+    /// rest of the table, so the table's header cells take
+    /// [`Nothing`](Self::Nothing) and have this replayed afterwards, from
+    /// copies of their trees (`blocks::table`).
+    ///
+    /// The cell's text must start with the anchor. Asciidoctor finds it with
+    /// Ruby's `^`, which matches at the start of any line, once the text
+    /// starts with `[[`; so where the first line starts with `[[` but no
+    /// anchor (`[[ x`), an anchor that starts a later line is cataloged in its
+    /// place. That is an accident of the pattern, not a rule of the cell, and
+    /// this crate does not copy it.
     Leading,
 }
 
