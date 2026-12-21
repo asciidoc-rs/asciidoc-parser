@@ -1361,8 +1361,11 @@ mod xrefs_in_titles {
     fn section_with_double_bracket_anchor_is_a_recomputable_target() {
         // The section's ID comes from a `[[a]]` block anchor (rather than a
         // `[#a]` attribute), and a forward reference to it from another title
-        // renders its resolved title.
-        let doc = Parser::default().parse("== See <<a>>\n\n[[a]]\n== A <<b>>\n\n[#b]\n== B");
+        // renders its title, converted for that link text. The first heading
+        // has an explicit ID, so nothing converts its title while the
+        // document is parsed. Expected values are Asciidoctor 2.0.26's.
+        let doc =
+            Parser::default().parse("[#see]\n== See <<a>>\n\n[[a]]\n== A <<b>>\n\n[#b]\n== B");
 
         let sections: Vec<_> = doc
             .child_blocks()
@@ -1375,10 +1378,14 @@ mod xrefs_in_titles {
             })
             .collect();
 
-        // `a`'s resolved title (`A <a href="#b">B</a>`) is spliced into the
-        // first heading's reference with the nested anchor dropped.
-        assert_eq!(sections[0].section_title(), r##"See <a href="#a">A B</a>"##);
-        assert_eq!(sections[1].section_title(), r##"A <a href="#b">B</a>"##);
+        // `a`'s title is converted for the first heading's link text, so its
+        // own reference shows its target in brackets, and `a`'s heading keeps
+        // that first conversion.
+        assert_eq!(
+            sections[0].section_title(),
+            r##"See <a href="#a">A [b]</a>"##
+        );
+        assert_eq!(sections[1].section_title(), r##"A <a href="#b">[b]</a>"##);
     }
 
     #[test]
@@ -1484,23 +1491,23 @@ mod xrefs_in_titles {
         );
     }
 
-    /// Two titles that reference each other, both reached through an
-    /// auto-id section's demand chain, must not deadlock or overflow the
-    /// stack: the second demand reached while the first is still being
-    /// resolved is a cycle, broken exactly like
-    /// `document::title_refs::compute` breaks one — the bracketed fallback,
-    /// without freezing the cycle partner prematurely.
+    /// Two titles that reference each other, the first reached through an
+    /// auto-id section's demand. A demanded title is converted for the
+    /// demanding reference's link text, so its own reference shows its target
+    /// in brackets and demands nothing in turn: the cycle is never followed.
+    /// Expected values are Asciidoctor 2.0.26's.
     #[test]
     fn a_cycle_reached_through_a_demand_chain_does_not_deadlock() {
         let doc = Parser::default().parse("[#x]\n== <<y>>\n\n[#y]\n== <<x>>\n\n== <<x>>");
 
         let sections: Vec<_> = sections(&doc);
 
-        // `x`'s own title demands `y`'s reftext, which in turn demands `x`'s
-        // — but `x` is still mid-resolution, so `y`'s reference to it falls
-        // back to the bracketed form rather than recursing forever.
-        assert_eq!(sections[0].section_title(), r##"<a href="#y">[x]</a>"##);
-        assert_eq!(sections[1].section_title(), r##"<a href="#x">[x]</a>"##);
+        // The auto-id section demands `x`, which freezes with `[y]`; `y` is
+        // never demanded. `y`'s own heading then takes `x`'s frozen title.
+        assert_eq!(sections[0].section_title(), r##"<a href="#y">[y]</a>"##);
+        assert_eq!(sections[1].section_title(), r##"<a href="#x">[y]</a>"##);
+        assert_eq!(sections[2].id(), Some("_y"));
+        assert_eq!(sections[2].section_title(), r##"<a href="#x">[y]</a>"##);
     }
 
     /// A cross-reference that supplies its own display text needs no
@@ -1565,10 +1572,13 @@ mod xrefs_in_titles {
 
         let sections: Vec<_> = sections(&doc);
 
-        // The demand reaches `a`'s own (first, legitimate) title — `<<b>>`
-        // resolved to `B` — never the duplicate's `<<c>>`.
-        assert_eq!(sections[2].section_title(), r##"<a href="#b">B</a>"##);
-        assert_eq!(sections[4].section_title(), r##"<a href="#a">B</a>"##);
+        // The demand reaches `a`'s own (first, legitimate) title — `<<b>>`,
+        // shown in brackets because `a` was converted for the demanding
+        // reference's link text — never the duplicate's `<<c>>`. The duplicate
+        // keeps its own title. Expected values are Asciidoctor 2.0.26's.
+        assert_eq!(sections[2].section_title(), r##"<a href="#b">[b]</a>"##);
+        assert_eq!(sections[3].section_title(), r##"<a href="#c">C</a>"##);
+        assert_eq!(sections[4].section_title(), r##"<a href="#a">[b]</a>"##);
 
         assert!(
             doc.warnings()
@@ -1590,8 +1600,9 @@ mod xrefs_in_titles {
 
         let sections: Vec<_> = sections(&doc);
 
-        assert_eq!(sections[2].section_title(), r##"<a href="#b">B</a>"##);
-        assert_eq!(sections[4].section_title(), r##"<a href="#a">B</a>"##);
+        assert_eq!(sections[2].section_title(), r##"<a href="#b">[b]</a>"##);
+        assert_eq!(sections[3].section_title(), r##"<a href="#c">C</a>"##);
+        assert_eq!(sections[4].section_title(), r##"<a href="#a">[b]</a>"##);
 
         assert!(
             doc.warnings()
@@ -2057,6 +2068,370 @@ mod xrefs_in_titles {
             block.title().unwrap(),
             r##"See <a href="#real">Real Section</a> here"##
         );
+    }
+
+    /// The link text a cross-reference takes from its target's title.
+    /// Asciidoctor's HTML converter converts that title under its
+    /// `@resolving_xref` guard, which shows every reference the title holds in
+    /// brackets, and caches the title as it was first converted. Expected
+    /// values are Asciidoctor 2.0.26's (a standalone conversion, and an
+    /// embedded one gives the same here).
+    mod link_text_from_a_title {
+        use crate::{
+            Parser,
+            blocks::IsBlock,
+            parser::{HtmlInlineRenderer, ReferenceResolver, ResolutionContext, ResolvedReference},
+            tests::prelude::all_sections,
+        };
+
+        /// The `(id, title)` of every section, in document order.
+        fn headings(doc: &crate::Document) -> Vec<(&str, &str)> {
+            all_sections(doc)
+                .into_iter()
+                .map(|section| (section.id().unwrap_or_default(), section.section_title()))
+                .collect()
+        }
+
+        #[test]
+        fn a_heading_that_references_itself_shows_its_title_with_the_reference_bracketed() {
+            let doc = Parser::default().parse("[#s]\n== Title <<s>>");
+
+            assert_eq!(
+                headings(&doc),
+                [("s", r##"Title <a href="#s">Title [s]</a>"##)]
+            );
+        }
+
+        #[test]
+        fn a_second_reference_to_itself_takes_the_title_converted_for_the_first() {
+            let doc = Parser::default().parse("[#s]\n== T <<s>> <<s>>");
+
+            assert_eq!(
+                headings(&doc),
+                [(
+                    "s",
+                    r##"T <a href="#s">T [s] [s]</a> <a href="#s">T [s] [s]</a>"##
+                )]
+            );
+        }
+
+        #[test]
+        fn a_chain_two_deep_shows_the_inner_reference_in_brackets() {
+            let doc = Parser::default()
+                .parse("[#a]\n== A <<s2>>\n\n[#s1]\n== First\n\n[#s2]\n=== Nested <<s1>>");
+
+            // `s2`'s title is first converted for `a`'s link text, and its own
+            // heading keeps that conversion.
+            assert_eq!(
+                headings(&doc),
+                [
+                    ("a", r##"A <a href="#s2">Nested [s1]</a>"##),
+                    ("s1", "First"),
+                    ("s2", r##"Nested <a href="#s1">[s1]</a>"##),
+                ]
+            );
+        }
+
+        #[test]
+        fn a_target_converted_first_for_its_own_heading_resolves_its_references() {
+            // `s2`'s heading comes before any reference to it, so its own
+            // reference resolves, and a later reference takes that title.
+            let doc = Parser::default()
+                .parse("[#s1]\n== First\n\n[#s2]\n=== Nested <<s1>>\n\n[#b]\n== B <<s2>>");
+
+            assert_eq!(
+                headings(&doc),
+                [
+                    ("s1", "First"),
+                    ("s2", r##"Nested <a href="#s1">First</a>"##),
+                    ("b", r##"B <a href="#s2">Nested First</a>"##),
+                ]
+            );
+        }
+
+        #[test]
+        fn a_cycle_shows_the_title_converted_first() {
+            let doc = Parser::default().parse("[#x]\n== X <<y>>\n\n[#y]\n== Y <<x>>");
+
+            assert_eq!(
+                headings(&doc),
+                [
+                    ("x", r##"X <a href="#y">Y [x]</a>"##),
+                    ("y", r##"Y <a href="#x">[x]</a>"##),
+                ]
+            );
+        }
+
+        #[test]
+        fn a_target_with_a_reftext_is_bracketed() {
+            let doc = Parser::default().parse(
+                "[#a]\n== A <<s2>>\n\n[#s2]\n== S2 <<r>>\n\n[#r,reftext=Arr]\n== R\n\nSee <<r>>.",
+            );
+
+            assert_eq!(
+                headings(&doc),
+                [
+                    ("a", r##"A <a href="#s2">S2 [r]</a>"##),
+                    ("s2", r##"S2 <a href="#r">[r]</a>"##),
+                    ("r", "R"),
+                ]
+            );
+
+            // Outside a title converted for link text, the reftext shows.
+            assert_eq!(
+                crate::tests::prelude::rendered_paragraphs(&doc),
+                [r##"See <a href="#r">Arr</a>."##]
+            );
+        }
+
+        #[test]
+        fn an_inline_anchor_is_bracketed() {
+            let doc = Parser::default()
+                .parse("[#a]\n== A <<s2>>\n\n[#s2]\n== S2 <<x>>\n\nText [[x,Ex]]here.");
+
+            assert_eq!(
+                headings(&doc),
+                [
+                    ("a", r##"A <a href="#s2">S2 [x]</a>"##),
+                    ("s2", r##"S2 <a href="#x">[x]</a>"##),
+                ]
+            );
+        }
+
+        #[test]
+        fn a_natural_reference_is_bracketed_with_the_id_it_resolved_to() {
+            let doc = Parser::default()
+                .parse("[#a]\n== A <<s2>>\n\n[#s1]\n== First\n\n[#s2]\n== S2 <<First>>");
+
+            assert_eq!(
+                headings(&doc),
+                [
+                    ("a", r##"A <a href="#s2">S2 [s1]</a>"##),
+                    ("s1", "First"),
+                    ("s2", r##"S2 <a href="#s1">[s1]</a>"##),
+                ]
+            );
+        }
+
+        #[test]
+        fn a_reference_to_the_document_is_bracketed_even_with_a_reftext() {
+            let doc = Parser::default()
+                .parse("[reftext=DocRef]\n= Doc\n\n[#a]\n== A <<s2>>\n\n[#s2]\n== S2 <<#>>");
+
+            assert_eq!(
+                headings(&doc),
+                [
+                    ("a", r##"A <a href="#s2">S2 [^top]</a>"##),
+                    ("s2", r##"S2 <a href="#">[^top]</a>"##),
+                ]
+            );
+        }
+
+        #[test]
+        fn explicit_link_text_is_kept_and_empty_link_text_is_bracketed() {
+            let doc = Parser::default().parse(
+                "[#a]\n== A <<s2>> <<s3>>\n\n[#s1]\n== First\n\n[#s2]\n== S2 <<s1,Shown>>\n\n[#s3]\n== S3 <<s1,>>",
+            );
+
+            assert_eq!(
+                headings(&doc),
+                [
+                    (
+                        "a",
+                        r##"A <a href="#s2">S2 Shown</a> <a href="#s3">S3 [s1]</a>"##
+                    ),
+                    ("s1", "First"),
+                    ("s2", r##"S2 <a href="#s1">Shown</a>"##),
+                    ("s3", r##"S3 <a href="#s1">[s1]</a>"##),
+                ]
+            );
+        }
+
+        #[test]
+        fn a_bracketed_reference_takes_no_xrefstyle() {
+            let doc = Parser::default().parse(
+                ":sectnums:\n:xrefstyle: full\n\n[#a]\n== A <<s2>>\n\n[#s1]\n== First\n\n[#s2]\n== S2 <<s1>>",
+            );
+
+            // The outer reference is styled; the bracketed one is not.
+            assert_eq!(
+                headings(&doc),
+                [
+                    (
+                        "a",
+                        r##"A <a href="#s2">Section 3, &#8220;S2 [s1]&#8221;</a>"##
+                    ),
+                    ("s1", "First"),
+                    ("s2", r##"S2 <a href="#s1">[s1]</a>"##),
+                ]
+            );
+        }
+
+        #[test]
+        fn a_reference_in_a_titles_footnote_converts_its_target_for_link_text() {
+            let doc = Parser::default().parse(
+                "[#a]\n== A footnote:[See <<s2>>.]\n\n[#s2]\n== S2 <<s1>>\n\n[#s1]\n== First",
+            );
+
+            assert_eq!(headings(&doc)[1], ("s2", r##"S2 <a href="#s1">[s1]</a>"##));
+            assert_eq!(
+                doc.catalog().footnotes()[0].text,
+                r##"See <a href="#s2">S2 [s1]</a>."##
+            );
+        }
+
+        /// The title is converted twice, for its own reference's link text and
+        /// for its heading. Asciidoctor logs the unknown target once for each
+        /// conversion; the crate reports it once, against the title.
+        #[test]
+        fn an_unresolved_reference_in_a_title_that_references_itself_is_reported_once() {
+            let doc = Parser::default().parse("[#s]\n== T <<s>> <<nope>>");
+
+            assert_eq!(
+                headings(&doc),
+                [(
+                    "s",
+                    r##"T <a href="#s">T [s] [nope]</a> <a href="#nope">[nope]</a>"##
+                )]
+            );
+
+            let unresolved: Vec<_> = doc
+                .warnings()
+                .filter(|warning| format!("{:?}", warning.kind).contains("nope"))
+                .collect();
+
+            assert_eq!(unresolved.len(), 1, "warnings were: {unresolved:?}");
+        }
+
+        /// A host resolver is authoritative in a title converted for link
+        /// text too: text it chose itself, and a destination it chose, are
+        /// kept. Only text that echoes the catalog's reference text is
+        /// bracketed. (Asciidoctor has no host resolver; this is the crate's
+        /// rule for one.)
+        #[test]
+        fn text_and_destinations_a_resolver_chose_are_kept() {
+            struct ChoosingResolver;
+
+            impl ReferenceResolver for ChoosingResolver {
+                fn resolve(&self, context: &ResolutionContext<'_>) -> Option<ResolvedReference> {
+                    match context.target {
+                        "s2" => Some(ResolvedReference::new("#s2".to_owned(), None)),
+                        "s1" => Some(ResolvedReference::new(
+                            "#s1".to_owned(),
+                            Some("Chosen".to_owned()),
+                        )),
+                        "ext" => Some(ResolvedReference::new(
+                            "other.html#ext".to_owned(),
+                            Some("Ext".to_owned()),
+                        )),
+                        "plain" => Some(ResolvedReference::new("#plain".to_owned(), None)),
+                        _ => None,
+                    }
+                }
+            }
+
+            let mut doc = Parser::default().parse_deferred(
+                "[#a]\n== A <<s2>>\n\n[#s1]\n== First\n\n[#plain]\n== Plain\n\n[#s2]\n== S2 <<s1>> <<ext>> <<plain>>",
+            );
+
+            doc.resolve_references(&ChoosingResolver, &HtmlInlineRenderer::new());
+
+            assert_eq!(
+                headings(&doc)[3],
+                (
+                    "s2",
+                    r##"S2 <a href="#s1">Chosen</a> <a href="other.html#ext">Ext</a> <a href="#plain">[plain]</a>"##
+                )
+            );
+        }
+
+        /// A title demanded while the document is parsed (by an auto-id
+        /// section, see `document::title_freeze`) is converted for the
+        /// demanding reference's link text the same way, even though its
+        /// target is known by then, and the auto-id is built from it.
+        #[test]
+        fn a_demanded_title_is_frozen_with_its_references_bracketed() {
+            let doc =
+                Parser::default().parse("[#s0]\n== Zero\n\n[#s1]\n== One <<s0>>\n\n== Auto <<s1>>");
+
+            assert_eq!(
+                headings(&doc),
+                [
+                    ("s0", "Zero"),
+                    ("s1", r##"One <a href="#s0">[s0]</a>"##),
+                    ("_auto_one_s0", r##"Auto <a href="#s1">One [s0]</a>"##),
+                ]
+            );
+        }
+
+        #[test]
+        fn a_demanded_title_brackets_a_natural_reference_with_its_id() {
+            let doc = Parser::default()
+                .parse("[#s0]\n== Zero\n\n[#s1]\n== One <<Zero>>\n\n== Auto <<s1>>");
+
+            assert_eq!(
+                headings(&doc),
+                [
+                    ("s0", "Zero"),
+                    ("s1", r##"One <a href="#s0">[s0]</a>"##),
+                    ("_auto_one_s0", r##"Auto <a href="#s1">One [s0]</a>"##),
+                ]
+            );
+        }
+
+        /// An id-generating section's own title is converted while its id is
+        /// built, and Asciidoctor caches that conversion, so a later section
+        /// whose id demands it gets that one: its references resolved, not
+        /// bracketed.
+        #[test]
+        fn a_title_converted_while_its_id_was_built_is_demanded_as_converted_then() {
+            let doc = Parser::default()
+                .parse("[#s1]\n== First\n\n== See <<s1>>\n\n== Again <<_see_first>>");
+
+            assert_eq!(
+                headings(&doc),
+                [
+                    ("s1", "First"),
+                    ("_see_first", r##"See <a href="#s1">First</a>"##),
+                    (
+                        "_again_see_first",
+                        r##"Again <a href="#_see_first">See First</a>"##
+                    ),
+                ]
+            );
+
+            let doc = Parser::default().parse(
+                "[#s0]\n== Zero\n\n[#s1]\n== One <<s0>>\n\n== See <<s1>>\n\n== Again <<_see_one_s0>>",
+            );
+
+            assert_eq!(
+                headings(&doc),
+                [
+                    ("s0", "Zero"),
+                    ("s1", r##"One <a href="#s0">[s0]</a>"##),
+                    ("_see_one_s0", r##"See <a href="#s1">One [s0]</a>"##),
+                    (
+                        "_again_see_one_s0",
+                        r##"Again <a href="#_see_one_s0">See One [s0]</a>"##
+                    ),
+                ]
+            );
+        }
+
+        #[test]
+        fn a_demanded_title_two_deep_is_frozen_with_its_reference_bracketed() {
+            let doc = Parser::default()
+                .parse("[#s1]\n== First\n\n[#s2]\n== Second <<s1>>\n\n== See <<s2>>");
+
+            assert_eq!(
+                headings(&doc),
+                [
+                    ("s1", "First"),
+                    ("s2", r##"Second <a href="#s1">[s1]</a>"##),
+                    ("_see_second_s1", r##"See <a href="#s2">Second [s1]</a>"##),
+                ]
+            );
+        }
     }
 }
 

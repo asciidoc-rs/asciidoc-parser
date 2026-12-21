@@ -1,4 +1,4 @@
-use std::{collections::HashSet, fmt, sync::LazyLock};
+use std::{fmt, sync::LazyLock};
 
 use regex::Regex;
 
@@ -425,28 +425,30 @@ impl<'src> SectionBlock<'src> {
         // there is nothing left for either to resolve. A title carrying one,
         // when this section is about to auto-generate its own id, is instead
         // resolved *now*, against the catalog as it currently stands —
-        // recursively demanding (and permanently freezing) any *earlier*
-        // title it depends on, exactly the eager conversion Asciidoctor
-        // performs at this same point to build the id string. This section's
-        // *own* result is used only for that string (and, below, as a
-        // provisional catalog reference text) — never frozen itself; see
-        // `title_freeze`'s own "It is the target, never the demander"
+        // demanding (and permanently freezing) any *earlier* title it depends
+        // on, exactly the eager conversion Asciidoctor performs at this same
+        // point to build the id string. This section's *own* result is used
+        // for that string, as a provisional catalog reference text, and for a
+        // later section's demand of this one (below) — never frozen itself;
+        // see `title_freeze`'s own "It is the target, never the demander"
         // section. Every other title (an explicit id, or `sectids` disabled)
         // keeps the plain unresolved-fallback fold: nothing forces its
         // conversion this early either way.
-        let title_reftext = match will_auto_generate_id
+        let (title_reftext, converted_title) = match will_auto_generate_id
             .then_some(recomputable_title.as_ref())
             .flatten()
         {
             Some(node) => {
-                title_freeze::resolve_now(node, parser, &mut HashSet::new())
-                    .0
-                    .rendered
+                let (resolution, freezable) = title_freeze::resolve_now(node, parser);
+                (resolution.rendered.clone(), Some((resolution, freezable)))
             }
-            None => fold_reference_text(
-                section_title.inlines(),
-                &*parser.renderer,
-                &parser.render_context(),
+            None => (
+                fold_reference_text(
+                    section_title.inlines(),
+                    &*parser.renderer,
+                    &parser.render_context(),
+                ),
+                None,
             ),
         };
 
@@ -581,13 +583,18 @@ impl<'src> SectionBlock<'src> {
         // deferred cross-references on hand, so register them under the id
         // just determined — this section's own eager conversion above never
         // freezes *itself* (see `title_freeze`'s own docs), so this always
-        // runs regardless of `will_auto_generate_id`. See
+        // runs regardless of `will_auto_generate_id`. That eager conversion,
+        // when there was one, is what a later demand gets. See
         // `document::title_freeze` (issue #1110).
         if !has_explicit_reftext
             && let Some(id) = effective_id.as_deref()
             && let Some(recomputable_title) = recomputable_title
         {
             title_freeze::register_recomputable_title(parser, id, recomputable_title);
+
+            if let Some((resolution, freezable)) = converted_title {
+                title_freeze::register_converted_title(parser, id, resolution, freezable);
+            }
         }
 
         // A section carrying the `bibliography` style implicitly adds that
