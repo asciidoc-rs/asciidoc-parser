@@ -3472,6 +3472,39 @@ mod tests {
     }
 
     #[test]
+    fn authorcount_is_defined_for_preprocessor_conditionals() {
+        // Conditionals are evaluated before the header is parsed, and they
+        // still find the count defined. Each expectation is Asciidoctor's.
+        assert_body_texts(&[
+            (
+                "= T\n\nifdef::authorcount[Count is available]",
+                "Count is available",
+            ),
+            (
+                "Body\n\nifdef::authorcount[Count is available]",
+                "Count is available",
+            ),
+            (
+                "= T\n\nifeval::[{authorcount} == 0]\nzero\nendif::[]",
+                "zero",
+            ),
+            ("= T\n\nifndef::authorcount[]\nnone\nendif::[]", ""),
+            (
+                "= T\nJane Doe; Ann Lee\n\nifdef::authorcount[count={authorcount}]",
+                "count=2",
+            ),
+            (
+                "= T\nJane Doe\nifdef::authorcount[:x: yes]\n\nx={x}",
+                "x=yes",
+            ),
+        ]);
+
+        let doc = Parser::default()
+            .parse("= T\nJane Doe\n\n|===\na|\nifdef::authorcount[cell count={authorcount}]\n|===");
+        assert_rendered_contains(&doc, "cell count=1");
+    }
+
+    #[test]
     fn explicit_authorinitials_after_author_still_wins() {
         // An explicit `:authorinitials:` entry is honored regardless of whether
         // it precedes or follows the `:author:` entry.
