@@ -718,6 +718,9 @@ impl LevelSniff {
 /// order, which is what the two orderings above require. `source` and
 /// `leading_anchor_registered` are threaded straight through to
 /// [`anchors::apply_ref_side_effects`] — see its own doc comment for both.
+///
+/// The image and link families' share is [`apply_asset_side_effects`], which
+/// a content that catalogs its assets but registers no id calls on its own.
 pub(crate) fn apply_macro_side_effects(
     nodes: &[InlineNode<'_>],
     parser: &Parser,
@@ -725,9 +728,31 @@ pub(crate) fn apply_macro_side_effects(
     leading_anchor_registered: bool,
 ) {
     anchors::apply_biblio_side_effects(nodes, parser, source);
+    apply_asset_side_effects(nodes, parser, source);
+    anchors::apply_ref_side_effects(nodes, parser, source, leading_anchor_registered);
+}
+
+/// The **asset** side effects alone — [`image::apply_image_side_effects`],
+/// then [`links::apply_link_side_effects`], in the family order
+/// [`apply_macro_side_effects`] composes them in — without registering a
+/// single id: no inline anchor, `[#id]` span or bibliography entry enters the
+/// reference catalog, and no duplicate-id warning is raised.
+///
+/// "Assets" in Asciidoctor's own sense: the images and links that its
+/// `catalog_assets` option catalogs, which Asciidoctor registers while it
+/// *converts* inline text. An inline id, by contrast, it registers while it
+/// *parses* the few blocks that scan for one (paragraphs, list items,
+/// description-list terms), so a content it only converts catalogs its assets
+/// and none of its ids. The document title is such a content, and the one
+/// that calls this (`Header::parse`): `= [[a]]T image:a.png[]` catalogs
+/// `a.png` and leaves `a` free for a body anchor.
+pub(crate) fn apply_asset_side_effects(
+    nodes: &[InlineNode<'_>],
+    parser: &Parser,
+    source: Span<'_>,
+) {
     image::apply_image_side_effects(nodes, parser, source);
     links::apply_link_side_effects(nodes, parser);
-    anchors::apply_ref_side_effects(nodes, parser, source, leading_anchor_registered);
 }
 
 /// One recognized macro match at a level, in absolute match-string byte
