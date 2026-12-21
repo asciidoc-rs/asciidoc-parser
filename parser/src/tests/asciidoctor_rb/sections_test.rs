@@ -554,10 +554,11 @@ mod ids {
     }
 
     #[test]
-    fn reftext_in_embedded_anchor_substitutes_attributes() {
-        // Attribute references in an embedded-anchor reftext are resolved (with
-        // the value in effect at the section title), just as they are for a
-        // `[[id,reftext]]` block anchor above the heading.
+    fn reftext_in_embedded_anchor_keeps_attribute_references() {
+        // Unlike a `[[id,reftext]]` block anchor above the heading, an
+        // embedded-anchor reftext keeps its attribute references as typed:
+        // Asciidoctor's `parse_section_title` stores the reftext straight from
+        // the title match without substituting attributes.
         let doc = Parser::default().parse(
             ":platform-name: Linux\n\n== Install [[install,Install on {platform-name}]] ==\n\ncontent\n",
         );
@@ -568,12 +569,13 @@ mod ids {
             doc.catalog()
                 .entry("install")
                 .and_then(|r| r.reftext.as_deref()),
-            Some("Install on Linux")
+            Some("Install on {platform-name}")
         );
         assert_eq!(
-            doc.catalog().resolve_id("Install on Linux"),
+            doc.catalog().resolve_id("Install on {platform-name}"),
             Some("install")
         );
+        assert_eq!(doc.catalog().resolve_id("Install on Linux"), None);
     }
 
     #[test]
