@@ -12,7 +12,7 @@ use crate::{
         metadata::BlockMetadata,
         parse_utils::{normalize_line_endings, parse_blocks_until},
     },
-    content::{Content, SubstitutionGroup, SubstitutionStep},
+    content::{Content, SubstitutionGroup, SubstitutionStep, inline_builder::CatalogedAnchors},
     document::{FootnoteEntry, Header, InterpretedValue, TocConfig, TocMode},
     parser::{
         AttributeValue, DeferredWarning, Fidelity, InlineRenderer, ModificationContext,
@@ -2299,7 +2299,9 @@ fn process_content<'src>(
         } else {
             SubstitutionGroup::Normal
         };
-        substitutions.apply(&mut content, parser, None);
+        // Asciidoctor catalogs a simple cell's anchor only at the start of its
+        // text (`Table::Cell#catalog_inline_anchor`).
+        substitutions.apply_cataloging(&mut content, parser, None, CatalogedAnchors::Leading);
 
         TableCellContent::Simple(content)
     }

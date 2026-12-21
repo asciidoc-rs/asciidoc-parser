@@ -796,7 +796,7 @@ fn render_verbatim<'src>(
     let mut content = Content::from_filtered(trimmed, normalize_line_endings(trimmed.data()));
     SubstitutionGroup::Normal
         .override_via_attrlist(attrlist, Some(parser))
-        .apply(&mut content, parser, attrlist);
+        .apply_without_ids(&mut content, parser, attrlist);
     content
 }
 
@@ -804,7 +804,7 @@ fn render_verbatim<'src>(
 /// citation) by applying normal inline substitutions.
 fn render_inline<'src>(parser: &Parser, span: Span<'src>) -> AttributionText<'src> {
     let mut content = Content::from_span(span);
-    SubstitutionGroup::Normal.apply(&mut content, parser, None);
+    SubstitutionGroup::Normal.apply_without_ids(&mut content, parser, None);
     AttributionText::Line(Box::new(content))
 }
 

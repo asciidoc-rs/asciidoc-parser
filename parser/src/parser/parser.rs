@@ -1148,7 +1148,9 @@ impl Parser {
             .replace(AttributeExpansionBudget::default());
 
         let mut content = crate::content::Content::from_span(crate::Span::new(text));
-        group.apply(&mut content, self, None);
+        // Like Asciidoctor's `apply_subs`, this converts the text without
+        // cataloging any inline anchor it holds.
+        group.apply_without_ids(&mut content, self, None);
 
         self.attribute_expansion_limit.set(limit);
         self.attribute_expansion.set(budget);

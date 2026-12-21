@@ -13,6 +13,7 @@ mod block_nesting_depth;
 mod dyn_is_block;
 pub(crate) mod fixtures;
 mod hash;
+mod inline_anchor_catalog;
 mod inline_builder_document_parity;
 mod inline_builder_macro_gate;
 mod inline_builder_passthrough_record_parity;

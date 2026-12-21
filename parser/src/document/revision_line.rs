@@ -151,7 +151,7 @@ impl<'src> HasSpan<'src> for RevisionLine<'src> {
 
 fn apply_header_subs(source: Span<'_>, parser: &Parser) -> String {
     let mut content = Content::from_span(source);
-    SubstitutionGroup::Header.apply(&mut content, parser, None);
+    SubstitutionGroup::Header.apply_without_ids(&mut content, parser, None);
 
     content.rendered().to_string()
 }
