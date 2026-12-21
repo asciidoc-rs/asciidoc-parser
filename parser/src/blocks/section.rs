@@ -331,19 +331,23 @@ impl<'src> SectionBlock<'src> {
             // a cross-reference always shows its letter.
             let reference_number = number.to_string();
             (Some(number), Some(caption), Some(reference_number))
-        } else if sectnums_active {
+        } else if sectnums_eligible {
+            // A section too deep for `sectnumlevels` is numbered all the same,
+            // as in Asciidoctor, which numbers every section from `sectnums`
+            // alone and leaves `sectnumlevels` to decide only whether its
+            // heading shows the number. So it takes its numeral (a sibling
+            // after a body entry that raises or unsets the depth counts it),
+            // and a cross-reference to it shows its number; only its own
+            // `section_number` stays `None`, below.
+            //
+            // A component contributed by an ancestor that is not numbered (one
+            // written before `sectnums` was set) is `0` in the enclosing
+            // number, so it is left blank, as in Asciidoctor's `.1.`.
             let number = assign_numeral(numeral_kind, number_depth, parser);
             let reference_number = number.to_string();
             (Some(number), None, Some(reference_number))
         } else {
-            if sectnums_eligible {
-                // A section too deep for `sectnumlevels` still takes its
-                // numeral, as in Asciidoctor, which assigns every section a
-                // numeral and leaves `sectnumlevels` to decide only whether
-                // it is shown. That is visible once a later body entry raises
-                // or unsets the depth: a sibling after it counts this one.
-                assign_numeral(numeral_kind, number_depth, parser);
-            } else if !discrete && number_depth > 0 {
+            if !discrete && number_depth > 0 {
                 // A section written while `sectnums` is unset does not consume
                 // an ordinal, and its own subsections are numbered from `1`
                 // should `sectnums` be set in its body.
@@ -647,10 +651,13 @@ impl<'src> SectionBlock<'src> {
             parser.enclosing_special_section_numbered = special_section_numbered_for_children;
 
             // The number this section's subsections extend: its own, which an
-            // appendix has even when `sectnums` is unset, or else its parent's
-            // with a blank component for this section, so a subsection numbered
-            // once `sectnums` is set in this section's body reads `.1`, as in
-            // Asciidoctor. A level-0 part contributes no component.
+            // appendix has even when `sectnums` is unset, and a section too
+            // deep for `sectnumlevels` has though its heading does not show it
+            // (so a subsection numbered after a body entry raises the depth
+            // reads `1.1.1`, not `1..1`). Otherwise it is the parent's number
+            // with a blank component for this section, so a subsection
+            // numbered once `sectnums` is set in this section's body reads
+            // `.1`, as in Asciidoctor. A level-0 part contributes no component.
             parser.enclosing_section_number = if number_depth == 0 {
                 SectionNumber::default()
             } else if let Some(number) = assigned_number {
@@ -4990,6 +4997,22 @@ mod tests {
 
             let doc = Parser::default().parse(":sectnums:\n\n:sectnumlevels: 1\n\n== C\n");
             assert_eq!(doc.attribute_value("sectnumlevels").as_str(), Some("1"));
+        }
+
+        #[test]
+        fn a_section_too_deep_for_sectnumlevels_is_still_an_ancestor_number() {
+            // A section too deep for `sectnumlevels` has a number its heading
+            // does not show. Once a body entry raises the depth, its
+            // subsection's number includes it: Asciidoctor 2.0.26 numbers `C`
+            // `1.1.1.`, not `1..1.` (which is how a component of an ancestor
+            // written before `sectnums` was set reads).
+            let source = ":sectnums:\n:sectnumlevels: 1\n\n== A\n\n=== B\n\n\
+                :sectnumlevels: 3\n\n==== C\n\n=== B2\n";
+
+            assert_eq!(
+                section_numbers(source),
+                expected(&[Some("1"), None, Some("1.1.1"), Some("1.2")])
+            );
         }
     }
 
