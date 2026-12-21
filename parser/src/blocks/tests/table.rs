@@ -2566,6 +2566,585 @@ mod minor_differences {
     }
 }
 
+/// The header of an AsciiDoc cell's nested document is read as the header of a
+/// top-level document is. Every expectation here is Asciidoctor 2.0.26's.
+mod asciidoc_cell_header {
+    use crate::{
+        blocks::{AsciiDocCell, Block, TableCellContent},
+        tests::prelude::*,
+    };
+
+    /// What a cell's body reports, to show the attributes its header assigned.
+    const REPORT: &str = "A={author} F={firstname} L={lastname} I={authorinitials} S={authors} \
+                          C={authorcount} N={revnumber} D={revdate}";
+
+    /// Asserts that the cell of a one-cell table that begins with `header`
+    /// reports `expected`, and that no header line is left as a paragraph.
+    fn assert_report(header: &str, expected: &str) {
+        let source = format!("|===\na|{header}\n\n{REPORT}\n|===");
+        let doc = Parser::default().parse(&source);
+        assert_css(&doc, "td .paragraph", 1);
+        assert_rendered_contains(&doc, expected);
+    }
+
+    /// Returns the first cell of the first table among `blocks`, which is to
+    /// be an AsciiDoc cell.
+    fn first_cell<'a, 'src: 'a>(
+        blocks: impl IntoIterator<Item = &'a Block<'src>>,
+    ) -> &'a AsciiDocCell<'src> {
+        let table = blocks
+            .into_iter()
+            .find_map(|block| match block {
+                Block::Table(table) => Some(table),
+                _ => None,
+            })
+            .unwrap();
+
+        match table.body_rows()[0].cells()[0].content() {
+            TableCellContent::AsciiDoc(cell) => cell,
+            other => panic!("expected an AsciiDoc cell, got {other:?}"),
+        }
+    }
+
+    /// Parses `source` and passes the first cell of its first table to `check`.
+    fn with_cell(source: &str, check: impl FnOnce(&AsciiDocCell<'_>)) {
+        let doc = Parser::default().parse(source);
+        check(first_cell(doc.child_blocks()));
+    }
+
+    /// Returns the rendered content of the last block of `cell`.
+    fn last_text<'a>(cell: &'a AsciiDocCell<'_>) -> &'a str {
+        cell.blocks().last().unwrap().rendered_content().unwrap()
+    }
+
+    #[test]
+    fn entry_above_author_line_keeps_what_it_assigns() {
+        // The author and revision lines below an entry are still read. They
+        // assign every attribute but the one the entry assigned.
+        for (entry, expected) in [
+            (
+                ":author: Entry Author",
+                "A=Entry Author F=Jane L=Doe I=JD S=Jane Doe C=1 N=1.2 D=2024-01-01",
+            ),
+            (
+                ":firstname: Zed",
+                "A=Jane Doe F=Zed L=Doe I=JD S=Jane Doe C=1 N=1.2 D=2024-01-01",
+            ),
+            (
+                ":revnumber: 9.9",
+                "A=Jane Doe F=Jane L=Doe I=JD S=Jane Doe C=1 N=9.9 D=2024-01-01",
+            ),
+            // An entry for some other attribute changes nothing.
+            (
+                ":foo: bar",
+                "A=Jane Doe F=Jane L=Doe I=JD S=Jane Doe C=1 N=1.2 D=2024-01-01",
+            ),
+            // Nor does an entry that is unset again.
+            (
+                ":author: X\n:!author:",
+                "A=Jane Doe F=Jane L=Doe I=JD S=Jane Doe C=1 N=1.2 D=2024-01-01",
+            ),
+        ] {
+            assert_report(
+                &format!("= Cell Title\n{entry}\nJane Doe <jane@example.com>\nv1.2, 2024-01-01"),
+                expected,
+            );
+        }
+    }
+
+    #[test]
+    fn email_entry_above_author_line_keeps_its_value() {
+        with_cell(
+            "|===\na|= Cell Title\n:email: entry@example.com\nJane Doe <jane@example.com>\n\ntext\n|===",
+            |cell| {
+                assert_eq!(
+                    cell.attribute_value("email").as_str(),
+                    Some("entry@example.com")
+                );
+                assert_eq!(cell.attribute_value("author").as_str(), Some("Jane Doe"));
+            },
+        );
+
+        // Without the entry, the email is the author line's.
+        with_cell(
+            "|===\na|= Cell Title\n:author: Entry Author\nJane Doe <jane@example.com>\n\ntext\n|===",
+            |cell| {
+                assert_eq!(
+                    cell.attribute_value("email").as_str(),
+                    Some("jane@example.com")
+                );
+            },
+        );
+    }
+
+    #[test]
+    fn entry_between_author_line_and_revision_line() {
+        assert_report(
+            "= T\nJane Doe\n:foo: bar\nv1.2, 2024-01-01",
+            "A=Jane Doe F=Jane L=Doe I=JD S=Jane Doe C=1 N=1.2 D=2024-01-01",
+        );
+    }
+
+    #[test]
+    fn entry_above_cell_title() {
+        // The title need not be the cell's first line.
+        assert_report(
+            ":author: Entry Author\n= Cell Title\nJane Doe <jane@example.com>",
+            "A=Entry Author F=Jane L=Doe I=JD S=Jane Doe C=1 N={revnumber} D={revdate}",
+        );
+
+        // It is the cell's title all the same.
+        with_cell("|===\na|:showtitle:\n= Cell Title\n\ntext\n|===", |cell| {
+            assert_eq!(cell.title(), Some("Cell Title"))
+        });
+    }
+
+    #[test]
+    fn author_entry_below_author_line_replaces_it() {
+        assert_report(
+            "= T\nJane Doe <jane@example.com>\n:author: Entry Author",
+            "A=Entry Author F=Entry L=Author I=EA S=Entry Author C=1 N={revnumber} D={revdate}",
+        );
+    }
+
+    #[test]
+    fn author_entry_that_is_unset_or_replaced_leaves_no_name_parts() {
+        // As at the top level, the name parts follow from the `author` entry
+        // that is in effect when the cell's header ends.
+        assert_report(
+            "= T\n:author: Jane Q Doe\n:!author:",
+            "A={author} F={firstname} L={lastname} I={authorinitials} S={authors} C=0 N={revnumber} D={revdate}",
+        );
+
+        assert_report(
+            "= T\n:author: Jane Q Doe\n:author: Cher",
+            "A=Cher F=Cher L={lastname} I=C S=Cher C=1 N={revnumber} D={revdate}",
+        );
+
+        // Below an author line, the unset entry leaves the line's name parts.
+        assert_report(
+            "= T\nJane Doe\n:author: Sam Roe\n:!author:",
+            "A={author} F=Jane L=Doe I=JD S=Jane Doe C=1 N={revnumber} D={revdate}",
+        );
+    }
+
+    #[test]
+    fn author_line_sets_authorcount() {
+        let doc = Parser::default().parse(
+            "|===\na|= T\nJane Doe; Sam Roe\n\nC={authorcount} {author_2}\n|===\n\nC={authorcount}",
+        );
+        assert_rendered_contains(&doc, "C=2 Sam Roe");
+
+        // The count stays in the cell.
+        assert_rendered_contains(&doc, "C=0");
+
+        // A cell without an author line has no author.
+        let doc = Parser::default().parse("[%noheader]\n|===\na|= T\n\nC={authorcount}\n|===");
+        assert_rendered_contains(&doc, "C=0");
+    }
+
+    #[test]
+    fn inherited_author_outlives_entry_and_author_line() {
+        // The cell can change neither the author it inherits nor the name
+        // parts that came with it, but its author line is still a header line.
+        for parent in [":author: Par Ent\n\n", "= Doc\nPar Ent\n\n"] {
+            let source = format!(
+                "{parent}|===\na|= Cell Title\n:author: Entry Author\nJane Doe <jane@example.com>\n\n{REPORT}\n|==="
+            );
+
+            let doc = Parser::default().parse(&source);
+            assert_css(&doc, "td .paragraph", 1);
+            assert_rendered_contains(
+                &doc,
+                "A=Par Ent F=Par L=Ent I=PE S=Par Ent C=1 N={revnumber} D={revdate}",
+            );
+        }
+
+        // An author line that the inherited authors outnumber leaves their
+        // count as it was.
+        let doc = Parser::default().parse(
+            "= Doc\nPa One; Pa Two\n\n|===\na|= T\nJane Doe\n\nC={authorcount} A={author} F={firstname}\n|===",
+        );
+        assert_rendered_contains(&doc, "C=2 A=Pa One F=Pa");
+    }
+
+    #[test]
+    fn entry_cannot_change_what_the_cell_inherits() {
+        let doc = Parser::default().parse(
+            ":foo: parent\n\n|===\na|= T\n:foo: cell\n:bar: cell\n\n{foo} {bar}\n|===\n\n{foo} {bar}",
+        );
+        assert_rendered_contains(&doc, "parent cell");
+        assert_rendered_contains(&doc, "parent {bar}");
+
+        // An `author` entry that is ignored assigns no name part either, not
+        // even one that the cell does not inherit.
+        let doc = Parser::default().parse(
+            ":author: Madonna\n\n|===\na|= T\n:author: Entry Author\n\n{author} / {firstname} / {lastname} / {authorinitials} / {authors} / {authorcount}\n|===",
+        );
+        assert_rendered_contains(&doc, "Madonna / Madonna / {lastname} / M / Madonna / 1");
+
+        // An author line below it assigns the parts that the cell lacks.
+        let doc = Parser::default().parse(
+            ":author: Madonna\n\n|===\na|= T\n:author: Entry Author\nJane Q Doe\n\n{author} / {firstname} / {middlename} / {lastname} / {authorinitials} / {authors} / {authorcount}\n|===",
+        );
+        assert_rendered_contains(&doc, "Madonna / Madonna / Q / Doe / M / Madonna / 1");
+    }
+
+    #[test]
+    fn entry_may_change_what_a_cell_may_change() {
+        with_cell("|===\na|:doctype: inline\n\ntext\n|===", |cell| {
+            assert!(cell.is_inline());
+        });
+    }
+
+    #[test]
+    fn entries_lead_the_cells_blocks() {
+        with_cell(
+            "|===\na|:above: 1\n= T\nJane Doe\n:below: 2\n\ntext\n|===",
+            |cell| {
+                let names: Vec<_> = cell
+                    .blocks()
+                    .iter()
+                    .map(|block| match block {
+                        Block::DocumentAttribute(attr) => attr.name().data(),
+                        _ => "(other)",
+                    })
+                    .collect();
+
+                assert_eq!(names, ["above", "below", "(other)"]);
+            },
+        );
+    }
+
+    #[test]
+    fn cell_does_not_inherit_document_title() {
+        for (cell, in_cell) in [
+            ("text", "T={doctitle}"),
+            ("= Cell", "T=Cell"),
+            (":doctitle: Entry", "T=Entry"),
+        ] {
+            let source =
+                format!("= Doc\n\n|===\na|{cell}\n\nT={{doctitle}}\n|===\n\nafter T={{doctitle}}");
+            let doc = Parser::default().parse(&source);
+            assert_rendered_contains(&doc, in_cell);
+
+            // The enclosing document has its title back after the table.
+            assert_rendered_contains(&doc, "after T=Doc");
+        }
+    }
+
+    #[test]
+    fn doctitle_entry_below_a_title_that_empties_it_is_undone() {
+        // As in the header of a top-level document, an entry below the cell's
+        // title that leaves `doctitle` empty or unset does not stand. Each
+        // expectation is Asciidoctor's.
+        for entry in [":doctitle:", ":!doctitle:"] {
+            let source = format!(
+                "= Doc\n\n|===\na|= Cell\n{entry}\n\nT={{doctitle}}\n|===\n\nafter T={{doctitle}}"
+            );
+            let doc = Parser::default().parse(&source);
+
+            assert_eq!(last_text(first_cell(doc.child_blocks())), "T=Cell");
+            assert_eq!(
+                doc.child_blocks().last().unwrap().rendered_content(),
+                Some("after T=Doc")
+            );
+        }
+
+        // The title that the enclosing document gets back is still hidden
+        // from the cell, and still what a reference to the document shows.
+        let doc = Parser::default()
+            .parse("= Doc\n:!doctitle:\n\n|===\na|T={doctitle} <<#>>\n|===\n\nafter T={doctitle}");
+
+        assert_eq!(
+            last_text(first_cell(doc.child_blocks())),
+            r##"T={doctitle} <a href="#">Doc</a>"##
+        );
+        assert_eq!(
+            doc.child_blocks().last().unwrap().rendered_content(),
+            Some("after T=Doc")
+        );
+    }
+
+    #[test]
+    fn document_title_set_through_the_api_reaches_the_cell() {
+        let doc = Parser::default()
+            .with_intrinsic_attribute("doctitle", "From API", ModificationContext::ApiOnly)
+            .parse("|===\na|= Cell\n\nT={doctitle}\n|===");
+        assert_rendered_contains(&doc, "T=From API");
+    }
+
+    #[test]
+    fn document_title_locked_through_the_api_is_locked_in_the_cell() {
+        // A `doctitle` that the API leaves unset or empty, and closes to the
+        // document, reaches the cell as the API left it, not with the title
+        // that the enclosing document's title line gave it since. The cell's
+        // own title line assigns it; an entry in the cell does not.
+        for (locked, untitled) in [(None, "T={doctitle}"), (Some(""), "T=")] {
+            for (cell, in_cell) in [
+                ("text", untitled),
+                (":doctitle: Entry", untitled),
+                ("= Cell", "T=Cell"),
+                ("= Cell\n:doctitle: Entry", "T=Cell"),
+            ] {
+                let source = format!(
+                    "= Doc\n\n|===\na|{cell}\n\nT={{doctitle}}\n|===\n\nafter T={{doctitle}}"
+                );
+
+                let mut parser = match locked {
+                    Some(value) => Parser::default().with_intrinsic_attribute(
+                        "doctitle",
+                        value,
+                        ModificationContext::ApiOnly,
+                    ),
+                    None => Parser::default().with_intrinsic_attribute_bool(
+                        "doctitle",
+                        false,
+                        ModificationContext::ApiOnly,
+                    ),
+                };
+
+                let doc = parser.parse(&source);
+
+                assert_eq!(
+                    last_text(first_cell(doc.child_blocks())),
+                    in_cell,
+                    "{locked:?} {cell:?}"
+                );
+
+                // The enclosing document has its title back after the table.
+                assert_eq!(
+                    doc.child_blocks().last().unwrap().rendered_content(),
+                    Some("after T=Doc"),
+                    "{locked:?} {cell:?}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn title_attribute_ends_with_the_cells_header() {
+        let doc = Parser::default()
+            .parse("= Doc\n\n|===\na|= Cell\n:showtitle:\n\nT={doctitle} ({title})\n|===");
+        assert_css(&doc, "td h1", 1);
+        assert_rendered_contains(&doc, "T=Cell ({title})");
+    }
+
+    #[test]
+    fn title_markup_is_substituted_in_the_shown_title_only() {
+        let source = "|===\na|= Cell *Title*\n:showtitle:\n\nT={doctitle}\n|===";
+
+        with_cell(source, |cell| {
+            assert_eq!(cell.title(), Some("Cell <strong>Title</strong>"));
+            assert_eq!(last_text(cell), "T=Cell *Title*");
+        });
+
+        // The markup is part of the rendered heading.
+        let doc = Parser::default().parse(source);
+        assert_css(&doc, "td h1 strong", 1);
+    }
+
+    #[test]
+    fn reference_to_the_document_from_a_cell_names_the_outermost_document() {
+        // The cell's own title is not the title of the document that the
+        // reference leads to.
+        with_cell("= Doc Title\n\n|===\na|= Cell\n\nsee <<#>>\n|===", |cell| {
+            assert_eq!(last_text(cell), r##"see <a href="#">Doc Title</a>"##);
+        });
+
+        with_cell("|===\na|= Cell\n\nsee <<#>>\n|===", |cell| {
+            assert_eq!(last_text(cell), r##"see <a href="#">[^top]</a>"##);
+        });
+
+        // The same holds in a cell of a table in a cell, and the enclosing
+        // document's title is its own again after the table.
+        let doc = Parser::default().parse(
+            "= Doc\n\n|===\na|= Outer\n\n!===\na!= Inner\n\nsee <<#>>\n!===\n|===\n\nthen <<#>>",
+        );
+
+        let inner = first_cell(first_cell(doc.child_blocks()).blocks());
+        assert_eq!(last_text(inner), r##"see <a href="#">Doc</a>"##);
+
+        assert_eq!(
+            doc.child_blocks().last().unwrap().rendered_content(),
+            Some(r##"then <a href="#">Doc</a>"##)
+        );
+    }
+
+    #[test]
+    fn reference_to_the_document_from_a_cell_names_its_title() {
+        // What the reference shows is the title of the outermost document,
+        // with its markup, and not that document's `doctitle` attribute,
+        // which an entry in the body has changed here. Each expectation is
+        // Asciidoctor's.
+        with_cell(
+            "= T\n\n:doctitle: Body\n\n|===\na|see <<#>>\n|===",
+            |cell| {
+                assert_eq!(last_text(cell), r##"see <a href="#">T</a>"##);
+            },
+        );
+
+        with_cell("= *T*\n\n|===\na|see <<#>>\n|===", |cell| {
+            assert_eq!(
+                last_text(cell),
+                r##"see <a href="#"><strong>T</strong></a>"##
+            );
+        });
+    }
+
+    #[test]
+    fn cell_doctitle_defaults_to_the_title_attribute() {
+        // A cell's header with no title line leaves the cell's `doctitle` to
+        // default from the `title` attribute, as a document's does. Each
+        // expectation is Asciidoctor's.
+        for (source, expected) in [
+            ("|===\na|:title: Ti\n\nx{doctitle}x\n|===", "xTix"),
+            ("= Doc\n\n|===\na|:title: Ti\n\nx{doctitle}x\n|===", "xTix"),
+            ("= Doc\n\n|===\na|:title:\n\nx{doctitle}x\n|===", "xx"),
+            (
+                "= Doc\n\n|===\na|:title: Ti\n:!doctitle:\n\nx{doctitle}x\n|===",
+                "xTix",
+            ),
+            // A `title` that an entry in the document's body sets reaches the
+            // cell.
+            ("= Doc\n\n:title: Ti\n\n|===\na|x{doctitle}x\n|===", "xTix"),
+            // A cell with a title line has its own `doctitle`.
+            (
+                "= Doc\n\n|===\na|= Cell\n:title: Ti\n\nx{doctitle}x\n|===",
+                "xCellx",
+            ),
+            // With no `title` there is nothing to default from.
+            ("= Doc\n\n|===\na|x{doctitle}x\n|===", "x{doctitle}x"),
+        ] {
+            with_cell(source, |cell| {
+                assert_eq!(last_text(cell), expected, "source: {source:?}");
+            });
+        }
+
+        // The default is the cell's alone: below the table, `doctitle` is
+        // the document's again.
+        let doc = Parser::default()
+            .parse("= Doc\n\n|===\na|:title: Ti\n\nx{doctitle}x\n|===\n\nafter {doctitle}");
+
+        assert_eq!(
+            doc.child_blocks()
+                .last()
+                .and_then(|block| block.rendered_content()),
+            Some("after Doc")
+        );
+    }
+
+    #[test]
+    fn cell_doctitle_defaults_to_the_title_attribute_under_an_api_lock() {
+        // Asciidoctor: `attributes: { 'doctitle' => nil }`. The cell takes
+        // the API's lock, and the default is assigned all the same.
+        let mut parser = Parser::default().with_intrinsic_attribute_bool(
+            "doctitle",
+            false,
+            ModificationContext::ApiOnly,
+        );
+        let doc = parser.parse("= Doc\n\n:title: Ti\n\n|===\na|x{doctitle}x\n|===");
+
+        assert_eq!(last_text(first_cell(doc.child_blocks())), "xTix");
+    }
+
+    #[test]
+    fn cell_title_from_the_doctitle_attribute_is_converted_as_a_title() {
+        // An entry in the cell's header supplies the cell's title, which is
+        // converted as a title line is while the attribute stays as written.
+        // (`showtitle` has the cell report its title.) Each expectation is
+        // Asciidoctor's.
+        for source in [
+            "|===\na|:doctitle: *Cell*\n:showtitle:\n\nx{doctitle}x\n|===",
+            "= Doc\n\n|===\na|:showtitle:\n:doctitle: *Cell*\n\nx{doctitle}x\n|===",
+            "= Doc\n\n|===\na|= In\n:doctitle: *Cell*\n:showtitle:\n\nx{doctitle}x\n|===",
+        ] {
+            with_cell(source, |cell| {
+                assert_eq!(
+                    cell.title(),
+                    Some("<strong>Cell</strong>"),
+                    "source: {source:?}"
+                );
+                assert_eq!(last_text(cell), "x*Cell*x", "source: {source:?}");
+            });
+        }
+
+        // The cell's title is not the title of the document it is in, which
+        // is what a reference to the document shows.
+        with_cell(
+            "= Doc\n\n|===\na|:doctitle: *Cell*\n\nsee <<#>>\n|===",
+            |cell| {
+                assert_eq!(last_text(cell), r##"see <a href="#">Doc</a>"##);
+            },
+        );
+
+        // A title that the outer document takes from its `doctitle` attribute
+        // is the one the reference shows, and the cell does not inherit the
+        // attribute.
+        with_cell(
+            "= T\n:doctitle: *Other*\n\n|===\na|<<#>> x{doctitle}x\n|===",
+            |cell| {
+                assert_eq!(cell.title(), None);
+                assert_eq!(
+                    last_text(cell),
+                    r##"<a href="#"><strong>Other</strong></a> x{doctitle}x"##
+                );
+            },
+        );
+    }
+
+    #[test]
+    fn id_above_the_cells_title() {
+        for anchor in ["[[cid]]", "[#cid]"] {
+            let source = format!("|===\na|{anchor}\n= Cell\n:showtitle:\n\ntext\n|===");
+            let doc = Parser::default().parse(&source);
+            assert_css(&doc, "td h1#cid", 1);
+            with_cell(&source, |cell| assert_eq!(cell.id(), Some("cid")));
+        }
+
+        // A cell that owns its source (here, for the unescaped separator)
+        // reports the ID too.
+        let source = "|===\na|[[cid]]\n= Cell \\| More\n:showtitle:\n\ntext\n|===";
+        with_cell(source, |cell| {
+            assert_eq!(cell.title(), Some("Cell | More"));
+            assert_eq!(cell.id(), Some("cid"));
+        });
+
+        // The ID does not depend on the title being shown.
+        with_cell("|===\na|[[cid]]\n= Cell\n\ntext\n|===", |cell| {
+            assert_eq!(cell.title(), None);
+            assert_eq!(cell.id(), Some("cid"));
+        });
+
+        with_cell("|===\na|= Cell\n\ntext\n|===", |cell| {
+            assert_eq!(cell.id(), None);
+        });
+    }
+
+    #[test]
+    fn header_of_a_cell_in_a_cell() {
+        let doc = Parser::default().parse(
+            "|===\na|= Outer\nOuter Author\n\n!===\na!= Inner\n:author: Inner Entry\nInner Author\n\nI={author} {firstname} {authorcount} {doctitle}\n!===\n\nO={author} {firstname} {authorcount} {doctitle}\n|===",
+        );
+        assert_rendered_contains(&doc, "I=Outer Author Outer 1 Inner");
+        assert_rendered_contains(&doc, "O=Outer Author Outer 1 Outer");
+    }
+
+    #[test]
+    fn header_of_a_cell_that_no_blank_line_ends() {
+        // A third line directly below the title is body text, as at the top
+        // level, where the same warning is raised.
+        let doc = Parser::default()
+            .parse("|===\na|= T\nJane Doe\nv1.0\nmore text\n\nA={author} N={revnumber}\n|===");
+        assert_css(&doc, "td .paragraph", 2);
+        assert_rendered_contains(&doc, "more text");
+        assert_rendered_contains(&doc, "A=Jane Doe N=1.0");
+
+        let kinds: Vec<_> = doc.warnings().map(|warning| &warning.kind).collect();
+        assert_eq!(kinds, [&WarningKind::DocumentHeaderNotTerminated]);
+    }
+}
+
 /// Edge cases of the table reading changed for the issues above.
 mod table_text_edge_cases {
     use super::{column_clamp_sources, parse_table, parse_table_with_warnings, row_text};

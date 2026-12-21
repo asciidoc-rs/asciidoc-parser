@@ -1,0 +1,190 @@
+@@@ F1 escaped pipe in AsciiDoc cell
+|===
+a|
+----
+ls \| wc
+----
+|===
+@@@ F3 cols percent + style
+[cols="30%,70%a"]
+|===
+|x |* item
+|===
+@@@ F4 first row wraps onto second line with more cells
+|===
+|a +
+b |c
+|d |e
+|===
+@@@ F4b first line has no separator
+|===
+junk
+|a |b
+|===
+@@@ F5 attr line under item text before block
+* item
+[source,ruby]
+----
+puts 1
+----
+@@@ F5b attr line between sibling items
+* one
+[.x]
+* two
+@@@ F5c attr line then text
+* one
+[.x]
+more
+* two
+@@@ F5d dlist attr line between siblings
+a:: A
+[.x]
+b:: B
+@@@ F6 continuation then blank line
+* one
++
+
+para
+@@@ F7 ancestor continuation 3 levels 1 blank
+* one
+** two
+*** three
+
++
+para
+@@@ F7b two detached continuations
+* a
+** b
+
++
+p1
+
++
+p2
+@@@ F8 dlist literal then sibling term
+a:: A
++
+ $ cmd
+b:: B
+@@@ F9 first-line conditional in a cell
+|===
+a|ifdef::backend-html5[yes]
+|===
+@@@ F10 nested titled table numbering
+.Outer
+|===
+a|
+.Inner
+!===
+!x
+!===
+|===
+@@@ F11 literal cell callout
+|===
+l|see <1>
+|===
+@@@ F12 dlist title line under def text
+a:: A
+.T
+* x
+@@@ F13 attribute entry between continuations
+* item
++
+:foo: bar
++
+text {foo}
+@@@ F14 cols unparseable record
+[cols="1,x2,3"]
+|===
+|a |b |c
+|===
+@@@ F14b cols zero width
+[cols="0,1"]
+|===
+|a |b
+|===
+@@@ F14c cols star
+[cols="*"]
+|===
+|a |b
+|===
+@@@ F15 width=0
+[width=0]
+|===
+|a
+|===
+@@@ F16 halign-dot cellspec
+|===
+^.|a |b
+|===
+@@@ F17 frame bogus
+[frame=bogus]
+|===
+|a
+|===
+@@@ F18 multi-char separator
+[separator=||]
+|===
+||a ||b
+|===
+@@@ F19 dsv escaped delimiter at eol
+:===
+a:b\:
+c:d
+:===
+@@@ F20 a-cell header author line
+|===
+a|= T
+Author Name
+
+text {author}
+|===
+@@@ F21 dlist empty attr
+term:: {empty}
+@@@ F22 five colons
+a::: x
+b:::: y
+c::::: z
+@@@ F23 comment first line of table
+|===
+// c
+|a |b
+|===
+@@@ C1 wrap first row
+|===
+|A long first cell that
+wraps |B
+|c |d
+|===
+@@@ C2 first line one cell, continuation line has two more
+|===
+|Name
+of thing |Type |Notes
+|a |b |c
+|===
+@@@ C3 first line two cells, last wraps then more cells
+|===
+|a |b
+continues |c
+|d |e |f
+|===
+@@@ C4 header row wraps
+[%header]
+|===
+|Name |A longer
+header |Third
+|1 |2 |3
+|===
+@@@ C5 cell per line (control)
+|===
+|a
+|b
+
+|c
+|d
+|===
+@@@ C7 first line two cells no wrap (control)
+|===
+|a |b
+|c |d
+|===

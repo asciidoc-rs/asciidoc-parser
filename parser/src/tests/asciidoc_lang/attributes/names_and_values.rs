@@ -180,8 +180,16 @@ A best practice is to only use lowercase letters in the name and avoid starting 
 
     #[test]
     fn may_contain_uppercase() {
-        // IMPORTANT: We've defined the lower-case normalization as out of scope
-        // for the parser crate for now.
+        // An attribute entry keeps its name as written: `Attribute::parse`
+        // records the original spelling in the name's `Span`, and that is what
+        // this test pins. The conversion to lowercase happens later, when the
+        // parser stores the attribute (`remap_attr_name` in
+        // `parser/src/parser/parser.rs`) and when it looks up the name in an
+        // attribute reference (`attribute_lookup_name` in
+        // `parser/src/parser/resolved_attributes.rs`). So `:URL-REPO:` sets
+        // `url-repo`, and `{url-repo}` and `{URL-REPO}` both resolve to it; see
+        // `attribute_reference_resolves_case_insensitively` in
+        // `parser/src/parser/parser.rs`.
         let mi =
             crate::document::Attribute::parse(crate::Span::new(":URL-REPO:"), &Parser::default())
                 .unwrap();
@@ -209,14 +217,14 @@ A best practice is to only use lowercase letters in the name and avoid starting 
         assert_eq!(mi.item.value(), &InterpretedValue::Set);
 
         let mi =
-            crate::document::Attribute::parse(crate::Span::new(":URL-REPO:"), &Parser::default())
+            crate::document::Attribute::parse(crate::Span::new(":URL-Repo:"), &Parser::default())
                 .unwrap();
 
         assert_eq!(
             mi.item,
             Attribute {
                 name: Span {
-                    data: "URL-REPO",
+                    data: "URL-Repo",
                     line: 1,
                     col: 2,
                     offset: 1,
@@ -224,7 +232,7 @@ A best practice is to only use lowercase letters in the name and avoid starting 
                 value_source: None,
                 value: InterpretedValue::Set,
                 source: Span {
-                    data: ":URL-REPO:",
+                    data: ":URL-Repo:",
                     line: 1,
                     col: 1,
                     offset: 0,

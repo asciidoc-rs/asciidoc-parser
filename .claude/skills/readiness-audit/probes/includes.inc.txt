@@ -1,0 +1,967 @@
+@@@ I1 basic include
+before
+
+include::a.adoc[]
+
+after
+--- file: a.adoc
+included *text*
+@@@ I2 include no trailing newline then text
+include::a.adoc[]
+after
+--- file: a.adoc
+included<<NONL>>
+@@@ I3 include inside listing
+----
+include::a.rb[]
+----
+--- file: a.rb
+puts 1
+  puts 2
+@@@ I4 tag
+----
+include::a.rb[tag=x]
+----
+--- file: a.rb
+a
+# tag::x[]
+b
+# end::x[]
+c
+@@@ I5 tags multiple
+----
+include::a.rb[tags=x;y]
+----
+--- file: a.rb
+a
+# tag::x[]
+b
+# end::x[]
+c
+# tag::y[]
+d
+# end::y[]
+@@@ I6 tags wildcard
+----
+include::a.rb[tags=*]
+----
+--- file: a.rb
+a
+# tag::x[]
+b
+# end::x[]
+c
+# tag::y[]
+d
+# end::y[]
+@@@ I7 tags double wildcard
+----
+include::a.rb[tags=**]
+----
+--- file: a.rb
+a
+# tag::x[]
+b
+# end::x[]
+c
+@@@ I8 tags negate
+----
+include::a.rb[tags=**;!x]
+----
+--- file: a.rb
+a
+# tag::x[]
+b
+# end::x[]
+c
+@@@ I9 tags !*
+----
+include::a.rb[tags=!*]
+----
+--- file: a.rb
+a
+# tag::x[]
+b
+# end::x[]
+c
+@@@ I10 nested tags
+----
+include::a.rb[tag=outer]
+----
+--- file: a.rb
+a
+# tag::outer[]
+b
+# tag::inner[]
+c
+# end::inner[]
+d
+# end::outer[]
+e
+@@@ I11 nested tags exclude inner
+----
+include::a.rb[tags=outer;!inner]
+----
+--- file: a.rb
+a
+# tag::outer[]
+b
+# tag::inner[]
+c
+# end::inner[]
+d
+# end::outer[]
+e
+@@@ I12 lines
+----
+include::a.rb[lines=2..3]
+----
+--- file: a.rb
+1
+2
+3
+4
+@@@ I13 lines multi
+----
+include::a.rb[lines="1;3..4;6..-1"]
+----
+--- file: a.rb
+1
+2
+3
+4
+5
+6
+7
+@@@ I14 lines with commas
+----
+include::a.rb[lines="1,3"]
+----
+--- file: a.rb
+1
+2
+3
+4
+@@@ I15 lines open
+----
+include::a.rb[lines=3..]
+----
+--- file: a.rb
+1
+2
+3
+4
+@@@ I16 leveloffset
+= Doc
+
+== One
+
+include::a.adoc[leveloffset=+1]
+
+== Two
+--- file: a.adoc
+= Chapter
+
+text
+
+== Sub
+
+more
+@@@ I17 leveloffset absolute
+= Doc
+
+include::a.adoc[leveloffset=2]
+
+== Two
+--- file: a.adoc
+= Chapter
+
+text
+@@@ I18 indent=0
+----
+include::a.rb[indent=0]
+----
+--- file: a.rb
+    def x
+      1
+    end
+@@@ I19 indent=2
+----
+include::a.rb[indent=2]
+----
+--- file: a.rb
+    def x
+      1
+    end
+@@@ I20 missing include
+before
+
+include::nope.adoc[]
+
+after
+@@@ I21 optional missing include
+before
+
+include::nope.adoc[opts=optional]
+
+after
+@@@ I22 nested include relative
+include::sub/a.adoc[]
+--- file: sub/a.adoc
+A
+
+include::b.adoc[]
+--- file: sub/b.adoc
+B
+@@@ I23 include with attribute in target
+:dir: sub
+
+include::{dir}/a.adoc[]
+--- file: sub/a.adoc
+A
+@@@ I24 escaped include
+\include::a.adoc[]
+--- file: a.adoc
+A
+@@@ I25 include sets attribute
+include::attrs.adoc[]
+
+{foo}
+--- file: attrs.adoc
+:foo: bar
+@@@ I26 include in header
+= Title
+include::attrs.adoc[]
+
+{foo}
+--- file: attrs.adoc
+:foo: bar
+:author: Jane Doe
+@@@ I27 include with ifdef spanning
+ifdef::x[]
+include::a.adoc[]
+endif::[]
+after
+--- file: a.adoc
+A
+@@@ I28 unterminated ifdef inside include
+include::a.adoc[]
+
+after
+--- file: a.adoc
+ifdef::x[]
+hidden
+@@@ I29 include tag missing
+----
+include::a.rb[tag=nope]
+----
+--- file: a.rb
+a
+# tag::x[]
+b
+# end::x[]
+@@@ I30 include in list continuation
+* item
++
+include::a.adoc[]
+* next
+--- file: a.adoc
+para one
+
+para two
+@@@ I31 include adjacent to paragraph
+first line
+include::a.adoc[]
+last line
+--- file: a.adoc
+middle line
+@@@ I32 include with trailing blank lines
+before
+include::a.adoc[]
+after
+--- file: a.adoc
+middle
+
+
+@@@ I33 recursive include
+include::a.adoc[]
+--- file: a.adoc
+A
+include::a.adoc[]
+@@@ I34 include csv in table
+[format=csv]
+|===
+include::d.csv[]
+|===
+--- file: d.csv
+a,b
+c,d
+@@@ I35 include table include::
+|===
+|a |b
+include::rows.adoc[]
+|===
+--- file: rows.adoc
+|c |d
+@@@ I36 tag with xml comments
+----
+include::a.xml[tag=x]
+----
+--- file: a.xml
+<a>
+<!-- tag::x[] -->
+<b/>
+<!-- end::x[] -->
+</a>
+@@@ I37 tag lines in non-selected include are dropped?
+----
+include::a.rb[]
+----
+--- file: a.rb
+a
+# tag::x[]
+b
+# end::x[]
+c
+@@@ I38 include with lines and tags
+----
+include::a.rb[lines=1..2,tag=x]
+----
+--- file: a.rb
+a
+# tag::x[]
+b
+# end::x[]
+c
+@@@ I39 leveloffset attr inside include persists?
+= Doc
+
+include::a.adoc[]
+
+== After
+--- file: a.adoc
+:leveloffset: 1
+
+= Sub
+
+text
+
+:leveloffset!:
+@@@ I40 leveloffset on include does not leak
+= Doc
+
+include::a.adoc[leveloffset=+1]
+
+= After-ish
+
+text
+--- file: a.adoc
+= Sub
+
+text
+@@@ I41 include adoc with front tabs
+include::a.adoc[]
+--- file: a.adoc
+␉indented with tab
+@@@ I42 include non-adoc file with tabs in listing
+----
+include::a.txt[]
+----
+--- file: a.txt
+␉tab␉x
+@@@ I43 include with crlf
+----
+include::a.txt[]
+----
+--- file: a.txt
+a␠␠
+b␉
+@@@ I44 include asciidoc ext variants
+include::a.asciidoc[]
+
+include::b.txt[]
+--- file: a.asciidoc
+ifdef::x[]
+no
+endif::[]
+yes
+--- file: b.txt
+ifdef::x[]
+no
+endif::[]
+yes
+@@@ I45 include with space in name
+include::my file.adoc[]
+--- file: my file.adoc
+hi
+@@@ I46 include with tag and indent
+----
+include::a.rb[tag=x,indent=0]
+----
+--- file: a.rb
+class A
+  # tag::x[]
+  def x
+    1
+  end
+  # end::x[]
+end
+@@@ I47 unclosed tag
+----
+include::a.rb[tag=x]
+----
+--- file: a.rb
+a
+# tag::x[]
+b
+c
+@@@ I48 mismatched end tag
+----
+include::a.rb[tag=x]
+----
+--- file: a.rb
+# tag::x[]
+b
+# end::y[]
+c
+# end::x[]
+d
+@@@ I49 include docdir/docfile attrs
+{docname} {docfilesuffix}
+
+include::a.adoc[]
+--- file: a.adoc
+{docname} {includedir}
+@@@ I50 include directive attributes with spaces
+----
+include::a.rb[lines = 1..2]
+----
+--- file: a.rb
+1
+2
+3
+@@@ W1 trailing ws in main listing (control)
+----
+a␠␠
+b␉
+----
+@@@ W2 trailing ws in included adoc paragraph with hard break plus
+include::a.adoc[]
+--- file: a.adoc
+line one +␠␠
+line two␠␠␠
+@@@ W3 trailing ws included in listing .adoc
+----
+include::a.adoc[]
+----
+--- file: a.adoc
+a␠␠
+b␉
+@@@ W4 trailing ws included literal para
+include::a.txt[]
+--- file: a.txt
+ literal␠␠
+ more␉
+@@@ W5 included section title trailing ws
+include::a.adoc[]
+--- file: a.adoc
+== Title␠␠
+
+text
+@@@ W6 included attr entry trailing ws
+include::a.adoc[]
+
+[{x}]
+--- file: a.adoc
+:x: val␠␠
+@@@ W7 included block delimiter trailing ws
+include::a.adoc[]
+--- file: a.adoc
+----␠␠
+code
+----␠␠
+@@@ W8 included crlf
+----
+include::a.txt[]
+----
+--- file: a.txt
+a⟦U+000D⟧
+b⟦U+000D⟧
+@@@ W9 include passthrough block trailing ws
+++++
+include::a.html[]
+++++
+--- file: a.html
+<b>x</b>␠␠
+<i>y</i>
+@@@ W10 included with BOM
+include::a.adoc[]
+--- file: a.adoc
+⟦U+FEFF⟧= Not a title
+
+text
+@@@ W11 recursion depth
+include::a.adoc[]
+--- file: a.adoc
+A
+
+include::a.adoc[]
+@@@ N1 non-adoc include with ifdef lines in listing
+----
+include::a.rb[]
+----
+--- file: a.rb
+ifdef::x[]
+hidden?
+endif::[]
+shown
+@@@ N2 non-adoc include with nested include line
+----
+include::a.rb[]
+----
+--- file: a.rb
+include::b.rb[]
+x
+--- file: b.rb
+B
+@@@ N3 non-adoc include with escaped directive
+----
+include::a.rb[]
+----
+--- file: a.rb
+\include::b.rb[]
+\ifdef::x[]
+@@@ N4 non-adoc include outside listing
+include::a.rb[]
+--- file: a.rb
+ifdef::x[]
+hidden?
+endif::[]
+shown
+@@@ N5 non-adoc include comment lines
+include::a.md[]
+--- file: a.md
+// not a comment?
+text
+@@@ N6 adoc include with front matter-ish
+include::a.adoc[]
+--- file: a.adoc
+---
+x: 1
+---
+text
+@@@ N7 include ends inside open delimited block
+include::a.adoc[]
+after
+--- file: a.adoc
+----
+code
+@@@ N8 include ends paragraph, next line continues?
+include::a.adoc[]
+continuation
+--- file: a.adoc
+last line of include
+@@@ N9 include followed directly by section
+include::a.adoc[]
+== Next
+--- file: a.adoc
+para
+@@@ N10 leveloffset with tag
+= Doc
+
+include::a.adoc[tag=x,leveloffset=+1]
+--- file: a.adoc
+= Skip
+
+// tag::x[]
+= Sub
+
+text
+// end::x[]
+@@@ N11 tag directive with trailing content
+----
+include::a.rb[tag=x]
+----
+--- file: a.rb
+a # tag::x[] trailing
+b
+c # end::x[] trailing
+d
+@@@ N12 tag directive inline code
+----
+include::a.rb[tag=x]
+----
+--- file: a.rb
+foo(); // tag::x[]
+b
+bar(); // end::x[]
+@@@ N13 tag name with dots/dashes
+----
+include::a.rb[tag=snippet-1.a]
+----
+--- file: a.rb
+# tag::snippet-1.a[]
+b
+# end::snippet-1.a[]
+@@@ N14 tags with comma sep
+----
+include::a.rb[tags="x,y"]
+----
+--- file: a.rb
+# tag::x[]
+1
+# end::x[]
+2
+# tag::y[]
+3
+# end::y[]
+@@@ N15 tags *;!x
+----
+include::a.rb[tags=*;!x]
+----
+--- file: a.rb
+0
+# tag::x[]
+1
+# end::x[]
+2
+# tag::y[]
+3
+# end::y[]
+@@@ N16 tags !x only
+----
+include::a.rb[tags=!x]
+----
+--- file: a.rb
+0
+# tag::x[]
+1
+# end::x[]
+2
+# tag::y[]
+3
+# end::y[]
+@@@ N17 tags **;!*
+----
+include::a.rb[tags=**;!*]
+----
+--- file: a.rb
+0
+# tag::x[]
+1
+# end::x[]
+2
+@@@ N18 tag empty value
+----
+include::a.rb[tag=]
+----
+--- file: a.rb
+0
+# tag::x[]
+1
+# end::x[]
+@@@ N19 lines out of order & dup
+----
+include::a.rb[lines=3;1;1..2]
+----
+--- file: a.rb
+1
+2
+3
+4
+@@@ N20 lines beyond
+----
+include::a.rb[lines=3..10]
+----
+--- file: a.rb
+1
+2
+3
+4
+@@@ N21 lines 0 and negative
+----
+include::a.rb[lines=0..2;-1]
+----
+--- file: a.rb
+1
+2
+3
+4
+@@@ N22 lines empty
+----
+include::a.rb[lines=]
+----
+--- file: a.rb
+1
+2
+@@@ N23 indent negative / non-numeric
+----
+include::a.rb[indent=x]
+----
+--- file: a.rb
+  a
+    b
+@@@ N24 indent with tabs
+----
+include::a.rb[indent=0]
+----
+--- file: a.rb
+␉a
+␉␉b
+@@@ N25 leveloffset relative negative
+= Doc
+
+== One
+
+include::a.adoc[leveloffset=-1]
+--- file: a.adoc
+=== Was level 2
+
+text
+@@@ N26 leveloffset invalid
+= Doc
+
+include::a.adoc[leveloffset=abc]
+--- file: a.adoc
+== Sec
+
+text
+@@@ N27 include positional attrs ignored
+include::a.adoc[foo,bar=1]
+--- file: a.adoc
+text {bar}
+@@@ N28 include target whitespace
+include:: a.adoc[]
+--- file: a.adoc
+text
+@@@ N29 include target empty
+include::[]
+
+after
+@@@ N30 include target only attribute undefined
+include::{nope}[]
+
+after
+@@@ N31 include target attribute undefined with attribute-missing warn
+:attribute-missing: warn
+
+include::{nope}/a.adoc[]
+
+after
+@@@ N32 include inside table cell (a style)
+|===
+a|include::a.adoc[]
+|===
+--- file: a.adoc
+* x
+* y
+@@@ N33 include inside normal table cell
+|===
+|include::a.adoc[]
+|===
+--- file: a.adoc
+cell text
+@@@ N34 include in block title? (no)
+.include::a.adoc[]
+para
+--- file: a.adoc
+T
+@@@ N35 include inside comment block
+////
+include::a.adoc[]
+////
+after
+--- file: a.adoc
+////
+leak
+@@@ N36 include inside passthrough
+++++
+include::a.html[]
+++++
+--- file: a.html
+<b>x</b>
+@@@ N37 include with docinfo-ish attributes: includedir? partial path
+include::sub/a.adoc[]
+
+{docdir}x
+--- file: sub/a.adoc
+[{docname}]
+A
+@@@ N38 include same file twice with different tags
+----
+include::a.rb[tag=x]
+include::a.rb[tag=y]
+----
+--- file: a.rb
+# tag::x[]
+1
+# end::x[]
+# tag::y[]
+2
+# end::y[]
+@@@ N39 include adoc with header in the middle of doc
+before
+
+include::a.adoc[]
+--- file: a.adoc
+= Title
+Author Name
+:attr: v
+
+body {attr}
+@@@ N40 include as first line with header
+include::a.adoc[]
+
+body {attr} {author}
+--- file: a.adoc
+= Title
+Author Name
+:attr: v
+@@@ N41 include followed by attribute in header
+= Title
+include::a.adoc[]
+:after: yes
+
+{attr} {after}
+--- file: a.adoc
+:attr: v
+@@@ N42 include empty file
+before
+
+include::a.adoc[]
+
+after
+--- file: a.adoc
+
+@@@ N43 include file only blank lines in paragraph
+before
+include::a.adoc[]
+after
+--- file: a.adoc
+
+
+@@@ N44 trailing include in list
+* a
+* b
+include::a.adoc[]
+--- file: a.adoc
+* c
+@@@ N45 include with opts=optional and tag
+----
+include::nope.rb[tag=x,opts=optional]
+----
+@@@ N46 include uri in unsafe without allow-uri-read
+include::https://example.org/a.adoc[]
+@@@ N47 max-include-depth attr
+:max-include-depth: 1
+
+include::a.adoc[]
+--- file: a.adoc
+A
+
+include::b.adoc[]
+--- file: b.adoc
+B
+@@@ N48 include depth option on directive
+include::a.adoc[depth=0]
+--- file: a.adoc
+A
+
+include::b.adoc[]
+--- file: b.adoc
+B
+@@@ N49 ifeval across include
+:n: 1
+
+include::a.adoc[]
+
+ifeval::[{n} == 2]
+two
+endif::[]
+--- file: a.adoc
+:n: 2
+@@@ N50 counter in include twice
+include::a.adoc[]
+
+include::a.adoc[]
+--- file: a.adoc
+{counter:c}
+@@@ X1 include indent=2 flush-left file
+----
+include::a.rb[indent=2]
+----
+--- file: a.rb
+def x
+  1
+end
+@@@ X2 include indent=0 tab-indented
+----
+include::a.go[indent=0]
+----
+--- file: a.go
+␉func a() {
+␉␉return
+␉}
+@@@ X3 include indent=4 tab-indented
+----
+include::a.go[indent=4]
+----
+--- file: a.go
+␉func a() {
+␉␉return
+␉}
+@@@ X4 include indent=0 tag tab-indented
+----
+include::a.go[tag=x,indent=0]
+----
+--- file: a.go
+func main() {
+␉// tag::x[]
+␉a()
+␉if b {
+␉␉c()
+␉}
+␉// end::x[]
+}
+@@@ X5 include indent=0 partially indented (one flush)
+----
+include::a.rb[indent=0]
+----
+--- file: a.rb
+  a
+b
+    c
+@@@ X6 include indent=2 space-indented deeper
+----
+include::a.rb[indent=2]
+----
+--- file: a.rb
+      a
+        b
+@@@ X7 include indent=0 with blank line between
+----
+include::a.rb[indent=0]
+----
+--- file: a.rb
+  a
+
+  b
+@@@ X8 include adoc indent=0 outside listing
+include::a.adoc[indent=0]
+--- file: a.adoc
+  not literal
+  anymore
+@@@ X9 include with doc tabsize and indent
+:tabsize: 4
+
+----
+include::a.go[indent=0]
+----
+--- file: a.go
+␉a
+␉␉b
+@@@ X10 include indent=1 flush-left adoc
+include::a.adoc[indent=1]
+--- file: a.adoc
+now literal
+lines

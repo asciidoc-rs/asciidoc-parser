@@ -918,6 +918,32 @@ mod unresolved_reference_warnings {
     }
 
     #[test]
+    fn reported_once_for_a_reference_inside_a_title_footnote() {
+        // The title pass resolves a title's footnote references along with
+        // the rest of the title, but only the footnote pass reports them:
+        // Asciidoctor logs `possible invalid reference: nope` once for each
+        // of these.
+        for source in [
+            "Intro.\n\n== Sec footnote:[See <<nope>>.]\n\nBody.\n",
+            "Intro.\n\n.Block footnote:[See <<nope>>.]\nBody.\n",
+        ] {
+            let doc = Parser::default().parse(source);
+
+            let warnings: Vec<_> = doc.warnings().collect();
+            assert_eq!(warnings.len(), 1, "{source:?}");
+
+            assert_eq!(
+                warnings[0].kind,
+                WarningKind::PossibleInvalidReference {
+                    target: "nope".to_string()
+                }
+            );
+
+            assert_eq!(warnings[0].location.line(), 3);
+        }
+    }
+
+    #[test]
     fn distinguishes_two_footnotes_by_location() {
         // The whole point of #804: two unresolved references in two different
         // footnotes must be distinguishable by location, so a host can point

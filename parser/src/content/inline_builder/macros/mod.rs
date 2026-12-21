@@ -2004,4 +2004,230 @@ mod tests {
             }
         }
     }
+
+    /// An inline macro's attribute list gets no attribute-reference pass of
+    /// its own: Asciidoctor 2.0.26 splits every inline macro's bracket with a
+    /// bare `AttributeList#parse` (no `sub_input`), so the content-level
+    /// attributes step is the only one that expands a reference there. Every
+    /// expected value below is Asciidoctor's own output for the same
+    /// document (`asciidoctor -e`), its `<p>` wrapper aside.
+    mod attrlist_attribute_references {
+        #![allow(clippy::expect_used)]
+        #![allow(clippy::panic)]
+
+        use crate::{
+            Document, Parser,
+            blocks::{Block, FindBlocks},
+        };
+
+        const HEADER: &str = ":t: Text\n:icons: font\n\n[[a]]anchor\n\n";
+
+        fn last_paragraph(body: &str) -> String {
+            let source = format!("{HEADER}{body}\n");
+            let doc: Document = Parser::default().parse(&source);
+
+            doc.descendant_blocks()
+                .filter_map(|block| match block {
+                    Block::Simple(simple) => Some(simple.content().rendered().to_string()),
+                    _ => None,
+                })
+                .last()
+                .expect("expected at least one paragraph")
+        }
+
+        fn assert_renders(body: &str, expected: &str) {
+            assert_eq!(last_paragraph(body), expected, "for {body:?}");
+        }
+
+        #[test]
+        fn subs_without_attributes_leave_a_reference_literal() {
+            for (body, expected) in [
+                (
+                    "[subs=macros]\nlink:https://example.com[{t},role=x]",
+                    r#"<a href="https://example.com" class="x">{t}</a>"#,
+                ),
+                (
+                    "[subs=macros]\nlink:https://x.y[role={t}]",
+                    r#"<a href="https://x.y" class="bare {t}">https://x.y</a>"#,
+                ),
+                (
+                    "[subs=macros]\nhttps://x.y[{t},role=x]",
+                    r#"<a href="https://x.y" class="x">{t}</a>"#,
+                ),
+                (
+                    "[subs=macros]\nmailto:a@b.c[{t},subj]",
+                    r#"<a href="mailto:a@b.c?subject=subj">{t}</a>"#,
+                ),
+                (
+                    "[subs=macros]\nmailto:a@b.c[x,{t}]",
+                    r#"<a href="mailto:a@b.c?subject=%7Bt%7D">x</a>"#,
+                ),
+                (
+                    "[subs=macros]\nimage:a.png[{t}]",
+                    r#"<span class="image"><img src="a.png" alt="{t}"></span>"#,
+                ),
+                (
+                    "[subs=macros]\nimage:a.png[alt=x,title={t}]",
+                    r#"<span class="image"><img src="a.png" alt="x" title="{t}"></span>"#,
+                ),
+                (
+                    "[subs=macros]\nicon:heart[{t}]",
+                    r#"<span class="icon"><i class="fa fa-heart fa-{t}"></i></span>"#,
+                ),
+                (
+                    "[subs=macros]\nicon:heart[title={t}]",
+                    r#"<span class="icon"><i class="fa fa-heart" title="{t}"></i></span>"#,
+                ),
+                (
+                    "[subs=macros]\nxref:a[{t},role=x]",
+                    r##"<a href="#a" class="x">{t}</a>"##,
+                ),
+                (
+                    "[subs=macros]\nxref:a[x,role={t}]",
+                    r##"<a href="#a" class="{t}">x</a>"##,
+                ),
+                ("[subs=macros]\nindexterm2:[{t},see=y]x", "{t}x"),
+            ] {
+                assert_renders(body, expected);
+            }
+        }
+
+        #[test]
+        fn an_escaped_reference_is_not_expanded_a_second_time() {
+            for (body, expected) in [
+                (
+                    r"link:https://x.y[\{t},role=x]",
+                    r#"<a href="https://x.y" class="x">{t}</a>"#,
+                ),
+                (
+                    r"link:https://x.y[role=\{t}]",
+                    r#"<a href="https://x.y" class="bare {t}">https://x.y</a>"#,
+                ),
+                (
+                    r#"link:https://x.y["\{t}",role=x]"#,
+                    r#"<a href="https://x.y" class="x">{t}</a>"#,
+                ),
+                (
+                    r"https://x.y[\{t},role=x]",
+                    r#"<a href="https://x.y" class="x">{t}</a>"#,
+                ),
+                (
+                    r"mailto:a@b.c[\{t},subj]",
+                    r#"<a href="mailto:a@b.c?subject=subj">{t}</a>"#,
+                ),
+                (
+                    r"mailto:a@b.c[x,\{t}]",
+                    r#"<a href="mailto:a@b.c?subject=%7Bt%7D">x</a>"#,
+                ),
+                (
+                    r"xref:a[\{t},role=x]",
+                    r##"<a href="#a" class="x">{t}</a>"##,
+                ),
+                (
+                    r"xref:a[x,role=\{t}]",
+                    r##"<a href="#a" class="{t}">x</a>"##,
+                ),
+                (r"indexterm2:[\{t},see=y]x", "{t}x"),
+                // The image family's verbatim bracket used to be parsed from
+                // the source slice (`\{t}`), whose own attribute pass gave the
+                // right answer here only by accident.
+                (
+                    r"image:a.png[\{t},title=x]",
+                    r#"<span class="image"><img src="a.png" alt="{t}" title="x"></span>"#,
+                ),
+                (
+                    r"icon:heart[2x,title=\{t}]",
+                    r#"<span class="icon"><i class="fa fa-heart fa-2x" title="{t}"></i></span>"#,
+                ),
+            ] {
+                assert_renders(body, expected);
+            }
+        }
+
+        #[test]
+        fn an_escaped_reference_under_subs_without_attributes_keeps_its_backslash() {
+            for (body, expected) in [
+                (
+                    "[subs=macros]\nlink:https://x.y[\\{t},role=x]",
+                    r#"<a href="https://x.y" class="x">\{t}</a>"#,
+                ),
+                (
+                    "[subs=macros]\nimage:a.png[\\{t}]",
+                    r#"<span class="image"><img src="a.png" alt="\{t}"></span>"#,
+                ),
+                (
+                    "[subs=macros]\nxref:a[x,role=\\{t}]",
+                    r##"<a href="#a" class="\{t}">x</a>"##,
+                ),
+            ] {
+                assert_renders(body, expected);
+            }
+        }
+
+        #[test]
+        fn a_value_holding_attrlist_syntax_is_split_after_content_level_expansion() {
+            // The attributes step expands the reference before the macro is
+            // matched, so the value's own `,`, `=` or `]` is markup by the
+            // time the bracket is split, as in Asciidoctor.
+            let header = ":c: a,role=y\n:b: x]y\n:e: k=v\n\n";
+
+            for (body, expected) in [
+                (
+                    "link:https://x.y[{c}]",
+                    r#"<a href="https://x.y" class="y">a</a>"#,
+                ),
+                ("link:https://x.y[{b}]", r#"<a href="https://x.y">x</a>y]"#),
+                (
+                    "image:a.png[{e}]",
+                    r#"<span class="image"><img src="a.png" alt="a"></span>"#,
+                ),
+                ("xref:a[{c}]", r##"<a href="#a" class="y">a</a>"##),
+            ] {
+                assert_renders(&format!("{header}{body}"), expected);
+            }
+        }
+
+        #[test]
+        fn a_counter_in_a_bracket_advances_once() {
+            assert_renders(
+                "link:https://x.y[{counter:n},role=x] {n}",
+                r#"<a href="https://x.y" class="x">1</a> 1"#,
+            );
+
+            assert_renders(
+                "[subs=macros]\nlink:https://x.y[{counter:n},role=x]",
+                r#"<a href="https://x.y" class="x">{counter:n}</a>"#,
+            );
+        }
+
+        #[test]
+        fn a_block_macro_attribute_list_keeps_its_own_attribute_pass() {
+            // Asciidoctor's parser does substitute a block macro's attribute
+            // list (`parse_attributes … sub_input: true`): for
+            // `image::a.png[\{t},title={t}]` it renders `alt="{t}"` and the
+            // title `Text`.
+            let doc = Parser::default().parse(":t: Text\n\nimage::a.png[\\{t},title={t}]\n");
+
+            let Some(Block::Media(media)) = doc.descendant_blocks().last() else {
+                panic!("expected a media block");
+            };
+
+            let attrlist = media.macro_attrlist();
+            assert_eq!(attrlist.nth_attribute(1).map(|a| a.value()), Some("{t}"));
+            assert_eq!(
+                attrlist.named_attribute("title").map(|a| a.value()),
+                Some("Text")
+            );
+        }
+
+        #[test]
+        fn an_escaped_reference_in_an_anchor_reftext_keeps_its_whole_text() {
+            // The shorthand anchor's reference text used to be cut from the
+            // source slice by the unescaped text's length (`\{t` for
+            // `\{t}`).
+            assert_renders("[[b,\\{t}]]x\n\nxref:b[]", r##"<a href="#b">{t}</a>"##);
+
+            assert_renders("[[b,a\\{t}b ]]x\n\nxref:b[]", r##"<a href="#b">a{t}b</a>"##);
+        }
+    }
 }

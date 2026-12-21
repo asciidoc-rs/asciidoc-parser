@@ -511,13 +511,14 @@ impl Author {
 /// companions. The `authors` attribute is rewritten to the comma-joined list of
 /// resolved author names.
 ///
-/// This intentionally does **not** honor `authorinitials_from_entry`: the
-/// derived `authorinitials` always overwrites an explicit `:authorinitials:`
-/// entry for the `authors` and `author_N` forms. Only a single `:author:` entry
-/// (handled inline in [`Header::parse`](crate::document::Header)) preserves an
-/// explicit override, exactly as Asciidoctor does — its `authorinitials`
-/// deletion guard lives only in the `author` branch of `process_authors`, not
-/// the `authors`/indexed branches.
+/// This intentionally overwrites an explicit `:authorinitials:` entry: the
+/// derived `authorinitials` always wins for the `authors` and `author_N`
+/// forms. Only a single `:author:` entry (resolved at the end of
+/// [`Header::parse`](crate::document::Header), through
+/// [`set_author_metadata_keeping`]) preserves an explicit override, exactly as
+/// Asciidoctor does — its `authorinitials` deletion guard lives only in the
+/// `author` branch of `parse_header_metadata`, not the `authors`/indexed
+/// branches.
 pub(crate) fn set_author_metadata(parser: &mut Parser, authors: &[Author]) {
     set_author_metadata_keeping(parser, authors, |_| false);
 }
@@ -930,17 +931,14 @@ static NAMES_ONLY_EMAIL: LazyLock<Regex> = LazyLock::new(|| {
 /// references in the literal text are preserved (see
 /// [`apply_author_special_characters`]).
 fn apply_author_subs(source: Span<'_>, parser: &Parser) -> String {
-    use crate::{
-        attributes::element_attribute::SplicedValueEscaping, content::apply_attributes,
-        strings::CowStr,
-    };
+    use crate::{content::apply_attributes, strings::CowStr};
 
     let with_special_characters = apply_author_special_characters(source.data(), parser);
 
     let mut content = Content::from_span(source);
     content.rendered = CowStr::from(with_special_characters);
 
-    apply_attributes(&mut content, parser, SplicedValueEscaping::Verbatim);
+    apply_attributes(&mut content, parser);
 
     content.rendered().to_string()
 }
@@ -959,14 +957,14 @@ fn apply_author_subs(source: Span<'_>, parser: &Parser) -> String {
 /// this second, raw-value pass discards the warnings it would otherwise
 /// duplicate.
 fn resolve_attribute_references(source: &str, parser: &Parser) -> String {
-    use crate::{attributes::element_attribute::SplicedValueEscaping, content::apply_attributes};
+    use crate::content::apply_attributes;
 
     let warnings_before = parser.substitution_warnings_len();
 
     let span = Span::new(source);
     let mut content = Content::from_span(span);
 
-    apply_attributes(&mut content, parser, SplicedValueEscaping::Verbatim);
+    apply_attributes(&mut content, parser);
 
     parser.truncate_substitution_warnings(warnings_before);
 

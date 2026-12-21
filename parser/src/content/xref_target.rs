@@ -15,7 +15,11 @@
 //! [inter-document cross reference]: https://docs.asciidoctor.org/asciidoc/latest/macros/inter-document-xref/
 
 use crate::{
-    Parser, content::sanitize_title, document::InterpretedValue, parser::DerivedReference,
+    Parser, Span,
+    content::{SubstitutionGroup, SubstitutionStep, inline_builder},
+    document::InterpretedValue,
+    parser::{DerivedReference, drop_anchor_tags},
+    strings::CowStr,
 };
 
 /// The file extensions an AsciiDoc processor recognizes as AsciiDoc source.
@@ -155,7 +159,7 @@ fn has_extension(path: &str) -> bool {
 /// The link text used for a reference to the current document that supplied
 /// none and names no element within it, when the document has neither a
 /// `reftext` nor a title to name it by.
-const SELF_REFERENCE_FALLBACK_TEXT: &str = "[^top]";
+pub(crate) const SELF_REFERENCE_FALLBACK_TEXT: &str = "[^top]";
 
 /// Builds the destination of a cross reference whose target names another
 /// document.
@@ -207,33 +211,84 @@ pub(super) fn other_document_reference(
 /// Builds the destination of a cross reference to the current document as a
 /// whole: the top of this document, named by the document's `reftext` or, if it
 /// has none, its title.
+///
+/// Every way of writing such a reference lands here — `<<#>>`, `xref:#[]`, and
+/// an inter-document target that turns out to name this document (or a file
+/// included into it in full) — and Asciidoctor likewise converts them all
+/// through one branch of `convert_inline_anchor`, which shows the root
+/// document's `xreftext`. That text is *rendered* markup, not plain text: a
+/// title's formatting, images, and passthrough content all carry through. The
+/// one thing removed is an anchor (see below).
 pub(super) fn this_document_reference(parser: &Parser) -> DerivedReference {
     let reftext = parser.attribute_value("reftext");
-    let doctitle = parser.attribute_value("doctitle");
 
     // An empty `reftext` names nothing, so it falls through to the title just
-    // as an unset one does. The doctitle carries real rendered markup —
-    // formatting, or even a live link from an autolinked bare URL — which
-    // cannot be embedded as-is inside this reference's own wrapping `<a>`,
-    // so it is sanitized down to plain text first, mirroring Asciidoctor.
-    // The `doctitle` attribute an implicit title set holds that title with
-    // only the header substitutions applied; the reference shows the fully
-    // substituted title instead.
-    let doctitle = doctitle
-        .as_str()
-        .map(|value| parser.doctitle_reference_text(value).unwrap_or(value));
-
-    let text = reftext
+    // as an unset one does. A `reftext` is shown with the reference text
+    // substitutions applied, as wherever else Asciidoctor displays one.
+    let reftext = reftext
         .as_str()
         .filter(|reftext| !reftext.is_empty())
-        .or_else(|| doctitle.filter(|title| !title.is_empty()))
-        .map(sanitize_title)
+        .map(|reftext| substitute_reftext(reftext, parser));
+
+    // The title is the document's fully substituted title, as its header
+    // left it, and not the `doctitle` attribute, which holds the title with
+    // only the header substitutions applied and which an entry in the body
+    // may change. Inside an AsciiDoc table cell, the title is still that of
+    // the outermost document (see `Parser::reference_title`).
+    let title = parser.reference_title().filter(|title| !title.is_empty());
+
+    // The title carries real rendered markup, which is kept. An anchor is the
+    // exception — a link, a live one from an autolinked bare URL, or a
+    // footnote's own reference — since it cannot nest inside this reference's
+    // wrapping `<a>`: its tags are dropped and its text stays, mirroring the
+    // `DropAnchorRx` Asciidoctor applies to this text (and that
+    // `render_xref` applies to a resolved reference's text). This is not the
+    // tag-stripping `sanitize_title` performs, which Asciidoctor reserves for
+    // contexts that take no markup at all, such as the HTML `<title>`.
+    let text = reftext
+        .as_deref()
+        .or(title)
+        .map(drop_anchor_tags)
         .unwrap_or_else(|| SELF_REFERENCE_FALLBACK_TEXT.to_string());
 
     DerivedReference {
         href: "#".to_string(),
         text,
     }
+}
+
+/// Applies the substitutions a `reftext` gets when it is displayed — special
+/// characters, quotes, and replacements, Asciidoctor's `REFTEXT_SUBS` — and
+/// returns the rendered result.
+///
+/// The value is substituted as it is stored. One set by an attribute entry
+/// already had its special characters escaped by the header substitutions;
+/// escaping them a second time is harmless, because the replacements step
+/// restores a character reference whose `&` was escaped (`&amp;amp;` back to
+/// `&amp;`), exactly as it does in Asciidoctor.
+///
+/// Nothing is registered, and the one warning these steps can record is
+/// discarded: an attributed quote's attribute list reports a missing attribute
+/// at an offset into the `reftext`, which is no position in the document, and
+/// it would be reported again by every reference that shows the text.
+fn substitute_reftext(reftext: &str, parser: &Parser) -> String {
+    let warnings_before_build = parser.substitution_warnings_len();
+
+    let tree = inline_builder::build_for_group(
+        &SubstitutionGroup::Custom(vec![
+            SubstitutionStep::SpecialCharacters,
+            SubstitutionStep::Quotes,
+            SubstitutionStep::CharacterReplacements,
+        ]),
+        CowStr::from(reftext),
+        Span::new(reftext),
+        parser,
+        None,
+    );
+
+    parser.truncate_substitution_warnings(warnings_before_build);
+
+    inline_builder::fold_html(&tree, &*parser.renderer, &parser.render_context())
 }
 
 #[cfg(test)]
@@ -371,22 +426,196 @@ mod tests {
     #[test]
     fn this_document_is_named_by_its_reftext_then_its_title() {
         // With neither, there is nothing to name the document by.
-        let parser = Parser::default();
+        let mut parser = Parser::default();
         assert_eq!(this_document_reference(&parser).href, "#");
         assert_eq!(this_document_reference(&parser).text, "[^top]");
 
-        let parser =
-            parser.with_intrinsic_attribute("doctitle", "Doc Title", ModificationContext::Anywhere);
-
+        parser.set_document_title(Some("Doc Title"));
         assert_eq!(this_document_reference(&parser).text, "Doc Title");
 
         // An empty `reftext` names nothing, so the title still wins.
-        let parser = parser.with_intrinsic_attribute("reftext", "", ModificationContext::Anywhere);
+        let mut parser =
+            parser.with_intrinsic_attribute("reftext", "", ModificationContext::Anywhere);
+        parser.set_document_title(Some("Doc Title"));
         assert_eq!(this_document_reference(&parser).text, "Doc Title");
 
         let parser =
             parser.with_intrinsic_attribute("reftext", "Ref Text", ModificationContext::Anywhere);
 
         assert_eq!(this_document_reference(&parser).text, "Ref Text");
+    }
+
+    #[test]
+    fn this_document_is_not_named_by_its_doctitle_attribute() {
+        // The `doctitle` attribute is not the document's title: an entry in
+        // the body can set it in a document that has none.
+        let parser = Parser::default().with_intrinsic_attribute(
+            "doctitle",
+            "Attribute",
+            ModificationContext::Anywhere,
+        );
+
+        assert_eq!(this_document_reference(&parser).text, "[^top]");
+    }
+
+    #[test]
+    fn this_document_title_keeps_its_markup_except_for_anchors() {
+        let mut parser = Parser::default();
+
+        parser.set_document_title(Some(
+            r#"A  <strong>bold</strong> <a href="https://example.org">link</a> &amp; <span class="image"><img src="a.png" alt="a"></span>"#,
+        ));
+
+        assert_eq!(
+            this_document_reference(&parser).text,
+            r#"A  <strong>bold</strong> link &amp; <span class="image"><img src="a.png" alt="a"></span>"#
+        );
+
+        // An empty title names nothing.
+        parser.set_document_title(Some(""));
+        assert_eq!(this_document_reference(&parser).text, "[^top]");
+    }
+
+    /// A parser whose document has the title `rendered`: the title as the
+    /// header renders it, which a reference to the document shows as it
+    /// stands.
+    fn titled(rendered: &str) -> Parser {
+        let mut parser = Parser::default();
+        parser.set_document_title(Some(rendered));
+        parser
+    }
+
+    // The expected text in each of the tests below is the link text Asciidoctor
+    // 2.0.26 gives `<<#>>` in a document with the title (or `reftext`) named in
+    // the comment.
+
+    #[test]
+    fn this_document_keeps_the_markup_of_its_title() {
+        // `= Doc *Title*`
+        assert_eq!(
+            this_document_reference(&titled("Doc <strong>Title</strong>")).text,
+            "Doc <strong>Title</strong>"
+        );
+
+        // `= Doc image:a.png[alt] end`
+        assert_eq!(
+            this_document_reference(&titled(
+                r#"Doc <span class="image"><img src="a.png" alt="alt"></span> end"#
+            ))
+            .text,
+            r#"Doc <span class="image"><img src="a.png" alt="alt"></span> end"#
+        );
+
+        // `= Doc pass:[<b>raw</b>] Title`
+        assert_eq!(
+            this_document_reference(&titled("Doc <b>raw</b> Title")).text,
+            "Doc <b>raw</b> Title"
+        );
+    }
+
+    #[test]
+    fn this_document_keeps_the_escaped_special_characters_of_its_title() {
+        // `= Doc & <Title>`: an escaped `<` is text, not a tag to remove.
+        assert_eq!(
+            this_document_reference(&titled("Doc &amp; &lt;Title&gt;")).text,
+            "Doc &amp; &lt;Title&gt;"
+        );
+    }
+
+    #[test]
+    fn this_document_drops_the_anchors_of_its_title_and_keeps_their_text() {
+        // `= Links & Stuff at https://example.org`
+        assert_eq!(
+            this_document_reference(&titled(
+                r#"Links &amp; Stuff at <a href="https://example.org" class="bare">https://example.org</a>"#
+            ))
+            .text,
+            "Links &amp; Stuff at https://example.org"
+        );
+
+        // `= Doc link:https://example.org[*Link*] end`: only the anchor goes;
+        // the formatting inside it stays.
+        assert_eq!(
+            this_document_reference(&titled(
+                r#"Doc <a href="https://example.org"><strong>Link</strong></a> end"#
+            ))
+            .text,
+            "Doc <strong>Link</strong> end"
+        );
+
+        // `= Doc footnote:[note] Title`
+        assert_eq!(
+            this_document_reference(&titled(
+                r##"Doc <sup class="footnote">[<a id="_footnoteref_1" class="footnote" href="#_footnotedef_1" title="View footnote.">1</a>]</sup> Title"##
+            ))
+            .text,
+            r#"Doc <sup class="footnote">[1]</sup> Title"#
+        );
+    }
+
+    #[test]
+    fn this_document_shows_its_reftext_with_the_reftext_substitutions_applied() {
+        let reftexted = |reftext: &str| {
+            titled("Doc <strong>Title</strong>").with_intrinsic_attribute(
+                "reftext",
+                reftext,
+                ModificationContext::Anywhere,
+            )
+        };
+
+        // Quotes.
+        assert_eq!(
+            this_document_reference(&reftexted("Ref *Text*")).text,
+            "Ref <strong>Text</strong>"
+        );
+
+        // Special characters: `<Text>` is text to escape, not a tag to remove.
+        assert_eq!(
+            this_document_reference(&reftexted("Ref & <Text>")).text,
+            "Ref &amp; &lt;Text&gt;"
+        );
+
+        // Replacements.
+        assert_eq!(
+            this_document_reference(&reftexted("Ref (C) -- Text...")).text,
+            "Ref &#169;&#8201;&#8212;&#8201;Text&#8230;&#8203;"
+        );
+
+        // Macros are not among them, so a URL stays plain text.
+        assert_eq!(
+            this_document_reference(&reftexted("See https://example.org")).text,
+            "See https://example.org"
+        );
+
+        // A value an attribute entry set arrives with its special characters
+        // already escaped; they are not escaped a second time.
+        assert_eq!(
+            this_document_reference(&reftexted("Ref &amp; &lt;Entry&gt; *b*")).text,
+            "Ref &amp; &lt;Entry&gt; <strong>b</strong>"
+        );
+    }
+
+    #[test]
+    fn substituting_a_reftext_leaves_no_warning_behind() {
+        // The attribute list of the attributed quote names a missing
+        // attribute, which the build that parses it reports under
+        // `attribute-missing=warn`. Nothing in the document is at the offset
+        // that report carries, so it is discarded.
+        let parser = Parser::default()
+            .with_intrinsic_attribute("attribute-missing", "warn", ModificationContext::Anywhere)
+            .with_intrinsic_attribute(
+                "reftext",
+                "Ref [.{missing}]#styled#",
+                ModificationContext::Anywhere,
+            );
+
+        let warnings_before = parser.substitution_warnings_len();
+
+        assert_eq!(
+            this_document_reference(&parser).text,
+            r#"Ref <span class="{missing}">styled</span>"#
+        );
+
+        assert_eq!(parser.substitution_warnings_len(), warnings_before);
     }
 }

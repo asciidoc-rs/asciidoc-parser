@@ -530,7 +530,12 @@ fn build_anchor_reftext<'src>(
             return None;
         }
 
-        if synthesized {
+        // A verbatim run's source bytes are not always its text: an escaped
+        // attribute reference (`\{name}`) is verbatim, but the attributes step
+        // has already unescaped it (`{name}`). Only a byte-identical slice may
+        // stand for the text; any other keeps the text, owned, at the coarse
+        // location.
+        if synthesized || location.data() != text.as_ref() {
             InlineNode::Text {
                 value: CowStr::from(trimmed.to_string()),
                 location,

@@ -309,10 +309,12 @@ pub(crate) enum XrefTemplatePiece {
 ///
 /// A value with no `<` is returned unchanged, matching Asciidoctor, which
 /// skips the squeeze-and-trim pass entirely when there is nothing to
-/// sanitize. Used both by the sanitized doctitle accessor
-/// (`Document::doctitle_sanitized`) and by this document's own
-/// cross-reference fallback text (`this_document_reference`), which embeds
-/// the doctitle inside its own `<a>` and so cannot carry nested markup.
+/// sanitize. Used by the sanitized doctitle accessor
+/// (`Document::doctitle_sanitized`), for contexts that take no markup at all.
+///
+/// The text of a cross reference is not such a context: a reference to the
+/// document shows its title with the markup intact and only the anchors
+/// dropped (see `this_document_reference`).
 pub(crate) fn sanitize_title(source: &str) -> String {
     if !source.contains('<') {
         return source.to_string();
@@ -453,8 +455,9 @@ impl<'src> Content<'src> {
     /// Called once, from
     /// [`SubstitutionGroup::apply`](crate::content::SubstitutionGroup),
     /// after the pipeline has run and the deferred cross-references (if any)
-    /// are known.
-    pub(super) fn set_render_snapshot(&mut self, snapshot: RenderSnapshot) {
+    /// are known, and in the same way from the document header's title build,
+    /// which folds its tree without that pass.
+    pub(crate) fn set_render_snapshot(&mut self, snapshot: RenderSnapshot) {
         self.render_snapshot = Some(Box::new(snapshot));
     }
 
@@ -779,7 +782,11 @@ impl<'src> Content<'src> {
     /// A cross-reference form the builder declines to recognize is simply not
     /// a cross-reference of this content — the documented-divergence reading
     /// every such form already has.
-    pub(super) fn set_tree_xrefs(
+    ///
+    /// Besides [`SubstitutionGroup::apply`](crate::content::SubstitutionGroup),
+    /// the document header's title build calls this, so that the title's
+    /// cross-references are resolved once the catalog is complete.
+    pub(crate) fn set_tree_xrefs(
         &mut self,
         tree: &[InlineNode<'src>],
         renderer: &dyn InlineRenderer,
@@ -869,7 +876,7 @@ impl<'src> Content<'src> {
         // section heading, whose inline nodes cannot cross the `'src`-erasing
         // hop — never reaches this per-content pass at all: titles are
         // resolved by the document-order title pass
-        // (`title_refs::resolve_title_references`), which splices its
+        // (`title_refs::TitlePass`), which splices its
         // template through `render_xref_template`.
         //
         // A content with deferred cross-references always has its tree
