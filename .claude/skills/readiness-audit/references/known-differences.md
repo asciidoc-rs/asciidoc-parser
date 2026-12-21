@@ -61,6 +61,7 @@ Do not report the crate for declining to copy these.
 | `[separator=\|\|]` on a table | Strips only one character of a two-character separator at line start. |
 | `include::a.rb[lines=0..2;-1]` | Produces an empty block. |
 | An attribute entry on the last line of a delimited block | Does not take effect in Asciidoctor; it does in the crate. |
+| A table cell whose first line starts with `[[` but not with an anchor (`[[ x`), above a line that starts with one (`[[id]]y`) | Catalogs the anchor on the later line: the cell's leading-anchor pattern is anchored by Ruby's `^`, which matches at the start of any line. The crate catalogs only an anchor that starts the cell (test `anchor_leading_a_later_line_is_not_cataloged` in `tables_test.rs`). |
 
 ## 4. Converter-level (asciidoc-html5)
 

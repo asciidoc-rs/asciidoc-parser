@@ -12,7 +12,10 @@ use crate::{
         metadata::BlockMetadata,
         parse_utils::{normalize_line_endings, parse_blocks_until},
     },
-    content::{Content, SubstitutionGroup, SubstitutionStep},
+    content::{
+        Content, SubstitutionGroup, SubstitutionStep,
+        inline_builder::{CatalogedAnchors, apply_ref_side_effects},
+    },
     document::{FootnoteEntry, Header, InterpretedValue, TocConfig, TocMode},
     parser::{
         AttributeValue, DeferredWarning, Fidelity, InlineRenderer, ModificationContext,
@@ -1535,6 +1538,26 @@ fn build_psv_table<'src>(
         rows.push(TableRow { cells });
     }
 
+    // Asciidoctor catalogs the anchor that leads a header cell only once it has
+    // read the rest of the table (`Table#partition_header_footer`), so the
+    // header cells were built cataloging nothing and are cataloged now, from
+    // their trees. So where a header cell and the rest of the table catalog
+    // the same ID, the rest of the table's is registered and the header
+    // cell's is the duplicate. A header cell is always built with the default
+    // style, so its content is inline.
+    if has_header && let Some(header) = rows.first() {
+        for cell in &header.cells {
+            if let TableCellContent::Simple(content) = &cell.content {
+                apply_ref_side_effects(
+                    content.inlines(),
+                    parser,
+                    content.original(),
+                    CatalogedAnchors::Leading,
+                );
+            }
+        }
+    }
+
     (columns, rows)
 }
 
@@ -1971,10 +1994,18 @@ fn make_dsv_field<'src>(
 /// style produces inline [`Simple`](TableCellContent::Simple) content with only
 /// the special-characters substitution for [`Literal`](ColumnStyle::Literal)
 /// and the normal group otherwise.
+///
+/// `cataloged` says which inline anchors of inline content are cataloged:
+/// [`Leading`](CatalogedAnchors::Leading) for a cell of the default PSV
+/// format, [`Nothing`](CatalogedAnchors::Nothing) for a cell of a data format
+/// or a header cell, which is cataloged once the table has been read (see
+/// [`build_psv_table`]). The paragraphs of an AsciiDoc cell's nested document
+/// catalog their own.
 fn process_content<'src>(
     trimmed: Span<'src>,
     replacement: Option<String>,
     style: ColumnStyle,
+    cataloged: CatalogedAnchors,
     parser: &mut Parser,
     warnings: &mut Vec<Warning<'src>>,
 ) -> TableCellContent<'src> {
@@ -2293,13 +2324,14 @@ fn process_content<'src>(
 
         // A literal cell gets only the special-characters substitution
         // (Asciidoctor's `BASIC_SUBS`), not the verbatim group: callouts are
-        // not recognized in a table cell.
+        // not recognized in a table cell. Without the macros substitution it
+        // holds no anchor to catalog.
         let substitutions = if style == ColumnStyle::Literal {
             SubstitutionGroup::Custom(vec![SubstitutionStep::SpecialCharacters])
         } else {
             SubstitutionGroup::Normal
         };
-        substitutions.apply(&mut content, parser, None);
+        substitutions.apply_cataloging(&mut content, parser, None, cataloged);
 
         TableCellContent::Simple(content)
     }
@@ -2680,7 +2712,16 @@ impl<'src> TableCell<'src> {
             None
         };
 
-        let content = process_content(trimmed, replacement, style, parser, warnings);
+        // Asciidoctor catalogs only the anchor that leads a PSV cell's text. A
+        // header cell's is cataloged once the table has been read (see
+        // `build_psv_table`).
+        let cataloged = if is_header {
+            CatalogedAnchors::Nothing
+        } else {
+            CatalogedAnchors::Leading
+        };
+
+        let content = process_content(trimmed, replacement, style, cataloged, parser, warnings);
 
         Self {
             h_align,
@@ -2726,8 +2767,17 @@ impl<'src> TableCell<'src> {
         // alignment.
         let (h_align, v_align) = (column.h_align, column.v_align);
 
+        // Asciidoctor catalogs no inline anchor in a data cell, not even one
+        // that leads it: only a PSV cell is looked at for one.
         let source = field.content;
-        let content = process_content(field.content, field.replacement, style, parser, warnings);
+        let content = process_content(
+            field.content,
+            field.replacement,
+            style,
+            CatalogedAnchors::Nothing,
+            parser,
+            warnings,
+        );
 
         Self {
             h_align,
