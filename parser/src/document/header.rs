@@ -80,8 +80,36 @@ pub struct Header<'src> {
 
 impl<'src> Header<'src> {
     pub(crate) fn parse(
+        source: Span<'src>,
+        parser: &mut Parser,
+    ) -> MatchAndWarnings<'src, MatchedItem<'src, Self>> {
+        Self::parse_part(source, parser, HeaderPart::Whole)
+    }
+
+    /// Reads the lines of the header that begins `source` as [`parse`] does,
+    /// assigning to `parser` what each line assigns as it is read, but stops
+    /// short of what the end of the header derives: the authors that its
+    /// attribute entries name, the `authorcount` of a header without an author
+    /// line, and the document title's final form. Returns whether the header
+    /// has a title line.
+    ///
+    /// This is the state of the attributes partway through a header, where
+    /// `source` stops: what the preprocessor's conditionals see there (see
+    /// `preprocessor::HeaderTracker`).
+    ///
+    /// [`parse`]: Self::parse
+    pub(crate) fn read_lines(source: Span<'src>, parser: &mut Parser) -> bool {
+        Self::parse_part(source, parser, HeaderPart::Lines)
+            .item
+            .item
+            .title_source
+            .is_some()
+    }
+
+    fn parse_part(
         mut source: Span<'src>,
         parser: &mut Parser,
+        part: HeaderPart,
     ) -> MatchAndWarnings<'src, MatchedItem<'src, Self>> {
         let original_source = source.discard_empty_lines();
 
@@ -479,6 +507,31 @@ impl<'src> Header<'src> {
 
         let after = source.discard_empty_lines();
         let source = original_source.trim_remainder(source);
+
+        if part == HeaderPart::Lines {
+            return MatchAndWarnings {
+                item: MatchedItem {
+                    item: Self {
+                        title_source,
+                        title: None,
+                        doctitle: None,
+                        main_title: None,
+                        subtitle: None,
+                        resolvable_title: None,
+                        id,
+                        roles,
+                        attributes,
+                        author_line,
+                        authors: vec![],
+                        revision_line,
+                        comments,
+                        source,
+                    },
+                    after,
+                },
+                warnings,
+            };
+        }
 
         // Resolve the document's author list. The author line, when present, is
         // the source of truth; otherwise the list is derived from the `author`,
@@ -1133,7 +1186,7 @@ fn document_title_follows_comment_block(mut source: Span<'_>, parser: &Parser) -
 ///
 /// The marker character and run length are returned so the caller can strip the
 /// markers and require a symmetric close of the same character and width.
-fn document_title_marker(line: Span<'_>, level_offset: i32) -> Option<(char, usize)> {
+pub(crate) fn document_title_marker(line: Span<'_>, level_offset: i32) -> Option<(char, usize)> {
     let data = line.data();
 
     let marker = if data.starts_with('=') {
@@ -1252,7 +1305,7 @@ fn document_title_follows_block_metadata(source: Span<'_>, level_offset: i32) ->
 /// test guards). This is safe because a block style is always the first
 /// positional attribute's leading shorthand token — a bare name that can never
 /// itself be a counter.
-fn metadata_line_block_style_is_discrete(line: Span<'_>) -> Option<bool> {
+pub(crate) fn metadata_line_block_style_is_discrete(line: Span<'_>) -> Option<bool> {
     // Drop the enclosing square brackets (the caller has confirmed they are
     // present via [`is_document_metadata_line`]).
     let inner = line.slice(1..line.len() - 1).data();
@@ -1291,7 +1344,7 @@ fn metadata_line_block_style_is_discrete(line: Span<'_>) -> Option<bool> {
 /// `[reftext=…]`, …) and a `[[id]]` / `[[id,reftext]]` block anchor are
 /// accepted; an empty `[[]]` anchor is not, nor is a line whose contents
 /// cannot start an attribute list, such as `[ x]` or `[-x]`.
-fn is_document_metadata_line(line: Span<'_>) -> bool {
+pub(crate) fn is_document_metadata_line(line: Span<'_>) -> bool {
     if !(line.starts_with('[') && line.ends_with(']')) {
         return false;
     }
@@ -1464,6 +1517,16 @@ fn title_separator(parser: &Parser) -> String {
     };
 
     format!("{separator} ")
+}
+
+/// How much of a header [`Header::parse_part`] reads.
+#[derive(Clone, Copy, Eq, PartialEq)]
+enum HeaderPart {
+    /// The whole header, with what its end derives (see [`Header::parse`]).
+    Whole,
+
+    /// Only its lines (see [`Header::read_lines`]).
+    Lines,
 }
 
 /// The author named by the latest `:author:` entry in the header, held until
@@ -5285,8 +5348,11 @@ mod tests {
 
     #[test]
     fn authorcount_is_defined_for_preprocessor_conditionals() {
-        // Conditionals are evaluated before the header is parsed, and they
-        // still find the count defined. Each expectation is Asciidoctor's.
+        // Conditionals are evaluated in the preprocessing pass, before the
+        // header is parsed, and they still find the count where the header
+        // assigns it: in the body, and below the author line. Each expectation
+        // is Asciidoctor's. (The pass's own tests, in `parser::preprocessor`,
+        // cover the rest of the header-derived attributes.)
         assert_body_texts(&[
             (
                 "= T\n\nifdef::authorcount[Count is available]",
