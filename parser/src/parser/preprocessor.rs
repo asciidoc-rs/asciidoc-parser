@@ -10,9 +10,12 @@ use regex::{Captures, Regex, Replacer};
 use crate::{
     HasSpan, Parser, SafeMode, Span,
     attributes::{Attrlist, AttrlistContext},
-    blocks::verbatim_indent::set_block_indent,
+    blocks::{metadata::block_title_text, verbatim_indent::set_block_indent},
     content::AttributeMissing,
-    document::{Attribute, InterpretedValue},
+    document::{
+        Attribute, Header, InterpretedValue, document_title_marker, is_document_metadata_line,
+        metadata_line_block_style_is_discrete,
+    },
     parser::{
         DeferredWarning, Fidelity, IncludeContext, IncludeResolution, SourceLine, SourceMap,
         Transform, attribute_lookup_name,
@@ -44,7 +47,7 @@ pub(crate) fn preprocess(
     source: &str,
     parser: &Parser,
 ) -> (String, SourceMap, Vec<DeferredWarning>, Vec<(String, bool)>) {
-    preprocess_with_initial_file_name(source, parser, parser.primary_file_name.as_deref())
+    preprocess_source(source, parser, parser.primary_file_name.as_deref(), true)
 }
 
 /// Like [`preprocess`], but treats `initial_file_name` (rather than the
@@ -54,10 +57,28 @@ pub(crate) fn preprocess(
 /// cell reached from some enclosing file: naming that file lets an unresolved
 /// `include::` directive inside the cell report the correct originating file in
 /// its "Unresolved directive in …" replacement, matching Asciidoctor.
+///
+/// Unlike [`preprocess`], this reads no document header from `source`: the
+/// directives in it see the attributes of `parser` as they stand. Asciidoctor
+/// preprocesses the first line of a cell with a reader of its own over the
+/// enclosing document, which parses no header.
 pub(crate) fn preprocess_with_initial_file_name(
     source: &str,
     parser: &Parser,
     initial_file_name: Option<&str>,
+) -> (String, SourceMap, Vec<DeferredWarning>, Vec<(String, bool)>) {
+    preprocess_source(source, parser, initial_file_name, false)
+}
+
+/// Preprocesses `source` as [`preprocess`] and
+/// [`preprocess_with_initial_file_name`] do. With `in_document` set, `source`
+/// is a document, whose header this pass follows so that a directive sees what
+/// the header has assigned by then (see [`HeaderTracker`]).
+fn preprocess_source(
+    source: &str,
+    parser: &Parser,
+    initial_file_name: Option<&str>,
+    in_document: bool,
 ) -> (String, SourceMap, Vec<DeferredWarning>, Vec<(String, bool)>) {
     // Short-circuit if the original source document has no pre-processor
     // directives. `if` covers `ifdef`/`ifndef`/`ifeval`; `endif` is checked
@@ -86,19 +107,12 @@ pub(crate) fn preprocess_with_initial_file_name(
     // while parsing. These get recalculated again later when doing the full
     // document parsing.
     let mut temp_parser = parser.clone();
+    let mut state = PreprocessorState::new(&mut temp_parser);
 
-    // This pass reads no header lines, so it never sees the `authorcount` that
-    // the author line or the end of the header assigns (see `Header::parse`).
-    // Until something else assigns the count, the pass takes it to be `0`, the
-    // count of a document without authors, so that `ifdef::authorcount[]` and
-    // `ifeval::[{authorcount} == 0]` hold in the body, as in Asciidoctor. A
-    // conditional in the header, or in the body of a document that has authors,
-    // can see a different count from Asciidoctor's.
-    if !temp_parser.attribute_values.contains_key("authorcount") {
-        temp_parser.assign_authorcount(0);
+    if in_document {
+        state.header = Some(HeaderTracker::new(parser));
     }
 
-    let mut state = PreprocessorState::new(&mut temp_parser);
     state.process_adoc_include(source, initial_file_name, &Reindented::default());
 
     // Any conditional directive still open once the whole source has been
@@ -182,6 +196,310 @@ struct PreprocessorState<'p> {
     ///
     /// [`process_conditional_directive`]: Self::process_conditional_directive
     conditional_stack: Vec<Conditional>,
+
+    /// Where this pass stands in the document header, when `source` is a
+    /// document (see [`HeaderTracker`]); `None` for the first line of a table
+    /// cell, and once the header has ended.
+    header: Option<HeaderTracker<'p>>,
+}
+
+/// Where the preprocessor stands in the document header, so that a directive
+/// sees the attributes that the header has assigned by the time Asciidoctor
+/// evaluates it.
+///
+/// Asciidoctor evaluates a directive when its reader reaches it, which is when
+/// the parser asks for the line after it. Its header parser asks for that line
+/// at these points (`Parser.parse_document_header`, `parse_header_metadata`):
+///
+/// - Directly below the title line, before the title assigns `doctitle`: the
+///   parser reads one line past the title before it reads the title
+///   (`is_next_line_doctitle?` peeks two lines).
+/// - Further down the header, once the title line, the author line and the
+///   revision line have each assigned their attributes, the author line its
+///   `authorcount` included.
+/// - In the body, once the end of the header has derived the rest: the authors
+///   that `:author:` and `:authors:` entries name, the `authorcount` of a
+///   header without an author line, and the `doctitle` that a `:doctitle:` or
+///   `:title:` entry supplies. Two places in the body come before that, though.
+///   Below a header with an author line, the parser skips the blank lines that
+///   end it before it derives those, so a directive above the first line of the
+///   body sees only what the header's lines assigned. And in a document without
+///   a title the end of the header comes once the first line of the body and
+///   the line after it have been read (the same two-line look-ahead), so a
+///   directive above either one sees no `authorcount` yet.
+///
+/// The tracker follows the lines this pass emits to tell where it stands. The
+/// values themselves come from [`Header`], run over the output so far on a
+/// copy of [`origin`](Self::origin), which is the parser the document's header
+/// will be parsed with: [`Header::read_lines`] for a point inside the header,
+/// [`Header::parse`] at its end. The attributes it leaves replace this pass's
+/// own, so a directive sees them as the header assigned them, entries
+/// included. That happens a bounded number of times per document (at the line
+/// below the title, after an author or revision line if a directive follows,
+/// and at the end), each over no more than the header, so the pass stays linear
+/// in the size of the document.
+#[derive(Debug)]
+struct HeaderTracker<'p> {
+    /// The parser the pass started from, before any of its own changes.
+    origin: &'p Parser,
+
+    phase: HeaderPhase,
+
+    /// Set when the line just read looks like the document title. Whether it
+    /// is, and what it assigns, is settled when the next line is read: the
+    /// position is then [`HeaderPhase::AfterTitle`] if it is, and the end of
+    /// a header without a title if not.
+    title_pending: bool,
+
+    /// Set when the author or revision line has been read and the attributes
+    /// it assigns have not been brought in yet. They are brought in before the
+    /// next directive is evaluated, so a header without one never needs them.
+    stale: bool,
+
+    /// The output line that was last classified (see
+    /// [`note_line`](Self::note_line)), so that a line noted before it is
+    /// processed and again as it is emitted counts once.
+    last_noted_line: Option<usize>,
+}
+
+impl<'p> HeaderTracker<'p> {
+    fn new(origin: &'p Parser) -> Self {
+        Self {
+            origin,
+            phase: HeaderPhase::BeforeTitle {
+                discrete: false,
+                block_title: false,
+            },
+            title_pending: false,
+            stale: false,
+            last_noted_line: None,
+        }
+    }
+
+    /// Follows the header past `text`, the line that is about to become line
+    /// `line_number` of `output`. Returns `false` once the header has ended,
+    /// with the attributes of the finished header brought into `parser`.
+    ///
+    /// A line may be noted more than once (before it is processed and as it
+    /// is emitted); only the first counts.
+    fn note_line(
+        &mut self,
+        text: &str,
+        line_number: usize,
+        output: &str,
+        parser: &mut Parser,
+    ) -> bool {
+        if self.last_noted_line == Some(line_number) {
+            return true;
+        }
+
+        self.last_noted_line = Some(line_number);
+
+        if self.title_pending {
+            self.title_pending = false;
+
+            // The line above was read as the title once this one was. When
+            // the header finds that it was not the title after all, it was
+            // the first line of a document without one, and this line is the
+            // one after it.
+            if !self.read_lines(output, parser) {
+                self.finish(output, parser);
+                return false;
+            }
+        }
+
+        match self.phase.after_line(text, parser.level_offset()) {
+            HeaderStep::To(phase) => self.phase = phase,
+
+            HeaderStep::Assigned(phase) => {
+                self.phase = phase;
+                self.stale = true;
+            }
+
+            HeaderStep::Title => {
+                self.phase = HeaderPhase::AfterTitle;
+                self.title_pending = true;
+            }
+
+            HeaderStep::End => {
+                self.finish(output, parser);
+                return false;
+            }
+        }
+
+        true
+    }
+
+    /// Brings into `parser` the attributes that the header's lines in
+    /// `output` have assigned (see [`Header::read_lines`]), and returns
+    /// whether the header has a title line.
+    fn read_lines(&mut self, output: &str, parser: &mut Parser) -> bool {
+        self.stale = false;
+
+        let mut header_parser = self.origin.clone();
+        let has_title = Header::read_lines(Span::new(output), &mut header_parser);
+
+        parser.attribute_values = header_parser.attribute_values;
+        has_title
+    }
+
+    /// Brings into `parser` the attributes of the finished header that
+    /// `output` ends with, as the document's body will see them (see
+    /// [`Header::parse`]).
+    fn finish(&self, output: &str, parser: &mut Parser) {
+        let mut header_parser = self.origin.clone();
+        let _ = Header::parse(Span::new(output), &mut header_parser);
+
+        parser.attribute_values = header_parser.attribute_values;
+    }
+}
+
+/// A position in the document header, as [`HeaderTracker`] follows it.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+enum HeaderPhase {
+    /// Above the document title, or above the first line of a document
+    /// without one: among blank lines, comments, attribute entries, and block
+    /// attribute and title lines, which Asciidoctor reads as metadata of the
+    /// block below. `discrete` records whether these give that block a
+    /// `discrete` or `float` style, and `block_title` whether one is a block
+    /// title; either keeps a title line below them from being the document
+    /// title.
+    BeforeTitle { discrete: bool, block_title: bool },
+
+    /// Below the title line, above the author line.
+    AfterTitle,
+
+    /// Below the author line, above the revision line.
+    AfterAuthorLine,
+
+    /// Below the revision line.
+    AfterRevisionLine,
+
+    /// Below a header with an author line, which a blank line has ended, and
+    /// above the first line of the body.
+    BeforeBody,
+
+    /// The first line of a document without a title has been read.
+    FirstLineRead,
+}
+
+/// What a line that the preprocessor emits is to the header.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+enum HeaderLine {
+    Blank,
+
+    /// A line comment, or the opening delimiter of a comment block (whose
+    /// other lines are not classified).
+    Comment,
+
+    AttributeEntry,
+    Other,
+}
+
+impl HeaderLine {
+    fn of(text: &str) -> Self {
+        if text.is_empty() {
+            Self::Blank
+        } else if (text.starts_with("//") && !text.starts_with("///"))
+            || is_comment_block_delimiter(text)
+        {
+            Self::Comment
+        } else if text.starts_with(':') && Attribute::is_entry(Span::new(text)) {
+            Self::AttributeEntry
+        } else {
+            Self::Other
+        }
+    }
+}
+
+/// What reading a line does to the position in the header (see
+/// [`HeaderPhase::after_line`]).
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+enum HeaderStep {
+    /// The position becomes this phase.
+    To(HeaderPhase),
+
+    /// The line was the author or revision line, whose attributes have to be
+    /// brought in before the next directive; the position becomes this phase.
+    Assigned(HeaderPhase),
+
+    /// The line looks like the document title (see
+    /// [`HeaderTracker::title_pending`]).
+    Title,
+
+    /// The header ends before this line is processed.
+    End,
+}
+
+impl HeaderPhase {
+    /// Where reading `text` leaves the header, from this phase.
+    fn after_line(self, text: &str, level_offset: i32) -> HeaderStep {
+        let line = HeaderLine::of(text);
+
+        match self {
+            Self::BeforeTitle {
+                discrete,
+                block_title,
+            } => {
+                if line != HeaderLine::Other {
+                    return HeaderStep::To(self);
+                }
+
+                let span = Span::new(text);
+
+                if is_document_metadata_line(span) {
+                    HeaderStep::To(Self::BeforeTitle {
+                        discrete: metadata_line_block_style_is_discrete(span).unwrap_or(discrete),
+                        block_title,
+                    })
+                } else if block_title_text(span).is_some() {
+                    HeaderStep::To(Self::BeforeTitle {
+                        discrete,
+                        block_title: true,
+                    })
+                } else if discrete {
+                    // Below a `discrete` or `float` style, Asciidoctor does
+                    // not look past this line for a title
+                    // (`is_next_line_section?`), and the header without a
+                    // title ends with it.
+                    HeaderStep::End
+                } else if !block_title && document_title_marker(span, level_offset).is_some() {
+                    HeaderStep::Title
+                } else {
+                    HeaderStep::To(Self::FirstLineRead)
+                }
+            }
+
+            Self::AfterTitle => match line {
+                HeaderLine::Blank => HeaderStep::End,
+                HeaderLine::Comment | HeaderLine::AttributeEntry => HeaderStep::To(self),
+                HeaderLine::Other => HeaderStep::Assigned(Self::AfterAuthorLine),
+            },
+
+            Self::AfterAuthorLine => match line {
+                HeaderLine::Blank => HeaderStep::To(Self::BeforeBody),
+                HeaderLine::Comment | HeaderLine::AttributeEntry => HeaderStep::To(self),
+
+                // A line that starts with a colon is not a revision line (see
+                // `Header::parse`): it begins the body.
+                HeaderLine::Other if text.starts_with(':') => HeaderStep::End,
+                HeaderLine::Other => HeaderStep::Assigned(Self::AfterRevisionLine),
+            },
+
+            Self::AfterRevisionLine => match line {
+                HeaderLine::Blank => HeaderStep::To(Self::BeforeBody),
+                HeaderLine::Comment | HeaderLine::AttributeEntry => HeaderStep::To(self),
+                HeaderLine::Other => HeaderStep::End,
+            },
+
+            Self::BeforeBody => match line {
+                HeaderLine::Blank => HeaderStep::To(self),
+                _ => HeaderStep::End,
+            },
+
+            Self::FirstLineRead => HeaderStep::End,
+        }
+    }
 }
 
 /// How much of the document's total include budget has been spent. See
@@ -333,6 +651,31 @@ impl<'p> PreprocessorState<'p> {
             max_include_size,
             include_path: vec![],
             conditional_stack: vec![],
+            header: None,
+        }
+    }
+
+    /// Follows the document header past `text`, a line about to be emitted
+    /// (see [`HeaderTracker`]). This is called before the line is processed:
+    /// what the header assigns by the time Asciidoctor asks for the line (the
+    /// title's `doctitle`, say, below a title line) is in place for an
+    /// attribute entry on it to reference. Once the header has ended, it is
+    /// not followed any further.
+    fn note_header_line(&mut self, text: &str) {
+        if let Some(header) = self.header.as_mut()
+            && !header.note_line(text, self.output_line_number, &self.output, self.parser)
+        {
+            self.header = None;
+        }
+    }
+
+    /// Brings in what an author or revision line read since the last
+    /// directive has assigned, before a directive is evaluated.
+    fn update_header_values(&mut self) {
+        if let Some(header) = self.header.as_mut()
+            && header.stale
+        {
+            header.read_lines(&self.output, self.parser);
         }
     }
 
@@ -386,9 +729,11 @@ impl<'p> PreprocessorState<'p> {
 
             // Inside a comment block, every line is raw: emit it verbatim, with
             // no directive or include processing, until the closing delimiter.
+            // Nor is it a line of the document header: the block's opening
+            // delimiter stands for the whole block there.
             if let Some(delimiter) = &comment_block_delimiter {
                 let closes = line.data() == delimiter;
-                self.emit_line(
+                self.push_line(
                     line.data(),
                     file_name,
                     source_line_number,
@@ -548,6 +893,24 @@ impl<'p> PreprocessorState<'p> {
                 comment_style_pending = is_comment;
             }
 
+            if line.starts_with("include::")
+                && let Some(caps) = INCLUDE_DIRECTIVE.captures(line.data())
+            {
+                self.process_include_directive(
+                    &caps,
+                    line.data(),
+                    file_name,
+                    source_line_number,
+                    content_fidelity,
+                    &mut has_reported_file,
+                );
+                continue;
+            }
+
+            // The line is noted before an attribute entry on it is applied, so
+            // its value sees what the header has assigned by then.
+            self.note_header_line(line.data());
+
             if self.can_have_attribute
                 && line.starts_with(':')
                 && (line.ends_with(':') || line.contains(": "))
@@ -583,17 +946,6 @@ impl<'p> PreprocessorState<'p> {
                     + 1;
 
                 source_span = attr.after;
-            } else if line.starts_with("include::")
-                && let Some(caps) = INCLUDE_DIRECTIVE.captures(line.data())
-            {
-                self.process_include_directive(
-                    &caps,
-                    line.data(),
-                    file_name,
-                    source_line_number,
-                    content_fidelity,
-                    &mut has_reported_file,
-                );
             } else {
                 // If none of the above apply, add the line to output.
                 //
@@ -655,6 +1007,9 @@ impl<'p> PreprocessorState<'p> {
         content_fidelity: Fidelity,
         has_reported_file: &mut bool,
     ) {
+        // The target sees what the document header has assigned by now.
+        self.update_header_values();
+
         // Asciidoctor substitutes attributes into an include target
         // using the `attribute-missing` policy in effect, except that
         // `warn` is mapped to `drop-line`: a warning here names the
@@ -731,6 +1086,7 @@ impl<'p> PreprocessorState<'p> {
             } else {
                 format!("link:{target}[role=include]")
             };
+            self.note_header_line(&replacement);
             self.output_line_number += 1;
             self.output.push_str(&replacement);
             self.output.push('\n');
@@ -806,6 +1162,7 @@ impl<'p> PreprocessorState<'p> {
             } else {
                 format!("link:{target}[role=include]")
             };
+            self.note_header_line(&replacement);
             self.output_line_number += 1;
             self.output.push_str(&replacement);
             self.output.push('\n');
@@ -1081,11 +1438,10 @@ impl<'p> PreprocessorState<'p> {
                     _ => ":leveloffset!:".to_string(),
                 };
                 let wrapper = Fidelity::Synthetic(Transform::LevelOffsetWrapper);
-                self.emit_line(
+                self.emit_level_offset_entry(
                     &format!(":leveloffset: {offset}"),
                     file_name,
                     source_line_number,
-                    wrapper,
                     has_reported_file,
                 );
                 self.emit_line(
@@ -1207,11 +1563,10 @@ impl<'p> PreprocessorState<'p> {
                     wrapper,
                     has_reported_file,
                 );
-                self.emit_line(
+                self.emit_level_offset_entry(
                     &restore,
                     file_name,
                     source_line_number,
-                    wrapper,
                     has_reported_file,
                 );
             }
@@ -1281,6 +1636,41 @@ impl<'p> PreprocessorState<'p> {
         );
     }
 
+    /// Emit one of the `:leveloffset:` entries that wrap an include with a
+    /// `leveloffset` attribute, and apply it as the main loop applies an
+    /// attribute entry, as the document's parser will once it reads the entry
+    /// (as Asciidoctor's does). So the offset that this pass holds follows the
+    /// output: a nested include restores the offset of the include around it,
+    /// and the document header sees the same offset here as [`Header`] does
+    /// over the output.
+    ///
+    /// Directly below a line of a paragraph, the entry is a line of the
+    /// paragraph instead, and is not applied.
+    fn emit_level_offset_entry(
+        &mut self,
+        entry: &str,
+        file_name: Option<&str>,
+        source_line_number: usize,
+        has_reported_file: &mut bool,
+    ) {
+        let can_have_attribute = self.can_have_attribute;
+
+        self.emit_line(
+            entry,
+            file_name,
+            source_line_number,
+            Fidelity::Synthetic(Transform::LevelOffsetWrapper),
+            has_reported_file,
+        );
+
+        if can_have_attribute && let Some(attr) = Attribute::parse(Span::new(entry), self.parser) {
+            self.parser.set_attribute_from_body(&attr.item, &mut vec![]);
+
+            // As below any attribute entry, the next line can be one too.
+            self.can_have_attribute = true;
+        }
+    }
+
     fn process_nonadoc_include(
         &mut self,
         source: &str,
@@ -1289,6 +1679,7 @@ impl<'p> PreprocessorState<'p> {
     ) {
         let mut source_span = Span::new(source);
         let mut has_reported_file = false;
+        let mut comment_block_delimiter: Option<&str> = None;
 
         while !source_span.is_empty() {
             let MatchedItem { item: line, after } = source_span.take_line();
@@ -1300,6 +1691,21 @@ impl<'p> PreprocessorState<'p> {
                 reindented.fidelity_for(line.line()),
                 &mut has_reported_file,
             );
+
+            // As in an AsciiDoc include, the lines inside a comment block are
+            // not lines of the document header: the block's opening delimiter
+            // stands for the whole block there.
+            if let Some(delimiter) = comment_block_delimiter {
+                if line.data() == delimiter {
+                    comment_block_delimiter = None;
+                }
+            } else {
+                if is_comment_block_delimiter(line.data()) {
+                    comment_block_delimiter = Some(line.data());
+                }
+
+                self.note_header_line(line.data());
+            }
 
             if line.is_empty() {
                 self.in_document_header = false;
@@ -1477,6 +1883,28 @@ impl<'p> PreprocessorState<'p> {
         fidelity: Fidelity,
         has_reported_file: &mut bool,
     ) {
+        self.note_header_line(text);
+        self.push_line(
+            text,
+            file_name,
+            source_line_number,
+            fidelity,
+            has_reported_file,
+        );
+    }
+
+    /// Emit a line as [`emit_line`] does, but leave it out of the document
+    /// header that [`HeaderTracker`] follows: a line inside a comment block.
+    ///
+    /// [`emit_line`]: Self::emit_line
+    fn push_line(
+        &mut self,
+        text: &str,
+        file_name: Option<&str>,
+        source_line_number: usize,
+        fidelity: Fidelity,
+        has_reported_file: &mut bool,
+    ) {
         self.record_origin(file_name, source_line_number, fidelity, has_reported_file);
 
         if text.is_empty() {
@@ -1525,6 +1953,7 @@ impl<'p> PreprocessorState<'p> {
             origin: None,
         });
 
+        self.note_header_line(&replacement);
         self.output_line_number += 1;
         self.output.push_str(&replacement);
         self.output.push('\n');
@@ -1633,6 +2062,10 @@ impl<'p> PreprocessorState<'p> {
                 return;
             }
 
+            if !already_skipping {
+                self.update_header_values();
+            }
+
             let include = !already_skipping && self.eval_ifeval(content);
             self.conditional_stack.push(Conditional {
                 target: None,
@@ -1659,6 +2092,10 @@ impl<'p> PreprocessorState<'p> {
                 );
             }
             return;
+        }
+
+        if !already_skipping {
+            self.update_header_values();
         }
 
         if content.is_empty() {
@@ -1812,6 +2249,10 @@ impl<'p> PreprocessorState<'p> {
             );
             return;
         }
+
+        // Noted before an attribute entry in it is applied, as in the main
+        // loop.
+        self.note_header_line(content);
 
         let can_have_attribute = self.can_have_attribute;
         let mut applied_attribute = false;
@@ -6290,6 +6731,412 @@ mod tests {
 
             assert_eq!(output, "include::a.txt.rb[]\n");
             assert!(warnings.is_empty());
+        }
+    }
+
+    /// The preprocessing pass runs before the header is parsed, yet its
+    /// conditionals see the attributes that the header assigns (the title's
+    /// `doctitle`, the author line's `author`, `firstname`, …, `authorcount`,
+    /// the revision line's `revnumber`, …) wherever Asciidoctor's do. Every
+    /// expectation here is Asciidoctor 2.0.26's output for the same source.
+    mod header_attributes {
+        use crate::{
+            Document, Parser, SafeMode,
+            blocks::{Block, FindBlocks, IsBlock},
+            tests::{
+                assert_dom::{assert_rendered_contains, refute_rendered_contains},
+                fixtures::inline_file_handler::InlineFileHandler,
+                linear_time::{assert_roughly_linear, timed_parse},
+                prelude::rendered_paragraphs,
+            },
+        };
+
+        /// Summarizes `doc` as its sections (`hN:title`, `N` being the HTML
+        /// heading level) and paragraphs, in document order, joined with
+        /// ` | `: the summary that the Asciidoctor probes print.
+        fn outline(doc: &Document) -> String {
+            doc.descendant_blocks()
+                .filter_map(|block| match block {
+                    Block::Section(section) => Some(format!(
+                        "h{}:{}",
+                        section.level() + 1,
+                        section.section_title()
+                    )),
+                    Block::Simple(_) => block.rendered_content().map(str::to_owned),
+                    _ => None,
+                })
+                .collect::<Vec<_>>()
+                .join(" | ")
+        }
+
+        #[track_caller]
+        fn assert_outlines(cases: &[(&str, &str)]) {
+            for (source, expected) in cases {
+                let doc = Parser::default().parse(source);
+                assert_eq!(outline(&doc), *expected, "source: {source:?}");
+            }
+        }
+
+        /// Parses `source` as `main.adoc`, with `files` beside it.
+        fn parse_with_files<const N: usize>(
+            source: &str,
+            files: [(&'static str, &'static str); N],
+        ) -> Document {
+            Parser::default()
+                .with_safe_mode(SafeMode::Server)
+                .with_primary_file_name("main.adoc")
+                .with_include_file_handler(InlineFileHandler::from_pairs(files))
+                .parse(source)
+        }
+
+        #[test]
+        fn body_sees_the_finished_header() {
+            assert_outlines(&[
+                ("= T\nJane Doe\n\nifdef::author[has author]", "has author"),
+                ("= T\n\nifdef::doctitle[has doctitle]", "has doctitle"),
+                (
+                    "= T\nJane Doe\n\nifeval::[{authorcount} == 1]\none\nendif::[]",
+                    "one",
+                ),
+                (
+                    "= T\n:author: Jane Doe\n\nifeval::[{authorcount} == 1]\none\nendif::[]",
+                    "one",
+                ),
+                (
+                    "= T\n:author: Jane Doe\n\nifdef::firstname[has {firstname}]",
+                    "has Jane",
+                ),
+                (
+                    "= T\nJane Doe; Ann Lee\n\nifeval::[{authorcount} == 2]\ntwo\nendif::[]\nifdef::authors[{authors}]",
+                    "two\nJane Doe, Ann Lee",
+                ),
+                (
+                    "= T\nJane Doe <jane@example.com>\n\nifdef::email[has email]",
+                    "has email",
+                ),
+                (
+                    "= T\nJane Doe\nv1.2, 2020-01-01: remark\n\nifdef::revnumber[rev {revnumber}]\nifdef::revdate[date {revdate}]\nifdef::revremark[remark {revremark}]",
+                    "rev 1.2\ndate 2020-01-01\nremark remark",
+                ),
+                // A header that ends with a line of body text, not a blank
+                // line.
+                (
+                    "= T\nJane Doe\nv1.0\nsome text\nifdef::author[has author]",
+                    "some text\nhas author",
+                ),
+                // A line that starts with a colon is not a revision line.
+                (
+                    "= T\nJane Doe\n:remark\nifdef::revremark[has remark]\nifdef::author[a={author}]",
+                    ":remark\na=Jane Doe",
+                ),
+                ("= T\n\nifdef::authorcount[defined]", "defined"),
+                ("= T\n:x: 1\n\nifdef::doctitle[dt]", "dt"),
+            ]);
+        }
+
+        #[test]
+        fn body_sees_header_entries_as_the_header_resolves_them() {
+            assert_outlines(&[
+                (
+                    "= T\n:doctitle: Other\n\nifeval::[\"{doctitle}\" == \"Other\"]\nother\nendif::[]",
+                    "other",
+                ),
+                // An empty `doctitle` entry gives way to the title.
+                (
+                    "= T\n:doctitle:\n\nifeval::[\"{doctitle}\" == \"T\"]\nback-to-t\nendif::[]",
+                    "back-to-t",
+                ),
+                // Without a title line, `title` supplies `doctitle`.
+                (
+                    ":title: Ti\n\npara\n\nifdef::doctitle[dt={doctitle}]",
+                    "para | dt=Ti",
+                ),
+                // A header entry that a body entry could not make.
+                (
+                    "= T\n:doctype: book\n\nifeval::[\"{doctype}\" == \"book\"]\nbook\nendif::[]",
+                    "book",
+                ),
+            ]);
+        }
+
+        #[test]
+        fn header_sees_what_its_lines_have_assigned_so_far() {
+            assert_outlines(&[
+                // Above the author line, there is no count yet.
+                (
+                    "= T\nifdef::authorcount[:x: yes]\nJane Doe\n\nx={x}",
+                    "x={x}",
+                ),
+                ("= T\n:x: 1\nifdef::authorcount[:y: yes]\n\ny={y}", "y={y}"),
+                // Below it, there is.
+                (
+                    "= T\nJane Doe\nifeval::[{authorcount} == 1]\n:y: yes\nendif::[]\n\ny={y}",
+                    "y=yes",
+                ),
+                (
+                    "= T\nJane Doe\nifdef::firstname[:y: {firstname}]\n\ny={y}",
+                    "y=Jane",
+                ),
+                // An `author` entry is split into names only at the end of the
+                // header.
+                (
+                    "= T\n:author: Jane Doe\nifdef::firstname[:y: {firstname}]\n\ny={y}",
+                    "y={y}",
+                ),
+                (
+                    ":author: Ann Lee\n= T\nifdef::firstname[:a: yes]\nJane Doe\nifdef::firstname[:b: {firstname}]\n\na={a} b={b}",
+                    "a={a} b=Jane",
+                ),
+                // The same for the revision line.
+                (
+                    "= T\nJane Doe\nifdef::revnumber[:a: yes]\nv1.0\nifdef::revnumber[:b: yes]\n\na={a} b={b}",
+                    "a={a} b=yes",
+                ),
+                (
+                    "= T\nJane Doe\nv1.2\nifdef::revnumber[:y: {revnumber}]\n\ny={y}",
+                    "y=1.2",
+                ),
+                (
+                    "= T\nJane Doe\nv1.0\n:x: {revnumber}\nifeval::[\"{x}\" == \"1.0\"]\n:y: yes\nendif::[]\n\ny={y}",
+                    "y=yes",
+                ),
+            ]);
+        }
+
+        #[test]
+        fn doctitle_is_assigned_after_the_line_below_the_title() {
+            // Asciidoctor looks one line past the title before it takes it, so
+            // a directive on that line runs before `doctitle` is assigned, and
+            // one further down runs after.
+            assert_outlines(&[
+                ("ifdef::doctitle[:y: yes]\n= T\n\ny={y}", "y={y}"),
+                ("= T\nifdef::doctitle[:y: {doctitle}]\n\ny={y}", "y={y}"),
+                (
+                    "= T\nifdef::doctitle[:a: yes]\n:b: {doctitle}\nifdef::doctitle[:c: yes]\n\na={a} b={b} c={c}",
+                    "a={a} b=T c=yes",
+                ),
+                (
+                    "= T\n// comment\nifdef::doctitle[:a: yes]\n\na={a}",
+                    "a=yes",
+                ),
+                // A conditional on that line can still supply the author line,
+                // but finds nothing to supply it from.
+                ("= T\nifdef::doctitle[Jane Doe]\n\nifdef::author[a]", ""),
+                (
+                    "= T\n:x: 1\nifdef::doctitle[Jane Doe]\n\nifdef::author[a={author}]",
+                    "a=Jane Doe",
+                ),
+            ]);
+        }
+
+        #[test]
+        fn names_from_an_author_entry_arrive_after_the_first_body_line() {
+            // With an author line, Asciidoctor skips the blank lines below the
+            // header, which runs the directives up to the first body line,
+            // before it splits an overriding `author` entry into names. Those
+            // directives see the line's `firstname`, and later ones the
+            // entry's.
+            assert_outlines(&[
+                (
+                    "= T\nJane Doe\n:author: Ann Lee\n\nifeval::[\"{firstname}\" == \"Jane\"]\njane\nendif::[]\nifeval::[\"{firstname}\" == \"Ann\"]\nann\nendif::[]",
+                    "jane\nann",
+                ),
+                // However many blank lines there are.
+                (
+                    "= T\nJane Doe\n:author: Ann Lee\n\n\nifeval::[\"{firstname}\" == \"Jane\"]\njane\nendif::[]\nifeval::[\"{firstname}\" == \"Ann\"]\nann\nendif::[]",
+                    "jane\nann",
+                ),
+                (
+                    "= T\nJane Doe\n:author: Ann Lee\n\npara\n\nifeval::[\"{firstname}\" == \"Jane\"]\njane\nendif::[]\nifeval::[\"{firstname}\" == \"Ann\"]\nann\nendif::[]",
+                    "para | ann",
+                ),
+                (
+                    "= T\nJane Doe\n:author: Ann Lee\n\nifeval::[\"{author}\" == \"Ann Lee\"]\nauthor-ann\nendif::[]\nifeval::[\"{firstname}\" == \"Jane\"]\nfirst-jane\nendif::[]",
+                    "author-ann",
+                ),
+                (
+                    "= T\nJane Doe\n:author: Ann Lee\n\nifeval::[\"{firstname}\" == \"Jane\"]\n:x: jane\nendif::[]\n:y: {firstname}\n\nx={x} y={y}",
+                    "x=jane y=Ann",
+                ),
+            ]);
+        }
+
+        #[test]
+        fn without_a_title_the_header_ends_below_the_first_block() {
+            // Asciidoctor looks for a title in the first block and ends the
+            // header only once it has read two lines of it (one, for a
+            // discrete heading), so directives up to there see no count.
+            assert_outlines(&[
+                (
+                    "ifdef::authorcount[defined]\n\nifeval::[{authorcount} == 0]\nzero\nendif::[]",
+                    "",
+                ),
+                ("para\nifdef::authorcount[x]", "para"),
+                ("para\nmore\nifdef::authorcount[x]", "para\nmore\nx"),
+                ("para\n\nifdef::authorcount[defined]", "para | defined"),
+                (
+                    ":author: Jane Doe\n\nifeval::[{authorcount} == 1]\none\nendif::[]",
+                    "",
+                ),
+                (
+                    ":author: Jane Doe\n\npara\n\nifeval::[{authorcount} == 1]\none\nendif::[]",
+                    "para | one",
+                ),
+                ("[discrete]\n= T\nifdef::authorcount[x]", "h1:T | x"),
+                (
+                    ".Block\n= T\nifdef::authorcount[x]\n\nifdef::authorcount[y]",
+                    "h1:T | y",
+                ),
+            ]);
+        }
+
+        #[test]
+        fn title_line_that_the_header_does_not_take() {
+            // Here Asciidoctor takes `= T` for the document title, but this
+            // crate's header does not, and its body begins with a level-0
+            // section instead. The pass follows the crate's header: the header
+            // ends below the line, as it would below the first line of any
+            // document without a title. The paragraphs still come out as
+            // Asciidoctor's.
+            for source in [
+                "[.role]\n\n= T\nifndef::authorcount[:x: yes]\n\nx={x} count={authorcount}",
+                "[.role]\n// c\n= T\nifndef::authorcount[:x: yes]\n\nx={x} count={authorcount}",
+            ] {
+                let doc = Parser::default().parse(source);
+                assert_eq!(
+                    rendered_paragraphs(&doc),
+                    ["x=yes count=0"],
+                    "source: {source:?}"
+                );
+            }
+        }
+
+        #[test]
+        fn table_cell_sees_the_document_attributes_as_they_stand() {
+            // A cell's first line is preprocessed on its own, with the
+            // document's attributes, and reads no header.
+            let doc = Parser::default()
+                .parse("= T\nJane Doe\n\n|===\na|ifdef::author[cell author={author}]\n|===");
+            assert_rendered_contains(&doc, "cell author=Jane Doe");
+
+            let doc = Parser::default()
+                .parse("= T\n\n:authorcount!:\n\n|===\na|ifdef::authorcount[cell count]\n|===");
+            refute_rendered_contains(&doc, "cell count");
+        }
+
+        #[test]
+        fn include_targets_and_included_lines_see_header_attributes() {
+            let doc = parse_with_files(
+                "= T\nJane Doe\n\ninclude::{firstname}.adoc[]",
+                [("Jane.adoc", "from jane")],
+            );
+            assert_eq!(outline(&doc), "from jane");
+
+            let doc = parse_with_files(
+                "= T\nJane Doe\ninclude::{firstname}.adoc[]\n\nx={x}",
+                [("Jane.adoc", ":x: jane")],
+            );
+            assert_eq!(outline(&doc), "x=jane");
+
+            // An included author line is the header's author line.
+            let doc = parse_with_files(
+                "= T\ninclude::author.adoc[]\n\nifdef::author[a={author}]",
+                [("author.adoc", "Jane Doe")],
+            );
+            assert_eq!(outline(&doc), "a=Jane Doe");
+
+            // A comment block that a file that is not AsciiDoc brings into the
+            // header is one comment there, blank lines included, as it is in
+            // an AsciiDoc file.
+            for body in ["////\n\n////", "////\na comment\n////"] {
+                let doc = parse_with_files(
+                    "= T\ninclude::notes.rb[]\nJane Doe\n\nifdef::author[yes]",
+                    [("notes.rb", body)],
+                );
+                assert_eq!(outline(&doc), "yes", "notes.rb: {body:?}");
+            }
+        }
+
+        #[test]
+        fn level_offsets_are_restored_around_includes() {
+            // The entries that set and restore `leveloffset` around an
+            // include count, in the header and out of it, nested or not.
+            let doc = parse_with_files(
+                "= T\nJane Doe\ninclude::a.adoc[leveloffset=+1]\n\n== Top\n\ninclude::b.adoc[leveloffset=+1]\n\n== After",
+                [("a.adoc", ":x: 1"), ("b.adoc", "== B")],
+            );
+            assert_eq!(outline(&doc), "h2:Top | h3:B | h2:After");
+
+            let doc = parse_with_files(
+                "= T\n\ninclude::outer.adoc[leveloffset=+1]",
+                [
+                    (
+                        "outer.adoc",
+                        "== Outer\n\ninclude::inner.adoc[leveloffset=+1]\n\n== Outer2",
+                    ),
+                    ("inner.adoc", "== Inner"),
+                ],
+            );
+            assert_eq!(outline(&doc), "h3:Outer | h4:Inner | h3:Outer2");
+
+            let doc = parse_with_files(
+                "= T\ninclude::a.adoc[leveloffset=+1]\n\ninclude::b.adoc[leveloffset=+1]\n\n== After",
+                [("a.adoc", "== A"), ("b.adoc", "== B")],
+            );
+            assert_eq!(outline(&doc), "h3:A | h3:B | h2:After");
+
+            // Directly below a line of a paragraph, the entry that sets the
+            // offset is a line of the paragraph, and sets nothing.
+            let doc = parse_with_files(
+                "= T\n\npara\ninclude::outer.adoc[leveloffset=+1]\n\n== After",
+                [
+                    (
+                        "outer.adoc",
+                        "== Outer\n\ninclude::inner.adoc[leveloffset=+1]\n\n== Outer2",
+                    ),
+                    ("inner.adoc", "== Inner"),
+                ],
+            );
+            assert_eq!(
+                outline(&doc),
+                "para\n:leveloffset: +1 | h2:Outer | h3:Inner | h2:Outer2 | h2:After"
+            );
+
+            // Directly below the entry that restores the offset, an attribute
+            // entry is one.
+            let doc = parse_with_files(
+                "= T\n\ninclude::a.adoc[leveloffset=+1]\n:y: 2\n\nifdef::y[has y]",
+                [("a.adoc", "== A")],
+            );
+            assert_eq!(outline(&doc), "h3:A | has y");
+        }
+
+        /// The header is read a bounded number of times, however many
+        /// directives and entries it holds, so a long header still takes
+        /// linear time.
+        #[test]
+        fn long_header_takes_roughly_linear_time() {
+            assert_roughly_linear("directives in a header", 2_000, |n| {
+                let mut source = String::from("= T\nJane Doe\nv1.0\n");
+                for i in 0..n {
+                    source.push_str(&format!(
+                        "ifdef::author[:a{i}: {{firstname}}]\n:b{i}: {{revnumber}}\n// c\n"
+                    ));
+                }
+                source.push_str("\nifeval::[\"{a0}\" == \"Jane\"]\nok\nendif::[]");
+
+                let (doc, elapsed) = timed_parse(&source);
+                assert_eq!(outline(&doc), "ok");
+                elapsed
+            });
+
+            assert_roughly_linear("directives in a first block", 2_000, |n| {
+                let source = format!("para\n{}", "ifndef::authorcount[x]\n".repeat(n));
+
+                let (doc, elapsed) = timed_parse(&source);
+                assert_eq!(outline(&doc), "para\nx");
+                elapsed
+            });
         }
     }
 }

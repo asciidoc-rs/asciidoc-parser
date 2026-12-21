@@ -344,7 +344,7 @@ impl SubstitutionGroup {
 
     /// [`apply`](Self::apply) for a content that catalogs only some of its
     /// inline anchors, as `cataloged` says: a list item's own text, a table
-    /// cell's text, or a paragraph Asciidoctor reads from indented lines (see
+    /// cell's, or a block Asciidoctor does not read as a paragraph (see
     /// [`CatalogedAnchors`]).
     pub(crate) fn apply_cataloging<'src>(
         &self,
