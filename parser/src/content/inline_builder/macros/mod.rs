@@ -1909,7 +1909,7 @@ mod tests {
             &parser,
             Span::new(source),
             CatalogedAnchors::All,
-            SpelledAnchors::scan(source),
+            SpelledAnchors::scan(source, Span::new(source)),
         );
 
         let catalog = parser.catalog();
@@ -1944,7 +1944,7 @@ mod tests {
             &builder_parser,
             Span::new(source),
             CatalogedAnchors::All,
-            SpelledAnchors::scan(source),
+            SpelledAnchors::scan(source, Span::new(source)),
         );
 
         // Frozen at the last differentially-verified parity, like every other
@@ -2000,7 +2000,7 @@ mod tests {
             &builder_parser,
             Span::new(source),
             CatalogedAnchors::All,
-            SpelledAnchors::scan(source),
+            SpelledAnchors::scan(source, Span::new(source)),
         );
 
         let builder_warnings = builder_parser

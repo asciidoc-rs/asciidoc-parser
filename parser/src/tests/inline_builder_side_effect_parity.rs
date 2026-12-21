@@ -491,7 +491,7 @@ fn side_effects_with(
         &builder_parser,
         Span::new(source),
         CatalogedAnchors::All,
-        SpelledAnchors::scan(source),
+        SpelledAnchors::scan(source, Span::new(source)),
     );
 
     (frozen(config, source), snapshot(&builder_parser))

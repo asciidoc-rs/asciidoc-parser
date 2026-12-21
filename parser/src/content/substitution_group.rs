@@ -415,7 +415,7 @@ impl SubstitutionGroup {
         let spelled = match cataloged {
             CatalogedAnchors::Nothing => SpelledAnchors::default(),
             CatalogedAnchors::All | CatalogedAnchors::ListItemText { .. } => {
-                SpelledAnchors::scan(&value)
+                SpelledAnchors::scan(&value, content.original())
             }
         };
 

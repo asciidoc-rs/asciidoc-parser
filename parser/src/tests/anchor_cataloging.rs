@@ -58,6 +58,13 @@ fn assert_catalog(source: &str, ids: &[&str], warnings: &[WarningKind]) -> Docum
     doc
 }
 
+/// The reference text `doc` catalogs `id` with.
+fn reftext<'a>(doc: &'a Document, id: &str) -> Option<&'a str> {
+    doc.catalog()
+        .entry(id)
+        .and_then(|entry| entry.reftext.as_deref())
+}
+
 /// Asserts that `doc` renders an anchor for each of `ids`, in document order,
 /// somewhere in its blocks' rendered content.
 #[track_caller]
@@ -348,12 +355,68 @@ mod attribute_reference {
         // itself is written out.
         let doc = assert_catalog(":r: Ref\n\na [[x,{r}]]b\n\n<<x>>", &["x"], &[]);
         assert_renders(&doc, &["x"]);
+        assert_eq!(reftext(&doc, "x"), Some("Ref"));
+    }
 
-        assert_eq!(
-            doc.catalog()
-                .entry("x")
-                .and_then(|entry| entry.reftext.as_deref()),
-            Some("Ref")
+    #[test]
+    fn beside_the_same_anchor_with_other_reference_text() {
+        // Which of the two is cataloged shows in its reference text: the one
+        // written out, wherever the reference falls.
+        for source in [
+            ":a: [[x,Wrong]]v\n\nb {a} [[x,Right]]\n\n<<x>>",
+            ":a: [[x,Wrong]]v\n\nb [[x,Right]] {a}\n\n<<x>>",
+        ] {
+            let doc = assert_catalog(source, &["x"], &[]);
+            assert_eq!(reftext(&doc, "x"), Some("Right"), "{source:?}");
+        }
+    }
+
+    #[test]
+    fn list_item_text_beside_the_same_anchor_on_its_first_line() {
+        // The anchor written on the first line is not cataloged, and the one
+        // the reference adds below it is not either.
+        assert_catalog(
+            ":a: [[x]]v\n\n* text [[x]]\n{a}\n\n<<x>>",
+            &[],
+            &[unresolved("x")],
+        );
+
+        // One that leads the first line is.
+        assert_catalog(":a: [[x]]v\n\n* [[x]]text\n{a}\n\n<<x>>", &["x"], &[]);
+    }
+}
+
+/// A content whose text is not a verbatim slice of its source, here a
+/// paragraph or a list item's text that a comment line was dropped from. Its
+/// anchors are located only at the whole content, so they are matched to the
+/// anchors its text spells by id, in order, rather than by where they are.
+mod text_not_verbatim {
+    use super::*;
+
+    #[test]
+    fn repeated_anchor() {
+        assert_catalog("a [[x]]\n// c\nb [[x]]", &["x"], &[duplicate("x")]);
+    }
+
+    #[test]
+    fn beside_the_same_anchor_from_a_reference() {
+        assert_catalog(":a: [[x]]v\n\na [[x]]\n// c\nb {a}\n\n<<x>>", &["x"], &[]);
+    }
+
+    #[test]
+    fn list_item_text_beside_the_same_anchor_on_its_first_line() {
+        // The first line's anchor is left out, but it still stands for the
+        // anchor spelled there, so the reference's below it is left out too.
+        assert_catalog(
+            ":a: [[x]]v\n\n* text [[x]]\n// c\n{a}\n\n<<x>>",
+            &[],
+            &[unresolved("x")],
+        );
+
+        assert_catalog(
+            ":a: [[x]]v\n\n* text\n// c\n[[x]] {a}\n\n<<x>>",
+            &["x"],
+            &[],
         );
     }
 }
@@ -447,5 +510,27 @@ mod deliberate_divergence {
         // both.
         let doc = assert_catalog("a [[p1]][[p2]]b\n\n<<p2>>", &["p1", "p2"], &[]);
         assert_renders(&doc, &["p1", "p2"]);
+    }
+}
+
+/// Where this crate does not yet match Asciidoctor. The value pinned here is
+/// the crate's own, not Asciidoctor's, so that a change to it shows.
+mod known_gap {
+    use super::*;
+
+    #[test]
+    fn reference_ahead_of_the_same_anchor_in_a_text_not_verbatim() {
+        // Matched by order, the reference's anchor comes first, so it stands
+        // for the one written out and is cataloged in its place, with its
+        // reference text. Asciidoctor catalogs `x` with `Right`, as this crate
+        // does when the text is verbatim
+        // (`attribute_reference::beside_the_same_anchor_with_other_reference_text`).
+        let doc = assert_catalog(
+            ":a: [[x,Wrong]]v\n\na {a} [[x,Right]]\n// c\nb\n\n<<x>>",
+            &["x"],
+            &[],
+        );
+
+        assert_eq!(reftext(&doc, "x"), Some("Wrong"));
     }
 }

@@ -187,8 +187,8 @@ static INLINE_ANCHOR_SCAN: LazyLock<Regex> = LazyLock::new(|| {
     .unwrap()
 });
 
-/// The ids of the inline anchors spelled in a content's own text, before any
-/// substitution, each with the number of times it occurs there.
+/// The inline anchors spelled in a content's own text, before any
+/// substitution.
 ///
 /// Asciidoctor catalogs a paragraph's anchors by scanning its raw lines
 /// ([`INLINE_ANCHOR_SCAN`]), not by reading what they convert to. So an anchor
@@ -197,17 +197,43 @@ static INLINE_ANCHOR_SCAN: LazyLock<Regex> = LazyLock::new(|| {
 /// is assembled from a reference (`[[{name}]]`).
 ///
 /// This crate registers anchors from the built tree instead, which holds both
-/// kinds, so [`apply_ref_side_effects`] registers a tree anchor only if its id
-/// is spelled here, and spends one occurrence each time. The count keeps an id
-/// that a reference repeats from being registered twice: `[[a]]x {a}` registers
-/// `a` once, with no duplicate-id warning, as Asciidoctor does.
-#[derive(Debug, Default)]
-pub(crate) struct SpelledAnchors {
-    counts: HashMap<String, usize>,
+/// kinds, so [`apply_ref_side_effects`] registers a tree anchor only if it
+/// [`take`](Self::take)s one of the anchors spelled here, and each of those
+/// can be taken once. How a tree anchor is matched to one depends on the text:
+///
+/// - When the text is its content's source verbatim, a tree anchor is located
+///   at its own text, so it is the anchor spelled exactly where it is located,
+///   if one is. One that came from a reference is located at the reference,
+///   where none is. So `b {a} [[x,Right]]`, where `:a: [[x,Wrong]]v`, registers
+///   `x` with the reference text `Right`, as Asciidoctor does.
+/// - Otherwise (lines that lost their indent, a comment line dropped from a
+///   paragraph, a CRLF source) every tree anchor is located at the whole
+///   content, which does not say where it came from. Then each tree anchor
+///   stands for the next anchor spelled with its id, in order, and once those
+///   run out the rest are not registered. That still keeps `[[a]]x {a}` from
+///   registering `a` twice. But when a reference brings in an anchor with the
+///   same id as one spelled after it, it is the reference's anchor that is
+///   registered, which only a verbatim text can tell apart.
+#[derive(Debug)]
+pub(crate) enum SpelledAnchors {
+    /// A verbatim text: the id of each anchor it spells, by the absolute byte
+    /// offset in the document source where the anchor starts.
+    Located(HashMap<usize, String>),
+
+    /// Any other text: the number of anchors it spells with each id.
+    Counted(HashMap<String, usize>),
+}
+
+impl Default for SpelledAnchors {
+    /// Spells no anchor at all.
+    fn default() -> Self {
+        Self::Counted(HashMap::new())
+    }
 }
 
 impl SpelledAnchors {
-    /// Scans `text`, a content's text before any substitution.
+    /// Scans `text`, a content's text before any substitution, read from
+    /// `source`, the content's own span.
     ///
     /// As in `InlineAnchorScanRx`, an anchor that follows a backslash is
     /// escaped and not spelled, and neither is a shorthand that follows a `[`:
@@ -220,8 +246,8 @@ impl SpelledAnchors {
     /// catalogs `a` but not `b`, though it renders both. This is a side effect
     /// of how the pattern is written, so it is not copied here: the character
     /// is looked at without being consumed, and both are spelled.
-    pub(crate) fn scan(text: &str) -> Self {
-        let mut counts: HashMap<String, usize> = HashMap::new();
+    pub(crate) fn scan(text: &str, source: Span<'_>) -> Self {
+        let mut anchors = Vec::new();
 
         // Asciidoctor's own pre-check, which also spares most contents the
         // scan.
@@ -247,26 +273,52 @@ impl SpelledAnchors {
                     continue;
                 }
 
-                *counts.entry(id.as_str().to_owned()).or_default() += 1;
+                anchors.push((start, id.as_str().to_owned()));
             }
         }
 
-        Self { counts }
+        if text == source.data() {
+            Self::Located(
+                anchors
+                    .into_iter()
+                    .map(|(start, id)| (source.byte_offset() + start, id))
+                    .collect(),
+            )
+        } else {
+            let mut counts: HashMap<String, usize> = HashMap::new();
+
+            for (_, id) in anchors {
+                *counts.entry(id).or_default() += 1;
+            }
+
+            Self::Counted(counts)
+        }
     }
 
-    /// Spends one occurrence of `id`, reporting whether there was one to spend.
-    fn take(&mut self, id: &str) -> bool {
-        let Some(count) = self.counts.get_mut(id) else {
-            return false;
-        };
+    /// Takes the spelled anchor that `anchor`, a node of the tree built from
+    /// the text, stands for, reporting whether there was one to take.
+    ///
+    /// In a verbatim text, that is the one spelled where `anchor`'s location
+    /// starts. Nothing else in the tree is an anchor located at the first byte
+    /// of one the text spells, so no id has to be compared.
+    fn take(&mut self, anchor: &Anchor<'_>) -> bool {
+        match self {
+            Self::Located(located) => located.remove(&anchor.location.byte_offset()).is_some(),
 
-        *count -= 1;
+            Self::Counted(counts) => {
+                let Some(count) = counts.get_mut(&*anchor.id) else {
+                    return false;
+                };
 
-        if *count == 0 {
-            self.counts.remove(id);
+                *count -= 1;
+
+                if *count == 0 {
+                    counts.remove(&*anchor.id);
+                }
+
+                true
+            }
         }
-
-        true
     }
 }
 
@@ -820,9 +872,9 @@ fn structural_anchor_reftext<'src>(
 /// warning is likewise raised only for an anchor that is registered.
 ///
 /// `spelled` holds the anchors the content's own text spells before any
-/// substitution, and an inline anchor is registered only if `spelled` holds
-/// its id (see [`SpelledAnchors`]): one that reached the tree through an
-/// attribute reference is not.
+/// substitution, and an inline anchor is registered only if it is one of them
+/// (see [`SpelledAnchors`]): one that reached the tree through an attribute
+/// reference is not.
 ///
 /// Recurses into every container an anchor can be nested inside —
 /// [`Styled`](InlineNode::Styled), [`Ref`](InlineNode::Ref),
@@ -1003,7 +1055,7 @@ fn holds_line_feed(node: &InlineNode<'_>, source: Span<'_>) -> bool {
 }
 
 /// The walk [`apply_ref_side_effects`] performs, registering each anchor `walk`
-/// takes, and only while `spelled` holds its id.
+/// takes that is one `spelled` holds.
 fn register_refs<'a, 'src>(
     nodes: &'a [InlineNode<'src>],
     parser: &Parser,
@@ -1016,13 +1068,21 @@ fn register_refs<'a, 'src>(
             InlineNode::Anchor(anchor) => {
                 // A bibliography anchor registers under its own [`RefType`],
                 // from its own earlier pass (see
-                // [`apply_biblio_side_effects`]), so it is skipped here.
-                // `spelled` is asked last, so that only an anchor this walk
-                // registers spends an occurrence of its id.
+                // [`apply_biblio_side_effects`]), so it is skipped here, and
+                // the text spells neither it nor the inner `[[id]]` of a
+                // `[[[id]]]`.
+                //
+                // `spelled` is asked before `walk`, so every other anchor takes
+                // the spelled one it stands for, whether or not `walk` then
+                // registers it. Where anchors are matched in order, one that
+                // `walk` leaves out (the first line of a list item's text) must
+                // still use up its own: otherwise it is passed on to an anchor
+                // that came from a reference further on (`{a}` on the next
+                // line), which would be registered in its place.
                 if !anchor.is_bibliography
                     && !is_bibliography_inner(anchor, source)
+                    && spelled.take(anchor)
                     && walk.registers(anchor)
-                    && spelled.take(&anchor.id)
                 {
                     let reftext = anchor_reftext_string(anchor, parser);
 
@@ -2447,6 +2507,8 @@ mod tests {
 
     // ---- `apply_ref_side_effects` -------
 
+    use std::collections::HashMap;
+
     use super::{CatalogedAnchors, SpelledAnchors, apply_ref_side_effects};
     use crate::{content::inline_builder::build, document::RefType, warnings::WarningKind};
 
@@ -2467,7 +2529,7 @@ mod tests {
             &parser,
             Span::new(source),
             CatalogedAnchors::All,
-            SpelledAnchors::scan(source),
+            SpelledAnchors::scan(source, Span::new(source)),
         );
 
         let catalog = parser.catalog();
@@ -2486,7 +2548,7 @@ mod tests {
             &parser,
             Span::new(source),
             CatalogedAnchors::All,
-            SpelledAnchors::scan(source),
+            SpelledAnchors::scan(source, Span::new(source)),
         );
 
         let catalog = parser.catalog();
@@ -2508,7 +2570,7 @@ mod tests {
             &parser,
             Span::new(source),
             CatalogedAnchors::All,
-            SpelledAnchors::scan(source),
+            SpelledAnchors::scan(source, Span::new(source)),
         );
         let warnings = parser.drain_substitution_warnings_since(before);
 
@@ -2542,7 +2604,7 @@ mod tests {
             &parser,
             Span::new(source),
             CatalogedAnchors::All,
-            SpelledAnchors::scan(source),
+            SpelledAnchors::scan(source, Span::new(source)),
         );
 
         assert_eq!(parser.catalog().ids().count(), 0);
@@ -2562,7 +2624,7 @@ mod tests {
             &parser,
             Span::new(source),
             CatalogedAnchors::All,
-            SpelledAnchors::scan(source),
+            SpelledAnchors::scan(source, Span::new(source)),
         );
 
         assert_eq!(parser.substitution_warnings_len(), before);
@@ -2584,7 +2646,7 @@ mod tests {
             &parser,
             Span::new(source),
             CatalogedAnchors::All,
-            SpelledAnchors::scan(source),
+            SpelledAnchors::scan(source, Span::new(source)),
         );
 
         assert!(!parser.catalog().contains_id("id"));
@@ -2626,7 +2688,7 @@ mod tests {
             &parser,
             Span::new(source),
             CatalogedAnchors::All,
-            SpelledAnchors::scan(source),
+            SpelledAnchors::scan(source, Span::new(source)),
         );
 
         assert!(
@@ -2646,7 +2708,7 @@ mod tests {
             &parser,
             Span::new(source),
             cataloged,
-            SpelledAnchors::scan(source),
+            SpelledAnchors::scan(source, Span::new(source)),
         );
 
         parser.catalog().ids().map(str::to_owned).collect()
@@ -2657,34 +2719,71 @@ mod tests {
         below_first_line: true,
     };
 
+    /// The anchors a scan finds in `text`, read verbatim from `source`, by
+    /// where each starts.
+    fn located(text: &str, source: Span<'_>) -> Vec<(usize, String)> {
+        let SpelledAnchors::Located(located) = SpelledAnchors::scan(text, source) else {
+            panic!("{text:?} is its source's own text");
+        };
+
+        let mut located: Vec<_> = located.into_iter().collect();
+        located.sort();
+        located
+    }
+
     #[test]
-    fn spelled_anchors_counts_each_written_anchor() {
-        let mut spelled = SpelledAnchors::scan(
-            "[[a]] [[a,Ref]] anchor:b[] anchor:c[x\\]y]\n[[d]][[e]]anchor:f[] [[g ]]",
+    fn spelled_anchors_locates_each_anchor_a_verbatim_text_spells() {
+        let source = "[[a]] [[a,Ref]] anchor:b[] anchor:c[x\\]y]\n[[d]][[e]]anchor:f[] [[g ]]";
+
+        assert_eq!(
+            located(source, Span::new(source)),
+            [
+                (0, "a"),
+                (6, "a"),
+                (16, "b"),
+                (27, "c"),
+                (42, "d"),
+                (47, "e"),
+                (52, "f"),
+                (63, "g")
+            ]
+            .map(|(at, id)| (at, id.to_owned()))
         );
 
-        for id in ["a", "a", "b", "c", "d", "e", "f", "g"] {
-            assert!(spelled.take(id), "{id} is spelled");
-        }
+        // Where an anchor starts in the document, not in the text.
+        assert_eq!(
+            located("[[a]]", Span::new("x [[a]]").slice(2..7)),
+            [(2, "a".to_owned())]
+        );
+    }
 
-        // Each occurrence is spent once.
-        assert!(!spelled.take("a"));
-        assert!(spelled.counts.is_empty(), "{spelled:?}");
+    #[test]
+    fn spelled_anchors_counts_the_anchors_any_other_text_spells() {
+        // A text that is not its source's own, such as one a comment line was
+        // dropped from, says only how many times it spells each id.
+        let source = Span::new("[[a]] anchor:b[]\n// [[c]]\n[[a]]");
+
+        let SpelledAnchors::Counted(counts) =
+            SpelledAnchors::scan("[[a]] anchor:b[]\n[[a]]", source)
+        else {
+            panic!("the text is not its source's own");
+        };
+
+        assert_eq!(
+            counts,
+            HashMap::from([("a".to_owned(), 2), ("b".to_owned(), 1)])
+        );
     }
 
     #[test]
     fn spelled_anchors_skips_an_escaped_or_bracketed_anchor() {
         // An escaped anchor, of either spelling, and the inner `[[id]]` of a
         // `[[[id]]]` are not spelled; a macro may follow a `[`.
-        let mut spelled = SpelledAnchors::scan("\\[[a]] \\anchor:b[] [[[c]]] [anchor:d[]");
-
-        assert!(!spelled.take("a"));
-        assert!(!spelled.take("b"));
-        assert!(!spelled.take("c"));
-        assert!(spelled.take("d"));
+        let source = "\\[[a]] \\anchor:b[] [[[c]]] [anchor:d[]";
+        assert_eq!(located(source, Span::new(source)), [(28, "d".to_owned())]);
 
         // A text with neither spelling is not scanned at all.
-        assert!(SpelledAnchors::scan("{a} [x]").counts.is_empty());
+        assert_eq!(located("{a} [x]", Span::new("{a} [x]")), []);
     }
 
     #[test]
@@ -2766,7 +2865,7 @@ mod tests {
             &parser,
             Span::new(source),
             LIST_ITEM_TEXT,
-            SpelledAnchors::scan(source),
+            SpelledAnchors::scan(source, Span::new(source)),
         );
         let warnings = parser.drain_substitution_warnings_since(before);
 
@@ -2810,14 +2909,16 @@ mod tests {
         let mut nodes = build_with(Span::new(source), &parser);
         nodes.push(reference);
 
-        // The `Ref` was built by hand from text of its own, so the text that
-        // stands for the whole content spells its anchor too.
+        // The `Ref` was built by hand from text of its own, located nowhere in
+        // `source`, so the text that stands for the whole content spells its
+        // anchor too. Not being `source`'s own, that text has its anchors
+        // matched by id rather than by where they are.
         apply_ref_side_effects(
             &nodes,
             &parser,
             Span::new(source),
             CatalogedAnchors::All,
-            SpelledAnchors::scan(&format!("{source} [[nested]]")),
+            SpelledAnchors::scan(&format!("{source} [[nested]]"), Span::new(source)),
         );
 
         assert_eq!(
@@ -2862,7 +2963,7 @@ mod tests {
                 &builder_parser,
                 Span::new(fixture),
                 CatalogedAnchors::All,
-                SpelledAnchors::scan(fixture),
+                SpelledAnchors::scan(fixture, Span::new(fixture)),
             );
 
             assert_eq!(
@@ -3249,7 +3350,7 @@ mod tests {
                 &builder_parser,
                 Span::new(fixture),
                 CatalogedAnchors::All,
-                SpelledAnchors::scan(fixture),
+                SpelledAnchors::scan(fixture, Span::new(fixture)),
             );
 
             let entries = {
@@ -3312,7 +3413,7 @@ mod tests {
             &parser,
             Span::new(source),
             CatalogedAnchors::All,
-            SpelledAnchors::scan(source),
+            SpelledAnchors::scan(source, Span::new(source)),
         );
 
         assert_eq!(parser.substitution_warnings_len(), before);
