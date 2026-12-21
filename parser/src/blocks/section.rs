@@ -1,4 +1,4 @@
-use std::{collections::HashSet, fmt, sync::LazyLock};
+use std::{fmt, sync::LazyLock};
 
 use regex::Regex;
 
@@ -397,9 +397,9 @@ impl<'src> SectionBlock<'src> {
         // there is nothing left for either to resolve. A title carrying one,
         // when this section is about to auto-generate its own id, is instead
         // resolved *now*, against the catalog as it currently stands —
-        // recursively demanding (and permanently freezing) any *earlier*
-        // title it depends on, exactly the eager conversion Asciidoctor
-        // performs at this same point to build the id string. This section's
+        // demanding (and permanently freezing) any *earlier* title it depends
+        // on, exactly the eager conversion Asciidoctor performs at this same
+        // point to build the id string. This section's
         // *own* result is used only for that string (and, below, as a
         // provisional catalog reference text) — never frozen itself; see
         // `title_freeze`'s own "It is the target, never the demander"
@@ -410,11 +410,7 @@ impl<'src> SectionBlock<'src> {
             .then_some(recomputable_title.as_ref())
             .flatten()
         {
-            Some(node) => {
-                title_freeze::resolve_now(node, parser, &mut HashSet::new())
-                    .0
-                    .rendered
-            }
+            Some(node) => title_freeze::resolve_now(node, parser).0.rendered,
             None => fold_reference_text(
                 section_title.inlines(),
                 &*parser.renderer,

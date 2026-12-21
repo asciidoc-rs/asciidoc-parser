@@ -2780,6 +2780,130 @@ mod tests {
             );
         }
 
+        // A reference in the title to the document itself takes the title,
+        // converted for that link text, which shows the reference in brackets.
+        // Asciidoctor caches the title's own conversion over that one.
+
+        #[test]
+        fn a_reference_to_the_document_id_in_its_title_shows_the_title() {
+            let doc = Parser::default().parse("[#top]\n= Title <<top>>");
+
+            assert_eq!(
+                doc.header().title(),
+                Some(r##"Title <a href="#top">Title [top]</a>"##)
+            );
+            assert_eq!(
+                doc.doctitle_sanitized().as_deref(),
+                Some("Title Title [top]")
+            );
+        }
+
+        #[test]
+        fn a_reference_to_the_whole_document_in_its_title_shows_the_title() {
+            let doc = Parser::default().parse("= Doc <<#>>\n\nSee <<#>>.");
+
+            assert_eq!(
+                doc.header().title(),
+                Some(r##"Doc <a href="#">Doc [^top]</a>"##)
+            );
+            assert_eq!(
+                rendered_paragraphs(&doc),
+                [r##"See <a href="#">Doc Doc [^top]</a>."##]
+            );
+        }
+
+        #[test]
+        fn a_second_reference_to_the_document_in_its_title_takes_the_same_text() {
+            let doc = Parser::default().parse("= Doc <<#>> <<#>>");
+
+            assert_eq!(
+                doc.header().title(),
+                Some(
+                    r##"Doc <a href="#">Doc [^top] [^top]</a> <a href="#">Doc [^top] [^top]</a>"##
+                )
+            );
+        }
+
+        #[test]
+        fn both_references_to_the_document_in_its_title_take_the_same_text() {
+            let doc = Parser::default().parse("[#top]\n= Doc <<#>> and <<top>>");
+
+            assert_eq!(
+                doc.header().title(),
+                Some(
+                    r##"Doc <a href="#">Doc [^top] and [top]</a> and <a href="#top">Doc [^top] and [top]</a>"##
+                )
+            );
+        }
+
+        #[test]
+        fn a_reference_to_the_document_in_its_title_shows_its_reftext() {
+            let doc = Parser::default().parse("[reftext=R]\n= Doc <<#>>");
+
+            assert_eq!(doc.header().title(), Some(r##"Doc <a href="#">R</a>"##));
+        }
+
+        // A title the document title references is converted for that link
+        // text, so the references *it* holds are bracketed, in the document
+        // title and in its own heading alike.
+
+        #[test]
+        fn a_chain_two_deep_through_the_title_shows_the_inner_reference_in_brackets() {
+            let doc = Parser::default()
+                .parse("= Doc <<s1>> <<s2>>\n\n[#s1]\n== First\n\n[#s2]\n=== Nested <<s1>>");
+
+            assert_eq!(
+                doc.header().title(),
+                Some(r##"Doc <a href="#s1">First</a> <a href="#s2">Nested [s1]</a>"##)
+            );
+            assert_eq!(
+                section_titles(&doc),
+                [
+                    (Some("s1"), "First"),
+                    (Some("s2"), r##"Nested <a href="#s1">[s1]</a>"##),
+                ]
+            );
+        }
+
+        #[test]
+        fn what_shows_the_title_shows_the_inner_reference_in_brackets() {
+            let doc = Parser::default()
+                .parse("= Doc <<s2>>\n\nSee <<#>>.\n\n[#s1]\n== First\n\n[#s2]\n== S2 <<s1>>");
+
+            assert_eq!(
+                doc.header().title(),
+                Some(r##"Doc <a href="#s2">S2 [s1]</a>"##)
+            );
+            assert_eq!(
+                rendered_paragraphs(&doc),
+                [r##"See <a href="#">Doc S2 [s1]</a>."##]
+            );
+            assert_eq!(
+                section_titles(&doc)[1],
+                (Some("s2"), r##"S2 <a href="#s1">[s1]</a>"##)
+            );
+        }
+
+        #[test]
+        fn a_later_reference_to_the_document_id_takes_the_title_as_first_converted() {
+            let doc = Parser::default().parse(
+                "[#top]\n= Doc <<s1>>\n\n[#s1]\n== First <<s2>>\n\n[#s2]\n== Second\n\n[#c]\n== C <<top>>",
+            );
+
+            assert_eq!(
+                doc.header().title(),
+                Some(r##"Doc <a href="#s1">First [s2]</a>"##)
+            );
+            assert_eq!(
+                section_titles(&doc),
+                [
+                    (Some("s1"), r##"First <a href="#s2">[s2]</a>"##),
+                    (Some("s2"), "Second"),
+                    (Some("c"), r##"C <a href="#top">Doc First [s2]</a>"##),
+                ]
+            );
+        }
+
         #[test]
         fn a_section_id_generated_from_the_title_freezes_it() {
             // The section's ID is generated while the document is parsed,

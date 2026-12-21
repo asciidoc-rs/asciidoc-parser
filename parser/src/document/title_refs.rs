@@ -8,17 +8,37 @@
 //! its own: it would resolve every title's cross-references independently,
 //! against each target's *parse-time* reference text.
 //!
-//! This pass mirrors Asciidoctor, which converts each title exactly once, in
-//! document order, and caches the result. While a title is being converted, a
-//! cross-reference back to a title that is *already being converted* (a cycle)
-//! falls back to the bracketed `[id]` form rather than recursing forever. When
-//! a resolved reference text is spliced into another reference as its link
-//! text, any nested anchor is dropped (handled in the renderer's
+//! This pass mirrors Asciidoctor, which converts each title once, the first
+//! time anything needs it, and caches the result. A title is needed for its own
+//! heading, in document order, and as the link text of a cross-reference to
+//! it. When a resolved reference text is spliced into another reference as its
+//! link text, any nested anchor is dropped (handled in the renderer's
 //! `render_xref`).
 //!
-//! The result is that a title's rendered form and the reference text every
-//! other reference sees for it are computed together, with cycles broken the
-//! same way Asciidoctor breaks them.
+//! # Link text taken from a title
+//!
+//! Asciidoctor's HTML converter works out a cross-reference's link text from
+//! its target's title under a guard (`@resolving_xref`). While that guard is
+//! set, every cross-reference the converter meets shows its target in brackets
+//! (`[id]`, or `[^top]` for the document as a whole) unless it supplies text of
+//! its own. This happens whether the target is known or not, and the
+//! converter does not follow it further. So a title converted to serve as link
+//! text shows each of its own references bracketed, and since the title is
+//! cached as it was first converted, its own heading does too:
+//!
+//! - `[#a]` `== A <<s2>>`, `[#s1]` `== First`, `[#s2]` `=== Nested <<s1>>`
+//!   gives `A <a href="#s2">Nested [s1]</a>` and, for `s2`'s own heading,
+//!   `Nested <a href="#s1">[s1]</a>`. `a`'s heading is converted first and
+//!   converts `s2`'s title for its link text.
+//! - `[#s]` `== Title <<s>>` gives `Title <a href="#s">Title [s]</a>`. The
+//!   heading converts its own title for its link text, under the guard, and
+//!   then caches the heading's own conversion over it.
+//!
+//! [`TitlePass::compute`] does the same. A title computed for its own heading
+//! computes each title it references for that reference's link text, which
+//! brackets every reference *that* title holds. Its memo holds whichever
+//! conversion came first. No title is followed more than one reference deep,
+//! so a cycle needs no special case.
 //!
 //! # The document title
 //!
@@ -37,7 +57,7 @@
 //! converted, and cached, the document title by the time it converts any of
 //! them.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 use crate::{
     HasSpan, Span,
@@ -91,6 +111,17 @@ impl DocumentReference {
     /// document's `reftext`).
     pub(crate) fn shows_title(&self, derived: &DerivedReference) -> bool {
         derived.href == "#" && self.self_reference_text.as_deref() == Some(derived.text.as_str())
+    }
+
+    /// Whether `derived`, met in the document title itself, is the
+    /// destination of a reference to the document as a whole that shows the
+    /// title.
+    ///
+    /// Such a reference is parsed before the title it shows exists, so it was
+    /// given the text for a document with no title (`[^top]`), not the title
+    /// as parsed. It is recognized by its destination alone.
+    pub(crate) fn shows_title_within_title(&self, derived: &DerivedReference) -> bool {
+        derived.href == "#" && self.self_reference_text.is_some()
     }
 }
 
@@ -253,9 +284,6 @@ pub(crate) struct TitlePass<'src> {
     /// Each node's resolution, once computed (or seeded from a frozen one).
     memo: Vec<Option<Resolution>>,
 
-    /// Which nodes are being computed, further up the recursion.
-    in_progress: Vec<bool>,
-
     /// What a reference to the document is recognized by, when the first
     /// node is the document title.
     document: Option<DocumentReference>,
@@ -323,6 +351,12 @@ impl<'src> TitlePass<'src> {
         // catalog, so this is the one hook this pass needs to install the
         // frozen answer everywhere that answer belongs — the title's own final
         // rendering as much as any other reference to it.
+        //
+        // Only the first node with an ID owns it, as in `Coordination`'s
+        // `id_to_node`: a later section that repeats the ID was rejected as a
+        // duplicate, and its title is its own.
+        let mut seeded_ids: HashSet<&str> = HashSet::new();
+
         let memo: Vec<Option<Resolution>> = nodes
             .iter()
             .enumerate()
@@ -332,6 +366,7 @@ impl<'src> TitlePass<'src> {
                 } else {
                     node.map_id
                         .as_deref()
+                        .filter(|id| seeded_ids.insert(id))
                         .and_then(|id| frozen_titles.resolution(id))
                         .cloned()
                 }
@@ -365,12 +400,9 @@ impl<'src> TitlePass<'src> {
             }
         }
 
-        let in_progress = vec![false; nodes.len()];
-
         Self {
             nodes,
             memo,
-            in_progress,
             document,
         }
     }
@@ -397,14 +429,7 @@ impl<'src> TitlePass<'src> {
         );
 
         if let Some((_, node)) = coordination.document {
-            Self::compute(
-                &coordination,
-                0,
-                node,
-                &mut self.memo,
-                &mut self.in_progress,
-                warnings,
-            );
+            Self::compute(&coordination, 0, node, &mut self.memo, false, warnings);
         }
 
         // The first node's resolution, when it is the document title's.
@@ -439,15 +464,10 @@ impl<'src> TitlePass<'src> {
             renderer,
         );
 
+        // Each title is computed for its own heading here, unless something
+        // already computed it: a title before it, for a reference's link text.
         for (index, node) in self.nodes.iter().enumerate() {
-            Self::compute(
-                &coordination,
-                index,
-                node,
-                &mut self.memo,
-                &mut self.in_progress,
-                warnings,
-            );
+            Self::compute(&coordination, index, node, &mut self.memo, false, warnings);
         }
 
         // The document title, if it is a node, was installed by
@@ -617,18 +637,29 @@ impl<'src> TitlePass<'src> {
     /// Computes (and memoizes) the resolved rendering of `node`, the title at
     /// `index`.
     ///
-    /// A cross-reference in the title whose target is itself a referenceable
-    /// title renders that target's resolved title (recursively), unless the
-    /// target is currently being computed — a cycle — in which case its link
-    /// text falls back to the bracketed `[target]` form, exactly as Asciidoctor
-    /// breaks the cycle. The nested anchor that results when a resolved title
-    /// is used as link text is dropped by the renderer.
+    /// `resolving_xref` says what the title is computed for, as Asciidoctor's
+    /// converter guard of that name does (see the module docs):
+    ///
+    /// - `false`, for its own heading. A cross-reference in it whose target is
+    ///   itself a referenceable title takes that target's title as its link
+    ///   text, computed with `resolving_xref` set unless it is memoized
+    ///   already.
+    /// - `true`, for another reference's link text. Every cross-reference in it
+    ///   that supplies no text of its own shows its target in brackets (see
+    ///   [`resolved_while_resolving_xref`]), and no target is computed in turn.
+    ///
+    /// The first computation of a title is memoized and returned from then on.
+    /// A title that references itself is the one case computed twice: its
+    /// heading's computation computes it for the reference's link text, and
+    /// then memoizes its own result over that one, as Asciidoctor's
+    /// `@converted_title ||=` does. The nested anchor that results when a
+    /// resolved title is used as link text is dropped by the renderer.
     fn compute(
         coordination: &Coordination<'_, 'src>,
         index: usize,
         node: &TitleNode<'src>,
         memo: &mut [Option<Resolution>],
-        in_progress: &mut [bool],
+        resolving_xref: bool,
         warnings: &mut ReferenceWarnings<'src>,
     ) -> String {
         if let Some(Some(resolution)) = memo.get(index) {
@@ -643,9 +674,9 @@ impl<'src> TitlePass<'src> {
             renderer,
         } = coordination;
 
-        if let Some(flag) = in_progress.get_mut(index) {
-            *flag = true;
-        }
+        // The targets this title cannot resolve. They are reported once the
+        // title is computed, and only by its first computation.
+        let mut unresolved: Vec<String> = Vec::new();
 
         let mut block = node.block.clone();
         let mut footnote = node.footnote.clone();
@@ -666,10 +697,13 @@ impl<'src> TitlePass<'src> {
             });
 
             // Explicit link text is used verbatim, so a target that only
-            // supplies its own reference text need not be consulted (and cannot
-            // start a cycle). Empty explicit text (`<<id,>>`) is treated as
-            // absent.
+            // supplies its own reference text need not be consulted. Empty
+            // explicit text (`<<id,>>`) is treated as absent.
             let has_explicit_text = xref.provided_text.as_deref().is_some_and(|t| !t.is_empty());
+
+            if resolving_xref {
+                resolved = resolved_while_resolving_xref(xref, resolved, catalog);
+            }
 
             // The resolver is authoritative: only a reference it resolved is
             // eligible for local title text, and then only when its destination
@@ -684,69 +718,51 @@ impl<'src> TitlePass<'src> {
             // replaces text that is absent or that merely echoes the catalog's
             // frozen (parse-time) reference text — the stale value this pass
             // exists to correct.
-            if !has_explicit_text
+            if !resolving_xref
+                && !has_explicit_text
                 && let Some(reference) = resolved.as_mut()
                 && let Some(target_id) = catalog.same_document_id(&xref.target)
                 && let Some(&(target_index, target_node)) = id_to_node.get(target_id.as_str())
                 && reference.href.strip_prefix('#') == Some(target_id.as_str())
+                && echoes_catalog_reftext(reference, catalog, &target_id)
             {
-                let catalog_reftext = catalog
-                    .entry(&target_id)
-                    .and_then(|entry| entry.reftext.as_deref());
-
-                let resolver_chose_text = reference
-                    .text
-                    .as_deref()
-                    .is_some_and(|text| Some(text) != catalog_reftext);
-
-                if !resolver_chose_text {
-                    // The target's reference text is its own (resolved) title.
-                    // Recurse, unless the target is mid-computation — a cycle —
-                    // in which case its link text is the bracketed fallback.
-                    let target_in_progress =
-                        in_progress.get(target_index).copied().unwrap_or(false);
-
-                    reference.text = if target_in_progress {
-                        None
-                    } else {
-                        Some(Self::compute(
-                            coordination,
-                            target_index,
-                            target_node,
-                            memo,
-                            in_progress,
-                            warnings,
-                        ))
-                    };
-                }
+                // The target's reference text is its own title, computed for
+                // this link text.
+                reference.text = Some(Self::compute(
+                    coordination,
+                    target_index,
+                    target_node,
+                    memo,
+                    true,
+                    warnings,
+                ));
             }
 
             // A reference to the document as a whole that shows the document
             // title is a reference to the first node, the document title. It
             // carries its own destination, which a resolver that claimed the
-            // reference replaces and which is otherwise given the resolved
-            // title, sanitized to plain text as the parsed one was. A cycle
-            // falls back to `[^top]`, as it does in Asciidoctor.
-            if !has_explicit_text
+            // reference replaces and which is otherwise given the title
+            // computed for this link text, sanitized to plain text as the
+            // parsed one was. In the document title itself (the first node),
+            // it is recognized by its destination alone (see
+            // `DocumentReference::shows_title_within_title`).
+            if !resolving_xref
+                && !has_explicit_text
                 && resolved.is_none()
                 && let Some((document, document_node)) = document
-                && xref
-                    .derived
-                    .as_ref()
-                    .is_some_and(|derived| document.shows_title(derived))
+                && xref.derived.as_ref().is_some_and(|derived| {
+                    document.shows_title(derived)
+                        || (index == 0 && document.shows_title_within_title(derived))
+                })
             {
-                let text = if in_progress.first().copied().unwrap_or(false) {
-                    SELF_REFERENCE_FALLBACK_TEXT.to_owned()
-                } else {
-                    sanitize_title(&Self::compute(
-                        coordination,
-                        0,
-                        document_node,
-                        memo,
-                        in_progress,
-                        warnings,
-                    ))
-                };
+                let text = sanitize_title(&Self::compute(
+                    coordination,
+                    0,
+                    document_node,
+                    memo,
+                    true,
+                    warnings,
+                ));
 
                 resolved = Some(ResolvedReference::new("#".to_owned(), Some(text)));
             }
@@ -755,7 +771,7 @@ impl<'src> TitlePass<'src> {
             // derived destination — is an unresolved reference, reported
             // against the title.
             if resolved.is_none() && xref.derived.is_none() {
-                warnings.unresolved(&xref.target, node.source);
+                unresolved.push(xref.target.clone());
             }
 
             xref.resolved = resolved;
@@ -790,9 +806,14 @@ impl<'src> TitlePass<'src> {
                 render_xref_template(&node.template, &block, *renderer, &snapshot.context())
             });
 
-        if let Some(flag) = in_progress.get_mut(index) {
-            *flag = false;
+        // A title that references itself was computed, and its targets
+        // reported, for that reference's link text already.
+        if memo.get(index).is_some_and(Option::is_none) {
+            for target in &unresolved {
+                warnings.unresolved(target, node.source);
+            }
         }
+
         if let Some(slot) = memo.get_mut(index) {
             *slot = Some(Resolution {
                 rendered: rendered.clone(),
@@ -801,5 +822,73 @@ impl<'src> TitlePass<'src> {
             });
         }
         rendered
+    }
+}
+
+/// Whether `reference`'s text is absent or the catalog's reference text for
+/// `id`: the text a reference to `id` shows when the resolver chose none of its
+/// own.
+fn echoes_catalog_reftext(reference: &ResolvedReference, catalog: &Catalog, id: &str) -> bool {
+    let catalog_reftext = catalog.entry(id).and_then(|entry| entry.reftext.as_deref());
+
+    reference
+        .text
+        .as_deref()
+        .is_none_or(|text| Some(text) == catalog_reftext)
+}
+
+/// The destination `xref` takes when it is converted while the link text of
+/// another cross-reference is being worked out from a title: `resolved`, as
+/// the resolver gave it, with its target shown in brackets when the reference
+/// supplies no text of its own. Asciidoctor's HTML converter does this under
+/// its `@resolving_xref` guard (see the module docs). The guard applies to:
+///
+/// - A reference the resolver resolved to its local target (`#id`) with no text
+///   or the catalog's reference text. It shows `[id]`, with the ID the target
+///   resolved to, so a natural reference (`<<Section Title>>`) shows
+///   `[section-id]`. Its signifier is dropped, so no `xrefstyle` applies.
+/// - A reference to the document as a whole that no resolver claimed. It shows
+///   `[^top]`, whether the document has a `reftext` or not.
+///
+/// A reference with text of its own, one the resolver sent elsewhere or gave
+/// text of its own, a reference to another document, and an unresolved one
+/// (which shows `[target]` already) are left as they are.
+///
+/// The parse-time freeze applies this to every title it demands, too (see
+/// [`document::title_freeze`](super::title_freeze)).
+pub(crate) fn resolved_while_resolving_xref(
+    xref: &XrefSegment,
+    resolved: Option<ResolvedReference>,
+    catalog: &Catalog,
+) -> Option<ResolvedReference> {
+    if xref.provided_text.as_deref().is_some_and(|t| !t.is_empty()) {
+        return resolved;
+    }
+
+    match resolved {
+        Some(reference) => {
+            if let Some(id) = catalog.same_document_id(&xref.target)
+                && reference.href.strip_prefix('#') == Some(id.as_str())
+                && echoes_catalog_reftext(&reference, catalog, &id)
+            {
+                Some(ResolvedReference::new(
+                    reference.href,
+                    Some(format!("[{id}]")),
+                ))
+            } else {
+                Some(reference)
+            }
+        }
+
+        None => xref
+            .derived
+            .as_ref()
+            .filter(|derived| derived.href == "#")
+            .map(|_| {
+                ResolvedReference::new(
+                    "#".to_owned(),
+                    Some(SELF_REFERENCE_FALLBACK_TEXT.to_owned()),
+                )
+            }),
     }
 }
