@@ -725,6 +725,30 @@ mod metadata_then_blank_line {
     }
 
     #[test]
+    fn attached_by_a_continuation_then_two_blank_lines_at_the_end() {
+        check_with_ids("* item\n+\n[.r1]\n\n\n", "list(list_item(paragraph(item)))");
+    }
+
+    #[test]
+    fn a_title_below_an_attached_block_at_the_end() {
+        // Nothing follows the blank line, so the title is dropped where it is.
+        check_with_ids(
+            "* item\n+\n----\nx\n----\n.T\n\n",
+            "list(list_item(paragraph(item) listing(x)))",
+        );
+    }
+
+    #[test]
+    fn a_description_list_keeps_both() {
+        // An item of a description list reads on past the blank line, so the
+        // nested list has the role from above it and the ID from below it.
+        check_with_ids(
+            "term::\n[.r1]\n\n[[a1]]\n* nested\n",
+            "list(list_item(list#a1.r1(list_item(paragraph(nested)))))",
+        );
+    }
+
+    #[test]
     fn a_nested_list_below_the_blank_line_keeps_it() {
         // A list item below the blank line continues the item, so the metadata
         // decorates the nested list.
