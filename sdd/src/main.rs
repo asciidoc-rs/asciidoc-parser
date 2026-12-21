@@ -1,9 +1,16 @@
-// Quick and dirty tool to generate spec coverage for asciidoc-parser. Not
-// intended at this time to generalize to any other use case.
-
-// If asciidoc-parser goes well, I may build a more robust version of this at a
-// later time. For now, please excuse the hard-coded settings and other
-// shortcuts taken.
+// Generates spec coverage for asciidoc-parser: which lines of the spec sources
+// (see `SPEC_SOURCES`) the crate's tests verify.
+//
+// A test file under `parser/src/tests` names the spec file it tracks with
+// `track_file!` and reproduces that file's text in `verifies!` and
+// `non_normative!` blocks. This tool compares those blocks with the spec file
+// line by line and prints the result to standard output as JSON that Codecov
+// accepts as a coverage report.
+//
+// CI's "Generate spec coverage" job runs it on every pull request and uploads
+// the output to Codecov. The paths are hard-coded relative to this crate's
+// directory, so run it from there (`cd sdd && cargo run`). It is written for
+// this repository only.
 
 use std::{collections::HashMap, fs, io::BufRead, path::Path};
 
