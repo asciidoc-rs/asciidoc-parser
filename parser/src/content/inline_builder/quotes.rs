@@ -5,6 +5,7 @@ use std::{borrow::Cow, ops::Range, sync::LazyLock};
 use regex::Regex;
 
 use super::{
+    line_map::{self, Line},
     macros::image::{range_has_no_opaque_piece, range_is_verbatim},
     special_chars::Masked,
 };
@@ -404,12 +405,15 @@ impl LevelContext {
 
         let (s, pieces) = build_match_string(nodes, masked);
 
-        // `build_match_string` contributes exactly one [`Piece`] per node, in
-        // order, so the four sequences line up and no lookup is needed.
-        for (((context, piece), node), transparent) in
-            contexts.iter_mut().zip(&pieces).zip(nodes).zip(transparent)
-        {
-            let (InlineNode::Styled(styled), true) = (node, transparent) else {
+        // `build_match_string` contributes exactly one [`Piece`] per span (a
+        // text run can contribute one per line), so each span's piece names
+        // the span.
+        for piece in &pieces {
+            let (Some(InlineNode::Styled(styled)), Some(true), Some(context)) = (
+                nodes.get(piece.node_index),
+                transparent.get(piece.node_index).copied(),
+                contexts.get_mut(piece.node_index),
+            ) else {
                 continue;
             };
 
@@ -1052,7 +1056,23 @@ pub(super) struct Piece {
     /// slice: [`emit_range`] slices the node's *value* instead of its
     /// location, and [`s_to_src`] falls back to the piece's whole node span
     /// (its coarse fallback) rather than a proportional one.
+    ///
+    /// The exception is a multi-line run that lines up with its source line by
+    /// line (see [`line_map`]): a CRLF source, or lines that
+    /// lost a comment line or their indent. Such a run is laid down as one
+    /// [`exact`](Self::exact) piece per line, with a one-byte piece for each
+    /// line feed between them, so its boundaries do map back honestly. Each of
+    /// those pieces is still `synthesized`, as its node is.
     pub(super) synthesized: bool,
+
+    /// Whether this [`synthesized`](Self::synthesized) piece is one line of a
+    /// run that lines up with its source line by line, so its match-string
+    /// bytes *do* correspond one-to-one with its `src_len` source bytes:
+    /// [`s_to_src`] maps a boundary inside it as it does one inside a verbatim
+    /// run. A gate that rejects a synthesized piece still rejects it, so
+    /// whether a construct inside the run is recognized is unchanged; only
+    /// where its nodes say they are is.
+    pub(super) exact: bool,
 }
 
 /// The run of `pieces` that overlaps the match-string range `range` — exactly
@@ -1702,6 +1722,7 @@ pub(super) fn build_match_string(
                     src_len: location.data().len(),
                     atomic: false,
                     synthesized: false,
+                    exact: false,
                 });
             }
 
@@ -1709,18 +1730,31 @@ pub(super) fn build_match_string(
                 // A synthesized run (its value has no `'src` slice of its
                 // own): still splittable for matching purposes, but any
                 // resulting node falls back to this node's whole `location`
-                // (its coarse fallback) rather than a proportional slice of it.
+                // (its coarse fallback) rather than a proportional slice of it
+                // — unless the run is several lines that line up with their
+                // source, which maps back line by line.
                 s.push_str(value);
 
-                pieces.push(Piece {
-                    node_index,
-                    s_start,
-                    s_len: value.len(),
-                    src_offset: location.byte_offset(),
-                    src_len: location.data().len(),
-                    atomic: false,
-                    synthesized: true,
-                });
+                match line_map::line_up(value, location.data()) {
+                    Some(lines) => push_line_pieces(
+                        &mut pieces,
+                        node_index,
+                        s_start,
+                        location.byte_offset(),
+                        &lines,
+                    ),
+
+                    None => pieces.push(Piece {
+                        node_index,
+                        s_start,
+                        s_len: value.len(),
+                        src_offset: location.byte_offset(),
+                        src_len: location.data().len(),
+                        atomic: false,
+                        synthesized: true,
+                        exact: false,
+                    }),
+                }
             }
 
             InlineNode::CharRef {
@@ -1738,6 +1772,7 @@ pub(super) fn build_match_string(
                     src_len: location.data().len(),
                     atomic: true,
                     synthesized: false,
+                    exact: false,
                 });
             }
 
@@ -1767,6 +1802,7 @@ pub(super) fn build_match_string(
                     src_len: location.data().len(),
                     atomic: true,
                     synthesized: false,
+                    exact: false,
                 });
             }
 
@@ -1800,6 +1836,7 @@ pub(super) fn build_match_string(
                     src_len: location.data().len(),
                     atomic: true,
                     synthesized: false,
+                    exact: false,
                 });
             }
 
@@ -1841,6 +1878,7 @@ pub(super) fn build_match_string(
                     src_len: location.data().len(),
                     atomic: true,
                     synthesized: false,
+                    exact: false,
                 });
 
                 if let Some(after) = after {
@@ -1851,6 +1889,50 @@ pub(super) fn build_match_string(
     }
 
     (s, pieces)
+}
+
+/// Lays down the [`synthesized`](Piece::synthesized) run of node `node_index`,
+/// starting at `s_start` in the match string and at `src_offset` in the
+/// source, whose text lines up with that source as `lines` say (see
+/// [`line_map::line_up`]): one [`exact`](Piece::exact) piece per line, and
+/// between each two a one-byte piece for the line feed, covering the source
+/// that lies between the two lines (a carriage return, a dropped line, an
+/// indent). An empty line, which only the first and the last can be, has no
+/// piece of its own: the line feed beside it already maps its one offset.
+fn push_line_pieces(
+    pieces: &mut Vec<Piece>,
+    node_index: usize,
+    s_start: usize,
+    src_offset: usize,
+    lines: &[Line],
+) {
+    for (index, line) in lines.iter().enumerate() {
+        if line.len > 0 {
+            pieces.push(Piece {
+                node_index,
+                s_start: s_start + line.text,
+                s_len: line.len,
+                src_offset: src_offset + line.src,
+                src_len: line.len,
+                atomic: false,
+                synthesized: true,
+                exact: true,
+            });
+        }
+
+        if let Some(next) = lines.get(index + 1) {
+            pieces.push(Piece {
+                node_index,
+                s_start: s_start + line.text + line.len,
+                s_len: 1,
+                src_offset: src_offset + line.src + line.len,
+                src_len: next.src.saturating_sub(line.src + line.len),
+                atomic: false,
+                synthesized: true,
+                exact: false,
+            });
+        }
+    }
 }
 
 /// Reports whether any piece overlapping the match-string range `range` is
@@ -3219,18 +3301,20 @@ pub(super) fn emit_range_from<'src, S: NodeSupply<'src>>(
     // the level from its first piece: a rebuild emits one range per gap and
     // match, so a linear scan per range made a level dense with matches
     // quadratic.
-    let first = pieces.partition_point(|piece| piece.s_start + piece.s_len <= range.start);
+    let mut at = pieces.partition_point(|piece| piece.s_start + piece.s_len <= range.start);
 
-    for piece in pieces.get(first..).unwrap_or_default() {
+    while let Some(piece) = pieces.get(at) {
         let p_start = piece.s_start;
         let p_end = piece.s_start + piece.s_len;
 
-        // Every piece from `first` on ends past `range.start`, so the only
+        // Every piece the scan reaches ends past `range.start`, so the only
         // way one can miss the range is to start at or past its end — and
         // then, pieces being in match-string order, so does every later one.
         if p_start >= range.end {
             break;
         }
+
+        at += 1;
 
         if piece.atomic {
             // An atomic piece falling wholly inside the range is emitted as
@@ -3290,27 +3374,21 @@ pub(super) fn emit_range_from<'src, S: NodeSupply<'src>>(
         }
 
         // A verbatim or synthesized text run: slice it to the overlap.
-        let lo = range.start.max(p_start) - p_start;
-        let hi = range.end.min(p_end) - p_start;
-
         let Some(InlineNode::Text { value, location }) = supply.peek(piece.node_index) else {
             continue;
         };
 
         if piece.synthesized {
             // No `'src` slice exists for these bytes: slice the node's
-            // *value* instead, keeping the whole original `location` as the
-            // coarse fallback span — the same policy `split_attribute_value`
-            // already applies to every fragment of an expanded value.
-            let Some(sliced) = value.get(lo..hi) else {
-                continue;
-            };
-
-            out.push(InlineNode::Text {
-                value: CowStr::from(sliced.to_string()),
-                location: *location,
-            });
+            // *value* instead (see `slice_synthesized_run`), resuming past
+            // every piece the node has.
+            let (sliced, next) = slice_synthesized_run(pieces, at - 1, &range, value, *location);
+            out.extend(sliced);
+            at = next;
         } else {
+            let lo = range.start.max(p_start) - p_start;
+            let hi = range.end.min(p_end) - p_start;
+
             let location = *location;
             let sliced = supply.slice_text(piece.node_index, location, lo..hi);
 
@@ -3320,6 +3398,80 @@ pub(super) fn emit_range_from<'src, S: NodeSupply<'src>>(
             });
         }
     }
+}
+
+/// The [`Text`](InlineNode::Text) node [`emit_range`] emits for the part of
+/// `range` that a [`synthesized`](Piece::synthesized) run covers — the run
+/// being the node of `pieces[at]`, whose `value` and `location` are given —
+/// and the index of the first piece past the run's own, where the caller
+/// resumes.
+///
+/// No `'src` slice exists for a synthesized run's bytes, so the node slices
+/// the run's *value* rather than its location. A run laid down as one piece
+/// keeps its whole `location` as the slice's coarse fallback span — the same
+/// policy `split_attribute_value` already applies to every fragment of an
+/// expanded value. A run laid down line by line ([`push_line_pieces`]) maps
+/// the slice back through its own pieces instead, so the slice's location is
+/// the source it was read from.
+///
+/// No node is emitted for a run whose declared length overruns its value,
+/// which only a hand-built level can hold.
+pub(super) fn slice_synthesized_run<'src>(
+    pieces: &[Piece],
+    at: usize,
+    range: &Range<usize>,
+    value: &str,
+    location: Span<'src>,
+) -> (Option<InlineNode<'src>>, usize) {
+    let node_index = pieces.get(at).map_or(usize::MAX, |piece| piece.node_index);
+    let of_node = |piece: &&Piece| piece.node_index == node_index;
+
+    // A run's pieces are consecutive, and `at` may be any of them.
+    let first = at
+        - pieces
+            .get(..at)
+            .unwrap_or_default()
+            .iter()
+            .rev()
+            .take_while(of_node)
+            .count();
+
+    let end = at
+        + pieces
+            .get(at..)
+            .unwrap_or_default()
+            .iter()
+            .take_while(of_node)
+            .count();
+
+    let run = pieces.get(first..end).unwrap_or_default();
+    let run_start = run.first().map_or(0, |piece| piece.s_start);
+    let run_end = run.last().map_or(0, |piece| piece.s_start + piece.s_len);
+
+    let lo = range.start.max(run_start);
+    let hi = range.end.min(run_end);
+
+    let Some(sliced) = value.get(lo.saturating_sub(run_start)..hi.saturating_sub(run_start)) else {
+        return (None, end);
+    };
+
+    let location = if run.len() > 1 {
+        let base = location.byte_offset();
+
+        location.slice(
+            s_to_src(run, lo, Bias::Start).saturating_sub(base)
+                ..s_to_src(run, hi, Bias::End).saturating_sub(base),
+        )
+    } else {
+        location
+    };
+
+    let node = InlineNode::Text {
+        value: CowStr::from(sliced.to_string()),
+        location,
+    };
+
+    (Some(node), end)
 }
 
 /// Returns the literal text `range` covers, reusing [`emit_range`]'s own
@@ -3482,10 +3634,11 @@ fn s_to_src(pieces: &[Piece], x: usize, bias: Bias) -> usize {
 
         // A boundary exactly at the *end* of a synthesized **or atomic**
         // piece belongs to whatever comes next, not to this piece: unlike a
-        // verbatim piece (whose `s_len` and `src_len` always agree, so its
-        // own end edge and the next piece's start edge are numerically the
-        // same value either way), both a synthesized piece's `value` and an
-        // atomic piece's single-character placeholder generally have a
+        // verbatim or an `exact` piece (whose `s_len` and `src_len` always
+        // agree, so its own end edge and the next piece's start edge are
+        // numerically the same value either way), both a synthesized piece's
+        // `value` and an atomic piece's single-character placeholder (and the
+        // one-byte line feed between two `exact` pieces) generally have a
         // *different* byte length than the source span they stand for — for
         // an atomic piece built from a synthesized run (an opaque span
         // rebuilt from a filtered multi-line block's joined seed — see
@@ -3496,7 +3649,7 @@ fn s_to_src(pieces: &[Piece], x: usize, bias: Bias) -> usize {
         // at `p_end`. Skipping to the next piece (or the past-the-last-piece
         // fallback, if there is none) lets that boundary resolve correctly
         // instead.
-        if (piece.synthesized || piece.atomic) && x == p_end {
+        if ((piece.synthesized && !piece.exact) || piece.atomic) && x == p_end {
             continue;
         }
 
@@ -3519,8 +3672,10 @@ fn s_to_src(pieces: &[Piece], x: usize, bias: Bias) -> usize {
         // `p_start` edge — already excluded `p_end` above, and `p_start`
         // is exact via the plain mapping just like a verbatim piece) has
         // no honest source position, so it falls back to the edge `bias`
-        // names (its coarse fallback).
-        if piece.synthesized && x > p_start {
+        // names (its coarse fallback). One line of a run that lines up with
+        // its source (an `exact` piece) maps one-to-one instead, as a
+        // verbatim run does.
+        if piece.synthesized && !piece.exact && x > p_start {
             return match bias {
                 Bias::Start => piece.src_offset,
                 Bias::End => piece.src_offset + piece.src_len,
@@ -4066,6 +4221,7 @@ mod tests {
                 src_len: s_len,
                 atomic: false,
                 synthesized: false,
+                exact: false,
             }
         }
 
@@ -4127,6 +4283,7 @@ mod tests {
                 src_len: s_len,
                 atomic: false,
                 synthesized: false,
+                exact: false,
             }
         }
 
@@ -5058,6 +5215,50 @@ mod tests {
     }
 
     #[test]
+    fn a_seed_whose_lines_line_up_with_its_source_locates_each_node_on_its_line() {
+        use super::apply_quotes;
+        use crate::Parser;
+
+        // What a paragraph read from a CRLF source, with a line comment
+        // dropped and an indent stripped, hands the builder: a value that is
+        // not its source's text, but whose lines are its source's lines.
+        let root = Span::new("a *b*\r\n// x\r\nc _d_\r\n  e");
+        let seed = vec![InlineNode::Text {
+            value: CowStr::from("a *b*\nc _d_\ne".to_string()),
+            location: root,
+        }];
+
+        let nodes = apply_quotes(seed, root, &Parser::default(), &mut None);
+
+        assert_eq!(
+            fold_html(&nodes, &HtmlInlineRenderer {}),
+            "a <strong>b</strong>\nc <em>d</em>\ne"
+        );
+
+        // Each node is located where it was read, and a line feed where the
+        // source between its two lines is.
+        let spans: Vec<&str> = nodes.iter().map(|node| node.span().data()).collect();
+        assert_eq!(spans, ["a ", "*b*", "\r\n// x\r\nc ", "_d_", "\r\n  e"]);
+
+        let strong = assert_styled(&nodes[1], StyleVariant::Strong, SpanForm::Constrained);
+        assert_eq!(strong[0].span().data(), "b");
+
+        let emphasis = assert_styled(&nodes[3], StyleVariant::Emphasis, SpanForm::Constrained);
+        assert_eq!(emphasis[0].span().data(), "d");
+        assert_eq!(emphasis[0].span().line(), 3);
+
+        // A run that does not line up keeps its whole span, as before.
+        let root = Span::new("{x}");
+        let seed = vec![InlineNode::Text {
+            value: CowStr::from("a *b*\nc".to_string()),
+            location: root,
+        }];
+
+        let nodes = apply_quotes(seed, root, &Parser::default(), &mut None);
+        assert!(nodes.iter().all(|node| node.span() == root));
+    }
+
+    #[test]
     fn s_to_src_guards_are_defensive() {
         use super::{Bias, Piece, s_to_src};
 
@@ -5075,6 +5276,7 @@ mod tests {
             src_len: 1,
             atomic: true,
             synthesized: false,
+            exact: false,
         };
 
         // A boundary inside an atomic piece snaps to the nearer edge.
@@ -5121,6 +5323,7 @@ mod tests {
             src_len: 10,
             atomic: false,
             synthesized: true,
+            exact: false,
         };
 
         assert_eq!(
@@ -5156,6 +5359,7 @@ mod tests {
                 src_len: 10, // source range [100, 110)
                 atomic: false,
                 synthesized: true,
+                exact: false,
             }
         }
 
@@ -5185,6 +5389,7 @@ mod tests {
             src_len: 4,
             atomic: false,
             synthesized: false,
+            exact: false,
         };
         let pieces = [synthesized_piece(), following];
         assert_eq!(s_to_src(&pieces, 14, Bias::Start), 110);
@@ -5222,6 +5427,7 @@ mod tests {
                 src_len: 110, // source range [2, 112) — a coarse whole-root span
                 atomic: true,
                 synthesized: false,
+                exact: false,
             }
         }
 
@@ -5233,6 +5439,7 @@ mod tests {
             src_len: 4, // source range [100, 104)
             atomic: false,
             synthesized: false,
+            exact: false,
         };
 
         let pieces = [atomic_piece(), following];
@@ -5542,6 +5749,7 @@ mod tests {
             src_len: 1,
             atomic: true,
             synthesized: false,
+            exact: false,
         };
 
         let mut out = Vec::new();
@@ -5563,6 +5771,7 @@ mod tests {
             src_len: 2,
             atomic: false,
             synthesized: false,
+            exact: false,
         };
 
         let mut out = Vec::new();
@@ -5595,6 +5804,7 @@ mod tests {
             src_len: location.data().len(),
             atomic: false,
             synthesized: true,
+            exact: false,
         };
 
         let mut out = Vec::new();
@@ -5632,6 +5842,7 @@ mod tests {
             src_len: location.data().len(),
             atomic: false,
             synthesized: false,
+            exact: false,
         };
 
         let result = text_slice(
@@ -5667,6 +5878,7 @@ mod tests {
             src_len: location.data().len(),
             atomic: false,
             synthesized: true,
+            exact: false,
         };
 
         let result = text_slice(
@@ -5698,6 +5910,7 @@ mod tests {
             src_len: loc_a.data().len(),
             atomic: false,
             synthesized: false,
+            exact: false,
         };
 
         let loc_b = Span::new("{y}");
@@ -5713,6 +5926,7 @@ mod tests {
             src_len: loc_b.data().len(),
             atomic: false,
             synthesized: true,
+            exact: false,
         };
 
         let nodes = [node_a, node_b];
@@ -5749,6 +5963,7 @@ mod tests {
                     src_len: location.data().len(),
                     atomic: false,
                     synthesized: false,
+                    exact: false,
                 },
             )
         };
@@ -5790,6 +6005,7 @@ mod tests {
             src_len: loc_a.data().len(),
             atomic: false,
             synthesized: false,
+            exact: false,
         };
 
         let loc_b = Span::new("b");
@@ -5805,6 +6021,7 @@ mod tests {
             src_len: loc_b.data().len(),
             atomic: false,
             synthesized: false,
+            exact: false,
         };
 
         let loc_c = Span::new("&amp;");
@@ -5820,6 +6037,7 @@ mod tests {
             src_len: loc_c.data().len(),
             atomic: true,
             synthesized: false,
+            exact: false,
         };
 
         let nodes = [node_a, node_b, node_c];
@@ -5852,6 +6070,7 @@ mod tests {
             src_len: loc_a.data().len(),
             atomic: false,
             synthesized: false,
+            exact: false,
         };
 
         let loc_b = Span::new("&amp;");
@@ -5867,6 +6086,7 @@ mod tests {
             src_len: loc_b.data().len(),
             atomic: true,
             synthesized: false,
+            exact: false,
         };
 
         let nodes = [node_a, node_b];
@@ -5900,6 +6120,7 @@ mod tests {
             src_len: location.data().len(),
             atomic: true,
             synthesized: false,
+            exact: false,
         };
 
         assert!(

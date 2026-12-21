@@ -7,7 +7,10 @@ use regex::Regex;
 use super::{
     fold_deferring_xrefs,
     macros::{emit_range_unescaping_brackets, image::range_has_no_opaque_piece},
-    quotes::{LevelSlicer, LevelStrings, Piece, build_match_string, single_text_value},
+    quotes::{
+        LevelSlicer, LevelStrings, Piece, build_match_string, single_text_value,
+        slice_synthesized_run,
+    },
     special_chars::Masked,
 };
 use crate::{
@@ -302,15 +305,17 @@ fn emit_range_recursing_footnotes<'src>(
     // [`emit_range`](super::quotes::emit_range) does (pieces are laid down in
     // match-string order without overlap): a linear scan from the level's
     // first piece for every range made a level dense with matches quadratic.
-    let first = pieces.partition_point(|piece| piece.s_start + piece.s_len <= range.start);
+    let mut at = pieces.partition_point(|piece| piece.s_start + piece.s_len <= range.start);
 
-    for piece in pieces.get(first..).unwrap_or_default() {
+    while let Some(piece) = pieces.get(at) {
         let p_start = piece.s_start;
         let p_end = piece.s_start + piece.s_len;
 
         if p_start >= range.end {
             break;
         }
+
+        at += 1;
 
         let Some(node) = nodes.get(piece.node_index) else {
             continue;
@@ -354,20 +359,16 @@ fn emit_range_recursing_footnotes<'src>(
 
         // A verbatim or synthesized text run: slice it to the overlap (see
         // [`emit_range`](super::quotes::emit_range)'s own synthesized branch).
-        let lo = range.start.max(p_start) - p_start;
-        let hi = range.end.min(p_end) - p_start;
-
         if let InlineNode::Text { value, location } = node {
             if piece.synthesized {
-                let Some(sliced) = value.get(lo..hi) else {
-                    continue;
-                };
-
-                out.push(InlineNode::Text {
-                    value: CowStr::from(sliced.to_string()),
-                    location: *location,
-                });
+                let (sliced, next) =
+                    slice_synthesized_run(pieces, at - 1, &range, value, *location);
+                out.extend(sliced);
+                at = next;
             } else {
+                let lo = range.start.max(p_start) - p_start;
+                let hi = range.end.min(p_end) - p_start;
+
                 let sliced = slicer.slice_text(*location, lo..hi);
 
                 out.push(InlineNode::Text {
@@ -1121,6 +1122,7 @@ mod tests {
             src_len: 1,
             atomic: true,
             synthesized: false,
+            exact: false,
         };
 
         let mut out = Vec::new();
@@ -1162,6 +1164,7 @@ mod tests {
             src_len: location.data().len(),
             atomic: false,
             synthesized: true,
+            exact: false,
         };
 
         let mut out = Vec::new();

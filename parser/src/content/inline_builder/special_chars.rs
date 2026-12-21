@@ -2,7 +2,7 @@
 //! effective order that never runs it — or that runs it *late*, after a step
 //! that already produced markup.
 
-use super::fold_html;
+use super::{fold_html, line_map};
 use crate::{
     HasSpan, Parser, Span,
     inlines::{CharRef, InlineNode, RawForm, RawOrigin, RefVariant},
@@ -565,13 +565,26 @@ fn span_identity(location: Span<'_>) -> (usize, usize) {
 /// owned [`Text`](InlineNode::Text) runs and specials of the kind `leaf` names,
 /// each carrying the whole `location` as its coarse fallback span; a run is
 /// never emitted empty.
+///
+/// A value of several lines that line up with their source (see
+/// [`line_map`]) has a source of its own line by line, so
+/// each run and special there carries the part of `location` it was read
+/// from instead.
 fn split_synthesized<'src>(
     value: &str,
     location: Span<'src>,
     leaf: SpecialLeaf,
     out: &mut Vec<InlineNode<'src>>,
 ) {
+    let lines = line_map::line_up(value, location.data());
+
+    let locate = |range: std::ops::Range<usize>| match &lines {
+        Some(lines) => line_map::locate(lines, location, range),
+        None => location,
+    };
+
     let mut rest = value;
+    let mut offset = 0;
 
     // As in [`split_verbatim`], the character comes back with its offset, so
     // there is no unreachable fallback to re-derive it through.
@@ -580,9 +593,13 @@ fn split_synthesized<'src>(
         if pos > 0 {
             out.push(InlineNode::Text {
                 value: CowStr::from(rest[..pos].to_string()),
-                location,
+                location: locate(offset..offset + pos),
             });
         }
+
+        // The three specials are ASCII, so each is exactly one byte wide.
+        let end = offset + pos + ch.len_utf8();
+        let location = locate(offset + pos..end);
 
         out.push(match leaf {
             SpecialLeaf::CharRef => InlineNode::CharRef {
@@ -598,14 +615,14 @@ fn split_synthesized<'src>(
             },
         });
 
-        // The three specials are ASCII, so each is exactly one byte wide.
         rest = &rest[pos + ch.len_utf8()..];
+        offset = end;
     }
 
     if !rest.is_empty() {
         out.push(InlineNode::Text {
             value: CowStr::from(rest.to_string()),
-            location,
+            location: locate(offset..value.len()),
         });
     }
 }
@@ -856,6 +873,34 @@ mod tests {
 
             other => panic!("expected Text, got {other:?}"),
         }
+    }
+
+    #[test]
+    fn special_characters_locates_a_synthesized_value_whose_lines_line_up() {
+        use crate::HasSpan;
+
+        // A synthesized `value` whose lines are its source's lines (a CRLF
+        // source here) splits as above, but each sub-node is located where it
+        // was read rather than at the whole `location`.
+        let location = Span::new("a & b\r\nc < d");
+
+        let text = InlineNode::Text {
+            value: CowStr::from("a & b\nc < d".to_string()),
+            location,
+        };
+
+        let out = apply_special_characters(vec![text]);
+
+        let spans: Vec<&str> = out.iter().map(|node| node.span().data()).collect();
+        assert_eq!(spans, ["a ", "&", " b\r\nc ", "<", " d"]);
+
+        assert_eq!(
+            out[2],
+            InlineNode::Text {
+                value: CowStr::from(" b\nc "),
+                location: location.slice(3..9),
+            }
+        );
     }
 
     /// The frozen recording (see `parser/snapshots/README.md`) for `source`,

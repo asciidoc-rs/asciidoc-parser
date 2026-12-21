@@ -136,10 +136,9 @@ static LEADING_INLINE_ANCHOR: LazyLock<Regex> = LazyLock::new(|| {
 ///
 /// The anchor is the tree's first node, and `source` begins with it in the
 /// shorthand spelling ([`LEADING_INLINE_ANCHOR`]). The test is made on the
-/// source rather than on the node's `location` because a text that is not a
-/// verbatim slice of its source (one read from several lines that lost their
-/// indent, or a CRLF source) gives every node the whole text's span as its
-/// location. It also keeps out an anchor that only became the first node
+/// source rather than on the node's `location`, which a text that is not a
+/// verbatim slice of its source can know only as the whole text's span. It
+/// also keeps out an anchor that only became the first node
 /// because something before it expanded to nothing (`{empty}[[id]]`), which
 /// Asciidoctor, reading the source, does not take as leading either.
 pub(crate) fn leading_anchor<'a, 'src>(
@@ -382,8 +381,9 @@ pub(super) fn anchor_macros_level<'src>(
 /// "a macro inside an expanded value" boundary, reached here
 /// through the id rather than a target/attribute list) — the node's
 /// `location` still falls back to the coarse enclosing span used when a
-/// construct has no `Span`-typed field of its own, since only the *text*
-/// needed the precision. A non-verbatim
+/// construct has no `Span`-typed field of its own (unless the run is a joined
+/// seed whose lines map back to their source one by one, which locates it
+/// exactly), since only the *text* needed the precision. A non-verbatim
 /// *reference text* (one carrying a rendered span or an escaped special) is a
 /// narrower case that does not reach the flow at all, so it only leaves the
 /// node's `reftext` unpopulated rather than deferring the whole anchor (see
@@ -466,7 +466,8 @@ pub(super) fn find_anchor_matches<'src>(
 /// id text for that case too, unlike [`source_slice`], which would silently
 /// fall back to the enclosing synthesized run's *coarse* span
 /// for both the id and the node's `location`. Only `location` keeps that
-/// coarse fallback here; the id text itself is always precise.
+/// coarse fallback here (and not even it in a joined seed whose lines map
+/// back to their source one by one); the id text itself is always precise.
 ///
 /// The optional reference text is captured as the node's `reftext` — a single
 /// [`Text`](InlineNode::Text) child — whenever it does not cross an atomic
@@ -822,46 +823,30 @@ impl<'a, 'src> RefWalk<'a, 'src> {
 
     /// Moves the walk past `node`, whose own nested nodes it has already
     /// walked.
-    fn pass(&mut self, node: &InlineNode<'src>, source: Span<'_>) {
+    fn pass(&mut self, node: &InlineNode<'src>) {
         if let Self::ListItemText { on_first_line, .. } = self
             && *on_first_line
-            && holds_line_feed(node, source)
+            && holds_line_feed(node)
         {
             *on_first_line = false;
         }
     }
 }
 
-/// Whether `node` holds the line feed that ends the first line of `source`,
-/// the content it was built from. Only a node of that first line is asked, so
-/// any line feed it holds is that one.
+/// Whether `node` holds the line feed that ends the first line of the content
+/// it was built from. Only a node of that first line is asked, so any line
+/// feed it holds is that one.
 ///
 /// A node's `location` answers that, and does so for every kind of node, even
 /// one whose own text drops the line feed (an image's alt text, an index
-/// term's terms). But a content whose text is not a verbatim slice of its
-/// source (lines that lost their indent, a CRLF source) gives its nodes a
-/// location that is only the whole content's span, which holds every line
-/// feed, or an empty one, which holds none. For such a node the answer is in
-/// its text instead, which is a piece of the content's own text: a
-/// [`Text`](InlineNode::Text) run, the [`Raw`](InlineNode::Raw) content of a
-/// passthrough, or a [`Stem`](InlineNode::Stem) expression. Any other such
-/// node gives no answer, so in such a content an image or an index term that
-/// runs onto the second line hides that line's start from the walk. A
-/// container's nested nodes are walked before this is asked of it.
-fn holds_line_feed(node: &InlineNode<'_>, source: Span<'_>) -> bool {
-    // Every node's location lies within `source`, so one as long as it is the
-    // whole of it.
-    let location = node.span().data();
-
-    if !location.is_empty() && location.len() != source.data().len() {
-        return location.contains('\n');
-    }
-
-    match node {
-        InlineNode::Text { value, .. } | InlineNode::Raw { value, .. } => value.contains('\n'),
-        InlineNode::Stem(stem) => stem.value.contains('\n'),
-        _ => false,
-    }
+/// term's terms). It does so even where the content's text is not a slice of
+/// its source (a CRLF source, lines that lost a comment line or their indent),
+/// whose lines map onto their source one by one (see
+/// [`line_map`](super::super::line_map)), so that a node read across a line
+/// break is located across it too. A container's nested nodes are walked
+/// before this is asked of it.
+fn holds_line_feed(node: &InlineNode<'_>) -> bool {
+    node.span().data().contains('\n')
 }
 
 /// The walk [`apply_ref_side_effects`] performs, registering each id-bearing
@@ -927,7 +912,7 @@ fn register_refs<'a, 'src>(
             _ => {}
         }
 
-        walk.pass(node, source);
+        walk.pass(node);
     }
 }
 

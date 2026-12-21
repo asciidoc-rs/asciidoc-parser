@@ -11656,6 +11656,21 @@ mod callout_lists {
     }
 
     #[test]
+    fn line_comment_chars_that_precede_callout_number_are_preserved_with_crlf_line_endings() {
+        // The same as above, when every line ends with CR LF. The listing's
+        // text is then no verbatim slice of its source, and the line comment
+        // must still be found in it.
+        let doc = Parser::default().parse(
+            "[source,ruby]\r\n----\r\nputs 'Hello, world!' # <1>\r\nputs 'Bye' // <2>\r\n(hello) ;; <3>\r\n----\r\n<1> Ruby\r\n<2> Groovy\r\n<3> Clojure\r\n",
+        );
+
+        assert_output_contains(
+            &doc,
+            "puts 'Hello, world!' # <b class=\"conum\">(1)</b>\nputs 'Bye' // <b class=\"conum\">(2)</b>\n(hello) ;; <b class=\"conum\">(3)</b>",
+        );
+    }
+
+    #[test]
     fn should_remove_line_comment_chars_that_precede_callout_number_if_icons_is_font() {
         verifies!(
             r#"
@@ -13376,6 +13391,48 @@ mod inline_anchors_in_item_text {
             ("* a <<z,x\r\ny>> [[w,Xref]]\r\n", &["w"]),
             ("* *a\r\nb* [[w,StrongSpan]] c\r\n", &["w"]),
             ("* a & [[w,L1]] b\r\nc [[v,L2]] d\r\n", &["v"]),
+        ];
+
+        assert_cataloged(cases);
+    }
+
+    #[test]
+    fn first_line_ends_inside_a_node_that_holds_its_line_feed_as_a_space() {
+        // An image's alt text and an index term's terms hold the line feed as
+        // a space, so only the node's location shows where the first line
+        // ends. That holds in a source whose text is not a verbatim slice of
+        // it too: one with CR LF line endings, or one that lost a comment line.
+        let cases: &[(&str, &[&str])] = &[
+            ("* a image:x.png[A\r\nB] [[w,Img]]\r\n", &["w"]),
+            ("* a (((x\r\ny))) [[w,Idx]]\r\n", &["w"]),
+            ("* a ((x\r\ny)) [[w,Vis]]\r\n", &["w"]),
+            ("* a indexterm:[x\r\ny] [[w,IT]]\r\n", &["w"]),
+            ("* a indexterm2:[x\r\ny] [[w,IT2]]\r\n", &["w"]),
+            ("* a icon:x[A\r\nB] [[w,Icon]]\r\n", &["w"]),
+            ("* a image:x.png[A\r\nB\r\nC] [[w,Img3l]]\r\n", &["w"]),
+            (
+                "* a image:x.png[A\r\n// c\r\nB] [[w,ImgComment]]\r\n",
+                &["w"],
+            ),
+            ("* a image:x.png[A\n// c\nB] [[w,ImgComment]]\n", &["w"]),
+            ("term:: a image:x.png[A\r\nB] [[w,DlImg]]\r\n", &["w"]),
+            (". a image:x.png[A\r\nB] [[w,OlImg]]\r\n", &["w"]),
+            // So do a replacement and the UI macros.
+            ("* a --\r\nb [[w,Dash]] c\r\n", &["w"]),
+            ("* a kbd:[x\r\ny] [[w,Kbd]]\r\n", &["w"]),
+            ("* a btn:[x\r\ny] [[w,Btn]]\r\n", &["w"]),
+            ("* a menu:File[a\r\nb] [[w,Menu]]\r\n", &["w"]),
+            // Every anchor below the first line is cataloged; one on it is not.
+            (
+                "* a image:x.png[A\r\nB] [[w,L2]] c\r\nd [[v,L3]]\r\n",
+                &["v", "w"],
+            ),
+            ("* a [[w,L1]] ((x\r\ny)) [[v,L2]]\r\n", &["v"]),
+            ("* a [[w,L1]] image:x.png[A\r\nB]\r\n", &[]),
+            ("* a [[w,L1]] image:x.png[A\n// c\nB]\n", &[]),
+            // A line below the first that starts indented still catalogs none.
+            ("* a image:x.png[A\r\n  B] [[w,ImgIndent]]\r\n", &[]),
+            ("* a\r\n  b image:x.png[A\r\nB] [[w,IndentImg]]\r\n", &[]),
         ];
 
         assert_cataloged(cases);
