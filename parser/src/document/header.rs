@@ -67,10 +67,6 @@ impl<'src> Header<'src> {
         let mut title_content: Option<Content<'src>> = None;
         let mut title: Option<String> = None;
 
-        // The title built at the title line, held uncommitted until the end
-        // of the header shows whether a `:doctitle:` entry below replaces it.
-        let mut title_line_build: Option<BuiltTitle<'src>> = None;
-
         // State that mirrors Asciidoctor's `parse_document_header` doctitle
         // handling: whether an implicit `= Title` line was seen, the eager
         // (at-title-line) substitution stored in the `doctitle` attribute, and
@@ -79,7 +75,6 @@ impl<'src> Header<'src> {
         let mut saw_implicit_title = false;
         let mut implicit_overridden_from_above = false;
         let mut implicit_doctitle_str: Option<String> = None;
-        let mut title_resolves_lazily = false;
         let mut doctitle_entry_after_title = false;
 
         let mut id: Option<String> = None;
@@ -390,42 +385,26 @@ impl<'src> Header<'src> {
                     // title is the fully substituted one.
                     let doctitle_attr = doctitle_attribute_value(title_span, parser);
 
-                    // A reference still unresolved here — to an attribute
-                    // defined later in the header, say — means the section
-                    // title is built from the final header state below
-                    // instead ("lazy" resolution), and that build is the only
-                    // one: it raises the title's own warnings (a reference
-                    // still missing once the full header is known) and
-                    // registers its anchors, images and links (#1132).
-                    // Building it here as well would advance a
-                    // `{counter:…}` and define a footnote one time more than
-                    // Asciidoctor does, which evaluates the title once for
-                    // the `doctitle` attribute and once when it converts the
-                    // title. `title` holds the attribute's value until then,
-                    // as a placeholder that only says a title was seen.
+                    // The section title is not built here, but once the
+                    // header has been read (see "Finalize the document
+                    // (section) title" below), and not at all when a
+                    // `:doctitle:` entry further down replaces it. Asciidoctor
+                    // keeps the title line's text as it is (`document.title =
+                    // l0_section_title`) and substitutes it only when the
+                    // title is read, against the finished header; a title
+                    // that an entry replaces is never read. So nothing in the
+                    // title takes effect here: no `{counter:…}` advances, no
+                    // footnote is defined, and no anchor, image or link is
+                    // registered. `title` holds the attribute's value until
+                    // then, as a placeholder that only says a title was seen.
                     //
-                    // Otherwise the title is built now, so that it sees the
-                    // attributes as they stand at the title line. It is
-                    // committed at the end of the header, and only if no
-                    // `:doctitle:` entry below has replaced it by then.
-                    let title_str = if doctitle_attr.contains('{') {
-                        title_resolves_lazily = true;
-                        doctitle_attr.clone()
-                    } else {
-                        let built =
-                            build_title(CowStr::from(title_span.data()), title_span, parser);
-                        let title_str = built.content.rendered_owned();
-                        title_line_build = Some(built);
-                        title_str
-                    };
-
                     // The title line assigns the attribute whether or not it
                     // is locked, and leaves a lock in place (see
                     // `Parser::assign_doctitle`).
                     parser.assign_doctitle(InterpretedValue::Value(doctitle_attr.clone()));
 
-                    implicit_doctitle_str = Some(doctitle_attr);
-                    title = Some(title_str);
+                    implicit_doctitle_str = Some(doctitle_attr.clone());
+                    title = Some(doctitle_attr);
                 }
 
                 source = line_mi.after;
@@ -500,11 +479,12 @@ impl<'src> Header<'src> {
         // Finalize the document (section) title, mirroring Asciidoctor's
         // `parse_document_header` doctitle handling. The `doctitle` attribute
         // retains the eager, at-title-line substitution; the section title
-        // below is (re)derived from the *final* attribute state so
-        // that:
+        // below is derived from the *final* attribute state so that:
         //
-        //   - an implicit `= Title` referencing an attribute defined later in
-        //     the header still resolves ("lazy" resolution),
+        //   - an implicit `= Title` is substituted against the finished header,
+        //     as Asciidoctor substitutes it when the title is read: a reference
+        //     to an attribute that the header defines or redefines further down
+        //     resolves to the attribute's final value,
         //   - a `:doctitle:` attribute entry (above or below the title, or in a
         //     document with no title line at all) can supply or override it.
         //
@@ -530,56 +510,15 @@ impl<'src> Header<'src> {
             if replacement.is_some() {
                 // The title line's title is discarded, as in Asciidoctor,
                 // which converts only the title the document ends up with.
-                // What the title line built is dropped uncommitted, and a
-                // title that resolves lazily is not built at all, so an
-                // anchor, image or link in the discarded title is not
-                // registered: `= [[a]]Old` under `:doctitle: [[a]]New` raises
-                // no `DuplicateId` warning, and `<<a>>` names the new title.
+                // The title line is never built (see the title-line branch
+                // above), so nothing in it takes effect: a footnote is not
+                // defined, a `{counter:…}` does not advance again, an anchor,
+                // image or link is not registered, and a reference that is
+                // still missing raises no warning. So `= [[a]]Old` under
+                // `:doctitle: [[a]]New` raises no `DuplicateId` warning, and
+                // `<<a>>` names the new title.
                 replacement
             } else {
-                // The title line's title stands. It is normally the one built
-                // at the title line, whose text `title` already holds, and it
-                // is committed here. When the `doctitle` attribute's header
-                // substitution left an attribute reference unresolved — to an
-                // attribute defined later in the header — the title line
-                // built no section title, and it is built here, once, against
-                // the final attribute set (see the title-line branch above).
-                // When the implicit title was overridden by a `doctitle` set
-                // above it, `title` already holds that value, which is built
-                // as a title further down.
-                //
-                // The lazy build is made from the title's raw source (not
-                // from the attribute value) so that escaped `\{…}` and
-                // special characters come out right. A `{counter:…}` in such
-                // a title therefore advances twice in all, once for the
-                // attribute and once here, as it does in Asciidoctor; a
-                // footnote is defined once, by this build alone, since the
-                // header substitutions do not include macros.
-                //
-                // Only the build that stands commits the title's deferred
-                // registrations (an anchor's `DuplicateId` check, an image's
-                // or link's catalog entry, replayed from the finished tree by
-                // `apply_macro_side_effects`; see `build_title`'s and
-                // `commit_title_side_effects`'s doc comments), so
-                // `= {project-name} [[dup]]` raises no spurious `DuplicateId`
-                // warning, and `= {project-name} image:pic.png[]` enters the
-                // document catalog once (#1132).
-                let base = if !implicit_overridden_from_above
-                    && let Some(raw) = title_source
-                    && title_resolves_lazily
-                {
-                    let built = build_title(CowStr::from(raw.data()), raw, parser);
-                    let text = built.content.rendered_owned();
-                    title_content = Some(commit_title_side_effects(built, parser));
-                    Some(text)
-                } else {
-                    if let Some(built) = title_line_build.take() {
-                        title_content = Some(commit_title_side_effects(built, parser));
-                    }
-
-                    title
-                };
-
                 // A `:doctitle:` entry below the title that leaves the
                 // attribute empty or unset does not stand. The attribute goes
                 // back to the value it held at the title line, as in
@@ -594,7 +533,38 @@ impl<'src> Header<'src> {
                     parser.set_attribute_by_value_from_header("doctitle", value);
                 }
 
-                base
+                // The title line's title stands, and it is built here, once,
+                // from the header as it ends up — after the attribute's
+                // restoration just above, as Asciidoctor substitutes the
+                // title only once the header has been read (see the
+                // title-line branch above). When the implicit title was
+                // overridden by a `doctitle` set above it, `title` already
+                // holds that value, which is built as a title further down.
+                //
+                // The title is built from its raw source (not from the
+                // attribute value) so that escaped `\{…}` and special
+                // characters come out right. A `{counter:…}` in it therefore
+                // advances twice in all, once for the attribute at the title
+                // line and once here, as it does in Asciidoctor; a footnote is
+                // defined once, by this build alone, since the header
+                // substitutions do not include macros.
+                //
+                // Being the title line's only build, this is also the only one
+                // to commit the title's deferred registrations (an anchor's
+                // `DuplicateId` check, an image's or link's catalog entry,
+                // replayed from the finished tree by
+                // `apply_macro_side_effects`; see
+                // `commit_title_side_effects`), so `= {project-name} [[dup]]`
+                // raises no spurious `DuplicateId` warning, and `=
+                // {project-name} image:pic.png[]` enters the document catalog
+                // once (#1132).
+                if !implicit_overridden_from_above && let Some(raw) = title_source {
+                    let built = build_title(CowStr::from(raw.data()), raw, parser);
+                    title = Some(built.content.rendered_owned());
+                    title_content = Some(commit_title_side_effects(built, parser));
+                }
+
+                title
             }
         } else {
             // No `= Title` line: a `:doctitle:` attribute entry, if any,
@@ -1676,9 +1646,10 @@ struct BuiltTitle<'src> {
 ///
 /// This build's diagnostics are discarded: Asciidoctor substitutes these
 /// attribute references with `attribute-missing` forced to `skip`, so it never
-/// warns about them, and the section-title build reports any missing reference
-/// on its own. (`drop` and `drop-line` are not forced to `skip` here, so under
-/// those modes a missing reference is dropped from this value too.)
+/// warns about them, and the section-title build, when there is one, reports
+/// any missing reference on its own. (`drop` and `drop-line` are not forced to
+/// `skip` here, so under those modes a missing reference is dropped from this
+/// value too.)
 fn doctitle_attribute_value(location: Span<'_>, parser: &Parser) -> String {
     let warnings_before_build = parser.substitution_warnings_len();
     let diagnostics_before_build = parser.builder_diagnostics_len();
@@ -1698,11 +1669,11 @@ fn doctitle_attribute_value(location: Span<'_>, parser: &Parser) -> String {
 }
 
 /// Builds the document title's tree through the `Title` group's
-/// substitutions — the same steps as `Normal` — mirroring Asciidoctor's eager
-/// substitution of the `= Title` line into the `doctitle` attribute. Unlike
-/// the restricted `Header` group used for author/revision lines and
-/// attribute-entry values, this renders quotes (formatting), replacements,
-/// and inline macros (e.g. `image:`) in the title itself.
+/// substitutions — the same steps as `Normal` — as Asciidoctor applies them
+/// when the title is read. Unlike the restricted `Header` group used for
+/// author/revision lines, attribute-entry values and the `doctitle`
+/// attribute, this renders quotes (formatting), replacements, and inline
+/// macros (e.g. `image:`) in the title itself.
 ///
 /// `text` is what the substitutions run over and `location` is where the
 /// title is written. For a `= Title` line the two are the same text. For a
@@ -1711,37 +1682,19 @@ fn doctitle_attribute_value(location: Span<'_>, parser: &Parser) -> String {
 /// [`doctitle_value_location`]); the nodes built from it then all describe
 /// `location` as a whole.
 ///
-/// This builds and folds the tree exactly as
-/// [`SubstitutionGroup::apply`] does, but stops short of committing what it
-/// found: no anchor/image/link is registered into the document catalog, no
+/// This builds and folds the tree exactly as [`SubstitutionGroup::apply`]
+/// does, but leaves committing what it found to
+/// [`commit_title_side_effects`]: until then, no anchor/image/link is
+/// registered into the document catalog, no
 /// `DuplicateId`/dangerous-link-scheme warning is raised, and no recognition
-/// diagnostic (`attribute-missing`, …) reaches `parser`'s warnings. The
-/// caller commits those explicitly via [`commit_title_side_effects`], once it
-/// knows this build is the authoritative one.
-///
-/// # Why the title needs this split
-///
-/// `Header::parse` substitutes the implicit `= Title` line eagerly, at the
-/// title line, so a `{doctitle}` reference in a later header line resolves.
-/// When that eager substitution leaves an unresolved reference to an
-/// attribute defined *later* in the header, the title is substituted again
-/// from raw source once the whole header is known ("lazy" resolution — see
-/// the `base` computation in [`Header::parse`]). Of the two builds this can
-/// produce, only the final one is ever authoritative, so only it may commit
-/// registrations and diagnostics — committing both would double-register an
-/// anchor/image/link the title shares with a later-defined reference
-/// (#1132).
-///
-/// # What this does *not* prevent
+/// diagnostic (`attribute-missing`, …) reaches `parser`'s warnings.
 ///
 /// A `counter`/`counter2` directive's advance and a footnote's assigned
-/// number and catalog entry are not deferred registrations the way an
-/// anchor/image/link's are — [`SubstitutionStep::AttributeReferences`] and
-/// the footnote step both write them as part of building the tree itself, so
-/// building the tree a second time re-advances or re-registers them
-/// regardless of whether [`commit_title_side_effects`] is ever called on
-/// either build. See the `base` computation's own doc comment for why this
-/// is an accepted, pre-existing edge rather than something this split fixes.
+/// number and catalog entry are not deferred that way:
+/// [`SubstitutionStep::AttributeReferences`] and the footnote step write them
+/// as part of building the tree itself. So [`Header::parse`] builds a title
+/// once the header has been read, and only the title the document ends up
+/// with: never a title line that gives way to a `doctitle` attribute value.
 ///
 /// [`SubstitutionGroup::apply`]: crate::content::SubstitutionGroup::apply
 /// [`SubstitutionStep::AttributeReferences`]: crate::content::SubstitutionStep::AttributeReferences
@@ -1765,8 +1718,8 @@ fn build_title<'src>(
     parser.truncate_substitution_warnings(warnings_before_build);
 
     // The build's *deliberate* recognition diagnostics, carried separately
-    // (see `Parser::record_builder_diagnostic`) so the caller can decide
-    // whether to commit them at all — see `commit_title_side_effects`.
+    // (see `Parser::record_builder_diagnostic`) for
+    // `commit_title_side_effects` to commit.
     let diagnostics = parser.drain_builder_diagnostics_since(diagnostics_before_build);
 
     let render_context = parser.render_context();
@@ -1787,9 +1740,7 @@ fn build_title<'src>(
 /// same order [`SubstitutionGroup::apply`] would) and replays its
 /// anchor/image/link recognition via [`apply_macro_side_effects`].
 ///
-/// Call this on at most one of the (up to) two builds a title's eager/lazy
-/// resolution produces — see [`build_title`]'s doc comment. Titles are
-/// inline content, never verbatim, so — unlike
+/// Titles are inline content, never verbatim, so — unlike
 /// [`SubstitutionGroup::apply`] — this has no callouts side effect to
 /// replay.
 ///
@@ -1984,7 +1935,8 @@ mod tests {
 
     #[test]
     fn a_title_resolved_by_a_later_attribute_reports_its_tree() {
-        // The first build is deferred; the rebuild's content is kept.
+        // The title is built once the header has been read, so its tree is
+        // the resolved one.
         let doc = Parser::default().parse("= {product} Guide\n:product: Example\n\nBody.");
 
         assert_eq!(doc.header().title(), Some("Example Guide"));
@@ -2029,6 +1981,102 @@ mod tests {
             doc.header().title_source().unwrap().data(),
             "Document Title"
         );
+    }
+
+    #[test]
+    fn a_doctitle_entry_below_the_title_leaves_no_footnote_or_counter_of_the_title_line() {
+        // Asciidoctor never converts a title line that an entry replaces, so
+        // nothing in it takes effect, whether or not its references resolve
+        // at the title line. Each expectation is Asciidoctor 2.0.26's.
+        //
+        // A footnote in it is not defined: the body's is the first.
+        for source in [
+            "= T footnote:[x]\n:doctitle: Other\n\nbody footnote:[y]",
+            "= {foo} T footnote:[x]\n:doctitle: Other\n:foo: bar\n\nbody footnote:[y]",
+        ] {
+            let doc = Parser::default().parse(source);
+
+            assert_eq!(doc.header().title(), Some("Other"), "{source:?}");
+            assert_eq!(
+                doc.child_blocks().last().unwrap().rendered_content(),
+                Some(concat!(
+                    r##"body <sup class="footnote">[<a id="_footnoteref_1" class="footnote" "##,
+                    r##"href="#_footnotedef_1" title="View footnote.">1</a>]</sup>"##,
+                )),
+                "{source:?}"
+            );
+            assert_eq!(
+                doc.catalog()
+                    .footnotes()
+                    .iter()
+                    .map(|f| f.text.as_str())
+                    .collect::<Vec<_>>(),
+                ["y"],
+                "{source:?}"
+            );
+        }
+
+        // A counter in it advances once, for the `doctitle` attribute at the
+        // title line, and not again for the title.
+        for source in [
+            "= T {counter:n}\n:doctitle: Other\n\n{n} {doctitle}",
+            "= {foo} T {counter:n}\n:doctitle: Other\n:foo: bar\n\n{n} {doctitle}",
+        ] {
+            assert_eq!(body_text(source), "1 Other", "{source:?}");
+        }
+
+        // So a counter in a later header entry carries on from there.
+        assert_eq!(
+            body_text("= T {counter:n}\n:y: {counter:n}\n:doctitle: Other\n\n{n} {y}"),
+            "2 2"
+        );
+    }
+
+    #[test]
+    fn a_doctitle_entry_below_the_title_registers_nothing_from_the_title_line() {
+        // An image or a link in a title line that an entry replaces is not
+        // cataloged, and an anchor in it is not registered, so the body's
+        // anchor with the same ID is no duplicate. Each expectation is
+        // Asciidoctor 2.0.26's.
+        let doc = Parser::default().with_catalog_assets(true).parse(
+            "= [[a]]T image:pic.png[] https://example.org[site]\n:doctitle: Other\n\n[[a]]body",
+        );
+
+        assert_eq!(doc.header().title(), Some("Other"));
+        assert!(doc.catalog().images().is_empty());
+        assert!(doc.catalog().links().is_empty());
+        assert!(doc.catalog().contains_id("a"));
+        assert!(doc.warnings().next().is_none());
+    }
+
+    #[test]
+    fn a_doctitle_entry_below_the_title_leaves_a_missing_reference_in_it_unreported() {
+        // Each expectation is Asciidoctor 2.0.26's under
+        // `attribute-missing=warn`.
+        let parser = || {
+            Parser::default().with_intrinsic_attribute(
+                "attribute-missing",
+                "warn",
+                ModificationContext::Anywhere,
+            )
+        };
+
+        // A title line that stands reports the reference it cannot resolve.
+        let doc = parser().parse("= T {missing}\n\nbody");
+        let warnings: Vec<_> = doc.warnings().map(|w| w.kind.clone()).collect();
+
+        assert_eq!(
+            warnings,
+            [WarningKind::SkippingReferenceToMissingAttribute {
+                name: "missing".to_string()
+            }]
+        );
+
+        // One that an entry replaces is never substituted, so it does not.
+        let doc = parser().parse("= T {missing}\n:doctitle: Other\n\nbody");
+
+        assert_eq!(doc.header().title(), Some("Other"));
+        assert!(doc.warnings().next().is_none());
     }
 
     #[test]
@@ -2738,13 +2786,13 @@ mod tests {
     #[test]
     fn title_with_anchor_and_image_sharing_a_later_defined_reference_registers_once() {
         // Regression test for #1132: an implicit title referencing an
-        // attribute defined later in the header is substituted eagerly (at
-        // the title line, still unresolved) and then again, lazily, once the
-        // full header is known. Both builds used to commit their
-        // anchor/image/link registration, double-entering the document
-        // catalog and, for the shared `[[dup]]` anchor, priming a spurious
-        // second registration attempt. Only the final (lazy) build commits
-        // now, so the body's own `[[dup]]` is the *only* genuine duplicate.
+        // attribute defined later in the header used to be built twice, at
+        // the title line (still unresolved) and again once the full header was
+        // known, and both builds committed their anchor/image/link
+        // registration, double-entering the document catalog and, for the
+        // shared `[[dup]]` anchor, priming a spurious second registration
+        // attempt. The title is built once now, once the header has been read,
+        // so the body's own `[[dup]]` is the *only* genuine duplicate.
         let doc = Parser::default().with_catalog_assets(true).parse(
             "= {project-name} [[dup]] image:pic.png[]\n:project-name: ACME\n\n[[dup]]\ncontent",
         );
@@ -2809,6 +2857,101 @@ mod tests {
                 .collect::<Vec<_>>(),
             ["a note"]
         );
+    }
+
+    #[test]
+    fn title_is_substituted_against_the_header_it_ends_with() {
+        // Asciidoctor substitutes the title line when the title is read, by
+        // which time the header has been read, even when every reference in
+        // it resolves at the title line. The `doctitle` attribute keeps what
+        // it was given there. Each expectation is Asciidoctor 2.0.26's.
+        let source = ":x: 1\n= T {x}\n:x: 2\n\n{doctitle}";
+        let doc = Parser::default().parse(source);
+
+        assert_eq!(doc.header().title(), Some("T 2"));
+        assert_eq!(
+            doc.attribute_value("doctitle"),
+            InterpretedValue::Value("T 1")
+        );
+        assert_eq!(body_text(source), "T 1");
+
+        // An attribute that a later entry unsets is missing from the title,
+        // and reported as such.
+        let doc = Parser::default()
+            .with_intrinsic_attribute("attribute-missing", "warn", ModificationContext::Anywhere)
+            .parse(":x: 1\n= T {x}\n:x!:\n\n{doctitle}");
+
+        assert_eq!(doc.header().title(), Some("T {x}"));
+        assert_eq!(
+            doc.child_blocks().last().unwrap().rendered_content(),
+            Some("T 1")
+        );
+        assert_eq!(
+            doc.warnings().map(|w| w.kind.clone()).collect::<Vec<_>>(),
+            [WarningKind::SkippingReferenceToMissingAttribute {
+                name: "x".to_string()
+            }]
+        );
+
+        // So is an attribute that switches on a macro in the title.
+        let doc = Parser::default().parse("= T kbd:[Ctrl+C]\n:experimental:\n\nbody");
+
+        assert_eq!(
+            doc.header().title(),
+            Some(r#"T <span class="keyseq"><kbd>Ctrl</kbd>+<kbd>C</kbd></span>"#)
+        );
+    }
+
+    #[test]
+    fn title_with_counter_advances_after_the_header_entries_below_it() {
+        // The title's counter advances for the `doctitle` attribute at the
+        // title line and for the title once the header has been read, so an
+        // entry below the title line comes between the two. Each expectation
+        // is Asciidoctor 2.0.26's.
+        let source = "= T {counter:n}\n:y: {counter:n}\n\n{n} {y}";
+        let doc = Parser::default().parse(source);
+
+        assert_eq!(doc.header().title(), Some("T 3"));
+        assert_eq!(
+            doc.attribute_value("doctitle"),
+            InterpretedValue::Value("T 1")
+        );
+        assert_eq!(body_text(source), "3 2");
+
+        let source = "= T {counter:n}\n:y: {n}\n\n{n} {y}";
+        let doc = Parser::default().parse(source);
+
+        assert_eq!(doc.header().title(), Some("T 2"));
+        assert_eq!(body_text(source), "2 1");
+    }
+
+    #[test]
+    fn title_is_substituted_after_an_emptied_doctitle_is_put_back() {
+        // Asciidoctor puts back a `doctitle` that an entry below the title
+        // line empties before it substitutes the title, so the entry makes no
+        // difference to a title that references `{doctitle}`.
+        //
+        // Only that is compared, since the title itself is not Asciidoctor's
+        // (`T T T {doctitle}`): Asciidoctor resolves the reference once more
+        // in the `doctitle` attribute, which it assigns before substituting
+        // attribute references in it.
+        let title = |source: &str| {
+            Parser::default()
+                .parse(source)
+                .header()
+                .title()
+                .map(str::to_owned)
+        };
+
+        let stands = title("= T {doctitle}\n\nbody");
+
+        for entry in [":doctitle:", ":doctitle!:"] {
+            assert_eq!(
+                title(&format!("= T {{doctitle}}\n{entry}\n\nbody")),
+                stands,
+                "{entry}"
+            );
+        }
     }
 
     #[test]
