@@ -4,7 +4,8 @@
 //! paragraph in a description list (issue #1650), the line below a
 //! description-list item's own text (issues #1652 and #1659), an attribute
 //! entry between two continuations (issue #1652), and a term that ends in a
-//! colon (issue #1652).
+//! colon (issue #1652), and block metadata that a blank line separates from
+//! what follows it.
 //!
 //! The expected results match the output of Asciidoctor 2.0.26.
 
@@ -20,6 +21,16 @@ use crate::{
 /// `paragraph` whatever the style: an indented (literal) paragraph shows as
 /// `literal(…)`.
 fn outline<'a>(blocks: impl Iterator<Item = &'a Block<'a>>) -> String {
+    outline_impl(blocks, false)
+}
+
+/// Like [`outline`], but also shows each block's ID (after a `#`) and roles
+/// (each after a `.`) ahead of its title.
+fn outline_with_ids<'a>(blocks: impl Iterator<Item = &'a Block<'a>>) -> String {
+    outline_impl(blocks, true)
+}
+
+fn outline_impl<'a>(blocks: impl Iterator<Item = &'a Block<'a>>, with_ids: bool) -> String {
     blocks
         .map(|block| {
             let context = match block {
@@ -30,15 +41,27 @@ fn outline<'a>(blocks: impl Iterator<Item = &'a Block<'a>>) -> String {
                 _ => block.raw_context(),
             };
 
+            let mut decoration = String::new();
+            if with_ids {
+                if let Some(id) = block.id() {
+                    decoration.push('#');
+                    decoration.push_str(id);
+                }
+                for role in block.roles() {
+                    decoration.push('.');
+                    decoration.push_str(role);
+                }
+            }
+
             let title = block
                 .title()
                 .map(|title| format!("[{title}]"))
                 .unwrap_or_default();
 
             format!(
-                "{context}{title}({content}{children})",
+                "{context}{decoration}{title}({content}{children})",
                 content = block.rendered_content().unwrap_or_default(),
-                children = outline(block.child_blocks())
+                children = outline_impl(block.child_blocks(), with_ids)
             )
         })
         .collect::<Vec<_>>()
@@ -50,6 +73,19 @@ fn outline<'a>(blocks: impl Iterator<Item = &'a Block<'a>>) -> String {
 fn check(input: &str, expected: &str) {
     let doc = Parser::default().parse(input);
     assert_eq!(outline(doc.child_blocks()), expected, "input: {input:?}");
+    assert!(doc.warnings().next().is_none(), "input: {input:?}");
+}
+
+/// Checks the outline of `input`, with IDs and roles, which must parse without
+/// warnings.
+#[track_caller]
+fn check_with_ids(input: &str, expected: &str) {
+    let doc = Parser::default().parse(input);
+    assert_eq!(
+        outline_with_ids(doc.child_blocks()),
+        expected,
+        "input: {input:?}"
+    );
     assert!(doc.warnings().next().is_none(), "input: {input:?}");
 }
 
@@ -521,5 +557,198 @@ mod empty_description_text {
         assert!(items[0].has_empty_principal_text());
         assert_eq!(items[0].child_blocks().count(), 0);
         assert!(!items[1].has_empty_principal_text());
+    }
+}
+
+/// Block metadata read into an item of an unordered or ordered list, with no
+/// list continuation, that blank lines separate from what follows it.
+///
+/// Asciidoctor reads the metadata as the last lines of the item. After a blank
+/// line, the item goes on only at a list item or an indented line, so anything
+/// else (further metadata included) ends the item, and every list it is nested
+/// in, at the blank line. The metadata then decorates nothing and is dropped,
+/// and what follows the blank line is a new block after the lists, with only
+/// its own metadata.
+mod metadata_then_blank_line {
+    use super::{check, check_with_callout_warnings, check_with_ids};
+
+    #[test]
+    fn a_role_then_a_role_above_a_list() {
+        check_with_ids(
+            "* item\n[.r1]\n\n[.r2]\n. nested\n",
+            "list(list_item(paragraph(item))) list.r2(list_item(paragraph(nested)))",
+        );
+    }
+
+    #[test]
+    fn two_blank_lines() {
+        check_with_ids(
+            "* item\n[.r1]\n\n\n[.r2]\n. nested\n",
+            "list(list_item(paragraph(item))) list.r2(list_item(paragraph(nested)))",
+        );
+    }
+
+    #[test]
+    fn a_blank_line_after_the_metadata_below() {
+        check_with_ids(
+            "* item\n[.r1]\n\n[.r2]\n\n. nested\n",
+            "list(list_item(paragraph(item))) list.r2(list_item(paragraph(nested)))",
+        );
+    }
+
+    #[test]
+    fn three_runs_keep_the_last_two() {
+        // Below the item, blank lines separate metadata lines as they do
+        // anywhere else, so the two runs below the first decorate the list.
+        check_with_ids(
+            "* item\n[.r1]\n\n[.r2]\n\n[.r3]\n. nested\n",
+            "list(list_item(paragraph(item))) list.r2.r3(list_item(paragraph(nested)))",
+        );
+        check_with_ids(
+            "* item\n[.r1]\n\n.T\n\n[[a3]]\n. nested\n",
+            "list(list_item(paragraph(item))) list#a3[T](list_item(paragraph(nested)))",
+        );
+    }
+
+    #[test]
+    fn a_role_then_a_title() {
+        check_with_ids(
+            "* item\n[.role]\n\n.Title B\n. nested\n",
+            "list(list_item(paragraph(item))) list[Title B](list_item(paragraph(nested)))",
+        );
+    }
+
+    #[test]
+    fn an_id_then_an_id() {
+        check_with_ids(
+            "* item\n[#id1]\n\n[#id2]\n. nested\n",
+            "list(list_item(paragraph(item))) list#id2(list_item(paragraph(nested)))",
+        );
+    }
+
+    #[test]
+    fn an_anchor_then_an_anchor() {
+        check_with_ids(
+            "* item\n[[a1]]\n\n[[a2]]\n. nested\n",
+            "list(list_item(paragraph(item))) list#a2(list_item(paragraph(nested)))",
+        );
+    }
+
+    #[test]
+    fn in_an_ordered_list() {
+        check_with_ids(
+            ". item\n[.r1]\n\n[.r2]\n* nested\n",
+            "list(list_item(paragraph(item))) list.r2(list_item(paragraph(nested)))",
+        );
+    }
+
+    #[test]
+    fn ends_every_enclosing_list() {
+        check_with_ids(
+            "* item\n** sub\n[.r1]\n\n[.r2]\n. nested\n",
+            "list(list_item(paragraph(item) list(list_item(paragraph(sub))))) list.r2(list_item(paragraph(nested)))",
+        );
+        check_with_ids(
+            "* a\n** b\n*** c\n[.r1]\n\n[.r2]\n. nested\n\n* d\n",
+            "list(list_item(paragraph(a) list(list_item(paragraph(b) list(list_item(paragraph(c))))))) list.r2(list_item(paragraph(nested) list(list_item(paragraph(d)))))",
+        );
+    }
+
+    #[test]
+    fn above_a_sibling_item() {
+        check_with_ids(
+            "* item\n[.r1]\n\n[.r2]\n* sibling\n",
+            "list(list_item(paragraph(item))) list.r2(list_item(paragraph(sibling)))",
+        );
+    }
+
+    #[test]
+    fn above_a_paragraph() {
+        check_with_ids(
+            "* item\n[.r1]\n\n[.r2]\nparagraph\n",
+            "list(list_item(paragraph(item))) paragraph.r2(paragraph)",
+        );
+        check_with_ids(
+            "* item\n[.r1]\n\ntext\n",
+            "list(list_item(paragraph(item))) paragraph(text)",
+        );
+    }
+
+    #[test]
+    fn above_a_comment() {
+        check_with_ids(
+            "* item\n[.r1]\n\n// c\n. nested\n",
+            "list(list_item(paragraph(item))) list(list_item(paragraph(nested)))",
+        );
+    }
+
+    #[test]
+    fn above_an_attribute_entry() {
+        // (Asciidoctor has no node for the attribute entry; this crate keeps it
+        // as a block of its own.)
+        check_with_ids(
+            "* item\n[.r1]\n\n:x: y\n. nested {x}\n",
+            "list(list_item(paragraph(item))) attribute() list(list_item(paragraph(nested y)))",
+        );
+    }
+
+    #[test]
+    fn above_a_delimited_block() {
+        check_with_ids(
+            "* item\n[.r1]\n\n----\ncode\n----\n",
+            "list(list_item(paragraph(item))) listing(code)",
+        );
+    }
+
+    #[test]
+    fn above_a_callout_list() {
+        check_with_callout_warnings(
+            "* item\n[.r1]\n\n<1> co\n",
+            "list(list_item(paragraph(item))) list(list_item(paragraph(co)))",
+        );
+    }
+
+    #[test]
+    fn below_an_attached_block() {
+        check_with_ids(
+            "* item\n+\n----\ncode\n----\n[.r1]\n\n[.r2]\n. nested\n",
+            "list(list_item(paragraph(item) listing(code))) list.r2(list_item(paragraph(nested)))",
+        );
+    }
+
+    #[test]
+    fn attached_by_a_continuation_then_two_blank_lines() {
+        check_with_ids(
+            "* item\n+\n[.r1]\n\n\n[.r2]\n. nested\n",
+            "list(list_item(paragraph(item))) list.r2(list_item(paragraph(nested)))",
+        );
+    }
+
+    #[test]
+    fn a_nested_list_below_the_blank_line_keeps_it() {
+        // A list item below the blank line continues the item, so the metadata
+        // decorates the nested list.
+        check_with_ids(
+            "* item\n[.r1]\n\n\n. nested\n",
+            "list(list_item(paragraph(item) list.r1(list_item(paragraph(nested)))))",
+        );
+    }
+
+    #[test]
+    fn attached_by_a_continuation_then_one_blank_line() {
+        // A continuation attaches metadata across a single blank line, so both
+        // runs decorate the nested list.
+        check_with_ids(
+            "* item\n+\n[.r1]\n\n[.r2]\n. nested\n",
+            "list(list_item(paragraph(item) list.r1.r2(list_item(paragraph(nested)))))",
+        );
+    }
+
+    #[test]
+    fn without_metadata_above_the_blank_line() {
+        check(
+            "* item\n\n.T\n. nested\n",
+            "list(list_item(paragraph(item))) list[T](list_item(paragraph(nested)))",
+        );
     }
 }
