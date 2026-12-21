@@ -44,7 +44,7 @@
 use crate::{
     Parser, Span,
     content::inline_builder::{
-        CatalogedAnchors, apply_macro_side_effects, build,
+        CatalogedAnchors, apply_macro_side_effects, build, cataloged_anchors,
         snapshot::{quote, recorded, unquote},
     },
     document::RefType,
@@ -490,10 +490,65 @@ fn side_effects_with(
         &nodes,
         &builder_parser,
         Span::new(source),
-        CatalogedAnchors::All,
+        &cataloged_anchors(source, CatalogedAnchors::All),
     );
 
-    (frozen(config, source), snapshot(&builder_parser))
+    (
+        with_source_reftexts(frozen(config, source), source),
+        snapshot(&builder_parser),
+    )
+}
+
+/// Fixtures whose anchor's reference text encloses a macro, with the reference
+/// text Asciidoctor 2.0.26 registers for it. The string pipeline registered
+/// the macro's rendering, and the recording says so; the replay registers the
+/// text as written, as Asciidoctor does, whose catalog scan reads the source
+/// and applies only the reference-text substitutions to it. Its `.+?` stops
+/// at the first `]]`, so the shorthand's text ends inside the macro's own
+/// brackets: `para [[a,see link:t.html[T]]]`, then `<<a>>`, renders
+/// `see link:t.html[T`. See `register_cataloged_anchors` in
+/// `content::inline_builder::macros::anchors`.
+const SOURCE_REFTEXT_FIXTURES: &[(&str, &str)] = &[
+    (
+        "[[a,see image:t.png[T]]] and image:u.png[U]",
+        "see image:t.png[T",
+    ),
+    (
+        "[[a,see link:t.html[T]]] and link:u.html[U]",
+        "see link:t.html[T",
+    ),
+    (
+        "[[a,see https://t.example]] and https://u.example here",
+        "see https://t.example",
+    ),
+    (
+        "[[a,see t@example.org]] and u@example.org here",
+        "see t@example.org",
+    ),
+    (
+        "anchor:a[see image:t.png[T]] and image:u.png[U]",
+        "see image:t.png[T",
+    ),
+    (
+        "anchor:a[see link:t.html[T]] and link:u.html[U]",
+        "see link:t.html[T",
+    ),
+];
+
+/// `golden` with the reference text [`SOURCE_REFTEXT_FIXTURES`] gives
+/// `source`, if it names it, in place of the recorded one, which must differ.
+/// Everything else the recording holds still has to match.
+fn with_source_reftexts(mut golden: SideEffects, source: &str) -> SideEffects {
+    if let Some((_, reftext)) = SOURCE_REFTEXT_FIXTURES.iter().find(|(s, _)| *s == source) {
+        assert_eq!(golden.refs.len(), 1, "{source:?}");
+
+        for (_, recorded, _) in &mut golden.refs {
+            assert_ne!(recorded.as_deref(), Some(*reftext), "{source:?}");
+            *recorded = Some(reftext.to_string());
+        }
+    }
+
+    golden
 }
 
 fn side_effects(source: &str) -> (SideEffects, SideEffects) {
@@ -1140,28 +1195,29 @@ fn a_visible_index_terms_shown_text_is_walked_for_every_family() {
 fn an_anchors_reference_text_is_walked_and_registered() {
     // The reference text is the fifth nested node list an `InlineNode` holds,
     // and the only one not named `children` — so it is the one a walk written
-    // by matching on `children` misses. Two things ride on it: a construct it
-    // encloses must be registered like any other, and the *text itself* is
-    // what the catalog holds for a cross-reference to this anchor to show, so
-    // it must be the same string the string replacer registered.
+    // by matching on `children` misses. A construct it encloses must be
+    // registered like any other. The *text itself* is what the catalog holds
+    // for a cross-reference to this anchor to show, which is the source text
+    // Asciidoctor's own scan reads (see `SOURCE_REFTEXT_FIXTURES`), not the
+    // macro's rendering.
     for (source, links, images, reftext) in [
         (
             "[[a,see link:t.html[T]]] and link:u.html[U]",
             vec!["t.html", "u.html"],
             vec![],
-            r##"see <a href="t.html">T</a>"##,
+            "see link:t.html[T",
         ),
         (
             "anchor:a[see link:t.html[T]] and link:u.html[U]",
             vec!["t.html", "u.html"],
             vec![],
-            r##"see <a href="t.html">T</a>"##,
+            "see link:t.html[T",
         ),
         (
             "[[a,see image:t.png[T]]] and image:u.png[U]",
             vec![],
             vec!["t.png", "u.png"],
-            r##"see <span class="image"><img src="t.png" alt="T"></span>"##,
+            "see image:t.png[T",
         ),
         // A reference text with nothing enclosed, so the common single-`Text`
         // shape is pinned beside the structural one: its bytes go into the

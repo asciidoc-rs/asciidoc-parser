@@ -673,7 +673,7 @@ impl LevelSniff {
 /// **every** recognition side effect the macro families above defer —
 /// composing [`anchors::apply_biblio_side_effects`],
 /// [`image::apply_image_side_effects`], [`links::apply_link_side_effects`], and
-/// [`anchors::apply_ref_side_effects`], each its own reviewable
+/// [`anchors::register_cataloged_anchors`], each its own reviewable
 /// building block, into the one call
 /// [`SubstitutionGroup::apply`](crate::content::SubstitutionGroup) makes
 /// exactly once per parse.
@@ -689,8 +689,8 @@ impl LevelSniff {
 /// touches the *same* shared list. Concretely,
 /// [`Parser::record_substitution_warning`] appends to one shared warnings list,
 /// and both [`image::apply_image_side_effects`]'s dangerous-link-scheme warning
-/// and [`anchors::apply_ref_side_effects`]'s duplicate-id warning write to it —
-/// a content whose image triggers the first and whose anchor triggers the
+/// and [`anchors::register_cataloged_anchors`]'s duplicate-id warning write to
+/// it — a content whose image triggers the first and whose anchor triggers the
 /// second must see the image warning recorded first, matching the
 /// image-then-anchor family order. The same holds one
 /// step earlier for [`anchors::apply_biblio_side_effects`]'s own duplicate-id
@@ -717,7 +717,7 @@ impl LevelSniff {
 /// content the composition below preserves the crate's own macro-family
 /// order, which is what the two orderings above require. `source` and
 /// `cataloged` are threaded straight through to
-/// [`anchors::apply_ref_side_effects`] — see its own doc comment for both.
+/// [`anchors::register_cataloged_anchors`] — see its own doc comment for both.
 ///
 /// The image and link families' share is [`apply_asset_side_effects`], which
 /// a content that catalogs its assets but registers no id calls on its own.
@@ -725,11 +725,11 @@ pub(crate) fn apply_macro_side_effects(
     nodes: &[InlineNode<'_>],
     parser: &Parser,
     source: Span<'_>,
-    cataloged: anchors::CatalogedAnchors,
+    cataloged: &[anchors::CatalogedAnchor],
 ) {
     anchors::apply_biblio_side_effects(nodes, parser, source);
     apply_asset_side_effects(nodes, parser, source);
-    anchors::apply_ref_side_effects(nodes, parser, source, cataloged);
+    anchors::register_cataloged_anchors(cataloged, parser, source);
 }
 
 /// The **asset** side effects alone — [`image::apply_image_side_effects`],
@@ -1403,7 +1403,9 @@ mod tests {
     #![allow(clippy::unwrap_used)]
 
     use super::{
-        super::special_chars::Masked, ComputedSpecials, anchors::CatalogedAnchors,
+        super::special_chars::Masked,
+        ComputedSpecials,
+        anchors::{CatalogedAnchors, cataloged_anchors},
         apply_macro_side_effects, apply_macros, escaped_value_children,
     };
     use crate::{
@@ -1901,7 +1903,12 @@ mod tests {
         let parser = Parser::default().with_catalog_assets(true);
         let nodes = build(Span::new(source), &parser, None);
 
-        apply_macro_side_effects(&nodes, &parser, Span::new(source), CatalogedAnchors::All);
+        apply_macro_side_effects(
+            &nodes,
+            &parser,
+            Span::new(source),
+            &cataloged_anchors(source, CatalogedAnchors::All),
+        );
 
         let catalog = parser.catalog();
         assert_eq!(
@@ -1934,7 +1941,7 @@ mod tests {
             &nodes,
             &builder_parser,
             Span::new(source),
-            CatalogedAnchors::All,
+            &cataloged_anchors(source, CatalogedAnchors::All),
         );
 
         // Frozen at the last differentially-verified parity, like every other
@@ -1989,7 +1996,7 @@ mod tests {
             &nodes,
             &builder_parser,
             Span::new(source),
-            CatalogedAnchors::All,
+            &cataloged_anchors(source, CatalogedAnchors::All),
         );
 
         let builder_warnings = builder_parser

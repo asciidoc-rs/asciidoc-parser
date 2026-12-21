@@ -2300,8 +2300,17 @@ fn process_content<'src>(
             SubstitutionGroup::Normal
         };
         // Asciidoctor catalogs a simple cell's anchor only at the start of its
-        // text (`Table::Cell#catalog_inline_anchor`).
-        substitutions.apply_cataloging(&mut content, parser, None, CatalogedAnchors::Leading);
+        // text (`Table::Cell#catalog_inline_anchor`), and a literal cell's not
+        // at all: only a cell with neither the `asciidoc` nor the `literal`
+        // style (`normal_psv`) makes that call. In `l|[[x,LBL]]cell`, `<<x>>`
+        // renders `[x]` in Asciidoctor 2.0.26.
+        let cataloged = if style == ColumnStyle::Literal {
+            CatalogedAnchors::Nothing
+        } else {
+            CatalogedAnchors::Leading
+        };
+
+        substitutions.apply_cataloging(&mut content, parser, None, cataloged);
 
         TableCellContent::Simple(content)
     }

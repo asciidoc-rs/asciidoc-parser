@@ -240,6 +240,51 @@ const CASES: &[(&str, &str, &str)] = &[
         "[x]",
     ),
     ("cell-start-styled", "|===\n|*[[x,LBL]]*x\n|===", "[x]"),
+    ("cell-verse-start", "|===\nv|[[x,LBL]]cell\n|===", "LBL"),
+    // The scan reads the source, so an anchor with no node of its own is
+    // cataloged too: one inside a passthrough, or in a paragraph whose macros
+    // substitution is off.
+    ("pass-in-para", "para +[[x,LBL]]+ y", "LBL"),
+    ("triple-plus-in-para", "para +++[[x,LBL]]+++ y", "LBL"),
+    ("mono-pass-in-para", "para `+[[x,LBL]]+` y", "LBL"),
+    (
+        "pass-reftext-subs",
+        ":n: Nm\n\npara +[[x,L {n} & *b*]]+ y",
+        "L Nm &amp; <strong>b</strong>",
+    ),
+    ("subs-no-macros", "[subs=-macros]\npara [[x,LBL]]", "LBL"),
+    (
+        "subs-none",
+        "[subs=none]\npara [[x,L & *b*]]",
+        "L &amp; <strong>b</strong>",
+    ),
+    // `LeadingInlineAnchorRx` takes no space before the `]]`, so a leading
+    // anchor's reference text keeps its trailing one, where a paragraph's
+    // drops it.
+    ("ulist-start-trailing-space", "* [[x,LBL ]]item", "LBL "),
+    (
+        "cell-start-trailing-space",
+        "|===\n|[[x,LBL ]]cell\n|===",
+        "LBL ",
+    ),
+    ("dlist-term-trailing-space", "[[x,LBL ]]term:: d", "LBL "),
+    ("para-trailing-space", "para [[x,LBL ]] y", "LBL"),
+    ("ulist-start-empty-reftext", ":e:\n\n* [[x,{e}]]i", ""),
+    // The scan consumes the `]` before `[[x,First]]`, so it catalogs the
+    // second anchor with that id, on its line or the next.
+    ("repeated-id", "para [[a]][[x,First]] [[x,LBL]]", "LBL"),
+    (
+        "repeated-id-next-line",
+        "para [[a]][[x,First]]\nline [[x,LBL]]",
+        "LBL",
+    ),
+    // The reference text takes only the reference-text substitutions.
+    (
+        "reftext-macro",
+        "para [[x,see image:t.png[T] there]] y",
+        "see image:t.png[T] there",
+    ),
+    ("reftext-pass", "para [[x,+a+]] y", "+a+"),
 ];
 
 #[test]
@@ -313,6 +358,17 @@ fn two_cataloged_anchors_are_still_a_duplicate() {
         reftext_and_warnings("para [[x,P]]\n\n[[x,T]]term:: d\n\nsee <<x>>\n"),
         (Some("P".to_string()), vec![duplicate_id()])
     );
+
+    // An anchor with no node of its own is one of them.
+    assert_eq!(
+        reftext_and_warnings("para +[[x,P]]+ y [[x,Q]]\n\nsee <<x>>\n"),
+        (Some("P".to_string()), vec![duplicate_id()])
+    );
+
+    assert_eq!(
+        reftext_and_warnings("[subs=-macros]\npara [[x,P]]\n\npara [[x,Q]]\n\nsee <<x>>\n"),
+        (Some("P".to_string()), vec![duplicate_id()])
+    );
 }
 
 #[test]
@@ -323,6 +379,8 @@ fn a_reference_to_an_uncataloged_anchor_is_a_possible_invalid_reference() {
         "* a [[x,L]]\n* b [[x,M]]\n\nsee <<x>>\n",
         "anchor:x[T]term:: d\n\nsee <<x>>\n",
         "para [#x]#S#\n\nsee <<x>>\n",
+        // A shorthand whose reference text substitutes to nothing is skipped.
+        ":e:\n\npara [[x,{e}]] y\n\nsee <<x>>\n",
     ] {
         assert_eq!(
             reftext_and_warnings(source),
@@ -376,4 +434,38 @@ fn a_paragraph_of_many_anchors_catalogs_them_in_linear_time() {
         assert_eq!(doc.catalog().ids().count(), n);
         time
     });
+}
+
+#[test]
+fn a_missing_attribute_in_a_reference_text_is_reported_where_asciidoctor_reports_it() {
+    // Asciidoctor 2.0.26 substitutes the reference text's attributes as it
+    // catalogs the anchor, and again as it substitutes the paragraph, so with
+    // `attribute-missing=warn` it logs `skipping reference to missing
+    // attribute: nope` twice for the anchor in the paragraph's text, and once
+    // for the one inside a passthrough, which the paragraph's substitutions
+    // never reach. `<<x>>` renders `L {nope}` in both.
+    for (source, count) in [
+        (
+            ":attribute-missing: warn\n\npara [[x,L {nope}]]\n\nsee <<x>>\n",
+            2,
+        ),
+        (
+            ":attribute-missing: warn\n\npara +[[x,L {nope}]]+\n\nsee <<x>>\n",
+            1,
+        ),
+    ] {
+        let (reftext, warnings) = reftext_and_warnings(source);
+
+        assert_eq!(reftext.as_deref(), Some("L {nope}"), "{source:?}");
+        assert_eq!(
+            warnings,
+            vec![
+                WarningKind::SkippingReferenceToMissingAttribute {
+                    name: "nope".to_string()
+                };
+                count
+            ],
+            "{source:?}"
+        );
+    }
 }
