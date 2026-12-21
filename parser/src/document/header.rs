@@ -6703,6 +6703,20 @@ mod tests {
         }
 
         #[test]
+        fn line_that_starts_with_a_colon_but_is_no_entry_ends_the_run() {
+            // `:not an entry` is the first line of the body, a paragraph with
+            // `= T`, and the role above it is the paragraph's.
+            let doc = Parser::default().parse("[.r]\n:not an entry\n= T\n\nbody");
+
+            assert_eq!(doc.header().title(), None);
+            assert!(!doc.has_attribute("role"));
+
+            let paragraph = doc.child_blocks().next().unwrap();
+            assert_eq!(paragraph.rendered_content(), Some(":not an entry\n= T"));
+            assert_eq!(paragraph.roles(), vec!["r"]);
+        }
+
+        #[test]
         fn block_title_in_the_run_demotes_the_title() {
             // The document has no title, and its block metadata is not the
             // document's: the level-0 section gets the role, and the first
