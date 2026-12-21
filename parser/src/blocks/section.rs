@@ -263,12 +263,16 @@ impl<'src> SectionBlock<'src> {
         // `sectnums`, with a Roman numeral that counts the numbered parts so
         // far, as in Asciidoctor. Only a cross-reference to the part uses the
         // numeral: the part's own `section_number` stays `None`, so its heading
-        // is not numbered.
-        let part_numeral = (!discrete && sectname == "part" && parser.is_attribute_set("partnums"))
-            .then(|| {
-                parser.last_part_number += 1;
-                to_roman_numeral_upper(parser.last_part_number)
-            });
+        // is not numbered. Only a book has parts: outside one, a section styled
+        // `part` is a special section that `partnums` leaves unnumbered.
+        let part_numeral = (!discrete
+            && sectname == "part"
+            && is_book_doctype(parser)
+            && parser.is_attribute_set("partnums"))
+        .then(|| {
+            parser.last_part_number += 1;
+            to_roman_numeral_upper(parser.last_part_number)
+        });
 
         // The number a cross-reference shows for this section, if it has one.
         let (section_number, caption, reference_number) = if is_appendix_root {
@@ -298,7 +302,14 @@ impl<'src> SectionBlock<'src> {
             let reference_number = number.to_string();
             let section_number = if sectnums_active { Some(number) } else { None };
             (section_number, Some(caption), Some(reference_number))
-        } else if sectnums_active {
+        } else if sectnums_eligible {
+            // A section too deep for `sectnumlevels` is numbered all the same,
+            // as in Asciidoctor, which numbers every section from `sectnums`
+            // alone and leaves `sectnumlevels` to decide only whether its
+            // heading shows the number. So it takes its ordinal (a sibling
+            // after a body entry that raises or unsets the depth counts it),
+            // and a cross-reference to it shows its number; only its own
+            // `section_number` stays `None`.
             let mut number = parser.assign_section_number(number_depth);
 
             // A component contributed by an ancestor that is not numbered
@@ -315,16 +326,10 @@ impl<'src> SectionBlock<'src> {
             }
 
             let reference_number = number.to_string();
-            (Some(number), None, Some(reference_number))
+            let section_number = sectnums_active.then_some(number);
+            (section_number, None, Some(reference_number))
         } else {
-            if sectnums_eligible {
-                // A section too deep for `sectnumlevels` still takes its
-                // ordinal, as in Asciidoctor, which assigns every section a
-                // numeral and leaves `sectnumlevels` to decide only whether
-                // it is shown. That is visible once a later body entry raises
-                // or unsets the depth: a sibling after it counts this one.
-                parser.assign_section_number(number_depth);
-            } else if !discrete && number_depth > 0 {
+            if !discrete && number_depth > 0 {
                 // A section written while `sectnums` is unset does not consume
                 // an ordinal, and its own subsections are numbered from `1`
                 // should `sectnums` be set in its body.
@@ -625,12 +630,15 @@ impl<'src> SectionBlock<'src> {
 
             // What this section's subsections inherit: the ancestors'
             // numbered flags, then this section's own. A level-0 part
-            // contributes no component.
+            // contributes no component. A section too deep for
+            // `sectnumlevels` counts as numbered, since it has a number even
+            // though its heading does not show it: a subsection numbered
+            // after a body entry raises the depth reads `1.1.1`, not `1..1`.
             let mut numbered_for_children = previous_section_numbered.clone();
             numbered_for_children.truncate(number_depth.saturating_sub(1));
             numbered_for_children.resize(number_depth.saturating_sub(1), true);
             if number_depth > 0 {
-                numbered_for_children.push(section_number.is_some() || is_appendix_root);
+                numbered_for_children.push(sectnums_eligible || is_appendix_root);
             }
             parser.enclosing_section_numbered = numbered_for_children;
         }
@@ -951,20 +959,18 @@ fn join_signifier(signifier: Option<&str>, number: &str) -> String {
 /// 1 and a `section` below that; a section styled `abstract` is a `chapter`
 /// too. A section styled `sect0` … `sect9` is a `section` in any doctype, and
 /// an `appendix` is an `appendix`. Any other style marks a special section
-/// (such as a `preface`), which a book names after its style; as there is no
-/// `preface-refsig` by default, a numbered one (under `sectnums: all`) shows
-/// its number with no signifier.
+/// (such as a `preface`, or an `abstract` outside a book), which is named after
+/// its style in every doctype; as there is no `preface-refsig` by default, a
+/// numbered one (under `sectnums: all`) shows its number with no signifier.
 ///
-/// Outside a book every other section is a `section`. That includes a special
-/// section, which keeps the `section-refsig` signifier it has always had here,
-/// although Asciidoctor names it after its style in every doctype.
+/// Outside a book every unstyled section is a `section`.
 fn section_name<'a>(style: Option<&'a str>, level: usize, parser: &Parser) -> &'a str {
     let book = is_book_doctype(parser);
 
     match style {
         Some("abstract") if book => "chapter",
         Some("appendix") => "appendix",
-        Some(style) if book && is_special_section_style(style, parser) => style,
+        Some(style) if is_special_section_style(style, parser) => style,
         Some(_) => "section",
         None if book && level == 0 => "part",
         None if book && level == 1 => "chapter",
@@ -5035,6 +5041,22 @@ mod tests {
             for value in ["-1", "", "abc"] {
                 assert_eq!(numbers(value), expected(&[None, None]), "{value:?}");
             }
+        }
+
+        #[test]
+        fn a_section_too_deep_for_sectnumlevels_is_still_an_ancestor_number() {
+            // A section too deep for `sectnumlevels` has a number its heading
+            // does not show. Once a body entry raises the depth, its
+            // subsection's number includes it: Asciidoctor 2.0.26 numbers `C`
+            // `1.1.1.`, not `1..1.` (which is how a component of an ancestor
+            // written before `sectnums` was set reads).
+            let source = ":sectnums:\n:sectnumlevels: 1\n\n== A\n\n=== B\n\n\
+                :sectnumlevels: 3\n\n==== C\n\n=== B2\n";
+
+            assert_eq!(
+                section_numbers(source),
+                expected(&[Some("1"), None, Some("1.1.1"), Some("1.2")])
+            );
         }
     }
 

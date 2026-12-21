@@ -44,7 +44,7 @@
 use crate::{
     Parser, Span,
     content::inline_builder::{
-        apply_macro_side_effects, build,
+        CatalogedAnchors, apply_macro_side_effects, build,
         snapshot::{quote, recorded, unquote},
     },
     document::RefType,
@@ -486,7 +486,12 @@ fn side_effects_with(
     // exercising one would compare something against nothing.
     builder_parser.push_substitution_warnings(builder_parser.drain_builder_diagnostics_since(0));
 
-    apply_macro_side_effects(&nodes, &builder_parser, Span::new(source), false);
+    apply_macro_side_effects(
+        &nodes,
+        &builder_parser,
+        Span::new(source),
+        CatalogedAnchors::All,
+    );
 
     (frozen(config, source), snapshot(&builder_parser))
 }
