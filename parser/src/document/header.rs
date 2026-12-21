@@ -131,6 +131,11 @@ impl<'src> Header<'src> {
         let mut roles: Vec<String> = vec![];
         let mut attributes: Vec<Attribute> = vec![];
 
+        // The block metadata of the run above the title, read so far. It is
+        // the document's once the title has been taken (see the title line
+        // below).
+        let mut run_metadata = DocumentMetadata::default();
+
         // The positions in `attributes` of the `:doctitle:` entries that
         // stored their value: the only places a title that the attribute
         // supplies can have been written. An entry that a lock rejected wrote
@@ -316,32 +321,11 @@ impl<'src> Header<'src> {
             {
                 // The run ends in the document title, so this line, which the
                 // run's look-ahead passed over, is a document metadata line.
-                let (metadata, metadata_warnings) = parse_document_metadata(line, parser);
-                warnings.extend(metadata_warnings);
-
-                // A block attribute line above the document title assigns
-                // metadata to the *document*: its `id`, `reftext` and `role`,
-                // mirroring Asciidoctor's `parse_document_header`. Each
-                // recognized value folds into the document's attributes at
-                // this point in the header, so it follows document order
-                // alongside any equivalent header attribute entry (e.g.
-                // `:reftext:`). The rest of the line (a block style or
-                // options) is dropped, as Asciidoctor drops it
-                // (`block_attrs.clear`): `[%hardbreaks]` above the title
-                // assigns no `hardbreaks-option`.
-                //
-                // A `separator` sets the subtitle separator; it behaves exactly
-                // like assigning the `title-separator` document attribute here,
-                // so both mechanisms share the same
-                // partitioning logic and the same
-                // modification-context lock check (an API-locked
-                // `title-separator` is not overwritten by this
-                // block attribute).
                 //
                 // The line is only intercepted when a document title follows
                 // the run of lines it begins or stands in (see
-                // [`LeadingRun`]): further block attribute lines, each folded
-                // on its own pass through this loop, and the blank lines,
+                // [`LeadingRun`]): further block attribute lines, each read on
+                // its own pass through this loop, and the blank lines,
                 // comments and attribute entries between them, mirroring
                 // Asciidoctor's `parse_block_metadata_lines`. Otherwise it is
                 // block metadata for the body (e.g. a table's `separator`) and
@@ -349,27 +333,15 @@ impl<'src> Header<'src> {
                 // end of the header below. So does a block title (`.Title`)
                 // above the document title, which demotes it (see
                 // [`LeadingRun::DemotedTitle`]).
-                if let Some(doc_id) = metadata.id {
-                    id = Some(doc_id);
-                }
-                if let Some(separator) = metadata.separator {
-                    parser.set_attribute_by_value_from_header_checked("title-separator", separator);
-                }
-                if let Some(reftext) = metadata.reftext {
-                    parser.set_attribute_by_value_from_header("reftext", reftext);
-                }
-                if !metadata.roles.is_empty() {
-                    // Fold the role(s) into the `role` document attribute
-                    // (space-joined, as Asciidoctor stores
-                    // `attributes['role']`) and also retain
-                    // them on the header so `Document::roles()`
-                    // agrees with the document attribute (see #820). Roles from
-                    // separate stacked block attribute lines accumulate, just
-                    // as multiple roles within a single
-                    // line combine (see #821).
-                    roles.extend(metadata.roles);
-                    parser.set_attribute_by_value_from_header("role", roles.join(" "));
-                }
+                //
+                // The line is parsed here, where it stands, so an attribute
+                // reference in it resolves against the entries above it, and a
+                // `{counter:…}` in it advances before one in an entry below.
+                // What it assigns waits for the title line, though (see
+                // there).
+                let (metadata, metadata_warnings) = parse_document_metadata(line, parser);
+                warnings.extend(metadata_warnings);
+                run_metadata.absorb(metadata);
                 source = line_mi.after;
             } else if title.is_none()
                 && let Some((marker, count)) = document_title_marker(line, parser.level_offset())
@@ -382,16 +354,18 @@ impl<'src> Header<'src> {
                     count,
                 );
 
+                // The block metadata of the run above the title is now the
+                // document's (see the end of this branch).
+                let metadata = std::mem::take(&mut run_metadata);
+
                 // An anchor at the end of the title (`= Title [[id]]`) is
                 // removed from it and becomes the document ID, unless a block
-                // attribute line above the title already supplied one. As in
+                // attribute line above the title supplies one. As in
                 // Asciidoctor, the anchor's reftext (if any) is ignored.
                 let (title_span, embedded_id, _) =
                     crate::blocks::match_embedded_section_anchor(title_span);
 
-                if id.is_none() {
-                    id = embedded_id.map(str::to_owned);
-                }
+                id = metadata.id.or_else(|| embedded_id.map(str::to_owned));
 
                 saw_implicit_title = true;
 
@@ -437,6 +411,40 @@ impl<'src> Header<'src> {
 
                     implicit_doctitle_str = Some(doctitle_attr.clone());
                     title = Some(doctitle_attr);
+                }
+
+                // The block metadata of the run above the title assigns the
+                // *document's* `reftext` and `role` (and its ID, above),
+                // mirroring Asciidoctor's `parse_document_header`, which
+                // assigns them here, once the title line has assigned
+                // `doctitle`. So a header attribute entry for one of them
+                // (`:reftext:`, say) gives way to the block attribute line if
+                // it stands in the run above the title, and replaces it if it
+                // stands below. Nothing else of the run's lines is kept (a
+                // block style or options), as Asciidoctor drops it
+                // (`block_attrs.clear`): `[%hardbreaks]` above the title
+                // assigns no `hardbreaks-option`.
+                //
+                // A `separator` sets the subtitle separator; it behaves exactly
+                // like assigning the `title-separator` document attribute here,
+                // so both mechanisms share the same partitioning logic and the
+                // same modification-context lock check (an API-locked
+                // `title-separator` is not overwritten by this block
+                // attribute).
+                if let Some(separator) = metadata.separator {
+                    parser.set_attribute_by_value_from_header_checked("title-separator", separator);
+                }
+                if let Some(reftext) = metadata.reftext {
+                    parser.set_attribute_by_value_from_header("reftext", reftext);
+                }
+                if !metadata.roles.is_empty() {
+                    // Fold the role(s) into the `role` document attribute
+                    // (space-joined, as Asciidoctor stores
+                    // `attributes['role']`) and also retain them on the header
+                    // so `Document::roles()` agrees with the document
+                    // attribute (see #820).
+                    parser.set_attribute_by_value_from_header("role", metadata.roles.join(" "));
+                    roles = metadata.roles;
                 }
 
                 source = line_mi.after;
@@ -1156,13 +1164,16 @@ impl LeadingRun {
     /// header's decision always agrees with the `BlockMetadata::is_discrete`
     /// decision the block parser would make on the same run.
     ///
-    /// The block attribute lines are read structurally, and never parsed (see
+    /// The block style of a block attribute line is read structurally (see
     /// [`metadata_line_block_style_is_discrete`]). The attribute entries are
-    /// applied, as the header will apply them, but to a scratch copy of
-    /// `parser` (made at the first entry), so the look-ahead has no side
-    /// effects: an entry's `{counter:…}` does not advance. That is what lets
-    /// a `:leveloffset:` entry decide, as it does in Asciidoctor, whether the
-    /// heading below it is the document title (under `-1`, a `==` heading is).
+    /// applied, as the header will apply them, and the attribute references in
+    /// the block metadata lines resolved, as the header will resolve them, but
+    /// against a scratch copy of `parser` (made at the first line that needs
+    /// it), so the look-ahead has no side effects: no `{counter:…}` in the run
+    /// advances. That is what lets a `:leveloffset:` entry decide, as it does
+    /// in Asciidoctor, whether the heading below it is the document title
+    /// (under `-1`, a `==` heading is), with the value that the header will
+    /// give it.
     fn scan(mut source: Span<'_>, parser: &Parser) -> Self {
         /// Applies the attribute entry that `source` begins with, if it does,
         /// to `scratch`, and returns the source that follows the entry.
@@ -1200,6 +1211,18 @@ impl LeadingRun {
                 // specifies none.
                 if let Some(is_discrete) = metadata_line_block_style_is_discrete(line) {
                     effective_style_is_discrete = is_discrete;
+                }
+
+                // The header parses the line where it stands (see
+                // `Header::parse_part`), so an attribute reference in it, the
+                // only thing in it that can change the parser, is resolved
+                // here too: a `{counter:…}` in it advances before one in an
+                // entry below, as it does there.
+                if line.contains('{') {
+                    let _ = parse_document_metadata(
+                        line,
+                        scratch.get_or_insert_with(|| parser.clone()),
+                    );
                 }
 
                 source = line_mi.after;
@@ -1243,7 +1266,25 @@ impl LeadingRun {
 ///
 /// The marker character and run length are returned so the caller can strip the
 /// markers and require a symmetric close of the same character and width.
-pub(crate) fn document_title_marker(line: Span<'_>, level_offset: i32) -> Option<(char, usize)> {
+fn document_title_marker(line: Span<'_>, level_offset: i32) -> Option<(char, usize)> {
+    let (marker, count) = title_marker(line)?;
+
+    // The effective level — the syntactic level (run length minus one) shifted
+    // by the running `leveloffset` — must be 0 for the line to be the document
+    // title.
+    let syntactic_level = (count as i32) - 1;
+    if syntactic_level.saturating_add(level_offset) != 0 {
+        return None;
+    }
+
+    Some((marker, count))
+}
+
+/// Returns the ATX marker character and its run length for a `line` that is a
+/// section title at some level (`= …` through `====== …`, or their `#` forms),
+/// so that it is the document title under some `leveloffset` (see
+/// [`document_title_marker`]); `None` if it is no section title at all.
+pub(crate) fn title_marker(line: Span<'_>) -> Option<(char, usize)> {
     let data = line.data();
 
     let marker = if data.starts_with('=') {
@@ -1267,14 +1308,6 @@ pub(crate) fn document_title_marker(line: Span<'_>, level_offset: i32) -> Option
     // keeps a tab-delimited heading shifted to effective level 0 on the same
     // doctitle path as its space-delimited form.
     if !data[count..].starts_with([' ', '\t']) {
-        return None;
-    }
-
-    // The effective level — the syntactic level (run length minus one) shifted
-    // by the running `leveloffset` — must be 0 for the line to be the document
-    // title.
-    let syntactic_level = (count as i32) - 1;
-    if syntactic_level.saturating_add(level_offset) != 0 {
         return None;
     }
 
@@ -1381,16 +1414,37 @@ fn split_block_anchor(anchor: Span<'_>) -> (Span<'_>, Option<Span<'_>>) {
     }
 }
 
-/// Document metadata folded from a block attribute line appearing directly
-/// above the document title.
+/// Document metadata from the block attribute lines and block anchors of the
+/// run above the document title (see [`LeadingRun`]): of one line, or of every
+/// line of the run read so far (see [`absorb`](Self::absorb)).
 ///
 /// Each field holds an already-owned copy of a recognized value, so the caller
 /// can apply them without borrowing the (dropped) attribute list.
+#[derive(Default)]
 struct DocumentMetadata {
     id: Option<String>,
     separator: Option<String>,
     reftext: Option<String>,
     roles: Vec<String>,
+}
+
+impl DocumentMetadata {
+    /// Adds the metadata of a later line of the run to this. As in the
+    /// attributes that Asciidoctor's `parse_block_metadata_lines` collects, the
+    /// later line's `id`, `separator` and `reftext` replace those above it.
+    /// Its roles add to theirs (see #821).
+    fn absorb(&mut self, later: Self) {
+        if later.id.is_some() {
+            self.id = later.id;
+        }
+        if later.separator.is_some() {
+            self.separator = later.separator;
+        }
+        if later.reftext.is_some() {
+            self.reftext = later.reftext;
+        }
+        self.roles.extend(later.roles);
+    }
 }
 
 /// Parse a metadata line appearing above the document title into
@@ -1399,10 +1453,12 @@ struct DocumentMetadata {
 /// `[role=…]`, `[separator=::]`).
 ///
 /// `line` is a document metadata line (see [`is_document_metadata_line`]).
-/// Returns the folded metadata together with any warnings raised while
-/// parsing. The line is parsed only once the header is known to consume it as
-/// document metadata, so the warnings are surfaced only then; otherwise the
-/// line is left for the block parser, which reports them on its own path.
+/// Returns the metadata together with any warnings raised while parsing. The
+/// header parses the line only once it is known to consume it as document
+/// metadata, so the warnings are surfaced only then; otherwise the line is left
+/// for the block parser, which reports them on its own path. (The look-ahead
+/// that finds out, [`LeadingRun::scan`], parses it too, to resolve its
+/// attribute references against a scratch parser, and drops the result.)
 fn parse_document_metadata<'src>(
     line: Span<'src>,
     parser: &Parser,
@@ -6684,6 +6740,109 @@ mod tests {
 
             assert_eq!(doc.header().title(), Some("T"));
             assert_eq!(rendered_paragraphs(&doc), ["1 2"]);
+        }
+
+        #[test]
+        fn counter_in_a_metadata_line_advances_before_one_in_an_entry() {
+            // The metadata line advances `c` from -1 to 0, so the entry sets
+            // `leveloffset` to 1, and `= T` is a level-1 section heading. The
+            // look-ahead advances `c` on its scratch copy as the header does,
+            // so it finds no title, and the role is the section's.
+            let doc = Parser::default()
+                .parse(":c: -1\n[.r,reftext={counter:c}]\n:leveloffset: {counter:c}\n= T\n\nbody");
+
+            assert_eq!(doc.header().title(), None);
+            assert!(!doc.has_attribute("role"));
+            assert!(!doc.has_attribute("reftext"));
+            assert_eq!(
+                doc.attribute_value("leveloffset"),
+                InterpretedValue::Value("1")
+            );
+            assert_eq!(doc.attribute_value("c"), InterpretedValue::Value("1"));
+
+            let section = first_section(&doc);
+            assert_eq!(section.level(), 1);
+            assert_eq!(section.section_title(), "T");
+            assert_eq!(section.roles(), vec!["r"]);
+
+            // Here the metadata line starts `c` at -1, so the entry sets
+            // `leveloffset` to 0, and `= T` is the document title: the run's
+            // metadata is the document's, the block anchor's too.
+            for (source, id, role) in [
+                (
+                    "[.r,reftext={counter:c:-1}]\n:leveloffset: {counter:c}\n= T\n\nbody",
+                    None,
+                    InterpretedValue::Value("r"),
+                ),
+                (
+                    "[[a,{counter:c:-1}]]\n:leveloffset: {counter:c}\n= T\n\nbody",
+                    Some("a"),
+                    InterpretedValue::Unset,
+                ),
+            ] {
+                let doc = Parser::default().parse(source);
+
+                assert_eq!(doc.header().title(), Some("T"), "source: {source:?}");
+                assert_eq!(doc.header().id(), id, "source: {source:?}");
+                assert_eq!(doc.attribute_value("role"), role, "source: {source:?}");
+                assert_eq!(
+                    doc.attribute_value("reftext"),
+                    InterpretedValue::Value("-1"),
+                    "source: {source:?}"
+                );
+                assert_eq!(
+                    doc.attribute_value("leveloffset"),
+                    InterpretedValue::Value("0"),
+                    "source: {source:?}"
+                );
+                assert_eq!(
+                    doc.attribute_value("c"),
+                    InterpretedValue::Value("0"),
+                    "source: {source:?}"
+                );
+                assert!(all_sections(&doc).is_empty(), "source: {source:?}");
+                assert_eq!(rendered_paragraphs(&doc), ["body"], "source: {source:?}");
+                assert!(warning_kinds(&doc).is_empty(), "source: {source:?}");
+            }
+        }
+
+        #[test]
+        fn metadata_is_the_documents_once_the_title_is_taken() {
+            // An entry in the run gives way to the block attribute line above
+            // it, which assigns its values once the title line is read.
+            let doc = Parser::default().parse("[reftext=A]\n:reftext: B\n= T\n\nbody");
+            assert_eq!(doc.header().title(), Some("T"));
+            assert_eq!(doc.attribute_value("reftext"), InterpretedValue::Value("A"));
+
+            let doc = Parser::default().parse("[.r]\n:role: q\n= T\n\nbody");
+            assert_eq!(doc.header().title(), Some("T"));
+            assert_eq!(doc.attribute_value("role"), InterpretedValue::Value("r"));
+            assert_eq!(doc.header().roles(), vec!["r"]);
+
+            let doc =
+                Parser::default().parse("[separator=::]\n:title-separator: ;\n= A; B:: C\n\nbody");
+            let header = doc.header();
+            assert_eq!(header.main_title(), Some("A; B"));
+            assert_eq!(header.subtitle(), Some("C"));
+            assert_eq!(
+                doc.attribute_value("title-separator"),
+                InterpretedValue::Value("::")
+            );
+
+            // Nor does an entry in the run see what the line assigns.
+            let doc = Parser::default().parse("[role=x]\n:y: {role}\n= T\n\nbody");
+            assert_eq!(doc.header().title(), Some("T"));
+            assert_eq!(doc.attribute_value("y"), InterpretedValue::Value("{role}"));
+            assert_eq!(doc.attribute_value("role"), InterpretedValue::Value("x"));
+
+            // An entry below the title replaces what the line assigned.
+            let doc = Parser::default().parse("[reftext=A]\n= T\n:reftext: B\n\nbody");
+            assert_eq!(doc.header().title(), Some("T"));
+            assert_eq!(doc.attribute_value("reftext"), InterpretedValue::Value("B"));
+
+            let doc = Parser::default().parse("[.r]\n= T\n:role: q\n\nbody");
+            assert_eq!(doc.header().title(), Some("T"));
+            assert_eq!(doc.attribute_value("role"), InterpretedValue::Value("q"));
         }
 
         #[test]
