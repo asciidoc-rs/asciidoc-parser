@@ -151,6 +151,7 @@ impl<'src> ListBlock<'src> {
                         title: None,
                         anchor: None,
                         anchor_reftext: None,
+                        anchor_reftext_is_last: false,
                         attrlist: None,
                         source: next_item_source,
                         block_start: next_item_source,

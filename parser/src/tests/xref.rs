@@ -3040,3 +3040,234 @@ fn explicit_reftext_substitution_reports_a_missing_attribute_once() {
 
     assert_eq!(warnings[0].location.line(), 3);
 }
+
+/// A `reftext` attribute line and a `[[id,reftext]]` block anchor line above a
+/// block other than a section: Asciidoctor writes both into the same `reftext`
+/// attribute, so whichever line comes last wins. Expected values are
+/// Asciidoctor 2.0.26's output.
+mod block_anchor_and_reftext_attribute {
+    use crate::tests::prelude::*;
+
+    /// Parses each source and checks the rendered text of its last paragraph,
+    /// which holds the cross references.
+    fn assert_last_paragraphs(cases: &[(&str, &str)]) {
+        for (source, expected) in cases {
+            let doc = Parser::default().parse(source);
+            let paragraphs = rendered_paragraphs(&doc);
+            assert_eq!(
+                paragraphs.last().map(String::as_str),
+                Some(*expected),
+                "source: {source:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn paragraph() {
+        assert_last_paragraphs(&[
+            (
+                "[reftext=\"From Attribute\"]\n[[p1,From Block Anchor]]\nA paragraph.\n\nsee <<p1>>\n",
+                r##"see <a href="#p1">From Block Anchor</a>"##,
+            ),
+            (
+                "[[p1,From Block Anchor]]\n[reftext=\"From Attribute\"]\nA paragraph.\n\nsee <<p1>>\n",
+                r##"see <a href="#p1">From Attribute</a>"##,
+            ),
+            (
+                "[reftext=\"From Attribute\"]\n.Title\n[[p1,From Block Anchor]]\nA paragraph.\n\nsee <<p1>>\n",
+                r##"see <a href="#p1">From Block Anchor</a>"##,
+            ),
+            (
+                "[[p1,From Block Anchor]]\n// note\n[reftext=\"From Attribute\"]\nA paragraph.\n\nsee <<p1>>\n",
+                r##"see <a href="#p1">From Attribute</a>"##,
+            ),
+        ]);
+    }
+
+    #[test]
+    fn natural_cross_references() {
+        assert_last_paragraphs(&[
+            (
+                concat!(
+                    "[reftext=\"From Attribute\"]\n",
+                    "[[p1,From Block Anchor]]\n",
+                    "A paragraph.\n",
+                    "\n",
+                    "see <<From Block Anchor>> and <<From Attribute>>\n",
+                ),
+                concat!(
+                    r##"see <a href="#p1">From Block Anchor</a> and "##,
+                    r##"<a href="#From Attribute">[From Attribute]</a>"##,
+                ),
+            ),
+            (
+                concat!(
+                    "[[p1,From Block Anchor]]\n",
+                    "[reftext=\"From Attribute\"]\n",
+                    "A paragraph.\n",
+                    "\n",
+                    "see <<From Block Anchor>> and <<From Attribute>>\n",
+                ),
+                concat!(
+                    r##"see <a href="#From Block Anchor">[From Block Anchor]</a> and "##,
+                    r##"<a href="#p1">From Attribute</a>"##,
+                ),
+            ),
+        ]);
+    }
+
+    #[test]
+    fn later_reftext_attribute_wins() {
+        assert_last_paragraphs(&[(
+            "[reftext=\"First\"]\n[reftext=\"Second\"]\n[[p1]]\nA paragraph.\n\nsee <<p1>>\n",
+            r##"see <a href="#p1">Second</a>"##,
+        )]);
+    }
+
+    #[test]
+    fn later_id_keeps_the_anchor_reftext() {
+        assert_last_paragraphs(&[(
+            "[[p1,From Block Anchor]]\n[#p2]\nA paragraph.\n\nsee <<p2>> and <<p1>>\n",
+            r##"see <a href="#p2">From Block Anchor</a> and <a href="#p1">[p1]</a>"##,
+        )]);
+    }
+
+    #[test]
+    fn anchor_reftext_is_resolved_and_substituted_once() {
+        assert_last_paragraphs(&[
+            (
+                concat!(
+                    ":os: Linux\n",
+                    "\n",
+                    "[reftext=\"From Attribute\"]\n",
+                    "[[p1,Notes for {os}]]\n",
+                    "A paragraph.\n",
+                    "\n",
+                    ":os: Windows\n",
+                    "\n",
+                    "see <<p1>> and <<Notes for Linux>>\n",
+                ),
+                r##"see <a href="#p1">Notes for Linux</a> and <a href="#p1">Notes for Linux</a>"##,
+            ),
+            (
+                "[reftext=\"From Attribute\"]\n[[p1,A *b* & <c>]]\nA paragraph.\n\nsee <<p1>>\n",
+                r##"see <a href="#p1">A <strong>b</strong> &amp; &lt;c&gt;</a>"##,
+            ),
+        ]);
+    }
+
+    #[test]
+    fn other_blocks() {
+        assert_last_paragraphs(&[
+            (
+                "[reftext=\"From Attribute\"]\n[[e1,From Block Anchor]]\n====\nBody\n====\n\nsee <<e1>>\n",
+                r##"see <a href="#e1">From Block Anchor</a>"##,
+            ),
+            (
+                "[reftext=\"From Attribute\"]\n[[t1,From Block Anchor]]\n|===\n|a\n|===\n\nsee <<t1>>\n",
+                r##"see <a href="#t1">From Block Anchor</a>"##,
+            ),
+            (
+                "[reftext=\"From Attribute\"]\n[[a1,From Block Anchor]]\nNOTE: hi\n\nsee <<a1>>\n",
+                r##"see <a href="#a1">From Block Anchor</a>"##,
+            ),
+            (
+                "[reftext=\"From Attribute\"]\n[[l1,From Block Anchor]]\n* item\n\nsee <<l1>>\n",
+                r##"see <a href="#l1">From Block Anchor</a>"##,
+            ),
+        ]);
+    }
+
+    #[test]
+    fn media_block_macro() {
+        // A `reftext` inside the macro's brackets wins over both lines.
+        assert_last_paragraphs(&[
+            (
+                concat!(
+                    "[reftext=\"From Attribute\"]\n",
+                    "[[m1,From Block Anchor]]\n",
+                    "image::a.png[reftext=\"From Macro\"]\n",
+                    "\n",
+                    "see <<m1>>\n",
+                ),
+                r##"see <a href="#m1">From Macro</a>"##,
+            ),
+            (
+                "[reftext=\"From Attribute\"]\n[[m1,From Block Anchor]]\nimage::a.png[]\n\nsee <<m1>>\n",
+                r##"see <a href="#m1">From Block Anchor</a>"##,
+            ),
+        ]);
+    }
+
+    #[test]
+    fn list_nested_in_a_list_item() {
+        assert_last_paragraphs(&[
+            (
+                concat!(
+                    "* item\n",
+                    "+\n",
+                    "[reftext=\"From Attribute\"]\n",
+                    "[[l1,From Block Anchor]]\n",
+                    ". nested\n",
+                    "\n",
+                    "see <<l1>>\n",
+                ),
+                r##"see <a href="#l1">From Block Anchor</a>"##,
+            ),
+            // The metadata lines may be split by a blank line.
+            (
+                concat!(
+                    "* item\n",
+                    "+\n",
+                    "[[l1,From Block Anchor]]\n",
+                    "\n",
+                    "[reftext=\"From Attribute\"]\n",
+                    ". nested\n",
+                    "\n",
+                    "see <<l1>>\n",
+                ),
+                r##"see <a href="#l1">From Attribute</a>"##,
+            ),
+            (
+                concat!(
+                    "* item\n",
+                    "+\n",
+                    "[reftext=\"From Attribute\"]\n",
+                    "\n",
+                    "[[l1,From Block Anchor]]\n",
+                    ". nested\n",
+                    "\n",
+                    "see <<l1>>\n",
+                ),
+                r##"see <a href="#l1">From Block Anchor</a>"##,
+            ),
+            (
+                concat!(
+                    "* item\n",
+                    "+\n",
+                    "[[l1,From Block Anchor]]\n",
+                    "\n",
+                    "[.role]\n",
+                    ". nested\n",
+                    "\n",
+                    "see <<l1>>\n",
+                ),
+                r##"see <a href="#l1">From Block Anchor</a>"##,
+            ),
+            (
+                concat!(
+                    "* item\n",
+                    "+\n",
+                    "[reftext=\"From Attribute\"]\n",
+                    "[[l1,From Block Anchor]]\n",
+                    "\n",
+                    "[.role]\n",
+                    ". nested\n",
+                    "\n",
+                    "see <<l1>>\n",
+                ),
+                r##"see <a href="#l1">From Block Anchor</a>"##,
+            ),
+        ]);
+    }
+}
