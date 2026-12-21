@@ -779,9 +779,26 @@ impl<'src> Block<'src> {
             if parent_list_markers.is_none()
                 && let Some(mi_list) = ListBlock::parse(&metadata, parser, &mut warnings)
             {
+                let block = Self::List(mi_list.item);
+
+                // Registered only now that its items are parsed, as Asciidoctor
+                // registers a list once `parse_list` has read them all. An ID
+                // that something inside the list has already registered (a
+                // leading anchor in an item, a block attached to an item, a
+                // nested list) keeps that registration, and the list's ID is
+                // the duplicate.
+                Self::register_block_id(
+                    block.id(),
+                    Self::block_reftext(&block, anchor_reftext.as_deref(), parser).as_deref(),
+                    Self::block_signifier(&block, parser),
+                    block.span(),
+                    parser,
+                    &mut warnings,
+                );
+
                 return MatchAndWarnings {
                     item: BlockParseOutcome::Parsed(MatchedItem {
-                        item: Self::List(mi_list.item),
+                        item: block,
                         after: mi_list.after,
                     }),
                     warnings,
@@ -980,6 +997,33 @@ impl<'src> Block<'src> {
                 .attrlist()
                 .and_then(|attrlist| attrlist.named_attribute("reftext"))
         })
+    }
+
+    /// Register this block's ID, if it has one, with the catalog, and report a
+    /// duplicate ID in `warnings`. The reference text and [`XrefSignifier`]
+    /// are computed as [`parse_internal_inner`](Self::parse_internal_inner)
+    /// computes them for each block it registers.
+    ///
+    /// `anchor_reftext` is the block's `[[id,reftext]]` anchor reftext with
+    /// its attribute references already resolved, as
+    /// [`block_reftext`](Self::block_reftext) describes.
+    ///
+    /// This is for a block parsed outside `parse_internal_inner`: a list
+    /// nested in a list item, which [`ListItem`] parses itself.
+    pub(crate) fn register_id(
+        &self,
+        anchor_reftext: Option<&str>,
+        parser: &mut Parser,
+        warnings: &mut Vec<Warning<'src>>,
+    ) {
+        Self::register_block_id(
+            self.id(),
+            Self::block_reftext(self, anchor_reftext, parser).as_deref(),
+            Self::block_signifier(self, parser),
+            self.span(),
+            parser,
+            warnings,
+        );
     }
 
     /// Register a block's ID with the catalog if the block has an ID.

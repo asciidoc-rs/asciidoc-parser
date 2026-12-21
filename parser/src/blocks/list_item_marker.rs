@@ -706,7 +706,7 @@ fn to_roman_numeral_lower(mut n: u32) -> String {
 }
 
 /// Converts a numeric value to an uppercase Roman numeral string.
-fn to_roman_numeral_upper(mut n: u32) -> String {
+pub(crate) fn to_roman_numeral_upper(mut n: u32) -> String {
     const NUMERALS: &[(u32, &str)] = &[
         (1000, "M"),
         (900, "CM"),
