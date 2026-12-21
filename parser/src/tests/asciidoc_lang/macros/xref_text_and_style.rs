@@ -503,6 +503,212 @@ fn article_special_sections_are_named_after_their_style() {
     );
 }
 
+// The tests below cover sections styled `chapter` or `part`, which take their
+// numerals as Asciidoctor's `AbstractBlock#assign_numeral` assigns them: a
+// chapter's from the `chapter-number` counter, without advancing the ordinal
+// its siblings are numbered by, and a part's as the Roman form of its ordinal.
+// Each expected value, headings included, is Asciidoctor 2.0.26's output for
+// the same input (`asciidoctor -e`).
+
+#[test]
+fn article_chapter_and_part_styles_take_their_own_numerals() {
+    let input = "= Article\n:sectnums: all\n:xrefstyle: full\n\n\
+        [abstract#abs]\n== Abs\n\n\
+        [chapter#ch]\n== Chap\n\n\
+        [part#pt]\n== PartSty\n\n\
+        [appendix#app]\n== App\n\n\
+        [#s1]\n== First\n\n\
+        [#s2]\n=== Sub\n\n\
+        see <<abs>> and <<ch>> and <<pt>> and <<app>> and <<s1>> and <<s2>>\n";
+
+    // The chapter is the first one the `chapter-number` counter counts, and it
+    // leaves the ordinal alone, so the part after it is the second section by
+    // ordinal (`II`) and `First` the third.
+    assert_eq!(
+        first_paragraph(input),
+        r##"see <a href="#abs">1, &#8220;Abs&#8221;</a> and <a href="#ch">Chapter 1, <em>Chap</em></a> and <a href="#pt">Part II, &#8220;PartSty&#8221;</a> and <a href="#app">Appendix A, <em>App</em></a> and <a href="#s1">Section 3, &#8220;First&#8221;</a> and <a href="#s2">Section 3.1, &#8220;Sub&#8221;</a>"##
+    );
+    assert_eq!(
+        first_paragraph(&input.replace(":xrefstyle: full", ":xrefstyle: short")),
+        r##"see <a href="#abs">1</a> and <a href="#ch">Chapter 1</a> and <a href="#pt">Part II</a> and <a href="#app">Appendix A</a> and <a href="#s1">Section 3</a> and <a href="#s2">Section 3.1</a>"##
+    );
+    assert_eq!(
+        first_paragraph(&input.replace(":xrefstyle: full", ":xrefstyle: basic")),
+        r##"see <a href="#abs">Abs</a> and <a href="#ch"><em>Chap</em></a> and <a href="#pt">PartSty</a> and <a href="#app"><em>App</em></a> and <a href="#s1">First</a> and <a href="#s2">Sub</a>"##
+    );
+
+    // The headings show the same numbers.
+    assert_sections(
+        input,
+        &[
+            ("abs", 1, "1"),
+            ("ch", 1, "1"),
+            ("pt", 1, "II"),
+            ("app", 1, "A"),
+            ("s1", 1, "3"),
+            ("s2", 2, "3.1"),
+        ],
+    );
+}
+
+#[test]
+fn subsections_extend_a_chapter_or_part_numeral() {
+    // A subsection's number starts with its parent's numeral, Roman for a part.
+    // The chapter after the part is the second chapter, and `First` the second
+    // section by ordinal, after the part.
+    let input = "= Article\n:sectnums: all\n:xrefstyle: full\n\n\
+        [chapter#ch]\n== Chap\n\n\
+        [#chs]\n=== ChapSub\n\n\
+        [part#pt]\n== PartSty\n\n\
+        [#pts]\n=== PartSub\n\n\
+        [chapter#ch2]\n== Chap Two\n\n\
+        [#s1]\n== First\n\n\
+        see <<ch>> <<chs>> <<pt>> <<pts>> <<ch2>> <<s1>>\n";
+    assert_eq!(
+        first_paragraph(input),
+        r##"see <a href="#ch">Chapter 1, <em>Chap</em></a> <a href="#chs">Section 1.1, &#8220;ChapSub&#8221;</a> <a href="#pt">Part I, &#8220;PartSty&#8221;</a> <a href="#pts">Section I.1, &#8220;PartSub&#8221;</a> <a href="#ch2">Chapter 2, <em>Chap Two</em></a> <a href="#s1">Section 2, &#8220;First&#8221;</a>"##
+    );
+    assert_sections(
+        input,
+        &[
+            ("ch", 1, "1"),
+            ("chs", 2, "1.1"),
+            ("pt", 1, "I"),
+            ("pts", 2, "I.1"),
+            ("ch2", 1, "2"),
+            ("s1", 1, "2"),
+        ],
+    );
+}
+
+#[test]
+fn chapter_and_part_styles_below_level_1() {
+    // Below level 1, too, a chapter takes the next `chapter-number` and leaves
+    // the ordinal alone (so `A` is `1.1` as well), and a part shows its ordinal
+    // in Roman numerals.
+    let input = "= Article\n:sectnums: all\n:xrefstyle: full\n\n\
+        [#s1]\n== First\n\n\
+        [chapter#ch]\n=== Nested Chap\n\n\
+        [#a]\n=== A\n\n\
+        [part#pt]\n=== Nested Part\n\n\
+        [#b]\n=== B\n\n\
+        see <<s1>> <<ch>> <<a>> <<pt>> <<b>>\n";
+    assert_eq!(
+        first_paragraph(input),
+        r##"see <a href="#s1">Section 1, &#8220;First&#8221;</a> <a href="#ch">Chapter 1.1, <em>Nested Chap</em></a> <a href="#a">Section 1.1, &#8220;A&#8221;</a> <a href="#pt">Part 1.II, &#8220;Nested Part&#8221;</a> <a href="#b">Section 1.3, &#8220;B&#8221;</a>"##
+    );
+    assert_sections(
+        input,
+        &[
+            ("s1", 1, "1"),
+            ("ch", 2, "1.1"),
+            ("a", 2, "1.1"),
+            ("pt", 2, "1.II"),
+            ("b", 2, "1.3"),
+        ],
+    );
+}
+
+#[test]
+fn chapter_number_attribute_seeds_the_chapter_count() {
+    // A `chapter-number` set in the header is the value before the first
+    // chapter's. It does not affect parts, which count by ordinal.
+    let input = "= Article\n:sectnums: all\n:chapter-number: 4\n:xrefstyle: short\n\n\
+        [chapter#ch]\n== Chap\n\n\
+        [part#pt]\n== PartSty\n\n\
+        [part#pt2]\n== PartSty2\n\n\
+        [#s1]\n== First\n\n\
+        see <<ch>> <<pt>> <<pt2>> <<s1>>\n";
+    assert_eq!(
+        first_paragraph(input),
+        r##"see <a href="#ch">Chapter 5</a> <a href="#pt">Part I</a> <a href="#pt2">Part II</a> <a href="#s1">Section 3</a>"##
+    );
+    assert_sections(
+        input,
+        &[
+            ("ch", 1, "5"),
+            ("pt", 1, "I"),
+            ("pt2", 1, "II"),
+            ("s1", 1, "3"),
+        ],
+    );
+
+    // The counter advances like any other: a letter to the next letter, and a
+    // number written with leading zeros keeps them. A subsection's number
+    // starts with the chapter's numeral, whatever it is.
+    let input = "= Article\n:sectnums: all\n:chapter-number: a\n:xrefstyle: short\n\n\
+        [chapter#ch]\n== Chap\n\n\
+        === Sub\n\n\
+        [chapter#ch2]\n== Chap Two\n\n\
+        see <<ch>> and <<_sub>> and <<ch2>>\n";
+    assert_eq!(
+        first_paragraph(input),
+        r##"see <a href="#ch">Chapter b</a> and <a href="#_sub">Section b.1</a> and <a href="#ch2">Chapter c</a>"##
+    );
+    assert_sections(
+        input,
+        &[("ch", 1, "b"), ("_sub", 2, "b.1"), ("ch2", 1, "c")],
+    );
+
+    let input = "= Article\n:sectnums: all\n:chapter-number: 006\n:xrefstyle: short\n\n\
+        [chapter#ch]\n== Chap\n\n\
+        see <<ch>>\n";
+    assert_eq!(
+        first_paragraph(input),
+        r##"see <a href="#ch">Chapter 007</a>"##
+    );
+    assert_sections(input, &[("ch", 1, "007")]);
+
+    // In a book, the counter numbers every chapter. A special section styled
+    // `chapter` under a plain `sectnums` is not numbered, so it does not
+    // advance the counter.
+    let input = "= Book\n:doctype: book\n:sectnums:\n:chapter-number: 2\n:xrefstyle: full\n\n\
+        [#c1]\n== Ch1\n\n\
+        [chapter#sc]\n== Styled Ch\n\n\
+        [#c2]\n== Ch2\n\n\
+        === Sub\n\n\
+        see <<c1>> <<sc>> <<c2>> <<_sub>>\n";
+    assert_eq!(
+        first_paragraph(input),
+        r##"see <a href="#c1">Chapter 3, <em>Ch1</em></a> <a href="#sc"><em>Styled Ch</em></a> <a href="#c2">Chapter 4, <em>Ch2</em></a> <a href="#_sub">Section 4.1, &#8220;Sub&#8221;</a>"##
+    );
+    assert_sections(
+        input,
+        &[
+            ("c1", 1, "3"),
+            ("sc", 1, "-"),
+            ("c2", 1, "4"),
+            ("_sub", 2, "4.1"),
+        ],
+    );
+}
+
+#[test]
+fn article_special_section_at_level_0_is_moved_to_level_1() {
+    // Outside a book, a level-0 heading still draws the "level 0 sections can
+    // only be used when doctype is book" warning. A special section written at
+    // level 0 is then moved to level 1, so the level-1 section after it is
+    // its sibling, not its child.
+    let input = "= Article\n:sectnums: all\n:xrefstyle: full\n\n\
+        [glossary#g0]\n= Glo L0\n\n\
+        [#s1]\n== First\n\n\
+        see <<g0>> <<s1>>\n";
+    assert_eq!(
+        first_paragraph(input),
+        r##"see <a href="#g0">1, &#8220;Glo L0&#8221;</a> <a href="#s1">Section 2, &#8220;First&#8221;</a>"##
+    );
+    assert_sections(input, &[("g0", 1, "1"), ("s1", 1, "2")]);
+
+    let doc = Parser::default().parse(input);
+    let warnings: Vec<_> = doc.warnings().collect();
+    assert_eq!(warnings.len(), 1);
+    assert_eq!(
+        warnings[0].kind,
+        WarningKind::Level0SectionHeadingNotSupported
+    );
+    assert_eq!(warnings[0].location.line(), 6);
+}
+
 // The tests below cover cross references in the `book` doctype. Each expected
 // value is Asciidoctor 2.0.26's output for the same input (`asciidoctor -e`).
 
@@ -829,6 +1035,196 @@ fn book_parts_in_an_asciidoc_table_cell() {
             r##"see <a href="#p1">Part I, &#8220;Part One&#8221;</a> and <a href="#ch1">Chapter 1, <em>First Chapter</em></a> and <a href="#p2">Part II, &#8220;Part Two&#8221;</a> and <a href="#ch2">Chapter 2, <em>Second Chapter</em></a>"##,
         ]
     );
+}
+
+#[test]
+fn book_special_section_at_level_0_is_moved_to_level_1() {
+    // A special section written at level 0 is moved to level 1, so it is not a
+    // part and takes no `partnums` numeral. Under a plain `sectnums` it is not
+    // numbered either, and its xreftext is just its title. The chapter after
+    // it is the first chapter, and the real part after that the first part.
+    let input = "= Book\n:doctype: book\n:sectnums:\n:partnums:\n:xrefstyle: full\n\n\
+        [part#pt]\n= Styled Part\n\n\
+        [#ch1]\n== Ch\n\n\
+        [#p2]\n= Real Part\n\n\
+        == Ch2\n\n\
+        see <<pt>> and <<ch1>> and <<p2>>\n";
+    assert_eq!(
+        first_paragraph(input),
+        r##"see <a href="#pt">Styled Part</a> and <a href="#ch1">Chapter 1, <em>Ch</em></a> and <a href="#p2">Part I, &#8220;Real Part&#8221;</a>"##
+    );
+    assert_sections(
+        input,
+        &[
+            ("pt", 1, "-"),
+            ("ch1", 1, "1"),
+            ("p2", 0, "-"),
+            ("_ch2", 1, "2"),
+        ],
+    );
+
+    // Under `sectnums: all`, a special section at level 1 of a book is
+    // numbered as a chapter, whatever its style, so the one styled `part`
+    // shows the chapter number.
+    let input = "= Book\n:doctype: book\n:sectnums: all\n:partnums:\n:xrefstyle: full\n\n\
+        [part#pt]\n= Styled Part\n\n\
+        [#ch1]\n== Ch\n\n\
+        [#p2]\n= Real Part\n\n\
+        [#ch2]\n== Ch2\n\n\
+        [glossary#glo]\n= Glo L0\n\n\
+        [#p3]\n= Real Part 3\n\n\
+        see <<pt>> <<ch1>> <<p2>> <<ch2>> <<glo>> <<p3>>\n";
+    assert_eq!(
+        first_paragraph(input),
+        r##"see <a href="#pt">Part 1, &#8220;Styled Part&#8221;</a> <a href="#ch1">Chapter 2, <em>Ch</em></a> <a href="#p2">Part I, &#8220;Real Part&#8221;</a> <a href="#ch2">Chapter 3, <em>Ch2</em></a> <a href="#glo">4, &#8220;Glo L0&#8221;</a> <a href="#p3">Part II, &#8220;Real Part 3&#8221;</a>"##
+    );
+    assert_sections(
+        input,
+        &[
+            ("pt", 1, "1"),
+            ("ch1", 1, "2"),
+            ("p2", 0, "-"),
+            ("ch2", 1, "3"),
+            ("glo", 1, "4"),
+            ("p3", 0, "-"),
+        ],
+    );
+
+    // An appendix or preface moved to level 1 keeps its subsections at level
+    // 2, as their parent's children. An abstract becomes a chapter.
+    let input = "= Book\n:doctype: book\n:sectnums: all\n:xrefstyle: full\n\n\
+        [appendix#app0]\n= App L0\n\n\
+        === App Sub\n\n\
+        [preface#pre0]\n= Pre L0\n\n\
+        === Pre Sub\n\n\
+        [#c1]\n== C1\n\n\
+        see <<app0>> <<_app_sub>> <<pre0>> <<_pre_sub>> <<c1>>\n";
+    assert_eq!(
+        first_paragraph(input),
+        r##"see <a href="#app0">Appendix A, <em>App L0</em></a> <a href="#_app_sub">Section A.1, &#8220;App Sub&#8221;</a> <a href="#pre0">1, &#8220;Pre L0&#8221;</a> <a href="#_pre_sub">Section 1.1, &#8220;Pre Sub&#8221;</a> <a href="#c1">Chapter 2, <em>C1</em></a>"##
+    );
+    assert_sections(
+        input,
+        &[
+            ("app0", 1, "A"),
+            ("_app_sub", 2, "A.1"),
+            ("pre0", 1, "1"),
+            ("_pre_sub", 2, "1.1"),
+            ("c1", 1, "2"),
+        ],
+    );
+
+    let input = "= Book\n:doctype: book\n:sectnums:\n:xrefstyle: full\n\n\
+        [abstract#abs]\n= Abs L0\n\n\
+        [#c1]\n== C1\n\n\
+        see <<abs>> <<c1>>\n";
+    assert_eq!(
+        first_paragraph(input),
+        r##"see <a href="#abs">Chapter 1, <em>Abs L0</em></a> <a href="#c1">Chapter 2, <em>C1</em></a>"##
+    );
+    assert_sections(input, &[("abs", 1, "1"), ("c1", 1, "2")]);
+}
+
+#[test]
+fn book_part_styled_section_at_level_1() {
+    // A section styled `part` at level 1 is a chapter-level section between
+    // the parts. It takes no `partnums` numeral, and under a plain `sectnums`
+    // it is not numbered.
+    let input = "= Book\n:doctype: book\n:sectnums:\n:partnums:\n:xrefstyle: full\n\n\
+        [#p1]\n= P1\n\n\
+        == C1\n\n\
+        [part#lp]\n== Level1 Styled Part\n\n\
+        [#p2]\n= P2\n\n\
+        == C2\n\n\
+        see <<p1>> <<lp>> <<p2>>\n";
+    assert_eq!(
+        first_paragraph(input),
+        r##"see <a href="#p1">Part I, &#8220;P1&#8221;</a> <a href="#lp">Level1 Styled Part</a> <a href="#p2">Part II, &#8220;P2&#8221;</a>"##
+    );
+    assert_sections(
+        input,
+        &[
+            ("p1", 0, "-"),
+            ("_c1", 1, "1"),
+            ("lp", 1, "-"),
+            ("p2", 0, "-"),
+            ("_c2", 1, "2"),
+        ],
+    );
+
+    // Under `sectnums: all` it is numbered as a chapter, and the chapters
+    // after it count on from it.
+    let input = input.replace(":sectnums:\n", ":sectnums: all\n");
+    assert_eq!(
+        first_paragraph(&input),
+        r##"see <a href="#p1">Part I, &#8220;P1&#8221;</a> <a href="#lp">Part 2, &#8220;Level1 Styled Part&#8221;</a> <a href="#p2">Part II, &#8220;P2&#8221;</a>"##
+    );
+    assert_sections(
+        &input,
+        &[
+            ("p1", 0, "-"),
+            ("_c1", 1, "1"),
+            ("lp", 1, "2"),
+            ("p2", 0, "-"),
+            ("_c2", 1, "3"),
+        ],
+    );
+}
+
+#[test]
+fn book_special_sections_share_the_chapter_count() {
+    // Under `sectnums: all`, every special section at level 1 of a book takes
+    // the next chapter number, as the chapters do. A section styled `sect1` is
+    // a regular section, numbered by ordinal (here the first).
+    let input = "= Book\n:doctype: book\n:sectnums: all\n:xrefstyle: full\n\n\
+        [preface#pre]\n== Pre\n\n\
+        [#c1]\n== Ch1\n\n\
+        [chapter#sc]\n== Styled Ch\n\n\
+        [part#sp]\n== Styled Part L1\n\n\
+        [sect1#s1]\n== Sect1 Styled\n\n\
+        [glossary#glo]\n== Glo\n\n\
+        [#c2]\n== Ch2\n\n\
+        see <<pre>> <<c1>> <<sc>> <<sp>> <<s1>> <<glo>> <<c2>>\n";
+    assert_eq!(
+        first_paragraph(input),
+        r##"see <a href="#pre">1, &#8220;Pre&#8221;</a> <a href="#c1">Chapter 2, <em>Ch1</em></a> <a href="#sc">Chapter 3, <em>Styled Ch</em></a> <a href="#sp">Part 4, &#8220;Styled Part L1&#8221;</a> <a href="#s1">Section 1, &#8220;Sect1 Styled&#8221;</a> <a href="#glo">5, &#8220;Glo&#8221;</a> <a href="#c2">Chapter 6, <em>Ch2</em></a>"##
+    );
+    assert_sections(
+        input,
+        &[
+            ("pre", 1, "1"),
+            ("c1", 1, "2"),
+            ("sc", 1, "3"),
+            ("sp", 1, "4"),
+            ("s1", 1, "1"),
+            ("glo", 1, "5"),
+            ("c2", 1, "6"),
+        ],
+    );
+}
+
+/// Asserts the id, level and number (`-` for none) of every section in
+/// `input`, in document order.
+#[track_caller]
+fn assert_sections(input: &str, expected: &[(&str, usize, &str)]) {
+    let doc = Parser::default().parse(input);
+    let actual: Vec<(String, usize, String)> = all_sections(&doc)
+        .into_iter()
+        .map(|section| {
+            (
+                section.id().unwrap_or_default().to_owned(),
+                section.level(),
+                section
+                    .section_number()
+                    .map_or_else(|| "-".to_owned(), ToString::to_string),
+            )
+        })
+        .collect();
+    let expected: Vec<(String, usize, String)> = expected
+        .iter()
+        .map(|&(id, level, number)| (id.to_owned(), level, number.to_owned()))
+        .collect();
+    assert_eq!(actual, expected);
 }
 
 /// Parses `input` and returns the rendered text of every paragraph in document

@@ -85,7 +85,7 @@ impl<'src> SectionBlock<'src> {
         // because the value might be altered while parsing.
         let sectids = parser.is_attribute_set("sectids");
 
-        let level = level_and_title.item.0;
+        let heading_level = level_and_title.item.0;
 
         // A level-0 section heading in the document body (a bare `=` that no
         // positive `leveloffset` promoted to a real section) is only valid
@@ -96,12 +96,38 @@ impl<'src> SectionBlock<'src> {
         // level-0 section either way, so a renderer can emit
         // `<h1 class="sect0">`. A discrete level-0 heading is a floating
         // `<h1>`, not a section, and is exempt.
-        if !discrete && level == 0 && !is_book_doctype(parser) {
+        if !discrete && heading_level == 0 && !is_book_doctype(parser) {
             warnings.push(Warning::new(
                 source.take_normalized_line().item,
                 WarningKind::Level0SectionHeadingNotSupported,
             ));
         }
+
+        // The section's style. A discrete heading has none: its `discrete` (or
+        // `float`) style marks it as a heading rather than a section.
+        let style = if discrete {
+            None
+        } else {
+            metadata
+                .attrlist
+                .as_ref()
+                .and_then(|attrlist| attrlist.block_style())
+        };
+
+        // A level-0 section with a style other than `sect0` … `sect9` is moved
+        // to level 1, as Asciidoctor's `Parser.initialize_section` does. That
+        // is every special section (a `part`, `preface`, `appendix`, …) and,
+        // in a book, an `abstract`, which is a chapter. So only an unstyled
+        // level-0 section can be a book part, and a level-1 heading after one
+        // of these is its sibling, not its child. The warning above reads the
+        // heading's own level, which Asciidoctor checks before it makes the
+        // section.
+        let level = if heading_level == 0 && style.is_some_and(|style| !is_sect_level_style(style))
+        {
+            1
+        } else {
+            heading_level
+        };
 
         // An explicit ID supplied *above* the heading (a `[#id]`/`[id=…]` block
         // attribute or a `[[id]]` block anchor) always wins. It also suppresses
@@ -170,15 +196,6 @@ impl<'src> SectionBlock<'src> {
         // it is an appendix or `sectnums` is `all`; a section nested in a
         // special section is numbered only when its parent is. A section
         // that is not numbered does not advance the section counter either.
-        let style = if discrete {
-            None
-        } else {
-            metadata
-                .attrlist
-                .as_ref()
-                .and_then(|attrlist| attrlist.block_style())
-        };
-
         let is_special = style.is_some_and(|style| is_special_section_style(style, parser));
         let is_appendix_style = style == Some("appendix");
 
@@ -216,7 +233,7 @@ impl<'src> SectionBlock<'src> {
         let number_depth = if level <= 1 {
             level
         } else {
-            parser.enclosing_section_numbered.len() + 1
+            parser.enclosing_section_number.components.len() + 1
         };
 
         // A cross-reference builds `full`/`short` xrefstyle text from a
@@ -259,19 +276,36 @@ impl<'src> SectionBlock<'src> {
         // `sectnums`, with a Roman numeral that counts the numbered parts so
         // far, as in Asciidoctor. Only a cross-reference to the part uses the
         // numeral: the part's own `section_number` stays `None`, so its heading
-        // is not numbered. Only a book has parts: outside one, a section styled
-        // `part` is a special section that `partnums` leaves unnumbered.
-        let part_numeral = (!discrete
-            && sectname == "part"
-            && is_book_doctype(parser)
-            && parser.is_attribute_set("partnums"))
-        .then(|| {
-            parser.last_part_number += 1;
-            to_roman_numeral_upper(parser.last_part_number)
-        });
+        // is not numbered. Only an unstyled level-0 section in a book is named
+        // a part at level 0. One styled `part` is a special section, moved to
+        // level 1 above if it was written at level 0, and `partnums` leaves it
+        // unnumbered in any doctype.
+        let part_numeral =
+            (!discrete && sectname == "part" && level == 0 && parser.is_attribute_set("partnums"))
+                .then(|| {
+                    parser.last_part_number += 1;
+                    to_roman_numeral_upper(parser.last_part_number)
+                });
+
+        // How the section takes its numeral when `sectnums` numbers it, as in
+        // Asciidoctor's `AbstractBlock#assign_numeral`. A chapter counts with
+        // the `chapter-number` counter, and so does every other special section
+        // at level 1 in a book (which Asciidoctor numbers "like a chapter"),
+        // apart from an appendix, which is lettered below. A section styled
+        // `part` below level 0 takes the Roman form of its ordinal.
+        let numeral_kind =
+            if sectname == "chapter" || (is_special && level == 1 && is_book_doctype(parser)) {
+                NumeralKind::Chapter
+            } else if sectname == "part" {
+                NumeralKind::Part
+            } else {
+                NumeralKind::Ordinal
+            };
 
         // The number a cross-reference shows for this section, if it has one.
-        let (section_number, caption, reference_number) = if is_appendix_root {
+        // An appendix has one even when `sectnums` is unset, as below; any
+        // other section has one only when it is numbered.
+        let (assigned_number, caption, reference_number) = if is_appendix_root {
             // The appendix letter is resolved through the `appendix-number`
             // counter (mirroring Ruby Asciidoctor's `Document#counter
             // 'appendix-number', 'A'`): each appendix advances the counter, so
@@ -285,45 +319,30 @@ impl<'src> SectionBlock<'src> {
             // letter.
             let letter = parser.private_counter("appendix-number", Some("A"));
 
-            parser
-                .last_appendix_section_number
-                .assign_next_number(level);
-            parser.last_appendix_section_number.appendix_letter = Some(letter);
-
-            let number = parser.last_appendix_section_number.clone();
+            // The number's one component is the appendix's ordinal among the
+            // appendices (an appendix root has set `topmost_section_type`
+            // above, so the ordinal is the appendices' own), displayed as the
+            // letter.
+            let ordinal = parser.assign_section_ordinal(level);
+            let number = SectionNumber::new_appendix().nested(level, ordinal, Some(letter));
             let caption = appendix_caption(parser, &number);
 
             // An appendix is always lettered, even when `sectnums` is unset, so
             // a cross-reference always shows its letter.
             let reference_number = number.to_string();
-            let section_number = if sectnums_active { Some(number) } else { None };
-            (section_number, Some(caption), Some(reference_number))
+            (Some(number), Some(caption), Some(reference_number))
         } else if sectnums_active {
-            let mut number = parser.assign_section_number(number_depth);
-
-            // A component contributed by an ancestor that is not numbered
-            // (one written before `sectnums` was set) is left blank, as in
-            // Asciidoctor's `.1.`.
-            for (component, numbered) in number
-                .components
-                .iter_mut()
-                .zip(&parser.enclosing_section_numbered)
-            {
-                if !numbered {
-                    *component = 0;
-                }
-            }
-
+            let number = assign_numeral(numeral_kind, number_depth, parser);
             let reference_number = number.to_string();
             (Some(number), None, Some(reference_number))
         } else {
             if sectnums_eligible {
                 // A section too deep for `sectnumlevels` still takes its
-                // ordinal, as in Asciidoctor, which assigns every section a
+                // numeral, as in Asciidoctor, which assigns every section a
                 // numeral and leaves `sectnumlevels` to decide only whether
                 // it is shown. That is visible once a later body entry raises
                 // or unsets the depth: a sibling after it counts this one.
-                parser.assign_section_number(number_depth);
+                assign_numeral(numeral_kind, number_depth, parser);
             } else if !discrete && number_depth > 0 {
                 // A section written while `sectnums` is unset does not consume
                 // an ordinal, and its own subsections are numbered from `1`
@@ -332,6 +351,10 @@ impl<'src> SectionBlock<'src> {
             }
             (None, None, part_numeral)
         };
+
+        // The number the section's heading shows: an appendix's letter only
+        // when `sectnums` is set, like any other section's number.
+        let section_number = assigned_number.clone().filter(|_| sectnums_active);
 
         // The signifier a cross-reference builds its `full` and `short` text
         // from: the `<sectname>-refsig` attribute's value (dropped when that
@@ -619,20 +642,22 @@ impl<'src> SectionBlock<'src> {
         parser.parsing_bibliography_section_body = is_bibliography_section;
 
         let previous_special_section_numbered = parser.enclosing_special_section_numbered;
-        let previous_section_numbered = parser.enclosing_section_numbered.clone();
+        let previous_section_number = parser.enclosing_section_number.clone();
         if !discrete {
             parser.enclosing_special_section_numbered = special_section_numbered_for_children;
 
-            // What this section's subsections inherit: the ancestors'
-            // numbered flags, then this section's own. A level-0 part
-            // contributes no component.
-            let mut numbered_for_children = previous_section_numbered.clone();
-            numbered_for_children.truncate(number_depth.saturating_sub(1));
-            numbered_for_children.resize(number_depth.saturating_sub(1), true);
-            if number_depth > 0 {
-                numbered_for_children.push(section_number.is_some() || is_appendix_root);
-            }
-            parser.enclosing_section_numbered = numbered_for_children;
+            // The number this section's subsections extend: its own, which an
+            // appendix has even when `sectnums` is unset, or else its parent's
+            // with a blank component for this section, so a subsection numbered
+            // once `sectnums` is set in this section's body reads `.1`, as in
+            // Asciidoctor. A level-0 part contributes no component.
+            parser.enclosing_section_number = if number_depth == 0 {
+                SectionNumber::default()
+            } else if let Some(number) = assigned_number {
+                number
+            } else {
+                previous_section_number.nested(number_depth, 0, None)
+            };
         }
 
         // A special section that does not support nested sections (a
@@ -684,7 +709,7 @@ impl<'src> SectionBlock<'src> {
 
         parser.parsing_bibliography_section_body = previously_in_bibliography_section;
         parser.enclosing_special_section_numbered = previous_special_section_numbered;
-        parser.enclosing_section_numbered = previous_section_numbered;
+        parser.enclosing_section_number = previous_section_number;
 
         let blocks = maw_blocks.item;
         let source = metadata.source.trim_remainder(blocks.after);
@@ -975,11 +1000,64 @@ fn section_name<'a>(style: Option<&'a str>, level: usize, parser: &Parser) -> &'
 /// rule: any style other than `sect0` ... `sect9`, except `abstract` in a book,
 /// where it marks a chapter.
 fn is_special_section_style(style: &str, parser: &Parser) -> bool {
-    let is_sect_level_style = style
-        .strip_prefix("sect")
-        .is_some_and(|n| n.len() == 1 && n.bytes().all(|b| b.is_ascii_digit()));
+    !is_sect_level_style(style) && !(style == "abstract" && is_book_doctype(parser))
+}
 
-    !is_sect_level_style && !(style == "abstract" && is_book_doctype(parser))
+/// Returns `true` for a style that only names a section level, `sect0` …
+/// `sect9`.
+fn is_sect_level_style(style: &str) -> bool {
+    style
+        .strip_prefix("sect")
+        .is_some_and(|n| n.len() == 1 && n.bytes().all(|b| b.is_ascii_digit()))
+}
+
+/// How a numbered section takes its numeral, the last component of its number,
+/// as in Asciidoctor's `AbstractBlock#assign_numeral`.
+#[derive(Clone, Copy)]
+enum NumeralKind {
+    /// The next value of the `chapter-number` counter. A chapter does not
+    /// advance its siblings' ordinal, so a section after it is numbered as
+    /// though the chapter were not there.
+    Chapter,
+
+    /// The Roman form of the section's ordinal among its siblings.
+    Part,
+
+    /// The section's ordinal among its siblings.
+    Ordinal,
+}
+
+/// Assigns the numeral of a numbered section whose number has `depth`
+/// components, advancing the ordinal or counter it comes from, and returns the
+/// section's number: the number its parent's subsections extend (see
+/// [`Parser::enclosing_section_number`]), followed by that numeral.
+fn assign_numeral(kind: NumeralKind, depth: usize, parser: &mut Parser) -> SectionNumber {
+    let (value, numeral) = match kind {
+        NumeralKind::Chapter => {
+            // The ordinal stays where the previous sibling left it, and the
+            // chapter's own subsections are numbered from `1`.
+            parser.skip_section_number(depth);
+
+            // The counter is advanced privately, as `appendix-number` is (see
+            // `SectionBlock::parse`): a `{chapter-number}` reference in body
+            // text does not see it. A value that is not a whole number (the
+            // next after `:chapter-number: a` is `b`) is shown as it is.
+            let numeral = parser.private_counter("chapter-number", Some("1"));
+            let value = numeral.parse().unwrap_or(0);
+            let shown_as_value = value > 0 && value.to_string() == numeral;
+            (value, (!shown_as_value).then_some(numeral))
+        }
+        NumeralKind::Part => {
+            let ordinal = parser.assign_section_ordinal(depth);
+            let roman = to_roman_numeral_upper(u32::try_from(ordinal).unwrap_or(u32::MAX));
+            (ordinal, Some(roman))
+        }
+        NumeralKind::Ordinal => (parser.assign_section_ordinal(depth), None),
+    };
+
+    parser
+        .enclosing_section_number
+        .nested(depth, value, numeral)
 }
 
 /// Returns `true` when `sectnums` is `all`, which numbers special sections as
@@ -1628,12 +1706,15 @@ pub struct SectionNumber {
     pub(crate) section_type: SectionType,
     pub(crate) components: Vec<usize>,
 
-    // The letter (or, more generally, counter value) assigned to the appendix
-    // this number belongs to, resolved from the `appendix-number` counter
-    // (e.g. `"A"`, or `"β"` when the document sets `:appendix-number: α`).
-    // Replaces the first component when the number is displayed. `None` for
-    // normal section numbers.
-    pub(crate) appendix_letter: Option<String>,
+    // How each component is displayed when that is not as its value in Arabic
+    // digits, which Asciidoctor calls the section's numeral: the letter (or,
+    // more generally, `appendix-number` counter value) of the appendix an
+    // appendix number belongs to, in the first component (e.g. `"A"`, or `"β"`
+    // when the document sets `:appendix-number: α`); the Roman numeral of a
+    // section styled `part` (`"II"` for 2); or a `chapter-number` counter value
+    // that is not a positive whole number. `None` (or no entry) for a
+    // component displayed as its value.
+    pub(crate) numerals: Vec<Option<String>>,
 }
 
 impl SectionNumber {
@@ -1643,8 +1724,24 @@ impl SectionNumber {
         Self {
             section_type: SectionType::Appendix,
             components: vec![],
-            appendix_letter: None,
+            numerals: vec![],
         }
+    }
+
+    /// Return the number of a section nested in the one this number belongs
+    /// to: this number's first `depth - 1` components (blank where it has
+    /// fewer), then `value`, displayed as `numeral` when that is given.
+    pub(crate) fn nested(&self, depth: usize, value: usize, numeral: Option<String>) -> Self {
+        let parent_depth = depth.saturating_sub(1);
+
+        let mut number = self.clone();
+        number.components.truncate(parent_depth);
+        number.components.resize(parent_depth, 0);
+        number.components.push(value);
+        number.numerals.truncate(parent_depth);
+        number.numerals.resize(parent_depth, None);
+        number.numerals.push(numeral);
+        number
     }
 
     /// Generate the next section number with `depth` components, based on this
@@ -1674,6 +1771,15 @@ impl SectionNumber {
     /// that section is not numbered, but its subsections are. The component
     /// is displayed as an empty string, so the number reads `.1`, matching
     /// Asciidoctor.
+    ///
+    /// The number's [`Display`](fmt::Display) form is how a heading or a cross
+    /// reference shows it, which is not always the components in Arabic
+    /// digits: an appendix shows its letter (see
+    /// [`appendix_letter`](Self::appendix_letter)), and a section styled `part`
+    /// shows its component as a Roman numeral (`II` for `2`). A chapter's
+    /// component comes from the `chapter-number` counter; should that counter
+    /// hold a value that is not a positive whole number, the component is `0`
+    /// and the number shows the counter value.
     pub fn components(&self) -> &[usize] {
         &self.components
     }
@@ -1684,7 +1790,10 @@ impl SectionNumber {
     ///
     /// Returns `None` for normal section numbers.
     pub fn appendix_letter(&self) -> Option<&str> {
-        self.appendix_letter.as_deref()
+        self.numerals
+            .first()
+            .and_then(Option::as_deref)
+            .filter(|_| self.section_type == SectionType::Appendix)
     }
 }
 
@@ -1696,17 +1805,15 @@ impl fmt::Display for SectionNumber {
                 .iter()
                 .enumerate()
                 .map(|(index, x)| {
-                    if index == 0 && self.section_type == SectionType::Appendix {
+                    if let Some(Some(numeral)) = self.numerals.get(index) {
+                        numeral.clone()
+                    } else if index == 0 && self.section_type == SectionType::Appendix {
                         // A parsed appendix number always carries its letter;
                         // the A, B, … derivation covers directly-constructed
                         // values that don't.
-                        if let Some(letter) = &self.appendix_letter {
-                            letter.clone()
-                        } else {
-                            char::from_u32(b'A' as u32 + (x - 1) as u32)
-                                .unwrap_or('?')
-                                .to_string()
-                        }
+                        char::from_u32(b'A' as u32 + (x - 1) as u32)
+                            .unwrap_or('?')
+                            .to_string()
                     } else if *x == 0 {
                         // The component of an ancestor that is not numbered.
                         String::new()
@@ -1725,7 +1832,7 @@ impl fmt::Debug for SectionNumber {
         f.debug_struct("SectionNumber")
             .field("section_type", &self.section_type)
             .field("components", &DebugSliceReference(&self.components))
-            .field("appendix_letter", &self.appendix_letter)
+            .field("numerals", &DebugSliceReference(&self.numerals))
             .finish()
     }
 }
@@ -4961,7 +5068,7 @@ mod tests {
                 assert_eq!(sn.to_string(), "");
                 assert_eq!(
                     format!("{sn:?}"),
-                    "SectionNumber { section_type: SectionType::Normal, components: &[], appendix_letter: None }"
+                    "SectionNumber { section_type: SectionType::Normal, components: &[], numerals: &[] }"
                 );
             }
 
@@ -4973,7 +5080,7 @@ mod tests {
                 assert_eq!(sn.to_string(), "1");
                 assert_eq!(
                     format!("{sn:?}"),
-                    "SectionNumber { section_type: SectionType::Normal, components: &[1], appendix_letter: None }"
+                    "SectionNumber { section_type: SectionType::Normal, components: &[1], numerals: &[] }"
                 );
             }
 
@@ -4985,7 +5092,7 @@ mod tests {
                 assert_eq!(sn.to_string(), "1.1.1");
                 assert_eq!(
                     format!("{sn:?}"),
-                    "SectionNumber { section_type: SectionType::Normal, components: &[1, 1, 1], appendix_letter: None }"
+                    "SectionNumber { section_type: SectionType::Normal, components: &[1, 1, 1], numerals: &[] }"
                 );
             }
 
@@ -4998,7 +5105,7 @@ mod tests {
                 assert_eq!(sn.to_string(), "2");
                 assert_eq!(
                     format!("{sn:?}"),
-                    "SectionNumber { section_type: SectionType::Normal, components: &[2], appendix_letter: None }"
+                    "SectionNumber { section_type: SectionType::Normal, components: &[2], numerals: &[] }"
                 );
             }
 
@@ -5012,7 +5119,7 @@ mod tests {
                 assert_eq!(sn.to_string(), "2.1");
                 assert_eq!(
                     format!("{sn:?}"),
-                    "SectionNumber { section_type: SectionType::Normal, components: &[2, 1], appendix_letter: None }"
+                    "SectionNumber { section_type: SectionType::Normal, components: &[2, 1], numerals: &[] }"
                 );
             }
         }
@@ -5025,13 +5132,13 @@ mod tests {
                 let sn = SectionNumber {
                     section_type: SectionType::Appendix,
                     components: vec![],
-                    appendix_letter: None,
+                    numerals: vec![],
                 };
                 assert_eq!(sn.components(), []);
                 assert_eq!(sn.to_string(), "");
                 assert_eq!(
                     format!("{sn:?}"),
-                    "SectionNumber { section_type: SectionType::Appendix, components: &[], appendix_letter: None }"
+                    "SectionNumber { section_type: SectionType::Appendix, components: &[], numerals: &[] }"
                 );
             }
 
@@ -5040,14 +5147,14 @@ mod tests {
                 let mut sn = SectionNumber {
                     section_type: SectionType::Appendix,
                     components: vec![],
-                    appendix_letter: None,
+                    numerals: vec![],
                 };
                 sn.assign_next_number(1);
                 assert_eq!(sn.components(), [1]);
                 assert_eq!(sn.to_string(), "A");
                 assert_eq!(
                     format!("{sn:?}"),
-                    "SectionNumber { section_type: SectionType::Appendix, components: &[1], appendix_letter: None }"
+                    "SectionNumber { section_type: SectionType::Appendix, components: &[1], numerals: &[] }"
                 );
             }
 
@@ -5056,14 +5163,14 @@ mod tests {
                 let mut sn = SectionNumber {
                     section_type: SectionType::Appendix,
                     components: vec![],
-                    appendix_letter: None,
+                    numerals: vec![],
                 };
                 sn.assign_next_number(3);
                 assert_eq!(sn.components(), [1, 1, 1]);
                 assert_eq!(sn.to_string(), "A.1.1");
                 assert_eq!(
                     format!("{sn:?}"),
-                    "SectionNumber { section_type: SectionType::Appendix, components: &[1, 1, 1], appendix_letter: None }"
+                    "SectionNumber { section_type: SectionType::Appendix, components: &[1, 1, 1], numerals: &[] }"
                 );
             }
 
@@ -5072,7 +5179,7 @@ mod tests {
                 let mut sn = SectionNumber {
                     section_type: SectionType::Appendix,
                     components: vec![],
-                    appendix_letter: None,
+                    numerals: vec![],
                 };
                 sn.assign_next_number(3);
                 sn.assign_next_number(1);
@@ -5080,7 +5187,7 @@ mod tests {
                 assert_eq!(sn.to_string(), "B");
                 assert_eq!(
                     format!("{sn:?}"),
-                    "SectionNumber { section_type: SectionType::Appendix, components: &[2], appendix_letter: None }"
+                    "SectionNumber { section_type: SectionType::Appendix, components: &[2], numerals: &[] }"
                 );
             }
 
@@ -5089,7 +5196,7 @@ mod tests {
                 let mut sn = SectionNumber {
                     section_type: SectionType::Appendix,
                     components: vec![],
-                    appendix_letter: None,
+                    numerals: vec![],
                 };
                 sn.assign_next_number(3);
                 sn.assign_next_number(1);
@@ -5098,7 +5205,7 @@ mod tests {
                 assert_eq!(sn.to_string(), "B.1");
                 assert_eq!(
                     format!("{sn:?}"),
-                    "SectionNumber { section_type: SectionType::Appendix, components: &[2, 1], appendix_letter: None }"
+                    "SectionNumber { section_type: SectionType::Appendix, components: &[2, 1], numerals: &[] }"
                 );
             }
 
@@ -5107,7 +5214,7 @@ mod tests {
                 let mut sn = SectionNumber {
                     section_type: SectionType::Appendix,
                     components: vec![],
-                    appendix_letter: Some("\u{3b2}".to_owned()),
+                    numerals: vec![Some("\u{3b2}".to_owned())],
                 };
                 sn.assign_next_number(1);
                 sn.assign_next_number(2);
@@ -5116,7 +5223,7 @@ mod tests {
                 assert_eq!(sn.to_string(), "\u{3b2}.1");
                 assert_eq!(
                     format!("{sn:?}"),
-                    "SectionNumber { section_type: SectionType::Appendix, components: &[1, 1], appendix_letter: Some(\"\u{3b2}\") }"
+                    "SectionNumber { section_type: SectionType::Appendix, components: &[1, 1], numerals: &[Some(\"\u{3b2}\")] }"
                 );
             }
         }
