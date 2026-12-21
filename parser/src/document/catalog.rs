@@ -922,6 +922,40 @@ mod tests {
         assert!(catalog.contains_id("taken-3"));
     }
 
+    /// Rolling back to a checkpoint forgets every ID registered since, and
+    /// each one's reference text — unless an ID from before the checkpoint
+    /// claimed that text first — and lets a generated ID's suffix be reused.
+    #[test]
+    fn roll_back_forgets_the_ids_registered_since_the_checkpoint() {
+        let mut catalog = Catalog::new();
+        catalog
+            .register_ref("kept", Some("Shared"), RefType::Anchor)
+            .unwrap();
+
+        let checkpoint = catalog.checkpoint();
+
+        catalog
+            .register_ref("speculative", Some("Shared"), RefType::Anchor)
+            .unwrap();
+        catalog
+            .register_ref("own", Some("Own"), RefType::Anchor)
+            .unwrap();
+        assert_eq!(
+            catalog.generate_and_register_unique_id("a", None, RefType::Section, "_"),
+            "a"
+        );
+
+        catalog.roll_back(checkpoint);
+
+        assert_eq!(catalog.ids().collect::<Vec<_>>(), ["kept"]);
+        assert_eq!(catalog.resolve_id("Shared"), Some("kept"));
+        assert_eq!(catalog.resolve_id("Own"), None);
+        assert_eq!(
+            catalog.generate_and_register_unique_id("a", None, RefType::Section, "_"),
+            "a"
+        );
+    }
+
     /// Resuming the suffix search where the last one for the same prefix left
     /// off must still skip a suffix registered explicitly in the meantime,
     /// and must keep separate counts per separator (issue #1440).
