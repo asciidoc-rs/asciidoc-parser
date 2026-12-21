@@ -2185,6 +2185,16 @@ impl Parser {
         self.catalog.borrow_mut().set_signifier(id, signifier);
     }
 
+    /// Records that a just-registered element's reference text is its title,
+    /// whose cross-references the document-order title pass will resolve —
+    /// see [`Catalog::set_title_reftext`].
+    ///
+    /// Takes `&self` for the same reason as
+    /// [`register_ref`](Self::register_ref).
+    pub(crate) fn set_ref_title_reftext(&self, id: &str, title: Span<'_>) {
+        self.catalog.borrow_mut().set_title_reftext(id, title);
+    }
+
     /// Overwrites an already-registered element's reference text — see
     /// [`Catalog::set_reftext`].
     ///

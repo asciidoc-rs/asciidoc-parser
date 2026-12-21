@@ -14,7 +14,7 @@ use crate::{
     content::SubstitutionGroup,
     document::{
         Author, Catalog, Docinfo, DocinfoLocation, Header, InterpretedValue, TocConfig, TocMode,
-        title_freeze::FrozenTitles,
+        title_freeze::FrozenTitles, title_refs::TitleTextResolver,
     },
     internal::{debug::DebugSliceReference, opaque_iter::opaque_slice_iter},
     parser::{
@@ -777,43 +777,7 @@ impl Document {
         renderer: &dyn InlineRenderer,
     ) -> Vec<ReferenceWarning> {
         self.internal.with_dependent_mut(|_owner, dependent| {
-            let source = dependent.source;
-            let mut warnings = ReferenceWarnings::default();
-
-            for block in dependent.blocks.iter_mut() {
-                block.resolve_references(resolver, renderer, &mut warnings);
-            }
-
-            // Section titles are resolved separately, in document order, so
-            // cross-references between titles (forward and circular) coordinate
-            // the way Asciidoctor's converts-once-and-caches model does.
-            crate::document::title_refs::resolve_title_references(
-                &mut dependent.blocks,
-                &dependent.catalog,
-                &dependent.frozen_titles,
-                resolver,
-                renderer,
-                &mut warnings,
-            );
-
-            // Footnote text is extracted out of block content, so its
-            // cross-references are resolved here rather than by the block pass
-            // above. The host resolver does not alias the catalog, so the
-            // footnotes can be borrowed mutably in place.
-            // The tree's answer for each footnote, folded by the content that
-            // defines it during the block walk above. A footnote with an entry
-            // here renders from its subtree; one without falls back to its
-            // placeholder template. See `FootnoteEntry::resolve_references`.
-            let mut folded = crate::document::folds_by_index(warnings.take_footnote_texts());
-
-            for footnote in dependent.catalog.footnotes.iter_mut() {
-                let mine = folded.remove(&footnote.index);
-                footnote.resolve_references(resolver, renderer, &mut warnings, source, mine);
-            }
-
-            replace_reference_warnings(&mut dependent.warnings, &mut warnings.doc);
-
-            warnings.host
+            dependent.resolve_references(Some(resolver), renderer)
         })
     }
 
@@ -825,51 +789,75 @@ impl Document {
         &mut self,
         renderer: &dyn InlineRenderer,
     ) -> Vec<ReferenceWarning> {
-        self.internal.with_dependent_mut(|_owner, dependent| {
-            let source = dependent.source;
-            let mut warnings = ReferenceWarnings::default();
+        self.internal
+            .with_dependent_mut(|_owner, dependent| dependent.resolve_references(None, renderer))
+    }
+}
 
-            // The footnotes are moved out of the catalog so they can be
-            // resolved mutably while the `CatalogResolver` borrows
-            // the (footnote-free) catalog. Footnotes are never
-            // cross-reference *targets*, so their absence does not
-            // affect resolution.
-            let mut footnotes = dependent.catalog.take_footnotes();
+impl<'src> InternalDependent<'src> {
+    /// One resolution sweep, through `host` or, when there is none, a
+    /// [`CatalogResolver`] over the document's own catalog. See
+    /// [`Document::resolve_references`].
+    fn resolve_references(
+        &mut self,
+        host: Option<&dyn ReferenceResolver>,
+        renderer: &dyn InlineRenderer,
+    ) -> Vec<ReferenceWarning> {
+        let source = self.source;
+        let mut warnings = ReferenceWarnings::default();
 
-            let resolver = CatalogResolver::new(&dependent.catalog);
-            for block in dependent.blocks.iter_mut() {
-                block.resolve_references(&resolver, renderer, &mut warnings);
-            }
+        // The footnotes are moved out of the catalog so they can be resolved
+        // mutably while the resolvers below borrow the (footnote-free)
+        // catalog. Footnotes are never cross-reference *targets*, so their
+        // absence does not affect resolution.
+        let mut footnotes = self.catalog.take_footnotes();
 
-            // Section titles are resolved separately, in document order, so
-            // cross-references between titles (forward and circular) coordinate
-            // the way Asciidoctor's converts-once-and-caches model does.
-            crate::document::title_refs::resolve_title_references(
-                &mut dependent.blocks,
-                &dependent.catalog,
-                &dependent.frozen_titles,
-                &resolver,
-                renderer,
-                &mut warnings,
-            );
+        let own = CatalogResolver::new(&self.catalog);
+        let resolver = host.unwrap_or(&own);
 
-            // Footnote text is extracted out of block content, so its
-            // cross-references are resolved here rather than by the block pass
-            // above.
-            // See the sibling pass in `resolve_references` for what these are.
-            let mut folded = crate::document::folds_by_index(warnings.take_footnote_texts());
+        // Section headings and block titles are resolved first, in document
+        // order, so cross-references between titles (forward and circular)
+        // coordinate the way Asciidoctor's converts-once-and-caches model
+        // does. They are written back only after the content, but the content
+        // already needs what they resolved to: a reference to a title shows
+        // the title as resolved, so the content is resolved through a
+        // resolver that knows those texts. See `document::title_refs`.
+        let (titles, title_texts) = crate::document::title_refs::resolve_titles(
+            &mut self.blocks,
+            &self.catalog,
+            &self.frozen_titles,
+            resolver,
+            renderer,
+        );
 
-            for footnote in footnotes.entries.iter_mut() {
-                let mine = folded.remove(&footnote.index);
-                footnote.resolve_references(&resolver, renderer, &mut warnings, source, mine);
-            }
+        let resolver = TitleTextResolver::new(resolver, &self.catalog, &title_texts);
 
-            dependent.catalog.restore_footnotes(footnotes);
+        for block in self.blocks.iter_mut() {
+            block.resolve_references(&resolver, renderer, &mut warnings);
+        }
 
-            replace_reference_warnings(&mut dependent.warnings, &mut warnings.doc);
+        titles.install(&mut self.blocks, renderer, &mut warnings);
 
-            warnings.host
-        })
+        // Footnote text is extracted out of block content, so its
+        // cross-references are resolved here rather than by the block pass
+        // above.
+        //
+        // The tree's answer for each footnote, folded by the content that
+        // defines it during the block walk above. A footnote with an entry
+        // here renders from its subtree; one without falls back to its
+        // placeholder template. See `FootnoteEntry::resolve_references`.
+        let mut folded = crate::document::folds_by_index(warnings.take_footnote_texts());
+
+        for footnote in footnotes.entries.iter_mut() {
+            let mine = folded.remove(&footnote.index);
+            footnote.resolve_references(&resolver, renderer, &mut warnings, source, mine);
+        }
+
+        self.catalog.restore_footnotes(footnotes);
+
+        replace_reference_warnings(&mut self.warnings, &mut warnings.doc);
+
+        warnings.host
     }
 }
 
