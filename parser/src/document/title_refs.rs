@@ -64,7 +64,7 @@ use crate::{
     blocks::Block,
     content::{
         SELF_REFERENCE_FALLBACK_TEXT, XrefSegment, XrefTemplatePiece, fold_resolved_title,
-        render_xref_template, resolved_destinations, sanitize_title,
+        render_xref_template, resolved_destinations,
     },
     document::{
         Catalog, Header,
@@ -73,7 +73,7 @@ use crate::{
     inlines::InlineNode,
     parser::{
         DerivedReference, InlineRenderer, ReferenceResolver, ReferenceWarnings, RenderSnapshot,
-        ResolutionContext, ResolvedReference,
+        ResolutionContext, ResolvedReference, drop_anchor_tags,
     },
 };
 
@@ -88,12 +88,12 @@ use crate::{
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub(crate) struct DocumentReference {
     /// The document's ID, when a reference to it shows the title: the
-    /// document has no `reftext` and no `title` entry overrides its title.
+    /// document has no `reftext`.
     pub(crate) id: Option<String>,
 
     /// The text a reference to the document as a whole (`<<#>>`) was given
-    /// for the title as parsed — that title, sanitized to plain text — when
-    /// such a reference shows the title: the document has no `reftext`.
+    /// for the title as parsed — that title, with its anchors' tags dropped —
+    /// when such a reference shows the title: the document has no `reftext`.
     pub(crate) self_reference_text: Option<String>,
 }
 
@@ -136,7 +136,8 @@ impl DocumentReference {
 /// title as parsed; a resolver that chose other text keeps it, as in the
 /// title pass. A reference to the document as a whole carries its own
 /// destination, which `inner` normally leaves in place: this resolves it to
-/// that destination with the resolved title, sanitized as the parsed one was.
+/// that destination with the resolved title, its anchors' tags dropped as the
+/// parsed one's were.
 pub(crate) struct DocumentTitleResolver<'a> {
     inner: &'a dyn ReferenceResolver,
     reference: &'a DocumentReference,
@@ -149,8 +150,8 @@ pub(crate) struct DocumentTitleResolver<'a> {
     /// The resolved title.
     title: &'a str,
 
-    /// The resolved title, sanitized as a reference to the document as a
-    /// whole shows it.
+    /// The resolved title, as a reference to the document as a whole shows
+    /// it: with its anchors' tags dropped.
     self_reference_text: String,
 }
 
@@ -176,7 +177,7 @@ impl<'a> DocumentTitleResolver<'a> {
                 reference,
                 id_reftext,
                 title,
-                self_reference_text: sanitize_title(title),
+                self_reference_text: drop_anchor_tags(title),
             })
         } else {
             None
@@ -379,21 +380,17 @@ impl<'src> TitlePass<'src> {
         // `document::title_freeze` deliberately reports none of its own,
         // precisely so it lands here: a `PossibleInvalidReference` warning
         // only survives as part of a resolution sweep's own output, and this
-        // pre-seeding happens inside one. `frozen.block_ordered`/
-        // `footnote_ordered` already say which segment never resolved (a
-        // `None` — computed once, at freeze time, against whatever the catalog
-        // knew then, and never revisited); zipped against this same node's
-        // freshly-collected segments, position for position, that becomes the
-        // same `(target, source)` pair `compute` would have reported.
+        // pre-seeding happens inside one. `frozen.block_ordered` already says
+        // which segment never resolved (a `None` — computed once, at freeze
+        // time, against whatever the catalog knew then, and never revisited);
+        // zipped against this same node's freshly-collected segments, position
+        // for position, that becomes the same `(target, source)` pair
+        // `compute` would have reported. A footnote's segments are left to the
+        // footnote pass, as in `compute`.
         for (node, frozen) in nodes.iter().zip(memo.iter()) {
             let Some(frozen) = frozen else { continue };
 
-            for (segment, destination) in node
-                .block
-                .iter()
-                .zip(frozen.block_ordered.iter())
-                .chain(node.footnote.iter().zip(frozen.footnote_ordered.iter()))
-            {
+            for (segment, destination) in node.block.iter().zip(frozen.block_ordered.iter()) {
                 if destination.is_none() && segment.derived.is_none() {
                     warnings.unresolved(&segment.target, node.source);
                 }
@@ -682,11 +679,16 @@ impl<'src> TitlePass<'src> {
         let mut footnote = node.footnote.clone();
 
         // The block-level and footnote-embedded references are resolved by the
-        // same rules here — including the local-title recursion below — where
-        // `Content::resolve_references` reports only the block-level ones.
-        // That difference is pre-existing: a title reports every unresolved
-        // target it carries, wherever in the title it sits.
-        for xref in block.iter_mut().chain(footnote.iter_mut()) {
+        // same rules here — including the local-title recursion below — but,
+        // as in `Content::resolve_references`, only the block-level ones are
+        // reported. Every footnote a title defines is in the catalog, and the
+        // footnote pass reports its references from its own copy; reporting
+        // them here too would report each one twice, where Asciidoctor logs it
+        // once.
+        let segments = (block.iter_mut().map(|xref| (xref, true)))
+            .chain(footnote.iter_mut().map(|xref| (xref, false)));
+
+        for (xref, reported_here) in segments {
             // The catalog holds the document's own text, which is exactly what
             // a tree-read segment's target carries — same as
             // `Content::resolve_references`.
@@ -742,9 +744,9 @@ impl<'src> TitlePass<'src> {
             // title is a reference to the first node, the document title. It
             // carries its own destination, which a resolver that claimed the
             // reference replaces and which is otherwise given the title
-            // computed for this link text, sanitized to plain text as the
-            // parsed one was. In the document title itself (the first node),
-            // it is recognized by its destination alone (see
+            // computed for this link text, its anchors' tags dropped as the
+            // parsed one's were. In the document title itself (the first
+            // node), it is recognized by its destination alone (see
             // `DocumentReference::shows_title_within_title`).
             if !resolving_xref
                 && !has_explicit_text
@@ -755,7 +757,7 @@ impl<'src> TitlePass<'src> {
                         || (index == 0 && document.shows_title_within_title(derived))
                 })
             {
-                let text = sanitize_title(&Self::compute(
+                let text = drop_anchor_tags(&Self::compute(
                     coordination,
                     0,
                     document_node,
@@ -770,7 +772,7 @@ impl<'src> TitlePass<'src> {
             // A target that resolved to nothing — and did not carry its own
             // derived destination — is an unresolved reference, reported
             // against the title.
-            if resolved.is_none() && xref.derived.is_none() {
+            if reported_here && resolved.is_none() && xref.derived.is_none() {
                 unresolved.push(xref.target.clone());
             }
 

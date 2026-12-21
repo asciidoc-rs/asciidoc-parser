@@ -2694,16 +2694,62 @@ mod tests {
         }
 
         #[test]
-        fn a_title_entry_leaves_the_whole_document_reference_on_the_title() {
-            // The body is converted once the `title` attribute is gone, so a
-            // reference to the document as a whole shows the header title.
-            let doc = Parser::default()
-                .parse("= Doc <<later>>\n:title: Over\n\nSee <<#>>.\n\n[#later]\n== Later");
+        fn a_reference_to_the_document_keeps_the_resolved_title_markup() {
+            // As in Asciidoctor 2.0.26, the resolved title keeps its markup;
+            // only the anchors' tags are dropped.
+            let doc = Parser::default().parse(
+                "[#top]\n= *Bold* <<later>> https://example.org\n\nSee <<#>> and <<top>>.\n\n[#later]\n== Later",
+            );
 
             assert_eq!(
                 rendered_paragraphs(&doc),
-                [r##"See <a href="#">Doc Later</a>."##]
+                [concat!(
+                    r##"See <a href="#"><strong>Bold</strong> Later https://example.org</a>"##,
+                    r##" and <a href="#top"><strong>Bold</strong> Later https://example.org</a>."##,
+                )]
             );
+        }
+
+        #[test]
+        fn a_title_entry_leaves_references_to_the_document_on_the_title() {
+            // The body is converted once the `title` attribute is gone, so a
+            // reference to the document, as a whole or by its ID, shows the
+            // header title.
+            let doc = Parser::default().parse(
+                "[#top]\n= Doc <<later>>\n:title: Over\n\nSee <<top>> and <<#>>.\n\n[#later]\n== Later",
+            );
+
+            assert_eq!(doc.doctitle(), Some("Over"));
+            assert_eq!(
+                rendered_paragraphs(&doc),
+                [r##"See <a href="#top">Doc Later</a> and <a href="#">Doc Later</a>."##]
+            );
+        }
+
+        #[test]
+        fn a_title_entry_keeps_a_generated_id_from_freezing_the_title() {
+            // While Asciidoctor parses the document, a reference to it shows
+            // the `title` attribute, so generating the heading's ID never
+            // converts the header title: it resolves once the catalog is
+            // complete, with no warning, as do the body's references. (The
+            // heading itself shows `Over` there, giving `_intro_over`; here a
+            // reference to the document shows its title at parse time too.)
+            for source in [
+                "[#top]\n= Doc <<later>>\n:title: Over\n\n== Intro <<top>>\n\nSee <<top>>.\n\n[#later]\n== Later",
+                "= Doc <<later>>\n:title: Over\n\n== Intro <<#>>\n\nSee <<#>>.\n\n[#later]\n== Later",
+            ] {
+                let doc = Parser::default().parse(source);
+
+                assert_eq!(
+                    doc.header().title(),
+                    Some(r##"Doc <a href="#later">Later</a>"##),
+                    "{source:?}"
+                );
+                assert_eq!(doc.doctitle(), Some("Over"));
+                assert_eq!(rendered_paragraphs(&doc).len(), 1);
+                assert!(rendered_paragraphs(&doc)[0].contains(">Doc Later</a>."));
+                assert!(unresolved_targets(&doc).is_empty());
+            }
         }
 
         #[test]
@@ -3042,6 +3088,121 @@ mod tests {
             assert_eq!(
                 doc.header().title(),
                 Some(r##"Doc <a href="/en/other.html">other.html</a> <a href="#s1">First</a>"##)
+            );
+        }
+
+        #[test]
+        fn a_heading_that_shows_a_title_never_frozen_is_never_frozen() {
+            // The first section's heading shows the document title, converted
+            // as it generates the section's ID. Generating the second section's
+            // ID demands the first, which is then given that conversion. The
+            // document title is never frozen, since it holds a cross-document
+            // reference, so the first section must not be either: a later
+            // sweep that resolves the reference differently changes both. The
+            // IDs are fixed at parse time. Asciidoctor 2.0.26 gives the same
+            // headings and IDs.
+            let source = "[#top]\n= Doc xref:other.adoc[]\n\n== First <<top>>\n\n== Second <<_first_doc_other_html>>\n\nSee <<top>>.";
+            let mut doc = Parser::default().parse(source);
+
+            assert_eq!(
+                section_titles(&doc),
+                [
+                    (
+                        Some("_first_doc_other_html"),
+                        r##"First <a href="#top">Doc other.html</a>"##
+                    ),
+                    (
+                        Some("_second_first_doc_other_html"),
+                        r##"Second <a href="#_first_doc_other_html">First Doc other.html</a>"##
+                    ),
+                ]
+            );
+
+            struct RenamingResolver(crate::document::Catalog);
+
+            impl ReferenceResolver for RenamingResolver {
+                fn resolve(&self, context: &ResolutionContext<'_>) -> Option<ResolvedReference> {
+                    match context.derived {
+                        Some(_) => Some(ResolvedReference::new(
+                            "/en/other.html".to_owned(),
+                            Some("Other".to_owned()),
+                        )),
+                        None => CatalogResolver::new(&self.0).resolve(context),
+                    }
+                }
+            }
+
+            let resolver = RenamingResolver(doc.catalog().clone());
+            doc.resolve_references(&resolver, &HtmlInlineRenderer::new());
+
+            assert_eq!(
+                doc.header().title(),
+                Some(r##"Doc <a href="/en/other.html">Other</a>"##)
+            );
+            assert_eq!(
+                section_titles(&doc),
+                [
+                    (
+                        Some("_first_doc_other_html"),
+                        r##"First <a href="#top">Doc Other</a>"##
+                    ),
+                    (
+                        Some("_second_first_doc_other_html"),
+                        r##"Second <a href="#_first_doc_other_html">First Doc Other</a>"##
+                    ),
+                ]
+            );
+            assert_eq!(
+                rendered_paragraphs(&doc),
+                [r##"See <a href="#top">Doc Other</a>."##]
+            );
+        }
+
+        #[test]
+        fn a_title_demanded_for_link_text_shows_the_document_title_in_brackets() {
+            // Generating the second section's ID demands `s` for link text, so
+            // the reference in it to the document shows `[top]`, not the
+            // document title. `s` is then frozen: what it shows no longer
+            // depends on the title a later sweep can change. Asciidoctor
+            // 2.0.26 gives the same headings and IDs.
+            let source = "[#top]\n= Doc xref:other.adoc[]\n\n[#s]\n== First <<top>>\n\n== Second <<s>>\n\nSee <<top>>.";
+            let mut doc = Parser::default().parse(source);
+
+            let expected = [
+                (Some("s"), r##"First <a href="#top">[top]</a>"##),
+                (
+                    Some("_second_first_top"),
+                    r##"Second <a href="#s">First [top]</a>"##,
+                ),
+            ];
+
+            assert_eq!(section_titles(&doc), expected);
+
+            struct RenamingResolver(crate::document::Catalog);
+
+            impl ReferenceResolver for RenamingResolver {
+                fn resolve(&self, context: &ResolutionContext<'_>) -> Option<ResolvedReference> {
+                    match context.derived {
+                        Some(_) => Some(ResolvedReference::new(
+                            "/en/other.html".to_owned(),
+                            Some("Other".to_owned()),
+                        )),
+                        None => CatalogResolver::new(&self.0).resolve(context),
+                    }
+                }
+            }
+
+            let resolver = RenamingResolver(doc.catalog().clone());
+            doc.resolve_references(&resolver, &HtmlInlineRenderer::new());
+
+            assert_eq!(
+                doc.header().title(),
+                Some(r##"Doc <a href="/en/other.html">Other</a>"##)
+            );
+            assert_eq!(section_titles(&doc), expected);
+            assert_eq!(
+                rendered_paragraphs(&doc),
+                [r##"See <a href="#top">Doc Other</a>."##]
             );
         }
 

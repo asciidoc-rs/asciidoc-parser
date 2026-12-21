@@ -13,7 +13,7 @@ use crate::{
         parse_utils::{normalize_line_endings, parse_blocks_until},
     },
     content::{Content, SubstitutionGroup, SubstitutionStep},
-    document::{FootnoteEntry, Header, InterpretedValue, TitleValue, TocConfig, TocMode},
+    document::{FootnoteEntry, Header, InterpretedValue, TocConfig, TocMode},
     parser::{
         AllowableValue, AttributeValue, DeferredWarning, Fidelity, InlineRenderer,
         ModificationContext, ReferenceResolver, ReferenceWarnings, ResolvedAttributes, SourceLine,
@@ -2080,7 +2080,7 @@ fn process_content<'src>(
 
         // Nor does a cell inherit the parent's title: it has one only if its
         // own header declares it.
-        let hidden_title = parser.hide_document_title();
+        parser.hide_document_title();
 
         // A cell whose content holds a preprocessor directive (see
         // [`content_has_directive`]), or whose text differs from its source
@@ -2283,7 +2283,6 @@ fn process_content<'src>(
         parser.locked_attribute_names = saved_locks;
         parser.attribute_values = saved_attributes;
         parser.sectnumlevels = saved_sectnumlevels;
-        parser.restore_document_title(hidden_title);
         TableCellContent::AsciiDoc(cell)
     } else {
         // Line endings are normalized to LF, as Asciidoctor's reader does for
@@ -2906,8 +2905,12 @@ impl<'src> AsciiDocCell<'src> {
     /// that title is shown; otherwise it is `None`.
     pub fn title(&self) -> Option<&str> {
         match &self.store {
-            CellStore::Borrowed(cell) => cell.title.as_ref().map(TitleValue::text),
-            CellStore::Owned(cell) => cell.borrow_dependent().title.as_ref().map(TitleValue::text),
+            CellStore::Borrowed(cell) => cell.title.as_ref().map(Content::rendered_str),
+            CellStore::Owned(cell) => cell
+                .borrow_dependent()
+                .title
+                .as_ref()
+                .map(Content::rendered_str),
         }
     }
 
@@ -3066,7 +3069,7 @@ impl<'src> AsciiDocCell<'src> {
                 // footnote `1` — see `ReferenceWarnings::footnote_texts`.
                 let enclosing = warnings.take_footnote_texts();
 
-                if let Some(TitleValue::Parsed(title)) = &mut cell.title {
+                if let Some(title) = &mut cell.title {
                     title.resolve_references(resolver, renderer, warnings);
                 }
 
@@ -3100,7 +3103,7 @@ impl<'src> AsciiDocCell<'src> {
                         // the document.
                         let mut owned_warnings = ReferenceWarnings::default();
 
-                        if let Some(TitleValue::Parsed(title)) = &mut dependent.title {
+                        if let Some(title) = &mut dependent.title {
                             title.resolve_references(resolver, renderer, &mut owned_warnings);
                         }
 
@@ -3148,7 +3151,7 @@ impl<'src> AsciiDocCell<'src> {
 #[derive(Clone, Debug, Eq, Hash, PartialEq)]
 struct CellDocument<'src> {
     /// The title of the cell's nested document, when it is shown.
-    title: Option<TitleValue<'src>>,
+    title: Option<Content<'src>>,
     id: Option<String>,
     inline: bool,
     toc: TocConfig,

@@ -309,10 +309,12 @@ pub(crate) enum XrefTemplatePiece {
 ///
 /// A value with no `<` is returned unchanged, matching Asciidoctor, which
 /// skips the squeeze-and-trim pass entirely when there is nothing to
-/// sanitize. Used both by the sanitized doctitle accessor
-/// (`Document::doctitle_sanitized`) and by this document's own
-/// cross-reference fallback text (`this_document_reference`), which embeds
-/// the doctitle inside its own `<a>` and so cannot carry nested markup.
+/// sanitize. Used by the sanitized doctitle accessor
+/// (`Document::doctitle_sanitized`), for contexts that take no markup at all.
+///
+/// The text of a cross reference is not such a context: a reference to the
+/// document shows its title with the markup intact and only the anchors
+/// dropped (see `this_document_reference`).
 pub(crate) fn sanitize_title(source: &str) -> String {
     if !source.contains('<') {
         return source.to_string();
