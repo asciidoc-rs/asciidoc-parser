@@ -317,8 +317,9 @@ The *basic* xrefstyle is unaffected by the value of the signifier.
     );
 
     // Customizing `section-refsig` replaces the word in front of a section's
-    // number. (`chapter-refsig` applies only in the `book` doctype, where a
-    // level-1 section is a chapter; see `chapter_refsig_customizes_chapters`.)
+    // number. (`chapter-refsig` applies to a chapter, which an unstyled level-1
+    // section is only in the `book` doctype; see
+    // `chapter_refsig_customizes_chapters`.)
     // The figure signifier, from `figure-caption`, is unaffected.
     assert_eq!(
         first_paragraph(&installation_and_figure(
@@ -420,6 +421,86 @@ fn non_integer_caption_counter_keeps_signifier() {
         See <<big-cats>>.\n\n\
         .Big Cats\n[#big-cats]\nimage::big-cats.png[]\n";
     assert_eq!(first_paragraph(document_wide_override), expected);
+}
+
+// The two tests below cover special sections outside the `book` doctype. Each
+// expected value is Asciidoctor 2.0.26's output for the same input
+// (`asciidoctor -e`).
+
+#[test]
+fn article_special_sections() {
+    let input = |sectnums: &str, style: &str| {
+        format!(
+            "= Article\n:sectnums: {sectnums}\n:xrefstyle: {style}\n\n\
+             [preface#pre]\n== Pre\n\n[glossary#glo]\n== Glo\n\n[#s1]\n== First\n\n\
+             see <<s1>> and <<pre>> and <<glo>>\n"
+        )
+    };
+
+    // A plain `sectnums` does not number special sections, so they show their
+    // titles.
+    assert_eq!(
+        first_paragraph(&input("", "full")),
+        r##"see <a href="#s1">Section 1, &#8220;First&#8221;</a> and <a href="#pre">Pre</a> and <a href="#glo">Glo</a>"##
+    );
+
+    // `sectnums: all` numbers them too. As in a book, a special section takes
+    // its signifier from `<style>-refsig`, not `section-refsig`, and as none is
+    // set by default, it shows its number alone.
+    assert_eq!(
+        first_paragraph(&input("all", "full")),
+        r##"see <a href="#s1">Section 3, &#8220;First&#8221;</a> and <a href="#pre">1, &#8220;Pre&#8221;</a> and <a href="#glo">2, &#8220;Glo&#8221;</a>"##
+    );
+    assert_eq!(
+        first_paragraph(&input("all", "short")),
+        r##"see <a href="#s1">Section 3</a> and <a href="#pre">1</a> and <a href="#glo">2</a>"##
+    );
+    assert_eq!(
+        first_paragraph(&input("all", "basic")),
+        r##"see <a href="#s1">First</a> and <a href="#pre">Pre</a> and <a href="#glo">Glo</a>"##
+    );
+
+    // A `preface-refsig` gives the preface a signifier, and leaves the glossary
+    // without one.
+    let with_refsig = |style: &str| {
+        input("all", style).replace(
+            ":sectnums: all\n",
+            ":sectnums: all\n:preface-refsig: Preface\n",
+        )
+    };
+    assert_eq!(
+        first_paragraph(&with_refsig("full")),
+        r##"see <a href="#s1">Section 3, &#8220;First&#8221;</a> and <a href="#pre">Preface 1, &#8220;Pre&#8221;</a> and <a href="#glo">2, &#8220;Glo&#8221;</a>"##
+    );
+    assert_eq!(
+        first_paragraph(&with_refsig("short")),
+        r##"see <a href="#s1">Section 3</a> and <a href="#pre">Preface 1</a> and <a href="#glo">2</a>"##
+    );
+}
+
+#[test]
+fn article_special_sections_are_named_after_their_style() {
+    // Outside a book, an `abstract` section is a special section, not a
+    // chapter: it has no signifier and its title is quoted.
+    let input = "= Article\n:sectnums: all\n:xrefstyle: full\n\n\
+        [abstract#abs]\n== Abstract\n\n[#s1]\n== First\n\n\
+        see <<abs>> and <<s1>>\n";
+    assert_eq!(
+        first_paragraph(input),
+        r##"see <a href="#abs">1, &#8220;Abstract&#8221;</a> and <a href="#s1">Section 2, &#8220;First&#8221;</a>"##
+    );
+
+    // A section styled `chapter` is named a chapter, so its title is
+    // emphasized even when it has no number. One styled `part` is not a book
+    // part, so `partnums` leaves it unnumbered.
+    let input = "= Article\n:sectnums:\n:partnums:\n:xrefstyle: full\n\n\
+        [abstract#abs]\n== Abstract\n\n[chapter#ch]\n== Chapter Styled\n\n\
+        [part#pt]\n== Part Styled\n\n[#s1]\n== First\n\n\
+        see <<abs>> and <<ch>> and <<pt>> and <<s1>>\n";
+    assert_eq!(
+        first_paragraph(input),
+        r##"see <a href="#abs">Abstract</a> and <a href="#ch"><em>Chapter Styled</em></a> and <a href="#pt">Part Styled</a> and <a href="#s1">Section 1, &#8220;First&#8221;</a>"##
+    );
 }
 
 // The tests below cover cross references in the `book` doctype. Each expected
