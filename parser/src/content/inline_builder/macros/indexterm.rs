@@ -134,7 +134,8 @@ struct RecognizedIndexterm<'src> {
 /// bytes exactly, and this family reads its term from nowhere else — it never
 /// slices `'src`, and an [`IndexTerm`] node carries no `Span`-typed field — so
 /// the shown text is recovered precisely; only the node's `location` takes
-/// the coarse fallback. This is the same lift the anchor and
+/// the coarse fallback (unless the run is a joined seed whose lines map back
+/// to their source one by one). This is the same lift the anchor and
 /// bare-e-mail families already made, for the same reason.
 ///
 /// A visible term's shown text is **not** a boundary the other macro families

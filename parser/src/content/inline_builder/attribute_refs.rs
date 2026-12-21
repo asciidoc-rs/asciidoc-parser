@@ -687,11 +687,13 @@ fn resolve_level_in_document_order<'nodes, 'src>(
         }
     }
 
-    for (index, (node, piece)) in nodes.iter().zip(&pieces).enumerate() {
-        if let InlineNode::Styled(styled) = node {
+    // A span contributes exactly one piece (a text run can contribute one per
+    // line), which names the span.
+    for piece in &pieces {
+        if let Some(InlineNode::Styled(styled)) = nodes.get(piece.node_index) {
             events.push(Event::Recurse {
                 start: piece.s_start,
-                index,
+                index: piece.node_index,
                 children: &styled.children,
             });
         }

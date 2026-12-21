@@ -221,7 +221,8 @@
 //!   attribute expansion, or — reached at a tree's root — a filtered multi-line
 //!   block's own joined seed): [`text_slice`](quotes::text_slice) recovers the
 //!   id's exact text there, with only the node's `location` falling back to the
-//!   coarse enclosing span. A non-verbatim reference text — which does not
+//!   coarse enclosing span where the run's lines do not map back to their
+//!   source one by one. A non-verbatim reference text — which does not
 //!   reach the flow — still just leaves the node's `reftext` unpopulated
 //!   without deferring the whole anchor.
 //!   Likewise a *concealed* index term (`indexterm:[…]`, `(((…)))`) renders
@@ -435,6 +436,7 @@ mod callouts;
 mod char_replacements;
 mod fold;
 mod footnotes;
+mod line_map;
 mod macros;
 mod passthrough_step;
 mod post_replacements;
@@ -459,7 +461,7 @@ use footnotes::apply_footnotes;
 pub(crate) use macros::level_may_have_macros;
 use macros::{ComputedSpecials, apply_macros};
 pub(crate) use macros::{
-    anchors::{CatalogedAnchors, SpelledAnchors, leading_anchor},
+    anchors::{CatalogedAnchors, SpelledAnchors, apply_ref_side_effects, leading_anchor},
     apply_asset_side_effects, apply_macro_side_effects,
 };
 use passthrough_step::apply_passthroughs;
