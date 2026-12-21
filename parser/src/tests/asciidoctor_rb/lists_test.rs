@@ -43,6 +43,10 @@
 //! asserting behavior this crate does not model), each annotated with the
 //! reason it is not ported. A handful of `#[test] fn`s extend the Ruby coverage
 //! with crate-specific cases and so carry no `verifies!` block.
+//!
+//! The tests in [`inline_anchors_in_item_text`] have no Ruby counterpart in
+//! v2.0.26 either: they cover which inline anchors in a list item's text are
+//! cataloged, with expected values taken from Asciidoctor's own output.
 
 use crate::tests::sdd::*;
 
@@ -13144,3 +13148,261 @@ end
 
 "#
 );
+
+/// Inline anchors in a list item's own text, which Asciidoctor catalogs by
+/// line: on the item's first line only an anchor that leads it, and below that
+/// line every anchor, as in a paragraph, unless the first line below it is
+/// indented. A description-list term catalogs only its leading anchor.
+///
+/// These have no Ruby counterpart in v2.0.26 (its tests cover only leading
+/// anchors, above), so they carry no `verifies!` block. Every expected value
+/// is Asciidoctor 2.0.26's own output for the same input
+/// (`asciidoctor -v -e`, or the catalog `Asciidoctor.load` builds).
+mod inline_anchors_in_item_text {
+    use crate::tests::prelude::*;
+
+    /// The ids in the document's catalog, sorted.
+    fn cataloged_ids(doc: &crate::Document) -> Vec<&str> {
+        let mut ids: Vec<&str> = doc.catalog().ids().collect();
+        ids.sort_unstable();
+        ids
+    }
+
+    /// The kinds of the document's warnings, in order.
+    fn warnings(doc: &crate::Document) -> Vec<WarningKind> {
+        doc.warnings().map(|w| w.kind.clone()).collect()
+    }
+
+    fn possible_invalid_reference(target: &str) -> WarningKind {
+        WarningKind::PossibleInvalidReference {
+            target: target.to_owned(),
+        }
+    }
+
+    /// Asserts that each source catalogs exactly the ids it is paired with.
+    fn assert_cataloged(cases: &[(&str, &[&str])]) {
+        for (src, expected) in cases {
+            let doc = Parser::default().parse(src);
+            assert_eq!(cataloged_ids(&doc), *expected, "{src:?}");
+        }
+    }
+
+    #[test]
+    fn mid_text_anchor_is_rendered_but_not_cataloged() {
+        let doc = Parser::default().parse("* a [[w,Mid]] b\n\n<<w>>\n");
+
+        assert_eq!(
+            rendered_paragraphs(&doc),
+            [r##"a <a id="w"></a> b"##, r##"<a href="#w">[w]</a>"##]
+        );
+
+        assert!(cataloged_ids(&doc).is_empty());
+        assert_eq!(warnings(&doc), [possible_invalid_reference("w")]);
+    }
+
+    #[test]
+    fn mid_text_anchor_leaves_the_id_to_its_list() {
+        // The list's ID is registered once its items are; no anchor in them
+        // took it first.
+        let doc = Parser::default().parse("[#w,reftext=List]\n* a [[w,Mid]] b\n\n<<w>>\n");
+
+        assert_eq!(
+            rendered_paragraphs(&doc),
+            [r##"a <a id="w"></a> b"##, r##"<a href="#w">List</a>"##]
+        );
+
+        assert!(warnings(&doc).is_empty());
+    }
+
+    #[test]
+    fn mid_text_anchor_is_no_duplicate() {
+        let doc = Parser::default().parse("* a [[w,M1]] b\n* c [[w,M2]] d\n\n<<w>>\n");
+
+        assert_eq!(
+            rendered_paragraphs(&doc),
+            [
+                r##"a <a id="w"></a> b"##,
+                r##"c <a id="w"></a> d"##,
+                r##"<a href="#w">[w]</a>"##
+            ]
+        );
+
+        assert_eq!(warnings(&doc), [possible_invalid_reference("w")]);
+
+        let doc = Parser::default().parse("para [[w,P]]\n\n* a [[w,M]] b\n\n<<w>>\n");
+
+        assert_eq!(
+            rendered_paragraphs(&doc).pop().unwrap(),
+            r##"<a href="#w">P</a>"##
+        );
+
+        assert!(warnings(&doc).is_empty());
+    }
+
+    #[test]
+    fn anchor_below_the_first_line_wins_over_one_on_it() {
+        let doc = Parser::default().parse("* a [[w,Mid]] b\n[[w,Again]] c\n\n<<w>>\n");
+
+        assert_eq!(
+            rendered_paragraphs(&doc),
+            [
+                "a <a id=\"w\"></a> b\n<a id=\"w\"></a> c",
+                r##"<a href="#w">Again</a>"##
+            ]
+        );
+
+        assert!(warnings(&doc).is_empty());
+    }
+
+    #[test]
+    fn only_an_anchor_leading_the_first_line_is_cataloged() {
+        let cases: &[(&str, &[&str])] = &[
+            // An anchor in the middle of an outline list item's text.
+            ("* a [[w,Mid]] b\n", &[]),
+            // The `anchor:` macro is never a leading anchor.
+            ("* a anchor:w[Mid] b\n", &[]),
+            ("* anchor:w[Lead] b\n", &[]),
+            // Only the first of several anchors leads the text.
+            ("* [[w,Lead]]b [[v,Mid]] c\n", &["w"]),
+            ("* [[w,A]] [[v,B]] c\n", &["w"]),
+            // Nested in a span or a footnote, an anchor does not lead the text.
+            ("* a *[[w,Strong]] b*\n", &[]),
+            ("* a footnote:[x [[w,FN]] y] b\n", &[]),
+            // Nor does one after an attribute that expands to nothing, or one
+            // in an attribute's value.
+            ("* {empty}[[w,AfterAttr]] b\n", &[]),
+            (":x: [[w,Expanded]]\n* {x} b\n", &[]),
+            // Ordered and callout list items.
+            (". a [[w,Mid]] b\n", &[]),
+            ("----\ncode <1>\n----\n<1> a [[w,Mid]] b\n", &[]),
+            // A checklist item's text begins with its checkbox.
+            ("* [ ] [[w,Check]] b\n", &[]),
+            ("* [x] a [[w,Check]] b\n", &[]),
+            // In a bibliography list, only a bibliography anchor is cataloged.
+            ("[bibliography]\n* [[w,Plain]] a\n", &[]),
+            ("[bibliography]\n* [[[w]]] a [[v,Mid]] b\n", &["w"]),
+            // A description-list item's text catalogs no anchor on the term's
+            // line.
+            ("term:: [[w,Lead]] b\n", &[]),
+            ("term:: a [[w,Mid]] b\n", &[]),
+            ("[horizontal]\nterm:: a [[w,H]] b\n", &[]),
+            ("[qanda]\n. Q [[w,Qa]]?\nA\n", &[]),
+            // An anchor that does lead the text is cataloged.
+            ("* [[w,Lead]] b\n", &["w"]),
+            (". [[w,Lead]] b\n", &["w"]),
+            ("----\ncode <1>\n----\n<1> [[w,Lead]] b\n", &["w"]),
+            ("- [[w,Hy]] a\n", &["w"]),
+            ("1. [[w,Num]] a\n", &["w"]),
+        ];
+
+        assert_cataloged(cases);
+    }
+
+    #[test]
+    fn anchors_below_the_first_line_are_cataloged_like_a_paragraphs() {
+        let cases: &[(&str, &[&str])] = &[
+            // Below the first line, every anchor is cataloged.
+            ("* a\nb [[w,Second]] c\n", &["w"]),
+            ("* a\n[[w,Line2Lead]] c\n", &["w"]),
+            ("* a\nb\n  c [[w,Third]] d\n", &["w"]),
+            ("* a [[w,Mid]] b\n[[w,Again]] c\n", &["w"]),
+            ("* a\n// comment\nb [[w,AfterComment]] c\n", &["w"]),
+            (". a\nb [[w,OL2]] c\n", &["w"]),
+            ("----\ncode <1>\n----\n<1> a\nb [[w,CO2]] c\n", &["w"]),
+            // Below a checklist item's or bibliography entry's first line too.
+            ("* [ ] a\nb [[w,Check2]] c\n", &["w"]),
+            (
+                "[bibliography]\n* [[[w]]] a\nb [[v,Line2]] c\n",
+                &["v", "w"],
+            ),
+            // Below a description-list item's own text, or on the lines below
+            // its term.
+            ("term:: a\nb [[w,TwoLine]] c\n", &["w"]),
+            ("term::\n[[w,Next]] b\n", &["w"]),
+            ("term::\na [[w,NextMid]] b\n", &["w"]),
+            ("term::\nb\n[[w,DLThird]] c\n", &["w"]),
+            // The first line ends at its line feed, even inside a construct
+            // that runs past it.
+            ("* a +\nb [[w,HardBreak]] c\n", &["w"]),
+            ("* *a\nb* [[w,StrongSpan]] c\n", &["w"]),
+            ("* a +b\nc+ [[w,PassSpan]] d\n", &["w"]),
+            ("* a pass:[x\ny] [[w,PassMacro]]\n", &["w"]),
+            ("* a stem:[x\ny] [[w,Stem]]\n", &["w"]),
+            ("* a image:x.png[A\nB] [[w,Image]]\n", &["w"]),
+            ("* a (((x\ny))) [[w,Index]]\n", &["w"]),
+            (
+                "* a footnote:[x [[v,FnL1]] y\nz [[u,FnL2]]] [[w,AfterFn]]\n",
+                &["u", "w"],
+            ),
+            ("* a <<z,x\ny>> [[w,Xref]]\n", &["w"]),
+        ];
+
+        assert_cataloged(cases);
+    }
+
+    #[test]
+    fn anchors_below_an_indented_line_are_not_cataloged() {
+        let cases: &[(&str, &[&str])] = &[
+            // Lines below the first that start indented.
+            ("* a\n  b [[w,Indented]] c\n", &[]),
+            ("* a\n\tb [[w,Tab]] c\n", &[]),
+            (". a\n  b [[w,OLIndent]] c\n", &[]),
+            ("* a\n// c\n  b [[w,IndentAfterComment]]\n", &[]),
+            ("term:: a\n  b [[w,IndentCont]] c\n", &[]),
+            // A description below its term whose first line is indented, and an
+            // indented paragraph below an attached block.
+            ("term::\n  a [[w,NextIndent]] b\n", &[]),
+            ("term::\n  b\nc [[w,DLIndentThenFlush]] d\n", &[]),
+            (
+                "term:: a\n+\n----\nx\n----\n  b [[w,DLBelowAttached]] c\n",
+                &[],
+            ),
+            // A block style makes them a paragraph.
+            ("term::\n[normal]\n  b [[w,DLNormal]] c\n", &["w"]),
+        ];
+
+        assert_cataloged(cases);
+    }
+
+    #[test]
+    fn first_line_is_found_in_a_crlf_source() {
+        let cases: &[(&str, &[&str])] = &[
+            // The same rules hold when every line ends with CR LF.
+            ("* a [[w,L1]] b\r\nc [[v,L2]] d\r\n", &["v"]),
+            ("* a\r\n  c [[v,L2Indent]] d\r\n", &[]),
+            ("* [[w,LeadCRLF]] b\r\n  c\r\n", &["w"]),
+            ("* a pass:[x\r\ny] [[w,PassMacro]]\r\n", &["w"]),
+            ("* a stem:[x\r\ny] [[w,Stem]]\r\n", &["w"]),
+            ("* a <<z,x\r\ny>> [[w,Xref]]\r\n", &["w"]),
+            ("* *a\r\nb* [[w,StrongSpan]] c\r\n", &["w"]),
+            ("* a & [[w,L1]] b\r\nc [[v,L2]] d\r\n", &["v"]),
+        ];
+
+        assert_cataloged(cases);
+    }
+
+    #[test]
+    fn description_list_term_catalogs_only_its_leading_anchor() {
+        let cases: &[(&str, &[&str])] = &[
+            // Only the term's leading anchor, in the shorthand spelling.
+            ("[[t]]Term [[w,MidTerm]] x:: def\n", &["t"]),
+            ("Term [[w,MidTerm]]:: def\n", &[]),
+            ("anchor:t[T]Term:: def\n", &[]),
+            ("[qanda]\nQ [[w,Q]]?::\n  A\n", &[]),
+            ("[[t,T]]Term:: def\n", &["t"]),
+        ];
+
+        assert_cataloged(cases);
+    }
+
+    #[test]
+    fn paragraph_attached_by_a_list_continuation_catalogs_every_anchor() {
+        let cases: &[(&str, &[&str])] = &[
+            ("* a\n+\nb [[w,Cont]] c\n", &["w"]),
+            ("term:: a\n+\nb [[w,Cont]] c\n", &["w"]),
+            ("* a\nb\n+\nc [[w,AfterCont]]\n", &["w"]),
+        ];
+
+        assert_cataloged(cases);
+    }
+}

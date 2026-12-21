@@ -1802,12 +1802,29 @@ The remaining anchors are auxiliary and are used for making deep links (i.e., ac
 "#
         );
 
-        // Each anchor is rendered as an invisible anchor point and registered
-        // so that it can be the target of a deep link.
-        let doc = Parser::default().parse("* [[a1]][[a2]]Item");
+        // Each anchor is rendered as an invisible anchor point, so it can be
+        // the target of a deep link, but only the first is registered: a
+        // cross reference to the second is unresolved (as in Asciidoctor
+        // 2.0.26, which reports it as a possible invalid reference).
+        let doc = Parser::default().parse("* [[a1]][[a2]]Item\n\n<<a1>> <<a2>>");
 
         assert!(doc.catalog().contains_id("a1"));
-        assert!(doc.catalog().contains_id("a2"));
+        assert!(!doc.catalog().contains_id("a2"));
+
+        assert_eq!(
+            rendered_paragraphs(&doc),
+            [
+                r##"<a id="a1"></a><a id="a2"></a>Item"##,
+                r##"<a href="#a1">[a1]</a> <a href="#a2">[a2]</a>"##,
+            ]
+        );
+
+        assert_eq!(
+            doc.warnings().map(|w| w.kind.clone()).collect::<Vec<_>>(),
+            [WarningKind::PossibleInvalidReference {
+                target: "a2".to_owned()
+            }]
+        );
     }
 
     #[test]
