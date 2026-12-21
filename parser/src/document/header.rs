@@ -195,10 +195,13 @@ impl<'src> Header<'src> {
                 // wherever it stands, and no later header line sees a value
                 // the finished header may not have.
                 //
-                // When the value is a plain name, the partitioned name replaces
-                // the stored `author` value. This condenses repeated interior
-                // whitespace and joins a name with four or more parts, matching
-                // Asciidoctor.
+                // The `author` attribute itself keeps the entry's substituted
+                // value for the rest of the header, so a later header line
+                // that refers to `{author}` sees the value as it was written.
+                // The name that is rebuilt from the partitioned parts takes
+                // its place along with the name parts, once the header has
+                // been read, and only if the entry then names the document's
+                // author: an entry above an author line never does.
                 //
                 // Asciidoctor runs an attribute-entry value through the
                 // substitution pipeline *before* partitioning it into name
@@ -217,7 +220,6 @@ impl<'src> Header<'src> {
                 // cell's lock on an inherited `author` is about to reject (see
                 // `Parser::set_attribute_from_header`) names no author, so no
                 // name part follows from it either.
-                let mut author_name_override: Option<String> = None;
                 if stored_name == "author" && !parser.locked_attribute_names.contains("author") {
                     // An entry that unsets `author`, or sets it to nothing,
                     // takes the place of the entry above it all the same: it
@@ -231,27 +233,26 @@ impl<'src> Header<'src> {
                             parser,
                         )
                     {
-                        // Override the stored `author` value with the
-                        // reconstructed name when the value was partitioned
-                        // rather than kept verbatim. A resolved whole-value
-                        // `pass:[…]` macro is partitioned from its substituted
-                        // value, so the reconstructed name (the rendered
-                        // markup with name-joiner underscores turned to
-                        // spaces) replaces the stored value. Otherwise the
-                        // value is overridden only for a plain name that was
-                        // partitioned by the fallback whitespace split (four
-                        // or more parts, or punctuation such as a comma); a
-                        // value that matches the pattern, carries an inline
-                        // email (`<…>`), or holds an attribute reference
-                        // (`{…}`) keeps the substituted entry value set below.
+                        // The reconstructed name replaces the stored `author`
+                        // value when the value was partitioned rather than
+                        // kept verbatim. This condenses repeated interior
+                        // whitespace and turns the underscores that join a
+                        // compound name into spaces, matching Asciidoctor. A
+                        // resolved whole-value `pass:[…]` macro is
+                        // partitioned from its substituted value, so the
+                        // reconstructed name (the rendered markup with
+                        // name-joiner underscores turned to spaces) replaces
+                        // the stored value. Otherwise the value is replaced
+                        // only for a plain name; a value that carries an
+                        // inline email (`<…>`) keeps the substituted entry
+                        // value.
                         let raw = raw_value.data();
-
-                        if is_attribute_entry_pass_macro(raw) || !raw.contains('<') {
-                            author_name_override = Some(author.name().to_string());
-                        }
+                        let rebuilds_value =
+                            is_attribute_entry_pass_macro(raw) || !raw.contains('<');
 
                         author_entry = Some(AuthorEntry {
                             author,
+                            rebuilds_value,
                             email_superseded: false,
                         });
                     }
@@ -264,10 +265,6 @@ impl<'src> Header<'src> {
                 }
 
                 let stored = parser.set_attribute_from_header(&attr.item, &mut warnings);
-
-                if let Some(author_name) = author_name_override {
-                    parser.set_attribute_by_value_from_header("author", author_name);
-                }
 
                 // A `:doctitle:` entry below the document title is a candidate
                 // to override the implicit section title
@@ -448,8 +445,8 @@ impl<'src> Header<'src> {
                     assigned_by_entry(&attributes, name)
                 }));
 
-                implicit_author = attribute_string(parser, "author");
-                implicit_authors = attribute_string(parser, "authors");
+                implicit_author = attribute_text(parser, "author");
+                implicit_authors = attribute_text(parser, "authors");
                 implicit_authorinitials = parser.attribute_value("authorinitials").into_owned();
                 source = line_mi.after;
             } else if title.is_some()
@@ -487,9 +484,10 @@ impl<'src> Header<'src> {
         // attribute entries, so a header with none needs no reconciliation.
         //
         // This comes ahead of the title's finalization below, which resolves
-        // a title's remaining attribute references against the finished
-        // header: a title such as `= {firstname}'s Guide` shows the author
-        // that an `:author:` entry further down names.
+        // a title's attribute references against the finished header: a
+        // title such as `= {firstname}'s Guide` shows the author that an
+        // `:author:` entry further down names, and `= By {author}` the name
+        // that an `:author:` entry is rebuilt to here.
         let resolved_authors = resolve_authors(
             author_line.as_ref(),
             implicit_author,
@@ -1465,10 +1463,15 @@ fn title_separator(parser: &Parser) -> String {
 }
 
 /// The author named by the latest `:author:` entry in the header, held until
-/// the end of the header shows whether that entry still stands (see
-/// [`resolve_authors`]).
+/// the end of the header shows whether that entry names the document's author
+/// (see [`resolve_authors`]).
 struct AuthorEntry {
     author: Author,
+
+    /// Whether the name rebuilt from the author's name parts replaces the
+    /// entry's own value as the `author` attribute (see the header parse
+    /// loop).
+    rebuilds_value: bool,
 
     /// Whether an `:email:` entry below the `:author:` entry has taken over
     /// the `email` attribute from the email in the entry's own value (as in
@@ -1477,9 +1480,9 @@ struct AuthorEntry {
 }
 
 /// Assigns the attributes derived from the header's `:author:` entry — the
-/// name parts, the initials, the email carried by the entry's value, and the
-/// combined `authors` — and returns the author the entry describes, with the
-/// email the header ends up giving it.
+/// name parts, the initials, the email carried by the entry's value, the
+/// rebuilt `author` name and the combined `authors` — and returns the author
+/// the entry describes, with the email the header ends up giving it.
 ///
 /// This mirrors the `author` branch of Asciidoctor's `parse_header_metadata`,
 /// which merges the output of `process_authors` over the header's attributes
@@ -1495,8 +1498,11 @@ struct AuthorEntry {
 /// that unsets the initials below an author line, while an entry above the
 /// author line, whose value the line leaves in place, does not.
 ///
-/// The `author` attribute itself already holds the entry's value (see the
-/// header parse loop).
+/// This is also where the `author` attribute takes the name rebuilt from the
+/// author's name parts (`Ann_Marie Doe` becomes `Ann Marie Doe`). Until then
+/// it holds the entry's substituted value, which is what a header line below
+/// the entry sees, and it keeps that value when the entry's value is not one
+/// that is rebuilt (see the header parse loop).
 fn assign_author_entry(
     author_entry: AuthorEntry,
     implicit_authorinitials: &InterpretedValue,
@@ -1504,6 +1510,7 @@ fn assign_author_entry(
 ) -> Author {
     let AuthorEntry {
         author,
+        rebuilds_value,
         email_superseded,
     } = author_entry;
 
@@ -1511,7 +1518,7 @@ fn assign_author_entry(
         *parser.attribute_value("authorinitials") != *implicit_authorinitials;
 
     set_author_metadata_keeping(parser, std::slice::from_ref(&author), |name| match name {
-        "author" => true,
+        "author" => !rebuilds_value,
         "authorinitials" => keeps_authorinitials,
         "email" => email_superseded,
         _ => false,
@@ -1524,17 +1531,32 @@ fn assign_author_entry(
 ///
 /// When an [`AuthorLine`] is present it is normally authoritative (and has
 /// already populated the `author_N` attributes), except that an explicit
-/// `:authors:` entry below it, which leaves the `authors` attribute holding
-/// something other than it held just after the line (`implicit_authors`),
-/// replaces the implicit list. Otherwise the list is
-/// reconstructed from document attributes, mirroring Asciidoctor's
-/// `parse_header_metadata` reconciliation in precedence order: a
-/// directly-assigned `author` attribute
-/// stands in for a single author; failing that a semicolon-separated `authors`
-/// attribute is split into individual authors; and failing that a contiguous
-/// run of indexed `author_N` attributes (`author_1`, `author_2`, …) each
-/// contributes one author. In each case the email is taken from the companion
-/// `email`/`email_N` attribute, reflecting its final value.
+/// `:author:` or `:authors:` entry below it, which leaves the attribute
+/// holding something other than it held just after the line
+/// (`implicit_author`, `implicit_authors`), takes its place. Otherwise the
+/// list is reconstructed from document attributes. Either way this mirrors
+/// Asciidoctor's `parse_header_metadata` reconciliation, which consults the
+/// first of these that is set and stops there:
+///
+/// 1. the `author` attribute, which stands in for a single author;
+/// 2. the `authors` attribute, a semicolon-separated list that is split into
+///    individual authors;
+/// 3. a contiguous run of indexed `author_N` attributes (`author_1`,
+///    `author_2`, …), each of which contributes one author.
+///
+/// An attribute that is set to nothing counts as set: an `:author:` entry
+/// with no value names no author, and the `authors` and `author_N` attributes
+/// are not consulted in its place. Below an author line, that leaves the
+/// line's authors as they are.
+///
+/// One difference from Asciidoctor remains in the first step. The `author`
+/// attribute names an author here only through an `:author:` entry
+/// (`author_entry`): a name that the API supplied, with no entry in the
+/// header, is passed over for the next attribute in line, where Asciidoctor
+/// partitions it as it does an entry's value.
+///
+/// In each case the email is taken from the companion `email`/`email_N`
+/// attribute, reflecting its final value.
 ///
 /// This is also where the derived author attributes are populated
 /// (`firstname`, `authorinitials`, the `authors` list, the per-author
@@ -1574,18 +1596,28 @@ fn resolve_authors(
         // An `:author:` entry *below* the author line overrides it: the
         // `author` attribute no longer holds the value it had just after the
         // line (`implicit_author`), so, as in Asciidoctor, the entry describes
-        // the document's one author, and its name parts replace the line's.
-        // An entry *above* the line leaves `author` unchanged by the line, so
-        // it does not reach here and the name parts stay the line's.
-        if let Some(author_entry) = author_entry
-            && let Some(current) = attribute_string(parser, "author")
+        // the document's one author: its name parts replace the line's,
+        // `author` takes the rebuilt name, and `authors` follows it too. An
+        // entry *above* the line leaves `author` unchanged by the line, so it
+        // does not reach here: the name parts stay the line's, and `author`
+        // keeps the entry's value as it was written.
+        //
+        // An entry that sets `author` to nothing overrides the line as well,
+        // but names no author: the line's authors stand, and neither an
+        // `:authors:` entry nor an `:author_N:` entry is consulted.
+        if let Some(current) = attribute_text(parser, "author")
             && Some(&current) != implicit_author.as_ref()
         {
-            return ResolvedAuthors::Attributes(vec![assign_author_entry(
-                author_entry,
-                implicit_authorinitials,
-                parser,
-            )]);
+            return match author_entry {
+                Some(author_entry) if !current.trim().is_empty() => {
+                    ResolvedAuthors::Attributes(vec![assign_author_entry(
+                        author_entry,
+                        implicit_authorinitials,
+                        parser,
+                    )])
+                }
+                _ => ResolvedAuthors::AuthorLine(line_authors),
+            };
         }
 
         // Reconcile an explicit `:authors:` entry *below* the author line
@@ -1600,12 +1632,16 @@ fn resolve_authors(
         //
         // The `:authors:` path is reconciled first (matching Asciidoctor's
         // precedence: an explicit `:authors:` entry outranks the indexed
-        // `:author_N:` entries reconciled just below); the single `:author:`
-        // entry path keeps its existing inline handling.
-        if let Some(authors_value) = attribute_string(parser, "authors")
+        // `:author_N:` entries reconciled just below), even when it names no
+        // author: the line's authors then stand, and the indexed entries are
+        // not consulted.
+        if let Some(authors_value) = attribute_text(parser, "authors")
             && Some(&authors_value) != implicit_authors.as_ref()
-            && let Some(authors) = authors_from_authors_attribute(&authors_value, parser)
         {
+            let Some(authors) = authors_from_authors_attribute(&authors_value, parser) else {
+                return ResolvedAuthors::AuthorLine(line_authors);
+            };
+
             // `set_author_metadata` overwrites the derived attributes for
             // the replacement authors but does not clear ones the implicit
             // list set that the replacement does not (a shorter list leaves
@@ -1634,6 +1670,9 @@ fn resolve_authors(
         // The indexed `author_N` attributes are only assigned once the implicit
         // line carries two or more authors, so a single-author line has no
         // `author_1` and needs no reconciliation here.
+        //
+        // Entries that leave no author at all (a lone `:author_1: {empty}`)
+        // change nothing: as above, the line's authors stand.
         if attribute_string(parser, "author_1").is_some() {
             let mut reconciled: Vec<Author> = Vec::new();
             let mut any_override = false;
@@ -1666,13 +1705,24 @@ fn resolve_authors(
                 index += 1;
             }
 
-            if any_override {
+            if any_override && !reconciled.is_empty() {
                 let reconciled = collect_indexed_authors(reconciled.into_iter(), parser);
 
                 set_author_metadata(parser, &reconciled);
 
                 return ResolvedAuthors::Attributes(reconciled);
             }
+        }
+
+        // The line's authors stand. When the line counted an author that it
+        // does not name — an entry that the substitutions left with no name
+        // (`{empty}; Jane Doe`) — Asciidoctor finds that entry's `author_N`
+        // attribute changed from what the line gave it, and so takes the
+        // authors from the attributes: the count is assigned again. The
+        // header lines below the author line saw the number of entries, and
+        // the header ends with the number of authors.
+        if author_line.counted_an_unnamed_author() {
+            return ResolvedAuthors::Attributes(line_authors);
         }
 
         return ResolvedAuthors::AuthorLine(line_authors);
@@ -1683,23 +1733,36 @@ fn resolve_authors(
     }
 
     // A directly-assigned `author` attribute describes a single author — but
-    // only while it remains set, which is why the name parts wait until here:
-    // a later `:author!:` leaves no author to derive them from.
-    if attribute_string(parser, "author").is_some()
-        && let Some(author_entry) = author_entry
-    {
-        return ResolvedAuthors::Attributes(vec![assign_author_entry(
-            author_entry,
-            implicit_authorinitials,
-            parser,
-        )]);
+    // only while it remains set, which is why the name parts and the rebuilt
+    // `author` name wait until here: a later `:author!:` leaves no author to
+    // derive them from.
+    //
+    // An `author` attribute that is set to nothing names no author, and, as
+    // in Asciidoctor, it still outranks the `authors` and `author_N`
+    // attributes: neither is consulted in its place. (An `author` name that
+    // no entry supplied is passed over; see this function's doc comment.)
+    if let Some(current) = attribute_text(parser, "author") {
+        if current.trim().is_empty() {
+            return ResolvedAuthors::Attributes(vec![]);
+        }
+
+        if let Some(author_entry) = author_entry {
+            return ResolvedAuthors::Attributes(vec![assign_author_entry(
+                author_entry,
+                implicit_authorinitials,
+                parser,
+            )]);
+        }
     }
 
     // A semicolon-separated `authors` attribute entry contributes one author
-    // per entry (Asciidoctor's `process_authors` with `multiple` set).
-    if let Some(authors_value) = attribute_string(parser, "authors")
-        && let Some(authors) = authors_from_authors_attribute(&authors_value, parser)
-    {
+    // per entry (Asciidoctor's `process_authors` with `multiple` set). It
+    // outranks the `author_N` attributes even when it names no author.
+    if let Some(authors_value) = attribute_text(parser, "authors") {
+        let Some(authors) = authors_from_authors_attribute(&authors_value, parser) else {
+            return ResolvedAuthors::Attributes(vec![]);
+        };
+
         set_author_metadata(parser, &authors);
         return ResolvedAuthors::Attributes(authors);
     }
@@ -1804,6 +1867,19 @@ fn attribute_string(parser: &Parser, name: &str) -> Option<String> {
     match &*parser.attribute_value(name) {
         InterpretedValue::Value(value) => Some(value.clone()),
         _ => None,
+    }
+}
+
+/// Reads the text a document attribute holds, or `None` when it is unset. An
+/// attribute that is set without a value holds the empty string, which is how
+/// Asciidoctor stores one: there the attribute is present all the same, and
+/// that is what decides which of `author`, `authors` and `author_N` names the
+/// document's authors (see [`resolve_authors`]).
+fn attribute_text(parser: &Parser, name: &str) -> Option<String> {
+    match &*parser.attribute_value(name) {
+        InterpretedValue::Value(value) => Some(value.clone()),
+        InterpretedValue::Set => Some(String::new()),
+        InterpretedValue::Unset => None,
     }
 }
 
@@ -1973,10 +2049,12 @@ fn build_title<'src>(
 ///
 /// # No id is registered
 ///
-/// Unlike [`SubstitutionGroup::apply`], this registers none of the ids the
-/// title carries: an inline anchor (`[[a]]`, `anchor:a[]`, one in a footnote)
-/// or a `[#a]#…#` span stays out of the reference catalog, and so raises no
-/// `DuplicateId` warning against a body anchor of the same name. This mirrors
+/// Unlike [`SubstitutionGroup::apply`], and like
+/// [`SubstitutionGroup::apply_without_ids`] (which a section or block title
+/// goes through), this registers none of the ids the title carries: an inline
+/// anchor (`[[a]]`, `anchor:a[]`, one in a footnote) stays out of the reference
+/// catalog, and so raises no `DuplicateId` warning against a body anchor of
+/// the same name. This mirrors
 /// Asciidoctor, which never catalogs them: its `parse_section_title` extracts
 /// only a *trailing* `[[id]]`, as the document ID (`Header::parse` registers
 /// that one itself), it never runs `catalog_inline_anchors` over the title,
@@ -1987,6 +2065,7 @@ fn build_title<'src>(
 /// Returns the committed build's [`Content`] for the header to keep.
 ///
 /// [`SubstitutionGroup::apply`]: crate::content::SubstitutionGroup::apply
+/// [`SubstitutionGroup::apply_without_ids`]: crate::content::SubstitutionGroup::apply_without_ids
 /// [`apply_asset_side_effects`]: crate::content::inline_builder::apply_asset_side_effects
 fn commit_title_side_effects<'src>(built: BuiltTitle<'src>, parser: &Parser) -> Content<'src> {
     parser.push_substitution_warnings(built.diagnostics);
@@ -5574,6 +5653,380 @@ mod tests {
         assert_eq!(
             doc.attribute_value("authorinitials"),
             InterpretedValue::Value("DOC")
+        );
+    }
+
+    #[test]
+    fn author_entry_set_to_nothing_outranks_authors_and_indexed_authors() {
+        // An `:author:` entry with no value still sets `author`, so, as in
+        // Asciidoctor, it is the entry that says who the author is: nobody.
+        // Neither `authors` nor `author_1` is consulted in its place,
+        // whichever order the entries come in. Each report below is the
+        // output of Asciidoctor 2.0.26.
+        let report = "{author} / {firstname} / {middlename} / {lastname} / {authorinitials} / \
+                      {authors} / {authorcount}";
+
+        for header in [
+            "= T\n:author:\n:authors: Al Bo; Cy Di",
+            "= T\n:authors: Al Bo; Cy Di\n:author:",
+            ":author:\n:authors: Al Bo; Cy Di",
+        ] {
+            assert_eq!(
+                body_text(&format!("{header}\n\n{report}")),
+                " / {firstname} / {middlename} / {lastname} / {authorinitials} / Al Bo; Cy Di / 0",
+                "header: {header:?}"
+            );
+        }
+
+        assert_eq!(
+            body_text(&format!("= T\n:author:\n:author_1: Al Bo\n\n{report}")),
+            " / {firstname} / {middlename} / {lastname} / {authorinitials} / {authors} / 0"
+        );
+
+        // The document then has no authors.
+        let doc = Parser::default().parse("= T\n:author:\n:authors: Al Bo; Cy Di");
+        assert!(doc.header().authors().is_empty());
+
+        // An `author` that the API sets to nothing does the same.
+        let doc = Parser::default()
+            .with_intrinsic_attribute("author", "", ModificationContext::ApiOnly)
+            .parse(&format!("= T\n:authors: Al Bo; Cy Di\n\n{report}"));
+
+        assert_eq!(
+            doc.child_blocks().last().unwrap().rendered_content(),
+            Some(
+                " / {firstname} / {middlename} / {lastname} / {authorinitials} / Al Bo; Cy Di / 0"
+            )
+        );
+    }
+
+    #[test]
+    fn author_entry_that_resolves_to_nothing_names_no_author() {
+        // A value that is not empty as written, but that the substitutions
+        // leave empty, sets `author` to nothing all the same. Each report is
+        // the output of Asciidoctor 2.0.26.
+        let report = "{author} / {firstname} / {middlename} / {lastname} / {authorinitials} / \
+                      {authors} / {authorcount}";
+
+        assert_eq!(
+            body_text(&format!("= T\n:author: {{empty}}\n\n{report}")),
+            " / {firstname} / {middlename} / {lastname} / {authorinitials} / {authors} / 0"
+        );
+
+        for entry in [":author: {empty}", ":author: pass:[]"] {
+            assert_eq!(
+                body_text(&format!("= T\n{entry}\n:authors: Al Bo; Cy Di\n\n{report}")),
+                " / {firstname} / {middlename} / {lastname} / {authorinitials} / Al Bo; Cy Di / 0",
+                "entry: {entry:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn author_entry_set_to_nothing_below_the_author_line_leaves_its_authors() {
+        // Below an author line, an entry that sets `author` to nothing
+        // overrides the line without naming an author, so the line's authors
+        // stand: Asciidoctor keeps what the line assigned, apart from
+        // `author` itself, and consults neither `authors` nor `author_1`.
+        // Each report is the output of Asciidoctor 2.0.26.
+        let report = "{author} / {firstname} / {middlename} / {lastname} / {authorinitials} / \
+                      {authors} / {authorcount}";
+
+        assert_eq!(
+            body_text(&format!("= T\nJane Q Doe\n:author:\n\n{report}")),
+            " / Jane / Q / Doe / JQD / Jane Q Doe / 1"
+        );
+
+        for entries in [
+            ":author:\n:authors: Al Bo; Cy Di",
+            ":authors: Al Bo; Cy Di\n:author:",
+            ":author: {empty}\n:authors: Al Bo; Cy Di",
+        ] {
+            assert_eq!(
+                body_text(&format!("= T\nJane Q Doe\n{entries}\n\n{report}")),
+                " / Jane / Q / Doe / JQD / Al Bo; Cy Di / 1",
+                "entries: {entries:?}"
+            );
+        }
+
+        let doc = Parser::default().parse(&format!(
+            "= T\nJane Q Doe; Sam Roe\n:author:\n:author_1: Al Bo\n\n{report}"
+        ));
+
+        assert_eq!(
+            doc.child_blocks().last().unwrap().rendered_content(),
+            Some(" / Jane / Q / Doe / JQD / Jane Q Doe, Sam Roe / 2")
+        );
+
+        let authors = doc.header().authors();
+        assert_eq!(authors.len(), 2);
+        assert_eq!(authors[0].name(), "Jane Q Doe");
+        assert_eq!(authors[1].name(), "Sam Roe");
+
+        // An entry *above* the line is not an override: the line leaves the
+        // empty `author` as it is, and an `:authors:` entry below the line
+        // still replaces the line's authors.
+        assert_eq!(
+            body_text(&format!("= T\n:author:\nZ W\n\n{report}")),
+            " / Z / {middlename} / W / ZW / Z W / 1"
+        );
+
+        assert_eq!(
+            body_text(&format!(
+                "= T\n:author:\nZ W\n:authors: Al Bo; Cy Di\n\n{report}"
+            )),
+            "Al Bo / Al / {middlename} / Bo / AB / Al Bo, Cy Di / 2"
+        );
+    }
+
+    #[test]
+    fn authors_entry_that_names_no_author_outranks_indexed_authors() {
+        // The same holds one step down: an `:authors:` entry that names
+        // nobody (it has no value, or only empty entries) is still the one
+        // that is consulted, so `author_1` is not. Each report is the output
+        // of Asciidoctor 2.0.26.
+        let report = "{author} / {firstname} / {middlename} / {lastname} / {authorinitials} / \
+                      {authors} / {authorcount}";
+
+        assert_eq!(
+            body_text(&format!("= T\n:authors:\n:author_1: Al Bo\n\n{report}")),
+            "{author} / {firstname} / {middlename} / {lastname} / {authorinitials} /  / 0"
+        );
+
+        assert_eq!(
+            body_text(&format!("= T\n:authors: ;\n:author_1: Al Bo\n\n{report}")),
+            "{author} / {firstname} / {middlename} / {lastname} / {authorinitials} / ; / 0"
+        );
+
+        // Below an author line, the line's authors stand.
+        assert_eq!(
+            body_text(&format!(
+                "= T\nJane Q Doe\n:authors:\n:author_1: Al Bo\n\n{report}"
+            )),
+            "Jane Q Doe / Jane / Q / Doe / JQD /  / 1"
+        );
+
+        assert_eq!(
+            body_text(&format!(
+                "= T\nJane Q Doe\n:authors: ;\n:author_1: Al Bo\n\n{report}"
+            )),
+            "Jane Q Doe / Jane / Q / Doe / JQD / ; / 1"
+        );
+    }
+
+    #[test]
+    fn indexed_author_entry_that_names_no_author_leaves_the_author_line() {
+        // An `:author_1:` entry that leaves no author to reconcile changes
+        // nothing about the line's authors, as in Asciidoctor 2.0.26.
+        let doc = Parser::default().parse(
+            "= T\nJane Doe\n:author_1: {empty}\n\n{author} / {firstname} / {lastname} / {authorinitials} / {authors} / {authorcount}",
+        );
+
+        assert_eq!(
+            doc.child_blocks().last().unwrap().rendered_content(),
+            Some("Jane Doe / Jane / Doe / JD / Jane Doe / 1")
+        );
+
+        let authors = doc.header().authors();
+        assert_eq!(authors.len(), 1);
+        assert_eq!(authors[0].name(), "Jane Doe");
+    }
+
+    #[test]
+    fn author_value_is_rebuilt_at_the_end_of_the_header() {
+        // The `author` attribute holds the entry's value, as it was written,
+        // until the header has been read; only then is it rebuilt from the
+        // name parts. So a header line below the entry sees the value with
+        // its underscores and its spacing, and the body sees the rebuilt
+        // name. Each expectation is the output of Asciidoctor 2.0.26.
+        assert_eq!(
+            body_text("= T\n:author: Ann_Marie Doe\n:x: {author}\n\n{x} / {author}"),
+            "Ann_Marie Doe / Ann Marie Doe"
+        );
+
+        assert_eq!(
+            body_text("= T\n:author: Jane   Q   Doe\n:x: [{author}]\n\n{x} / [{author}]"),
+            "[Jane   Q   Doe] / [Jane Q Doe]"
+        );
+
+        // The entry that is in effect at the end of the header is the one
+        // that is rebuilt.
+        assert_eq!(
+            body_text(
+                "= T\n:author: Ann_Marie Doe\n:author: Sam_my Roe\n:x: {author}\n\n{x} / {author}"
+            ),
+            "Sam_my Roe / Sam my Roe"
+        );
+
+        // The same goes for an entry below the author line, which overrides
+        // the line, and for a value that a `pass:[…]` macro supplies.
+        assert_eq!(
+            body_text(
+                "= T\nZ W\n:author: Ann_Marie Doe\n:x: {author}\n\n{x} / {author} / {authors}"
+            ),
+            "Ann_Marie Doe / Ann Marie Doe / Ann Marie Doe"
+        );
+
+        assert_eq!(
+            body_text("= T\n:author: pass:q[*Ann_Marie* Doe]\n:x: {author}\n\n{x} / {author}"),
+            "<strong>Ann_Marie</strong> Doe / <strong>Ann Marie</strong> Doe"
+        );
+    }
+
+    #[test]
+    fn author_entry_above_the_author_line_is_not_rebuilt() {
+        // The author line leaves alone an `author` that an entry above it
+        // has set, and the entry is then no override of the line, so its
+        // value is never rebuilt from the name parts. Each expectation is the
+        // output of Asciidoctor 2.0.26.
+        assert_eq!(
+            body_text(
+                "= T\n:author: Ann_Marie Doe\nZ W\n\n{author} / {firstname} / {lastname} / {authorinitials} / {authors} / {authorcount}"
+            ),
+            "Ann_Marie Doe / Z / W / ZW / Z W / 1"
+        );
+
+        assert_eq!(
+            body_text("= T\n:author: Jane   Q   Doe\nZ W\n\nby {author}"),
+            "by Jane   Q   Doe"
+        );
+
+        assert_eq!(
+            body_text("= T\n:author: pass:q[*Ann_Marie* Doe]\nZ W\n\n{author}"),
+            "<strong>Ann_Marie</strong> Doe"
+        );
+
+        // A second entry below the line that says the same again changes
+        // nothing; one that says something else overrides the line, and is
+        // rebuilt.
+        assert_eq!(
+            body_text("= T\n:author: Ann_Marie Doe\nZ W\n:author: Ann_Marie Doe\n\n{author}"),
+            "Ann_Marie Doe"
+        );
+
+        assert_eq!(
+            body_text("= T\n:author: Ann_Marie Doe\nZ W\n:author: Bo_b Cy\n\n{author}"),
+            "Bo b Cy"
+        );
+    }
+
+    /// Parses `source` and returns the document title, the value of the
+    /// `doctitle` attribute, and the rendered content of the last block.
+    fn title_doctitle_and_body(source: &str) -> (String, String, String) {
+        let doc = Parser::default().parse(source);
+
+        (
+            doc.header().title().unwrap().to_string(),
+            doc.attribute_value("doctitle")
+                .as_str()
+                .unwrap()
+                .to_string(),
+            doc.child_blocks()
+                .last()
+                .and_then(|block| block.rendered_content())
+                .unwrap_or_default()
+                .to_string(),
+        )
+    }
+
+    #[test]
+    fn title_shows_the_author_the_header_ends_with() {
+        // The title is substituted against the finished header, so it shows
+        // the `author` value as the end of the header leaves it, while the
+        // `doctitle` attribute, which is assigned at the title line, keeps
+        // the value the entry had there. Each expectation is the output of
+        // Asciidoctor 2.0.26.
+        let title_and_doctitle = |source: &str| {
+            let (title, doctitle, body) =
+                title_doctitle_and_body(&format!("{source}\n\n{{doctitle}}"));
+
+            // A reference to `doctitle` shows the attribute's value.
+            assert_eq!(body, doctitle, "source: {source:?}");
+            (title, doctitle)
+        };
+
+        // The entry's value is rebuilt from the name parts.
+        assert_eq!(
+            title_and_doctitle(":author: Ann_Marie Doe\n= By {author}"),
+            (
+                "By Ann Marie Doe".to_string(),
+                "By Ann_Marie Doe".to_string()
+            )
+        );
+
+        // An entry above an author line is not rebuilt.
+        assert_eq!(
+            title_and_doctitle(":author: Ann_Marie Doe\n= By {author}\nZ W"),
+            (
+                "By Ann_Marie Doe".to_string(),
+                "By Ann_Marie Doe".to_string()
+            )
+        );
+
+        // An entry below the title replaces the one above it, or unsets it.
+        assert_eq!(
+            title_and_doctitle(":author: Ann_Marie Doe\n= By {author}\n:author: Sam_my Roe"),
+            ("By Sam my Roe".to_string(), "By Ann_Marie Doe".to_string())
+        );
+
+        assert_eq!(
+            title_and_doctitle(":author: Ann Doe\n= By {author}\n:author: Sam Roe"),
+            ("By Sam Roe".to_string(), "By Ann Doe".to_string())
+        );
+
+        assert_eq!(
+            title_and_doctitle(":author: Ann_Marie Doe\n= By {author}\n:!author:"),
+            ("By {author}".to_string(), "By Ann_Marie Doe".to_string())
+        );
+
+        // `authors` is assigned at the end of the header, which the title
+        // sees and the `doctitle` attribute does not.
+        assert_eq!(
+            title_and_doctitle(":author: Ann_Marie Doe\n= By {authors}"),
+            ("By Ann Marie Doe".to_string(), "By {authors}".to_string())
+        );
+    }
+
+    #[test]
+    fn title_reference_shows_the_value_the_header_ends_with() {
+        // What holds for `author` holds for any attribute the title refers
+        // to: an entry below the title that assigns it again, or unsets it,
+        // shows in the title, and not in the `doctitle` attribute or in a
+        // header line that refers to that attribute. Each expectation is the
+        // output of Asciidoctor 2.0.26.
+        assert_eq!(
+            title_doctitle_and_body(":a: 1\n= T {a}\n:x: {doctitle}\n:a: 2\n\n{x}"),
+            ("T 2".to_string(), "T 1".to_string(), "T 1".to_string())
+        );
+
+        assert_eq!(
+            title_doctitle_and_body(":a: 1\n= T {a}\n:!a:\n\n{doctitle}"),
+            ("T {a}".to_string(), "T 1".to_string(), "T 1".to_string())
+        );
+    }
+
+    #[test]
+    fn doctitle_restored_below_a_title_that_refers_to_an_attribute() {
+        // A `doctitle` entry below the title that empties the attribute gives
+        // way to the value the attribute held at the title line, which is not
+        // the title that the end of the header builds. Each expectation is the
+        // output of Asciidoctor 2.0.26.
+        assert_eq!(
+            title_doctitle_and_body(
+                ":author: Ann_Marie Doe\n= By {author}\n:!doctitle:\n\n{doctitle} / {author}"
+            ),
+            (
+                "By Ann Marie Doe".to_string(),
+                "By Ann_Marie Doe".to_string(),
+                "By Ann_Marie Doe / Ann Marie Doe".to_string()
+            )
+        );
+
+        assert_eq!(
+            title_doctitle_and_body(
+                ":a: 1\n= T {a}\n:a: 2\n:doctitle:\n:seen: [{doctitle}]\n\n{seen} / {doctitle}"
+            ),
+            ("T 2".to_string(), "T 1".to_string(), "[] / T 1".to_string())
         );
     }
 

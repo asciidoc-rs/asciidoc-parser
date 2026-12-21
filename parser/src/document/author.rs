@@ -136,8 +136,10 @@ impl Author {
                 // references are expanded, so a reference that
                 // resolves to a multi-part name (or one with a
                 // trailing email) yields the same metadata as the
-                // equivalent literal value.
-                Some(partition_names_only(&expanded_source, &raw_expanded))
+                // equivalent literal value. One that resolves to nothing
+                // (`:author: {empty}`) names no author, as a value that is
+                // empty as written does.
+                partition_expanded_names_only(&expanded_source, &raw_expanded)
             } else {
                 Some(single_name_author(
                     replace_underscores_with_spaces(expanded_source),
@@ -216,7 +218,7 @@ impl Author {
                 // literal equivalent. The expanded value is used before any
                 // HTML encoding so a trailing `<email>` can
                 // still be split off.
-                Some(partition_names_only(&expanded_source, &raw_expanded))
+                partition_expanded_names_only(&expanded_source, &raw_expanded)
             } else {
                 // Even after expansion the value does not match the author
                 // pattern, so it becomes a single name. The rendered value has
@@ -361,17 +363,25 @@ impl Author {
     ///
     /// Any `attribute-missing` warning was already recorded when the entry was
     /// first parsed, so one recorded here is discarded.
-    pub(crate) fn reparsed_entry_names_only(&self, entry: Span<'_>, parser: &Parser) -> Self {
+    ///
+    /// Returns `None` for an entry that the substitution leaves with no name
+    /// (`{empty}`): Asciidoctor skips a value that is empty when it
+    /// partitions the `author_N` values, so the entry names no author.
+    pub(crate) fn reparsed_entry_names_only(
+        &self,
+        entry: Span<'_>,
+        parser: &Parser,
+    ) -> Option<Self> {
         let entry = entry.trim_surrounding_whitespace();
         let warnings_before = parser.substitution_warnings_len();
         let escaped = apply_author_subs(entry, parser);
         parser.truncate_substitution_warnings(warnings_before);
         let raw = resolve_attribute_references(entry.data(), parser);
 
-        let mut author = partition_names_only(&escaped, &raw);
+        let mut author = partition_expanded_names_only(&escaped, &raw)?;
         author.email.clone_from(&self.email);
         author.raw_email.clone_from(&self.raw_email);
-        author
+        Some(author)
     }
 
     /// Reports whether an author-line `entry` matches the author pattern as
@@ -681,6 +691,18 @@ fn partition_names_only(escaped_source: &str, raw_source: &str) -> Author {
         raw_lastname: raw.lastname,
         raw_email: raw.email,
     }
+}
+
+/// Partitions a names-only author value whose attribute references have been
+/// expanded (see [`partition_names_only`]), or returns `None` when the
+/// expansion left no name at all: a value such as `{empty}` is not empty as
+/// written, but it names no author.
+fn partition_expanded_names_only(escaped_source: &str, raw_source: &str) -> Option<Author> {
+    if escaped_source.trim().is_empty() {
+        return None;
+    }
+
+    Some(partition_names_only(escaped_source, raw_source))
 }
 
 /// The five partitioned strings produced from a single names-only author value.
@@ -1345,6 +1367,18 @@ mod tests {
             // `pass:[]` resolves to an empty value, which describes no author.
             let parser = Parser::default();
             assert!(Author::parse_from_entry("pass:[]", Some(""), &parser).is_none());
+        }
+
+        #[test]
+        fn reference_that_resolves_to_nothing_yields_no_author() {
+            // `{empty}` is not empty as written, but once its reference is
+            // expanded there is no name left to partition, so the value
+            // describes no author, as an empty one does.
+            let parser = Parser::default();
+            assert!(Author::parse_from_entry("{empty}", Some(""), &parser).is_none());
+
+            // The same holds when the value is more than the one reference.
+            assert!(Author::parse_from_entry("{empty} {empty}", Some(" "), &parser).is_none());
         }
     }
 

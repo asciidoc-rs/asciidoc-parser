@@ -99,6 +99,14 @@ impl<'src> ListItem<'src> {
             marker_mi.after
         };
 
+        // An inline anchor that leads the principal text is cataloged, as in
+        // Asciidoctor's `parse_list_item`, unless the text is a checklist
+        // item's (it begins with the checkbox), a bibliography entry's (only a
+        // bibliography anchor is looked for there), or a description's.
+        let catalogs_leading_anchor = checkbox.is_none()
+            && !is_bibliography
+            && !matches!(marker, ListItemMarker::DefinedTerm { .. });
+
         // Text after list item marker is always a simple block with no
         // metadata.
         let no_metadata = BlockMetadata {
@@ -110,7 +118,9 @@ impl<'src> ListItem<'src> {
             attrlist: None,
             source: principal_start,
             block_start: principal_start,
-            follows_marker: FollowsMarker::ListMarker,
+            follows_marker: FollowsMarker::ListMarker {
+                catalogs_leading_anchor,
+            },
             attribute_entries: vec![],
         };
 
