@@ -248,6 +248,11 @@ pub struct Parser {
     /// Most recently-assigned appendix section number.
     pub(crate) last_appendix_section_number: SectionNumber,
 
+    /// How many book parts have been numbered so far (by `partnums`); a
+    /// numbered part's numeral is the Roman form of its position in that
+    /// count.
+    pub(crate) last_part_number: u32,
+
     /// Saved copy of sectnumlevels at end of document header.
     pub(crate) sectnumlevels: usize,
 
@@ -774,6 +779,7 @@ impl Default for Parser {
             catalog: RefCell::new(Catalog::new()),
             last_section_number: SectionNumber::default(),
             last_appendix_section_number: SectionNumber::new_appendix(),
+            last_part_number: 0,
             sectnumlevels: 3,
             topmost_section_type: SectionType::Normal,
             enclosing_special_section_numbered: None,
@@ -1033,6 +1039,7 @@ impl Parser {
 
         // Reset section numbering for each new document.
         self.last_section_number = SectionNumber::default();
+        self.last_part_number = 0;
 
         // Start each parse with no block title carried over from a section
         // heading.

@@ -77,7 +77,9 @@ The assignment of appendix numbers isn't affected by `sectnums` as their section
     }
 }
 
-// Book parts and the `partnums` attribute are not modeled.
+// A book part's heading is not numbered: `partnums` gives a part a Roman
+// numeral only in the text of a cross reference to it (see
+// `macros::xref_text_and_style`).
 non_normative!(
     r#"
 Book parts aren't numbered by `sectnums` either, instead, they're xref:part-numbers-and-labels.adoc[controlled by `partnums`].
