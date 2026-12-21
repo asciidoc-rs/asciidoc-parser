@@ -158,7 +158,7 @@ fn has_extension(path: &str) -> bool {
 /// The link text used for a reference to the current document that supplied
 /// none and names no element within it, when the document has neither a
 /// `reftext` nor a title to name it by.
-const SELF_REFERENCE_FALLBACK_TEXT: &str = "[^top]";
+pub(crate) const SELF_REFERENCE_FALLBACK_TEXT: &str = "[^top]";
 
 /// Builds the destination of a cross reference whose target names another
 /// document.

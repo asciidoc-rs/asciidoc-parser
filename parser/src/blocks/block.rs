@@ -1051,7 +1051,7 @@ impl<'src> Block<'src> {
         // A section is not resolved here: its resolvable content is its
         // heading, which `content_mut` deliberately does not expose (see
         // `SectionBlock`). Headings are resolved by the document-order title
-        // pass (`title_refs::resolve_title_references`), which coordinates
+        // pass (`title_refs::TitlePass`), which coordinates
         // cross-references *between* titles (forward and circular) — something
         // per-content resolution cannot see.
         if let Some(content) = self.content_mut() {

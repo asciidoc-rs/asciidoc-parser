@@ -17,6 +17,7 @@ mod owned_content;
 pub(crate) use owned_content::OwnedContent;
 
 mod xref_target;
+pub(crate) use xref_target::SELF_REFERENCE_FALLBACK_TEXT;
 
 pub(crate) mod passthroughs;
 pub use passthroughs::Passthrough;
