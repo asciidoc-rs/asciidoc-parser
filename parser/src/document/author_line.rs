@@ -21,6 +21,11 @@ opaque_slice_iter! {
 pub struct AuthorLine<'src> {
     authors: Vec<Author>,
     source: Span<'src>,
+
+    /// The number of authors the line counted as it was read, which is what
+    /// it assigned to `authorcount` (see
+    /// [`parse_keeping`](Self::parse_keeping)).
+    counted: usize,
 }
 
 impl<'src> AuthorLine<'src> {
@@ -33,12 +38,27 @@ impl<'src> AuthorLine<'src> {
     /// those for which `keep` returns `true`: in Asciidoctor an author line
     /// only assigns an attribute the document has not already assigned, so an
     /// `:author:` or `:email:` entry above the line wins over it.
+    ///
+    /// The line also assigns `authorcount`, whatever assigned it before: as in
+    /// Asciidoctor (`parse_header_metadata`), the count is in place from here
+    /// on, so the header lines below see it, and so do the line's own values,
+    /// which get the header substitutions only once the line has been counted
+    /// (`Jane {authorcount}` is `Jane 1`).
     pub(crate) fn parse_keeping(
         source: Span<'src>,
         parser: &mut Parser,
         keep: impl Fn(&str) -> bool,
     ) -> Self {
-        let mut authors: Vec<(Span<'src>, Author)> = split_authors(source)
+        // An entry that is blank names no author (see `Author::parse`).
+        let raw_authors: Vec<Span<'src>> = split_authors(source)
+            .into_iter()
+            .filter(|raw_author| !raw_author.trim_surrounding_whitespace().is_empty())
+            .collect();
+
+        let counted = raw_authors.len();
+        parser.assign_authorcount(counted);
+
+        let mut authors: Vec<(Span<'src>, Author)> = raw_authors
             .into_iter()
             .filter_map(|raw_author| {
                 Author::parse_from_line(raw_author, parser).map(|author| (raw_author, author))
@@ -64,7 +84,8 @@ impl<'src> AuthorLine<'src> {
         // which a joining underscore is still in place.
         //
         // An entry that the substitutions leave with no name at all
-        // (`{empty}`) names no author there, so it is left out.
+        // (`{empty}`) names no author there, so it is left out. The line has
+        // counted it by then (see `counted_an_unnamed_author`).
         if authors.len() > 1 {
             authors = authors
                 .into_iter()
@@ -97,7 +118,24 @@ impl<'src> AuthorLine<'src> {
             set_author_metadata_keeping(parser, &authors, keep);
         }
 
-        Self { authors, source }
+        Self {
+            authors,
+            source,
+            counted,
+        }
+    }
+
+    /// Returns `true` when the line counted an author that it does not name:
+    /// an entry that the substitutions left with no name at all (as in
+    /// `{empty}; Jane Doe`) is counted as the line is read, and then left out
+    /// of the line's authors.
+    ///
+    /// The count the line assigned stands for the rest of the header, as it
+    /// does in Asciidoctor. The end of the header then assigns the number of
+    /// authors that the line names (see `resolve_authors` in the header
+    /// parser).
+    pub(crate) fn counted_an_unnamed_author(&self) -> bool {
+        self.counted != self.authors.len()
     }
 
     /// Return an iterator over the authors in this author line.
@@ -127,8 +165,8 @@ static NUMERIC_CHARACTER_REFERENCE: LazyLock<Regex> = LazyLock::new(|| {
 /// immediately followed by a space or the end of the line. A semicolon that is
 /// followed by any other character (as in `Joe Doe;Smith Johnson`) is part of a
 /// single author's name. Blank entries — produced by a trailing separator or an
-/// empty middle entry — are left in place; [`Author::parse`] trims each entry
-/// and discards the empty ones.
+/// empty middle entry — are left in place; [`AuthorLine::parse_keeping`]
+/// discards them before it counts the authors.
 ///
 /// Semicolons that terminate a numeric HTML character reference (such as
 /// `&#174;`) are never treated as separators, even when followed by a space, so
@@ -1563,6 +1601,36 @@ mod tests {
                     "= T\nA B; {empty}; C D\n\n{author} / {authors} / {authorcount} / {author_1} / {author_2}"
                 ),
                 "A B / A B, C D / 2 / A B / C D"
+            );
+        }
+
+        #[test]
+        fn entry_that_resolves_to_nothing_is_counted_until_the_header_ends() {
+            // The author line counts its entries as it is read, so a header
+            // line below it sees the entry that names no author counted. The
+            // end of the header assigns the number of authors that remain,
+            // even over an entry that changed the count or unset it. Each
+            // expectation is the output of Asciidoctor 2.0.26.
+            assert_eq!(
+                rendered("= T\n{empty}; Jane Doe\n:x: {authorcount}\n\n{x} / {authorcount}"),
+                "2 / 1"
+            );
+
+            assert_eq!(
+                rendered("= T\n{empty}; Jane Doe\n:authorcount: 5\n\n{authorcount}"),
+                "1"
+            );
+
+            assert_eq!(
+                rendered("= T\n{empty}; Jane Doe\n:!authorcount:\n\n{authorcount}"),
+                "1"
+            );
+
+            // A line that names every author it counted leaves the count to
+            // an entry below it.
+            assert_eq!(
+                rendered("= T\nA B; C D\n:authorcount: 5\n\n{authorcount}"),
+                "5"
             );
         }
     }
