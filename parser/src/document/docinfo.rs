@@ -230,7 +230,7 @@ impl Docinfo {
             // they are not reported against the document.
             let saved = parser.substitution_warnings_len();
             let mut content = Content::from_span(Span::new(&joined));
-            docinfo_subs.apply(&mut content, parser, None);
+            docinfo_subs.apply_without_ids(&mut content, parser, None);
 
             // A `docinfosubs` list that includes `macros` may have discovered
             // cross-references (`<<id>>`, `xref:id[…]`), left deferred with an

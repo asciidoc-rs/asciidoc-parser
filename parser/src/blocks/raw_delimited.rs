@@ -339,7 +339,9 @@ impl<'src> RawDelimitedBlock<'src> {
                     .without_unused_callouts(&content.rendered)
             };
 
-            substitution_group.apply(&mut content, parser, attrlist.as_ref());
+            // A delimited verbatim, raw or comment block is never scanned for
+            // an anchor, even with the macros substitution added.
+            substitution_group.apply_without_ids(&mut content, parser, attrlist.as_ref());
 
             // As in Asciidoctor's `Block#content`, a verbatim or raw block's
             // content loses its leading and trailing blank lines once the

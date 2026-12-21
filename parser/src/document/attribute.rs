@@ -300,7 +300,7 @@ impl InterpretedValue {
                         content.rendered = CowStr::from(inner.to_owned());
                         content
                     };
-                    group.apply(&mut inner_content, parser, None);
+                    group.apply_without_ids(&mut inner_content, parser, None);
                     inner_content.rendered().to_string()
                 }
             };
@@ -308,7 +308,7 @@ impl InterpretedValue {
             return InterpretedValue::Value(rendered);
         }
 
-        SubstitutionGroup::Header.apply(&mut content, parser, None);
+        SubstitutionGroup::Header.apply_without_ids(&mut content, parser, None);
 
         InterpretedValue::Value(content.rendered.into_string())
     }
