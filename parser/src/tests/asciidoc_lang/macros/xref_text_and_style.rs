@@ -317,8 +317,9 @@ The *basic* xrefstyle is unaffected by the value of the signifier.
     );
 
     // Customizing `section-refsig` replaces the word in front of a section's
-    // number. (`chapter-refsig` applies only in the `book` doctype, where a
-    // level-1 section is a chapter; see `chapter_refsig_customizes_chapters`.)
+    // number. (`chapter-refsig` applies to a chapter, which an unstyled level-1
+    // section is only in the `book` doctype; see
+    // `chapter_refsig_customizes_chapters`.)
     // The figure signifier, from `figure-caption`, is unaffected.
     assert_eq!(
         first_paragraph(&installation_and_figure(
@@ -420,6 +421,86 @@ fn non_integer_caption_counter_keeps_signifier() {
         See <<big-cats>>.\n\n\
         .Big Cats\n[#big-cats]\nimage::big-cats.png[]\n";
     assert_eq!(first_paragraph(document_wide_override), expected);
+}
+
+// The two tests below cover special sections outside the `book` doctype. Each
+// expected value is Asciidoctor 2.0.26's output for the same input
+// (`asciidoctor -e`).
+
+#[test]
+fn article_special_sections() {
+    let input = |sectnums: &str, style: &str| {
+        format!(
+            "= Article\n:sectnums: {sectnums}\n:xrefstyle: {style}\n\n\
+             [preface#pre]\n== Pre\n\n[glossary#glo]\n== Glo\n\n[#s1]\n== First\n\n\
+             see <<s1>> and <<pre>> and <<glo>>\n"
+        )
+    };
+
+    // A plain `sectnums` does not number special sections, so they show their
+    // titles.
+    assert_eq!(
+        first_paragraph(&input("", "full")),
+        r##"see <a href="#s1">Section 1, &#8220;First&#8221;</a> and <a href="#pre">Pre</a> and <a href="#glo">Glo</a>"##
+    );
+
+    // `sectnums: all` numbers them too. As in a book, a special section takes
+    // its signifier from `<style>-refsig`, not `section-refsig`, and as none is
+    // set by default, it shows its number alone.
+    assert_eq!(
+        first_paragraph(&input("all", "full")),
+        r##"see <a href="#s1">Section 3, &#8220;First&#8221;</a> and <a href="#pre">1, &#8220;Pre&#8221;</a> and <a href="#glo">2, &#8220;Glo&#8221;</a>"##
+    );
+    assert_eq!(
+        first_paragraph(&input("all", "short")),
+        r##"see <a href="#s1">Section 3</a> and <a href="#pre">1</a> and <a href="#glo">2</a>"##
+    );
+    assert_eq!(
+        first_paragraph(&input("all", "basic")),
+        r##"see <a href="#s1">First</a> and <a href="#pre">Pre</a> and <a href="#glo">Glo</a>"##
+    );
+
+    // A `preface-refsig` gives the preface a signifier, and leaves the glossary
+    // without one.
+    let with_refsig = |style: &str| {
+        input("all", style).replace(
+            ":sectnums: all\n",
+            ":sectnums: all\n:preface-refsig: Preface\n",
+        )
+    };
+    assert_eq!(
+        first_paragraph(&with_refsig("full")),
+        r##"see <a href="#s1">Section 3, &#8220;First&#8221;</a> and <a href="#pre">Preface 1, &#8220;Pre&#8221;</a> and <a href="#glo">2, &#8220;Glo&#8221;</a>"##
+    );
+    assert_eq!(
+        first_paragraph(&with_refsig("short")),
+        r##"see <a href="#s1">Section 3</a> and <a href="#pre">Preface 1</a> and <a href="#glo">2</a>"##
+    );
+}
+
+#[test]
+fn article_special_sections_are_named_after_their_style() {
+    // Outside a book, an `abstract` section is a special section, not a
+    // chapter: it has no signifier and its title is quoted.
+    let input = "= Article\n:sectnums: all\n:xrefstyle: full\n\n\
+        [abstract#abs]\n== Abstract\n\n[#s1]\n== First\n\n\
+        see <<abs>> and <<s1>>\n";
+    assert_eq!(
+        first_paragraph(input),
+        r##"see <a href="#abs">1, &#8220;Abstract&#8221;</a> and <a href="#s1">Section 2, &#8220;First&#8221;</a>"##
+    );
+
+    // A section styled `chapter` is named a chapter, so its title is
+    // emphasized even when it has no number. One styled `part` is not a book
+    // part, so `partnums` leaves it unnumbered.
+    let input = "= Article\n:sectnums:\n:partnums:\n:xrefstyle: full\n\n\
+        [abstract#abs]\n== Abstract\n\n[chapter#ch]\n== Chapter Styled\n\n\
+        [part#pt]\n== Part Styled\n\n[#s1]\n== First\n\n\
+        see <<abs>> and <<ch>> and <<pt>> and <<s1>>\n";
+    assert_eq!(
+        first_paragraph(input),
+        r##"see <a href="#abs">Abstract</a> and <a href="#ch"><em>Chapter Styled</em></a> and <a href="#pt">Part Styled</a> and <a href="#s1">Section 1, &#8220;First&#8221;</a>"##
+    );
 }
 
 // The tests below cover cross references in the `book` doctype. Each expected
@@ -764,6 +845,163 @@ fn all_paragraphs(input: &str) -> Vec<String> {
         _ => None,
     })
     .collect()
+}
+
+// The tests below cover `sectnumlevels`, which limits only which headings show
+// their number: a cross reference to a section deeper than it still shows the
+// section's number, as Asciidoctor numbers every section from `sectnums` alone.
+// Each expected value is Asciidoctor 2.0.26's output for the same input
+// (`asciidoctor -e`).
+
+/// Returns the section numbers that the headings of `input` show, in document
+/// order (`None` for a heading that shows none).
+fn heading_numbers(input: &str) -> Vec<Option<String>> {
+    let doc = Parser::default().parse(input);
+    doc.find_blocks(&crate::blocks::BlockSelector::new().context("section"))
+        .map(|block| match block {
+            crate::blocks::Block::Section(section) => {
+                section.section_number().map(ToString::to_string)
+            }
+            other => panic!("Expected section: {other:#?}"),
+        })
+        .collect()
+}
+
+#[test]
+fn xrefstyle_ignores_sectnumlevels() {
+    let input = |levels: &str, style: &str| {
+        format!(
+            "= Article\n:sectnums:\n:sectnumlevels: {levels}\n:xrefstyle: {style}\n\n\
+             [#s1]\n== First\n\n[#s11]\n=== Inner\n\n\
+             see <<s1>> and <<s11>>\n"
+        )
+    };
+
+    // `Inner` is too deep for `sectnumlevels: 1`, so its heading shows no
+    // number, but a cross reference to it does.
+    assert_eq!(
+        first_paragraph(&input("1", "full")),
+        r##"see <a href="#s1">Section 1, &#8220;First&#8221;</a> and <a href="#s11">Section 1.1, &#8220;Inner&#8221;</a>"##
+    );
+    assert_eq!(
+        heading_numbers(&input("1", "full")),
+        [Some("1".to_owned()), None]
+    );
+
+    // So does every section under `sectnumlevels: 0`, whose headings show none.
+    assert_eq!(
+        first_paragraph(&input("0", "short")),
+        r##"see <a href="#s1">Section 1</a> and <a href="#s11">Section 1.1</a>"##
+    );
+    assert_eq!(heading_numbers(&input("0", "short")), [None, None]);
+
+    // And under a negative `sectnumlevels`.
+    assert_eq!(
+        first_paragraph(&input("-1", "full")),
+        r##"see <a href="#s1">Section 1, &#8220;First&#8221;</a> and <a href="#s11">Section 1.1, &#8220;Inner&#8221;</a>"##
+    );
+
+    // At every section level.
+    let input = "= Article\n:sectnums:\n:sectnumlevels: 0\n:xrefstyle: short\n\n\
+        [#a]\n== A\n\n[#b]\n=== B\n\n[#c]\n==== C\n\n[#d]\n===== D\n\n[#e]\n====== E\n\n\
+        see <<a>>, <<b>>, <<c>>, <<d>>, <<e>>\n";
+    assert_eq!(
+        first_paragraph(input),
+        r##"see <a href="#a">Section 1</a>, <a href="#b">Section 1.1</a>, <a href="#c">Section 1.1.1</a>, <a href="#d">Section 1.1.1.1</a>, <a href="#e">Section 1.1.1.1.1</a>"##
+    );
+}
+
+#[test]
+fn book_xrefstyle_ignores_sectnumlevels() {
+    // Under `sectnumlevels: 0`, no chapter or section heading shows a number,
+    // but a cross reference to one does.
+    let input = "= Book\n:doctype: book\n:sectnums:\n:sectnumlevels: 0\n:xrefstyle: full\n\n\
+        [#ch1]\n== First Chapter\n\n[#s1]\n=== Inner\n\n\
+        see <<ch1>> and <<s1>> and xref:ch1[xrefstyle=short] and xref:s1[xrefstyle=short] \
+        and xref:ch1[xrefstyle=basic] and xref:s1[xrefstyle=basic]\n";
+    assert_eq!(
+        first_paragraph(input),
+        r##"see <a href="#ch1">Chapter 1, <em>First Chapter</em></a> and <a href="#s1">Section 1.1, &#8220;Inner&#8221;</a> and <a href="#ch1">Chapter 1</a> and <a href="#s1">Section 1.1</a> and <a href="#ch1"><em>First Chapter</em></a> and <a href="#s1">Inner</a>"##
+    );
+    assert_eq!(heading_numbers(input), [None, None]);
+
+    // A part, numbered by `partnums`, is unaffected.
+    let input = "= Book\n:doctype: book\n:sectnums:\n:partnums:\n:sectnumlevels: 0\n\
+        :xrefstyle: full\n\n\
+        [#p1]\n= Part One\n\n[#ch1]\n== First Chapter\n\n[#s1]\n=== Inner\n\n\
+        see <<p1>> and <<ch1>> and <<s1>>\n";
+    assert_eq!(
+        first_paragraph(input),
+        r##"see <a href="#p1">Part I, &#8220;Part One&#8221;</a> and <a href="#ch1">Chapter 1, <em>First Chapter</em></a> and <a href="#s1">Section 1.1, &#8220;Inner&#8221;</a>"##
+    );
+
+    // So is a special section that `sectnums: all` numbers.
+    let input = "= Book\n:doctype: book\n:sectnums: all\n:sectnumlevels: 0\n:xrefstyle: full\n\n\
+        [preface#pre]\n== Preface\n\n[#pres]\n=== Pre Sub\n\n\
+        [#ch1]\n== First Chapter\n\n[glossary#gl]\n== Glossary\n\n\
+        see <<pre>> and <<pres>> and <<ch1>> and <<gl>>\n";
+    assert_eq!(
+        first_paragraph(input),
+        r##"see <a href="#pre">1, &#8220;Preface&#8221;</a> and <a href="#pres">Section 1.1, &#8220;Pre Sub&#8221;</a> and <a href="#ch1">Chapter 2, <em>First Chapter</em></a> and <a href="#gl">3, &#8220;Glossary&#8221;</a>"##
+    );
+}
+
+#[test]
+fn xrefstyle_ignores_a_body_sectnumlevels() {
+    // A body entry that lowers `sectnumlevels`, then unsets it, changes which
+    // headings show their number (`D` shows none), not the cross references.
+    let input = "= Article\n:sectnums:\n:xrefstyle: full\n\n\
+        [#a]\n== A\n\n[#b]\n=== B\n\n:sectnumlevels: 1\n\n\
+        [#c]\n== C\n\n[#d]\n=== D\n\n:sectnumlevels!:\n\n[#e]\n=== E\n\n\
+        see <<a>>, <<b>>, <<c>>, <<d>>, <<e>>\n";
+    assert_eq!(
+        first_paragraph(input),
+        r##"see <a href="#a">Section 1, &#8220;A&#8221;</a>, <a href="#b">Section 1.1, &#8220;B&#8221;</a>, <a href="#c">Section 2, &#8220;C&#8221;</a>, <a href="#d">Section 2.1, &#8220;D&#8221;</a>, <a href="#e">Section 2.2, &#8220;E&#8221;</a>"##
+    );
+
+    // A body entry that raises it: `B`'s heading shows no number, but `B` is
+    // numbered, so `C` is `1.1.1`.
+    let input = "= Article\n:sectnums:\n:sectnumlevels: 1\n:xrefstyle: full\n\n\
+        [#a]\n== A\n\n[#b]\n=== B\n\n:sectnumlevels: 3\n\n\
+        [#c]\n==== C\n\n[#b2]\n=== B2\n\n\
+        see <<a>>, <<b>>, <<c>>, <<b2>>\n";
+    assert_eq!(
+        first_paragraph(input),
+        r##"see <a href="#a">Section 1, &#8220;A&#8221;</a>, <a href="#b">Section 1.1, &#8220;B&#8221;</a>, <a href="#c">Section 1.1.1, &#8220;C&#8221;</a>, <a href="#b2">Section 1.2, &#8220;B2&#8221;</a>"##
+    );
+}
+
+#[test]
+fn xrefstyle_number_of_a_deep_section() {
+    // A section written before `sectnums` is set has no number, so it leaves a
+    // blank component in the numbers of its subsections, shown or not.
+    let input = "= Article\n:sectnumlevels: 1\n:xrefstyle: full\n\n\
+        [#a]\n== A\n\n:sectnums:\n\n[#b]\n=== B\n\n[#c]\n==== C\n\n[#b2]\n=== B2\n\n\
+        see <<a>>, <<b>>, <<c>>, <<b2>>\n";
+    assert_eq!(
+        first_paragraph(input),
+        r##"see <a href="#a">A</a>, <a href="#b">Section .1, &#8220;B&#8221;</a>, <a href="#c">Section .1.1, &#8220;C&#8221;</a>, <a href="#b2">Section .2, &#8220;B2&#8221;</a>"##
+    );
+    assert_eq!(heading_numbers(input), [None, None, None, None]);
+
+    // An appendix subsection extends the appendix letter.
+    let input = "= Article\n:sectnums:\n:sectnumlevels: 1\n:xrefstyle: full\n\n\
+        [#a]\n== A\n\n[appendix#app]\n== App\n\n[#asub]\n=== Sub\n\n[#asubsub]\n==== SubSub\n\n\
+        see <<a>>, <<app>>, <<asub>>, <<asubsub>>\n";
+    assert_eq!(
+        first_paragraph(input),
+        r##"see <a href="#a">Section 1, &#8220;A&#8221;</a>, <a href="#app">Appendix A, <em>App</em></a>, <a href="#asub">Section A.1, &#8220;Sub&#8221;</a>, <a href="#asubsub">Section A.1.1, &#8220;SubSub&#8221;</a>"##
+    );
+
+    // An out-of-sequence section directly under the document is numbered as
+    // its first child.
+    let input = "= Article\n:sectnums:\n:sectnumlevels: 1\n:xrefstyle: full\n\n\
+        [#deep]\n=== Deep\n\n[#deeper]\n==== Deeper\n\n[#one]\n== One\n\n\
+        see <<deep>>, <<deeper>>, <<one>>\n";
+    assert_eq!(
+        first_paragraph(input),
+        r##"see <a href="#deep">Section 1, &#8220;Deep&#8221;</a>, <a href="#deeper">Section 1.1, &#8220;Deeper&#8221;</a>, <a href="#one">Section 2, &#8220;One&#8221;</a>"##
+    );
 }
 
 non_normative!(
