@@ -842,3 +842,168 @@ fn extreme_negative_relative_offset_is_applied_not_stored_as_absolute() {
         vec![WarningKind::LeveloffsetExcludesAllHeadingLevels { offset: i32::MAX }]
     );
 }
+
+// Asciidoctor's `Parser.store_attribute` resolves a relative `leveloffset` from
+// the entry's value *as written*: it tests the value for a leading `+` or `-`,
+// and reads the delta after it with Ruby's `String#to_i`, before
+// `Document#set_attribute` applies the header substitutions. Every expected
+// level below is the one Asciidoctor 2.0.26 gives the same document.
+
+/// Parses a document that defines `:one: 1` and `:plus: +`, sets an offset of
+/// 1, then applies the body attribute entry `:leveloffset: <entry>` ahead of an
+/// `== B`, and returns the level `B` lands at.
+///
+/// An entry that leaves the offset at 1 puts `B` at level 2 (Asciidoctor's
+/// `<h3>`); a relative `+1` puts it at level 3.
+fn level_of_b_after_entry(entry: &str) -> usize {
+    let src =
+        format!("= My Book\n:one: 1\n:plus: +\n:leveloffset: 1\n\n:leveloffset: {entry}\n\n== B");
+    let doc = Parser::default().parse(&src);
+
+    match section_levels(&doc).as_slice() {
+        [(level, title)] if title == "B" => *level,
+        other => panic!("expected only section B after {entry:?}, got {other:?}"),
+    }
+}
+
+#[test]
+fn sign_produced_by_a_substitution_is_absolute() {
+    // A value that does not begin with a sign as written is absolute, even when
+    // its substitutions leave it beginning with one. Each of these is the
+    // absolute offset 1 (` +1`, `+1` and `+1`, read as Ruby's `to_i` reads
+    // them), so `B` stays at level 2 rather than being pushed one level
+    // further down.
+    for entry in ["{sp}+1", "{plus}1", "pass:[+1]"] {
+        assert_eq!(level_of_b_after_entry(entry), 2, "entry {entry:?}");
+    }
+
+    // A substitution that leaves a plain integer is an ordinary absolute value.
+    assert_eq!(level_of_b_after_entry("{one}"), 2);
+}
+
+#[test]
+fn reference_in_relative_offset_is_not_resolved() {
+    // The delta is read from the text after the sign as written, so an
+    // attribute reference there is never resolved: Ruby's `to_i` reads
+    // `{one}` and `{sp}1` as 0. Each of these leaves the offset at 1, and `B`
+    // at level 2.
+    for entry in ["+{one}", "+{sp}1", "-{one}"] {
+        assert_eq!(level_of_b_after_entry(entry), 2, "entry {entry:?}");
+    }
+}
+
+#[test]
+fn relative_offset_joins_continuation_lines_first() {
+    // Asciidoctor joins an entry's continuation lines before `store_attribute`
+    // sees its value, so the delta is read from the joined value: `+ \` then
+    // `1` is `+ 1` (a delta of 1), and `+1 \` then `2` is `+1 2` (also 1).
+    // The sign is still tested as written: `{sp} \` then `+1` is `{sp} +1`,
+    // an absolute offset of 1.
+    for (entry, level) in [("+ \\\n1", 3), ("+1 \\\n2", 3), ("{sp} \\\n+1", 2)] {
+        assert_eq!(level_of_b_after_entry(entry), level, "entry {entry:?}");
+    }
+}
+
+#[test]
+fn relative_offset_in_header_is_read_as_written() {
+    // The header's attribute entries are resolved the same way as the body's.
+    for entry in ["{sp}+1", "+{one}"] {
+        let src = format!("= My Book\n:one: 1\n:leveloffset: 1\n:leveloffset: {entry}\n\n== B");
+        let doc = Parser::default().parse(&src);
+
+        assert_eq!(
+            section_levels(&doc),
+            vec![(2, "B".to_string())],
+            "entry {entry:?}"
+        );
+    }
+}
+
+#[test]
+fn relative_offset_value_is_not_substituted() {
+    // Because the value of a relative entry is never substituted, the
+    // references in it have no effect at all: `{counter:c}` is not advanced
+    // (so `{c}` stays undefined, and is reported when the paragraph
+    // references it), and the missing `{nope}` is not reported. Both entries
+    // add 0, so `== B` stays at level 1.
+    let doc = Parser::default().parse(concat!(
+        "= My Book\n",
+        ":attribute-missing: warn\n\n",
+        ":leveloffset: +{counter:c}\n\n",
+        ":leveloffset: +{nope}\n\n",
+        "== B\n\n",
+        "c is {c}",
+    ));
+
+    assert_eq!(section_levels(&doc), vec![(1, "B".to_string())]);
+    assert_eq!(rendered_paragraphs(&doc), vec!["c is {c}".to_string()]);
+    assert_eq!(
+        warning_types(&doc),
+        vec![WarningKind::SkippingReferenceToMissingAttribute {
+            name: "c".to_string()
+        }]
+    );
+}
+
+#[test]
+fn include_offset_resolves_references_in_the_directive_only() {
+    // The include directive's attribute list is substituted before its
+    // `leveloffset` is written into the `:leveloffset:` entry that wraps the
+    // included content, so `leveloffset=+{one}` is the relative `+1`: the
+    // included `== Inc` and `=== Sub` are pushed down one level.
+    let handler = InlineFileHandler::from_pairs([("a.adoc", "== Inc\n\n=== Sub")]);
+
+    let doc = Parser::default()
+        .with_safe_mode(SafeMode::Server)
+        .with_include_file_handler(handler)
+        .parse("= My Book\n:one: 1\n\ninclude::a.adoc[leveloffset=+{one}]\n\n== After");
+
+    assert_eq!(
+        section_levels(&doc),
+        vec![
+            (2, "Inc".to_string()),
+            (3, "Sub".to_string()),
+            (1, "After".to_string()),
+        ]
+    );
+
+    // An entry written inside the included file is an ordinary entry, read as
+    // written: `+{one}` there adds 0, leaving `== Inner` at the include's
+    // offset of 1.
+    let handler = InlineFileHandler::from_pairs([("b.adoc", ":leveloffset: +{one}\n\n== Inner")]);
+
+    let doc = Parser::default()
+        .with_safe_mode(SafeMode::Server)
+        .with_include_file_handler(handler)
+        .parse("= My Book\n:one: 1\n\ninclude::b.adoc[leveloffset=+1]\n\n== After");
+
+    assert_eq!(
+        section_levels(&doc),
+        vec![(2, "Inner".to_string()), (1, "After".to_string())]
+    );
+}
+
+#[test]
+fn include_restores_offset_by_rewriting_its_stored_value() {
+    // After the included content, the include writes the offset in effect
+    // before it back as the entry `:leveloffset: <stored value>`, and that
+    // entry, too, is read as written. `{sp}+1` stores ` +1`, so the restoring
+    // entry reads `+1` — a relative value, which adds 1 to the include's own
+    // offset of 2 rather than restoring 1 — and `== After` lands at level 4.
+    // Asciidoctor 2.0.26 does the same.
+    let handler = InlineFileHandler::from_pairs([("a.adoc", "== Inc\n\n=== Sub")]);
+
+    let doc = Parser::default()
+        .with_safe_mode(SafeMode::Server)
+        .with_include_file_handler(handler)
+        .parse("= My Book\n\n:leveloffset: {sp}+1\n\ninclude::a.adoc[leveloffset=+1]\n\n== After");
+
+    assert_eq!(
+        section_levels(&doc),
+        vec![
+            (3, "Inc".to_string()),
+            (4, "Sub".to_string()),
+            (4, "After".to_string()),
+        ]
+    );
+}

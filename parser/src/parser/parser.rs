@@ -1712,10 +1712,10 @@ impl Parser {
         InterpretedValue::Value(text)
     }
 
-    /// Resolves a `leveloffset` assignment value, converting a relative form
-    /// (`+N` / `-N`) into the absolute value it produces given the
-    /// `leveloffset` currently in effect. Absolute values are returned
-    /// unchanged.
+    /// Resolves the `leveloffset` assignment `attr` makes, whose value (as
+    /// accepted for storage) is `value`, converting a relative form (`+N` /
+    /// `-N`) into the absolute value it produces given the `leveloffset`
+    /// currently in effect. An absolute value is returned unchanged.
     ///
     /// This mirrors Asciidoctor, where a relative `leveloffset` accumulates on
     /// top of the offset already in effect. That accumulation is what lets the
@@ -1723,36 +1723,32 @@ impl Parser {
     /// (and its `:leveloffset: +1` wrapper) shifts headings one level further
     /// down relative to wherever the surrounding content already sits.
     ///
-    /// As in Asciidoctor, the delta is whatever follows the sign, read with
-    /// Ruby's `String#to_i`: `+1abc` adds `1`, `+x` adds `0`, and `+-1`
-    /// subtracts `1`.
-    fn resolve_leveloffset_assignment(&self, value: InterpretedValue) -> InterpretedValue {
-        let InterpretedValue::Value(ref v) = value else {
+    /// Whether the assignment is relative, and by how much, is decided by the
+    /// entry's value as written, not by `value`, which has been through the
+    /// header substitutions (see [`Attribute::relative_leveloffset`]). So
+    /// `{sp}+1` is the absolute value ` +1`, and `+{one}` adds `0`. As in
+    /// Asciidoctor, the delta is whatever follows the sign, read with Ruby's
+    /// `String#to_i`: `+1abc` adds `1`, `+x` adds `0`, and `+-1` subtracts
+    /// `1`.
+    fn resolve_leveloffset_assignment(
+        &self,
+        attr: &Attribute<'_>,
+        value: InterpretedValue,
+    ) -> InterpretedValue {
+        let Some(delta) = attr.relative_leveloffset() else {
             return value;
         };
 
-        // Only a leading `+`/`-` marks a relative assignment; anything else is
-        // an absolute value, stored unchanged.
-        //
         // The running offset is a valid `i32`, so widening it to `i64` leaves
-        // room for any `i32`-sized delta (including `2147483648`, the magnitude
-        // of `-2147483648`); the saturating arithmetic guards the (already
-        // absurd) case of a delta near `i64::MIN/MAX`, and the result is
-        // clamped back into the `i32` the attribute stores. This keeps a
-        // pathological offset from overflowing — which would panic in debug
-        // builds and wrap in release builds — rather than imposing a real bound
-        // the syntax does not otherwise impose.
-        let trimmed = v.trim();
+        // room for any `i32`-sized delta (including `-2147483648`); the
+        // saturating arithmetic guards the (already absurd) case of a delta
+        // near `i64::MIN/MAX`, and the result is clamped back into the `i32`
+        // the attribute stores. This keeps a pathological offset from
+        // overflowing — which would panic in debug builds and wrap in release
+        // builds — rather than imposing a real bound the syntax does not
+        // otherwise impose.
         let current = i64::from(self.level_offset());
-        let resolved = if let Some(delta) = trimmed.strip_prefix('+') {
-            current.saturating_add(ruby_to_i(delta))
-        } else if let Some(delta) = trimmed.strip_prefix('-') {
-            current.saturating_sub(ruby_to_i(delta))
-        } else {
-            return value;
-        };
-
-        InterpretedValue::Value(saturate_to_i32(resolved).to_string())
+        InterpretedValue::Value(saturate_to_i32(current.saturating_add(delta)).to_string())
     }
 
     /// Resolves a `leveloffset` assignment (see
@@ -1760,17 +1756,17 @@ impl Parser {
     /// and, if the resulting absolute offset is so large or small that *every*
     /// heading would be shifted outside the supported 1..=5 section-level
     /// range, records a [`LeveloffsetExcludesAllHeadingLevels`] warning
-    /// against `span`.
+    /// against `attr`'s span.
     ///
     /// [`LeveloffsetExcludesAllHeadingLevels`]:
     /// crate::warnings::WarningKind::LeveloffsetExcludesAllHeadingLevels
     fn resolve_leveloffset_and_warn<'src>(
         &self,
+        attr: &Attribute<'src>,
         value: InterpretedValue,
-        span: Span<'src>,
         warnings: &mut Vec<Warning<'src>>,
     ) -> InterpretedValue {
-        let value = self.resolve_leveloffset_assignment(value);
+        let value = self.resolve_leveloffset_assignment(attr, value);
 
         // Read the value as `level_offset` will, so the warning reports the
         // offset that headings actually receive.
@@ -1779,7 +1775,7 @@ impl Parser {
             && !leveloffset_admits_any_heading(offset)
         {
             warnings.push(Warning::new(
-                span,
+                attr.span(),
                 WarningKind::LeveloffsetExcludesAllHeadingLevels { offset },
             ));
         }
@@ -3316,7 +3312,7 @@ impl Parser {
         // stored attribute is always a plain integer, and warn if the result is
         // so extreme that no heading could ever land in the valid level range.
         if attr_name == "leveloffset" {
-            value = self.resolve_leveloffset_and_warn(value, attr.span(), warnings);
+            value = self.resolve_leveloffset_and_warn(attr, value, warnings);
         }
 
         // Cap the resolved value at `max-attribute-value-size` bytes (a no-op
@@ -3664,7 +3660,7 @@ impl Parser {
         // stored attribute is always a plain integer, and warn if the result is
         // so extreme that no heading could ever land in the valid level range.
         if attr_name == "leveloffset" {
-            value = self.resolve_leveloffset_and_warn(value, attr.span(), warnings);
+            value = self.resolve_leveloffset_and_warn(attr, value, warnings);
         }
 
         // Cap the resolved value at `max-attribute-value-size` bytes (a no-op
