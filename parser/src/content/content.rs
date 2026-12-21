@@ -1105,7 +1105,7 @@ impl<'src> Content<'src> {
     /// This method does not report which case applied: a caller that needs to
     /// tell them apart — because it folds the tree in place of rebuilding
     /// from the title template, rather than reading it after the fact (see
-    /// [`fold_resolved_title`]) — recomputes the same **block-level** count
+    /// [`resolved_title_tree`]) — recomputes the same **block-level** count
     /// comparison itself rather than being told the answer here.
     ///
     /// The **footnote** correlation's own skip cannot affect that decision
@@ -1145,12 +1145,11 @@ impl<'src> Content<'src> {
     }
 }
 
-/// Renders a **title's** tree, with `block_ordered` / `footnote_ordered`
-/// installed into a copy of it, or `None` when that tree is not authoritative
-/// for the title.
+/// A copy of a **title's** tree with `block_ordered` installed into it, ready
+/// to fold, or `None` when that tree is not authoritative for the title.
 ///
-/// This is [`Content::refold`] for the one path that cannot use it. A title's
-/// rendering is computed by the document-order pass
+/// This is the tree [`Content::refold`] folds, for the one path that cannot use
+/// it. A title's rendering is computed by the document-order pass
 /// (the `title_refs` module) rather than installed by
 /// [`resolve_references`](Content::resolve_references), because a
 /// cross-reference between two titles needs coordination the per-content pass
@@ -1163,7 +1162,10 @@ impl<'src> Content<'src> {
 /// Hence the copy. The pass holds no `&mut` to the blocks while it computes —
 /// it walks them again afterwards to install what it computed — so it folds a
 /// clone of the tree and leaves the real one to that later mirror, which
-/// installs the same destinations from the same lists.
+/// installs the same destinations from the same lists. The pass folds the
+/// copy once for the title's rendering and, for a referenceable heading that
+/// holds a footnote, once more for the footnote-free text a reference to it
+/// shows.
 ///
 /// `None` is the same carve-out
 /// [`mirror_tree_xref_resolution`](Content::mirror_tree_xref_resolution)
@@ -1188,15 +1190,13 @@ impl<'src> Content<'src> {
 /// Only the **block-level** destinations are installed, and the mirror's
 /// footnote half has no counterpart here: a fold emits a footnote's *marker*
 /// and never descends into its subtree (see `fold_footnote`), so a destination
-/// installed there could not reach this string. The real tree still gets both,
-/// from the caller's own later mirror — that tree is read by consumers, not
-/// just folded.
-pub(crate) fn fold_resolved_title(
-    inlines: &[InlineNode<'_>],
+/// installed there could not reach the folded string. The real tree still gets
+/// both, from the caller's own later mirror — that tree is read by consumers,
+/// not just folded.
+pub(crate) fn resolved_title_tree<'src>(
+    inlines: &[InlineNode<'src>],
     block_ordered: &[Option<ResolvedReference>],
-    snapshot: &RenderSnapshot,
-    renderer: &dyn InlineRenderer,
-) -> Option<String> {
+) -> Option<Vec<InlineNode<'src>>> {
     if inlines.is_empty() || count_tree_xrefs(inlines) != block_ordered.len() {
         return None;
     }
@@ -1206,11 +1206,7 @@ pub(crate) fn fold_resolved_title(
     let mut next = 0;
     assign_tree_xrefs(&mut tree, block_ordered, &mut next);
 
-    let context = snapshot.context();
-
-    Some(crate::content::inline_builder::fold_html(
-        &tree, renderer, &context,
-    ))
+    Some(tree)
 }
 
 /// The resolved destinations of `xrefs`, in their own order — the shape

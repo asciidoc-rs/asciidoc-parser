@@ -460,9 +460,8 @@ Specifically, it does not support named attributes, only the attribute shorthand
                 },
                 warnings: &[],
                 source_map: SourceMap(&[]),
-                // An attributed span's id is not cataloged: Asciidoctor 2.0.26
-                // renders a cross reference to it as `[id]`, a possible invalid
-                // reference.
+                // The span's `idname` is rendered but not cataloged, as in
+                // Asciidoctor 2.0.26.
                 catalog: Catalog::default(),
             }
         );

@@ -588,9 +588,8 @@ Formatted text does not support a style, so the first and only positional attrib
                 },
                 warnings: &[],
                 source_map: SourceMap(&[]),
-                // An attributed span's id is not cataloged: Asciidoctor 2.0.26
-                // renders a cross reference to it as `[id]`, a possible invalid
-                // reference.
+                // The span's ID is rendered but not cataloged, as in
+                // Asciidoctor 2.0.26.
                 catalog: Catalog::default(),
             }
         );

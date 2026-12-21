@@ -1,6 +1,7 @@
 use std::collections::{BTreeMap, HashMap};
 
 use crate::{
+    Span,
     content::FootnoteDeferred,
     internal::debug::DebugHashMapFrom,
     parser::{InlineRenderer, XrefSignifier},
@@ -97,6 +98,18 @@ pub struct Catalog {
     /// that [`roll_back`](Self::roll_back) can remove the ones a speculative
     /// parse added. This is bookkeeping, so it takes no part in equality.
     registered_ids: Vec<String>,
+
+    /// For each ID whose reference text is the title of the element that
+    /// registered it, the byte offset of that title's source. Only a title that
+    /// defers a cross-reference is recorded: those are the titles the
+    /// document-order title pass (`document::title_refs`) resolves.
+    ///
+    /// The pass reads this to decide whether a reference to an ID should show
+    /// a title it resolved. Two conditions are known only when the ID is
+    /// registered: the element *won* the ID (a rejected duplicate did not),
+    /// and no explicit reftext shadows its title. This is bookkeeping, so it
+    /// takes no part in equality.
+    title_reftexts: HashMap<String, usize>,
 }
 
 impl PartialEq for Catalog {
@@ -130,6 +143,7 @@ impl Catalog {
             includes: HashMap::new(),
             unique_id_next_suffix: HashMap::new(),
             registered_ids: Vec::new(),
+            title_reftexts: HashMap::new(),
         }
     }
 
@@ -314,6 +328,20 @@ impl Catalog {
         }
     }
 
+    /// Records that `id`'s reference text is the title whose source is
+    /// `title`. Called only just after `id` was registered to the element that
+    /// title belongs to, so it never names an ID another element owns.
+    pub(crate) fn set_title_reftext(&mut self, id: &str, title: Span<'_>) {
+        self.title_reftexts
+            .insert(id.to_string(), title.byte_offset());
+    }
+
+    /// Whether `id`'s reference text is the title whose source is `title`: the
+    /// element that owns `id` registered it with that title as its reftext.
+    pub(crate) fn is_title_reftext(&self, id: &str, title: Span<'_>) -> bool {
+        self.title_reftexts.get(id) == Some(&title.byte_offset())
+    }
+
     /// Returns an iterator over all registered reference IDs, sorted by ID.
     ///
     /// This lets a multi-document pipeline enumerate a document's anchors and
@@ -471,6 +499,8 @@ impl Catalog {
     pub(crate) fn roll_back(&mut self, checkpoint: CatalogCheckpoint) {
         if self.registered_ids.len() > checkpoint.registered_ids {
             for id in self.registered_ids.split_off(checkpoint.registered_ids) {
+                self.title_reftexts.remove(&id);
+
                 if let Some(entry) = self.refs.remove(&id)
                     && let Some(reftext) = entry.reftext
                     && self.reftext_to_id.get(&reftext) == Some(&id)
@@ -922,40 +952,6 @@ mod tests {
         assert!(catalog.contains_id("taken-3"));
     }
 
-    /// Rolling back to a checkpoint forgets every ID registered since, and
-    /// each one's reference text — unless an ID from before the checkpoint
-    /// claimed that text first — and lets a generated ID's suffix be reused.
-    #[test]
-    fn roll_back_forgets_the_ids_registered_since_the_checkpoint() {
-        let mut catalog = Catalog::new();
-        catalog
-            .register_ref("kept", Some("Shared"), RefType::Anchor)
-            .unwrap();
-
-        let checkpoint = catalog.checkpoint();
-
-        catalog
-            .register_ref("speculative", Some("Shared"), RefType::Anchor)
-            .unwrap();
-        catalog
-            .register_ref("own", Some("Own"), RefType::Anchor)
-            .unwrap();
-        assert_eq!(
-            catalog.generate_and_register_unique_id("a", None, RefType::Section, "_"),
-            "a"
-        );
-
-        catalog.roll_back(checkpoint);
-
-        assert_eq!(catalog.ids().collect::<Vec<_>>(), ["kept"]);
-        assert_eq!(catalog.resolve_id("Shared"), Some("kept"));
-        assert_eq!(catalog.resolve_id("Own"), None);
-        assert_eq!(
-            catalog.generate_and_register_unique_id("a", None, RefType::Section, "_"),
-            "a"
-        );
-    }
-
     /// Resuming the suffix search where the last one for the same prefix left
     /// off must still skip a suffix registered explicitly in the meantime,
     /// and must keep separate counts per separator (issue #1440).
@@ -1310,6 +1306,60 @@ mod tests {
         // An ID forgotten by the roll-back can be claimed afresh.
         catalog.register_footnote(named_footnote("5", Some("after")));
         assert_eq!(footnote_index(&catalog, "after").as_deref(), Some("5"));
+    }
+
+    #[test]
+    fn roll_back_forgets_only_ids_registered_after_the_checkpoint() {
+        // Pinned directly because no parse reaches it now: the only content a
+        // look-ahead substituted that could register an ID was a block title
+        // or a single-quoted attribute value, and neither registers one any
+        // more. That is unreachable by measurement, not by construction (see
+        // the note on this module's first test), so a look-ahead that one day
+        // does register an ID still has it withdrawn.
+        let mut catalog = Catalog::new();
+
+        catalog
+            .register_ref("before", Some("Shared"), RefType::Anchor)
+            .unwrap();
+        catalog.generate_and_register_unique_id("_sec", None, RefType::Section, "_");
+        catalog.generate_and_register_unique_id("_sec", None, RefType::Section, "_");
+        let checkpoint = catalog.checkpoint();
+
+        // An ID with a reference text of its own, one with none, and one
+        // whose reference text an earlier ID already claimed.
+        catalog
+            .register_ref("owned", Some("Owned"), RefType::Anchor)
+            .unwrap();
+        catalog
+            .register_ref("plain", None, RefType::Anchor)
+            .unwrap();
+        catalog
+            .register_ref("shared", Some("Shared"), RefType::Anchor)
+            .unwrap();
+
+        assert_eq!(
+            catalog.generate_and_register_unique_id("_sec", None, RefType::Section, "_"),
+            "_sec_3"
+        );
+
+        catalog.roll_back(checkpoint);
+
+        assert_eq!(
+            catalog.ids().collect::<Vec<_>>(),
+            ["_sec", "_sec_2", "before"]
+        );
+        assert_eq!(catalog.resolve_id("Owned"), None);
+
+        // The earlier ID keeps the reference text the later one shared.
+        assert_eq!(catalog.resolve_id("Shared"), Some("before"));
+
+        // An ID, and a suffix, forgotten by the roll-back can be claimed
+        // afresh.
+        assert!(catalog.register_ref("owned", None, RefType::Anchor).is_ok());
+        assert_eq!(
+            catalog.generate_and_register_unique_id("_sec", None, RefType::Section, "_"),
+            "_sec_3"
+        );
     }
 
     #[test]

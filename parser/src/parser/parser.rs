@@ -19,10 +19,7 @@ use regex::Regex;
 use crate::{
     Document, HasSpan, Span,
     blocks::{SectionNumber, SectionType},
-    content::{
-        OwnedTitle, SubstitutionGroup, XrefSegment, XrefTemplatePiece,
-        inline_builder::AnchorCatalog,
-    },
+    content::{OwnedTitle, SubstitutionGroup, XrefSegment, XrefTemplatePiece},
     document::{
         Attribute, Catalog, CatalogCheckpoint, DuplicateIdError, FootnoteEntry, InterpretedValue,
         RefType, TakenFootnotes,
@@ -272,18 +269,20 @@ pub struct Parser {
     /// restored around each section body.
     pub(crate) enclosing_special_section_numbered: Option<bool>,
 
-    /// One entry per component in the section number of the section whose
-    /// body is being parsed (empty at the top of a document or nested
-    /// document, and inside a level-0 part): `true` where the ancestor that
-    /// contributes that component is numbered, `false` where it is not.
+    /// The number that a numbered section in the body being parsed extends
+    /// with its own numeral: the number of the section whose body it is (empty
+    /// at the top of a document or nested document, and inside a level-0
+    /// part).
     ///
     /// A section's number has one more component than its parent's, or just
     /// one when it is a level-1 section or its parent is the document,
     /// regardless of how many heading levels it skips (mirroring Asciidoctor's
     /// `Section#sectnum`). A component contributed by an unnumbered ancestor
     /// (one written before `sectnums` was set) is left blank, as Asciidoctor
-    /// does (`.1.`). Saved and restored around each section body.
-    pub(crate) enclosing_section_numbered: Vec<bool>,
+    /// does (`.1.`). The components are the ancestors' own numerals, which are
+    /// not always their ordinals: a chapter's comes from the `chapter-number`
+    /// counter. Saved and restored around each section body.
+    pub(crate) enclosing_section_number: SectionNumber,
 
     /// True while parsing the direct block children of a section that carries
     /// the `bibliography` style.
@@ -786,7 +785,7 @@ impl Default for Parser {
             sectnumlevels: 3,
             topmost_section_type: SectionType::Normal,
             enclosing_special_section_numbered: None,
-            enclosing_section_numbered: Vec::new(),
+            enclosing_section_number: SectionNumber::default(),
             parsing_bibliography_section_body: false,
             in_delimited_block: false,
             in_bibliography_list_item: Cell::new(false),
@@ -1149,9 +1148,7 @@ impl Parser {
             .replace(AttributeExpansionBudget::default());
 
         let mut content = crate::content::Content::from_span(crate::Span::new(text));
-        // Like Asciidoctor's `apply_subs`, this converts the text without
-        // cataloging any inline anchor it holds.
-        group.apply_cataloging(&mut content, self, None, AnchorCatalog::None);
+        group.apply(&mut content, self, None);
 
         self.attribute_expansion_limit.set(limit);
         self.attribute_expansion.set(budget);
@@ -2195,6 +2192,16 @@ impl Parser {
     /// [`register_ref`](Self::register_ref).
     pub(crate) fn set_ref_signifier(&self, id: &str, signifier: XrefSignifier) {
         self.catalog.borrow_mut().set_signifier(id, signifier);
+    }
+
+    /// Records that a just-registered element's reference text is its title,
+    /// whose cross-references the document-order title pass will resolve —
+    /// see [`Catalog::set_title_reftext`].
+    ///
+    /// Takes `&self` for the same reason as
+    /// [`register_ref`](Self::register_ref).
+    pub(crate) fn set_ref_title_reftext(&self, id: &str, title: Span<'_>) {
+        self.catalog.borrow_mut().set_title_reftext(id, title);
     }
 
     /// Overwrites an already-registered element's reference text — see
@@ -3769,43 +3776,43 @@ impl Parser {
         }
     }
 
-    /// Assign the next section number with the given number of components
-    /// (`depth`).
-    pub(crate) fn assign_section_number(&mut self, depth: usize) -> SectionNumber {
+    /// Advances the ordinal of a section whose number has `depth` components
+    /// among its siblings, and returns it.
+    pub(crate) fn assign_section_ordinal(&mut self, depth: usize) -> usize {
+        let ordinals = self.section_ordinals();
+        ordinals.assign_next_number(depth);
+        ordinals.components.last().copied().unwrap_or_default()
+    }
+
+    /// Records that a section whose number would have `depth` components does
+    /// not advance its siblings' ordinal: one that is not numbered, or a
+    /// chapter, which takes its numeral from the `chapter-number` counter
+    /// instead.
+    ///
+    /// The counter at `depth` keeps the previous sibling's value; the
+    /// components below it are dropped, so the section's own subsections start
+    /// again at `1`. Mirrors Asciidoctor's per-parent `next_section_ordinal`,
+    /// which only such a section leaves alone.
+    pub(crate) fn skip_section_number(&mut self, depth: usize) {
+        let ordinals = self.section_ordinals();
+        ordinals.components.truncate(depth);
+        ordinals.components.resize(depth, 0);
+    }
+
+    /// The ordinals of the sections enclosing the one being parsed, one per
+    /// component of its number: the most recent sibling's at each depth.
+    /// Inside an appendix, they are the appendix's own.
+    fn section_ordinals(&mut self) -> &mut SectionNumber {
         match self.topmost_section_type {
-            SectionType::Appendix => {
-                self.last_appendix_section_number.assign_next_number(depth);
-                self.last_appendix_section_number.clone()
-            }
+            SectionType::Appendix => &mut self.last_appendix_section_number,
 
             // `topmost_section_type` is only ever `Normal` or `Appendix`: a
             // discrete heading never becomes the topmost section type (see
             // `SectionBlock::parse`). `Discrete` therefore cannot reach this
             // point, so it is folded in with `Normal` rather than carried as a
             // separate, untestable arm.
-            SectionType::Normal | SectionType::Discrete => {
-                self.last_section_number.assign_next_number(depth);
-                self.last_section_number.clone()
-            }
-        }
-    }
-
-    /// Records that a section whose number would have `depth` components is
-    /// not numbered.
-    ///
-    /// An unnumbered section does not advance its siblings' ordinal, so the
-    /// counter at `depth` keeps the previous sibling's value; the components
-    /// below it are dropped, so the section's own subsections start again at
-    /// `1`. Mirrors Asciidoctor's per-parent `next_section_ordinal`, which
-    /// only an unnumbered section leaves alone.
-    pub(crate) fn skip_section_number(&mut self, depth: usize) {
-        let number = match self.topmost_section_type {
-            SectionType::Appendix => &mut self.last_appendix_section_number,
             SectionType::Normal | SectionType::Discrete => &mut self.last_section_number,
-        };
-
-        number.components.truncate(depth);
-        number.components.resize(depth, 0);
+        }
     }
 
     /// Resolves a [counter] of the given `name`, advancing it to the next value

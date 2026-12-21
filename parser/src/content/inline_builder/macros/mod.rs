@@ -11,7 +11,6 @@ pub(super) mod links;
 mod ui;
 mod xref;
 
-pub(crate) use anchors::{AnchorCatalog, cataloged_anchor_ids, leading_anchor_id};
 use anchors::{anchor_macros_level, biblio_anchor_level};
 use image::{image_macros_level, range_is_verbatim_or_synthesized};
 use indexterm::indexterm_macros_level;
@@ -726,7 +725,7 @@ pub(crate) fn apply_macro_side_effects(
     nodes: &[InlineNode<'_>],
     parser: &Parser,
     source: Span<'_>,
-    cataloged: &mut Vec<String>,
+    cataloged: anchors::CatalogedAnchors,
 ) {
     anchors::apply_biblio_side_effects(nodes, parser, source);
     apply_asset_side_effects(nodes, parser, source);
@@ -736,17 +735,23 @@ pub(crate) fn apply_macro_side_effects(
 /// The **asset** side effects alone — [`image::apply_image_side_effects`],
 /// then [`links::apply_link_side_effects`], in the family order
 /// [`apply_macro_side_effects`] composes them in — without registering a
-/// single id: no inline anchor, `[#id]` span or bibliography entry enters the
-/// reference catalog, and no duplicate-id warning is raised.
+/// single id: no inline anchor or bibliography entry enters the reference
+/// catalog, and no duplicate-id warning is raised.
 ///
 /// "Assets" in Asciidoctor's own sense: the images and links that its
 /// `catalog_assets` option catalogs, which Asciidoctor registers while it
 /// *converts* inline text. An inline id, by contrast, it registers while it
 /// *parses* the few blocks that scan for one (paragraphs, list items,
-/// description-list terms), so a content it only converts catalogs its assets
-/// and none of its ids. The document title is such a content, and the one
-/// that calls this (`Header::parse`): `= [[a]]T image:a.png[]` catalogs
-/// `a.png` and leaves `a` free for a body anchor.
+/// description-list terms, table cells), so a content it only converts
+/// catalogs its assets and none of its ids. The document title is such a
+/// content, committed through this by `Header::parse`: `= [[a]]T image:a.png[]`
+/// catalogs `a.png` and leaves `a` free for a body anchor. A section title, a
+/// block title and a single-quoted block attribute value are others. They go
+/// through
+/// [`SubstitutionGroup::apply_without_ids`](crate::content::SubstitutionGroup::apply_without_ids),
+/// whose replay registers no anchor ([`anchors::CatalogedAnchors::Nothing`])
+/// and so amounts to this: its bibliography pass finds nothing, since a
+/// bibliography anchor is recognized only in a bibliography entry's own text.
 pub(crate) fn apply_asset_side_effects(
     nodes: &[InlineNode<'_>],
     parser: &Parser,
@@ -1398,8 +1403,8 @@ mod tests {
     #![allow(clippy::unwrap_used)]
 
     use super::{
-        super::special_chars::Masked, ComputedSpecials, apply_macro_side_effects, apply_macros,
-        escaped_value_children,
+        super::special_chars::Masked, ComputedSpecials, anchors::CatalogedAnchors,
+        apply_macro_side_effects, apply_macros, escaped_value_children,
     };
     use crate::{
         Parser, Span,
@@ -1896,15 +1901,7 @@ mod tests {
         let parser = Parser::default().with_catalog_assets(true);
         let nodes = build(Span::new(source), &parser, None);
 
-        apply_macro_side_effects(
-            &nodes,
-            &parser,
-            Span::new(source),
-            &mut crate::content::inline_builder::cataloged_anchor_ids(
-                source,
-                crate::content::inline_builder::AnchorCatalog::Paragraph,
-            ),
-        );
+        apply_macro_side_effects(&nodes, &parser, Span::new(source), CatalogedAnchors::All);
 
         let catalog = parser.catalog();
         assert_eq!(
@@ -1937,10 +1934,7 @@ mod tests {
             &nodes,
             &builder_parser,
             Span::new(source),
-            &mut crate::content::inline_builder::cataloged_anchor_ids(
-                source,
-                crate::content::inline_builder::AnchorCatalog::Paragraph,
-            ),
+            CatalogedAnchors::All,
         );
 
         // Frozen at the last differentially-verified parity, like every other
@@ -1995,10 +1989,7 @@ mod tests {
             &nodes,
             &builder_parser,
             Span::new(source),
-            &mut crate::content::inline_builder::cataloged_anchor_ids(
-                source,
-                crate::content::inline_builder::AnchorCatalog::Paragraph,
-            ),
+            CatalogedAnchors::All,
         );
 
         let builder_warnings = builder_parser

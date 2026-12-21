@@ -501,9 +501,9 @@ Here's how to register auxiliary IDs using inline anchors when using an autogene
             },
             warnings: &[],
             source_map: SourceMap(&[]),
-            // The auxiliary anchors are anchor points for deep links only:
-            // Asciidoctor 2.0.26 catalogs neither, and calls a cross reference
-            // to either a possible invalid reference.
+            // The auxiliary IDs are anchor points in the rendered title, for
+            // a URL fragment to name. As in Asciidoctor 2.0.26, they are not
+            // cataloged: only the section's own ID is.
             catalog: Catalog {
                 refs: HashMap::from([(
                     "_section_title",
@@ -592,9 +592,9 @@ fn assign_auxiliary_ids_2() {
             },
             warnings: &[],
             source_map: SourceMap(&[]),
-            // The auxiliary anchors are anchor points for deep links only:
-            // Asciidoctor 2.0.26 catalogs neither, and calls a cross reference
-            // to either a possible invalid reference.
+            // The auxiliary IDs are anchor points in the rendered title, for
+            // a URL fragment to name. As in Asciidoctor 2.0.26, they are not
+            // cataloged: only the section's own ID is.
             catalog: Catalog {
                 refs: HashMap::from([(
                     "_section_title",
@@ -708,9 +708,9 @@ These additional anchor points don't interfere with the declaration of the prima
             },
             warnings: &[],
             source_map: SourceMap(&[]),
-            // The auxiliary anchors are anchor points for deep links only:
-            // Asciidoctor 2.0.26 catalogs neither, and calls a cross reference
-            // to either a possible invalid reference.
+            // The auxiliary IDs are anchor points in the rendered title, for
+            // a URL fragment to name. As in Asciidoctor 2.0.26, they are not
+            // cataloged: only the section's own ID is.
             catalog: Catalog {
                 refs: HashMap::from([(
                     "primary-id",

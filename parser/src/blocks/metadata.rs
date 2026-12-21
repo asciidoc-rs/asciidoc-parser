@@ -4,10 +4,11 @@ use crate::{
     Parser, Span,
     attributes::{Attrlist, AttrlistContext, BlockAttributeLines},
     blocks::{CompoundDelimitedBlock, ListItemMarker, RawDelimitedBlock},
-    content::{Content, SubstitutionGroup, inline_builder::AnchorCatalog},
+    content::{Content, SubstitutionGroup, substitute_attributes_in_reftext},
     document::Attribute,
     internal::chars::is_word_char,
     span::MatchedItem,
+    strings::CowStr,
     warnings::{MatchAndWarnings, Warning, WarningKind},
 };
 
@@ -24,12 +25,13 @@ pub(crate) enum FollowsMarker {
     /// A list item marker. Lines after the first are the item's wrapped text,
     /// which loses the indent those lines share.
     ListMarker {
-        /// Whether an inline anchor at the very start of the marker's line is
-        /// cataloged, as Asciidoctor's `parse_list_item` catalogs one for a
-        /// bulleted item (other than a checklist item or a bibliography
-        /// entry), a numbered item and a callout item, but not for a
-        /// description. See
-        /// [`AnchorCatalog::ListItem`](crate::content::inline_builder::AnchorCatalog).
+        /// Whether an inline anchor that leads the text is cataloged, as
+        /// Asciidoctor catalogs one that leads an outline, ordered or callout
+        /// list item's text, but not a checklist item's, a bibliography
+        /// entry's or a description-list item's (see
+        /// [`CatalogedAnchors::ListItemText`]).
+        ///
+        /// [`CatalogedAnchors::ListItemText`]: crate::content::inline_builder::CatalogedAnchors::ListItemText
         catalogs_leading_anchor: bool,
     },
 
@@ -57,6 +59,16 @@ pub(crate) struct BlockMetadata<'src> {
     /// just after the first comma to just inside the closing square brace
     /// pair, with any leading or trailing whitespace trimmed.
     pub(crate) anchor_reftext: Option<Span<'src>>,
+
+    /// Whether the block anchor line that supplied
+    /// [`anchor_reftext`](Self::anchor_reftext) comes after every attribute
+    /// list line that sets a `reftext` attribute.
+    ///
+    /// Asciidoctor writes both forms into the same `reftext` attribute, so
+    /// whichever line comes last wins. This keeps that order while
+    /// `anchor_reftext` still reports the anchor's own text. It is `false`
+    /// when there is no anchor reftext.
+    pub(crate) anchor_reftext_is_last: bool,
 
     /// The block's attribute list, if any.
     pub(crate) attrlist: Option<Attrlist<'src>>,
@@ -162,7 +174,7 @@ impl<'src> BlockMetadata<'src> {
     /// Collection stops at an attribute entry, so this never changes the
     /// parser's attributes. The title is not substituted: a look-ahead only
     /// needs to know whether there is one, and substituting it could register
-    /// an anchor or footnote. Any other change from evaluating the attribute
+    /// a footnote or an image. Any other change from evaluating the attribute
     /// list (such as advancing a `{counter:…}`) is undone before returning, so
     /// that it happens only once, when the lines are parsed for real.
     ///
@@ -226,6 +238,7 @@ impl<'src> BlockMetadata<'src> {
         let mut title_source: Option<Span<'src>> = None;
         let mut anchor: Option<Span<'src>> = None;
         let mut reftext: Option<Span<'src>> = None;
+        let mut reftext_is_last = false;
         let mut attrlist: Option<BlockAttributeLines<'src>> = None;
         let mut attribute_entries: Vec<Attribute<'src>> = vec![];
         let mut block_start = source;
@@ -314,6 +327,7 @@ impl<'src> BlockMetadata<'src> {
                         if anchor_span.is_xml_name() {
                             anchor = Some(anchor_span);
                             reftext = Some(reftext_span);
+                            reftext_is_last = true;
                             block_start = mi.after;
                         } else {
                             warnings.push(Warning::new(
@@ -383,6 +397,13 @@ impl<'src> BlockMetadata<'src> {
                     title_source = None;
                 }
 
+                // Likewise for the reftext: a `reftext` attribute in this line
+                // wins over an anchor's reftext above it, and an anchor's
+                // reftext below it wins in turn.
+                if attrlist_item.named_attribute("reftext").is_some() {
+                    reftext_is_last = false;
+                }
+
                 match attrlist {
                     Some(ref mut existing) => existing.push(attrlist_item),
                     None => attrlist = Some(BlockAttributeLines::new(attrlist_item)),
@@ -450,18 +471,17 @@ impl<'src> BlockMetadata<'src> {
         // Determine the block title. A `.Title` line takes precedence; failing
         // that, a `title=` attribute in the block's attribute list supplies the
         // title (Asciidoctor treats the two as equivalent).
+        //
+        // Either way the title registers none of its inline ids, since
+        // Asciidoctor never scans a block title for an anchor (see
+        // `SubstitutionGroup::apply_without_ids`).
         let title: Option<Content<'src>> = match title_source.as_ref() {
             // A look-ahead only asks whether there is a title, so it is left
             // unsubstituted (see `BlockMetadata::parse`).
             Some(span) if mode == Mode::LookAhead => Some(Content::from_span(*span)),
             Some(span) => {
                 let mut content = Content::from_span(*span);
-                SubstitutionGroup::Normal.apply_cataloging(
-                    &mut content,
-                    parser,
-                    None,
-                    AnchorCatalog::None,
-                );
+                SubstitutionGroup::Normal.apply_without_ids(&mut content, parser, None);
                 Some(content)
             }
             None => attrlist.as_ref().and_then(Attrlist::title_attribute).map(
@@ -482,6 +502,7 @@ impl<'src> BlockMetadata<'src> {
                 title,
                 anchor,
                 anchor_reftext: reftext,
+                anchor_reftext_is_last: reftext_is_last,
                 attrlist,
                 source,
                 block_start,
@@ -490,6 +511,20 @@ impl<'src> BlockMetadata<'src> {
             },
             warnings,
         }
+    }
+
+    /// Resolves the attribute references in the block anchor's reftext, if
+    /// any, against the attributes in effect now.
+    ///
+    /// Call this where the anchor appears, before the block's body is parsed:
+    /// a compound block's body (or a list's items) can redefine those
+    /// attributes. This matches how the anchor ID and a `reftext=` attribute
+    /// (both substituted when the attribute list is parsed) are handled.
+    pub(crate) fn resolve_anchor_reftext(&self, parser: &Parser) -> Option<AnchorReftext<'src>> {
+        self.anchor_reftext.map(|span| AnchorReftext {
+            text: substitute_attributes_in_reftext(span, parser),
+            is_last: self.anchor_reftext_is_last,
+        })
     }
 
     /// Returns the block's rendered title text, if any.
@@ -519,6 +554,34 @@ impl<'src> BlockMetadata<'src> {
     }
 }
 
+/// A block anchor's reftext (`[[id,reftext]]`) with its attribute references
+/// resolved, as [`BlockMetadata::resolve_anchor_reftext`] returns it.
+#[derive(Debug)]
+pub(crate) struct AnchorReftext<'src> {
+    /// The reftext, with its attribute references resolved.
+    pub(crate) text: CowStr<'src>,
+
+    /// Whether the anchor line comes after every attribute list line that sets
+    /// a `reftext` attribute (see [`BlockMetadata::anchor_reftext_is_last`]).
+    is_last: bool,
+}
+
+impl<'src> AnchorReftext<'src> {
+    /// Chooses between a block's `reftext` attribute and its anchor's
+    /// reftext, either of which may be absent: whichever metadata line comes
+    /// last wins, as Asciidoctor writes both into the same `reftext`
+    /// attribute.
+    pub(crate) fn last_explicit<'a>(
+        attribute: Option<&'a str>,
+        anchor: Option<&'a Self>,
+    ) -> Option<&'a str> {
+        match anchor {
+            Some(anchor) if anchor.is_last => Some(anchor.text.as_ref()),
+            _ => attribute.or(anchor.map(|anchor| anchor.text.as_ref())),
+        }
+    }
+}
+
 /// Builds a block title from the value of a `title=` attribute, anchored at
 /// `anchor`.
 ///
@@ -543,8 +606,10 @@ pub(crate) fn title_from_attribute<'src>(
     let rendered = if value_is_substituted {
         value.to_string()
     } else {
+        // A block title registers none of its inline ids (see
+        // `SubstitutionGroup::apply_without_ids`).
         let mut content = Content::from_span(Span::new(value));
-        SubstitutionGroup::Normal.apply_cataloging(&mut content, parser, None, AnchorCatalog::None);
+        SubstitutionGroup::Normal.apply_without_ids(&mut content, parser, None);
         content.rendered.into_string()
     };
 

@@ -10,7 +10,7 @@ use crate::{
         quote::starts_unstyled_quote,
         source_block_attrlist, starts_with_admonition_label,
     },
-    content::{Content, SubstitutionGroup, inline_builder::AnchorCatalog},
+    content::{Content, SubstitutionGroup, inline_builder::CatalogedAnchors},
     document::Attribute,
     inlines::InlineNode,
     internal::chars::is_word_char,
@@ -694,36 +694,30 @@ fn parse_lines<'src>(
         filtered_lines.push(line.trim_trailing_whitespace().data());
     }
 
-    // Which of the block's inline anchors enter the reference catalog. This
-    // follows the branch of Asciidoctor's `next_block` that reads the lines:
-    // only its normal-paragraph branch scans them
-    // (`catalog_inline_anchors`), which a block reaches with no style,
-    // `normal`, or a style it does not know (`[stem]`, say) — never with a
-    // verbatim style, `verse`, `comment`, or another style that builds a block
-    // of its own (`[quote]`, `[NOTE]`, … — see `is_styled_paragraph_style`) —
-    // and never by way of the indented branch, which an indented first line
-    // takes unless the style is `normal`. A list item's own text is read
-    // differently again; see `AnchorCatalog::ListItem`. Its wrapped lines are
-    // checked here, before they lose their shared indent.
-    let anchor_catalog = if comment_style
-        || reads_verbatim
-        || styled_paragraph
-        || style != SimpleBlockStyle::Paragraph
-        || (indented && block_style != Some("normal"))
-    {
-        AnchorCatalog::None
-    } else if let FollowsMarker::ListMarker {
-        catalogs_leading_anchor,
-    } = follows_marker
-    {
-        AnchorCatalog::ListItem {
+    // Which of the content's inline anchors are cataloged, decided before the
+    // lines below lose their indent, since an indented paragraph's are not.
+    let cataloged = match follows_marker {
+        // A list item's own text: the line with the marker, and the lines
+        // below, which Asciidoctor reads as a paragraph of their own and
+        // catalogs only if the first of them is not indented.
+        FollowsMarker::ListMarker {
+            catalogs_leading_anchor,
+        } => CatalogedAnchors::ListItemText {
             leading: catalogs_leading_anchor,
-            wrapped: !filtered_lines
+            below_first_line: filtered_lines
                 .get(1)
-                .is_some_and(|line| line.starts_with([' ', '\t'])),
+                .is_some_and(|line| !line.starts_with([' ', '\t'])),
+        },
+
+        // A paragraph that is one only because a description list reads
+        // indented lines that way. Asciidoctor reads it as a literal
+        // paragraph turned into a normal one, which it does not catalog; a
+        // block style (even `normal`) makes it an ordinary paragraph.
+        FollowsMarker::Nothing if indented && force_paragraph_style && block_style.is_none() => {
+            CatalogedAnchors::Nothing
         }
-    } else {
-        AnchorCatalog::Paragraph
+
+        FollowsMarker::Nothing | FollowsMarker::AdmonitionLabel => CatalogedAnchors::All,
     };
 
     // Lines lose the indentation they share, as Asciidoctor's
@@ -778,7 +772,7 @@ fn parse_lines<'src>(
             .without_unused_callouts(&content.rendered)
     };
 
-    sub_group.apply_cataloging(&mut content, parser, attrlist.as_ref(), anchor_catalog);
+    sub_group.apply_cataloging(&mut content, parser, attrlist.as_ref(), cataloged);
 
     Some(MatchedItem {
         item: (content, style, sub_group),

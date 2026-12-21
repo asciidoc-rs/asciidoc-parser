@@ -6,7 +6,7 @@
 
 use crate::{
     Parser, SafeMode, Span,
-    content::{Content, SubstitutionGroup, SubstitutionStep, inline_builder::AnchorCatalog},
+    content::{Content, SubstitutionGroup, SubstitutionStep},
     document::InterpretedValue,
     parser::{CatalogResolver, DocinfoContext, ReferenceWarnings},
 };
@@ -230,7 +230,7 @@ impl Docinfo {
             // they are not reported against the document.
             let saved = parser.substitution_warnings_len();
             let mut content = Content::from_span(Span::new(&joined));
-            docinfo_subs.apply_cataloging(&mut content, parser, None, AnchorCatalog::None);
+            docinfo_subs.apply(&mut content, parser, None);
 
             // A `docinfosubs` list that includes `macros` may have discovered
             // cross-references (`<<id>>`, `xref:id[…]`), left deferred with an

@@ -3,9 +3,7 @@ use crate::{
     attributes::Attrlist,
     content::{
         Content, Passthrough, SubstitutionStep,
-        inline_builder::{
-            AnchorCatalog, cataloged_anchor_ids, leading_anchor_id, source_has_callouts,
-        },
+        inline_builder::{CatalogedAnchors, leading_anchor, source_has_callouts},
     },
     document::RefType,
     inlines::InlineNode,
@@ -290,6 +288,10 @@ impl SubstitutionGroup {
     /// - stores the tree, the extracted passthroughs, and a snapshot of the
     ///   document attributes back onto `content` for later re-folding.
     ///
+    /// The replay registers every inline anchor the content carries. A content
+    /// Asciidoctor never scans for one, such as a section or block title, goes
+    /// through [`apply_without_ids`](Self::apply_without_ids) instead.
+    ///
     /// Because registration is stateful, `build_for_group` is deliberately
     /// *not* the place any of this lives: many other call sites (rebuilding
     /// an attribute value's tree fragment, a passthrough's own body, a
@@ -298,38 +300,69 @@ impl SubstitutionGroup {
     /// effects ran on every such build. Those callers reach
     /// `build_for_group` directly and stay unregistered fragments; this
     /// method is the one caller that turns a build into the real thing.
-    ///
-    /// The content's inline anchors are cataloged as a **paragraph**'s are
-    /// ([`AnchorCatalog::Paragraph`]); a content Asciidoctor catalogs
-    /// differently, or not at all, goes through
-    /// [`apply_cataloging`](Self::apply_cataloging) instead.
     pub(crate) fn apply<'src>(
         &self,
         content: &mut Content<'src>,
         parser: &Parser,
         attrlist: Option<&Attrlist<'src>>,
     ) {
-        self.apply_inner(content, parser, attrlist, AnchorCatalog::Paragraph, None);
+        self.apply_inner(content, parser, attrlist, None, CatalogedAnchors::All);
     }
 
-    /// [`apply`](Self::apply), cataloging the content's inline anchors under
-    /// `catalog` rather than as a paragraph's: see [`AnchorCatalog`] for
-    /// which places Asciidoctor catalogs one from.
+    /// [`apply`](Self::apply) for a content that Asciidoctor only
+    /// **converts**, which registers none of the ids it carries: an inline
+    /// anchor (`[[id]]`, `anchor:id[]`, one nested in a footnote) is rendered
+    /// and left out of the reference catalog, so it raises no duplicate-id
+    /// warning against an anchor of the same name elsewhere, and a
+    /// cross-reference to it is a possible invalid reference.
+    ///
+    /// Asciidoctor registers an inline anchor while it *parses* the few
+    /// contents it scans for one: a paragraph (`Parser.catalog_inline_anchors`)
+    /// and the *leading* anchor of a list item, a description-list term or a
+    /// table cell (`Parser.catalog_inline_anchor`). A section title (a
+    /// discrete heading's included), a block title, and a single-quoted value
+    /// in a block attribute list are none of those, and it only converts them,
+    /// so `== [[s]]Sec` followed by `[[s]]body` defines `s` once, in the body.
+    /// A section title's *trailing* `[[id]]` is the section's id, which the
+    /// section takes out of the title and registers itself.
+    ///
+    /// The content's images and links are still cataloged: Asciidoctor
+    /// catalogs those while it converts, and [`CatalogedAnchors::Nothing`]
+    /// withholds only the anchors. The document title builds its title on its
+    /// own rather than through this method, and commits the same share
+    /// through [`apply_asset_side_effects`] (`Header::parse`).
+    ///
+    /// [`apply_asset_side_effects`]: crate::content::inline_builder::apply_asset_side_effects
+    pub(crate) fn apply_without_ids<'src>(
+        &self,
+        content: &mut Content<'src>,
+        parser: &Parser,
+        attrlist: Option<&Attrlist<'src>>,
+    ) {
+        self.apply_inner(content, parser, attrlist, None, CatalogedAnchors::Nothing);
+    }
+
+    /// [`apply`](Self::apply) for a content that catalogs only some of its
+    /// inline anchors, as `cataloged` says: a list item's own text, or a
+    /// paragraph Asciidoctor reads from indented lines (see
+    /// [`CatalogedAnchors`]).
     pub(crate) fn apply_cataloging<'src>(
         &self,
         content: &mut Content<'src>,
         parser: &Parser,
         attrlist: Option<&Attrlist<'src>>,
-        catalog: AnchorCatalog,
+        cataloged: CatalogedAnchors,
     ) {
-        self.apply_inner(content, parser, attrlist, catalog, None);
+        self.apply_inner(content, parser, attrlist, None, cataloged);
     }
 
     /// [`apply`](Self::apply) for a description-list **term**, which is the one
     /// content with a registration rule of its own: a leading `[[id]]` /
     /// `[[id,reftext]]` at the very start of the term is registered with the
     /// **rest of the term** as its default reference text, so `[[cpu]]CPU::`
-    /// makes `<<cpu>>` display *CPU*.
+    /// makes `<<cpu>>` display *CPU*. No other inline anchor in a term is
+    /// cataloged, as in Asciidoctor, which catalogs a term's anchors only by
+    /// that rule (`parse_list_item`).
     ///
     /// That rule cannot live in
     /// [`apply_ref_side_effects`](crate::content::inline_builder): a leading
@@ -337,15 +370,21 @@ impl SubstitutionGroup {
     /// fact about the caller, not about the node. So the term passes its
     /// warnings list here, the rule runs between the tree build and the replay
     /// — the one point where the tree exists and nothing has registered from it
-    /// yet — and the replay is then told the anchor is already registered, so
-    /// it does not raise a second duplicate-id warning for it.
+    /// yet — and the replay then registers none of the term's anchors
+    /// ([`CatalogedAnchors::Nothing`]).
     pub(crate) fn apply_to_description_list_term<'src>(
         &self,
         content: &mut Content<'src>,
         parser: &Parser,
         warnings: &mut Vec<Warning<'src>>,
     ) {
-        self.apply_inner(content, parser, None, AnchorCatalog::None, Some(warnings));
+        self.apply_inner(
+            content,
+            parser,
+            None,
+            Some(warnings),
+            CatalogedAnchors::Nothing,
+        );
     }
 
     fn apply_inner<'src>(
@@ -353,8 +392,8 @@ impl SubstitutionGroup {
         content: &mut Content<'src>,
         parser: &Parser,
         attrlist: Option<&Attrlist<'src>>,
-        catalog: AnchorCatalog,
         term_warnings: Option<&mut Vec<Warning<'src>>>,
+        cataloged: CatalogedAnchors,
     ) {
         // The pre-substitution value the build is seeded from.
         //
@@ -368,16 +407,6 @@ impl SubstitutionGroup {
         // instead (see `inline_builder::snapshot` and that directory's
         // README for why).
         let value = content.rendered.clone();
-
-        // Which of the tree's anchors this content catalogs is decided from
-        // its source text, as Asciidoctor decides it (see `AnchorCatalog`);
-        // the replay below registers those and no others. A term's leading
-        // anchor is the term's own rule, which reads the same text.
-        let mut cataloged = cataloged_anchor_ids(&value, catalog);
-        let term_leading_anchor = term_warnings
-            .is_some()
-            .then(|| leading_anchor_id(&value))
-            .flatten();
 
         {
             // Where this build's own diagnostics start — see
@@ -478,20 +507,16 @@ impl SubstitutionGroup {
             //
             // A description-list term's own leading-anchor rule runs first,
             // between the build and the replay — see
-            // `apply_to_description_list_term`. A term catalogs nothing else,
-            // so its `cataloged` is empty and the replay registers no anchor.
-            if let (Some(warnings), Some(id)) = (term_warnings, term_leading_anchor)
-                && let Some(InlineNode::Anchor(anchor)) = tree.first()
-                && *anchor.id == *id
-            {
-                Self::register_term_leading_anchor(anchor, &tree, parser, content, warnings);
+            // `apply_to_description_list_term`.
+            if let Some(warnings) = term_warnings {
+                Self::register_term_leading_anchor(&tree, parser, content, warnings);
             }
 
             crate::content::inline_builder::apply_macro_side_effects(
                 &tree,
                 parser,
                 content.original(),
-                &mut cataloged,
+                cataloged,
             );
 
             // The callouts step's own registration, replayed the same way. It
@@ -531,30 +556,38 @@ impl SubstitutionGroup {
         }
     }
 
-    /// Registers a description-list term's leading inline anchor, `anchor`,
-    /// the first node of the term's own `tree`.
+    /// Registers a description-list term's leading inline anchor, from the
+    /// term's own tree.
     ///
-    /// Asciidoctor catalogs a term's anchor only when the term's source text
-    /// starts with one (`LeadingInlineAnchorRx`, from `parse_list_item`);
-    /// [`apply_inner`](Self::apply_inner) checks that with
-    /// [`leading_anchor_id`] and finds the node that anchor became, so an
-    /// `anchor:id[…]` macro, or an anchor anywhere later in the term, is never
-    /// registered. Its reference text is its own `[[id,reftext]]` text when it
-    /// has one, or else the **rest of the term**, trimmed.
+    /// The anchor is the one [`leading_anchor`] finds: the tree's first node,
+    /// spelled `[[id]]` / `[[id,reftext]]` at the term's own first byte, as
+    /// Asciidoctor's `LeadingInlineAnchorRx` requires (an `anchor:id[]` macro
+    /// there is not cataloged). That is "at the start of the term" because a
+    /// term's own source begins at its first non-space character. There is no
+    /// [`is_bibliography`](crate::inlines::Anchor) check: a bibliography anchor
+    /// cannot lead a term, since a bibliography list item's principal text is
+    /// never parsed as one.
     ///
-    /// Reading "the rest of the term" from the tree rather than from the
-    /// source is one deliberate difference. Asciidoctor takes the rest of the
-    /// term's source, so a term whose remainder held a macro registered the
-    /// macro's **source** as its reference text (`[[x]]image:a.png[]Term`
-    /// registered `image:a.png[]Term`); the fold of the same nodes gives the
-    /// rendering instead, which is what every other reference text is.
+    /// Its reference text is its own `[[id,reftext]]` text when it has one, or
+    /// else the **rest of the term**, trimmed.
+    ///
+    /// Reading "the rest of the term" from the tree rather than from the term's
+    /// half-substituted string, as a regex once did, is one deliberate
+    /// difference. The regex ran *before* the macros step, so a term whose
+    /// remainder held a macro registered the macro's **source** as its
+    /// reference text (`[[x]]image:a.png[]Term` registered
+    /// `image:a.png[]Term`); the fold of the same nodes gives the rendering
+    /// instead, which is what every other reference text is.
     fn register_term_leading_anchor<'src>(
-        anchor: &crate::inlines::Anchor<'src>,
         tree: &[InlineNode<'src>],
         parser: &Parser,
         content: &Content<'src>,
         warnings: &mut Vec<Warning<'src>>,
     ) {
+        let Some(anchor) = leading_anchor(tree, content.original()) else {
+            return;
+        };
+
         let reftext = match &anchor.reftext {
             Some(reftext) => Some(crate::content::inline_builder::fold_html(
                 reftext,

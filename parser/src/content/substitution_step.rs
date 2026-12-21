@@ -766,12 +766,11 @@ mod tests {
         }
 
         #[test]
-        fn unconstrained_marked_string_with_id_is_rendered_but_not_cataloged() {
+        fn unconstrained_marked_string_with_id_is_not_registered() {
             // An ID assigned to *unconstrained* quoted text (here, `##...##`)
-            // is rendered as the element's `id`, so the phrase can be the
-            // target of a cross reference. As in Asciidoctor, the ID is not
-            // cataloged: a cross reference to it links to the phrase but has
-            // no reference text.
+            // is rendered as the element's `id`, but it is not registered in
+            // the catalog: Asciidoctor 2.0.26 never catalogs the id of quoted
+            // text, so a cross reference to it is a possible invalid one.
             let doc = Parser::default().parse(r#"[#the_id]##marked text##"#);
 
             assert_eq!(

@@ -2,7 +2,7 @@ use self_cell::self_cell;
 
 use crate::{
     Parser, Span,
-    content::{Content, SubstitutionGroup, inline_builder::AnchorCatalog},
+    content::{Content, SubstitutionGroup},
     inlines::InlineNode,
     strings::CowStr,
 };
@@ -33,16 +33,17 @@ impl OwnedContent {
     /// Builds the content of `text` with the [normal substitution group]
     /// applied.
     ///
+    /// The content registers none of its inline ids, as
+    /// [`apply_without_ids`](SubstitutionGroup::apply_without_ids) describes:
+    /// the text is a single-quoted block attribute value, which Asciidoctor
+    /// converts (`AttributeList#parse_attribute`) and never scans for an
+    /// anchor.
+    ///
     /// [normal substitution group]: SubstitutionGroup::Normal
     pub(crate) fn substituted(text: String, parser: &Parser) -> Self {
         Self::new(text, |text| {
             let mut content = Content::from_span(Span::new(text));
-            SubstitutionGroup::Normal.apply_cataloging(
-                &mut content,
-                parser,
-                None,
-                AnchorCatalog::None,
-            );
+            SubstitutionGroup::Normal.apply_without_ids(&mut content, parser, None);
             content
         })
     }

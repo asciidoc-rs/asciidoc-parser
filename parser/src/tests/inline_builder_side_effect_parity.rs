@@ -44,7 +44,7 @@
 use crate::{
     Parser, Span,
     content::inline_builder::{
-        apply_macro_side_effects, build,
+        CatalogedAnchors, apply_macro_side_effects, build,
         snapshot::{quote, recorded, unquote},
     },
     document::RefType,
@@ -490,10 +490,7 @@ fn side_effects_with(
         &nodes,
         &builder_parser,
         Span::new(source),
-        &mut crate::content::inline_builder::cataloged_anchor_ids(
-            source,
-            crate::content::inline_builder::AnchorCatalog::Paragraph,
-        ),
+        CatalogedAnchors::All,
     );
 
     (frozen(config, source), snapshot(&builder_parser))
@@ -585,6 +582,9 @@ const CORPUS: &[&str] = &[
     "[[a,Reftext A]] and [[b]] and [[c,Reftext C]]",
     "text before anchor:named[Ref Text] and after",
     "[[mid-anchor]] after the anchor",
+    // A `[#id]` span's id is the one place the tree registers less than the
+    // string pipeline did; those fixtures are pinned in
+    // `a_span_id_is_registered_by_the_string_pipeline_alone`.
     "[[dup]] and [[dup]] twice",
     //
     // More than one family in one content, where the pass order is what the
@@ -829,37 +829,33 @@ fn two_shapes_where_a_tree_built_footnote_entry_still_diverges() {
     );
 }
 
-/// Fixtures whose attributed span carries an id (`[#id]#…#`). The string
-/// pipeline registered that id, and the recording says so; the replay does
-/// not, because Asciidoctor never catalogs one — in Asciidoctor 2.0.26,
-/// `para [#only-id]#text#` followed by `<<only-id>>` renders `[only-id]` and
-/// logs `possible invalid reference: only-id`. See
-/// [`apply_ref_side_effects`](crate::content::inline_builder).
-const SPAN_ID_FIXTURES: &[(&str, &str)] = &[
-    ("[#only-id]#text#", "only-id"),
-    ("[.role1.role2#the-id]#decorated#", "the-id"),
-    ("[#anchor]#anchored#", "anchor"),
-];
-
 #[test]
-fn an_attributed_spans_id_is_recorded_but_no_longer_registered() {
-    for (source, id) in SPAN_ID_FIXTURES {
+fn a_span_id_is_registered_by_the_string_pipeline_alone() {
+    // Pinned rather than left to be rediscovered: the string pipeline
+    // registered the id a `[#id]` span is assigned, and the tree does not.
+    // The tree is *right*: Asciidoctor 2.0.26 renders the id on the span and
+    // never catalogs it, so a cross-reference to it is a possible invalid
+    // reference. Everything else either side writes down still agrees.
+    for (source, id) in [
+        ("[#only-id]#text#", "only-id"),
+        ("[.role1.role2#the-id]#decorated#", "the-id"),
+        ("[#anchor]#anchored#", "anchor"),
+    ] {
         let (mut golden, builder) = side_effects(source);
 
         assert_eq!(
             golden.refs,
-            [(id.to_string(), None, RefType::Anchor)],
-            "the recording registered {source:?}'s span id"
-        );
-        assert!(
-            builder.refs.is_empty(),
-            "{source:?} registered {:?}",
-            builder.refs
+            [(id.to_owned(), None, RefType::Anchor)],
+            "the recording stopped registering the span's id for {source:?}"
         );
 
-        // Nothing else the two sides wrote differs.
+        assert!(
+            builder.is_empty(),
+            "the tree wrote something down for {source:?}: {builder:?}"
+        );
+
         golden.refs.clear();
-        assert_eq!(golden, builder, "{source:?}");
+        assert_eq!(golden, builder, "side effects diverged for {source:?}");
     }
 }
 

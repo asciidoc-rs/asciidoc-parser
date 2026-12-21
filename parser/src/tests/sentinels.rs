@@ -741,19 +741,36 @@ fn a_natural_cross_reference_matches_a_title_holding_a_sentinel() {
 }
 
 #[test]
-fn a_cross_reference_to_a_phrase_id_holding_a_sentinel_keeps_it() {
+fn an_id_holding_a_sentinel_reaches_the_output_as_written() {
     // An ID assigned to inline quoted text is read out of escaped text, and
-    // leaves escaped form on its way into the phrase's `id` and into the
-    // target. It is not cataloged (Asciidoctor catalogs no phrase ID), so the
-    // reference is reported as a possible invalid one, but its link still
-    // reaches the phrase.
-    let (rendered, warnings) =
-        last_paragraph_and_warnings("[#a\u{e000}b]#phrase#\n\nSee <<a\u{e000}b>>.\n");
+    // reaches the output as the document wrote it, on the span and in a
+    // cross-reference to it. The reference is unresolved, and reported: as in
+    // Asciidoctor 2.0.26, the ID of quoted text is never cataloged.
+    let doc = Parser::default().parse("[#a\u{e000}b]#phrase#\n\nSee <<a\u{e000}b>>.\n");
 
-    assert_eq!(warnings, 1, "the phrase ID is not cataloged: {rendered:?}");
+    let paragraphs: Vec<&str> = doc
+        .descendant_blocks()
+        .filter_map(|block| match block {
+            Block::Simple(simple) => Some(simple.content().rendered()),
+            _ => None,
+        })
+        .collect();
+
     assert_eq!(
-        rendered, "See <a href=\"#a\u{e000}b\">[a\u{e000}b]</a>.",
-        "the ID reaches the output as the document wrote it"
+        paragraphs,
+        [
+            "<span id=\"a\u{e000}b\">phrase</span>",
+            "See <a href=\"#a\u{e000}b\">[a\u{e000}b]</a>.",
+        ]
+    );
+
+    assert_eq!(
+        doc.warnings()
+            .map(|warning| warning.kind.clone())
+            .collect::<Vec<_>>(),
+        [crate::warnings::WarningKind::PossibleInvalidReference {
+            target: "a\u{e000}b".to_owned()
+        }]
     );
 }
 

@@ -4,7 +4,7 @@ use regex::Regex;
 
 use crate::{
     HasSpan, Parser, Span,
-    content::{Content, SubstitutionGroup, inline_builder::AnchorCatalog},
+    content::{Content, SubstitutionGroup},
 };
 
 /// The revision line is the line directly after the author line in the document
@@ -151,7 +151,7 @@ impl<'src> HasSpan<'src> for RevisionLine<'src> {
 
 fn apply_header_subs(source: Span<'_>, parser: &Parser) -> String {
     let mut content = Content::from_span(source);
-    SubstitutionGroup::Header.apply_cataloging(&mut content, parser, None, AnchorCatalog::None);
+    SubstitutionGroup::Header.apply(&mut content, parser, None);
 
     content.rendered().to_string()
 }

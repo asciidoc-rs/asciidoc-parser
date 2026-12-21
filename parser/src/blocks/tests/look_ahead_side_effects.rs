@@ -12,11 +12,6 @@ use crate::{
     warnings::WarningKind,
 };
 
-/// The kind of each warning `doc` reports, in order.
-fn warning_kinds(doc: &Document) -> Vec<WarningKind> {
-    doc.warnings().map(|warning| warning.kind.clone()).collect()
-}
-
 /// Describes each block of `doc`, in document order, as `kind: text` lines:
 /// its ID and title (if any), then a description list term or the text of a
 /// paragraph.
@@ -73,8 +68,38 @@ fn footnotes(source: &str) -> Vec<String> {
         .collect()
 }
 
+/// The kinds of the warnings `doc` reports, in order.
+fn warning_kinds(doc: &Document) -> Vec<WarningKind> {
+    doc.warnings().map(|warning| warning.kind.clone()).collect()
+}
+
 mod description_list_term {
     use super::*;
+
+    #[test]
+    fn leading_anchor_in_adjacent_terms() {
+        // Each term's leading anchor is registered once, with its reference
+        // text, though the first term is also read by the look-ahead that
+        // finds where the first item ends. That look-ahead resolves only the
+        // term's attribute references, so the kept parse is the one that
+        // registers the anchor.
+        let doc = Parser::default()
+            .parse("[[a,Alpha]]First:: One.\n[[b]]Second:: Two.\n\nSee <<Alpha>> and <<b>>.");
+
+        assert!(doc.warnings().next().is_none());
+        assert_eq!(doc.catalog().resolve_id("Alpha"), Some("a"));
+
+        assert_eq!(
+            describe(&doc),
+            [
+                "term: <a id=\"a\"></a>First",
+                "text: One.",
+                "term: <a id=\"b\"></a>Second",
+                "text: Two.",
+                "text: See <a href=\"#a\">Alpha</a> and <a href=\"#b\">Second</a>.",
+            ]
+        );
+    }
 
     #[test]
     fn counter_in_adjacent_terms() {
@@ -203,18 +228,19 @@ mod block_metadata {
     }
 
     #[test]
-    fn anchor_in_title_attached_to_a_list_item_is_not_a_duplicate() {
+    fn anchor_in_title_attached_to_a_list_item_is_not_registered() {
+        // A block title is never scanned for an inline anchor, by the
+        // look-ahead or by the kept parse: the anchor renders, and the
+        // reference to it is reported, once, as a possible invalid one.
         let doc = Parser::default().parse("* item\n+\n.Title [[a]]anchor\nBody.\n\nSee <<a>>.");
 
-        // A block title catalogs no anchor, in the look-ahead or the kept
-        // parse, so the reference is a possible invalid one — as Asciidoctor
-        // 2.0.26 logs it — and there is no duplicate.
         assert_eq!(
             warning_kinds(&doc),
             [WarningKind::PossibleInvalidReference {
-                target: "a".to_string()
+                target: "a".to_owned()
             }]
         );
+
         assert!(!doc.catalog().contains_id("a"));
 
         assert_eq!(
@@ -229,20 +255,20 @@ mod block_metadata {
     }
 
     #[test]
-    fn anchor_in_single_quoted_title_attribute_is_not_a_duplicate() {
+    fn anchor_in_single_quoted_title_attribute_is_not_registered() {
         // A single-quoted attribute value is substituted when the attribute
-        // list is parsed, in the look-ahead as in the kept parse. Neither
-        // catalogs the anchor, as Asciidoctor 2.0.26 does not (it logs
-        // `possible invalid reference: a`), so there is no duplicate.
+        // list is parsed, by the look-ahead as well as the kept parse, and
+        // neither registers the anchor in it.
         let doc =
             Parser::default().parse("* item\n+\n[title='Title [[a]]anchor']\nBody.\n\nSee <<a>>.");
 
         assert_eq!(
             warning_kinds(&doc),
             [WarningKind::PossibleInvalidReference {
-                target: "a".to_string()
+                target: "a".to_owned()
             }]
         );
+
         assert!(!doc.catalog().contains_id("a"));
 
         assert_eq!(
@@ -257,10 +283,7 @@ mod block_metadata {
     }
 
     #[test]
-    fn anchor_with_reftext_in_single_quoted_title_attribute() {
-        // Neither the look-ahead nor the kept parse catalogs the anchor or its
-        // reference text: in Asciidoctor 2.0.26, `<<Alpha>>` after this block
-        // renders `[Alpha]`.
+    fn anchor_with_reftext_in_single_quoted_title_attribute_is_not_registered() {
         let doc = Parser::default().parse("* item\n+\n[title='Title [[a,Alpha]]anchor']\nBody.");
 
         assert!(doc.warnings().next().is_none());

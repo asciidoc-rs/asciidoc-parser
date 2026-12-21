@@ -875,9 +875,8 @@ The id (`#`) shorthand can be used on inline quoted text.
                 },
                 warnings: &[],
                 source_map: SourceMap(&[]),
-                // An attributed span's id is not cataloged: Asciidoctor 2.0.26
-                // renders a cross reference to it as `[id]`, a possible invalid
-                // reference.
+                // The span's ID is rendered but not cataloged, as in
+                // Asciidoctor 2.0.26.
                 catalog: Catalog::default(),
             }
         );
@@ -1315,9 +1314,8 @@ The shorthand form in an attribute list does not impose this restriction.
                 },
                 warnings: &[],
                 source_map: SourceMap(&[]),
-                // An attributed span's id is not cataloged: Asciidoctor 2.0.26
-                // renders a cross reference to it as `[id]`, a possible invalid
-                // reference.
+                // The span's ID is rendered but not cataloged, as in
+                // Asciidoctor 2.0.26.
                 catalog: Catalog::default(),
             }
         );
@@ -1670,9 +1668,8 @@ include::example$id.adoc[tag=anchor-shorthand]
                 },
                 warnings: &[],
                 source_map: SourceMap(&[]),
-                // An attributed span's id is not cataloged: Asciidoctor 2.0.26
-                // renders a cross reference to it as `[id]`, a possible invalid
-                // reference.
+                // The span's ID is rendered but not cataloged, as in
+                // Asciidoctor 2.0.26.
                 catalog: Catalog::default(),
             }
         );
@@ -1781,14 +1778,29 @@ The remaining anchors are auxiliary and are used for making deep links (i.e., ac
 "#
         );
 
-        // Each anchor is rendered as an invisible anchor point, so each can be
-        // the target of a deep link. Only the first is cataloged, as the one
-        // at the start of the item's text: Asciidoctor 2.0.26 resolves
-        // `<<a1>>` and calls `<<a2>>` a possible invalid reference.
-        let doc = Parser::default().parse("* [[a1]][[a2]]Item");
+        // Each anchor is rendered as an invisible anchor point, so it can be
+        // the target of a deep link, but only the first is registered: a
+        // cross reference to the second is unresolved (as in Asciidoctor
+        // 2.0.26, which reports it as a possible invalid reference).
+        let doc = Parser::default().parse("* [[a1]][[a2]]Item\n\n<<a1>> <<a2>>");
 
         assert!(doc.catalog().contains_id("a1"));
         assert!(!doc.catalog().contains_id("a2"));
+
+        assert_eq!(
+            rendered_paragraphs(&doc),
+            [
+                r##"<a id="a1"></a><a id="a2"></a>Item"##,
+                r##"<a href="#a1">[a1]</a> <a href="#a2">[a2]</a>"##,
+            ]
+        );
+
+        assert_eq!(
+            doc.warnings().map(|w| w.kind.clone()).collect::<Vec<_>>(),
+            [WarningKind::PossibleInvalidReference {
+                target: "a2".to_owned()
+            }]
+        );
     }
 
     #[test]
@@ -1899,32 +1911,64 @@ include::example$id.adoc[tag=anchor-header-extra]
 "#
         );
 
-        // The anchors placed in front of the title are rendered as additional
-        // anchor points for deep links, but — as the caution below says, and
-        // as Asciidoctor 2.0.26 does — only the section's own ID is cataloged:
-        // `<<current>>` renders `[current]` and is a possible invalid
-        // reference.
-        let doc = Parser::default()
-            .parse("[#version-4_9]\n=== [[current]][[latest]]Version 4.9\n\n<<current>>");
+        // The anchors placed in front of the title are rendered in the heading,
+        // as anchor points for a deep link, alongside the section's own ID.
+        let doc = Parser::default().parse("[#version-4_9]\n=== [[current]][[latest]]Version 4.9");
+
+        let Some(crate::blocks::Block::Section(section)) = doc.child_blocks().next() else {
+            panic!("expected a section");
+        };
+
+        assert_eq!(section.id(), Some("version-4_9"));
+
+        assert_eq!(
+            section.section_title(),
+            "<a id=\"current\"></a><a id=\"latest\"></a>Version 4.9"
+        );
+
+        assert!(doc.catalog().contains_id("version-4_9"));
+    }
+
+    #[test]
+    fn section_extra_anchors_are_not_referenceable() {
+        verifies!(
+            r#"
+CAUTION: You cannot use inline anchors in a section title to make internal references to that section.
+The processor will flag these as possible invalid references.
+These additional anchors are only intended for making deep links using an alternate ID.
+
+"#
+        );
+
+        // Asciidoctor 2.0.26 leaves the anchors out of the catalog, so a
+        // reference to one renders the ID in brackets and is reported.
+        let doc = Parser::default().parse(
+            "[#version-4_9]\n=== [[current]][[latest]]Version 4.9\n\nSee <<current>> and <<version-4_9>>.",
+        );
 
         assert!(doc.catalog().contains_id("version-4_9"));
         assert!(!doc.catalog().contains_id("current"));
         assert!(!doc.catalog().contains_id("latest"));
 
         assert_eq!(
-            doc.warnings().map(|w| w.kind.clone()).collect::<Vec<_>>(),
+            rendered_paragraphs(&doc),
+            [
+                "See <a href=\"#current\">[current]</a> and <a href=\"#version-4_9\">Version 4.9</a>."
+            ]
+        );
+
+        assert_eq!(
+            doc.warnings()
+                .map(|warning| warning.kind.clone())
+                .collect::<Vec<_>>(),
             [WarningKind::PossibleInvalidReference {
-                target: "current".to_string()
+                target: "current".to_owned()
             }]
         );
     }
 
     non_normative!(
         r#"
-CAUTION: You cannot use inline anchors in a section title to make internal references to that section.
-The processor will flag these as possible invalid references.
-These additional anchors are only intended for making deep links using an alternate ID.
-
 Remember that inline anchors are discovered wherever the macros substitution is applied (e.g., paragraph text).
 If text content doesn't belong somewhere, neither does an inline anchor point.
 
