@@ -248,6 +248,124 @@ fn an_inline_macro_attribute_list_spends_nothing_of_its_own() {
     assert!(expansion_warnings(&doc).is_empty());
 }
 
+/// Where each
+/// [`MaxAttributeExpansionExceeded`](WarningKind::MaxAttributeExpansionExceeded)
+/// warning in `doc` is reported: the text it points at, and its line.
+fn expansion_warning_locations(doc: &crate::Document) -> Vec<(String, usize)> {
+    doc.warnings()
+        .filter(|w| matches!(w.kind, WarningKind::MaxAttributeExpansionExceeded { .. }))
+        .map(|w| (w.location.data().to_owned(), w.location.line()))
+        .collect()
+}
+
+// An explicit reference text is substituted when its ID is registered, and
+// the attribute list of an attributed quote in it (`[.{role}]#styled#`)
+// expands its own references then. In each test below that is the first
+// expansion past the limit: the reference text keeps `{role}`, every later
+// reference stays literal too, and the one warning is reported at the element
+// the reference text names, not at an offset into the reference text. (`\{`
+// keeps the reference out of the block attribute list's own pass. Without a
+// limit, each document gives `<span class="wide">styled</span>`, as in
+// Asciidoctor 2.0.26.)
+
+#[test]
+fn a_refusal_in_a_document_reference_text_is_reported_at_the_header() {
+    let doc = parser_with_limit("1")
+        .with_intrinsic_attribute(
+            "reftext",
+            "[.{role}]#styled#",
+            ModificationContext::Anywhere,
+        )
+        .with_intrinsic_attribute("role", "wide", ModificationContext::Anywhere)
+        .parse("[#docid]\n= Doc Title\n\nsee <<docid>> and {role}");
+
+    assert_eq!(
+        rendered_paragraphs(&doc),
+        [r##"see <a href="#docid"><span class="{role}">styled</span></a> and {role}"##]
+    );
+
+    assert_eq!(
+        expansion_warning_locations(&doc),
+        [("[#docid]\n= Doc Title".to_owned(), 1)]
+    );
+}
+
+#[test]
+fn a_refusal_in_a_section_reference_text_is_reported_at_the_section() {
+    let doc = parser_with_limit("1").parse(
+        "= Doc Title\n:role: wide\n\n[#s1,reftext=\"[.\\{role}]#styled#\"]\n== Sect\n\nsee <<s1>> and {role}",
+    );
+
+    assert_eq!(
+        rendered_paragraphs(&doc),
+        [r##"see <a href="#s1"><span class="{role}">styled</span></a> and {role}"##]
+    );
+
+    // The span a duplicate ID on the section is reported at.
+    assert_eq!(
+        expansion_warning_locations(&doc),
+        [(
+            "[#s1,reftext=\"[.\\{role}]#styled#\"]\n== Sect\n".to_owned(),
+            4
+        )]
+    );
+}
+
+#[test]
+fn a_refusal_in_a_block_reference_text_is_reported_at_the_block() {
+    let doc = parser_with_limit("1").parse(
+        "= Doc Title\n:role: wide\n\n[#p1,reftext=\"[.\\{role}]#styled#\"]\nA para.\n\nsee <<p1>> and {role}",
+    );
+
+    assert_eq!(
+        rendered_paragraphs(&doc),
+        [
+            "A para.",
+            r##"see <a href="#p1"><span class="{role}">styled</span></a> and {role}"##
+        ]
+    );
+
+    assert_eq!(
+        expansion_warning_locations(&doc),
+        [(
+            "[#p1,reftext=\"[.\\{role}]#styled#\"]\nA para.".to_owned(),
+            4
+        )]
+    );
+}
+
+#[test]
+fn a_refusal_in_a_reference_to_the_document_is_reported_at_its_content() {
+    // A reference to the whole document (`<<#>>`) substitutes the document's
+    // reference text each time it is built, inside the build of the content it
+    // is written in. The incidental warnings of that build are discarded, so
+    // the refusal is reported as one of its own diagnostics, at the content.
+    // (The later reference is in a paragraph of its own: one in the same
+    // paragraph would be charged first, by the attributes step, which runs
+    // before the macros step builds the reference.)
+    let doc = parser_with_limit("1")
+        .with_intrinsic_attribute(
+            "reftext",
+            "[.{role}]#styled#",
+            ModificationContext::Anywhere,
+        )
+        .with_intrinsic_attribute("role", "wide", ModificationContext::Anywhere)
+        .parse("= Doc Title\n\nsee <<#>>\n\nand {role}");
+
+    assert_eq!(
+        rendered_paragraphs(&doc),
+        [
+            r##"see <a href="#"><span class="{role}">styled</span></a>"##,
+            "and {role}"
+        ]
+    );
+
+    assert_eq!(
+        expansion_warning_locations(&doc),
+        [("see <<#>>".to_owned(), 3)]
+    );
+}
+
 #[test]
 fn a_rolled_back_look_ahead_refunds_what_it_spent() {
     let parser = parser_with_limit("10");

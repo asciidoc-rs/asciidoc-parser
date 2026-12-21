@@ -119,7 +119,7 @@ fn xref_target_and_derived(
 ) -> Option<(String, Option<DerivedReference>)> {
     Some(match interpret_xref_target(raw_target, macro_form) {
         XrefTarget::SameDocument(id) if id.is_empty() => {
-            (id, Some(this_document_reference(parser)))
+            (id, Some(this_document_reference(root, parser)))
         }
 
         XrefTarget::SameDocument(id) => (id, None),
@@ -136,7 +136,7 @@ fn xref_target_and_derived(
         {
             match fragment {
                 Some(fragment) => (fragment, None),
-                None => (String::new(), Some(this_document_reference(parser))),
+                None => (String::new(), Some(this_document_reference(root, parser))),
             }
         }
 

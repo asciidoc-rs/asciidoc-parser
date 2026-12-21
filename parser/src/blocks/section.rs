@@ -7,14 +7,13 @@ use crate::{
     attributes::Attrlist,
     blocks::{
         Block, ChildBlocks, CommonMetadata, ContentModel, IsBlock, IsBlockSealed,
-        block::apply_reftext_subs,
         list_item_marker::to_roman_numeral_upper,
         metadata::{BlockMetadata, MetadataContext},
         parse_utils::parse_blocks_until,
     },
     content::{
-        Content, DeferredParts, SubstitutionGroup, inline_builder::fold_reference_text,
-        substitute_attributes_in_reftext,
+        Content, DeferredParts, SubstitutionGroup, apply_reftext_subs,
+        inline_builder::fold_reference_text, substitute_attributes_in_reftext,
     },
     document::{Attribute, InterpretedValue, RefType, title_freeze},
     inlines::InlineNode,
@@ -474,7 +473,11 @@ impl<'src> SectionBlock<'src> {
         // it competes with the attribute alone. The other two keep the order
         // of `Block::block_reftext`. An explicit reftext takes the reftext
         // substitutions as it does there (see `apply_reftext_subs`); the
-        // title's reference text is already substituted.
+        // title's reference text is already substituted. A warning those
+        // substitutions raise is reported at the section's metadata and
+        // heading, as a duplicate ID is below.
+        let heading_source = metadata.source.trim_remainder(level_and_title.after);
+
         let reftext: CowStr<'_> = embedded_reftext
             .as_deref()
             .or_else(|| {
@@ -486,7 +489,7 @@ impl<'src> SectionBlock<'src> {
             .or(anchor_reftext.as_deref())
             .map_or_else(
                 || CowStr::from(title_reftext.as_str()),
-                |explicit| CowStr::from(apply_reftext_subs(explicit, parser)),
+                |explicit| CowStr::from(apply_reftext_subs(explicit, heading_source, parser)),
             );
 
         // Whether a `manual_id` above was actually registered to *this*
@@ -524,7 +527,7 @@ impl<'src> SectionBlock<'src> {
                     }
                     Err(_duplicate_error) => {
                         warnings.push(Warning::new(
-                            metadata.source.trim_remainder(level_and_title.after),
+                            heading_source,
                             WarningKind::DuplicateId {
                                 id: manual_id.to_string(),
                             },
@@ -3954,6 +3957,64 @@ mod tests {
         let entry = catalog.entry("_section_title");
         assert!(entry.is_some());
         assert_eq!(entry.unwrap().reftext, Some("Section Title".to_string()));
+    }
+
+    // Each expected reference text in the four tests below is the link text
+    // Asciidoctor 2.0.26 gives a cross reference to the section.
+
+    #[test]
+    fn section_reftext_attribute_takes_the_reftext_substitutions() {
+        // An explicit reference text is source text: special characters,
+        // quotes, and replacements are applied before it is registered.
+        let document =
+            Parser::default().parse("[reftext=\"Ref *Text* & <x> (C)\"]\n== Section Title");
+
+        assert_eq!(
+            document
+                .catalog()
+                .entry("_section_title")
+                .unwrap()
+                .reftext
+                .as_deref(),
+            Some("Ref <strong>Text</strong> &amp; &lt;x&gt; &#169;")
+        );
+    }
+
+    #[test]
+    fn section_block_anchor_reftext_takes_the_reftext_substitutions() {
+        let document = Parser::default().parse("[[s1,Ref *Text* & <x> (C)]]\n== Section Title");
+
+        assert_eq!(
+            document.catalog().entry("s1").unwrap().reftext.as_deref(),
+            Some("Ref <strong>Text</strong> &amp; &lt;x&gt; &#169;")
+        );
+    }
+
+    #[test]
+    fn section_embedded_anchor_reftext_takes_the_reftext_substitutions() {
+        let document = Parser::default().parse("== Section Title [[s1,Ref *Text* & <x> (C)]]");
+
+        assert_eq!(
+            document.catalog().entry("s1").unwrap().reftext.as_deref(),
+            Some("Ref <strong>Text</strong> &amp; &lt;x&gt; &#169;")
+        );
+    }
+
+    #[test]
+    fn section_title_used_as_reftext_is_not_substituted_again() {
+        // With no explicit reference text the title names the section. It is
+        // rendered already, and escaping it again would break it.
+        let document = Parser::default().parse("== Section *Title* & <x> (C)");
+
+        assert_eq!(
+            document
+                .catalog()
+                .entry("_section_title_x")
+                .unwrap()
+                .reftext
+                .as_deref(),
+            Some("Section <strong>Title</strong> &amp; &lt;x&gt; &#169;")
+        );
     }
 
     /// A reftext in an anchor embedded at the end of a section title

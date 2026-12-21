@@ -2098,3 +2098,45 @@ fn explicit_reftext_takes_the_reftext_substitutions() {
         Some("Input &amp; Output")
     );
 }
+
+#[test]
+fn explicit_reftext_substitution_reports_a_missing_attribute_once() {
+    // The block's attribute list reports the missing attribute where it is
+    // written. Applying the reftext substitutions then parses the attributed
+    // quote's own attribute list, which names it again — at an offset into the
+    // reference text, which is no position in the document. That second
+    // report is discarded. (Asciidoctor repeats its warning every time the
+    // reference text is shown; it has no location to get wrong.)
+    let doc = Parser::default()
+        .with_intrinsic_attribute(
+            "attribute-missing",
+            "warn",
+            crate::parser::ModificationContext::Anywhere,
+        )
+        .parse(concat!(
+            "= Doc\n",
+            "\n",
+            "[#p1,reftext=\"Ref [.{missing}]#styled#\"]\n",
+            "Para one.\n",
+            "\n",
+            "see <<p1>> and <<p1>>\n",
+        ));
+
+    assert_eq!(
+        doc.catalog().entry("p1").unwrap().reftext.as_deref(),
+        Some(r#"Ref <span class="{missing}">styled</span>"#)
+    );
+
+    let warnings: Vec<_> = doc.warnings().collect();
+
+    assert_eq!(warnings.len(), 1);
+
+    assert_eq!(
+        warnings[0].kind,
+        crate::warnings::WarningKind::SkippingReferenceToMissingAttribute {
+            name: "missing".to_string()
+        }
+    );
+
+    assert_eq!(warnings[0].location.line(), 3);
+}

@@ -3146,6 +3146,374 @@ fn unescapes_square_bracket_in_reftext_used_by_xref() {
     );
 }
 
+// The tests from here to the next `non_normative!` go beyond the Ruby suite,
+// whose reference texts are all plain text. They pin what a cross reference
+// shows when an explicit reference text holds markup, special characters, or
+// replacements: Asciidoctor applies the reftext substitutions (special
+// characters, quotes, replacements — `REFTEXT_SUBS`) to it wherever it is
+// displayed. Each expected value is what Asciidoctor 2.0.26 gives the same
+// input.
+
+#[test]
+fn xref_should_apply_reftext_substitutions_to_reftext_attribute_of_section() {
+    // Macros are not among the substitutions, so the URL stays text.
+    let doc = Parser::default().parse(concat!(
+        "= Doc\n",
+        "\n",
+        "[#s1,reftext=\"Ref *Text* & <x> https://example.org\"]\n",
+        "== Sect\n",
+        "\n",
+        "see <<s1>>",
+    ));
+
+    assert_eq!(
+        rendered_paragraphs(&doc),
+        [
+            r##"see <a href="#s1">Ref <strong>Text</strong> &amp; &lt;x&gt; https://example.org</a>"##
+        ]
+    );
+}
+
+#[test]
+fn xref_should_apply_reftext_substitutions_to_reftext_of_block_anchor_on_section() {
+    let doc = Parser::default().parse("= Doc\n\n[[s1,Ref *Text* & <x>]]\n== Sect\n\nsee <<s1>>");
+
+    assert_eq!(
+        rendered_paragraphs(&doc),
+        [r##"see <a href="#s1">Ref <strong>Text</strong> &amp; &lt;x&gt;</a>"##]
+    );
+}
+
+#[test]
+fn xref_should_apply_reftext_substitutions_to_reftext_attribute_of_paragraph() {
+    let doc = Parser::default()
+        .parse("= Doc\n\n[#p1,reftext=\"Ref *Text* & <x>\"]\nA para.\n\nsee <<p1>>");
+
+    assert_eq!(
+        rendered_paragraphs(&doc),
+        [
+            "A para.",
+            r##"see <a href="#p1">Ref <strong>Text</strong> &amp; &lt;x&gt;</a>"##
+        ]
+    );
+}
+
+#[test]
+fn xref_should_apply_reftext_substitutions_to_reftext_of_document() {
+    // A `reftext` attribute above the document title.
+    let doc = Parser::default()
+        .parse("[#docid,reftext=\"Ref *Text* & <x>\"]\n= Doc *Title*\n\nsee <<docid>>");
+
+    assert_eq!(
+        rendered_paragraphs(&doc),
+        [r##"see <a href="#docid">Ref <strong>Text</strong> &amp; &lt;x&gt;</a>"##]
+    );
+
+    // The reftext of a block anchor above the document title.
+    let doc = Parser::default().parse("[[docid,Ref *Text* & <x>]]\n= Doc *Title*\n\nsee <<docid>>");
+
+    assert_eq!(
+        rendered_paragraphs(&doc),
+        [r##"see <a href="#docid">Ref <strong>Text</strong> &amp; &lt;x&gt;</a>"##]
+    );
+}
+
+#[test]
+fn xref_should_apply_reftext_substitutions_to_reftext_of_document_set_by_attribute_entry() {
+    // The header substitutions have already escaped the special characters of
+    // an attribute entry's value. They are not escaped a second time.
+    let doc = Parser::default()
+        .parse("[#docid]\n= Doc *Title*\n:reftext: Ref *Text* & <x>\n\nsee <<docid>>");
+
+    assert_eq!(
+        rendered_paragraphs(&doc),
+        [r##"see <a href="#docid">Ref <strong>Text</strong> &amp; &lt;x&gt;</a>"##]
+    );
+
+    // A character reference the author wrote in the entry was escaped by
+    // those header substitutions, and stays escaped once, as in Asciidoctor.
+    let doc = Parser::default().parse(concat!(
+        "[#docid]\n",
+        "= Doc *Title*\n",
+        ":reftext: A &amp; B &#169; <x> \"`q`\"\n",
+        "\n",
+        "see <<docid>>",
+    ));
+
+    assert_eq!(
+        rendered_paragraphs(&doc),
+        [r##"see <a href="#docid">A &amp;amp; B &amp;#169; &lt;x&gt; &#8220;q&#8221;</a>"##]
+    );
+}
+
+#[test]
+fn xref_should_apply_reftext_substitutions_to_reftext_of_document_in_asciidoc_table_cell() {
+    // The header of an AsciiDoc table cell is a document header too, and its
+    // ID is registered the same way.
+    let doc = Parser::default().parse(concat!(
+        "= Outer Doc\n",
+        "\n",
+        "|===\n",
+        "a|\n",
+        "[#inner,reftext=\"Inner *Ref* & <i>\"]\n",
+        "= Inner *Title*\n",
+        "\n",
+        "in cell: <<inner>>\n",
+        "|===\n",
+        "\n",
+        "outside: <<inner>>",
+    ));
+
+    assert_eq!(
+        rendered_paragraphs(&doc),
+        [r##"outside: <a href="#inner">Inner <strong>Ref</strong> &amp; &lt;i&gt;</a>"##]
+    );
+
+    // A cell whose header sets no `reftext` holds the enclosing document's
+    // `reftext` attribute, so that is what names the cell's ID — in
+    // Asciidoctor as well.
+    let doc = Parser::default().parse(concat!(
+        "[#outer,reftext=\"Outer *Ref* & <o>\"]\n",
+        "= Outer Doc\n",
+        "\n",
+        "|===\n",
+        "a|\n",
+        "[#inner]\n",
+        "= Inner *Title*\n",
+        "\n",
+        "in cell: <<inner>>, <<outer>>\n",
+        "|===\n",
+        "\n",
+        "outside: <<inner>>, <<outer>>",
+    ));
+
+    assert_eq!(
+        rendered_paragraphs(&doc),
+        [concat!(
+            r##"outside: <a href="#inner">Outer <strong>Ref</strong> &amp; &lt;o&gt;</a>, "##,
+            r##"<a href="#outer">Outer <strong>Ref</strong> &amp; &lt;o&gt;</a>"##,
+        )]
+    );
+}
+
+#[test]
+fn xref_should_apply_replacements_but_not_macros_to_reftext_of_document() {
+    let doc = Parser::default()
+        .parse("[#docid,reftext=\"Ref (C) -- Text... a -> b\"]\n= Doc *Title*\n\nsee <<docid>>");
+
+    assert_eq!(
+        rendered_paragraphs(&doc),
+        [
+            r##"see <a href="#docid">Ref &#169;&#8201;&#8212;&#8201;Text&#8230;&#8203; a &#8594; b</a>"##
+        ]
+    );
+
+    // A URL and the macros stay as written. The special characters inside the
+    // passthrough macro are escaped like any others.
+    let doc = Parser::default().parse(concat!(
+        "[#docid,reftext=\"See https://example.org and image:a.png[] and kbd:[F1] and pass:[<b>x</b>]\"]\n",
+        "= Doc *Title*\n",
+        "\n",
+        "see <<docid>>",
+    ));
+
+    assert_eq!(
+        rendered_paragraphs(&doc),
+        [
+            r##"see <a href="#docid">See https://example.org and image:a.png[] and kbd:[F1] and pass:[&lt;b&gt;x&lt;/b&gt;]</a>"##
+        ]
+    );
+
+    // Plain text is shown as it is.
+    let doc = Parser::default()
+        .parse("[#docid,reftext=\"Plain Ref Text\"]\n= Doc *Title*\n\nsee <<docid>>");
+
+    assert_eq!(
+        rendered_paragraphs(&doc),
+        [r##"see <a href="#docid">Plain Ref Text</a>"##]
+    );
+}
+
+#[test]
+fn xref_should_not_apply_reftext_substitutions_to_reftext_of_inline_anchor_twice() {
+    // An inline anchor's reference text is read out of its paragraph's
+    // content, which the paragraph's own substitutions have already covered.
+    let doc = Parser::default()
+        .parse("= Doc\n\nAn [[in1,Ref *Text* & <x>]]inline anchor.\n\nsee <<in1>>");
+
+    assert_eq!(
+        rendered_paragraphs(&doc),
+        [
+            r#"An <a id="in1"></a>inline anchor."#,
+            r##"see <a href="#in1">Ref <strong>Text</strong> &amp; &lt;x&gt;</a>"##
+        ]
+    );
+}
+
+#[test]
+fn xref_should_not_apply_reftext_substitutions_to_title_used_as_link_text() {
+    // A target with no explicit reference text is named by its title, which
+    // is rendered already. Escaping its markup again would break it.
+    let doc = Parser::default().parse("= Doc\n\n== Sect *Title* & <x>\n\nsee <<_sect_title_x>>");
+
+    assert_eq!(
+        rendered_paragraphs(&doc),
+        [r##"see <a href="#_sect_title_x">Sect <strong>Title</strong> &amp; &lt;x&gt;</a>"##]
+    );
+
+    // The same holds for the document's own title.
+    let doc = Parser::default().parse("[#docid]\n= Doc *Title* & <x>\n\nsee <<docid>>");
+
+    assert_eq!(
+        rendered_paragraphs(&doc),
+        [r##"see <a href="#docid">Doc <strong>Title</strong> &amp; &lt;x&gt;</a>"##]
+    );
+}
+
+#[test]
+fn natural_xref_should_match_reftext_with_reftext_substitutions_applied() {
+    // Asciidoctor looks a natural cross reference up by the converted
+    // reference text of each target, and the reference's own text has been
+    // through the same special characters and replacements by then.
+    let doc = Parser::default().parse(concat!(
+        "[#s1,reftext=\"Tom & Jerry\"]\n",
+        "== Sect\n",
+        "\n",
+        "[#s2,reftext=\"A -- B (C)\"]\n",
+        "== Other\n",
+        "\n",
+        "see <<Tom & Jerry>>, xref:Tom & Jerry[] and <<A -- B (C)>>",
+    ));
+
+    assert_eq!(
+        rendered_paragraphs(&doc),
+        [concat!(
+            r##"see <a href="#s1">Tom &amp; Jerry</a>, "##,
+            r##"<a href="#s1">Tom &amp; Jerry</a> "##,
+            r##"and <a href="#s2">A&#8201;&#8212;&#8201;B &#169;</a>"##,
+        )]
+    );
+}
+
+#[test]
+fn natural_xref_should_match_reftext_of_document_with_reftext_substitutions_applied() {
+    // The document's reference text replaces its title in the lookup, so the
+    // title no longer finds it.
+    let doc = Parser::default().parse(concat!(
+        "[#docid,reftext=\"Tom & Jerry -- Show (C)\"]\n",
+        "= Doc *Title*\n",
+        "\n",
+        "see <<Tom & Jerry -- Show (C)>>\n",
+        "\n",
+        "see xref:Tom & Jerry -- Show (C)[]\n",
+        "\n",
+        "see <<Doc Title>>",
+    ));
+
+    assert_eq!(
+        rendered_paragraphs(&doc),
+        [
+            r##"see <a href="#docid">Tom &amp; Jerry&#8201;&#8212;&#8201;Show &#169;</a>"##,
+            r##"see <a href="#docid">Tom &amp; Jerry&#8201;&#8212;&#8201;Show &#169;</a>"##,
+            r##"see <a href="#Doc Title">[Doc Title]</a>"##,
+        ]
+    );
+}
+
+#[test]
+fn xrefstyle_should_not_apply_to_explicit_reftext_of_section_or_document() {
+    // An explicit reference text is shown as it is (substituted) whatever the
+    // `xrefstyle`; only the section named by its title takes the style.
+    let source = concat!(
+        "[#docid,reftext=\"Doc *Ref* & <x>\"]\n",
+        "= Doc\n",
+        ":sectnums:\n",
+        "\n",
+        "[#s1,reftext=\"Ref *Text* & <x>\"]\n",
+        "== Sect\n",
+        "\n",
+        "[#s2]\n",
+        "== Plain *Sect*\n",
+        "\n",
+        "see <<docid>>, <<s1>> and <<s2>>",
+    );
+
+    let explicit = concat!(
+        r##"see <a href="#docid">Doc <strong>Ref</strong> &amp; &lt;x&gt;</a>, "##,
+        r##"<a href="#s1">Ref <strong>Text</strong> &amp; &lt;x&gt;</a> and "##,
+    );
+
+    for (xrefstyle, by_title) in [
+        (None, r##"<a href="#s2">Plain <strong>Sect</strong></a>"##),
+        (
+            Some("full"),
+            r##"<a href="#s2">Section 2, &#8220;Plain <strong>Sect</strong>&#8221;</a>"##,
+        ),
+        (Some("short"), r##"<a href="#s2">Section 2</a>"##),
+        (
+            Some("basic"),
+            r##"<a href="#s2">Plain <strong>Sect</strong></a>"##,
+        ),
+    ] {
+        let doc = match xrefstyle {
+            Some(style) => doc_with(source, &[("xrefstyle", style)]),
+            None => Parser::default().parse(source),
+        };
+
+        assert_eq!(
+            rendered_paragraphs(&doc),
+            [format!("{explicit}{by_title}")],
+            "xrefstyle: {xrefstyle:?}"
+        );
+    }
+}
+
+#[test]
+fn xrefstyle_should_not_apply_to_explicit_reftext_of_captioned_block() {
+    let doc = doc_with(
+        concat!(
+            "= Doc\n",
+            "\n",
+            ".Table Title\n",
+            "[#t1,reftext=\"Tbl *Ref* & <x>\"]\n",
+            "|===\n",
+            "|a\n",
+            "|===\n",
+            "\n",
+            ".Fig Title\n",
+            "[#f1,reftext=\"Fig *Ref* -- (C)\"]\n",
+            "image::a.png[]\n",
+            "\n",
+            ".Fig Two\n",
+            "image::b.png[id=f2,reftext=\"Macro *Ref* & <y>\"]\n",
+            "\n",
+            ".Fig *Three*\n",
+            "[#f3]\n",
+            "image::c.png[]\n",
+            "\n",
+            ".Listing Title\n",
+            "[[l1,Lst *Ref* & <z>]]\n",
+            "----\n",
+            "code\n",
+            "----\n",
+            "\n",
+            "see <<t1>>, <<f1>>, <<f2>>, <<f3>>, <<l1>>",
+        ),
+        &[("xrefstyle", "full")],
+    );
+
+    assert_eq!(
+        rendered_paragraphs(&doc),
+        [concat!(
+            r##"see <a href="#t1">Tbl <strong>Ref</strong> &amp; &lt;x&gt;</a>, "##,
+            r##"<a href="#f1">Fig <strong>Ref</strong>&#8201;&#8212;&#8201;&#169;</a>, "##,
+            r##"<a href="#f2">Macro <strong>Ref</strong> &amp; &lt;y&gt;</a>, "##,
+            r##"<a href="#f3">Figure 3, &#8220;Fig <strong>Three</strong>&#8221;</a>, "##,
+            r##"<a href="#l1">Lst <strong>Ref</strong> &amp; &lt;z&gt;</a>"##,
+        )]
+    );
+}
+
 // Ruby-internal API: manually seeds a ref via `doc.register` /
 // `Asciidoctor::Inline.new`, which this crate does not expose.
 non_normative!(
