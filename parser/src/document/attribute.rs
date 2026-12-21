@@ -7,6 +7,7 @@ use crate::{
     attributes::Attrlist,
     blocks::{ContentModel, IsBlock, IsBlockSealed},
     content::{Content, SubstitutionGroup},
+    parser::{preprocessor::ruby_to_i, remap_attr_name},
     span::MatchedItem,
     strings::CowStr,
 };
@@ -142,7 +143,7 @@ impl<'src> Attribute<'src> {
         let value = match value_source {
             _ if unset => InterpretedValue::Unset,
             None => InterpretedValue::Set,
-            Some(raw_value) => InterpretedValue::from_raw_value(&raw_value, parser),
+            Some(raw_value) => InterpretedValue::from_raw_value(&name, &raw_value, parser),
         };
 
         let source = source.trim_remainder(after);
@@ -183,9 +184,65 @@ impl<'src> Attribute<'src> {
     }
 
     /// Return the attribute's interpolated value.
+    ///
+    /// The one value that is not interpolated is a relative `leveloffset`
+    /// (one written with a leading `+` or `-`): it is kept as written, with
+    /// any line continuations joined, because the offset it produces is
+    /// computed from that text and not from a substituted one.
     pub fn value(&self) -> &InterpretedValue {
         &self.value
     }
+
+    /// The signed change in `leveloffset` this entry makes, if it assigns a
+    /// relative `leveloffset` (`+N` / `-N`); `None` for any other entry,
+    /// including an absolute `leveloffset`.
+    ///
+    /// Asciidoctor's `Parser.store_attribute` decides whether a `leveloffset`
+    /// is relative, and reads its delta, from the entry's value **as
+    /// written** (after joining line continuations), before
+    /// `Document#set_attribute` applies the header substitutions. So the sign
+    /// must be literal: `{sp}+1` or `pass:[+1]` is an absolute value, which the
+    /// substitutions then turn into one that merely looks signed. The delta is
+    /// what Ruby's `String#to_i` reads from the text after the sign, so an
+    /// attribute reference there is never resolved: `+{one}` adds `0`, as
+    /// does `+x`. Such an entry's [`value`](Self::value) is that text,
+    /// unsubstituted.
+    ///
+    /// A delta beyond the range of `i64` saturates, as
+    /// [`ruby_to_i`] does.
+    pub(crate) fn relative_leveloffset(&self) -> Option<i64> {
+        // The test reads the value as written, never the stored value: an
+        // absolute `{plus}1` is stored as `+1`.
+        let raw_value = self.value_source?.data();
+        if !is_relative_leveloffset(self.name.data(), raw_value) {
+            return None;
+        }
+
+        // The delta, though, is read from the value with its continuations
+        // joined, as Asciidoctor reads it: `+ \` continued by `1` is `+ 1`, a
+        // delta of 1.
+        let folded = fold_continuation_value(raw_value);
+        let value = folded.as_deref().unwrap_or(raw_value);
+
+        let (sign, delta) = value.split_at(1);
+        let delta = ruby_to_i(delta);
+
+        Some(if sign == "-" {
+            delta.saturating_neg()
+        } else {
+            delta
+        })
+    }
+}
+
+/// Whether an attribute entry whose name and value are written as `name` and
+/// `value` assigns a relative `leveloffset`: one whose value, as written,
+/// begins with `+` or `-` (see [`Attribute::relative_leveloffset`]).
+///
+/// The sign is tested first, so the far more common entry that does not begin
+/// with one is rejected without sanitizing its name.
+fn is_relative_leveloffset(name: &str, value: &str) -> bool {
+    value.starts_with(['+', '-']) && remap_attr_name(name) == "leveloffset"
 }
 
 impl<'src> HasSpan<'src> for Attribute<'src> {
@@ -259,7 +316,18 @@ impl std::fmt::Debug for InterpretedValue {
 }
 
 impl InterpretedValue {
-    fn from_raw_value(raw_value: &Span<'_>, parser: &Parser) -> Self {
+    fn from_raw_value(name: &Span<'_>, raw_value: &Span<'_>, parser: &Parser) -> Self {
+        // A relative `leveloffset` is resolved from its value as written, and
+        // Asciidoctor never substitutes that value (see
+        // [`Attribute::relative_leveloffset`]). Leaving it alone here is what
+        // keeps its references from having any effect at all: a
+        // `{counter:…}` in it is not advanced, and a missing one is not
+        // reported.
+        if is_relative_leveloffset(name.data(), raw_value.data()) {
+            let folded = fold_continuation_value(raw_value.data());
+            return InterpretedValue::Value(folded.unwrap_or_else(|| raw_value.data().to_owned()));
+        }
+
         let mut content = Content::from_span(*raw_value);
 
         // Fold any soft-wrap (`\`) or legacy (`+`) line continuation. When
@@ -1671,5 +1739,37 @@ mod tests {
                 offset: 14,
             },
         );
+    }
+
+    #[test]
+    fn relative_leveloffset_value_is_kept_as_written() {
+        // A relative `leveloffset` is resolved from its value as written, so
+        // the value is not substituted: the reference survives. Its
+        // continuation lines are still joined.
+        let parser =
+            Parser::default().with_intrinsic_attribute("one", "1", ModificationContext::Anywhere);
+
+        for (src, value, delta) in [
+            (":leveloffset: +{one}", "+{one}", 0),
+            (":LevelOffset: -2 \\\n3", "-2 3", -2),
+        ] {
+            let attr = crate::document::Attribute::parse(crate::Span::new(src), &parser)
+                .unwrap()
+                .item;
+
+            assert_eq!(attr.value().as_str(), Some(value), "{src:?}");
+            assert_eq!(attr.relative_leveloffset(), Some(delta), "{src:?}");
+        }
+
+        // Neither an absolute `leveloffset` nor another attribute's signed
+        // value is relative, and both are substituted as usual.
+        for (src, value) in [(":leveloffset: {sp}+1", " +1"), (":other: +{one}", "+1")] {
+            let attr = crate::document::Attribute::parse(crate::Span::new(src), &parser)
+                .unwrap()
+                .item;
+
+            assert_eq!(attr.value().as_str(), Some(value), "{src:?}");
+            assert_eq!(attr.relative_leveloffset(), None, "{src:?}");
+        }
     }
 }

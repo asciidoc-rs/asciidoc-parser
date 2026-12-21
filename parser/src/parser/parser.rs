@@ -1522,11 +1522,12 @@ impl Parser {
     /// the `:leveloffset:` attribute entry). Relative assignments (`+N` / `-N`)
     /// are resolved to an absolute value when the attribute is set (see
     /// [`resolve_leveloffset_assignment`](Self::resolve_leveloffset_assignment)),
-    /// so the stored value is always a plain integer; a non-integer or unset
-    /// value yields an offset of `0`.
+    /// so the stored value of one is a plain integer. An absolute value is
+    /// stored as its substitutions leave it, and is read as Asciidoctor reads
+    /// it (see [`leveloffset_from_value`]); an unset value yields `0`.
     pub(crate) fn level_offset(&self) -> i32 {
         match &*self.attribute_value("leveloffset") {
-            InterpretedValue::Value(v) => v.trim().parse::<i32>().unwrap_or(0),
+            InterpretedValue::Value(v) => leveloffset_from_value(v),
             _ => 0,
         }
     }
@@ -1702,48 +1703,43 @@ impl Parser {
         InterpretedValue::Value(text)
     }
 
-    /// Resolves a `leveloffset` assignment value, converting a relative form
-    /// (`+N` / `-N`) into the absolute value it produces given the
-    /// `leveloffset` currently in effect. Absolute values, and values that
-    /// aren't a signed integer, are returned unchanged.
+    /// Resolves the `leveloffset` assignment `attr` makes, whose value (as
+    /// accepted for storage) is `value`, converting a relative form (`+N` /
+    /// `-N`) into the absolute value it produces given the `leveloffset`
+    /// currently in effect. An absolute value is returned unchanged.
     ///
     /// This mirrors Asciidoctor, where a relative `leveloffset` accumulates on
     /// top of the offset already in effect. That accumulation is what lets the
     /// offsets of nested includes compose: each `include::[leveloffset=+1]`
     /// (and its `:leveloffset: +1` wrapper) shifts headings one level further
     /// down relative to wherever the surrounding content already sits.
-    fn resolve_leveloffset_assignment(&self, value: InterpretedValue) -> InterpretedValue {
-        let InterpretedValue::Value(ref v) = value else {
+    ///
+    /// Whether the assignment is relative, and by how much, is decided by the
+    /// entry's value as written, not by `value`, which has been through the
+    /// header substitutions (see [`Attribute::relative_leveloffset`]). So
+    /// `{sp}+1` is the absolute value ` +1`, and `+{one}` adds `0`.
+    fn resolve_leveloffset_assignment(
+        &self,
+        attr: &Attribute<'_>,
+        value: InterpretedValue,
+    ) -> InterpretedValue {
+        let Some(delta) = attr.relative_leveloffset() else {
             return value;
         };
 
-        // Only a leading `+`/`-` marks a relative assignment; anything else
-        // (an absolute value, or a non-numeric value) is stored unchanged.
-        let trimmed = v.trim();
-        if !trimmed.starts_with(['+', '-']) {
-            return value;
-        }
-
-        // Parse the whole signed value as `i64` so the extreme relative delta
-        // `-2147483648` (whose magnitude exceeds `i32::MAX`) is still read as
-        // itself rather than failing and being stored as an absolute value.
-        match trimmed.parse::<i64>() {
-            // The running offset is a valid `i32`, so widening it to `i64`
-            // makes the accumulation itself infallible; `saturating_add` then
-            // guards the (already absurd) case of a delta near `i64::MIN/MAX`,
-            // and the result is clamped back into the `i32` the attribute
-            // stores. This keeps a pathological offset from overflowing —
-            // which would panic in debug builds and wrap in release builds —
-            // rather than imposing a real bound the syntax does not otherwise
-            // impose.
-            Ok(delta) => InterpretedValue::Value(
-                (self.level_offset() as i64)
-                    .saturating_add(delta)
-                    .clamp(i32::MIN as i64, i32::MAX as i64)
-                    .to_string(),
-            ),
-            Err(_) => value,
-        }
+        // The running offset is a valid `i32`, so widening it to `i64` makes
+        // the accumulation itself infallible; `saturating_add` then guards the
+        // (already absurd) case of a delta near `i64::MIN/MAX`, and the result
+        // is clamped back into the `i32` the attribute stores. This keeps a
+        // pathological offset from overflowing — which would panic in debug
+        // builds and wrap in release builds — rather than imposing a real bound
+        // the syntax does not otherwise impose.
+        InterpretedValue::Value(
+            (self.level_offset() as i64)
+                .saturating_add(delta)
+                .clamp(i32::MIN as i64, i32::MAX as i64)
+                .to_string(),
+        )
     }
 
     /// Resolves a `leveloffset` assignment (see
@@ -1751,26 +1747,27 @@ impl Parser {
     /// and, if the resulting absolute offset is so large or small that *every*
     /// heading would be shifted outside the supported 1..=5 section-level
     /// range, records a [`LeveloffsetExcludesAllHeadingLevels`] warning
-    /// against `span`.
+    /// against `attr`'s span.
     ///
     /// [`LeveloffsetExcludesAllHeadingLevels`]:
     /// crate::warnings::WarningKind::LeveloffsetExcludesAllHeadingLevels
     fn resolve_leveloffset_and_warn<'src>(
         &self,
+        attr: &Attribute<'src>,
         value: InterpretedValue,
-        span: Span<'src>,
         warnings: &mut Vec<Warning<'src>>,
     ) -> InterpretedValue {
-        let value = self.resolve_leveloffset_assignment(value);
+        let value = self.resolve_leveloffset_assignment(attr, value);
 
-        if let InterpretedValue::Value(ref v) = value
-            && let Ok(offset) = v.trim().parse::<i32>()
-            && !leveloffset_admits_any_heading(offset)
-        {
-            warnings.push(Warning::new(
-                span,
-                WarningKind::LeveloffsetExcludesAllHeadingLevels { offset },
-            ));
+        // The offset is read back as `level_offset` will read it.
+        if let InterpretedValue::Value(ref v) = value {
+            let offset = leveloffset_from_value(v);
+            if !leveloffset_admits_any_heading(offset) {
+                warnings.push(Warning::new(
+                    attr.span(),
+                    WarningKind::LeveloffsetExcludesAllHeadingLevels { offset },
+                ));
+            }
         }
 
         value
@@ -3305,7 +3302,7 @@ impl Parser {
         // stored attribute is always a plain integer, and warn if the result is
         // so extreme that no heading could ever land in the valid level range.
         if attr_name == "leveloffset" {
-            value = self.resolve_leveloffset_and_warn(value, attr.span(), warnings);
+            value = self.resolve_leveloffset_and_warn(attr, value, warnings);
         }
 
         // Cap the resolved value at `max-attribute-value-size` bytes (a no-op
@@ -3653,7 +3650,7 @@ impl Parser {
         // stored attribute is always a plain integer, and warn if the result is
         // so extreme that no heading could ever land in the valid level range.
         if attr_name == "leveloffset" {
-            value = self.resolve_leveloffset_and_warn(value, attr.span(), warnings);
+            value = self.resolve_leveloffset_and_warn(attr, value, warnings);
         }
 
         // Cap the resolved value at `max-attribute-value-size` bytes (a no-op
@@ -3996,6 +3993,16 @@ impl Parser {
                 }
         })
     }
+}
+
+/// Reads a stored `leveloffset` value as the offset it applies.
+///
+/// Asciidoctor reads the attribute with Ruby's `String#to_i` wherever it uses
+/// it, so an absolute value counts for its leading integer, if any: ` +1` (left
+/// by `{sp}+1`) is `1`, `1x` is `1` and `x` is `0`. A value beyond the range of
+/// `i32` is clamped to it.
+fn leveloffset_from_value(value: &str) -> i32 {
+    super::preprocessor::ruby_to_i(value).clamp(i32::MIN as i64, i32::MAX as i64) as i32
 }
 
 /// Whether a `leveloffset` of `offset` leaves at least one syntactic heading
