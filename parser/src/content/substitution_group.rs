@@ -288,6 +288,10 @@ impl SubstitutionGroup {
     /// - stores the tree, the extracted passthroughs, and a snapshot of the
     ///   document attributes back onto `content` for later re-folding.
     ///
+    /// The replay registers every inline anchor the content carries. A content
+    /// Asciidoctor never scans for one, such as a section or block title, goes
+    /// through [`apply_without_ids`](Self::apply_without_ids) instead.
+    ///
     /// Because registration is stateful, `build_for_group` is deliberately
     /// *not* the place any of this lives: many other call sites (rebuilding
     /// an attribute value's tree fragment, a passthrough's own body, a
@@ -303,6 +307,39 @@ impl SubstitutionGroup {
         attrlist: Option<&Attrlist<'src>>,
     ) {
         self.apply_inner(content, parser, attrlist, None, CatalogedAnchors::All);
+    }
+
+    /// [`apply`](Self::apply) for a content that Asciidoctor only
+    /// **converts**, which registers none of the ids it carries: an inline
+    /// anchor (`[[id]]`, `anchor:id[]`, one nested in a footnote) is rendered
+    /// and left out of the reference catalog, so it raises no duplicate-id
+    /// warning against an anchor of the same name elsewhere, and a
+    /// cross-reference to it is a possible invalid reference.
+    ///
+    /// Asciidoctor registers an inline anchor while it *parses* the few
+    /// contents it scans for one: a paragraph (`Parser.catalog_inline_anchors`)
+    /// and the *leading* anchor of a list item, a description-list term or a
+    /// table cell (`Parser.catalog_inline_anchor`). A section title (a
+    /// discrete heading's included), a block title, and a single-quoted value
+    /// in a block attribute list are none of those, and it only converts them,
+    /// so `== [[s]]Sec` followed by `[[s]]body` defines `s` once, in the body.
+    /// A section title's *trailing* `[[id]]` is the section's id, which the
+    /// section takes out of the title and registers itself.
+    ///
+    /// The content's images and links are still cataloged: Asciidoctor
+    /// catalogs those while it converts, and [`CatalogedAnchors::Nothing`]
+    /// withholds only the anchors. The document title builds its title on its
+    /// own rather than through this method, and commits the same share
+    /// through [`apply_asset_side_effects`] (`Header::parse`).
+    ///
+    /// [`apply_asset_side_effects`]: crate::content::inline_builder::apply_asset_side_effects
+    pub(crate) fn apply_without_ids<'src>(
+        &self,
+        content: &mut Content<'src>,
+        parser: &Parser,
+        attrlist: Option<&Attrlist<'src>>,
+    ) {
+        self.apply_inner(content, parser, attrlist, None, CatalogedAnchors::Nothing);
     }
 
     /// [`apply`](Self::apply) for a content that catalogs only some of its

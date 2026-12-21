@@ -1279,6 +1279,60 @@ mod tests {
     }
 
     #[test]
+    fn roll_back_forgets_only_ids_registered_after_the_checkpoint() {
+        // Pinned directly because no parse reaches it now: the only content a
+        // look-ahead substituted that could register an ID was a block title
+        // or a single-quoted attribute value, and neither registers one any
+        // more. That is unreachable by measurement, not by construction (see
+        // the note on this module's first test), so a look-ahead that one day
+        // does register an ID still has it withdrawn.
+        let mut catalog = Catalog::new();
+
+        catalog
+            .register_ref("before", Some("Shared"), RefType::Anchor)
+            .unwrap();
+        catalog.generate_and_register_unique_id("_sec", None, RefType::Section, "_");
+        catalog.generate_and_register_unique_id("_sec", None, RefType::Section, "_");
+        let checkpoint = catalog.checkpoint();
+
+        // An ID with a reference text of its own, one with none, and one
+        // whose reference text an earlier ID already claimed.
+        catalog
+            .register_ref("owned", Some("Owned"), RefType::Anchor)
+            .unwrap();
+        catalog
+            .register_ref("plain", None, RefType::Anchor)
+            .unwrap();
+        catalog
+            .register_ref("shared", Some("Shared"), RefType::Anchor)
+            .unwrap();
+
+        assert_eq!(
+            catalog.generate_and_register_unique_id("_sec", None, RefType::Section, "_"),
+            "_sec_3"
+        );
+
+        catalog.roll_back(checkpoint);
+
+        assert_eq!(
+            catalog.ids().collect::<Vec<_>>(),
+            ["_sec", "_sec_2", "before"]
+        );
+        assert_eq!(catalog.resolve_id("Owned"), None);
+
+        // The earlier ID keeps the reference text the later one shared.
+        assert_eq!(catalog.resolve_id("Shared"), Some("before"));
+
+        // An ID, and a suffix, forgotten by the roll-back can be claimed
+        // afresh.
+        assert!(catalog.register_ref("owned", None, RefType::Anchor).is_ok());
+        assert_eq!(
+            catalog.generate_and_register_unique_id("_sec", None, RefType::Section, "_"),
+            "_sec_3"
+        );
+    }
+
+    #[test]
     fn take_and_restore_footnotes_carry_the_id_index() {
         let mut catalog = Catalog::new();
         catalog.register_footnote(named_footnote("1", Some("outer")));

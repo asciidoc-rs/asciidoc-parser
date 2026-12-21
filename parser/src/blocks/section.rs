@@ -383,8 +383,18 @@ impl<'src> SectionBlock<'src> {
         // counters and attribute-expanded footnotes are
         // processed exactly once — which is what the sentinel pair this
         // replaces used to buy.
+        //
+        // The title registers none of its inline ids: Asciidoctor never scans
+        // a section title for an anchor, so `== [[s]]Sec` leaves `s` free for
+        // the body. See `SubstitutionGroup::apply_without_ids`. A trailing
+        // anchor, taken out of `title_span` above, is the section's own id and
+        // is registered below.
         let mut section_title = Content::from_span(title_span);
-        SubstitutionGroup::Title.apply(&mut section_title, parser, metadata.attrlist.as_ref());
+        SubstitutionGroup::Title.apply_without_ids(
+            &mut section_title,
+            parser,
+            metadata.attrlist.as_ref(),
+        );
 
         // A fully-owned snapshot of the title's own deferred cross-references,
         // registered below (once the section's final id is known) as a

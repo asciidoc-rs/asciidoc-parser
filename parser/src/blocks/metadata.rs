@@ -163,7 +163,7 @@ impl<'src> BlockMetadata<'src> {
     /// Collection stops at an attribute entry, so this never changes the
     /// parser's attributes. The title is not substituted: a look-ahead only
     /// needs to know whether there is one, and substituting it could register
-    /// an anchor or footnote. Any other change from evaluating the attribute
+    /// a footnote or an image. Any other change from evaluating the attribute
     /// list (such as advancing a `{counter:…}`) is undone before returning, so
     /// that it happens only once, when the lines are parsed for real.
     ///
@@ -451,13 +451,17 @@ impl<'src> BlockMetadata<'src> {
         // Determine the block title. A `.Title` line takes precedence; failing
         // that, a `title=` attribute in the block's attribute list supplies the
         // title (Asciidoctor treats the two as equivalent).
+        //
+        // Either way the title registers none of its inline ids, since
+        // Asciidoctor never scans a block title for an anchor (see
+        // `SubstitutionGroup::apply_without_ids`).
         let title: Option<Content<'src>> = match title_source.as_ref() {
             // A look-ahead only asks whether there is a title, so it is left
             // unsubstituted (see `BlockMetadata::parse`).
             Some(span) if mode == Mode::LookAhead => Some(Content::from_span(*span)),
             Some(span) => {
                 let mut content = Content::from_span(*span);
-                SubstitutionGroup::Normal.apply(&mut content, parser, None);
+                SubstitutionGroup::Normal.apply_without_ids(&mut content, parser, None);
                 Some(content)
             }
             None => attrlist.as_ref().and_then(Attrlist::title_attribute).map(
@@ -539,8 +543,10 @@ pub(crate) fn title_from_attribute<'src>(
     let rendered = if value_is_substituted {
         value.to_string()
     } else {
+        // A block title registers none of its inline ids (see
+        // `SubstitutionGroup::apply_without_ids`).
         let mut content = Content::from_span(Span::new(value));
-        SubstitutionGroup::Normal.apply(&mut content, parser, None);
+        SubstitutionGroup::Normal.apply_without_ids(&mut content, parser, None);
         content.rendered.into_string()
     };
 
