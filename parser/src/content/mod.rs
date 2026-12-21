@@ -7,7 +7,7 @@ mod content;
 pub use content::Content;
 pub(crate) use content::{
     DeferredParts, FootnoteDeferred, OwnedTitle, XrefSegment, XrefTemplatePiece,
-    fold_resolved_title, render_xref_template, resolved_destinations, sanitize_title,
+    render_xref_template, resolved_destinations, resolved_title_tree, sanitize_title,
 };
 use content::{render_xref_segment, xref_segment_from_node};
 

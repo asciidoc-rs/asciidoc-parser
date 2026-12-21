@@ -591,10 +591,17 @@ impl<'src> SectionBlock<'src> {
         // runs regardless of `will_auto_generate_id`. That eager conversion,
         // when there was one, is what a later demand gets. See
         // `document::title_freeze` (issue #1110).
+        //
+        // The same three facts — this section won `id`, nothing shadows its
+        // title as the reference text, and that title defers a
+        // cross-reference — are what make a reference to `id` show the
+        // heading as the post-parse pass resolves it, so they are recorded in
+        // the catalog too, keyed by the heading's source.
         if !has_explicit_reftext
             && let Some(id) = effective_id.as_deref()
             && let Some(recomputable_title) = recomputable_title
         {
+            parser.set_ref_title_reftext(id, title_span);
             title_freeze::register_recomputable_title(parser, id, recomputable_title);
 
             if let Some((resolution, freezable)) = converted_title {
@@ -904,19 +911,6 @@ impl<'src> SectionBlock<'src> {
                     .map(str::to_string)
             })
             .or_else(|| self.section_id.clone())
-    }
-
-    /// Returns `true` when the section's reference text comes from an explicit
-    /// `reftext` attribute or a `[[id,reftext]]` anchor reftext, rather than
-    /// from its title. Such a section's reference text does not change when its
-    /// title's cross-references resolve, so the title resolution pass does not
-    /// treat it as a recomputable target.
-    pub(crate) fn has_explicit_reftext(&self) -> bool {
-        self.meta
-            .attrlist()
-            .and_then(|attrlist| attrlist.named_attribute("reftext"))
-            .is_some()
-            || self.meta.anchor_reftext().is_some()
     }
 }
 
