@@ -14,7 +14,7 @@
 
 use crate::{
     Parser,
-    blocks::{Block, FindBlocks},
+    blocks::{Block, FindBlocks, IsBlock},
     document::RefType,
     warnings::WarningKind,
 };
@@ -355,6 +355,110 @@ fn a_phrase_id_leaves_the_id_free_for_a_later_anchor() {
             .map(|entry| entry.ref_type),
         Some(RefType::Anchor)
     );
+}
+
+/// Whether any block of `source` renders an anchor with the id `x`.
+fn renders_an_anchor_for_x(source: &str) -> bool {
+    Parser::default()
+        .parse(source)
+        .descendant_blocks()
+        .any(|block| {
+            block
+                .rendered_content()
+                .is_some_and(|rendered| rendered.contains("<a id=\"x\"></a>"))
+        })
+}
+
+#[test]
+fn an_anchor_spelled_in_a_passthrough_is_not_cataloged() {
+    // Asciidoctor 2.0.26 catalogs `x` for each of these and reports nothing,
+    // so its `<<x>>` renders `LBL`: `catalog_inline_anchors` scans the
+    // paragraph's raw lines before the passthroughs are extracted. But the
+    // passthrough renders `[[x,LBL]]` as text, so no element has the id, and
+    // the reference links to a fragment that does not exist. This crate
+    // catalogs only anchors that render, so it reports `<<x>>` and renders
+    // `[x]`. The readiness audit's `known-differences.md` records this as an
+    // Asciidoctor quirk.
+    let unresolved = (
+        None,
+        vec![WarningKind::PossibleInvalidReference {
+            target: "x".to_string(),
+        }],
+    );
+
+    for source in [
+        "a +[[x,LBL]]+ b",
+        "a ++[[x,LBL]]++ b",
+        "a +++[[x,LBL]]+++ b",
+        "a `+[[x,LBL]]+` b",
+        "a $$[[x,LBL]]$$ b",
+        "a pass:[ [[x,LBL]]] b",
+        "a +anchor:x[LBL]+ b",
+        // Any paragraph that Asciidoctor scans.
+        "NOTE: a +[[x,LBL]]+ b",
+        "* a\n+\nb +[[x,LBL]]+ c",
+    ] {
+        let source = format!("{source}\n\nsee <<x>>\n");
+
+        assert_eq!(reftext_and_warnings(&source), unresolved, "{source:?}");
+        assert!(!renders_an_anchor_for_x(&source), "{source:?}");
+    }
+
+    // Asciidoctor's scan misses these, so it reports `<<x>>` too. It takes a
+    // shorthand right after a `[` for the inner `[[x]]` of a `[[[x]]]`, and it
+    // never reads the text of a list item, a description or a table cell,
+    // where Asciidoctor looks for no more than a leading anchor.
+    for source in [
+        "a pass:[[[x,LBL]]] b",
+        "* a +[[x,LBL]]+ b",
+        "term:: a +[[x,LBL]]+ b",
+        "|===\n|a +[[x,LBL]]+ b\n|===",
+    ] {
+        let source = format!("{source}\n\nsee <<x>>\n");
+
+        assert_eq!(reftext_and_warnings(&source), unresolved, "{source:?}");
+        assert!(!renders_an_anchor_for_x(&source), "{source:?}");
+    }
+}
+
+#[test]
+fn an_anchor_spelled_in_a_passthrough_is_no_duplicate() {
+    // Asciidoctor 2.0.26 catalogs the passthrough's `x` first. It then logs
+    // `id assigned to anchor already in use: x` for the real anchor, in the
+    // same paragraph or a later one, and its `<<x>>` renders the passthrough's
+    // reference text, `P`. This crate catalogs only the real anchor, with its
+    // own reference text, and reports no duplicate.
+    for source in [
+        "a +[[x,P]]+ b [[x,LBL]]c\n\nsee <<x>>\n",
+        "a +[[x,P]]+ b\n\nc [[x,LBL]]d\n\nsee <<x>>\n",
+    ] {
+        assert_eq!(
+            reftext_and_warnings(source),
+            (Some("LBL".to_string()), vec![]),
+            "{source:?}"
+        );
+        assert!(renders_an_anchor_for_x(source), "{source:?}");
+    }
+}
+
+#[test]
+fn a_passthrough_spelling_an_id_lets_an_anchor_from_an_attribute_take_it() {
+    // An anchor that an attribute reference puts into the text is never
+    // cataloged (`attr-anchor-para` above). But here the scan finds `x` in the
+    // passthrough, and an anchor is matched to the ids the scan finds by id
+    // alone, so this crate catalogs the anchor `{a}` renders, `LBL`, with no
+    // warning. Asciidoctor 2.0.26 reports nothing either, and its `<<x>>`
+    // lands on that same anchor. But the entry it catalogs is the
+    // passthrough's text, so its `<<x>>` renders `P`. Matching each anchor to
+    // the one spelled where it is located would catalog nothing here and
+    // report `<<x>>`, as for `{a}` alone.
+    let source = ":a: [[x,LBL]]v\n\na +[[x,P]]+ b {a}\n\nsee <<x>>\n";
+
+    assert_eq!(
+        reftext_and_warnings(source),
+        (Some("LBL".to_string()), vec![])
+    );
+    assert!(renders_an_anchor_for_x(source));
 }
 
 #[test]
