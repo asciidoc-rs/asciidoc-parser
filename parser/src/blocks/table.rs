@@ -2408,7 +2408,7 @@ fn parse_asciidoc_cell_body<'src>(
     let header = Header::parse(content, parser);
     let body = header.item.after;
     warnings.extend(header.warnings);
-    let header = header.item.item;
+    let mut header = header.item.item;
 
     // As at the top level, the `title` attribute does not outlive the header.
     parser.remove_title_attribute();
@@ -2442,8 +2442,11 @@ fn parse_asciidoc_cell_body<'src>(
     // neither `showtitle` nor `notitle` is set — matching Asciidoctor, which
     // renders a nested cell document without an `<h1>` unless `showtitle` is
     // enabled.
+    //
+    // A shown title is kept as it was parsed, so that its cross-references
+    // are resolved with the rest of the cell's content.
     let title = if parser.resolve_show_title(false) {
-        header.title().map(str::to_owned)
+        header.take_title()
     } else {
         None
     };
@@ -2885,8 +2888,12 @@ impl<'src> AsciiDocCell<'src> {
     /// that title is shown; otherwise it is `None`.
     pub fn title(&self) -> Option<&str> {
         match &self.store {
-            CellStore::Borrowed(cell) => cell.title.as_deref(),
-            CellStore::Owned(cell) => cell.borrow_dependent().title.as_deref(),
+            CellStore::Borrowed(cell) => cell.title.as_ref().map(Content::rendered_str),
+            CellStore::Owned(cell) => cell
+                .borrow_dependent()
+                .title
+                .as_ref()
+                .map(Content::rendered_str),
         }
     }
 
@@ -3024,9 +3031,10 @@ impl<'src> AsciiDocCell<'src> {
         }
     }
 
-    /// Resolves any deferred cross-references in the cell's blocks and
-    /// footnotes. `source` is the enclosing cell's span, used to anchor
-    /// warnings raised from an [owned](CellStore::Owned) cell's private source.
+    /// Resolves any deferred cross-references in the cell's shown title, its
+    /// blocks and its footnotes. `source` is the enclosing cell's span, used to
+    /// anchor warnings raised from an [owned](CellStore::Owned) cell's private
+    /// source.
     fn resolve_references(
         &mut self,
         resolver: &dyn ReferenceResolver,
@@ -3043,6 +3051,10 @@ impl<'src> AsciiDocCell<'src> {
                 // footnote `1` must never be installed onto the document's
                 // footnote `1` — see `ReferenceWarnings::footnote_texts`.
                 let enclosing = warnings.take_footnote_texts();
+
+                if let Some(title) = &mut cell.title {
+                    title.resolve_references(resolver, renderer, warnings);
+                }
 
                 for block in &mut cell.blocks {
                     block.resolve_references(resolver, renderer, warnings);
@@ -3073,6 +3085,10 @@ impl<'src> AsciiDocCell<'src> {
                         // separately and then re-anchored to the cell's span in
                         // the document.
                         let mut owned_warnings = ReferenceWarnings::default();
+
+                        if let Some(title) = &mut dependent.title {
+                            title.resolve_references(resolver, renderer, &mut owned_warnings);
+                        }
 
                         for block in &mut dependent.blocks {
                             block.resolve_references(resolver, renderer, &mut owned_warnings);
@@ -3117,7 +3133,8 @@ impl<'src> AsciiDocCell<'src> {
 /// [`OwnedCell`]).
 #[derive(Clone, Debug, Eq, Hash, PartialEq)]
 struct CellDocument<'src> {
-    title: Option<String>,
+    /// The title of the cell's nested document, when it is shown.
+    title: Option<Content<'src>>,
     id: Option<String>,
     inline: bool,
     toc: TocConfig,

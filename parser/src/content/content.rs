@@ -455,8 +455,9 @@ impl<'src> Content<'src> {
     /// Called once, from
     /// [`SubstitutionGroup::apply`](crate::content::SubstitutionGroup),
     /// after the pipeline has run and the deferred cross-references (if any)
-    /// are known.
-    pub(super) fn set_render_snapshot(&mut self, snapshot: RenderSnapshot) {
+    /// are known, and in the same way from the document header's title build,
+    /// which folds its tree without that pass.
+    pub(crate) fn set_render_snapshot(&mut self, snapshot: RenderSnapshot) {
         self.render_snapshot = Some(Box::new(snapshot));
     }
 
@@ -781,7 +782,11 @@ impl<'src> Content<'src> {
     /// A cross-reference form the builder declines to recognize is simply not
     /// a cross-reference of this content — the documented-divergence reading
     /// every such form already has.
-    pub(super) fn set_tree_xrefs(
+    ///
+    /// Besides [`SubstitutionGroup::apply`](crate::content::SubstitutionGroup),
+    /// the document header's title build calls this, so that the title's
+    /// cross-references are resolved once the catalog is complete.
+    pub(crate) fn set_tree_xrefs(
         &mut self,
         tree: &[InlineNode<'src>],
         renderer: &dyn InlineRenderer,
@@ -871,7 +876,7 @@ impl<'src> Content<'src> {
         // section heading, whose inline nodes cannot cross the `'src`-erasing
         // hop — never reaches this per-content pass at all: titles are
         // resolved by the document-order title pass
-        // (`title_refs::resolve_title_references`), which splices its
+        // (`title_refs::TitlePass`), which splices its
         // template through `render_xref_template`.
         //
         // A content with deferred cross-references always has its tree

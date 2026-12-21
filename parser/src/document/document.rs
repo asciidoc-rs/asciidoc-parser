@@ -15,6 +15,7 @@ use crate::{
     document::{
         Author, Catalog, Docinfo, DocinfoLocation, Header, InterpretedValue, TocConfig, TocMode,
         title_freeze::FrozenTitles,
+        title_refs::{DocumentTitleResolver, TitlePass},
     },
     internal::{debug::DebugSliceReference, opaque_iter::opaque_slice_iter},
     parser::{
@@ -780,17 +781,43 @@ impl Document {
             let source = dependent.source;
             let mut warnings = ReferenceWarnings::default();
 
+            // Titles are resolved separately, in document order, so
+            // cross-references between titles (forward and circular)
+            // coordinate the way Asciidoctor's converts-once-and-caches model
+            // does. The document title comes first, ahead of the blocks, so
+            // that every reference that shows it shows it resolved: see
+            // `title_refs`' "The document title".
+            let mut titles = TitlePass::collect(
+                &dependent.header,
+                &mut dependent.blocks,
+                &dependent.frozen_titles,
+                &mut warnings,
+            );
+
+            titles.resolve_document_title(
+                &mut dependent.header,
+                &dependent.catalog,
+                resolver,
+                renderer,
+                &mut warnings,
+            );
+
+            // Every other reference that shows the document title is given
+            // the one just resolved.
+            let document_resolver =
+                DocumentTitleResolver::for_header(resolver, &dependent.header, &dependent.catalog);
+            let content_resolver: &dyn ReferenceResolver = match &document_resolver {
+                Some(document_resolver) => document_resolver,
+                None => resolver,
+            };
+
             for block in dependent.blocks.iter_mut() {
-                block.resolve_references(resolver, renderer, &mut warnings);
+                block.resolve_references(content_resolver, renderer, &mut warnings);
             }
 
-            // Section titles are resolved separately, in document order, so
-            // cross-references between titles (forward and circular) coordinate
-            // the way Asciidoctor's converts-once-and-caches model does.
-            crate::document::title_refs::resolve_title_references(
+            titles.finish(
                 &mut dependent.blocks,
                 &dependent.catalog,
-                &dependent.frozen_titles,
                 resolver,
                 renderer,
                 &mut warnings,
@@ -798,8 +825,8 @@ impl Document {
 
             // Footnote text is extracted out of block content, so its
             // cross-references are resolved here rather than by the block pass
-            // above. The host resolver does not alias the catalog, so the
-            // footnotes can be borrowed mutably in place.
+            // above. Neither resolver aliases the catalog, so the footnotes
+            // can be borrowed mutably in place.
             // The tree's answer for each footnote, folded by the content that
             // defines it during the block walk above. A footnote with an entry
             // here renders from its subtree; one without falls back to its
@@ -808,7 +835,13 @@ impl Document {
 
             for footnote in dependent.catalog.footnotes.iter_mut() {
                 let mine = folded.remove(&footnote.index);
-                footnote.resolve_references(resolver, renderer, &mut warnings, source, mine);
+                footnote.resolve_references(
+                    content_resolver,
+                    renderer,
+                    &mut warnings,
+                    source,
+                    mine,
+                );
             }
 
             replace_reference_warnings(&mut dependent.warnings, &mut warnings.doc);
@@ -837,17 +870,38 @@ impl Document {
             let mut footnotes = dependent.catalog.take_footnotes();
 
             let resolver = CatalogResolver::new(&dependent.catalog);
+
+            // The titles are resolved as in `resolve_references`: the
+            // document title first, then the blocks, then the other titles.
+            let mut titles = TitlePass::collect(
+                &dependent.header,
+                &mut dependent.blocks,
+                &dependent.frozen_titles,
+                &mut warnings,
+            );
+
+            titles.resolve_document_title(
+                &mut dependent.header,
+                &dependent.catalog,
+                &resolver,
+                renderer,
+                &mut warnings,
+            );
+
+            let document_resolver =
+                DocumentTitleResolver::for_header(&resolver, &dependent.header, &dependent.catalog);
+            let content_resolver: &dyn ReferenceResolver = match &document_resolver {
+                Some(document_resolver) => document_resolver,
+                None => &resolver,
+            };
+
             for block in dependent.blocks.iter_mut() {
-                block.resolve_references(&resolver, renderer, &mut warnings);
+                block.resolve_references(content_resolver, renderer, &mut warnings);
             }
 
-            // Section titles are resolved separately, in document order, so
-            // cross-references between titles (forward and circular) coordinate
-            // the way Asciidoctor's converts-once-and-caches model does.
-            crate::document::title_refs::resolve_title_references(
+            titles.finish(
                 &mut dependent.blocks,
                 &dependent.catalog,
-                &dependent.frozen_titles,
                 &resolver,
                 renderer,
                 &mut warnings,
@@ -861,7 +915,13 @@ impl Document {
 
             for footnote in footnotes.entries.iter_mut() {
                 let mine = folded.remove(&footnote.index);
-                footnote.resolve_references(&resolver, renderer, &mut warnings, source, mine);
+                footnote.resolve_references(
+                    content_resolver,
+                    renderer,
+                    &mut warnings,
+                    source,
+                    mine,
+                );
             }
 
             dependent.catalog.restore_footnotes(footnotes);
@@ -2516,6 +2576,630 @@ mod tests {
             assert_eq!(
                 doc.apply_substitutions(&parser, "{counter:step}", &SubstitutionGroup::Normal),
                 "1"
+            );
+        }
+    }
+
+    /// The document title takes part in both resolution passes: it is
+    /// resolved ahead of everything else, as a standalone conversion in
+    /// Asciidoctor converts it first, and every other reference that shows
+    /// it shows it resolved. The expected values are Asciidoctor 2.0.26's
+    /// (standalone conversion).
+    mod document_title_references {
+        #![allow(clippy::indexing_slicing)]
+        #![allow(clippy::panic)]
+
+        use std::collections::HashMap;
+
+        use crate::{
+            blocks::{Block, TableCellContent},
+            inlines::InlineNode,
+            parser::{
+                CatalogResolver, HtmlInlineRenderer, ReferenceResolver, ResolutionContext,
+                ResolvedReference,
+            },
+            tests::prelude::*,
+        };
+
+        /// The `(id, title)` of every section, in document order.
+        fn section_titles(doc: &crate::Document) -> Vec<(Option<&str>, &str)> {
+            all_sections(doc)
+                .into_iter()
+                .map(|section| (section.id(), section.section_title()))
+                .collect()
+        }
+
+        /// The first block in document order whose context is `context`,
+        /// recursing into nested blocks.
+        fn first_block<'a>(doc: &'a crate::Document, context: &str) -> &'a Block<'a> {
+            fn walk<'a>(
+                mut blocks: impl Iterator<Item = &'a Block<'a>>,
+                context: &str,
+            ) -> Option<&'a Block<'a>> {
+                blocks.find_map(|block| {
+                    if block.resolved_context().as_ref() == context {
+                        Some(block)
+                    } else {
+                        walk(block.child_blocks(), context)
+                    }
+                })
+            }
+
+            walk(doc.child_blocks(), context).unwrap()
+        }
+
+        /// The first AsciiDoc table cell's shown title and the rendered text
+        /// of its paragraphs.
+        fn first_cell(doc: &crate::Document) -> (Option<&str>, Vec<&str>) {
+            let Block::Table(table) = first_block(doc, "table") else {
+                panic!("expected a table");
+            };
+
+            let TableCellContent::AsciiDoc(cell) = table.body_rows()[0].cells()[0].content() else {
+                panic!("expected an AsciiDoc cell");
+            };
+
+            let paragraphs = cell
+                .blocks()
+                .iter()
+                .filter_map(Block::rendered_content)
+                .collect();
+
+            (cell.title(), paragraphs)
+        }
+
+        fn unresolved_targets(doc: &crate::Document) -> Vec<String> {
+            doc.warnings()
+                .filter_map(|warning| match &warning.kind {
+                    WarningKind::PossibleInvalidReference { target } => Some(target.clone()),
+                    _ => None,
+                })
+                .collect()
+        }
+
+        #[test]
+        fn a_reference_to_the_whole_document_shows_the_resolved_title() {
+            let doc =
+                Parser::default().parse("= Doc <<later>>\n\nSee <<#>>.\n\n[#later]\n== Later");
+
+            assert_eq!(
+                rendered_paragraphs(&doc),
+                [r##"See <a href="#">Doc Later</a>."##]
+            );
+            assert!(unresolved_targets(&doc).is_empty());
+        }
+
+        #[test]
+        fn a_reference_to_the_document_id_shows_the_resolved_title() {
+            let doc = Parser::default().parse(
+                "[#top]\n= Doc <<later>>\n\nSee xref:top[] and xref:top[Shown].\n\n[#later]\n== Later",
+            );
+
+            assert_eq!(
+                rendered_paragraphs(&doc),
+                [r##"See <a href="#top">Doc Later</a> and <a href="#top">Shown</a>."##]
+            );
+        }
+
+        #[test]
+        fn the_documents_reftext_is_shown_in_place_of_the_title() {
+            let doc = Parser::default()
+                .parse("[reftext=Ref]\n= Doc <<later>>\n\nSee <<#>>.\n\n[#later]\n== Later");
+
+            assert_eq!(
+                doc.header().title(),
+                Some(r##"Doc <a href="#later">Later</a>"##)
+            );
+            assert_eq!(rendered_paragraphs(&doc), [r##"See <a href="#">Ref</a>."##]);
+        }
+
+        #[test]
+        fn a_reference_to_the_document_keeps_the_resolved_title_markup() {
+            // As in Asciidoctor 2.0.26, the resolved title keeps its markup;
+            // only the anchors' tags are dropped.
+            let doc = Parser::default().parse(
+                "[#top]\n= *Bold* <<later>> https://example.org\n\nSee <<#>> and <<top>>.\n\n[#later]\n== Later",
+            );
+
+            assert_eq!(
+                rendered_paragraphs(&doc),
+                [concat!(
+                    r##"See <a href="#"><strong>Bold</strong> Later https://example.org</a>"##,
+                    r##" and <a href="#top"><strong>Bold</strong> Later https://example.org</a>."##,
+                )]
+            );
+        }
+
+        #[test]
+        fn a_title_entry_leaves_references_to_the_document_on_the_title() {
+            // The body is converted once the `title` attribute is gone, so a
+            // reference to the document, as a whole or by its ID, shows the
+            // header title.
+            let doc = Parser::default().parse(
+                "[#top]\n= Doc <<later>>\n:title: Over\n\nSee <<top>> and <<#>>.\n\n[#later]\n== Later",
+            );
+
+            assert_eq!(doc.doctitle(), Some("Over"));
+            assert_eq!(
+                rendered_paragraphs(&doc),
+                [r##"See <a href="#top">Doc Later</a> and <a href="#">Doc Later</a>."##]
+            );
+        }
+
+        #[test]
+        fn a_title_entry_keeps_a_generated_id_from_freezing_the_title() {
+            // While Asciidoctor parses the document, a reference to it shows
+            // the `title` attribute, so generating the heading's ID never
+            // converts the header title: it resolves once the catalog is
+            // complete, with no warning, as do the body's references. (The
+            // heading itself shows `Over` there, giving `_intro_over`; here a
+            // reference to the document shows its title at parse time too.)
+            for source in [
+                "[#top]\n= Doc <<later>>\n:title: Over\n\n== Intro <<top>>\n\nSee <<top>>.\n\n[#later]\n== Later",
+                "= Doc <<later>>\n:title: Over\n\n== Intro <<#>>\n\nSee <<#>>.\n\n[#later]\n== Later",
+            ] {
+                let doc = Parser::default().parse(source);
+
+                assert_eq!(
+                    doc.header().title(),
+                    Some(r##"Doc <a href="#later">Later</a>"##),
+                    "{source:?}"
+                );
+                assert_eq!(doc.doctitle(), Some("Over"));
+                assert_eq!(rendered_paragraphs(&doc).len(), 1);
+                assert!(rendered_paragraphs(&doc)[0].contains(">Doc Later</a>."));
+                assert!(unresolved_targets(&doc).is_empty());
+            }
+        }
+
+        #[test]
+        fn a_section_title_referencing_the_document_shows_the_resolved_title() {
+            let doc = Parser::default().parse(
+                "[#top]\n= Doc <<later>>\n\n[#intro]\n== Intro <<top>>\n\n[#later]\n== Later",
+            );
+
+            assert_eq!(
+                doc.header().title(),
+                Some(r##"Doc <a href="#later">Later</a>"##)
+            );
+            assert_eq!(
+                section_titles(&doc),
+                [
+                    (Some("intro"), r##"Intro <a href="#top">Doc Later</a>"##),
+                    (Some("later"), "Later"),
+                ]
+            );
+        }
+
+        #[test]
+        fn a_block_title_referencing_the_document_shows_the_resolved_title() {
+            let doc = Parser::default()
+                .parse("= Doc <<later>>\n\n.Block <<#>>\n====\nEx.\n====\n\n[#later]\n== Later");
+
+            let example = first_block(&doc, "example");
+
+            assert_eq!(
+                example.title(),
+                Some(r##"Block <a href="#">Doc Later</a>"##)
+            );
+        }
+
+        #[test]
+        fn a_footnote_referencing_the_document_shows_the_resolved_title() {
+            let doc = Parser::default()
+                .parse("= Doc <<later>>\n\nSee footnote:[In <<#>>.]\n\n[#later]\n== Later");
+
+            let footnotes = doc.catalog().footnotes();
+            assert_eq!(footnotes.len(), 1);
+            assert_eq!(footnotes[0].text, r##"In <a href="#">Doc Later</a>."##);
+        }
+
+        #[test]
+        fn a_cycle_through_the_document_id_is_bracketed() {
+            let doc = Parser::default().parse("[#top]\n= Doc <<s>>\n\n[#s]\n== Section <<top>>");
+
+            assert_eq!(
+                doc.header().title(),
+                Some(r##"Doc <a href="#s">Section [top]</a>"##)
+            );
+            assert_eq!(
+                section_titles(&doc),
+                [(Some("s"), r##"Section <a href="#top">[top]</a>"##)]
+            );
+        }
+
+        #[test]
+        fn a_cycle_through_the_whole_document_falls_back_to_top() {
+            let doc = Parser::default().parse("= Doc <<later>>\n\n[#later]\n== Later <<#>>");
+
+            assert_eq!(
+                doc.header().title(),
+                Some(r##"Doc <a href="#later">Later [^top]</a>"##)
+            );
+            assert_eq!(
+                doc.doctitle_sanitized().as_deref(),
+                Some("Doc Later [^top]")
+            );
+            assert_eq!(
+                section_titles(&doc),
+                [(Some("later"), r##"Later <a href="#">[^top]</a>"##)]
+            );
+        }
+
+        #[test]
+        fn a_section_id_generated_from_the_title_freezes_it() {
+            // The section's ID is generated while the document is parsed,
+            // which converts the document title before `later` is known, and
+            // while a reference's own text is being worked out, so its
+            // reference is bracketed. That conversion is the one that stands.
+            let doc =
+                Parser::default().parse("= Doc <<later>>\n\n== Intro <<#>>\n\n[#later]\n== Later");
+
+            assert_eq!(
+                doc.header().title(),
+                Some(r##"Doc <a href="#later">[later]</a>"##)
+            );
+            assert_eq!(doc.doctitle_sanitized().as_deref(), Some("Doc [later]"));
+            assert_eq!(
+                section_titles(&doc),
+                [
+                    (
+                        Some("_intro_doc_later"),
+                        r##"Intro <a href="#">Doc [later]</a>"##
+                    ),
+                    (Some("later"), "Later"),
+                ]
+            );
+            assert_eq!(unresolved_targets(&doc), ["later"]);
+        }
+
+        #[test]
+        fn a_section_id_generated_through_the_document_id_freezes_the_title() {
+            let doc = Parser::default()
+                .parse("[#top]\n= Doc <<later>>\n\n== Intro <<top>>\n\n[#later]\n== Later");
+
+            assert_eq!(
+                doc.header().title(),
+                Some(r##"Doc <a href="#later">[later]</a>"##)
+            );
+            assert_eq!(
+                section_titles(&doc),
+                [
+                    (
+                        Some("_intro_doc_later"),
+                        r##"Intro <a href="#top">Doc [later]</a>"##
+                    ),
+                    (Some("later"), "Later"),
+                ]
+            );
+            assert_eq!(unresolved_targets(&doc), ["later"]);
+        }
+
+        #[test]
+        fn a_frozen_title_keeps_a_known_target_bracketed_everywhere() {
+            let doc = Parser::default()
+                .parse("= Doc <<s1>>\n\n[#s1]\n== First\n\n== Intro <<#>>\n\nSee <<#>>.");
+
+            assert_eq!(
+                doc.header().title(),
+                Some(r##"Doc <a href="#s1">[s1]</a>"##)
+            );
+            assert_eq!(
+                section_titles(&doc),
+                [
+                    (Some("s1"), "First"),
+                    (Some("_intro_doc_s1"), r##"Intro <a href="#">Doc [s1]</a>"##),
+                ]
+            );
+            assert_eq!(
+                rendered_paragraphs(&doc),
+                [r##"See <a href="#">Doc [s1]</a>."##]
+            );
+            assert!(unresolved_targets(&doc).is_empty());
+        }
+
+        #[test]
+        fn a_title_frozen_once_serves_every_later_demand() {
+            let doc = Parser::default()
+                .parse("= Doc <<s1>>\n\n[#s1]\n== First\n\n== Intro <<#>>\n\n== Again <<#>>");
+
+            assert_eq!(
+                section_titles(&doc),
+                [
+                    (Some("s1"), "First"),
+                    (Some("_intro_doc_s1"), r##"Intro <a href="#">Doc [s1]</a>"##),
+                    (Some("_again_doc_s1"), r##"Again <a href="#">Doc [s1]</a>"##),
+                ]
+            );
+        }
+
+        #[test]
+        fn a_frozen_title_keeps_explicit_reference_text() {
+            let doc =
+                Parser::default().parse("= Doc <<s1,One>>\n\n[#s1]\n== First\n\n== Intro <<#>>");
+
+            assert_eq!(doc.header().title(), Some(r##"Doc <a href="#s1">One</a>"##));
+            assert_eq!(
+                section_titles(&doc),
+                [
+                    (Some("s1"), "First"),
+                    (Some("_intro_doc_one"), r##"Intro <a href="#">Doc One</a>"##),
+                ]
+            );
+        }
+
+        #[test]
+        fn a_title_with_a_cross_document_reference_is_never_frozen() {
+            // The section's ID is the one Asciidoctor generates. The title is
+            // not frozen, as a section heading with a cross-document reference
+            // is not (see `title_freeze`): only a host's resolver can resolve
+            // that reference, so a later sweep must be free to. Asciidoctor,
+            // which has no such resolver, keeps `[s1]` in both titles.
+            let source = "= Doc xref:other.adoc[] <<s1>>\n\n[#s1]\n== First\n\n== Intro <<#>>";
+            let mut doc = Parser::default().parse(source);
+
+            assert_eq!(section_titles(&doc)[1].0, Some("_intro_doc_other_html_s1"));
+            assert_eq!(
+                doc.header().title(),
+                Some(r##"Doc <a href="other.html">other.html</a> <a href="#s1">First</a>"##)
+            );
+
+            struct RewritingResolver(crate::document::Catalog);
+
+            impl ReferenceResolver for RewritingResolver {
+                fn resolve(&self, context: &ResolutionContext<'_>) -> Option<ResolvedReference> {
+                    match context.derived {
+                        Some(derived) => Some(ResolvedReference::new(
+                            format!("/en/{}", derived.href),
+                            Some(derived.text.clone()),
+                        )),
+                        None => CatalogResolver::new(&self.0).resolve(context),
+                    }
+                }
+            }
+
+            let resolver = RewritingResolver(doc.catalog().clone());
+            doc.resolve_references(&resolver, &HtmlInlineRenderer::new());
+
+            assert_eq!(
+                doc.header().title(),
+                Some(r##"Doc <a href="/en/other.html">other.html</a> <a href="#s1">First</a>"##)
+            );
+        }
+
+        #[test]
+        fn a_heading_that_shows_a_title_never_frozen_is_never_frozen() {
+            // Generating the second section's ID demands `s`, whose heading
+            // shows the document title. That title is never frozen, since it
+            // holds a cross-document reference, so `s` must not be either: a
+            // later sweep that resolves the reference differently changes
+            // both. The IDs are fixed at parse time. (Asciidoctor, which
+            // converts a reference inside another reference's text with the
+            // bracketed fallback, freezes `s` as `First [top]`; that depth
+            // rule is not followed for section headings either.)
+            let source = "[#top]\n= Doc xref:other.adoc[]\n\n[#s]\n== First <<top>>\n\n== Second <<s>>\n\nSee <<top>>.";
+            let mut doc = Parser::default().parse(source);
+
+            assert_eq!(
+                section_titles(&doc),
+                [
+                    (Some("s"), r##"First <a href="#top">Doc other.html</a>"##),
+                    (
+                        Some("_second_first_doc_other_html"),
+                        r##"Second <a href="#s">First Doc other.html</a>"##
+                    ),
+                ]
+            );
+
+            struct RenamingResolver(crate::document::Catalog);
+
+            impl ReferenceResolver for RenamingResolver {
+                fn resolve(&self, context: &ResolutionContext<'_>) -> Option<ResolvedReference> {
+                    match context.derived {
+                        Some(_) => Some(ResolvedReference::new(
+                            "/en/other.html".to_owned(),
+                            Some("Other".to_owned()),
+                        )),
+                        None => CatalogResolver::new(&self.0).resolve(context),
+                    }
+                }
+            }
+
+            let resolver = RenamingResolver(doc.catalog().clone());
+            doc.resolve_references(&resolver, &HtmlInlineRenderer::new());
+
+            assert_eq!(
+                doc.header().title(),
+                Some(r##"Doc <a href="/en/other.html">Other</a>"##)
+            );
+            assert_eq!(
+                section_titles(&doc),
+                [
+                    (Some("s"), r##"First <a href="#top">Doc Other</a>"##),
+                    (
+                        Some("_second_first_doc_other_html"),
+                        r##"Second <a href="#s">First Doc Other</a>"##
+                    ),
+                ]
+            );
+            assert_eq!(
+                rendered_paragraphs(&doc),
+                [r##"See <a href="#top">Doc Other</a>."##]
+            );
+        }
+
+        #[test]
+        fn a_reference_in_an_asciidoc_cell_shows_the_resolved_title() {
+            let doc = Parser::default()
+                .parse("= Doc <<later>>\n\n|===\na|see <<#>>\n|===\n\n[#later]\n== Later");
+
+            assert_eq!(
+                first_cell(&doc),
+                (None, vec![r##"see <a href="#">Doc Later</a>"##])
+            );
+        }
+
+        #[test]
+        fn a_shown_cell_title_resolves_its_references() {
+            let doc = Parser::default()
+                .parse("|===\na|= Cell <<later>>\n:showtitle:\n\nText\n|===\n\n[#later]\n== Later");
+
+            assert_eq!(
+                first_cell(&doc),
+                (Some(r##"Cell <a href="#later">Later</a>"##), vec!["Text"])
+            );
+            assert!(unresolved_targets(&doc).is_empty());
+        }
+
+        #[test]
+        fn only_a_shown_cell_title_reports_an_unknown_target() {
+            let hidden = Parser::default().parse("|===\na|= Cell <<nope>>\n\nText\n|===");
+            assert_eq!(first_cell(&hidden), (None, vec!["Text"]));
+            assert!(unresolved_targets(&hidden).is_empty());
+
+            let shown =
+                Parser::default().parse("|===\na|= Cell <<nope>>\n:showtitle:\n\nText\n|===");
+            assert_eq!(
+                first_cell(&shown),
+                (Some(r##"Cell <a href="#nope">[nope]</a>"##), vec!["Text"])
+            );
+            assert_eq!(unresolved_targets(&shown), ["nope"]);
+        }
+
+        /// A host's resolver, which knows its targets by name.
+        struct MapResolver(HashMap<&'static str, ResolvedReference>);
+
+        impl ReferenceResolver for MapResolver {
+            fn resolve(&self, context: &ResolutionContext<'_>) -> Option<ResolvedReference> {
+                self.0.get(context.target).cloned()
+            }
+        }
+
+        const SOURCE: &str = "= Doc <<later>>\n\nSee <<#>>.\n\n[#later]\n== Later";
+
+        #[test]
+        fn a_deferred_parse_leaves_the_title_unresolved() {
+            let doc = Parser::default().parse_deferred(SOURCE);
+
+            assert_eq!(
+                doc.header().title(),
+                Some(r##"Doc <a href="#later">[later]</a>"##)
+            );
+            assert!(doc.header().title_content().unwrap().has_unresolved_refs());
+        }
+
+        #[test]
+        fn a_host_resolver_resolves_the_title_and_what_shows_it() {
+            let mut doc = Parser::default().parse_deferred(SOURCE);
+
+            let resolver = MapResolver(HashMap::from([(
+                "later",
+                ResolvedReference::new("other.html#later".to_owned(), Some("Elsewhere".to_owned())),
+            )]));
+
+            let warnings = doc.resolve_references(&resolver, &HtmlInlineRenderer::new());
+            assert!(warnings.is_empty());
+
+            let header = doc.header();
+            assert_eq!(
+                header.title(),
+                Some(r#"Doc <a href="other.html#later">Elsewhere</a>"#)
+            );
+            assert_eq!(
+                header.main_title(),
+                Some(r#"Doc <a href="other.html#later">Elsewhere</a>"#)
+            );
+            assert_eq!(
+                doc.doctitle(),
+                Some(r#"Doc <a href="other.html#later">Elsewhere</a>"#)
+            );
+            assert_eq!(doc.doctitle_sanitized().as_deref(), Some("Doc Elsewhere"));
+
+            // The tree carries the destination the rendering shows.
+            let Some(InlineNode::Ref(xref)) = header.title_inlines().unwrap().get(1) else {
+                panic!("expected a cross reference: {:?}", header.title_inlines());
+            };
+            assert_eq!(
+                xref.resolved.as_ref().map(|r| r.href.as_str()),
+                Some("other.html#later")
+            );
+
+            assert_eq!(
+                rendered_paragraphs(&doc),
+                [r##"See <a href="#">Doc Elsewhere</a>."##]
+            );
+        }
+
+        #[test]
+        fn a_resolver_that_knows_nothing_leaves_the_title_bracketed() {
+            let mut doc = Parser::default().parse_deferred(SOURCE);
+
+            let warnings =
+                doc.resolve_references(&MapResolver(HashMap::new()), &HtmlInlineRenderer::new());
+
+            assert_eq!(warnings.len(), 1);
+            assert_eq!(warnings[0].target, "later");
+            assert_eq!(
+                doc.header().title(),
+                Some(r##"Doc <a href="#later">[later]</a>"##)
+            );
+            assert_eq!(
+                rendered_paragraphs(&doc),
+                [r##"See <a href="#">Doc [later]</a>."##]
+            );
+            assert_eq!(unresolved_targets(&doc), ["later"]);
+        }
+
+        #[test]
+        fn a_resolver_that_claims_the_whole_document_reference_keeps_its_answer() {
+            struct HomeResolver;
+
+            impl ReferenceResolver for HomeResolver {
+                fn resolve(&self, context: &ResolutionContext<'_>) -> Option<ResolvedReference> {
+                    match context.derived {
+                        Some(_) => Some(ResolvedReference::new(
+                            "/index.html".to_owned(),
+                            Some("Home".to_owned()),
+                        )),
+                        None => Some(ResolvedReference::new(format!("#{}", context.target), None)),
+                    }
+                }
+            }
+
+            let mut doc = Parser::default().parse_deferred(SOURCE);
+            doc.resolve_references(&HomeResolver, &HtmlInlineRenderer::new());
+
+            assert_eq!(
+                doc.header().title(),
+                Some(r##"Doc <a href="#later">[later]</a>"##)
+            );
+            assert_eq!(
+                rendered_paragraphs(&doc),
+                [r#"See <a href="/index.html">Home</a>."#]
+            );
+        }
+
+        #[test]
+        fn each_resolution_sweep_starts_from_the_parsed_title() {
+            let mut doc = Parser::default().parse_deferred(SOURCE);
+            let renderer = HtmlInlineRenderer::new();
+
+            let elsewhere = MapResolver(HashMap::from([(
+                "later",
+                ResolvedReference::new("other.html#later".to_owned(), Some("Elsewhere".to_owned())),
+            )]));
+            doc.resolve_references(&elsewhere, &renderer);
+
+            let catalog = doc.catalog().clone();
+            doc.resolve_references(&CatalogResolver::new(&catalog), &renderer);
+
+            assert_eq!(
+                doc.header().title(),
+                Some(r##"Doc <a href="#later">Later</a>"##)
+            );
+            assert_eq!(
+                rendered_paragraphs(&doc),
+                [r##"See <a href="#">Doc Later</a>."##]
             );
         }
     }
