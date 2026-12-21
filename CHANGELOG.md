@@ -9,6 +9,40 @@ As of January 2026 and until the 1.0.0 version is released, I will only make min
 
 From 1.0.0 on, see the "Stability and versioning" section of the [README](README.md#stability-and-versioning) for what the semver guarantee covers (the Rust API) and what it does not (parse output, warnings, resource-limit defaults and text formats), and for the MSRV policy.
 
+## [0.33.1](https://github.com/asciidoc-rs/asciidoc-parser/compare/v0.33.0...v0.33.1)
+_21 December 2026_
+
+### Documented
+
+* Correct stale notes found by the 1.0 readiness scan ([#1708](https://github.com/asciidoc-rs/asciidoc-parser/pull/1708))
+
+### Fixed
+
+* Resolve cross references in the document title ([#1713](https://github.com/asciidoc-rs/asciidoc-parser/pull/1713))
+* Leave authorcount unset until the header assigns it ([#1709](https://github.com/asciidoc-rs/asciidoc-parser/pull/1709))
+* Locate a doctitle title only at an entry that stored it ([#1705](https://github.com/asciidoc-rs/asciidoc-parser/pull/1705))
+* Build the title line after the header, and only if it stands ([#1710](https://github.com/asciidoc-rs/asciidoc-parser/pull/1710))
+* Align the document title and doctitle attribute with Asciidoctor ([#1706](https://github.com/asciidoc-rs/asciidoc-parser/pull/1706))
+* Skip the attribute pass in inline macro attribute lists ([#1701](https://github.com/asciidoc-rs/asciidoc-parser/pull/1701))
+* Keep markup in the text of a cross reference to the document ([#1699](https://github.com/asciidoc-rs/asciidoc-parser/pull/1699))
+* Derive author name parts at the end of the header ([#1704](https://github.com/asciidoc-rs/asciidoc-parser/pull/1704))
+* Restore doctitle after an entry below the title empties it ([#1703](https://github.com/asciidoc-rs/asciidoc-parser/pull/1703))
+* Recognize special header entries by their stored attribute name ([#1700](https://github.com/asciidoc-rs/asciidoc-parser/pull/1700))
+* Parse an AsciiDoc cell's header as a document header ([#1698](https://github.com/asciidoc-rs/asciidoc-parser/pull/1698))
+* Align predefined and document-level attributes with Asciidoctor ([#1691](https://github.com/asciidoc-rs/asciidoc-parser/pull/1691))
+* Align inline macro, link and cross-reference edge cases with Asciidoctor ([#1690](https://github.com/asciidoc-rs/asciidoc-parser/pull/1690))
+* Align block metadata handling with Asciidoctor ([#1689](https://github.com/asciidoc-rs/asciidoc-parser/pull/1689))
+* Restore the non-test build of the library ([#1696](https://github.com/asciidoc-rs/asciidoc-parser/pull/1696))
+* Align document header and preamble handling with Asciidoctor ([#1688](https://github.com/asciidoc-rs/asciidoc-parser/pull/1688))
+* Align table parsing edge cases with Asciidoctor ([#1686](https://github.com/asciidoc-rs/asciidoc-parser/pull/1686))
+* Substitute attribute values the way Asciidoctor does ([#1687](https://github.com/asciidoc-rs/asciidoc-parser/pull/1687))
+* Align list continuation and nesting edge cases with Asciidoctor ([#1684](https://github.com/asciidoc-rs/asciidoc-parser/pull/1684))
+* Record all three levels in IndexTerm::terms ([#1683](https://github.com/asciidoc-rs/asciidoc-parser/pull/1683))
+* Generate section IDs in document order and from the full title text ([#1685](https://github.com/asciidoc-rs/asciidoc-parser/pull/1685))
+* Align apostrophe, dash and monospace edge cases with Asciidoctor ([#1682](https://github.com/asciidoc-rs/asciidoc-parser/pull/1682))
+* Apply subs, hardbreaks and styles to styled paragraphs as Asciidoctor does ([#1681](https://github.com/asciidoc-rs/asciidoc-parser/pull/1681))
+* Ignore trailing whitespace on every source line, as Asciidoctor does ([#1680](https://github.com/asciidoc-rs/asciidoc-parser/pull/1680))
+
 ## [0.33.0](https://github.com/asciidoc-rs/asciidoc-parser/compare/v0.32.0...v0.33.0)
 _19 December 2026_
 
