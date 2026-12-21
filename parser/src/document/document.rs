@@ -2694,16 +2694,62 @@ mod tests {
         }
 
         #[test]
-        fn a_title_entry_leaves_the_whole_document_reference_on_the_title() {
-            // The body is converted once the `title` attribute is gone, so a
-            // reference to the document as a whole shows the header title.
-            let doc = Parser::default()
-                .parse("= Doc <<later>>\n:title: Over\n\nSee <<#>>.\n\n[#later]\n== Later");
+        fn a_reference_to_the_document_keeps_the_resolved_title_markup() {
+            // As in Asciidoctor 2.0.26, the resolved title keeps its markup;
+            // only the anchors' tags are dropped.
+            let doc = Parser::default().parse(
+                "[#top]\n= *Bold* <<later>> https://example.org\n\nSee <<#>> and <<top>>.\n\n[#later]\n== Later",
+            );
 
             assert_eq!(
                 rendered_paragraphs(&doc),
-                [r##"See <a href="#">Doc Later</a>."##]
+                [concat!(
+                    r##"See <a href="#"><strong>Bold</strong> Later https://example.org</a>"##,
+                    r##" and <a href="#top"><strong>Bold</strong> Later https://example.org</a>."##,
+                )]
             );
+        }
+
+        #[test]
+        fn a_title_entry_leaves_references_to_the_document_on_the_title() {
+            // The body is converted once the `title` attribute is gone, so a
+            // reference to the document, as a whole or by its ID, shows the
+            // header title.
+            let doc = Parser::default().parse(
+                "[#top]\n= Doc <<later>>\n:title: Over\n\nSee <<top>> and <<#>>.\n\n[#later]\n== Later",
+            );
+
+            assert_eq!(doc.doctitle(), Some("Over"));
+            assert_eq!(
+                rendered_paragraphs(&doc),
+                [r##"See <a href="#top">Doc Later</a> and <a href="#">Doc Later</a>."##]
+            );
+        }
+
+        #[test]
+        fn a_title_entry_keeps_a_generated_id_from_freezing_the_title() {
+            // While Asciidoctor parses the document, a reference to it shows
+            // the `title` attribute, so generating the heading's ID never
+            // converts the header title: it resolves once the catalog is
+            // complete, with no warning, as do the body's references. (The
+            // heading itself shows `Over` there, giving `_intro_over`; here a
+            // reference to the document shows its title at parse time too.)
+            for source in [
+                "[#top]\n= Doc <<later>>\n:title: Over\n\n== Intro <<top>>\n\nSee <<top>>.\n\n[#later]\n== Later",
+                "= Doc <<later>>\n:title: Over\n\n== Intro <<#>>\n\nSee <<#>>.\n\n[#later]\n== Later",
+            ] {
+                let doc = Parser::default().parse(source);
+
+                assert_eq!(
+                    doc.header().title(),
+                    Some(r##"Doc <a href="#later">Later</a>"##),
+                    "{source:?}"
+                );
+                assert_eq!(doc.doctitle(), Some("Over"));
+                assert_eq!(rendered_paragraphs(&doc).len(), 1);
+                assert!(rendered_paragraphs(&doc)[0].contains(">Doc Later</a>."));
+                assert!(unresolved_targets(&doc).is_empty());
+            }
         }
 
         #[test]

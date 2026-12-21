@@ -78,7 +78,10 @@
 //!
 //! A reference to the document — to its ID, or to the document as a whole
 //! (`<<#>>`) — whose text is the document title demands that title the same
-//! way, and an id-generating section heading that holds one freezes it. The
+//! way, and an id-generating section heading that holds one freezes it.
+//! (Unless a `title` entry overrides the title: while the document is parsed,
+//! Asciidoctor shows the `title` attribute for such a reference instead, so
+//! the title itself is never demanded.) The
 //! document title is converted *while that reference's own text is being
 //! worked out*, though, and Asciidoctor gives a reference met in that state
 //! the bracketed `[target]` fallback whether its target is known or not (the
@@ -113,12 +116,11 @@ use std::collections::{HashMap, HashSet};
 
 use crate::{
     Parser,
-    content::{
-        XrefSegment, XrefTemplatePiece, render_xref_template, resolved_destinations, sanitize_title,
-    },
+    content::{XrefSegment, XrefTemplatePiece, render_xref_template, resolved_destinations},
     document::title_refs::DocumentReference,
     parser::{
         CatalogResolver, ReferenceResolver, RenderSnapshot, ResolutionContext, ResolvedReference,
+        drop_anchor_tags,
     },
 };
 
@@ -429,7 +431,7 @@ pub(crate) fn resolve_now(
                 None => {
                     resolved = Some(ResolvedReference::new(
                         "#".to_owned(),
-                        Some(sanitize_title(&title)),
+                        Some(drop_anchor_tags(&title)),
                     ));
                 }
             }

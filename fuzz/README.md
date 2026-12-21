@@ -60,13 +60,8 @@ GitHub issue.
 
 ## Known open findings
 
-These are filed but not yet fixed, so the targets can still report them:
-
-* [#1444] — a huge column count in `cols` (e.g. `cols="88888881"`) allocates
-  unbounded memory. Both `parse` and `render` can report it as an
-  out-of-memory.
-
-[#1444]: https://github.com/asciidoc-rs/asciidoc-parser/issues/1444
+None at present. A finding whose issue is still open is listed here, because
+the targets can still report it.
 
 ## CI
 

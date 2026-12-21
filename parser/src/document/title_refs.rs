@@ -44,7 +44,7 @@ use crate::{
     blocks::Block,
     content::{
         SELF_REFERENCE_FALLBACK_TEXT, XrefSegment, XrefTemplatePiece, fold_resolved_title,
-        render_xref_template, resolved_destinations, sanitize_title,
+        render_xref_template, resolved_destinations,
     },
     document::{
         Catalog, Header,
@@ -53,7 +53,7 @@ use crate::{
     inlines::InlineNode,
     parser::{
         DerivedReference, InlineRenderer, ReferenceResolver, ReferenceWarnings, RenderSnapshot,
-        ResolutionContext, ResolvedReference,
+        ResolutionContext, ResolvedReference, drop_anchor_tags,
     },
 };
 
@@ -68,12 +68,12 @@ use crate::{
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub(crate) struct DocumentReference {
     /// The document's ID, when a reference to it shows the title: the
-    /// document has no `reftext` and no `title` entry overrides its title.
+    /// document has no `reftext`.
     pub(crate) id: Option<String>,
 
     /// The text a reference to the document as a whole (`<<#>>`) was given
-    /// for the title as parsed — that title, sanitized to plain text — when
-    /// such a reference shows the title: the document has no `reftext`.
+    /// for the title as parsed — that title, with its anchors' tags dropped —
+    /// when such a reference shows the title: the document has no `reftext`.
     pub(crate) self_reference_text: Option<String>,
 }
 
@@ -105,7 +105,8 @@ impl DocumentReference {
 /// title as parsed; a resolver that chose other text keeps it, as in the
 /// title pass. A reference to the document as a whole carries its own
 /// destination, which `inner` normally leaves in place: this resolves it to
-/// that destination with the resolved title, sanitized as the parsed one was.
+/// that destination with the resolved title, its anchors' tags dropped as the
+/// parsed one's were.
 pub(crate) struct DocumentTitleResolver<'a> {
     inner: &'a dyn ReferenceResolver,
     reference: &'a DocumentReference,
@@ -118,8 +119,8 @@ pub(crate) struct DocumentTitleResolver<'a> {
     /// The resolved title.
     title: &'a str,
 
-    /// The resolved title, sanitized as a reference to the document as a
-    /// whole shows it.
+    /// The resolved title, as a reference to the document as a whole shows
+    /// it: with its anchors' tags dropped.
     self_reference_text: String,
 }
 
@@ -145,7 +146,7 @@ impl<'a> DocumentTitleResolver<'a> {
                 reference,
                 id_reftext,
                 title,
-                self_reference_text: sanitize_title(title),
+                self_reference_text: drop_anchor_tags(title),
             })
         } else {
             None
@@ -726,8 +727,8 @@ impl<'src> TitlePass<'src> {
             // title is a reference to the first node, the document title. It
             // carries its own destination, which a resolver that claimed the
             // reference replaces and which is otherwise given the resolved
-            // title, sanitized to plain text as the parsed one was. A cycle
-            // falls back to `[^top]`, as it does in Asciidoctor.
+            // title, its anchors' tags dropped as the parsed one's were. A
+            // cycle falls back to `[^top]`, as it does in Asciidoctor.
             if !has_explicit_text
                 && resolved.is_none()
                 && let Some((document, document_node)) = document
@@ -739,7 +740,7 @@ impl<'src> TitlePass<'src> {
                 let text = if in_progress.first().copied().unwrap_or(false) {
                     SELF_REFERENCE_FALLBACK_TEXT.to_owned()
                 } else {
-                    sanitize_title(&Self::compute(
+                    drop_anchor_tags(&Self::compute(
                         coordination,
                         0,
                         document_node,
