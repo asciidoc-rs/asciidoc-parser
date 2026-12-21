@@ -941,9 +941,9 @@ impl<'src> IsBlock<'src> for Document {
     }
 
     /// Returns the document title as parsed from the header, as
-    /// [`Header::title`] does: the full title (subtitle included) with header
-    /// substitutions applied, or the value of a `:doctitle:` entry that
-    /// supplies it. `None` when the document has no title.
+    /// [`Header::title`] does: the full title (subtitle included) with the
+    /// title substitutions applied, whether the title line or the `doctitle`
+    /// attribute supplies it. `None` when the document has no title.
     ///
     /// This is the document's own title, matching Asciidoctor's
     /// `Document#title`. It can differ from [`doctitle`](Self::doctitle),

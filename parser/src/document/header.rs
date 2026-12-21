@@ -80,6 +80,12 @@ impl<'src> Header<'src> {
         let mut id: Option<String> = None;
         let mut roles: Vec<String> = vec![];
         let mut attributes: Vec<Attribute> = vec![];
+
+        // The positions in `attributes` of the `:doctitle:` entries that
+        // stored their value: the only places a title that the attribute
+        // supplies can have been written. An entry that a lock rejected wrote
+        // nothing, even when its value is the same text.
+        let mut stored_doctitle_entries: Vec<usize> = vec![];
         let mut author_line: Option<AuthorLine<'src>> = None;
         let mut author_entry: Option<AuthorEntry> = None;
         let mut implicit_author: Option<String> = None;
@@ -235,7 +241,7 @@ impl<'src> Header<'src> {
                     entry.email_superseded = true;
                 }
 
-                parser.set_attribute_from_header(&attr.item, &mut warnings);
+                let stored = parser.set_attribute_from_header(&attr.item, &mut warnings);
 
                 if let Some(author_name) = author_name_override {
                     parser.set_attribute_by_value_from_header("author", author_name);
@@ -247,6 +253,10 @@ impl<'src> Header<'src> {
                 // see below).
                 if title.is_some() && stored_name == "doctitle" {
                     doctitle_entry_after_title = true;
+                }
+
+                if stored && stored_name == "doctitle" {
+                    stored_doctitle_entries.push(attributes.len());
                 }
 
                 attributes.push(attr.item);
@@ -590,7 +600,7 @@ impl<'src> Header<'src> {
         if title_content.is_none()
             && let Some(value) = title.take()
         {
-            let location = doctitle_value_location(&attributes, &value)
+            let location = doctitle_value_location(&attributes, &stored_doctitle_entries, &value)
                 .unwrap_or_else(|| original_source.slice(0..0));
 
             let built = build_title(CowStr::from(value), location, parser);
@@ -721,8 +731,9 @@ impl<'src> Header<'src> {
         self.title.as_ref().map(Content::inlines)
     }
 
-    /// Return the document's title, if there was one, having applied header
-    /// substitutions.
+    /// Return the document's title, if there was one, having applied the
+    /// title substitutions: to the `= Title` line or, when the `doctitle`
+    /// attribute supplies the title instead, to that attribute's value.
     ///
     /// If the title contains a subtitle (see [`subtitle`]), this returns the
     /// full, combined title. Use [`main_title`] to obtain only the portion
@@ -1561,18 +1572,21 @@ fn assigned_by_entry(attributes: &[Attribute<'_>], name: &str) -> bool {
 
 /// Returns where the header writes the title that its `doctitle` attribute
 /// supplies, which is `value`: the value of the last of the header attribute
-/// entries `attributes` to give `doctitle` that value.
+/// entries `attributes` to give `doctitle` that value. `stored` holds the
+/// positions in `attributes` of the `doctitle` entries that stored their
+/// value; only those count, since an entry that a lock rejected wrote nothing.
 ///
 /// `None` when no entry does, which is the case for a title that comes from
 /// the API.
 fn doctitle_value_location<'src>(
     attributes: &[Attribute<'src>],
+    stored: &[usize],
     value: &str,
 ) -> Option<Span<'src>> {
-    attributes
+    stored
         .iter()
         .rev()
-        .filter(|attr| remap_attr_name(attr.name().data()) == "doctitle")
+        .filter_map(|&index| attributes.get(index))
         .find(|attr| matches!(attr.value(), InterpretedValue::Value(entry) if entry == value))
         .and_then(Attribute::raw_value)
 }
@@ -2415,6 +2429,243 @@ mod tests {
         );
     }
 
+    /// The title of `source`'s document and the value of its `doctitle`
+    /// attribute.
+    ///
+    /// The expectations of the `a_doctitle_entry_*` tests that use this are
+    /// Asciidoctor 2.0.26's: `doc.header.title` after `Asciidoctor.load`, and
+    /// `doc.attributes['doctitle']`.
+    fn assert_title_and_doctitle_attribute(source: &str, title: &str, attribute: &'static str) {
+        let doc = Parser::default().parse(source);
+
+        assert_eq!(doc.header().title(), Some(title), "source: {source:?}");
+        assert_eq!(
+            doc.attribute_value("doctitle"),
+            InterpretedValue::Value(attribute),
+            "source: {source:?}"
+        );
+    }
+
+    #[test]
+    fn a_doctitle_entry_resolves_what_the_end_of_the_header_assigns() {
+        // `authors` follows from the `:author:` entry once the header has
+        // been read.
+        assert_title_and_doctitle_attribute(
+            "= T\n:author: Jane Q Doe\n:doctitle: By {authors}",
+            "By Jane Q Doe",
+            "By {authors}",
+        );
+
+        // So does the first name that the `:author:` entry gives. It is not
+        // assigned yet when the `:doctitle:` entry is read, so the attribute
+        // keeps the reference.
+        assert_title_and_doctitle_attribute(
+            "= T\n:author: Jane Q Doe\n:doctitle: {firstname}'s Guide",
+            "Jane&#8217;s Guide",
+            "{firstname}'s Guide",
+        );
+    }
+
+    #[test]
+    fn a_doctitle_entry_gets_the_title_substitutions_once_its_references_are_resolved() {
+        // The author line has assigned `firstname` by the time the entry is
+        // read, so the attribute holds the name. The apostrophe is the
+        // title's.
+        assert_title_and_doctitle_attribute(
+            "= T\nJane Q Doe\n:doctitle: {firstname}'s Guide",
+            "Jane&#8217;s Guide",
+            "Jane's Guide",
+        );
+    }
+
+    #[test]
+    fn a_doctitle_entry_resolves_an_escaped_reference_in_the_title() {
+        // The escape is spent on the entry, which leaves the attribute a
+        // reference for the title's substitutions to resolve, wherever the
+        // attribute it names is defined.
+        for source in [
+            "= T\n:foo: bar\n:doctitle: \\{foo} Guide",
+            "= T\n:doctitle: \\{foo} Guide\n:foo: bar",
+        ] {
+            assert_title_and_doctitle_attribute(source, "bar Guide", "{foo} Guide");
+        }
+    }
+
+    #[test]
+    fn a_doctitle_entry_with_a_counter_advances_it_once() {
+        // The counter advances for the entry. The title is the attribute's
+        // value, which has no counter left in it.
+        let source = "= T\n:doctitle: Step {counter:n}\n\n{n} {doctitle}";
+
+        assert_title_and_doctitle_attribute(source, "Step 1", "Step 1");
+        assert_eq!(body_text(source), "1 Step 1");
+    }
+
+    #[test]
+    fn a_doctitle_entry_is_formatted_in_the_title_only() {
+        assert_title_and_doctitle_attribute(
+            "= T\n:doctitle: *Bold* and _em_ Guide",
+            "<strong>Bold</strong> and <em>em</em> Guide",
+            "*Bold* and _em_ Guide",
+        );
+
+        assert_title_and_doctitle_attribute(
+            "= T\n:doctitle: Guide(C) -- now... 'quoted' \"`smart`\"",
+            "Guide&#169;&#8201;&#8212;&#8201;now&#8230;&#8203; 'quoted' &#8220;smart&#8221;",
+            "Guide(C) -- now... 'quoted' \"`smart`\"",
+        );
+
+        assert_title_and_doctitle_attribute(
+            "= T\n:doctitle: pass:[*raw*] and +*plus*+ and `mono`",
+            "*raw* and *plus* and <code>mono</code>",
+            "pass:[*raw*] and +*plus*+ and `mono`",
+        );
+    }
+
+    #[test]
+    fn a_doctitle_entry_has_its_inline_macros_converted_in_the_title() {
+        assert_title_and_doctitle_attribute(
+            "= T\n:doctitle: See https://example.org[the site] and image:logo.png[Logo]",
+            concat!(
+                r#"See <a href="https://example.org">the site</a> and "#,
+                r#"<span class="image"><img src="logo.png" alt="Logo"></span>"#,
+            ),
+            "See https://example.org[the site] and image:logo.png[Logo]",
+        );
+    }
+
+    #[test]
+    fn a_doctitle_entry_with_a_footnote_defines_it_for_the_title() {
+        // The title's footnote is the document's first, ahead of the body's.
+        let doc = Parser::default()
+            .parse("= T\n:doctitle: Guide footnote:[note]\n\nBody.footnote:[other]");
+
+        assert_eq!(
+            doc.header().title(),
+            Some(concat!(
+                r##"Guide <sup class="footnote">[<a id="_footnoteref_1" class="footnote" "##,
+                r##"href="#_footnotedef_1" title="View footnote.">1</a>]</sup>"##,
+            ))
+        );
+        assert_eq!(
+            doc.child_blocks().last().unwrap().rendered_content(),
+            Some(concat!(
+                r##"Body.<sup class="footnote">[<a id="_footnoteref_2" class="footnote" "##,
+                r##"href="#_footnotedef_2" title="View footnote.">2</a>]</sup>"##,
+            ))
+        );
+    }
+
+    #[test]
+    fn a_doctitle_entry_does_not_escape_special_characters_twice() {
+        // The attribute holds the characters escaped. Escaping them again for
+        // the title and then restoring the character references, as the
+        // title's substitutions do, comes to the same text.
+        assert_title_and_doctitle_attribute(
+            "= T\n:doctitle: A & B <c>",
+            "A &amp; B &lt;c&gt;",
+            "A &amp; B &lt;c&gt;",
+        );
+
+        // Characters that reach the attribute unescaped, from a passthrough
+        // in another attribute here, are escaped for the title. In a title
+        // line the same reference would insert them as they are.
+        assert_title_and_doctitle_attribute(
+            "= T\n:x: pass:[<b>]\n:doctitle: {x} & Guide",
+            "&lt;b&gt; &amp; Guide",
+            "<b> &amp; Guide",
+        );
+    }
+
+    #[test]
+    fn an_empty_doctitle_entry_supplies_no_title() {
+        // Below a title line it leaves the title alone.
+        assert_title_and_doctitle_attribute("= T\n:doctitle:", "T", "T");
+
+        // On its own it is no title at all.
+        let doc = Parser::default().parse(":doctitle:\n\nBody.");
+
+        assert_eq!(doc.header().title(), None);
+        assert!(doc.header().title_inlines().is_none());
+    }
+
+    #[test]
+    fn a_doctitle_entry_is_partitioned_after_its_substitutions() {
+        let doc = Parser::default().parse("= T\n:doctitle: Main: *Sub*");
+
+        assert_eq!(doc.header().title(), Some("Main: <strong>Sub</strong>"));
+        assert_eq!(doc.header().main_title(), Some("Main"));
+        assert_eq!(doc.header().subtitle(), Some("<strong>Sub</strong>"));
+
+        // The subtitle can come from a reference that the title resolves, and
+        // the separator from an entry further down.
+        let doc = Parser::default()
+            .parse("= T\n:doctitle: Main - {foo}\n:title-separator: {sp}-\n:foo: Sub");
+
+        assert_eq!(doc.header().title(), Some("Main - Sub"));
+        assert_eq!(doc.header().main_title(), Some("Main"));
+        assert_eq!(doc.header().subtitle(), Some("Sub"));
+    }
+
+    #[test]
+    fn a_title_entry_beside_a_doctitle_entry_is_the_doctitle_as_it_stands() {
+        // `:title:` takes the place of the title in `doctitle()` with the
+        // value its entry gave it, which gets no title substitutions. The
+        // header's own title is still the `:doctitle:` entry's.
+        let doc = Parser::default()
+            .parse("= T\n:doctitle: {foo} *Guide*\n:title: _The_ {foo} Title\n:foo: bar");
+
+        assert_eq!(doc.header().title(), Some("bar <strong>Guide</strong>"));
+        assert_eq!(doc.doctitle(), Some("_The_ {foo} Title"));
+    }
+
+    #[test]
+    fn a_doctitle_entry_warns_again_about_a_reference_still_missing_in_the_title() {
+        // Asciidoctor logs the missing attribute twice as well: once for the
+        // entry and once for the title.
+        let doc =
+            Parser::default().parse("= T\n:attribute-missing: warn\n:doctitle: Café {undefined}");
+
+        assert_eq!(doc.header().title(), Some("Café {undefined}"));
+
+        let warnings: Vec<_> = doc.warnings().collect();
+        assert_eq!(warnings.len(), 2);
+
+        for warning in warnings {
+            assert_eq!(
+                warning.kind,
+                WarningKind::SkippingReferenceToMissingAttribute {
+                    name: "undefined".to_string()
+                },
+            );
+            assert_eq!(
+                warning.location,
+                Span {
+                    data: "{undefined}",
+                    line: 3,
+                    col: 17,
+                    offset: 46,
+                },
+            );
+        }
+    }
+
+    #[test]
+    fn a_doctitle_entry_is_what_a_reference_to_the_document_shows() {
+        // As for a title line, the reference shows the title, not the
+        // attribute.
+        assert_eq!(
+            body_text("= Doc\n:doctitle: {firstname}'s *Guide*\n:firstname: Jane\n\n<<#>>"),
+            r##"<a href="#">Jane&#8217;s <strong>Guide</strong></a>"##
+        );
+
+        // A reference by the document's ID shows the same title.
+        assert_eq!(
+            body_text("[[top]]\n= T\n:doctitle: *Other* {foo}\n:foo: bar\n\n<<top>>"),
+            r##"<a href="#top"><strong>Other</strong> bar</a>"##
+        );
+    }
+
     #[test]
     fn title_inlines_from_a_doctitle_entry_are_located_in_its_value() {
         // The title's text is the entry's value as written, so each node
@@ -2491,6 +2742,47 @@ mod tests {
                 offset: 0,
             },
         );
+    }
+
+    #[test]
+    fn title_inlines_from_the_api_pass_over_an_entry_the_lock_rejected() {
+        // The lock rejects an entry even when its value is the API's to the
+        // letter, so that entry wrote nothing either, above the title line or
+        // below it. Asciidoctor: `attributes: { 'doctitle' => '*X* {foo}' }`.
+        for source in [
+            "= T\n:doctitle: *X* {foo}\n:foo: bar",
+            ":doctitle: *X* {foo}\n= T\n:foo: bar",
+        ] {
+            let doc = parser_with_locked_doctitle(Some("*X* {foo}")).parse(source);
+
+            assert_eq!(
+                doc.header().title(),
+                Some("<strong>X</strong> bar"),
+                "source: {source:?}"
+            );
+            assert_eq!(
+                doc.attribute_value("doctitle"),
+                InterpretedValue::Value("*X* {foo}"),
+                "source: {source:?}"
+            );
+
+            let tree = doc.header().title_inlines().unwrap();
+
+            let InlineNode::Styled(styled) = &tree[0] else {
+                panic!("expected a styled node, got {:?}", tree[0]);
+            };
+
+            assert_eq!(
+                styled.location,
+                Span {
+                    data: "",
+                    line: 1,
+                    col: 1,
+                    offset: 0,
+                },
+                "source: {source:?}"
+            );
+        }
     }
 
     #[test]
