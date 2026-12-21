@@ -43,15 +43,20 @@
 //!
 //! Generating a section's own auto-id is what *triggers* this module, but it
 //! is never what gets frozen: the id-generating section's own title is
-//! resolved once more, fresh, by the ordinary post-parse pass, exactly as if
-//! this module did not exist — it stays open to a target of its own, should
-//! a still-later section's id happen to demand it. Only a title reached
-//! through [`demand`] — an *earlier*, already-registered section this title
-//! embeds a cross-reference to — is ever frozen. This matches Asciidoctor:
-//! nothing about generating one's own id forces *that section's own*
-//! `Section#xreftext` to be read (only the id string is needed for that),
-//! whereas a title that itself references another section *does* need that
-//! other section's `xreftext`, and reading it is what freezes it.
+//! resolved once more, fresh, by the ordinary post-parse pass — through that
+//! sweep's own resolver — and it stays open to a target of its own, should a
+//! still-later section's id happen to demand it. Only a title reached through
+//! [`demand`] — an *earlier*, already-registered section this title embeds a
+//! cross-reference to — is ever frozen.
+//!
+//! Asciidoctor goes further. `Section.generate_id` reads the section's
+//! converted `title`, which caches that conversion, so the id-generating
+//! section's own heading keeps it too: a reference in it to a target parsed
+//! later shows in brackets (`== See <<later>>` gives `See [later]` there,
+//! where the post-parse pass here resolves it). This module keeps that
+//! conversion for one purpose only ([`register_converted_title`]): a
+//! still-later section whose id demands this one freezes it *as converted
+//! then*, rather than resolving it again as a demanded title.
 //!
 //! A title nothing ever demands this way is untouched by this module: it
 //! stays exactly as recomputable as it always was, resolved once the whole
@@ -225,6 +230,12 @@ pub(crate) struct TitleFreezeState {
     /// anything ever actually demands it.
     recomputable: HashMap<String, RecomputableTitle>,
 
+    /// The resolution an id-generating section's own title was given, keyed
+    /// by the id it generated, alongside whether it is safe to freeze: what a
+    /// later demand for that id gets (see the module docs' "It is the target,
+    /// never the demander" section).
+    converted: HashMap<String, (Resolution, bool)>,
+
     /// The document title's own deferred title parts, when it has any — a
     /// potential demand target like each entry of `recomputable`.
     document: Option<RecomputableDocumentTitle>,
@@ -273,6 +284,23 @@ pub(crate) fn register_recomputable_title(parser: &mut Parser, id: &str, title: 
         .title_freeze_state_mut()
         .recomputable
         .insert(id.to_string(), title);
+}
+
+/// Records the resolution [`resolve_now`] gave an id-generating section's own
+/// title, under the id it generated, for a later [`demand`] of that id: the
+/// section's title was converted while its id was built, and Asciidoctor
+/// caches that conversion. Called with [`register_recomputable_title`], for a
+/// section without an explicit reftext.
+pub(crate) fn register_converted_title(
+    parser: &mut Parser,
+    id: &str,
+    resolution: Resolution,
+    freezable: bool,
+) {
+    parser
+        .title_freeze_state_mut()
+        .converted
+        .insert(id.to_string(), (resolution, freezable));
 }
 
 /// Registers the document title's own deferred title parts as a potential
@@ -428,7 +456,9 @@ pub(crate) fn resolve_now(node: &RecomputableTitle, parser: &mut Parser) -> (Res
 /// own final rendered heading. See the module docs.
 ///
 /// The title is resolved by [`resolve_demanded`], so every reference in it
-/// shows its target in brackets and nothing is demanded in turn.
+/// shows its target in brackets and nothing is demanded in turn. A title
+/// converted while its own id was built (see [`register_converted_title`]) is
+/// not resolved again: that conversion is the one it is demanded as.
 ///
 /// Returns `None` when `target_id` does not name a recomputable title: one
 /// whose title holds no cross-reference, or that has an explicit reftext. Its
@@ -440,9 +470,20 @@ fn demand(target_id: &str, parser: &mut Parser) -> Option<(String, bool)> {
         return Some((resolution.rendered.clone(), true));
     }
 
-    let (resolution, freezable) = {
-        let title = parser.title_freeze_state().recomputable.get(target_id)?;
-        resolve_demanded(title, parser)
+    // A title converted while its own id was built is demanded as it was
+    // converted then.
+    let converted = parser
+        .title_freeze_state()
+        .converted
+        .get(target_id)
+        .cloned();
+
+    let (resolution, freezable) = match converted {
+        Some(converted) => converted,
+        None => {
+            let title = parser.title_freeze_state().recomputable.get(target_id)?;
+            resolve_demanded(title, parser)
+        }
     };
 
     let rendered = resolution.rendered.clone();

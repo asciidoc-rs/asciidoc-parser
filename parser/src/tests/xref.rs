@@ -2353,6 +2353,45 @@ mod xrefs_in_titles {
             );
         }
 
+        /// An id-generating section's own title is converted while its id is
+        /// built, and Asciidoctor caches that conversion, so a later section
+        /// whose id demands it gets that one: its references resolved, not
+        /// bracketed.
+        #[test]
+        fn a_title_converted_while_its_id_was_built_is_demanded_as_converted_then() {
+            let doc = Parser::default()
+                .parse("[#s1]\n== First\n\n== See <<s1>>\n\n== Again <<_see_first>>");
+
+            assert_eq!(
+                headings(&doc),
+                [
+                    ("s1", "First"),
+                    ("_see_first", r##"See <a href="#s1">First</a>"##),
+                    (
+                        "_again_see_first",
+                        r##"Again <a href="#_see_first">See First</a>"##
+                    ),
+                ]
+            );
+
+            let doc = Parser::default().parse(
+                "[#s0]\n== Zero\n\n[#s1]\n== One <<s0>>\n\n== See <<s1>>\n\n== Again <<_see_one_s0>>",
+            );
+
+            assert_eq!(
+                headings(&doc),
+                [
+                    ("s0", "Zero"),
+                    ("s1", r##"One <a href="#s0">[s0]</a>"##),
+                    ("_see_one_s0", r##"See <a href="#s1">One [s0]</a>"##),
+                    (
+                        "_again_see_one_s0",
+                        r##"Again <a href="#_see_one_s0">See One [s0]</a>"##
+                    ),
+                ]
+            );
+        }
+
         #[test]
         fn a_demanded_title_two_deep_is_frozen_with_its_reference_bracketed() {
             let doc = Parser::default()
