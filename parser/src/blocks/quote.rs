@@ -13,7 +13,7 @@ use crate::{
         parse_utils::{normalize_line_endings, parse_blocks_until},
         simple::interrupts_paragraph,
     },
-    content::{Content, OwnedContent, SubstitutionGroup},
+    content::{Content, OwnedContent, SubstitutionGroup, inline_builder::AnchorCatalog},
     inlines::InlineNode,
     internal::debug::DebugSliceReference,
     parser::{InlineRenderer, ReferenceResolver, ReferenceWarnings},
@@ -796,7 +796,7 @@ fn render_verbatim<'src>(
     let mut content = Content::from_filtered(trimmed, normalize_line_endings(trimmed.data()));
     SubstitutionGroup::Normal
         .override_via_attrlist(attrlist, Some(parser))
-        .apply(&mut content, parser, attrlist);
+        .apply_cataloging(&mut content, parser, attrlist, AnchorCatalog::None);
     content
 }
 
@@ -804,7 +804,7 @@ fn render_verbatim<'src>(
 /// citation) by applying normal inline substitutions.
 fn render_inline<'src>(parser: &Parser, span: Span<'src>) -> AttributionText<'src> {
     let mut content = Content::from_span(span);
-    SubstitutionGroup::Normal.apply(&mut content, parser, None);
+    SubstitutionGroup::Normal.apply_cataloging(&mut content, parser, None, AnchorCatalog::None);
     AttributionText::Line(Box::new(content))
 }
 

@@ -13,7 +13,8 @@ use crate::{
     },
     content::{
         Content, DeferredParts, SubstitutionGroup, apply_reftext_subs,
-        inline_builder::fold_reference_text, substitute_attributes_in_reftext,
+        inline_builder::{AnchorCatalog, fold_reference_text},
+        substitute_attributes_in_reftext,
     },
     document::{Attribute, InterpretedValue, RefType, title_freeze},
     inlines::InlineNode,
@@ -384,7 +385,12 @@ impl<'src> SectionBlock<'src> {
         // processed exactly once — which is what the sentinel pair this
         // replaces used to buy.
         let mut section_title = Content::from_span(title_span);
-        SubstitutionGroup::Title.apply(&mut section_title, parser, metadata.attrlist.as_ref());
+        SubstitutionGroup::Title.apply_cataloging(
+            &mut section_title,
+            parser,
+            metadata.attrlist.as_ref(),
+            AnchorCatalog::None,
+        );
 
         // A fully-owned snapshot of the title's own deferred cross-references,
         // registered below (once the section's final id is known) as a

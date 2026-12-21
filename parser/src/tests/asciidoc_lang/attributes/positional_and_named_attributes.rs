@@ -588,17 +588,10 @@ Formatted text does not support a style, so the first and only positional attrib
                 },
                 warnings: &[],
                 source_map: SourceMap(&[]),
-                catalog: Catalog {
-                    refs: HashMap::from([(
-                        "free-world",
-                        RefEntry {
-                            id: "free-world",
-                            reftext: None,
-                            ref_type: crate::document::RefType::Anchor,
-                        },
-                    )]),
-                    reftext_to_id: HashMap::default(),
-                },
+                // An attributed span's id is not cataloged: Asciidoctor 2.0.26
+                // renders a cross reference to it as `[id]`, a possible invalid
+                // reference.
+                catalog: Catalog::default(),
             }
         );
     }

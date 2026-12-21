@@ -401,7 +401,7 @@
 //! family's own side effect is instead its own reviewable building block —
 //! `register_image` and the `link=` dangerous-scheme/self-href warning for
 //! `image:`/`icon:`, `register_link` for the five link forms, and the
-//! `register_ref` pair for anchors and id-carrying attributed spans — and
+//! `register_ref` call for the inline anchors a content catalogs — and
 //! [`apply_macro_side_effects`] composes all three, in the crate's own
 //! family-pass order, into the single call
 //! [`SubstitutionGroup::apply`](crate::content::SubstitutionGroup::apply)
@@ -454,8 +454,11 @@ pub(crate) use fold::{fold_deferring_xrefs, fold_html, fold_reference_text};
 use footnotes::apply_footnotes;
 #[cfg(test)]
 pub(crate) use macros::level_may_have_macros;
+pub(crate) use macros::{
+    AnchorCatalog, apply_asset_side_effects, apply_macro_side_effects, cataloged_anchor_ids,
+    leading_anchor_id,
+};
 use macros::{ComputedSpecials, apply_macros};
-pub(crate) use macros::{apply_asset_side_effects, apply_macro_side_effects};
 use passthrough_step::apply_passthroughs;
 use post_replacements::apply_post_replacements;
 use quotes::apply_quotes;

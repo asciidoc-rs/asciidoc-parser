@@ -11,6 +11,7 @@ pub(super) mod links;
 mod ui;
 mod xref;
 
+pub(crate) use anchors::{AnchorCatalog, cataloged_anchor_ids, leading_anchor_id};
 use anchors::{anchor_macros_level, biblio_anchor_level};
 use image::{image_macros_level, range_is_verbatim_or_synthesized};
 use indexterm::indexterm_macros_level;
@@ -716,7 +717,7 @@ impl LevelSniff {
 /// itself. Across contents that preserves document order, and within one
 /// content the composition below preserves the crate's own macro-family
 /// order, which is what the two orderings above require. `source` and
-/// `leading_anchor_registered` are threaded straight through to
+/// `cataloged` are threaded straight through to
 /// [`anchors::apply_ref_side_effects`] — see its own doc comment for both.
 ///
 /// The image and link families' share is [`apply_asset_side_effects`], which
@@ -725,11 +726,11 @@ pub(crate) fn apply_macro_side_effects(
     nodes: &[InlineNode<'_>],
     parser: &Parser,
     source: Span<'_>,
-    leading_anchor_registered: bool,
+    cataloged: &mut Vec<String>,
 ) {
     anchors::apply_biblio_side_effects(nodes, parser, source);
     apply_asset_side_effects(nodes, parser, source);
-    anchors::apply_ref_side_effects(nodes, parser, source, leading_anchor_registered);
+    anchors::apply_ref_side_effects(nodes, parser, source, cataloged);
 }
 
 /// The **asset** side effects alone — [`image::apply_image_side_effects`],
@@ -1895,7 +1896,15 @@ mod tests {
         let parser = Parser::default().with_catalog_assets(true);
         let nodes = build(Span::new(source), &parser, None);
 
-        apply_macro_side_effects(&nodes, &parser, Span::new(source), false);
+        apply_macro_side_effects(
+            &nodes,
+            &parser,
+            Span::new(source),
+            &mut crate::content::inline_builder::cataloged_anchor_ids(
+                source,
+                crate::content::inline_builder::AnchorCatalog::Paragraph,
+            ),
+        );
 
         let catalog = parser.catalog();
         assert_eq!(
@@ -1924,7 +1933,15 @@ mod tests {
 
         let builder_parser = Parser::default().with_catalog_assets(true);
         let nodes = build(Span::new(source), &builder_parser, None);
-        apply_macro_side_effects(&nodes, &builder_parser, Span::new(source), false);
+        apply_macro_side_effects(
+            &nodes,
+            &builder_parser,
+            Span::new(source),
+            &mut crate::content::inline_builder::cataloged_anchor_ids(
+                source,
+                crate::content::inline_builder::AnchorCatalog::Paragraph,
+            ),
+        );
 
         // Frozen at the last differentially-verified parity, like every other
         // registration expectation in this module.
@@ -1974,7 +1991,15 @@ mod tests {
             .unwrap();
 
         let nodes = build(Span::new(source), &builder_parser, None);
-        apply_macro_side_effects(&nodes, &builder_parser, Span::new(source), false);
+        apply_macro_side_effects(
+            &nodes,
+            &builder_parser,
+            Span::new(source),
+            &mut crate::content::inline_builder::cataloged_anchor_ids(
+                source,
+                crate::content::inline_builder::AnchorCatalog::Paragraph,
+            ),
+        );
 
         let builder_warnings = builder_parser
             .drain_substitution_warnings_since(0)

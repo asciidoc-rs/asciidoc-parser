@@ -4,7 +4,7 @@ use crate::{
     Parser, Span,
     attributes::{Attrlist, AttrlistContext, BlockAttributeLines},
     blocks::{CompoundDelimitedBlock, ListItemMarker, RawDelimitedBlock},
-    content::{Content, SubstitutionGroup},
+    content::{Content, SubstitutionGroup, inline_builder::AnchorCatalog},
     document::Attribute,
     internal::chars::is_word_char,
     span::MatchedItem,
@@ -23,7 +23,15 @@ pub(crate) enum FollowsMarker {
 
     /// A list item marker. Lines after the first are the item's wrapped text,
     /// which loses the indent those lines share.
-    ListMarker,
+    ListMarker {
+        /// Whether an inline anchor at the very start of the marker's line is
+        /// cataloged, as Asciidoctor's `parse_list_item` catalogs one for a
+        /// bulleted item (other than a checklist item or a bibliography
+        /// entry), a numbered item and a callout item, but not for a
+        /// description. See
+        /// [`AnchorCatalog::ListItem`](crate::content::inline_builder::AnchorCatalog).
+        catalogs_leading_anchor: bool,
+    },
 
     /// An admonition label (`NOTE:` and the like). The paragraph's later lines
     /// keep their indent, as Asciidoctor reads them unchanged.
@@ -448,7 +456,12 @@ impl<'src> BlockMetadata<'src> {
             Some(span) if mode == Mode::LookAhead => Some(Content::from_span(*span)),
             Some(span) => {
                 let mut content = Content::from_span(*span);
-                SubstitutionGroup::Normal.apply(&mut content, parser, None);
+                SubstitutionGroup::Normal.apply_cataloging(
+                    &mut content,
+                    parser,
+                    None,
+                    AnchorCatalog::None,
+                );
                 Some(content)
             }
             None => attrlist.as_ref().and_then(Attrlist::title_attribute).map(
@@ -531,7 +544,7 @@ pub(crate) fn title_from_attribute<'src>(
         value.to_string()
     } else {
         let mut content = Content::from_span(Span::new(value));
-        SubstitutionGroup::Normal.apply(&mut content, parser, None);
+        SubstitutionGroup::Normal.apply_cataloging(&mut content, parser, None, AnchorCatalog::None);
         content.rendered.into_string()
     };
 

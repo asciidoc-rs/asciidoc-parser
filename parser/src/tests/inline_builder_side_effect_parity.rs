@@ -486,7 +486,15 @@ fn side_effects_with(
     // exercising one would compare something against nothing.
     builder_parser.push_substitution_warnings(builder_parser.drain_builder_diagnostics_since(0));
 
-    apply_macro_side_effects(&nodes, &builder_parser, Span::new(source), false);
+    apply_macro_side_effects(
+        &nodes,
+        &builder_parser,
+        Span::new(source),
+        &mut crate::content::inline_builder::cataloged_anchor_ids(
+            source,
+            crate::content::inline_builder::AnchorCatalog::Paragraph,
+        ),
+    );
 
     (frozen(config, source), snapshot(&builder_parser))
 }
@@ -577,9 +585,6 @@ const CORPUS: &[&str] = &[
     "[[a,Reftext A]] and [[b]] and [[c,Reftext C]]",
     "text before anchor:named[Ref Text] and after",
     "[[mid-anchor]] after the anchor",
-    "[#only-id]#text#",
-    "[.role1.role2#the-id]#decorated#",
-    "[#anchor]#anchored#",
     "[[dup]] and [[dup]] twice",
     //
     // More than one family in one content, where the pass order is what the
@@ -822,6 +827,40 @@ fn two_shapes_where_a_tree_built_footnote_entry_still_diverges() {
                 .is_some_and(|f| f.deferred.is_none()),
         "the link family started recognizing a cross-reference in its text"
     );
+}
+
+/// Fixtures whose attributed span carries an id (`[#id]#…#`). The string
+/// pipeline registered that id, and the recording says so; the replay does
+/// not, because Asciidoctor never catalogs one — in Asciidoctor 2.0.26,
+/// `para [#only-id]#text#` followed by `<<only-id>>` renders `[only-id]` and
+/// logs `possible invalid reference: only-id`. See
+/// [`apply_ref_side_effects`](crate::content::inline_builder).
+const SPAN_ID_FIXTURES: &[(&str, &str)] = &[
+    ("[#only-id]#text#", "only-id"),
+    ("[.role1.role2#the-id]#decorated#", "the-id"),
+    ("[#anchor]#anchored#", "anchor"),
+];
+
+#[test]
+fn an_attributed_spans_id_is_recorded_but_no_longer_registered() {
+    for (source, id) in SPAN_ID_FIXTURES {
+        let (mut golden, builder) = side_effects(source);
+
+        assert_eq!(
+            golden.refs,
+            [(id.to_string(), None, RefType::Anchor)],
+            "the recording registered {source:?}'s span id"
+        );
+        assert!(
+            builder.refs.is_empty(),
+            "{source:?} registered {:?}",
+            builder.refs
+        );
+
+        // Nothing else the two sides wrote differs.
+        golden.refs.clear();
+        assert_eq!(golden, builder, "{source:?}");
+    }
 }
 
 /// A bibliography entry is not a plain fixture: the string pipeline recognizes

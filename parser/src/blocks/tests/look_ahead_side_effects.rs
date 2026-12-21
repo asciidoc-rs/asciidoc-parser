@@ -12,6 +12,11 @@ use crate::{
     warnings::WarningKind,
 };
 
+/// The kind of each warning `doc` reports, in order.
+fn warning_kinds(doc: &Document) -> Vec<WarningKind> {
+    doc.warnings().map(|warning| warning.kind.clone()).collect()
+}
+
 /// Describes each block of `doc`, in document order, as `kind: text` lines:
 /// its ID and title (if any), then a description list term or the text of a
 /// paragraph.
@@ -201,7 +206,16 @@ mod block_metadata {
     fn anchor_in_title_attached_to_a_list_item_is_not_a_duplicate() {
         let doc = Parser::default().parse("* item\n+\n.Title [[a]]anchor\nBody.\n\nSee <<a>>.");
 
-        assert!(doc.warnings().next().is_none());
+        // A block title catalogs no anchor, in the look-ahead or the kept
+        // parse, so the reference is a possible invalid one — as Asciidoctor
+        // 2.0.26 logs it — and there is no duplicate.
+        assert_eq!(
+            warning_kinds(&doc),
+            [WarningKind::PossibleInvalidReference {
+                target: "a".to_string()
+            }]
+        );
+        assert!(!doc.catalog().contains_id("a"));
 
         assert_eq!(
             describe(&doc),
@@ -217,13 +231,19 @@ mod block_metadata {
     #[test]
     fn anchor_in_single_quoted_title_attribute_is_not_a_duplicate() {
         // A single-quoted attribute value is substituted when the attribute
-        // list is parsed, so the look-ahead registers the anchor before the
-        // kept parse does.
+        // list is parsed, in the look-ahead as in the kept parse. Neither
+        // catalogs the anchor, as Asciidoctor 2.0.26 does not (it logs
+        // `possible invalid reference: a`), so there is no duplicate.
         let doc =
             Parser::default().parse("* item\n+\n[title='Title [[a]]anchor']\nBody.\n\nSee <<a>>.");
 
-        assert!(doc.warnings().next().is_none());
-        assert!(doc.catalog().contains_id("a"));
+        assert_eq!(
+            warning_kinds(&doc),
+            [WarningKind::PossibleInvalidReference {
+                target: "a".to_string()
+            }]
+        );
+        assert!(!doc.catalog().contains_id("a"));
 
         assert_eq!(
             describe(&doc),
@@ -238,12 +258,13 @@ mod block_metadata {
 
     #[test]
     fn anchor_with_reftext_in_single_quoted_title_attribute() {
-        // The look-ahead's reference text is withdrawn along with its ID, and
-        // the kept parse registers both again.
+        // Neither the look-ahead nor the kept parse catalogs the anchor or its
+        // reference text: in Asciidoctor 2.0.26, `<<Alpha>>` after this block
+        // renders `[Alpha]`.
         let doc = Parser::default().parse("* item\n+\n[title='Title [[a,Alpha]]anchor']\nBody.");
 
         assert!(doc.warnings().next().is_none());
-        assert_eq!(doc.catalog().resolve_id("Alpha"), Some("a"));
+        assert_eq!(doc.catalog().resolve_id("Alpha"), None);
     }
 
     #[test]

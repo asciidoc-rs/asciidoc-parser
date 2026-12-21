@@ -2,7 +2,7 @@ use self_cell::self_cell;
 
 use crate::{
     Parser, Span,
-    content::{Content, SubstitutionGroup},
+    content::{Content, SubstitutionGroup, inline_builder::AnchorCatalog},
     inlines::InlineNode,
     strings::CowStr,
 };
@@ -37,7 +37,12 @@ impl OwnedContent {
     pub(crate) fn substituted(text: String, parser: &Parser) -> Self {
         Self::new(text, |text| {
             let mut content = Content::from_span(Span::new(text));
-            SubstitutionGroup::Normal.apply(&mut content, parser, None);
+            SubstitutionGroup::Normal.apply_cataloging(
+                &mut content,
+                parser,
+                None,
+                AnchorCatalog::None,
+            );
             content
         })
     }

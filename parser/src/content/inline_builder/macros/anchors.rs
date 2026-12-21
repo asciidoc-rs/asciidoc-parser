@@ -109,6 +109,153 @@ static INLINE_ANCHOR: LazyLock<Regex> = LazyLock::new(|| {
     .unwrap()
 });
 
+/// Which of a content's inline anchors (`[[id]]`, `[[id,reftext]]`,
+/// `anchor:id[…]`) enter the document's reference catalog.
+///
+/// Asciidoctor catalogs an inline anchor while it **parses** a block, and only
+/// from a few places: a paragraph's text (`Parser.catalog_inline_anchors`, at
+/// the end of `next_block`'s paragraph branch), and an anchor at the very
+/// start of a list item, a description-list term or a table cell
+/// (`Parser.catalog_inline_anchor`, from `parse_list_item` and
+/// `Table::Cell#catalog_inline_anchor`). An anchor anywhere else — a section
+/// or block title, a verse, a listing with the macros substitution, the middle
+/// of a list item or a table cell — is converted to `<a id="…"></a>` but never
+/// cataloged, so a cross-reference to it has no reference text and renders as
+/// `[id]`.
+///
+/// Both of Asciidoctor's checks read the block's **source** text, not its
+/// converted form, and so do [`cataloged_anchor_ids`]'s, which this rule
+/// selects. The ids they find decide which of the tree's
+/// [`Anchor`](InlineNode::Anchor) nodes [`apply_ref_side_effects`] registers;
+/// the node still supplies the reference text, already rendered.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) enum AnchorCatalog {
+    /// Catalogs nothing: a title, a verse, a verbatim block, an attribute
+    /// value, or any other content Asciidoctor only converts.
+    None,
+
+    /// Catalogs every anchor the text holds, as Asciidoctor's
+    /// `InlineAnchorScanRx` scan finds them: a paragraph (including an
+    /// admonition paragraph, and an air-quoted one).
+    Paragraph,
+
+    /// Catalogs only an anchor at the very start of the text, as
+    /// `LeadingInlineAnchorRx` finds it: a table cell.
+    Leading,
+
+    /// A list item's principal text. Its first line is the text on the
+    /// marker's own line, which catalogs a leading anchor when `leading` says
+    /// the list type does that (a bulleted item that is neither a checklist
+    /// item nor a bibliography entry, a numbered item, or a callout item —
+    /// never a description). Asciidoctor reads the lines below it as a
+    /// paragraph of their own and folds that into the item's text, so they
+    /// are scanned as a paragraph's are when `wrapped` says that paragraph
+    /// was read as one (its first line is not indented).
+    ListItem {
+        /// Whether the marker's line catalogs a leading anchor.
+        leading: bool,
+
+        /// Whether the lines below the marker's line are scanned.
+        wrapped: bool,
+    },
+}
+
+/// Asciidoctor's `InlineAnchorScanRx`, the scan `catalog_inline_anchors` runs
+/// over a paragraph's source text.
+///
+/// Each alternative consumes the character before the anchor (or matches at a
+/// line start), which is how a backslash escape, the inner `[[id]]` of a
+/// `[[[id]]]` and an anchor written directly after another one (`[[a]][[b]]`)
+/// all go uncataloged, as in Asciidoctor. Group 1 is the shorthand's id,
+/// group 2 the macro's.
+static INLINE_ANCHOR_SCAN: LazyLock<Regex> = LazyLock::new(|| {
+    #[allow(clippy::unwrap_used)]
+    Regex::new(
+        r#"(?xm)
+        (?: ^ | [^\\\[] )
+        \[\[
+          ( [\p{Alphabetic}_:] [\p{Alphabetic}\p{Nd}_\-:.]* )   # (1) id
+          (?: , [\ ]* .+? )?
+          [\ ]?
+        \]\]
+      |
+        (?: ^ | [^\\] )
+        anchor:
+          ( [\p{Alphabetic}_:] [\p{Alphabetic}\p{Nd}_\-:.]* )   # (2) id
+        \[ (?: \] | .*?[^\\] \] )
+        "#,
+    )
+    .unwrap()
+});
+
+/// Asciidoctor's `LeadingInlineAnchorRx`, which `catalog_inline_anchor` is
+/// handed an item's, term's or cell's text against once that text starts with
+/// `[[`. Group 1 is the id.
+static LEADING_INLINE_ANCHOR: LazyLock<Regex> = LazyLock::new(|| {
+    #[allow(clippy::unwrap_used)]
+    Regex::new(
+        r#"(?xm)
+        ^ \[\[
+          ( [\p{Alphabetic}_:] [\p{Alphabetic}\p{Nd}_\-:.]* )   # (1) id
+          (?: , [\ ]* .+? )?
+        \]\]
+        "#,
+    )
+    .unwrap()
+});
+
+/// The ids of the anchors `text` — a content's source text, before any
+/// substitution — catalogs under `catalog`, in source order, one entry per
+/// anchor (so an id written twice appears twice).
+pub(crate) fn cataloged_anchor_ids(text: &str, catalog: AnchorCatalog) -> Vec<String> {
+    match catalog {
+        AnchorCatalog::None => vec![],
+        AnchorCatalog::Paragraph => scanned_anchor_ids(text),
+        AnchorCatalog::Leading => leading_anchor_id(text).into_iter().collect(),
+        AnchorCatalog::ListItem { leading, wrapped } => {
+            let (first_line, wrapped_lines) = match text.split_once('\n') {
+                Some((first_line, rest)) => (first_line, rest),
+                None => (text, ""),
+            };
+
+            let mut ids: Vec<String> = vec![];
+
+            if leading {
+                ids.extend(leading_anchor_id(first_line));
+            }
+
+            if wrapped {
+                ids.extend(scanned_anchor_ids(wrapped_lines));
+            }
+
+            ids
+        }
+    }
+}
+
+/// Every anchor id [`INLINE_ANCHOR_SCAN`] finds in `text`.
+fn scanned_anchor_ids(text: &str) -> Vec<String> {
+    INLINE_ANCHOR_SCAN
+        .captures_iter(text)
+        .filter_map(|caps| caps.get(1).or_else(|| caps.get(2)))
+        .map(|id| id.as_str().to_string())
+        .collect()
+}
+
+/// The id of the anchor at the start of `text`, as `catalog_inline_anchor`'s
+/// callers find it: only when `text` starts with `[[`, and then wherever
+/// [`LEADING_INLINE_ANCHOR`] first matches.
+pub(crate) fn leading_anchor_id(text: &str) -> Option<String> {
+    if !text.starts_with("[[") {
+        return None;
+    }
+
+    LEADING_INLINE_ANCHOR
+        .captures(text)
+        .and_then(|caps| caps.get(1))
+        .map(|id| id.as_str().to_string())
+}
+
 /// Matches `INLINE_BIBLIO_ANCHOR` at the **content's own top level**, replacing
 /// a bibliography anchor (`[[[label]]]` / `[[[label,xreftext]]]`) with the
 /// [`Anchor`](InlineNode::Anchor) node it produces — `is_bibliography` set —
@@ -621,18 +768,34 @@ fn structural_anchor_reftext<'src>(
     (!out.is_empty()).then_some(out)
 }
 
-/// Performs the recognition side effects an assigned id needs at two distinct
-/// points — an inline anchor (`[[id]]` / `anchor:id[…]`) and the
-/// attributed-quote handling in
-/// [`SubstitutionStep::Quotes`](crate::content::SubstitutionStep::Quotes)
-/// (`[#id]#…#`) — by walking the built tree and reading each
-/// [`Anchor`](InlineNode::Anchor) node's own stored `id`/`reftext` and each
-/// [`Styled`](crate::inlines::Styled) span's own optional `id`. Both register
-/// the id in the document's reference catalog
-/// under [`RefType::Anchor`] so a later cross-reference can resolve against
-/// it; only the inline-anchor form also raises a duplicate-id warning (the
-/// attributed-span form is silently non-fatal —
-/// see [`attributes_of`](super::super::quotes::attributes_of)'s own note).
+/// Performs the recognition side effect an inline anchor (`[[id]]` /
+/// `anchor:id[…]`) needs, by walking the built tree and reading each
+/// [`Anchor`](InlineNode::Anchor) node's own stored `id`/`reftext`: it
+/// registers the id in the document's reference catalog under
+/// [`RefType::Anchor`], so a later cross-reference can resolve against it, and
+/// raises a duplicate-id warning when the id is already taken.
+///
+/// Only the anchors `cataloged` names are registered — the ids
+/// [`cataloged_anchor_ids`] found in this content's source under its
+/// [`AnchorCatalog`], which is how a title, a verse or the middle of a list
+/// item registers none of its anchors, as in Asciidoctor. Each registration
+/// uses up one entry, so an id the source catalogs once is registered once
+/// however many anchors in the tree carry it, and by the first of them in tree
+/// order. That is an id match, not a position match: a content that writes
+/// one id twice, where Asciidoctor's scan skips the first (`[[b,X]]` directly
+/// after another anchor) but sees the second, registers the first's
+/// reference text where Asciidoctor registers the second's. An anchor
+/// spliced in from an
+/// attribute value (`{a}` with `:a: [[x]]`) is in the tree but not in the
+/// source, so it is not registered, as in Asciidoctor. The opposite case
+/// remains a difference: an anchor inside a passthrough's text
+/// (`+[[x,L]]+`) is in the source, and Asciidoctor catalogs it, but it has
+/// no node here to take its reference text from, so it is not registered.
+///
+/// An attributed span's id (`[#id]#…#`) is never registered: Asciidoctor
+/// builds the span's node with that id but never catalogs it, in any context,
+/// so `<<id>>` to one is a possible invalid reference, and the id stays free
+/// for an anchor written later.
 ///
 /// Every macro family this module recognizes defers exactly this kind of side
 /// effect (see
@@ -649,14 +812,10 @@ fn structural_anchor_reftext<'src>(
 /// `InlineAnchorReplacer` does (against the
 /// content's own span, not the individual anchor's).
 ///
-/// `leading_anchor_registered` says a description-list **term**'s leading
-/// `[[id]]`/`[[id,reftext]]` was already registered, with the rest of the term
-/// as its default reference text — the term's own rule, which runs from the
-/// same tree just before this function (see
-/// `SubstitutionGroup::apply_to_description_list_term`). Passing `true`
-/// suppresses the duplicate-id warning this function would otherwise raise for
-/// that very anchor, which sits at byte offset `0` of `source`. Every other
-/// caller passes `false`.
+/// A description-list **term** passes an empty `cataloged`: its one
+/// cataloged anchor, a leading one, registers under the term's own rule with
+/// the rest of the term as its default reference text (see
+/// `SubstitutionGroup::apply_to_description_list_term`).
 ///
 /// Recurses into every container an id-bearing node can be nested inside —
 /// [`Styled`](InlineNode::Styled), [`Ref`](InlineNode::Ref),
@@ -675,7 +834,7 @@ pub(crate) fn apply_ref_side_effects(
     nodes: &[InlineNode<'_>],
     parser: &Parser,
     source: Span<'_>,
-    leading_anchor_registered: bool,
+    cataloged: &mut Vec<String>,
 ) {
     for node in nodes {
         match node {
@@ -683,14 +842,17 @@ pub(crate) fn apply_ref_side_effects(
                 // A bibliography anchor registers under its own [`RefType`],
                 // from its own earlier pass (see
                 // [`apply_biblio_side_effects`]), so it is skipped here.
-                if !anchor.is_bibliography && !is_bibliography_inner(anchor, source) {
+                if !anchor.is_bibliography
+                    && !is_bibliography_inner(anchor, source)
+                    && let Some(index) = cataloged.iter().position(|id| *id == *anchor.id)
+                {
+                    cataloged.swap_remove(index);
+
                     let reftext = anchor_reftext_string(anchor, parser);
 
                     if parser
                         .register_ref(&anchor.id, reftext.as_deref(), RefType::Anchor)
                         .is_err()
-                        && !(leading_anchor_registered
-                            && anchor.location.byte_offset() == source.byte_offset())
                     {
                         parser.record_substitution_warning(
                             source,
@@ -702,43 +864,24 @@ pub(crate) fn apply_ref_side_effects(
                 }
 
                 if let Some(reftext) = &anchor.reftext {
-                    apply_ref_side_effects(reftext, parser, source, leading_anchor_registered);
+                    apply_ref_side_effects(reftext, parser, source, cataloged);
                 }
             }
 
             InlineNode::Styled(styled) => {
-                if let Some(id) = &styled.id {
-                    let _ = parser.register_ref(id, None, RefType::Anchor);
-                }
-
-                apply_ref_side_effects(&styled.children, parser, source, leading_anchor_registered);
+                apply_ref_side_effects(&styled.children, parser, source, cataloged);
             }
 
             InlineNode::Ref(reference) => {
-                apply_ref_side_effects(
-                    &reference.children,
-                    parser,
-                    source,
-                    leading_anchor_registered,
-                );
+                apply_ref_side_effects(&reference.children, parser, source, cataloged);
             }
 
             InlineNode::Footnote(footnote) => {
-                apply_ref_side_effects(
-                    &footnote.children,
-                    parser,
-                    source,
-                    leading_anchor_registered,
-                );
+                apply_ref_side_effects(&footnote.children, parser, source, cataloged);
             }
 
             InlineNode::IndexTerm(index_term) => {
-                apply_ref_side_effects(
-                    &index_term.children,
-                    parser,
-                    source,
-                    leading_anchor_registered,
-                );
+                apply_ref_side_effects(&index_term.children, parser, source, cataloged);
             }
 
             _ => {}
@@ -872,13 +1015,14 @@ fn anchor_reftext_string(anchor: &Anchor<'_>, parser: &Parser) -> Option<String>
 /// *attribute reference*, not before the *id* inside its expanded value), so
 /// this bails out to `false` (not bibliography-inner) for any non-verbatim id
 /// rather than risk a wrong answer in either direction from bytes that were
-/// never the id's own. A genuinely bibliography-style `[[[id]]]` sequence
-/// reached through an attribute expansion is therefore registered as an
-/// ordinary reference rather than suppressed — a narrower, documented gap that
-/// could be closed in [`apply_ref_side_effects`] if it proves to matter, the
-/// same "a coarse fallback trades precision
-/// for correctness of the common case" policy already established
-/// elsewhere.
+/// never the id's own. A bibliography-style `[[[id]]]` sequence reached
+/// through an attribute expansion is not suppressed here, then, but it is
+/// almost never registered either: [`apply_ref_side_effects`] registers only
+/// the ids the content's *source* catalogs, and an expansion's value is not in
+/// the source. Only when the same id is also written as a cataloged anchor in
+/// the same content does the expansion's anchor register in its place — the
+/// same "a coarse fallback trades precision for correctness of the common
+/// case" policy already established elsewhere.
 fn is_bibliography_inner(anchor: &Anchor<'_>, source: Span<'_>) -> bool {
     if anchor.id.as_borrowed().is_none() {
         return false;
@@ -1214,6 +1358,11 @@ mod tests {
 
         #[test]
         fn mixed_inline_anchor_macro_and_anchor_shorthand_with_empty_reftext() {
+            // All five render as anchors, but only `one`, `three` and `five`
+            // are cataloged: Asciidoctor's scan consumes the `]` in front of
+            // each shorthand, so `[[two]]` and `[[four]]` go unseen. With
+            // `<<two>>` and `<<four>>` after it, Asciidoctor 2.0.26 logs
+            // `possible invalid reference` for those two only.
             let doc =
                 Parser::default().parse("anchor:one[][[two]]anchor:three[][[four]]anchor:five[]");
 
@@ -1278,25 +1427,9 @@ mod tests {
                                 },
                             ),
                             (
-                                "two",
-                                RefEntry {
-                                    id: "two",
-                                    reftext: None,
-                                    ref_type: crate::document::RefType::Anchor,
-                                },
-                            ),
-                            (
                                 "three",
                                 RefEntry {
                                     id: "three",
-                                    reftext: None,
-                                    ref_type: crate::document::RefType::Anchor,
-                                },
-                            ),
-                            (
-                                "four",
-                                RefEntry {
-                                    id: "four",
                                     reftext: None,
                                     ref_type: crate::document::RefType::Anchor,
                                 },
@@ -2127,7 +2260,7 @@ mod tests {
 
     // ---- `apply_ref_side_effects` -------
 
-    use super::apply_ref_side_effects;
+    use super::{AnchorCatalog, apply_ref_side_effects, cataloged_anchor_ids};
     use crate::{content::inline_builder::build, document::RefType, warnings::WarningKind};
 
     /// Builds the single-pass tree for `source` against `parser` (unlike
@@ -2136,13 +2269,24 @@ mod tests {
         build(source, parser, None)
     }
 
+    /// The ids `source` catalogs read as a paragraph: what
+    /// `SubstitutionGroup::apply` hands the walk for one.
+    fn paragraph_ids(source: &str) -> Vec<String> {
+        cataloged_anchor_ids(source, AnchorCatalog::Paragraph)
+    }
+
     #[test]
     fn registers_an_anchor_id_in_the_catalog() {
         let source = "[[install]]";
         let parser = Parser::default();
         let nodes = build_with(Span::new(source), &parser);
 
-        apply_ref_side_effects(&nodes, &parser, Span::new(source), false);
+        apply_ref_side_effects(
+            &nodes,
+            &parser,
+            Span::new(source),
+            &mut paragraph_ids(source),
+        );
 
         let catalog = parser.catalog();
         assert!(catalog.contains_id("install"));
@@ -2155,7 +2299,12 @@ mod tests {
         let parser = Parser::default();
         let nodes = build_with(Span::new(source), &parser);
 
-        apply_ref_side_effects(&nodes, &parser, Span::new(source), false);
+        apply_ref_side_effects(
+            &nodes,
+            &parser,
+            Span::new(source),
+            &mut paragraph_ids(source),
+        );
 
         let catalog = parser.catalog();
         assert_eq!(
@@ -2171,7 +2320,12 @@ mod tests {
         let nodes = build_with(Span::new(source), &parser);
 
         let before = parser.substitution_warnings_len();
-        apply_ref_side_effects(&nodes, &parser, Span::new(source), false);
+        apply_ref_side_effects(
+            &nodes,
+            &parser,
+            Span::new(source),
+            &mut paragraph_ids(source),
+        );
         let warnings = parser.drain_substitution_warnings_since(before);
 
         // The first registration wins; the catalog holds one entry.
@@ -2187,32 +2341,53 @@ mod tests {
     }
 
     #[test]
-    fn registers_an_attributed_spans_id() {
-        // `[#anchor]*bold*` assigns an id to the span via its attribute list
-        // (see `attributes_of`'s own note on this deferred registration).
+    fn does_not_register_an_attributed_spans_id() {
+        // `[#anchor]*bold*` assigns an id to the span via its attribute list,
+        // but Asciidoctor never catalogs it: in
+        //
+        //     para [#anchor]*bold*
+        //
+        //     see <<anchor>>
+        //
+        // Asciidoctor 2.0.26 renders `<a href="#anchor">[anchor]</a>` and, with
+        // `-v`, logs `possible invalid reference: anchor`.
         let source = "[#anchor]*bold*";
         let parser = Parser::default();
         let nodes = build_with(Span::new(source), &parser);
 
-        apply_ref_side_effects(&nodes, &parser, Span::new(source), false);
+        apply_ref_side_effects(
+            &nodes,
+            &parser,
+            Span::new(source),
+            &mut paragraph_ids(source),
+        );
 
-        assert!(parser.catalog().contains_id("anchor"));
+        assert!(!parser.catalog().contains_id("anchor"));
     }
 
     #[test]
-    fn an_attributed_spans_duplicate_id_is_silently_non_fatal() {
-        // Unlike an inline anchor, a duplicate id assigned via an attributed
-        // span raises no warning — `attributes_of` performs a
-        // `let _ = register_ref(...)` there too.
-        let source = "[#dup]*a* [#dup]*b*";
+    fn an_attributed_spans_id_leaves_the_id_free_for_an_anchor() {
+        // As the span's id is not cataloged, an anchor with the same id after
+        // it registers without a duplicate-id warning: `para [#dup]#a#`, then
+        // `para [[dup,Label]]`, then `<<dup>>` renders `Label` in Asciidoctor
+        // 2.0.26, with no warning.
+        let source = "[#dup]*a* [[dup,Label]]";
         let parser = Parser::default();
         let nodes = build_with(Span::new(source), &parser);
 
         let before = parser.substitution_warnings_len();
-        apply_ref_side_effects(&nodes, &parser, Span::new(source), false);
+        apply_ref_side_effects(
+            &nodes,
+            &parser,
+            Span::new(source),
+            &mut paragraph_ids(source),
+        );
 
         assert_eq!(parser.substitution_warnings_len(), before);
-        assert_eq!(parser.catalog().ids().collect::<Vec<_>>(), ["dup"]);
+        assert_eq!(
+            parser.catalog().entry("dup").unwrap().reftext.as_deref(),
+            Some("Label")
+        );
     }
 
     #[test]
@@ -2225,7 +2400,12 @@ mod tests {
         let parser = Parser::default();
         let nodes = build_with(Span::new(source), &parser);
 
-        apply_ref_side_effects(&nodes, &parser, Span::new(source), false);
+        apply_ref_side_effects(
+            &nodes,
+            &parser,
+            Span::new(source),
+            &mut paragraph_ids(source),
+        );
 
         assert!(!parser.catalog().contains_id("id"));
     }
@@ -2261,7 +2441,19 @@ mod tests {
             .unwrap_or_else(|| panic!("expected an Anchor node: {nodes:?}"));
         assert!(anchor.id.is_boxed(), "id is synthesized");
 
-        apply_ref_side_effects(&nodes, &parser, Span::new(source), false);
+        // The paragraph scan of `source` finds no anchor at all — the
+        // `[[[id]]]` is not in it — so through `SubstitutionGroup::apply` the
+        // id is never registered, as in Asciidoctor, whose scan reads the same
+        // source. The gap is only visible when the id is cataloged by some
+        // other anchor in the same content, so hand the walk one directly.
+        assert!(paragraph_ids(source).is_empty());
+
+        apply_ref_side_effects(
+            &nodes,
+            &parser,
+            Span::new(source),
+            &mut vec!["id".to_string()],
+        );
 
         assert!(
             parser.catalog().contains_id("id"),
@@ -2270,47 +2462,72 @@ mod tests {
     }
 
     #[test]
-    fn leading_anchor_registered_suppresses_the_warning_for_the_anchor_at_the_start() {
-        // Mirrors `DefinedTerm::substitute`'s own pre-registration dance: the
-        // id is already registered by the time this pass runs, and — because
-        // the anchor sits at byte offset `0` of `source` — the
-        // `leading_anchor_registered` flag suppresses the warning the second
-        // (redundant) registration attempt would otherwise raise.
-        let source = "[[install]]";
+    fn registers_only_the_anchors_the_source_catalogs() {
+        // The walk registers the anchors `cataloged` names and no others: a
+        // list item's marker line catalogs only a leading anchor, so in
+        // `* [[a]]x [[b]]` Asciidoctor 2.0.26 resolves `<<a>>` and leaves
+        // `<<b>>` as `[b]`.
+        let source = "[[a]]x [[b]]";
         let parser = Parser::default();
-        parser
-            .register_ref("install", None, RefType::Anchor)
-            .unwrap();
         let nodes = build_with(Span::new(source), &parser);
 
-        let before = parser.substitution_warnings_len();
-        apply_ref_side_effects(&nodes, &parser, Span::new(source), true);
+        let mut cataloged = cataloged_anchor_ids(
+            source,
+            AnchorCatalog::ListItem {
+                leading: true,
+                wrapped: true,
+            },
+        );
+        assert_eq!(cataloged, ["a"]);
 
-        assert_eq!(parser.substitution_warnings_len(), before);
+        apply_ref_side_effects(&nodes, &parser, Span::new(source), &mut cataloged);
+
+        assert_eq!(parser.catalog().ids().collect::<Vec<_>>(), ["a"]);
+        assert!(cataloged.is_empty());
     }
 
     #[test]
-    fn leading_anchor_registered_still_warns_for_an_anchor_not_at_the_start() {
-        // The suppression is specific to the anchor at offset `0`; a
-        // duplicate anywhere else still warns even with the flag set.
-        let source = "x [[install]]";
+    fn an_id_cataloged_once_registers_once() {
+        // An id the source catalogs once is registered once, by the first
+        // anchor in the tree that carries it, and the second raises no
+        // duplicate-id warning: the walk's other anchor with that id is one
+        // Asciidoctor does not catalog either.
+        let source = "[[b,First]] [[b,Second]]";
         let parser = Parser::default();
-        parser
-            .register_ref("install", None, RefType::Anchor)
-            .unwrap();
         let nodes = build_with(Span::new(source), &parser);
 
         let before = parser.substitution_warnings_len();
-        apply_ref_side_effects(&nodes, &parser, Span::new(source), true);
-        let warnings = parser.drain_substitution_warnings_since(before);
-
-        assert_eq!(warnings.len(), 1);
-        assert_eq!(
-            warnings[0].warning,
-            WarningKind::DuplicateId {
-                id: "install".to_string()
-            }
+        apply_ref_side_effects(
+            &nodes,
+            &parser,
+            Span::new(source),
+            &mut vec!["b".to_string()],
         );
+
+        assert_eq!(parser.substitution_warnings_len(), before);
+        assert_eq!(
+            parser.catalog().entry("b").unwrap().reftext.as_deref(),
+            Some("First")
+        );
+    }
+
+    #[test]
+    fn an_anchor_directly_after_another_is_not_cataloged() {
+        // Asciidoctor's scan consumes the character in front of each anchor,
+        // so in `[[a]][[b,B]]` the `]` the second anchor needs is already
+        // taken: `<<b>>` renders `[b]` in Asciidoctor 2.0.26.
+        let source = "[[a]][[b,B]] x";
+        let parser = Parser::default();
+        let nodes = build_with(Span::new(source), &parser);
+
+        apply_ref_side_effects(
+            &nodes,
+            &parser,
+            Span::new(source),
+            &mut paragraph_ids(source),
+        );
+
+        assert_eq!(parser.catalog().ids().collect::<Vec<_>>(), ["a"]);
     }
 
     #[test]
@@ -2340,7 +2557,10 @@ mod tests {
         let mut nodes = build_with(Span::new(source), &parser);
         nodes.push(reference);
 
-        apply_ref_side_effects(&nodes, &parser, Span::new(source), false);
+        // This is about where the walk looks, so it catalogs every id the tree
+        // holds — `nested` is in no source the scan could read.
+        let mut cataloged = ["a", "b", "nested"].map(str::to_string).to_vec();
+        apply_ref_side_effects(&nodes, &parser, Span::new(source), &mut cataloged);
 
         assert_eq!(
             parser.catalog().ids().collect::<Vec<_>>(),
@@ -2361,12 +2581,11 @@ mod tests {
             ("[[install]]", r#"["install"]"#),
             ("[[install,Installation]]", r#"["install"]"#),
             ("anchor:install[Installation]", r#"["install"]"#),
-            ("[#free_the_world]#free the world#", r#"["free_the_world"]"#),
-            // An id carrying a special character: the *escaped* id is
-            // registered, since the attribute list is parsed out of text the
-            // escaping step already ran over (see
-            // [`quote_attributes`](crate::content::inline_builder::quotes)).
-            ("[#a&b]#x#", r#"["a&amp;b"]"#),
+            // An attributed span's id is not cataloged, as in Asciidoctor (see
+            // `does_not_register_an_attributed_spans_id`). The old
+            // implementation registered these two, and the recording said so.
+            ("[#free_the_world]#free the world#", "[]"),
+            ("[#a&b]#x#", "[]"),
             ("[[a]] [[a]]", r#"["a"]"#),
             ("[[[id]]]", "[]"),
             ("*see [[x]]* and footnote:[see [[y]]]", r#"["x", "y"]"#),
@@ -2375,7 +2594,12 @@ mod tests {
         for (fixture, expected) in fixtures {
             let builder_parser = Parser::default();
             let nodes = build_with(Span::new(fixture), &builder_parser);
-            apply_ref_side_effects(&nodes, &builder_parser, Span::new(fixture), false);
+            apply_ref_side_effects(
+                &nodes,
+                &builder_parser,
+                Span::new(fixture),
+                &mut paragraph_ids(fixture),
+            );
 
             assert_eq!(
                 format!("{:?}", builder_parser.catalog().ids().collect::<Vec<_>>()),
@@ -2756,7 +2980,12 @@ mod tests {
             let builder_parser = biblio_parser();
             let nodes = build_with(Span::new(fixture), &builder_parser);
             apply_biblio_side_effects(&nodes, &builder_parser, Span::new(fixture));
-            apply_ref_side_effects(&nodes, &builder_parser, Span::new(fixture), false);
+            apply_ref_side_effects(
+                &nodes,
+                &builder_parser,
+                Span::new(fixture),
+                &mut paragraph_ids(fixture),
+            );
 
             let entries = {
                 let catalog = builder_parser.catalog();
@@ -2813,7 +3042,12 @@ mod tests {
 
         let before = parser.substitution_warnings_len();
         apply_biblio_side_effects(&nodes, &parser, Span::new(source));
-        apply_ref_side_effects(&nodes, &parser, Span::new(source), false);
+        apply_ref_side_effects(
+            &nodes,
+            &parser,
+            Span::new(source),
+            &mut paragraph_ids(source),
+        );
 
         assert_eq!(parser.substitution_warnings_len(), before);
         assert_eq!(

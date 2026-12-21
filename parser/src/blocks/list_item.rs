@@ -99,6 +99,10 @@ impl<'src> ListItem<'src> {
             marker_mi.after
         };
 
+        // Asciidoctor catalogs an anchor at the start of the marker's line for
+        // every list type but a description list (see `FollowsMarker`).
+        let catalogs_leading_anchor = !matches!(marker, ListItemMarker::DefinedTerm { .. });
+
         // Text after list item marker is always a simple block with no
         // metadata.
         let no_metadata = BlockMetadata {
@@ -109,7 +113,11 @@ impl<'src> ListItem<'src> {
             attrlist: None,
             source: principal_start,
             block_start: principal_start,
-            follows_marker: FollowsMarker::ListMarker,
+            follows_marker: FollowsMarker::ListMarker {
+                catalogs_leading_anchor: catalogs_leading_anchor
+                    && checkbox.is_none()
+                    && !is_bibliography,
+            },
             attribute_entries: vec![],
         };
 

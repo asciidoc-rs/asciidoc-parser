@@ -875,17 +875,10 @@ The id (`#`) shorthand can be used on inline quoted text.
                 },
                 warnings: &[],
                 source_map: SourceMap(&[]),
-                catalog: Catalog {
-                    refs: HashMap::from([(
-                        "free_the_world",
-                        RefEntry {
-                            id: "free_the_world",
-                            reftext: None,
-                            ref_type: crate::document::RefType::Anchor,
-                        },
-                    )]),
-                    reftext_to_id: HashMap::default(),
-                },
+                // An attributed span's id is not cataloged: Asciidoctor 2.0.26
+                // renders a cross reference to it as `[id]`, a possible invalid
+                // reference.
+                catalog: Catalog::default(),
             }
         );
     }
@@ -1322,17 +1315,10 @@ The shorthand form in an attribute list does not impose this restriction.
                 },
                 warnings: &[],
                 source_map: SourceMap(&[]),
-                catalog: Catalog {
-                    refs: HashMap::from([(
-                        "1start_with_number",
-                        RefEntry {
-                            id: "1start_with_number",
-                            reftext: None,
-                            ref_type: crate::document::RefType::Anchor,
-                        },
-                    )]),
-                    reftext_to_id: HashMap::default(),
-                },
+                // An attributed span's id is not cataloged: Asciidoctor 2.0.26
+                // renders a cross reference to it as `[id]`, a possible invalid
+                // reference.
+                catalog: Catalog::default(),
             }
         );
     }
@@ -1684,17 +1670,10 @@ include::example$id.adoc[tag=anchor-shorthand]
                 },
                 warnings: &[],
                 source_map: SourceMap(&[]),
-                catalog: Catalog {
-                    refs: HashMap::from([(
-                        "bookmark-b",
-                        RefEntry {
-                            id: "bookmark-b",
-                            reftext: None,
-                            ref_type: crate::document::RefType::Anchor,
-                        },
-                    )]),
-                    reftext_to_id: HashMap::default(),
-                },
+                // An attributed span's id is not cataloged: Asciidoctor 2.0.26
+                // renders a cross reference to it as `[id]`, a possible invalid
+                // reference.
+                catalog: Catalog::default(),
             }
         );
     }
@@ -1802,12 +1781,14 @@ The remaining anchors are auxiliary and are used for making deep links (i.e., ac
 "#
         );
 
-        // Each anchor is rendered as an invisible anchor point and registered
-        // so that it can be the target of a deep link.
+        // Each anchor is rendered as an invisible anchor point, so each can be
+        // the target of a deep link. Only the first is cataloged, as the one
+        // at the start of the item's text: Asciidoctor 2.0.26 resolves
+        // `<<a1>>` and calls `<<a2>>` a possible invalid reference.
         let doc = Parser::default().parse("* [[a1]][[a2]]Item");
 
         assert!(doc.catalog().contains_id("a1"));
-        assert!(doc.catalog().contains_id("a2"));
+        assert!(!doc.catalog().contains_id("a2"));
     }
 
     #[test]
@@ -1918,13 +1899,24 @@ include::example$id.adoc[tag=anchor-header-extra]
 "#
         );
 
-        // The anchors placed in front of the title are registered as additional
-        // (auxiliary) referenceable IDs alongside the section's own ID.
-        let doc = Parser::default().parse("[#version-4_9]\n=== [[current]][[latest]]Version 4.9");
+        // The anchors placed in front of the title are rendered as additional
+        // anchor points for deep links, but — as the caution below says, and
+        // as Asciidoctor 2.0.26 does — only the section's own ID is cataloged:
+        // `<<current>>` renders `[current]` and is a possible invalid
+        // reference.
+        let doc = Parser::default()
+            .parse("[#version-4_9]\n=== [[current]][[latest]]Version 4.9\n\n<<current>>");
 
         assert!(doc.catalog().contains_id("version-4_9"));
-        assert!(doc.catalog().contains_id("current"));
-        assert!(doc.catalog().contains_id("latest"));
+        assert!(!doc.catalog().contains_id("current"));
+        assert!(!doc.catalog().contains_id("latest"));
+
+        assert_eq!(
+            doc.warnings().map(|w| w.kind.clone()).collect::<Vec<_>>(),
+            [WarningKind::PossibleInvalidReference {
+                target: "current".to_string()
+            }]
+        );
     }
 
     non_normative!(

@@ -19,7 +19,10 @@ use regex::Regex;
 use crate::{
     Document, HasSpan, Span,
     blocks::{SectionNumber, SectionType},
-    content::{OwnedTitle, SubstitutionGroup, XrefSegment, XrefTemplatePiece},
+    content::{
+        OwnedTitle, SubstitutionGroup, XrefSegment, XrefTemplatePiece,
+        inline_builder::AnchorCatalog,
+    },
     document::{
         Attribute, Catalog, CatalogCheckpoint, DuplicateIdError, FootnoteEntry, InterpretedValue,
         RefType, TakenFootnotes,
@@ -1146,7 +1149,9 @@ impl Parser {
             .replace(AttributeExpansionBudget::default());
 
         let mut content = crate::content::Content::from_span(crate::Span::new(text));
-        group.apply(&mut content, self, None);
+        // Like Asciidoctor's `apply_subs`, this converts the text without
+        // cataloging any inline anchor it holds.
+        group.apply_cataloging(&mut content, self, None, AnchorCatalog::None);
 
         self.attribute_expansion_limit.set(limit);
         self.attribute_expansion.set(budget);

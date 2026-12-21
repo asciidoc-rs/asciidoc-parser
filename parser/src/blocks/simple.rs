@@ -10,7 +10,7 @@ use crate::{
         quote::starts_unstyled_quote,
         source_block_attrlist, starts_with_admonition_label,
     },
-    content::{Content, SubstitutionGroup},
+    content::{Content, SubstitutionGroup, inline_builder::AnchorCatalog},
     document::Attribute,
     inlines::InlineNode,
     internal::chars::is_word_char,
@@ -522,11 +522,12 @@ fn parse_lines<'src>(
 
     // `true` until the first line below a description-list item's own text
     // (the text on the term's line) has been looked at.
-    let mut description_text_line_pending = follows_marker == FollowsMarker::ListMarker
-        && matches!(
-            parent_list_markers.last(),
-            Some(ListItemMarker::DefinedTerm { .. })
-        );
+    let mut description_text_line_pending =
+        matches!(follows_marker, FollowsMarker::ListMarker { .. })
+            && matches!(
+                parent_list_markers.last(),
+                Some(ListItemMarker::DefinedTerm { .. })
+            );
 
     while let Some(line_mi) = next.take_non_empty_line() {
         let line = line_mi.item;
@@ -693,6 +694,38 @@ fn parse_lines<'src>(
         filtered_lines.push(line.trim_trailing_whitespace().data());
     }
 
+    // Which of the block's inline anchors enter the reference catalog. This
+    // follows the branch of Asciidoctor's `next_block` that reads the lines:
+    // only its normal-paragraph branch scans them
+    // (`catalog_inline_anchors`), which a block reaches with no style,
+    // `normal`, or a style it does not know (`[stem]`, say) — never with a
+    // verbatim style, `verse`, `comment`, or another style that builds a block
+    // of its own (`[quote]`, `[NOTE]`, … — see `is_styled_paragraph_style`) —
+    // and never by way of the indented branch, which an indented first line
+    // takes unless the style is `normal`. A list item's own text is read
+    // differently again; see `AnchorCatalog::ListItem`. Its wrapped lines are
+    // checked here, before they lose their shared indent.
+    let anchor_catalog = if comment_style
+        || reads_verbatim
+        || styled_paragraph
+        || style != SimpleBlockStyle::Paragraph
+        || (indented && block_style != Some("normal"))
+    {
+        AnchorCatalog::None
+    } else if let FollowsMarker::ListMarker {
+        catalogs_leading_anchor,
+    } = follows_marker
+    {
+        AnchorCatalog::ListItem {
+            leading: catalogs_leading_anchor,
+            wrapped: !filtered_lines
+                .get(1)
+                .is_some_and(|line| line.starts_with([' ', '\t'])),
+        }
+    } else {
+        AnchorCatalog::Paragraph
+    };
+
     // Lines lose the indentation they share, as Asciidoctor's
     // `adjust_indentation!` removes the *minimum* indent across them: `"  a\n
     // b"` reads as `" a\nb"`, and an unindented line anywhere among them leaves
@@ -711,7 +744,7 @@ fn parse_lines<'src>(
             // A list item's wrapped text, after the line with the marker.
             // Asciidoctor reads these lines as a block of their own, so the
             // first line's position plays no part.
-            FollowsMarker::ListMarker => {
+            FollowsMarker::ListMarker { .. } => {
                 if let Some(wrapped_lines) = filtered_lines.get_mut(1..) {
                     strip_common_indent(wrapped_lines);
                 }
@@ -745,7 +778,7 @@ fn parse_lines<'src>(
             .without_unused_callouts(&content.rendered)
     };
 
-    sub_group.apply(&mut content, parser, attrlist.as_ref());
+    sub_group.apply_cataloging(&mut content, parser, attrlist.as_ref(), anchor_catalog);
 
     Some(MatchedItem {
         item: (content, style, sub_group),

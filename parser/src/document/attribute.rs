@@ -6,7 +6,7 @@ use crate::{
     HasSpan, Parser, Span,
     attributes::Attrlist,
     blocks::{ContentModel, IsBlock, IsBlockSealed},
-    content::{Content, SubstitutionGroup},
+    content::{Content, SubstitutionGroup, inline_builder::AnchorCatalog},
     span::MatchedItem,
     strings::CowStr,
 };
@@ -300,7 +300,7 @@ impl InterpretedValue {
                         content.rendered = CowStr::from(inner.to_owned());
                         content
                     };
-                    group.apply(&mut inner_content, parser, None);
+                    group.apply_cataloging(&mut inner_content, parser, None, AnchorCatalog::None);
                     inner_content.rendered().to_string()
                 }
             };
@@ -308,7 +308,7 @@ impl InterpretedValue {
             return InterpretedValue::Value(rendered);
         }
 
-        SubstitutionGroup::Header.apply(&mut content, parser, None);
+        SubstitutionGroup::Header.apply_cataloging(&mut content, parser, None, AnchorCatalog::None);
 
         InterpretedValue::Value(content.rendered.into_string())
     }

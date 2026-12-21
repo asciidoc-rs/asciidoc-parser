@@ -7,7 +7,7 @@ use crate::{
         fenced_code_linenums, metadata::BlockMetadata, parse_utils::normalize_line_endings,
         promoted_listing_attrlist, source_block_attrlist,
     },
-    content::{Content, SubstitutionGroup},
+    content::{Content, SubstitutionGroup, inline_builder::AnchorCatalog},
     inlines::InlineNode,
     span::MatchedItem,
     strings::CowStr,
@@ -339,7 +339,12 @@ impl<'src> RawDelimitedBlock<'src> {
                     .without_unused_callouts(&content.rendered)
             };
 
-            substitution_group.apply(&mut content, parser, attrlist.as_ref());
+            substitution_group.apply_cataloging(
+                &mut content,
+                parser,
+                attrlist.as_ref(),
+                AnchorCatalog::None,
+            );
 
             // As in Asciidoctor's `Block#content`, a verbatim or raw block's
             // content loses its leading and trailing blank lines once the
