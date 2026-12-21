@@ -36,20 +36,18 @@
 //! out — which is what makes a typed pair ordinary content here as much as
 //! anywhere else in this file. Those tests come in three groups: four pin that
 //! property (a typed pair, and the escape's own introducer, round-tripping
-//! beside a real masked piece and alone); four cover the **second** point at
-//! which bytes enter a tokened text, which used to be the one road that could
-//! still forge an occurrence — the attribute-reference substitution
-//! `Attrlist::parse` runs over the text it is handed, which a `subs=` list
-//! naming `macros` without `attributes` reaches with every reference still
-//! unresolved, *after* the tokener escaped its copy. It is escaped there too
-//! now: the tokened call sites parse through `Attrlist::parse_tokened`, whose
-//! inner substitution escapes each value as it splices it, so the property
-//! holds by construction at every point of entry rather than only at the
-//! tokener's own copy. Those four pin the forgery closed for each tokened
-//! family, pin that ordinary content is *not* escaped (the gate's other half),
-//! and pin the one write deliberately left verbatim, a counter directive's.
-//! Two more pin the inputs that rule out replacing the whole scheme with a
-//! byte-offset table carried through `Attrlist::parse` instead.
+//! beside a real masked piece and alone); four cover what used to be a
+//! **second** point at which bytes entered a tokened text — an
+//! attribute-reference substitution the bracket's own parse ran, which a
+//! `subs=` list naming `macros` without `attributes` reached with every
+//! reference unresolved, *after* the tokener escaped its copy. That pass is
+//! gone (Asciidoctor never runs one over an inline macro's attribute list), so
+//! the tokened call sites parse through `Attrlist::parse_substituted` and
+//! nothing writes into a tokened text but the tokener. Those four pin the
+//! literal reference (and the content-level expansion that does happen under
+//! the normal substitutions) for each tokened family, and pin that ordinary
+//! content is *not* escaped. One more pins an input that rules out replacing
+//! the whole scheme with a byte-offset table carried through the parse.
 
 use crate::{
     Document, Parser,
@@ -337,30 +335,14 @@ fn a_typed_escape_introducer_round_trips_through_a_bracket() {
 
 #[test]
 fn an_attrlist_level_expansion_cannot_forge_a_bracket_restore() {
-    // The last road, now closed — and it was wider than "forges a restore":
-    // it could corrupt a document attribute's own text with no passthrough
-    // involved at all (the third case below).
-    //
-    // The tokener escapes the bytes it *copies*, which settles every
-    // occurrence in the text it hands to the parse. But that parse runs an
-    // attribute-reference substitution of its own over that text whenever it
-    // holds both a `{` and a `}` — and a `subs=` list naming `macros` without
-    // `attributes` reaches the macros step with every reference still
-    // unresolved, so the inner substitution is the one that expands it,
-    // *after* the escape ran. That splice is the second point at which bytes
-    // enter a tokened text, and it is where they are now escaped too: the
-    // tokened call sites parse through `Attrlist::parse_tokened`, which runs
-    // that substitution under `SplicedValueEscaping::MaskedPieceBytes` so a
-    // resolved value is escaped as it is written (`AttributeReplacer`, the
-    // macros step). A `Replacer` only ever writes replacement text, so the
-    // tokener's own already-escaped copy around the match is untouched and
-    // nothing is escaped twice.
-    //
-    // This is the same re-substitution that blocks the byte-offset table (see
-    // `an_attrlist_level_reference_expansion_moves_a_placeholder_in_the_tokened_text`),
-    // which is unaffected: restoring still walks by *position*, and escaping
-    // the spliced value changes neither the count nor the order of the
-    // occurrences the tokener wrote.
+    // The parse that splits a tokened bracket (`Attrlist::parse_substituted`)
+    // runs no attribute-reference substitution of its own, so nothing can be
+    // spliced into a tokened text after the tokener escaped it. Under a
+    // `subs=` list naming `macros` without `attributes` a reference therefore
+    // stays literal, as in Asciidoctor 2.0.26 — which gives
+    // `<img src="x.png" alt="{forge}" width="real">` here — rather than being
+    // expanded by the bracket parse (as it used to be, which is what once let
+    // a value spelling the placeholder reach `restore_into` unescaped).
     let doc = Parser::default().parse(concat!(
         ":forge: \u{96}\u{97}\n",
         "\n",
@@ -368,28 +350,20 @@ fn an_attrlist_level_expansion_cannot_forge_a_bracket_restore() {
         "image:x.png[alt={forge},++real++]\n",
     ));
 
-    let rendered = last_paragraph(&doc);
-
-    assert!(
-        !rendered.contains("alt=\"real\""),
-        "the expanded value must not capture the passthrough's body: {rendered:?}"
-    );
-
-    // The expansion's own bytes stay in the slot it was written in, and the
-    // passthrough lands in the positional slot it actually occupies.
     assert_eq!(
-        rendered,
-        "<span class=\"image\"><img src=\"x.png\" alt=\"\u{96}\u{97}\" width=\"real\"></span>"
+        last_paragraph(&doc),
+        "<span class=\"image\"><img src=\"x.png\" alt=\"{forge}\" width=\"real\"></span>"
     );
 
-    // The same parse also splices an escape introducer past the tokener.
-    // Escaped at the splice like everything else, it round-trips whether or
-    // not the byte after it happens to be one of the three tags this crate
-    // writes — `z` here, which is not.
+    // Under the normal substitutions the reference is expanded by the
+    // content-level attributes step, before the tokener runs, so the tokener's
+    // own escape covers the value: an escape introducer spliced in that way
+    // round-trips whether or not the byte after it is one of the three tags
+    // this crate writes — `z` (not a tag) and `s` (a tag) here. Asciidoctor
+    // gives the same `alt`/`title` values.
     let doc = Parser::default().parse(concat!(
         ":stray: p\u{e005}zq\n",
         "\n",
-        "[subs=macros]\n",
         "image:x.png[alt={stray},++real++]\n",
     ));
 
@@ -398,16 +372,9 @@ fn an_attrlist_level_expansion_cannot_forge_a_bracket_restore() {
         "<span class=\"image\"><img src=\"x.png\" alt=\"p\u{e005}zq\" width=\"real\"></span>"
     );
 
-    // And `s` here, which *is* a tag. This is the case Greptile's review of
-    // #1355 caught (https://github.com/asciidoc-rs/asciidoc-parser/pull/1355):
-    // an introducer spliced in past the tokener used to be indistinguishable
-    // from one the tokener itself wrote, so `restore_into`'s walk decoded it
-    // and the document attribute came back as `p\u{96}q`. The splice's own
-    // escape (`\u{e005}` -> `\u{e005}g`) is what tells the two apart now.
     let doc = Parser::default().parse(concat!(
         ":stray: p\u{e005}sq\n",
         "\n",
-        "[subs=macros]\n",
         "image:x.png[alt={stray},title=++real++]\n",
     ));
 
@@ -418,16 +385,12 @@ fn an_attrlist_level_expansion_cannot_forge_a_bracket_restore() {
 }
 
 #[test]
-fn an_attrlist_level_expansion_is_escaped_for_every_tokened_family() {
-    // The escape is gated to the call sites that are actually handed tokened
-    // text (`Attrlist::parse_tokened`), so each family that reaches one has to
-    // be exercised on its own: the image bracket above, and the two below.
+fn a_tokened_bracket_leaves_an_unsubstituted_reference_literal_in_every_family() {
+    // Each family that parses a tokened bracket, under `[subs=macros]`: the
+    // reference is never expanded, matching Asciidoctor 2.0.26.
     //
-    // The link families' display-text list, whose parse goes through
-    // `extract_attributes_from_text`'s tokened path. `++real++` stays the
-    // second entry (no positional display text, hence the `bare` role and the
-    // target standing in for the text), and the forged pair reaches the role
-    // as the document wrote it.
+    // The link families' display-text list (Asciidoctor:
+    // `<a href="x" class="bare {forge}">x</a>`).
     let doc = Parser::default().parse(concat!(
         ":forge: \u{96}\u{97}\n",
         "\n",
@@ -435,18 +398,13 @@ fn an_attrlist_level_expansion_is_escaped_for_every_tokened_family() {
         "link:x[role={forge},++real++]\n",
     ));
 
-    let rendered = last_paragraph(&doc);
-
-    assert!(
-        !rendered.contains("class=\"bare real\""),
-        "the expanded value must not capture the passthrough's body: {rendered:?}"
+    assert_eq!(
+        last_paragraph(&doc),
+        "<a href=\"x\" class=\"bare {forge}\">x</a>"
     );
 
-    assert_eq!(rendered, "<a href=\"x\" class=\"bare \u{96}\u{97}\">x</a>");
-
-    // The cross-reference family's `tokened_text`, whose roles are read back
-    // through `untranslated_value` and whose display text goes through
-    // `restored_value_children`.
+    // The cross-reference family's `tokened_text` (Asciidoctor:
+    // `<a href="#a" class="{forge}">t real</a>`).
     let doc = Parser::default().parse(concat!(
         ":forge: \u{96}\u{97}\n",
         "\n",
@@ -458,17 +416,17 @@ fn an_attrlist_level_expansion_is_escaped_for_every_tokened_family() {
 
     assert_eq!(
         last_paragraph(&doc),
-        "<a href=\"#a\" class=\"\u{96}\u{97}\">t real</a>"
+        "<a href=\"#a\" class=\"{forge}\">t real</a>"
     );
 
-    // A value spliced into a *shorthand* role list rather than a whole
-    // attribute, beside a role the document wrote and a masked piece in a
-    // third slot: the escape has to survive the shorthand scan, which splits
-    // on `#`/`.`/`%` — none of which is one of the escape's own tags.
+    // A shorthand role list beside a role the document wrote and a masked
+    // piece in a third slot, now under the normal substitutions: the value
+    // expanded by the attributes step survives the shorthand scan, which
+    // splits on `#`/`.`/`%` — none of which is one of the escape's own tags.
+    // Asciidoctor gives the same classes.
     let doc = Parser::default().parse(concat!(
         ":forge: \u{96}\u{97}\n",
         "\n",
-        "[subs=macros]\n",
         "image:x.png[alt=a,role={forge} hl,title=++real++]\n",
     ));
 
@@ -511,49 +469,41 @@ fn an_expansion_into_ordinary_content_is_never_escaped() {
 
 #[test]
 fn a_counter_in_a_tokened_bracket_keeps_its_expressions_own_bytes() {
-    // A `counter`/`counter2` directive's displayed value is escaped or not
-    // depending on where its bytes came from — never uniformly, since a
-    // counter's value has two possible sources with opposite provenance (see
-    // `Parser::counter_reporting_provenance`).
-    //
-    // Fresh from *this* call's own `seed` (or the `"1"` default, plain
-    // digit): a slice of the already-escaped haystack, free to hold a
-    // genuine placeholder the tokener wrote between the braces — not
-    // escaped, since it would double-escape an escape the tokener already
-    // wrote.
+    // Under `[subs=macros]` a counter directive in the bracket is neither
+    // displayed nor advanced: the bracket's parse substitutes nothing, as
+    // Asciidoctor 2.0.26 does not (`alt="{counter:c:5}"`).
     let doc = Parser::default().parse(concat!(
         "[subs=macros]\n",
-        "image:x.png[alt={counter:c:5},title=++real++]\n",
+        "image:x.png[alt={counter:c:5},title=++real++] {counter:c}\n",
     ));
+
+    assert_eq!(
+        last_paragraph(&doc),
+        "<span class=\"image\"><img src=\"x.png\" alt=\"{counter:c:5}\" title=\"real\"></span> {counter:c}"
+    );
+
+    // Under the normal substitutions the attributes step advances it, before
+    // the tokener runs, so the value — fresh from the seed or advanced from
+    // persisted state — is escaped by the tokener's own copy and comes back
+    // out as the document wrote it. Asciidoctor gives `5`, `q\u{e005}`, `6`
+    // and `p\u{e005}sr`.
+    let doc = Parser::default().parse("image:x.png[alt={counter:c:5},title=++real++]\n");
 
     assert_eq!(
         last_paragraph(&doc),
         "<span class=\"image\"><img src=\"x.png\" alt=\"5\" title=\"real\"></span>"
     );
 
-    // A seed carrying a reserved codepoint reaches the directive in the
-    // tokener's escaped spelling and comes back out as the document wrote it,
-    // which is what a re-escape here would break.
-    let doc = Parser::default().parse(concat!(
-        "[subs=macros]\n",
-        "image:x.png[alt={counter:d:q\u{e005}},title=++real++]\n",
-    ));
+    let doc = Parser::default().parse("image:x.png[alt={counter:d:q\u{e005}},title=++real++]\n");
 
     assert_eq!(
         last_paragraph(&doc),
         "<span class=\"image\"><img src=\"x.png\" alt=\"q\u{e005}\" title=\"real\"></span>"
     );
 
-    // Advanced from **persisted** state instead — a plain document attribute
-    // of the same name, set nowhere near this bracket — is a different
-    // story: those bytes never passed through this call's tokener at all,
-    // so they need exactly the escape a resolved attribute reference's value
-    // does. A plain numeric value makes escaping a no-op, which is why this
-    // case alone would not have caught a missing escape.
     let doc = Parser::default().parse(concat!(
         ":e: 5\n",
         "\n",
-        "[subs=macros]\n",
         "image:x.png[alt={counter:e},title=++real++]\n",
     ));
 
@@ -562,14 +512,9 @@ fn a_counter_in_a_tokened_bracket_keeps_its_expressions_own_bytes() {
         "<span class=\"image\"><img src=\"x.png\" alt=\"6\" title=\"real\"></span>"
     );
 
-    // The case that does catch it: a persisted document attribute whose own
-    // value spells the escape sequence. Advancing it (`String#succ` on the
-    // last alphanumeric) must not disturb those bytes, and restoring the
-    // real passthrough elsewhere in the same bracket must not decode them.
     let doc = Parser::default().parse(concat!(
         ":f: p\u{e005}sq\n",
         "\n",
-        "[subs=macros]\n",
         "image:x.png[alt={counter:f},title=++real++]\n",
     ));
 
@@ -581,26 +526,12 @@ fn a_counter_in_a_tokened_bracket_keeps_its_expressions_own_bytes() {
 }
 
 #[test]
-fn an_attrlist_level_reference_expansion_moves_a_placeholder_in_the_tokened_text() {
-    // Evidence that the byte offsets `tokened_bracket` could record for the
-    // occurrences it writes are not stable across the parse that consumes them,
-    // which rules out a byte-offset table as a replacement for the escape
-    // mechanism above.
-    //
-    // `Attrlist::parse` runs an attribute-reference substitution of its own
-    // over the text it is handed, whenever that text holds both a `{` and a
-    // `}`. A `subs=` list naming `macros` but not `attributes` reaches the
-    // macros step with every reference still unresolved — the content-level
-    // pass never ran — so that inner substitution is the one that expands
-    // `{name}` here, *after* `tokened_bracket` has already written its
-    // placeholder into the same string. The text splits as
-    // `alt=a-much-longer-value,title=\u{96}\u{97}` where the tokener wrote
-    // `alt={name},title=\u{96}\u{97}`: the occurrence sits at byte 30, not at
-    // byte 17.
-    //
-    // Restoration by *position* is unaffected — the occurrence count either
-    // side of the expansion is what it walks — which is why this renders
-    // correctly today and would not under a byte-offset table.
+fn an_unsubstituted_reference_leaves_a_placeholder_where_the_tokener_wrote_it() {
+    // A `subs=` list naming `macros` but not `attributes` reaches the macros
+    // step with every reference unresolved, and the bracket's parse leaves it
+    // so: the text it splits is the one `tokened_bracket` wrote, placeholder
+    // and all, byte for byte. Asciidoctor 2.0.26 renders `alt="{name}"` and
+    // `class="{name}"` here.
     let doc = Parser::default().parse(concat!(
         ":name: a-much-longer-value\n",
         "\n",
@@ -610,11 +541,9 @@ fn an_attrlist_level_reference_expansion_moves_a_placeholder_in_the_tokened_text
 
     assert_eq!(
         last_paragraph(&doc),
-        "<span class=\"image\"><img src=\"x.png\" alt=\"a-much-longer-value\" title=\"real\"></span>"
+        "<span class=\"image\"><img src=\"x.png\" alt=\"{name}\" title=\"real\"></span>"
     );
 
-    // The link family's display-text list reaches the same inner
-    // substitution through the same `Attrlist::parse` call.
     let doc = Parser::default().parse(concat!(
         ":name: a-much-longer-value\n",
         "\n",
@@ -624,13 +553,14 @@ fn an_attrlist_level_reference_expansion_moves_a_placeholder_in_the_tokened_text
 
     assert_eq!(
         last_paragraph(&doc),
-        "<a href=\"x\" class=\"a-much-longer-value\">real</a>"
+        "<a href=\"x\" class=\"{name}\">real</a>"
     );
 }
 
 #[test]
 fn a_quoted_values_own_unescape_moves_a_placeholder_in_the_parsed_value() {
-    // The second, brace-independent half of the same evidence.
+    // Evidence that a byte-offset table recorded against the tokened text
+    // could not replace the positional restore.
     //
     // Even if the text `Attrlist::parse` splits were byte-identical to what
     // `tokened_bracket` wrote, a *parsed value* is not a slice of it:
