@@ -7,6 +7,7 @@ use crate::{
     HasSpan, Parser, Span,
     inlines::{CharRef, InlineNode, RawForm, RawOrigin, RefVariant},
     parser::InlineRenderer,
+    span::SpanCursor,
     strings::CowStr,
 };
 
@@ -569,7 +570,7 @@ fn span_identity(location: Span<'_>) -> (usize, usize) {
 /// A value of several lines that line up with their source (see
 /// [`line_map`]) has a source of its own line by line, so
 /// each run and special there carries the part of `location` it was read
-/// from instead.
+/// from instead, sliced through a [`SpanCursor`] since the parts ascend.
 fn split_synthesized<'src>(
     value: &str,
     location: Span<'src>,
@@ -577,9 +578,10 @@ fn split_synthesized<'src>(
     out: &mut Vec<InlineNode<'src>>,
 ) {
     let lines = line_map::line_up(value, location.data());
+    let mut cursor = SpanCursor::new(location);
 
-    let locate = |range: std::ops::Range<usize>| match &lines {
-        Some(lines) => line_map::locate(lines, location, range),
+    let mut locate = |range: std::ops::Range<usize>| match &lines {
+        Some(lines) => cursor.slice(line_map::source_range(lines, range)),
         None => location,
     };
 

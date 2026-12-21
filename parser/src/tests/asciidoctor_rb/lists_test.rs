@@ -13439,6 +13439,26 @@ mod inline_anchors_in_item_text {
     }
 
     #[test]
+    fn first_line_is_found_above_a_comment_below_the_last_line() {
+        // The text's source runs on over a comment line below its last line,
+        // which the text drops: the first line still ends at its own line
+        // feed.
+        let cases: &[(&str, &[&str])] = &[
+            ("* a [[w,L1]] b\nc [[v,L2]]\n// d\n", &["v"]),
+            ("* a [[w,L1]] b\r\nc [[v,L2]]\r\n// d\r\n", &["v"]),
+            ("* a [[w,L1]] b\nc [[v,L2]]\n// d\n// e\n", &["v"]),
+            (". a [[w,L1]] b\nc [[v,L2]]\n// d\n", &["v"]),
+            ("term:: a [[w,L1]] b\nc [[v,L2]]\n// d\n", &["v"]),
+            ("term:: a [[w,L1]] b\nc [[v,L2]]\n.T\n", &["v"]),
+            ("* a image:x.png[A\nB] [[w,Img]]\n// d\n", &["w"]),
+            ("* a image:x.png[A\r\nB] [[w,Img]]\r\n// d\r\n", &["w"]),
+            ("* a [[w,L1]] b\n  c [[v,L2]]\n// d\n", &[]),
+        ];
+
+        assert_cataloged(cases);
+    }
+
+    #[test]
     fn description_list_term_catalogs_only_its_leading_anchor() {
         let cases: &[(&str, &[&str])] = &[
             // Only the term's leading anchor, in the shorthand spelling.

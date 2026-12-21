@@ -17,8 +17,6 @@
 
 use std::ops::Range;
 
-use crate::Span;
-
 /// One line of a run's text, and where that line lies in the run's source.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(super) struct Line {
@@ -45,9 +43,13 @@ pub(super) struct Line {
 ///   altogether, if it could be one a content drops (a line comment or a block
 ///   title: one that starts with `//` or `.`).
 ///
-/// The first line of each starts at the run's start, and the last ends at its
-/// end, so those two are never dropped. The text's line feeds are then exactly
-/// the bytes between two of its lines in the source.
+/// - the source may go on past the text's last line with lines that could be
+///   ones a content drops, as a content's source runs on over a comment below
+///   its last line.
+///
+/// The first line of each starts at the run's start, so it is never dropped.
+/// The text's line feeds are then exactly the bytes between two of its lines in
+/// the source.
 ///
 /// A run whose text is not its source for any other reason (a value an
 /// attribute reference expanded to, which shares no lines with the reference)
@@ -75,7 +77,8 @@ pub(super) fn line_up(text: &str, source: &str) -> Option<Vec<Line>> {
                 source_line.strip_suffix('\r').unwrap_or(source_line)
             };
 
-            if is_last == is_last_source
+            // Only the text's last line can be the source's last.
+            if (is_last || !is_last_source)
                 && let Some(indent) = indent_before(source_line, text_line)
             {
                 lines.push(Line {
@@ -93,7 +96,10 @@ pub(super) fn line_up(text: &str, source: &str) -> Option<Vec<Line>> {
         }
     }
 
-    Some(lines)
+    // Past the text's last line, only lines that a content drops.
+    source_lines
+        .all(|(_, source_line)| could_be_dropped(source_line))
+        .then_some(lines)
 }
 
 /// The source offset, relative to the run's source, that the text offset
@@ -112,14 +118,10 @@ fn source_offset(lines: &[Line], offset: usize) -> usize {
     })
 }
 
-/// The part of `location`, a run's location, that the text range `range` of
-/// the run covers, given the run's [`line_up`] lines.
-pub(super) fn locate<'src>(
-    lines: &[Line],
-    location: Span<'src>,
-    range: Range<usize>,
-) -> Span<'src> {
-    location.slice(source_offset(lines, range.start)..source_offset(lines, range.end))
+/// The range of a run's source, relative to its start, that the text range
+/// `range` of the run covers, given the run's [`line_up`] lines.
+pub(super) fn source_range(lines: &[Line], range: Range<usize>) -> Range<usize> {
+    source_offset(lines, range.start)..source_offset(lines, range.end)
 }
 
 /// The lines of `text` (split at each line feed, which is not part of either
@@ -154,8 +156,7 @@ fn could_be_dropped(source_line: &str) -> bool {
 mod tests {
     #![allow(clippy::unwrap_used)]
 
-    use super::{Line, line_up, locate, source_offset};
-    use crate::Span;
+    use super::{Line, line_up, source_offset, source_range};
 
     fn line(text: usize, src: usize, len: usize) -> Line {
         Line { text, src, len }
@@ -174,6 +175,15 @@ mod tests {
         assert_eq!(
             line_up("a\nb", "a\n// c\r\n.T\nb").unwrap(),
             [line(0, 0, 1), line(2, 11, 1)]
+        );
+    }
+
+    #[test]
+    fn dropped_lines_past_the_last_line_line_up() {
+        // A content's source runs on over the comment lines below its last.
+        assert_eq!(
+            line_up("a\nb", "a\r\nb\r\n// c\r\n.T").unwrap(),
+            [line(0, 0, 1), line(2, 3, 1)]
         );
     }
 
@@ -243,9 +253,9 @@ mod tests {
         // Past the end, the end of the last line.
         assert_eq!(source_offset(&lines, 9), 13);
 
-        let location = Span::new("ab\r\n// x\n  cd");
-        assert_eq!(locate(&lines, location, 1..4).data(), "b\r\n// x\n  c");
-        assert_eq!(locate(&lines, location, 3..5).data(), "cd");
+        let source = "ab\r\n// x\n  cd";
+        assert_eq!(&source[source_range(&lines, 1..4)], "b\r\n// x\n  c");
+        assert_eq!(&source[source_range(&lines, 3..5)], "cd");
     }
 
     #[test]

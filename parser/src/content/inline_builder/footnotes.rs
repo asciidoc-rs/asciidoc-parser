@@ -361,10 +361,20 @@ fn emit_range_recursing_footnotes<'src>(
         // [`emit_range`](super::quotes::emit_range)'s own synthesized branch).
         if let InlineNode::Text { value, location } = node {
             if piece.synthesized {
-                let (sliced, next) =
-                    slice_synthesized_run(pieces, at - 1, &range, value, *location);
-                out.extend(sliced);
-                at = next;
+                let slice = slice_synthesized_run(pieces, piece.node_index, &range, *location);
+                at = slice.next;
+
+                let Some(sliced) = value.get(slice.value) else {
+                    continue;
+                };
+
+                out.push(InlineNode::Text {
+                    value: CowStr::from(sliced.to_string()),
+                    location: match slice.source {
+                        Some(source) => slicer.slice_text(*location, source),
+                        None => *location,
+                    },
+                });
             } else {
                 let lo = range.start.max(p_start) - p_start;
                 let hi = range.end.min(p_end) - p_start;

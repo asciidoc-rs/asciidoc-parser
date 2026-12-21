@@ -3382,9 +3382,22 @@ pub(super) fn emit_range_from<'src, S: NodeSupply<'src>>(
             // No `'src` slice exists for these bytes: slice the node's
             // *value* instead (see `slice_synthesized_run`), resuming past
             // every piece the node has.
-            let (sliced, next) = slice_synthesized_run(pieces, at - 1, &range, value, *location);
-            out.extend(sliced);
-            at = next;
+            let location = *location;
+            let slice = slice_synthesized_run(pieces, piece.node_index, &range, location);
+            at = slice.next;
+
+            let Some(sliced) = value.get(slice.value) else {
+                continue;
+            };
+
+            let value = CowStr::from(sliced.to_string());
+
+            let location = match slice.source {
+                Some(source) => supply.slice_text(piece.node_index, location, source),
+                None => location,
+            };
+
+            out.push(InlineNode::Text { value, location });
         } else {
             let lo = range.start.max(p_start) - p_start;
             let hi = range.end.min(p_end) - p_start;
@@ -3400,11 +3413,26 @@ pub(super) fn emit_range_from<'src, S: NodeSupply<'src>>(
     }
 }
 
-/// The [`Text`](InlineNode::Text) node [`emit_range`] emits for the part of
-/// `range` that a [`synthesized`](Piece::synthesized) run covers — the run
-/// being the node of `pieces[at]`, whose `value` and `location` are given —
-/// and the index of the first piece past the run's own, where the caller
-/// resumes.
+/// Where the [`Text`](InlineNode::Text) node that [`emit_range`] emits for a
+/// [`synthesized`](Piece::synthesized) run's part of a range comes from, as
+/// [`slice_synthesized_run`] finds it.
+pub(super) struct SynthesizedSlice {
+    /// The part of the run's *value* the node holds.
+    pub(super) value: Range<usize>,
+
+    /// The part of the run's `location` the node is located at, for a run laid
+    /// down line by line; `None` for a run laid down as one piece, whose node
+    /// keeps the whole `location`.
+    pub(super) source: Option<Range<usize>>,
+
+    /// The index of the first piece past the run's own, where the caller
+    /// resumes.
+    pub(super) next: usize,
+}
+
+/// Finds what [`emit_range`] emits for the part of `range` that the
+/// [`synthesized`](Piece::synthesized) run of node `node_index`, located at
+/// `location`, covers.
 ///
 /// No `'src` slice exists for a synthesized run's bytes, so the node slices
 /// the run's *value* rather than its location. A run laid down as one piece
@@ -3412,66 +3440,41 @@ pub(super) fn emit_range_from<'src, S: NodeSupply<'src>>(
 /// policy `split_attribute_value` already applies to every fragment of an
 /// expanded value. A run laid down line by line ([`push_line_pieces`]) maps
 /// the slice back through its own pieces instead, so the slice's location is
-/// the source it was read from.
+/// the source it was read from. The caller slices `location` itself, through
+/// the cursor it keeps for a run sliced at many ascending places.
 ///
-/// No node is emitted for a run whose declared length overruns its value,
+/// A caller emits no node for a slice whose value range overruns the value,
 /// which only a hand-built level can hold.
-pub(super) fn slice_synthesized_run<'src>(
+pub(super) fn slice_synthesized_run(
     pieces: &[Piece],
-    at: usize,
+    node_index: usize,
     range: &Range<usize>,
-    value: &str,
-    location: Span<'src>,
-) -> (Option<InlineNode<'src>>, usize) {
-    let node_index = pieces.get(at).map_or(usize::MAX, |piece| piece.node_index);
-    let of_node = |piece: &&Piece| piece.node_index == node_index;
+    location: Span<'_>,
+) -> SynthesizedSlice {
+    // A run's pieces are consecutive, and pieces follow their nodes' order, so
+    // both ends of the run are found by binary search: a scan for them made a
+    // long run sliced at many places quadratic.
+    let first = pieces.partition_point(|piece| piece.node_index < node_index);
+    let next = pieces.partition_point(|piece| piece.node_index <= node_index);
 
-    // A run's pieces are consecutive, and `at` may be any of them.
-    let first = at
-        - pieces
-            .get(..at)
-            .unwrap_or_default()
-            .iter()
-            .rev()
-            .take_while(of_node)
-            .count();
-
-    let end = at
-        + pieces
-            .get(at..)
-            .unwrap_or_default()
-            .iter()
-            .take_while(of_node)
-            .count();
-
-    let run = pieces.get(first..end).unwrap_or_default();
+    let run = pieces.get(first..next).unwrap_or_default();
     let run_start = run.first().map_or(0, |piece| piece.s_start);
     let run_end = run.last().map_or(0, |piece| piece.s_start + piece.s_len);
 
     let lo = range.start.max(run_start);
     let hi = range.end.min(run_end);
+    let base = location.byte_offset();
 
-    let Some(sliced) = value.get(lo.saturating_sub(run_start)..hi.saturating_sub(run_start)) else {
-        return (None, end);
-    };
+    let source = (run.len() > 1).then(|| {
+        s_to_src(run, lo, Bias::Start).saturating_sub(base)
+            ..s_to_src(run, hi, Bias::End).saturating_sub(base)
+    });
 
-    let location = if run.len() > 1 {
-        let base = location.byte_offset();
-
-        location.slice(
-            s_to_src(run, lo, Bias::Start).saturating_sub(base)
-                ..s_to_src(run, hi, Bias::End).saturating_sub(base),
-        )
-    } else {
-        location
-    };
-
-    let node = InlineNode::Text {
-        value: CowStr::from(sliced.to_string()),
-        location,
-    };
-
-    (Some(node), end)
+    SynthesizedSlice {
+        value: lo.saturating_sub(run_start)..hi.saturating_sub(run_start),
+        source,
+        next,
+    }
 }
 
 /// Returns the literal text `range` covers, reusing [`emit_range`]'s own
