@@ -253,9 +253,8 @@ Only place include directives on consecutive lines if the intent is for the incl
 
 // The remaining tests exercise behaviors the spec page only describes
 // non-normatively (an absolute `leveloffset`, and a header-scoped offset) plus
-// the parser's graceful handling of a malformed relative value. They are not
-// tied to a normative claim, so they use plain `#[test]` rather than
-// `verifies!`.
+// how the parser reads a value that is not a plain integer. They are not tied
+// to a normative claim, so they use plain `#[test]` rather than `verifies!`.
 
 #[test]
 fn absolute_offset_set_in_header_shifts_body_headings() {
@@ -279,22 +278,330 @@ fn absolute_offset_set_in_header_shifts_body_headings() {
     );
 }
 
+// Asciidoctor reads `leveloffset` with Ruby's `String#to_i`, which takes the
+// leading integer after any leading whitespace and yields 0 when there is none.
+// For a relative `+N` / `-N` it reads the delta, everything after the sign, the
+// same way. The expected levels in the tests below are the section levels
+// Asciidoctor 2.0.26 produces for the same documents (`asciidoctor -e`, where a
+// level-N section is an `<hN+1>`).
+
 #[test]
-fn malformed_relative_offset_is_ignored() {
-    // A relative `leveloffset` with no integer after its sign (`+x`) changes
-    // the offset by what Ruby's `String#to_i` reads there, which is 0, so
-    // headings are not shifted. `== Real Section` (level 1) therefore stays at
-    // level 1. (See `relative_offset_delta_is_read_as_ruby_to_i` for the same
-    // entry on top of a non-zero offset.)
+fn absolute_offset_reads_the_leading_integer() {
+    // `1abc` reads as 1, so `== B` is shifted to level 2 and nests inside `A`.
     let doc = Parser::default().parse(concat!(
-        "= My Book\n",
-        "\n",
-        ":leveloffset: +x\n",
-        "\n",
-        "== Real Section",
+        "= Doc\n\n",
+        "== A\n\n",
+        ":leveloffset: 1abc\n\n",
+        "== B",
     ));
 
-    assert_eq!(section_levels(&doc), vec![(1, "Real Section".to_string())]);
+    assert_eq!(
+        section_levels(&doc),
+        vec![(1, "A".to_string()), (2, "B".to_string())]
+    );
+    assert!(warning_types(&doc).is_empty());
+}
+
+#[test]
+fn absolute_offset_skips_leading_whitespace() {
+    // `{sp}1` resolves to ` 1`, which reads as 1.
+    let doc = Parser::default().parse(concat!(
+        "= Doc\n\n",
+        "== A\n\n",
+        ":leveloffset: {sp}1\n\n",
+        "== B",
+    ));
+
+    assert_eq!(
+        section_levels(&doc),
+        vec![(1, "A".to_string()), (2, "B".to_string())]
+    );
+}
+
+#[test]
+fn absolute_offset_with_leading_whitespace_set_in_header() {
+    // The header attribute path reads the value the same way: `{sp}1` is an
+    // offset of 1, so `= Chapter` lands at level 1 and `== Sec` at level 2.
+    let doc = Parser::default().parse(concat!(
+        "= Doc\n",
+        ":leveloffset: {sp}1\n\n",
+        "= Chapter\n\n",
+        "== Sec",
+    ));
+
+    assert_eq!(
+        section_levels(&doc),
+        vec![(1, "Chapter".to_string()), (2, "Sec".to_string())]
+    );
+}
+
+#[test]
+fn absolute_offset_without_a_leading_integer_is_zero() {
+    // `abc` reads as 0: it does not keep the offset already in effect, it
+    // resets it. `== B` sits at level 2 under the offset of 1, and `== C` is
+    // back at level 1 after `abc`.
+    let doc = Parser::default().parse(concat!(
+        "= Doc\n\n",
+        "== A\n\n",
+        ":leveloffset: 1\n\n",
+        "== B\n\n",
+        ":leveloffset: abc\n\n",
+        "== C",
+    ));
+
+    assert_eq!(
+        section_levels(&doc),
+        vec![
+            (1, "A".to_string()),
+            (2, "B".to_string()),
+            (1, "C".to_string()),
+        ]
+    );
+}
+
+#[test]
+fn empty_offset_is_zero() {
+    // An empty `:leveloffset:` is an offset of 0, and a relative offset after
+    // it accumulates from 0.
+    let empty = Parser::default().parse(concat!(
+        "= Doc\n\n",
+        "== A\n\n",
+        ":leveloffset:\n\n",
+        "== B",
+    ));
+    assert_eq!(
+        section_levels(&empty),
+        vec![(1, "A".to_string()), (1, "B".to_string())]
+    );
+
+    let then_relative = Parser::default().parse(concat!(
+        "= Doc\n\n",
+        "== A\n\n",
+        ":leveloffset:\n\n",
+        ":leveloffset: +1\n\n",
+        "== B",
+    ));
+    assert_eq!(
+        section_levels(&then_relative),
+        vec![(1, "A".to_string()), (2, "B".to_string())]
+    );
+}
+
+#[test]
+fn relative_offset_reads_the_leading_integer_of_its_delta() {
+    // `+1abc` adds 1 to the offset in effect, and `-1abc` subtracts 1. Read as
+    // absolute values they would be 1 and -1, which would leave `== C` at
+    // level 2 and pull `== D` up to level 0.
+    let doc = Parser::default().parse(concat!(
+        "= Doc\n\n",
+        "== A\n\n",
+        ":leveloffset: 1abc\n\n",
+        "== B\n\n",
+        ":leveloffset: +1abc\n\n",
+        "== C\n\n",
+        ":leveloffset: -1abc\n\n",
+        "== D",
+    ));
+
+    assert_eq!(
+        section_levels(&doc),
+        vec![
+            (1, "A".to_string()),
+            (2, "B".to_string()),
+            (3, "C".to_string()),
+            (2, "D".to_string()),
+        ]
+    );
+    assert!(warning_types(&doc).is_empty());
+}
+
+#[test]
+fn relative_offset_from_zero_reads_the_leading_integer_of_its_delta() {
+    // From no offset at all, `+1abc` is 1, so `== B` nests inside `A`.
+    let doc = Parser::default().parse(concat!(
+        "= Doc\n\n",
+        "== A\n\n",
+        ":leveloffset: +1abc\n\n",
+        "== B",
+    ));
+
+    assert_eq!(
+        section_levels(&doc),
+        vec![(1, "A".to_string()), (2, "B".to_string())]
+    );
+}
+
+#[test]
+fn relative_offset_delta_skips_leading_whitespace() {
+    // In `+ 1` the delta is ` 1`, which reads as 1.
+    let doc = Parser::default().parse(concat!(
+        "= Doc\n\n",
+        "== A\n\n",
+        ":leveloffset: + 1\n\n",
+        "== B",
+    ));
+
+    assert_eq!(
+        section_levels(&doc),
+        vec![(1, "A".to_string()), (2, "B".to_string())]
+    );
+}
+
+#[test]
+fn relative_offset_delta_may_carry_its_own_sign() {
+    // The delta after the sign is itself read with `to_i`, sign included: `--1`
+    // subtracts -1 (adding 1), and `+-1abc` adds -1 (subtracting 1).
+    let minus_minus = Parser::default().parse(concat!(
+        "= Doc\n\n",
+        "== A\n\n",
+        ":leveloffset: --1\n\n",
+        "== B",
+    ));
+    assert_eq!(
+        section_levels(&minus_minus),
+        vec![(1, "A".to_string()), (2, "B".to_string())]
+    );
+
+    let plus_minus = Parser::default().parse(concat!(
+        "= Doc\n\n",
+        "== A\n\n",
+        ":leveloffset: 1\n\n",
+        "== B\n\n",
+        ":leveloffset: +-1abc\n\n",
+        "== C",
+    ));
+    assert_eq!(
+        section_levels(&plus_minus),
+        vec![
+            (1, "A".to_string()),
+            (2, "B".to_string()),
+            (1, "C".to_string()),
+        ]
+    );
+}
+
+#[test]
+fn relative_offset_without_an_integer_adds_zero() {
+    // `+x` has no leading integer after its sign, so it adds 0: the offset of 1
+    // already in effect is kept, rather than being replaced by 0. `== B`
+    // therefore sits at level 2.
+    let doc = Parser::default().parse(concat!(
+        "= Doc\n\n",
+        "== A\n\n",
+        ":leveloffset: 1\n\n",
+        ":leveloffset: +x\n\n",
+        "== B",
+    ));
+
+    assert_eq!(
+        section_levels(&doc),
+        vec![(1, "A".to_string()), (2, "B".to_string())]
+    );
+}
+
+#[test]
+fn relative_offset_before_the_document_title_reads_the_leading_integer() {
+    // Above the document title, `-1abc` is a relative offset of -1, so
+    // `== Title` is shifted to level 0 and becomes the document title, and
+    // `=== Sub` becomes a level-1 section.
+    let doc = Parser::default().parse(":leveloffset: -1abc\n== Title\n\nbody\n\n=== Sub");
+
+    assert_eq!(doc.doctitle(), Some("Title"));
+    assert_eq!(section_levels(&doc), vec![(1, "Sub".to_string())]);
+}
+
+#[test]
+fn offset_set_through_the_api_reads_the_leading_integer() {
+    // An API-set `leveloffset` is not resolved as an assignment, but is read
+    // the same way when it is applied. `1abc` shifts `= Doc` to a level-1
+    // section and the `==` headings to level 2; `-1abc` makes `== Document
+    // Title` the document title.
+    let shifted = Parser::default()
+        .with_intrinsic_attribute("leveloffset", "1abc", ModificationContext::ApiOnly)
+        .parse("= Doc\n\n== A\n\n== B");
+    assert_eq!(
+        section_levels(&shifted),
+        vec![
+            (1, "Doc".to_string()),
+            (2, "A".to_string()),
+            (2, "B".to_string()),
+        ]
+    );
+
+    let promoted = Parser::default()
+        .with_intrinsic_attribute("leveloffset", "-1abc", ModificationContext::ApiOnly)
+        .parse("== Document Title\n\n=== Sub");
+    assert_eq!(promoted.doctitle(), Some("Document Title"));
+    assert_eq!(section_levels(&promoted), vec![(1, "Sub".to_string())]);
+}
+
+#[test]
+fn offset_warning_reads_the_leading_integer() {
+    // The crate's own warning for an offset that no heading can survive reads
+    // the value as headings do: `6abc` is an offset of 6, which is reported
+    // when set. (Asciidoctor has no such warning; the level-5 clamp of
+    // `= Chapter` is the crate's.)
+    let doc = Parser::default().parse(concat!(
+        "= My Book\n\n",
+        ":leveloffset: 6abc\n\n",
+        "= Chapter",
+    ));
+
+    assert_eq!(section_levels(&doc), vec![(5, "Chapter".to_string())]);
+    assert_eq!(
+        warning_types(&doc),
+        vec![
+            WarningKind::LeveloffsetExcludesAllHeadingLevels { offset: 6 },
+            WarningKind::SectionHeadingLevelOutOfRange {
+                level: 6,
+                clamped: 5
+            },
+        ]
+    );
+}
+
+#[test]
+fn absolute_offset_beyond_i32_saturates() {
+    // A value past `i32::MAX` is not read as 0: it saturates, so it is still
+    // reported as excluding every heading level and the heading is clamped.
+    // (Asciidoctor's integers are unbounded, and it emits an
+    // `<h100000000001>`; the saturation and the clamp are the crate's, as in
+    // the `i32::MAX` tests above.)
+    let doc = Parser::default().parse(concat!(
+        "= My Book\n\n",
+        ":leveloffset: 99999999999\n\n",
+        "== Section",
+    ));
+
+    assert_eq!(section_levels(&doc), vec![(5, "Section".to_string())]);
+    assert_eq!(
+        warning_types(&doc),
+        vec![
+            WarningKind::LeveloffsetExcludesAllHeadingLevels { offset: i32::MAX },
+            WarningKind::SectionHeadingLevelOutOfRange {
+                level: i32::MAX,
+                clamped: 5
+            },
+        ]
+    );
+
+    let low = Parser::default().parse(concat!(
+        "= My Book\n\n",
+        ":leveloffset: -99999999999\n\n",
+        "== Section",
+    ));
+
+    assert_eq!(section_levels(&low), vec![(1, "Section".to_string())]);
+    assert_eq!(
+        warning_types(&low),
+        vec![
+            WarningKind::LeveloffsetExcludesAllHeadingLevels { offset: i32::MIN },
+            WarningKind::SectionHeadingLevelOutOfRange {
+                level: i32::MIN + 1,
+                clamped: 1
+            },
+        ]
+    );
 }
 
 #[test]
@@ -583,43 +890,6 @@ fn reference_in_relative_offset_is_not_resolved() {
     for entry in ["+{one}", "+{sp}1", "-{one}"] {
         assert_eq!(level_of_b_after_entry(entry), 2, "entry {entry:?}");
     }
-}
-
-#[test]
-fn relative_offset_delta_is_read_as_ruby_to_i() {
-    // The delta is the leading integer, if any, of the text after the sign:
-    // Ruby's `to_i` skips leading whitespace, takes a sign of its own, and
-    // stops at the first character that is not a digit.
-    for (entry, level) in [
-        ("+x", 2),
-        ("+", 2),
-        ("+1x", 3),
-        ("+ 1", 3),
-        ("+-1", 1),
-        ("--1", 3),
-    ] {
-        assert_eq!(level_of_b_after_entry(entry), level, "entry {entry:?}");
-    }
-}
-
-#[test]
-fn absolute_offset_is_read_as_ruby_to_i() {
-    // Asciidoctor reads the stored attribute with `to_i` wherever it uses it,
-    // so an absolute value counts for its leading integer: `1x` is an offset
-    // of 1 (`B` at level 2), and `x` an offset of 0 (`B` at level 1).
-    assert_eq!(level_of_b_after_entry("1x"), 2);
-    assert_eq!(level_of_b_after_entry("x"), 1);
-
-    // A relative entry accumulates on top of the offset so read: `1x` then
-    // `+1` is an offset of 2, putting `== B` at level 3.
-    let doc = Parser::default().parse(concat!(
-        "= My Book\n\n",
-        ":leveloffset: 1x\n\n",
-        ":leveloffset: +1\n\n",
-        "== B",
-    ));
-
-    assert_eq!(section_levels(&doc), vec![(3, "B".to_string())]);
 }
 
 #[test]

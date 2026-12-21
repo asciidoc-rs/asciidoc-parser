@@ -4,10 +4,11 @@ use crate::{
     Parser, Span,
     attributes::{Attrlist, AttrlistContext, BlockAttributeLines},
     blocks::{CompoundDelimitedBlock, ListItemMarker, RawDelimitedBlock},
-    content::{Content, SubstitutionGroup},
+    content::{Content, SubstitutionGroup, substitute_attributes_in_reftext},
     document::Attribute,
     internal::chars::is_word_char,
     span::MatchedItem,
+    strings::CowStr,
     warnings::{MatchAndWarnings, Warning, WarningKind},
 };
 
@@ -58,6 +59,16 @@ pub(crate) struct BlockMetadata<'src> {
     /// just after the first comma to just inside the closing square brace
     /// pair, with any leading or trailing whitespace trimmed.
     pub(crate) anchor_reftext: Option<Span<'src>>,
+
+    /// Whether the block anchor line that supplied
+    /// [`anchor_reftext`](Self::anchor_reftext) comes after every attribute
+    /// list line that sets a `reftext` attribute.
+    ///
+    /// Asciidoctor writes both forms into the same `reftext` attribute, so
+    /// whichever line comes last wins. This keeps that order while
+    /// `anchor_reftext` still reports the anchor's own text. It is `false`
+    /// when there is no anchor reftext.
+    pub(crate) anchor_reftext_is_last: bool,
 
     /// The block's attribute list, if any.
     pub(crate) attrlist: Option<Attrlist<'src>>,
@@ -227,6 +238,7 @@ impl<'src> BlockMetadata<'src> {
         let mut title_source: Option<Span<'src>> = None;
         let mut anchor: Option<Span<'src>> = None;
         let mut reftext: Option<Span<'src>> = None;
+        let mut reftext_is_last = false;
         let mut attrlist: Option<BlockAttributeLines<'src>> = None;
         let mut attribute_entries: Vec<Attribute<'src>> = vec![];
         let mut block_start = source;
@@ -315,6 +327,7 @@ impl<'src> BlockMetadata<'src> {
                         if anchor_span.is_xml_name() {
                             anchor = Some(anchor_span);
                             reftext = Some(reftext_span);
+                            reftext_is_last = true;
                             block_start = mi.after;
                         } else {
                             warnings.push(Warning::new(
@@ -382,6 +395,13 @@ impl<'src> BlockMetadata<'src> {
 
                 if attrlist_item.named_attribute("title").is_some() {
                     title_source = None;
+                }
+
+                // Likewise for the reftext: a `reftext` attribute in this line
+                // wins over an anchor's reftext above it, and an anchor's
+                // reftext below it wins in turn.
+                if attrlist_item.named_attribute("reftext").is_some() {
+                    reftext_is_last = false;
                 }
 
                 match attrlist {
@@ -482,6 +502,7 @@ impl<'src> BlockMetadata<'src> {
                 title,
                 anchor,
                 anchor_reftext: reftext,
+                anchor_reftext_is_last: reftext_is_last,
                 attrlist,
                 source,
                 block_start,
@@ -490,6 +511,20 @@ impl<'src> BlockMetadata<'src> {
             },
             warnings,
         }
+    }
+
+    /// Resolves the attribute references in the block anchor's reftext, if
+    /// any, against the attributes in effect now.
+    ///
+    /// Call this where the anchor appears, before the block's body is parsed:
+    /// a compound block's body (or a list's items) can redefine those
+    /// attributes. This matches how the anchor ID and a `reftext=` attribute
+    /// (both substituted when the attribute list is parsed) are handled.
+    pub(crate) fn resolve_anchor_reftext(&self, parser: &Parser) -> Option<AnchorReftext<'src>> {
+        self.anchor_reftext.map(|span| AnchorReftext {
+            text: substitute_attributes_in_reftext(span, parser),
+            is_last: self.anchor_reftext_is_last,
+        })
     }
 
     /// Returns the block's rendered title text, if any.
@@ -515,6 +550,34 @@ impl<'src> BlockMetadata<'src> {
             block_style == "discrete" || block_style == "float"
         } else {
             false
+        }
+    }
+}
+
+/// A block anchor's reftext (`[[id,reftext]]`) with its attribute references
+/// resolved, as [`BlockMetadata::resolve_anchor_reftext`] returns it.
+#[derive(Debug)]
+pub(crate) struct AnchorReftext<'src> {
+    /// The reftext, with its attribute references resolved.
+    pub(crate) text: CowStr<'src>,
+
+    /// Whether the anchor line comes after every attribute list line that sets
+    /// a `reftext` attribute (see [`BlockMetadata::anchor_reftext_is_last`]).
+    is_last: bool,
+}
+
+impl<'src> AnchorReftext<'src> {
+    /// Chooses between a block's `reftext` attribute and its anchor's
+    /// reftext, either of which may be absent: whichever metadata line comes
+    /// last wins, as Asciidoctor writes both into the same `reftext`
+    /// attribute.
+    pub(crate) fn last_explicit<'a>(
+        attribute: Option<&'a str>,
+        anchor: Option<&'a Self>,
+    ) -> Option<&'a str> {
+        match anchor {
+            Some(anchor) if anchor.is_last => Some(anchor.text.as_ref()),
+            _ => attribute.or(anchor.map(|anchor| anchor.text.as_ref())),
         }
     }
 }

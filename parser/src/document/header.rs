@@ -6961,6 +6961,39 @@ mod tests {
         }
 
         #[test]
+        fn later_of_reftext_attribute_and_block_anchor_wins() {
+            // Asciidoctor 2.0.26: each line above the title overwrites the
+            // document's `reftext` in turn, and a later `[#id]` keeps it.
+            for (source, id, expected) in [
+                (
+                    "[reftext=\"From Attribute\"]\n[[docid,From Block Anchor]]\n= Doc Title\n\nsee <<docid>>",
+                    "docid",
+                    "From Block Anchor",
+                ),
+                (
+                    "[[docid,From Block Anchor]]\n[reftext=\"From Attribute\"]\n= Doc Title\n\nsee <<docid>>",
+                    "docid",
+                    "From Attribute",
+                ),
+                (
+                    "[[d1,From Block Anchor]]\n[#docid]\n= Doc Title\n\nsee <<docid>>",
+                    "docid",
+                    "From Block Anchor",
+                ),
+            ] {
+                let doc = Parser::default().parse(source);
+
+                assert_eq!(
+                    doc.catalog()
+                        .entry(id)
+                        .and_then(|entry| entry.reftext.as_deref()),
+                    Some(expected),
+                    "source: {source:?}"
+                );
+            }
+        }
+
+        #[test]
         fn reftext_attribute_entry_takes_the_reftext_substitutions() {
             // The header substitutions have already escaped the special
             // characters of an attribute entry's value. They are not escaped

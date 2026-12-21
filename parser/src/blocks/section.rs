@@ -8,12 +8,12 @@ use crate::{
     blocks::{
         Block, ChildBlocks, CommonMetadata, ContentModel, IsBlock, IsBlockSealed,
         list_item_marker::to_roman_numeral_upper,
-        metadata::{BlockMetadata, MetadataContext},
+        metadata::{AnchorReftext, BlockMetadata, MetadataContext},
         parse_utils::parse_blocks_until,
     },
     content::{
         Content, DeferredParts, SubstitutionGroup, apply_reftext_subs,
-        inline_builder::fold_reference_text, substitute_attributes_in_reftext,
+        inline_builder::fold_reference_text,
     },
     document::{Attribute, InterpretedValue, RefType, title_freeze},
     inlines::InlineNode,
@@ -219,7 +219,11 @@ impl<'src> SectionBlock<'src> {
         let sectnums_eligible =
             numbering_allowed && sectnums_set && level >= MIN_SECTION_LEVEL as usize && !discrete;
 
-        let sectnums_active = sectnums_eligible && level <= parser.sectnumlevels;
+        // Whether the heading shows its number: its level is within the
+        // `sectnumlevels` depth, which may be 0 or negative (see
+        // `Parser::resolve_sectnumlevels`).
+        let sectnums_active = sectnums_eligible
+            && i64::try_from(level).is_ok_and(|level| level <= parser.sectnumlevels);
 
         let is_appendix_root = !discrete && level == 1 && section_type == SectionType::Appendix;
 
@@ -263,10 +267,7 @@ impl<'src> SectionBlock<'src> {
         // it straight from the title match and `initialize_section` stores it
         // as typed, so `== Sect [[s1,Anchor {name}]]` is referred to as
         // `Anchor {name}`. Only the reftext substitutions below apply to it.
-        let anchor_reftext = metadata
-            .anchor_reftext
-            .as_ref()
-            .map(|span| substitute_attributes_in_reftext(*span, parser));
+        let anchor_reftext = metadata.resolve_anchor_reftext(parser);
 
         // What Asciidoctor calls this section (`Section#sectname`): a
         // cross-reference to it takes its signifier from the
@@ -509,14 +510,15 @@ impl<'src> SectionBlock<'src> {
         let manual_id = attr_or_anchor_id.or(embedded_id);
 
         // Reftext precedence: an embedded-anchor reftext, then an explicit
-        // `reftext` attribute, then a `[[id,reftext]]` block-anchor reftext
-        // (with its attribute references already resolved above), then the
-        // section title. The embedded anchor comes first
-        // because Asciidoctor's `Parser.initialize_section` overwrites the
-        // `reftext` attribute with the reftext parsed from the title. It is
-        // only parsed when no ID was given above the heading, so in practice
-        // it competes with the attribute alone. The other two keep the order
-        // of `Block::block_reftext`. An explicit reftext takes the reftext
+        // `reftext` attribute or `[[id,reftext]]` block-anchor reftext,
+        // whichever of those two metadata lines comes last (the block
+        // anchor's with its attribute references already resolved above), then
+        // the section title. The embedded anchor comes first because
+        // Asciidoctor's `Parser.initialize_section` overwrites the `reftext`
+        // attribute with the reftext parsed from the title. It is only parsed
+        // when no ID was given above the heading, so in practice it competes
+        // with the attribute alone. The other two are chosen as in
+        // `Block::block_reftext`. An explicit reftext takes the reftext
         // substitutions as it does there (see `apply_reftext_subs`); the
         // title's reference text is already substituted. A warning those
         // substitutions raise is reported at the section's metadata and
@@ -526,12 +528,14 @@ impl<'src> SectionBlock<'src> {
         let reftext: CowStr<'_> = embedded_reftext
             .map(|span| span.data())
             .or_else(|| {
-                metadata
-                    .attrlist
-                    .as_ref()
-                    .and_then(|a| a.named_attribute("reftext").map(|a| a.value()))
+                AnchorReftext::last_explicit(
+                    metadata
+                        .attrlist
+                        .as_ref()
+                        .and_then(|a| a.named_attribute("reftext").map(|a| a.value())),
+                    anchor_reftext.as_ref(),
+                )
             })
-            .or(anchor_reftext.as_deref())
             .map_or_else(
                 || CowStr::from(title_reftext.as_str()),
                 |explicit| CowStr::from(apply_reftext_subs(explicit, heading_source, parser)),
@@ -4323,6 +4327,207 @@ mod tests {
         }
     }
 
+    /// A `reftext` attribute line and a `[[id,reftext]]` block anchor line
+    /// above a section heading: Asciidoctor writes both into the same
+    /// `reftext` attribute, so whichever line comes last wins. Expected
+    /// values are Asciidoctor 2.0.26's output.
+    mod block_anchor_and_reftext_attribute {
+        use crate::tests::prelude::*;
+
+        fn reftext_of(doc: &crate::Document, id: &str) -> Option<String> {
+            doc.catalog()
+                .entry(id)
+                .and_then(|entry| entry.reftext.clone())
+        }
+
+        #[test]
+        fn anchor_below_the_attribute_wins() {
+            let doc = Parser::default().parse(concat!(
+                "[reftext=\"From Attribute\"]\n",
+                "[[b1,From Block Anchor]]\n",
+                "== Sect\n",
+                "\n",
+                "see <<b1>>, <<From Block Anchor>> and <<From Attribute>>\n",
+            ));
+
+            assert_eq!(
+                rendered_paragraphs(&doc),
+                [concat!(
+                    r##"see <a href="#b1">From Block Anchor</a>, "##,
+                    r##"<a href="#b1">From Block Anchor</a> and "##,
+                    r##"<a href="#From Attribute">[From Attribute]</a>"##,
+                )]
+            );
+
+            assert_eq!(reftext_of(&doc, "b1").as_deref(), Some("From Block Anchor"));
+
+            // The anchor's own reftext is still reported as such.
+            let Some(crate::blocks::Block::Section(section)) = doc.child_blocks().next() else {
+                panic!("Expected section block");
+            };
+            assert_eq!(
+                section.anchor_reftext().map(|span| span.data()),
+                Some("From Block Anchor")
+            );
+        }
+
+        #[test]
+        fn attribute_below_the_anchor_wins() {
+            let doc = Parser::default().parse(concat!(
+                "[[b1,From Block Anchor]]\n",
+                "[reftext=\"From Attribute\"]\n",
+                "== Sect\n",
+                "\n",
+                "see <<b1>>\n",
+            ));
+
+            assert_eq!(
+                rendered_paragraphs(&doc),
+                [r##"see <a href="#b1">From Attribute</a>"##]
+            );
+        }
+
+        #[test]
+        fn id_and_reftext_in_one_attribute_line() {
+            let doc = Parser::default()
+                .parse("[#b1,reftext=\"From Attribute\"]\n== Sect\n\nsee <<b1>>\n");
+
+            assert_eq!(
+                rendered_paragraphs(&doc),
+                [r##"see <a href="#b1">From Attribute</a>"##]
+            );
+        }
+
+        #[test]
+        fn anchor_below_the_attribute_wins_over_a_title_anchor() {
+            // With an ID above the heading, the title anchor is an ordinary
+            // inline anchor and supplies no reftext.
+            let doc = Parser::default().parse(concat!(
+                "[reftext=\"From Attribute\"]\n",
+                "[[b1,From Block Anchor]]\n",
+                "== Sect [[s1,From Anchor]]\n",
+                "\n",
+                "see <<b1>>\n",
+            ));
+
+            assert_eq!(
+                rendered_paragraphs(&doc),
+                [r##"see <a href="#b1">From Block Anchor</a>"##]
+            );
+        }
+
+        #[test]
+        fn later_anchor_wins_over_an_attribute_between_two_anchors() {
+            let doc = Parser::default().parse(concat!(
+                "[[b1,First Anchor]]\n",
+                "[reftext=\"From Attribute\"]\n",
+                "[[b1,Second Anchor]]\n",
+                "== Sect\n",
+                "\n",
+                "see <<b1>>\n",
+            ));
+
+            assert_eq!(
+                rendered_paragraphs(&doc),
+                [r##"see <a href="#b1">Second Anchor</a>"##]
+            );
+        }
+
+        #[test]
+        fn plain_anchor_below_the_attribute_keeps_the_attribute() {
+            // `[[b2]]` replaces the ID but sets no reftext.
+            let doc = Parser::default().parse(concat!(
+                "[[b1,From Block Anchor]]\n",
+                "[reftext=\"From Attribute\"]\n",
+                "[[b2]]\n",
+                "== Sect\n",
+                "\n",
+                "see <<b2>>\n",
+            ));
+
+            assert_eq!(
+                rendered_paragraphs(&doc),
+                [r##"see <a href="#b2">From Attribute</a>"##]
+            );
+        }
+
+        #[test]
+        fn later_id_keeps_the_anchor_reftext() {
+            // A later `[#b2]` replaces only the ID, so the anchor's reftext
+            // moves with it and `b1` is no longer defined.
+            let doc = Parser::default().parse(concat!(
+                "[[b1,From Block Anchor]]\n",
+                "[#b2]\n",
+                "== Sect\n",
+                "\n",
+                "see <<b2>> and <<b1>>\n",
+            ));
+
+            assert_eq!(
+                rendered_paragraphs(&doc),
+                [concat!(
+                    r##"see <a href="#b2">From Block Anchor</a> and "##,
+                    r##"<a href="#b1">[b1]</a>"##,
+                )]
+            );
+        }
+
+        #[test]
+        fn is_explicit_for_xrefstyle() {
+            // Either way the reference text is explicit, so a numbered
+            // section and an appendix take no signifier under `full`.
+            let doc = Parser::default().parse(concat!(
+                ":sectnums:\n",
+                ":xrefstyle: full\n",
+                "\n",
+                "[reftext=\"From Attribute\"]\n",
+                "[[b1,From Block Anchor]]\n",
+                "== Sect\n",
+                "\n",
+                "see <<b1>>\n",
+                "\n",
+                "[appendix]\n",
+                "[reftext=\"Appx Attribute\"]\n",
+                "[[a1,Appx Anchor]]\n",
+                "== Appx\n",
+                "\n",
+                "see <<a1>>\n",
+                "\n",
+                "[[b3,From Block Anchor]]\n",
+                "[reftext=\"Later Attribute\"]\n",
+                "== Third\n",
+                "\n",
+                "see <<b3>>\n",
+            ));
+
+            assert_eq!(
+                rendered_paragraphs(&doc),
+                [
+                    r##"see <a href="#b1">From Block Anchor</a>"##,
+                    r##"see <a href="#a1">Appx Anchor</a>"##,
+                    r##"see <a href="#b3">Later Attribute</a>"##,
+                ]
+            );
+        }
+
+        #[test]
+        fn discrete_heading() {
+            let doc = Parser::default().parse(concat!(
+                "[discrete]\n",
+                "[reftext=\"From Attribute\"]\n",
+                "[[h1,From Block Anchor]]\n",
+                "== Heading\n",
+                "\n",
+                "see <<h1>>\n",
+            ));
+
+            assert_eq!(
+                rendered_paragraphs(&doc),
+                [r##"see <a href="#h1">From Block Anchor</a>"##]
+            );
+        }
+    }
+
     mod embedded_anchor_reftext_attribute_references {
         use crate::tests::prelude::*;
 
@@ -5173,6 +5378,156 @@ mod tests {
 
             let doc = Parser::default().parse(":sectnums:\n\n:sectnumlevels: 1\n\n== C\n");
             assert_eq!(doc.attribute_value("sectnumlevels").as_str(), Some("1"));
+        }
+
+        #[test]
+        fn sectnumlevels_is_read_as_ruby_to_i() {
+            // Asciidoctor compares a heading's level against
+            // `sectnumlevels.to_i`, so the value is read as its leading integer
+            // (after any leading whitespace), or 0 when it has none, and a
+            // negative value is kept as it is. Only an unset attribute is the
+            // default of 3. Each expected value is Asciidoctor 2.0.26's output
+            // for the same input (`asciidoctor -e`).
+            let numbers = |entry: &str| {
+                section_numbers(&format!(
+                    "= Article\n:sectnums:\n{entry}\n\n\
+                     == First\n\n=== Inner\n\n==== Deep\n\n== Second\n"
+                ))
+            };
+
+            // No number at any level: a negative value, an empty value, or a
+            // value with no leading integer (which reads as 0).
+            for entry in [
+                ":sectnumlevels: -1",
+                ":sectnumlevels: -5",
+                ":sectnumlevels:",
+                ":sectnumlevels: abc",
+            ] {
+                assert_eq!(
+                    numbers(entry),
+                    expected(&[None, None, None, None]),
+                    "{entry}"
+                );
+            }
+
+            // The leading integer of `2abc`, and of ` 2` (here a leading space
+            // from `{sp}`, as an entry's own leading spaces are not part of
+            // its value), is 2.
+            for entry in [":sectnumlevels: 2abc", ":sectnumlevels: {sp}2"] {
+                assert_eq!(
+                    numbers(entry),
+                    expected(&[Some("1"), Some("1.1"), None, Some("2")]),
+                    "{entry}"
+                );
+            }
+
+            assert_eq!(
+                Parser::default()
+                    .parse(":sectnumlevels: {sp}2\n")
+                    .attribute_value("sectnumlevels")
+                    .as_str(),
+                Some(" 2")
+            );
+
+            // An unset attribute is the default of 3, like no entry at all.
+            for entry in [":sectnumlevels!:", ""] {
+                assert_eq!(
+                    numbers(entry),
+                    expected(&[Some("1"), Some("1.1"), Some("1.1.1"), Some("2")]),
+                    "{entry:?}"
+                );
+            }
+
+            // A value too large for an `i64` (Ruby's integers have no such
+            // limit) still numbers every level, rather than falling back to
+            // the default of 3.
+            assert_eq!(
+                section_numbers(
+                    "= Article\n:sectnums:\n:sectnumlevels: 99999999999999999999\n\n\
+                     == L1\n\n=== L2\n\n==== L3\n\n===== L4\n\n====== L5\n"
+                ),
+                expected(&[
+                    Some("1"),
+                    Some("1.1"),
+                    Some("1.1.1"),
+                    Some("1.1.1.1"),
+                    Some("1.1.1.1.1"),
+                ])
+            );
+        }
+
+        #[test]
+        fn a_body_sectnumlevels_is_read_as_ruby_to_i() {
+            // A body entry is read the same way, and governs the sections after
+            // it. Expected values are Asciidoctor 2.0.26's (`asciidoctor -e`).
+            let numbers = |entry: &str| {
+                section_numbers(&format!(
+                    "= Article\n:sectnums:\n\n== A\n\n=== A1\n\n{entry}\n\n\
+                     == B\n\n=== B1\n\n==== B11\n\n== C\n"
+                ))
+            };
+
+            for entry in [
+                ":sectnumlevels: -1",
+                ":sectnumlevels:",
+                ":sectnumlevels: abc",
+            ] {
+                assert_eq!(
+                    numbers(entry),
+                    expected(&[Some("1"), Some("1.1"), None, None, None, None]),
+                    "{entry}"
+                );
+            }
+
+            for entry in [":sectnumlevels: 2abc", ":sectnumlevels: {sp}2"] {
+                assert_eq!(
+                    numbers(entry),
+                    expected(&[
+                        Some("1"),
+                        Some("1.1"),
+                        Some("2"),
+                        Some("2.1"),
+                        None,
+                        Some("3")
+                    ]),
+                    "{entry}"
+                );
+            }
+
+            // A section whose heading a negative value leaves unnumbered still
+            // takes its ordinal, so once a later entry raises the depth again,
+            // `C` is `3`.
+            assert_eq!(
+                section_numbers(
+                    "= Article\n:sectnums:\n\n== A\n\n:sectnumlevels: -1\n\n\
+                     == B\n\n=== B1\n\n:sectnumlevels: 2\n\n== C\n\n=== C1\n"
+                ),
+                expected(&[Some("1"), None, None, Some("3"), Some("3.1")])
+            );
+        }
+
+        #[test]
+        fn an_api_sectnumlevels_is_read_as_ruby_to_i() {
+            // An API-supplied value is read the same way; unlike an attribute
+            // entry, it can carry a leading space itself. Expected values are
+            // Asciidoctor 2.0.26's, from `Asciidoctor.convert` with
+            // `attributes: { 'sectnumlevels' => value }`.
+            let numbers = |value: &str| {
+                let doc = Parser::default()
+                    .with_intrinsic_attribute("sectnumlevels", value, ModificationContext::ApiOnly)
+                    .parse("= Article\n:sectnums:\n\n== A\n\n=== A1\n");
+
+                all_sections(&doc)
+                    .iter()
+                    .map(|section| section.section_number().map(ToString::to_string))
+                    .collect::<Vec<_>>()
+            };
+
+            assert_eq!(numbers(" 2"), expected(&[Some("1"), Some("1.1")]));
+
+            for value in ["-1", "", "abc"] {
+                assert_eq!(numbers(value), expected(&[None, None]), "{value:?}");
+            }
         }
 
         #[test]
