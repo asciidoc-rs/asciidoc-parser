@@ -2956,10 +2956,9 @@ fn attributes_of_attrlist<'src>(
 ) -> (Option<CowStr<'src>>, Vec<CowStr<'src>>, Attrlist<'src>) {
     // Extract owned id/roles before the attrlist is moved into the node.
     //
-    // This step performs no catalog side effect of its own: recognition and
-    // registration are kept apart, so an assigned id is registered later,
-    // once the tree is built and folded, by `apply_ref_side_effects` (see
-    // `macros::anchors`) rather than here.
+    // An assigned id is never registered in the catalog, here or later:
+    // Asciidoctor renders a span's id and never catalogs it (see
+    // `apply_ref_side_effects` in `macros::anchors`).
     let id = attrlist.id().map(|id| CowStr::from(id.to_string()));
 
     // The same roles the HTML renderer writes into `class`, so a consumer

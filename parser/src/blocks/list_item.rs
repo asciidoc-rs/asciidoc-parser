@@ -8,7 +8,7 @@ use crate::{
         metadata::{BlockMetadata, FollowsMarker, MetadataContext},
         simple::{is_block_attribute_line, starts_block_below_description_text},
     },
-    content::{Content, substitute_attributes_in_reftext},
+    content::Content,
     internal::debug::DebugSliceReference,
     span::MatchedItem,
     strings::CowStr,
@@ -114,6 +114,7 @@ impl<'src> ListItem<'src> {
             title: None,
             anchor: None,
             anchor_reftext: None,
+            anchor_reftext_is_last: false,
             attrlist: None,
             source: principal_start,
             block_start: principal_start,
@@ -235,6 +236,7 @@ impl<'src> ListItem<'src> {
                     title: None,
                     anchor: None,
                     anchor_reftext: None,
+                    anchor_reftext_is_last: false,
                     attrlist: None,
                     source: next_source,
                     block_start: next_source,
@@ -556,7 +558,7 @@ impl<'src> ListItem<'src> {
                     BlockMetadata::parse_to_keep(next, metadata_context, parser).item
                 };
 
-                let anchor_reftext = resolve_anchor_reftext(&nested_list_metadata, parser);
+                let anchor_reftext = nested_list_metadata.resolve_anchor_reftext(parser);
 
                 parser.block_nesting_depth += 1;
                 let nested_list_result = ListBlock::parse_inside_list(
@@ -578,7 +580,7 @@ impl<'src> ListItem<'src> {
                 // Registered once its items are parsed, as a top-level list is
                 // (see `Block::parse_internal_inner`).
                 let nested_list = Block::List(nested_list_mi.item);
-                nested_list.register_id(anchor_reftext.as_deref(), parser, warnings);
+                nested_list.register_id(anchor_reftext.as_ref(), parser, warnings);
                 blocks.push(nested_list);
 
                 next = nested_list_mi.after;
@@ -639,7 +641,7 @@ impl<'src> ListItem<'src> {
                         BlockMetadata::parse_to_keep,
                     );
 
-                    let anchor_reftext = resolve_anchor_reftext(&ext_metadata, parser);
+                    let anchor_reftext = ext_metadata.resolve_anchor_reftext(parser);
 
                     parser.block_nesting_depth += 1;
                     let nested_list_result = ListBlock::parse_inside_list(
@@ -658,7 +660,7 @@ impl<'src> ListItem<'src> {
 
                     // As above, registered once its items are parsed.
                     let nested_list = Block::List(nested_list_mi.item);
-                    nested_list.register_id(anchor_reftext.as_deref(), parser, warnings);
+                    nested_list.register_id(anchor_reftext.as_ref(), parser, warnings);
                     blocks.push(nested_list);
 
                     next = nested_list_mi.after;
@@ -967,6 +969,7 @@ fn extend_metadata_past_empty_lines<'src>(
     let mut ext_block_start = metadata.block_start;
     let mut ext_anchor = metadata.anchor;
     let mut ext_anchor_reftext = metadata.anchor_reftext;
+    let mut ext_anchor_reftext_is_last = metadata.anchor_reftext_is_last;
     let mut ext_attrlist = metadata.attrlist.clone();
     let mut ext_title_source = metadata.title_source;
     let mut ext_title = metadata.title.clone();
@@ -988,6 +991,7 @@ fn extend_metadata_past_empty_lines<'src>(
         if ext_anchor.is_none() {
             ext_anchor = more_maw.item.anchor;
             ext_anchor_reftext = more_maw.item.anchor_reftext;
+            ext_anchor_reftext_is_last = more_maw.item.anchor_reftext_is_last;
         }
 
         if ext_attrlist.is_none() {
@@ -1007,6 +1011,7 @@ fn extend_metadata_past_empty_lines<'src>(
         title: ext_title,
         anchor: ext_anchor,
         anchor_reftext: ext_anchor_reftext,
+        anchor_reftext_is_last: ext_anchor_reftext_is_last,
         attrlist: ext_attrlist,
         source: metadata.source,
         block_start: ext_block_start,
@@ -1045,23 +1050,6 @@ fn description_list_keeps_metadata<'src>(
         && metadata.title_source.is_none()
         && ListItemMarker::parse(metadata.block_start.discard_empty_lines(), parser)
             .is_some_and(|new_item_marker| !marker.is_match_for(&new_item_marker.item))
-}
-
-/// Resolves the attribute references in the `[[id,reftext]]` anchor reftext of
-/// the nested list that `metadata` decorates, for
-/// [`Block::register_id`](crate::blocks::Block::register_id).
-///
-/// This must be called before the list's items are parsed, while the parser
-/// still holds the attributes in effect where the anchor appears: an item can
-/// redefine them. `Block::parse_internal_inner` does the same for a top-level
-/// block.
-fn resolve_anchor_reftext<'src>(
-    metadata: &BlockMetadata<'src>,
-    parser: &Parser,
-) -> Option<CowStr<'src>> {
-    metadata
-        .anchor_reftext
-        .map(|span| substitute_attributes_in_reftext(span, parser))
 }
 
 impl<'src> IsBlockSealed<'src> for ListItem<'src> {}

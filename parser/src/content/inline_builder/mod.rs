@@ -401,7 +401,7 @@
 //! family's own side effect is instead its own reviewable building block —
 //! `register_image` and the `link=` dangerous-scheme/self-href warning for
 //! `image:`/`icon:`, `register_link` for the five link forms, and the
-//! `register_ref` pair for anchors and id-carrying attributed spans — and
+//! `register_ref` pair for inline and bibliography anchors — and
 //! [`apply_macro_side_effects`] composes all three, in the crate's own
 //! family-pass order, into the single call
 //! [`SubstitutionGroup::apply`](crate::content::SubstitutionGroup::apply)
@@ -409,9 +409,12 @@
 //! Callouts are a sibling of that call rather than
 //! one of the three, registered by [`apply_callout_side_effects`] instead,
 //! since callouts are recognized in verbatim content, where the macros step
-//! does not run at all. The document title replays only the image and link
-//! share, [`apply_asset_side_effects`], since Asciidoctor never registers an
-//! id written in it.
+//! does not run at all. Asciidoctor never registers an id written in the
+//! document title, a section or block title, or a single-quoted block
+//! attribute value, so none of those registers an anchor: the document title
+//! replays only the image and link share, [`apply_asset_side_effects`], and
+//! the others replay the composition with [`CatalogedAnchors::Nothing`] (see
+//! [`SubstitutionGroup::apply_without_ids`](crate::content::SubstitutionGroup::apply_without_ids)).
 //!
 //! # A note on quote nesting
 //!
