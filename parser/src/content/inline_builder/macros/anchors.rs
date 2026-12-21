@@ -746,7 +746,9 @@ pub(crate) fn apply_ref_side_effects(
         },
     };
 
-    let mut scanned = scanned_anchor_ids(source.data());
+    // Built only once the walk reaches an anchor it would register, so a
+    // content with none (most of them) never runs the scan.
+    let mut scanned = None;
 
     register_refs(nodes, parser, source, &mut walk, &mut scanned);
 }
@@ -946,12 +948,12 @@ fn holds_line_feed(node: &InlineNode<'_>, source: Span<'_>) -> bool {
 
 /// The walk [`apply_ref_side_effects`] performs, registering each anchor `walk`
 /// takes.
-fn register_refs<'a, 'src>(
+fn register_refs<'a, 'src, 's>(
     nodes: &'a [InlineNode<'src>],
     parser: &Parser,
-    source: Span<'_>,
+    source: Span<'s>,
     walk: &mut RefWalk<'a, 'src>,
-    scanned: &mut HashMap<&str, usize>,
+    scanned: &mut Option<HashMap<&'s str, usize>>,
 ) {
     for node in nodes {
         match node {
@@ -962,7 +964,9 @@ fn register_refs<'a, 'src>(
                 if !anchor.is_bibliography
                     && !is_bibliography_inner(anchor, source)
                     && walk.registers(anchor)
-                    && let Some(count) = scanned.get_mut(&*anchor.id)
+                    && let Some(count) = scanned
+                        .get_or_insert_with(|| scanned_anchor_ids(source.data()))
+                        .get_mut(&*anchor.id)
                     && *count > 0
                 {
                     *count -= 1;
