@@ -4268,8 +4268,9 @@ mod tests {
     #[test]
     fn authorcount_without_an_author_line_is_assigned_at_the_end_of_the_header() {
         // Without an author line the count, `0` included, is assigned once the
-        // header has been read, so no header entry sees it. Each expectation
-        // is Asciidoctor's.
+        // header has been read, so no header entry sees it, while the title
+        // that the `doctitle` entry supplies resolves its references after the
+        // count is in place. Each expectation is Asciidoctor's.
         let doc = Parser::default().parse(
             ":authors: Jane Q Doe; Ann Lee\n:doctitle: {authorcount} by {author_2} and {firstname}",
         );
@@ -4278,6 +4279,7 @@ mod tests {
             doc.attribute_value("doctitle"),
             InterpretedValue::Value("{authorcount} by {author_2} and {firstname}")
         );
+        assert_eq!(doc.header().title(), Some("2 by Ann Lee and Jane"));
         assert_eq!(
             doc.attribute_value("authorcount"),
             InterpretedValue::Value("2")
