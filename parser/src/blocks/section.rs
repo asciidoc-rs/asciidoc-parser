@@ -259,12 +259,16 @@ impl<'src> SectionBlock<'src> {
         // `sectnums`, with a Roman numeral that counts the numbered parts so
         // far, as in Asciidoctor. Only a cross-reference to the part uses the
         // numeral: the part's own `section_number` stays `None`, so its heading
-        // is not numbered.
-        let part_numeral = (!discrete && sectname == "part" && parser.is_attribute_set("partnums"))
-            .then(|| {
-                parser.last_part_number += 1;
-                to_roman_numeral_upper(parser.last_part_number)
-            });
+        // is not numbered. Only a book has parts: outside one, a section styled
+        // `part` is a special section that `partnums` leaves unnumbered.
+        let part_numeral = (!discrete
+            && sectname == "part"
+            && is_book_doctype(parser)
+            && parser.is_attribute_set("partnums"))
+        .then(|| {
+            parser.last_part_number += 1;
+            to_roman_numeral_upper(parser.last_part_number)
+        });
 
         // The number a cross-reference shows for this section, if it has one.
         let (section_number, caption, reference_number) = if is_appendix_root {
@@ -947,20 +951,18 @@ fn join_signifier(signifier: Option<&str>, number: &str) -> String {
 /// 1 and a `section` below that; a section styled `abstract` is a `chapter`
 /// too. A section styled `sect0` … `sect9` is a `section` in any doctype, and
 /// an `appendix` is an `appendix`. Any other style marks a special section
-/// (such as a `preface`), which a book names after its style; as there is no
-/// `preface-refsig` by default, a numbered one (under `sectnums: all`) shows
-/// its number with no signifier.
+/// (such as a `preface`, or an `abstract` outside a book), which is named after
+/// its style in every doctype; as there is no `preface-refsig` by default, a
+/// numbered one (under `sectnums: all`) shows its number with no signifier.
 ///
-/// Outside a book every other section is a `section`. That includes a special
-/// section, which keeps the `section-refsig` signifier it has always had here,
-/// although Asciidoctor names it after its style in every doctype.
+/// Outside a book every unstyled section is a `section`.
 fn section_name<'a>(style: Option<&'a str>, level: usize, parser: &Parser) -> &'a str {
     let book = is_book_doctype(parser);
 
     match style {
         Some("abstract") if book => "chapter",
         Some("appendix") => "appendix",
-        Some(style) if book && is_special_section_style(style, parser) => style,
+        Some(style) if is_special_section_style(style, parser) => style,
         Some(_) => "section",
         None if book && level == 0 => "part",
         None if book && level == 1 => "chapter",
