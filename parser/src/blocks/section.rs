@@ -219,7 +219,11 @@ impl<'src> SectionBlock<'src> {
         let sectnums_eligible =
             numbering_allowed && sectnums_set && level >= MIN_SECTION_LEVEL as usize && !discrete;
 
-        let sectnums_active = sectnums_eligible && level <= parser.sectnumlevels;
+        // Whether the heading shows its number: its level is within the
+        // `sectnumlevels` depth, which may be 0 or negative (see
+        // `Parser::resolve_sectnumlevels`).
+        let sectnums_active = sectnums_eligible
+            && i64::try_from(level).is_ok_and(|level| level <= parser.sectnumlevels);
 
         let is_appendix_root = !discrete && level == 1 && section_type == SectionType::Appendix;
 
@@ -5374,6 +5378,156 @@ mod tests {
 
             let doc = Parser::default().parse(":sectnums:\n\n:sectnumlevels: 1\n\n== C\n");
             assert_eq!(doc.attribute_value("sectnumlevels").as_str(), Some("1"));
+        }
+
+        #[test]
+        fn sectnumlevels_is_read_as_ruby_to_i() {
+            // Asciidoctor compares a heading's level against
+            // `sectnumlevels.to_i`, so the value is read as its leading integer
+            // (after any leading whitespace), or 0 when it has none, and a
+            // negative value is kept as it is. Only an unset attribute is the
+            // default of 3. Each expected value is Asciidoctor 2.0.26's output
+            // for the same input (`asciidoctor -e`).
+            let numbers = |entry: &str| {
+                section_numbers(&format!(
+                    "= Article\n:sectnums:\n{entry}\n\n\
+                     == First\n\n=== Inner\n\n==== Deep\n\n== Second\n"
+                ))
+            };
+
+            // No number at any level: a negative value, an empty value, or a
+            // value with no leading integer (which reads as 0).
+            for entry in [
+                ":sectnumlevels: -1",
+                ":sectnumlevels: -5",
+                ":sectnumlevels:",
+                ":sectnumlevels: abc",
+            ] {
+                assert_eq!(
+                    numbers(entry),
+                    expected(&[None, None, None, None]),
+                    "{entry}"
+                );
+            }
+
+            // The leading integer of `2abc`, and of ` 2` (here a leading space
+            // from `{sp}`, as an entry's own leading spaces are not part of
+            // its value), is 2.
+            for entry in [":sectnumlevels: 2abc", ":sectnumlevels: {sp}2"] {
+                assert_eq!(
+                    numbers(entry),
+                    expected(&[Some("1"), Some("1.1"), None, Some("2")]),
+                    "{entry}"
+                );
+            }
+
+            assert_eq!(
+                Parser::default()
+                    .parse(":sectnumlevels: {sp}2\n")
+                    .attribute_value("sectnumlevels")
+                    .as_str(),
+                Some(" 2")
+            );
+
+            // An unset attribute is the default of 3, like no entry at all.
+            for entry in [":sectnumlevels!:", ""] {
+                assert_eq!(
+                    numbers(entry),
+                    expected(&[Some("1"), Some("1.1"), Some("1.1.1"), Some("2")]),
+                    "{entry:?}"
+                );
+            }
+
+            // A value too large for an `i64` (Ruby's integers have no such
+            // limit) still numbers every level, rather than falling back to
+            // the default of 3.
+            assert_eq!(
+                section_numbers(
+                    "= Article\n:sectnums:\n:sectnumlevels: 99999999999999999999\n\n\
+                     == L1\n\n=== L2\n\n==== L3\n\n===== L4\n\n====== L5\n"
+                ),
+                expected(&[
+                    Some("1"),
+                    Some("1.1"),
+                    Some("1.1.1"),
+                    Some("1.1.1.1"),
+                    Some("1.1.1.1.1"),
+                ])
+            );
+        }
+
+        #[test]
+        fn a_body_sectnumlevels_is_read_as_ruby_to_i() {
+            // A body entry is read the same way, and governs the sections after
+            // it. Expected values are Asciidoctor 2.0.26's (`asciidoctor -e`).
+            let numbers = |entry: &str| {
+                section_numbers(&format!(
+                    "= Article\n:sectnums:\n\n== A\n\n=== A1\n\n{entry}\n\n\
+                     == B\n\n=== B1\n\n==== B11\n\n== C\n"
+                ))
+            };
+
+            for entry in [
+                ":sectnumlevels: -1",
+                ":sectnumlevels:",
+                ":sectnumlevels: abc",
+            ] {
+                assert_eq!(
+                    numbers(entry),
+                    expected(&[Some("1"), Some("1.1"), None, None, None, None]),
+                    "{entry}"
+                );
+            }
+
+            for entry in [":sectnumlevels: 2abc", ":sectnumlevels: {sp}2"] {
+                assert_eq!(
+                    numbers(entry),
+                    expected(&[
+                        Some("1"),
+                        Some("1.1"),
+                        Some("2"),
+                        Some("2.1"),
+                        None,
+                        Some("3")
+                    ]),
+                    "{entry}"
+                );
+            }
+
+            // A section whose heading a negative value leaves unnumbered still
+            // takes its ordinal, so once a later entry raises the depth again,
+            // `C` is `3`.
+            assert_eq!(
+                section_numbers(
+                    "= Article\n:sectnums:\n\n== A\n\n:sectnumlevels: -1\n\n\
+                     == B\n\n=== B1\n\n:sectnumlevels: 2\n\n== C\n\n=== C1\n"
+                ),
+                expected(&[Some("1"), None, None, Some("3"), Some("3.1")])
+            );
+        }
+
+        #[test]
+        fn an_api_sectnumlevels_is_read_as_ruby_to_i() {
+            // An API-supplied value is read the same way; unlike an attribute
+            // entry, it can carry a leading space itself. Expected values are
+            // Asciidoctor 2.0.26's, from `Asciidoctor.convert` with
+            // `attributes: { 'sectnumlevels' => value }`.
+            let numbers = |value: &str| {
+                let doc = Parser::default()
+                    .with_intrinsic_attribute("sectnumlevels", value, ModificationContext::ApiOnly)
+                    .parse("= Article\n:sectnums:\n\n== A\n\n=== A1\n");
+
+                all_sections(&doc)
+                    .iter()
+                    .map(|section| section.section_number().map(ToString::to_string))
+                    .collect::<Vec<_>>()
+            };
+
+            assert_eq!(numbers(" 2"), expected(&[Some("1"), Some("1.1")]));
+
+            for value in ["-1", "", "abc"] {
+                assert_eq!(numbers(value), expected(&[None, None]), "{value:?}");
+            }
         }
 
         #[test]

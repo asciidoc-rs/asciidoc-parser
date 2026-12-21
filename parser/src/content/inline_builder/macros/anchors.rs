@@ -155,33 +155,35 @@ pub(crate) fn leading_anchor<'a, 'src>(
         .then_some(&**anchor)
 }
 
-/// Matches an inline anchor in a paragraph's text **before** any substitution,
-/// as Asciidoctor's `InlineAnchorScanRx` does when `catalog_inline_anchors`
-/// scans a paragraph's lines (see [`SpelledAnchors::scan`] for the character
-/// that may not precede one).
+/// Asciidoctor's `InlineAnchorScanRx`, the scan `catalog_inline_anchors` runs
+/// over a paragraph's text **before** any substitution to find the anchors it
+/// catalogs.
 ///
-/// Group 1 is the shorthand's id and group 2 the macro's. The character classes
-/// and the reference-text forms are [`INLINE_ANCHOR`]'s, so every anchor that
-/// pattern recognizes in verbatim text, this one finds too.
+/// Each alternative consumes the character before the anchor (or matches at a
+/// line start), which is how a backslash escape, the inner `[[id]]` of a
+/// `[[[id]]]`, and an anchor written directly after another one
+/// (`[[a]][[b]]`) all go uncataloged in Asciidoctor. Group 1 is the shorthand
+/// and group 2 its id; group 3 is the macro and group 4 its id. The character
+/// classes and the reference-text forms are [`INLINE_ANCHOR`]'s.
 static INLINE_ANCHOR_SCAN: LazyLock<Regex> = LazyLock::new(|| {
     #[allow(clippy::unwrap_used)]
     Regex::new(
-        r#"(?x)
-        \[\[                            # [[
-          (                             # (1) anchor id for [[...]]
-            [\p{Alphabetic}_:]
-            [\p{Alphabetic}\p{Nd}_\-:.]*
-          )
-          (?: , [\ ]* .+? )?            # optional reftext after comma (lazy)
-          [\ ]?                         # one optional space before the ]]
-        \]\]                            # ]]
+        r#"(?xm)
+        (?: ^ | [^\\\[] )
+        (                                                         # (1) [[…]]
+          \[\[
+            ( [\p{Alphabetic}_:] [\p{Alphabetic}\p{Nd}_\-:.]* )  # (2) id
+            (?: , [\ ]* .+? )?
+            [\ ]?
+          \]\]
+        )
       |
-        anchor:
-          (                             # (2) anchor id for anchor:...[]
-            [\p{Alphabetic}_:]
-            [\p{Alphabetic}\p{Nd}_\-:.]*
-          )
-        \[ (?: \] | .*?[^\\] \] )       # [] or [reftext]
+        (?: ^ | [^\\] )
+        (                                                         # (3) anchor:…[]
+          anchor:
+            ( [\p{Alphabetic}_:] [\p{Alphabetic}\p{Nd}_\-:.]* )  # (4) id
+          \[ (?: \] | .*?[^\\] \] )
+        )
         "#,
     )
     .unwrap()
@@ -235,45 +237,28 @@ impl SpelledAnchors {
     /// Scans `text`, a content's text before any substitution, read from
     /// `source`, the content's own span.
     ///
-    /// As in `InlineAnchorScanRx`, an anchor that follows a backslash is
-    /// escaped and not spelled, and neither is a shorthand that follows a `[`:
-    /// the inner `[[id]]` of a `[[[id]]]`.
-    ///
-    /// Asciidoctor's pattern tests that preceding character by matching it, as
-    /// part of the anchor. One consequence is that the second of two adjacent
-    /// anchors (`[[a]][[b]]`, `anchor:a[][[b]]`) is never found, because the
-    /// first match has already consumed the character it needs. So Asciidoctor
-    /// catalogs `a` but not `b`, though it renders both. This is a side effect
-    /// of how the pattern is written, so it is not copied here: the character
-    /// is looked at without being consumed, and both are spelled.
+    /// The anchors spelled are those [`INLINE_ANCHOR_SCAN`] finds, so an
+    /// escaped one is not, nor the inner `[[id]]` of a `[[[id]]]`, nor the
+    /// second of two written together (`[[a]][[b]]`), which Asciidoctor renders
+    /// but does not catalog. An anchor inside a passthrough's text
+    /// (`+[[x]]+`) is spelled too, as Asciidoctor finds it there, but it is no
+    /// anchor in the tree, so unlike Asciidoctor this crate does not catalog
+    /// it.
     pub(crate) fn scan(text: &str, source: Span<'_>) -> Self {
         let mut anchors = Vec::new();
 
-        // Asciidoctor's own pre-check, which also spares most contents the
-        // scan.
+        // A pre-check, which spares most contents the scan.
         if text.contains("[[") || text.contains("anchor:") {
             for caps in INLINE_ANCHOR_SCAN.captures_iter(text) {
-                // `unwrap` on group 0 is safe: a capture always has an overall
-                // match.
+                // `unwrap` is safe on both: one alternative matches, and each
+                // has its anchor and its id groups.
                 #[allow(clippy::unwrap_used)]
-                let start = caps.get(0).unwrap().start();
+                let (anchor, id) = (
+                    caps.get(1).or_else(|| caps.get(3)).unwrap(),
+                    caps.get(2).or_else(|| caps.get(4)).unwrap(),
+                );
 
-                // Exactly one id group matches: the alternation admits no third
-                // form.
-                #[allow(clippy::unwrap_used)]
-                let (id, not_after): (_, &[char]) = match caps.get(1) {
-                    Some(id) => (id, &['\\', '[']),
-                    None => (caps.get(2).unwrap(), &['\\']),
-                };
-
-                if text
-                    .get(..start)
-                    .is_some_and(|before| before.ends_with(not_after))
-                {
-                    continue;
-                }
-
-                anchors.push((start, id.as_str().to_owned()));
+                anchors.push((anchor.start(), id.as_str().to_owned()));
             }
         }
 
@@ -871,10 +856,11 @@ fn structural_anchor_reftext<'src>(
 /// none (see [`CatalogedAnchors`]). Where it is not every one, the duplicate-id
 /// warning is likewise raised only for an anchor that is registered.
 ///
-/// `spelled` holds the anchors the content's own text spells before any
-/// substitution, and an inline anchor is registered only if it is one of them
-/// (see [`SpelledAnchors`]): one that reached the tree through an attribute
-/// reference is not.
+/// Within that, an anchor is registered only if it is one that `spelled`, the
+/// scan of the content's own text before any substitution, finds (see
+/// [`SpelledAnchors`]). That leaves out an anchor written directly after
+/// another, as Asciidoctor's scan does, and one that reached the tree through
+/// an attribute reference.
 ///
 /// Recurses into every container an anchor can be nested inside —
 /// [`Styled`](InlineNode::Styled), [`Ref`](InlineNode::Ref),
@@ -907,6 +893,11 @@ pub(crate) fn apply_ref_side_effects(
             below_first_line,
             on_first_line: true,
         },
+        CatalogedAnchors::Leading => RefWalk::ListItemText {
+            leading: leading_anchor(nodes, source),
+            below_first_line: false,
+            on_first_line: true,
+        },
     };
 
     register_refs(nodes, parser, source, &mut walk, &mut spelled);
@@ -925,11 +916,11 @@ pub(crate) fn apply_ref_side_effects(
 /// content, so it says which part of that content is which.
 ///
 /// Whichever is chosen, an inline anchor is registered only if the content's
-/// own text spells it ([`SpelledAnchors`]).
+/// own text spells it where the anchor is ([`SpelledAnchors`]).
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) enum CatalogedAnchors {
-    /// Every one: a paragraph, and every content that is not one of the cases
-    /// below.
+    /// Every one Asciidoctor's scan of the source finds: a paragraph, and
+    /// every content that is not one of the cases below.
     All,
 
     /// None at all, for a content Asciidoctor only converts:
@@ -937,8 +928,10 @@ pub(crate) enum CatalogedAnchors {
     /// - a description-list term, whose leading anchor is registered by the
     ///   term's own rule before this function runs (see
     ///   `SubstitutionGroup::apply_to_description_list_term`);
-    /// - a section title, a block title, or a single-quoted block attribute
-    ///   value, which Asciidoctor never scans for an anchor at all (see
+    /// - a section title, a block title, a single-quoted block attribute value,
+    ///   an attribute entry's value, docinfo, the revision line, or a text
+    ///   `Parser::apply_substitutions` is given, none of which Asciidoctor
+    ///   scans for an anchor at all (see
     ///   `SubstitutionGroup::apply_without_ids`);
     /// - a paragraph that a style makes into a block of its own (`[quote]`,
     ///   `[sidebar]`, `[NOTE]`, `[listing]`, …), which Asciidoctor builds with
@@ -969,6 +962,12 @@ pub(crate) enum CatalogedAnchors {
         /// [`Nothing`](Self::Nothing)'s indented lines.
         below_first_line: bool,
     },
+
+    /// Only an anchor that leads the content: a table cell's text, which
+    /// Asciidoctor scans only for that (`Table::Cell#catalog_inline_anchor`),
+    /// so an anchor later in the cell, even at the start of its second line,
+    /// is not cataloged.
+    Leading,
 }
 
 /// The state [`register_refs`] carries through one content's tree.
@@ -1594,6 +1593,11 @@ mod tests {
 
         #[test]
         fn mixed_inline_anchor_macro_and_anchor_shorthand_with_empty_reftext() {
+            // All five render as anchors, but only `one`, `three` and `five`
+            // are cataloged: Asciidoctor's scan consumes the `]` in front of
+            // each shorthand, so `[[two]]` and `[[four]]` go unseen. With
+            // `<<two>>` and `<<four>>` after it, Asciidoctor 2.0.26 logs
+            // `possible invalid reference` for those two only.
             let doc =
                 Parser::default().parse("anchor:one[][[two]]anchor:three[][[four]]anchor:five[]");
 
@@ -1658,25 +1662,9 @@ mod tests {
                                 },
                             ),
                             (
-                                "two",
-                                RefEntry {
-                                    id: "two",
-                                    reftext: None,
-                                    ref_type: crate::document::RefType::Anchor,
-                                },
-                            ),
-                            (
                                 "three",
                                 RefEntry {
                                     id: "three",
-                                    reftext: None,
-                                    ref_type: crate::document::RefType::Anchor,
-                                },
-                            ),
-                            (
-                                "four",
-                                RefEntry {
-                                    id: "four",
                                     reftext: None,
                                     ref_type: crate::document::RefType::Anchor,
                                 },
@@ -2653,7 +2641,7 @@ mod tests {
     }
 
     #[test]
-    fn a_bibliography_style_triple_bracket_reached_through_a_synthesized_run_is_not_registered() {
+    fn a_bibliography_style_triple_bracket_reached_through_a_synthesized_run_is_not_cataloged() {
         // `is_bibliography_inner` only recognizes the `[[[id]]]` shape via a
         // *verbatim* anchor's `location`, since a synthesized anchor's
         // `location` is only the enclosing run's coarse span (not the literal
@@ -2691,9 +2679,12 @@ mod tests {
             SpelledAnchors::scan(source, Span::new(source)),
         );
 
+        // `is_bibliography_inner` lets it through, but the anchor is still not
+        // registered: its id is not in the source Asciidoctor would scan
+        // (`before {myattr} after`), so neither is it cataloged there.
         assert!(
             !parser.catalog().contains_id("id"),
-            "an anchor reached through an attribute reference is not registered"
+            "an anchor spliced in from an attribute value is not cataloged"
         );
     }
 
@@ -2733,6 +2724,8 @@ mod tests {
 
     #[test]
     fn spelled_anchors_locates_each_anchor_a_verbatim_text_spells() {
+        // `e`, written directly after `d`, is not spelled; `f` is, since `e`
+        // left the `]` before it unconsumed.
         let source = "[[a]] [[a,Ref]] anchor:b[] anchor:c[x\\]y]\n[[d]][[e]]anchor:f[] [[g ]]";
 
         assert_eq!(
@@ -2743,7 +2736,6 @@ mod tests {
                 (16, "b"),
                 (27, "c"),
                 (42, "d"),
-                (47, "e"),
                 (52, "f"),
                 (63, "g")
             ]
@@ -2886,7 +2878,16 @@ mod tests {
     fn registers_ids_nested_inside_a_styled_span_a_ref_and_a_footnote() {
         use crate::inlines::{Ref, RefVariant};
 
-        let root = Span::new("[[nested]]");
+        // The `Ref` is built by hand from the end of the source, so every
+        // anchor is spelled in the text the scan reads, where it is located
+        // (see `SpelledAnchors`).
+        let source = "*see [[a]]* and footnote:[see [[b]]] [[nested]]";
+        let (flow, root) = (
+            Span::new(source).slice(0..source.len() - 11),
+            Span::new(source).slice_from(source.len() - 10..),
+        );
+        assert_eq!(root.data(), "[[nested]]");
+
         let anchor = build_with(root, &Parser::default());
         assert_eq!(anchor.len(), 1);
 
@@ -2904,21 +2905,16 @@ mod tests {
             location: root,
         }));
 
-        let source = "*see [[a]]* and footnote:[see [[b]]]";
         let parser = Parser::default();
-        let mut nodes = build_with(Span::new(source), &parser);
+        let mut nodes = build_with(flow, &parser);
         nodes.push(reference);
 
-        // The `Ref` was built by hand from text of its own, located nowhere in
-        // `source`, so the text that stands for the whole content spells its
-        // anchor too. Not being `source`'s own, that text has its anchors
-        // matched by id rather than by where they are.
         apply_ref_side_effects(
             &nodes,
             &parser,
             Span::new(source),
             CatalogedAnchors::All,
-            SpelledAnchors::scan(&format!("{source} [[nested]]"), Span::new(source)),
+            SpelledAnchors::scan(source, Span::new(source)),
         );
 
         assert_eq!(

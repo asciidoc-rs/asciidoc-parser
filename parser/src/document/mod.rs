@@ -26,6 +26,9 @@ pub use document::{Document, Warnings};
 
 mod header;
 pub use header::{Comments, Header, HeaderAttributes};
+pub(crate) use header::{
+    document_title_marker, is_document_metadata_line, metadata_line_block_style_is_discrete,
+};
 
 mod revision_line;
 pub use revision_line::RevisionLine;

@@ -399,6 +399,17 @@ mod text_not_verbatim {
     }
 
     #[test]
+    fn anchor_in_the_comment_line() {
+        // The comment line is not part of the text Asciidoctor scans, so the
+        // `c` written there does not let the reference's `c` be cataloged.
+        assert_catalog(
+            ":a: [[c]]v\n\na {a}\n// [[c]]\nb\n\n<<c>>",
+            &[],
+            &[unresolved("c")],
+        );
+    }
+
+    #[test]
     fn beside_the_same_anchor_from_a_reference() {
         assert_catalog(":a: [[x]]v\n\na [[x]]\n// c\nb {a}\n\n<<x>>", &["x"], &[]);
     }
@@ -470,6 +481,33 @@ mod still_cataloged {
     }
 
     #[test]
+    fn only_the_first_of_two_adjacent_anchors() {
+        // Asciidoctor's scan tests the character before an anchor by consuming
+        // it, and the first anchor's match has already consumed the `]` before
+        // the second, so it catalogs only `p1`, though it renders both.
+        let doc = assert_catalog(
+            "a [[p1]][[p2]]b\n\n<<p1>> <<p2>>",
+            &["p1"],
+            &[unresolved("p2")],
+        );
+        assert_renders(&doc, &["p1", "p2"]);
+    }
+
+    #[test]
+    fn the_anchor_found_of_two_with_one_id() {
+        // The scan skips the first `x`, written directly after `p`, and finds
+        // the second, so the one cataloged is the second, with its reference
+        // text.
+        let doc = assert_catalog(
+            "a [[p]][[x,First]] [[x,Second]]b\n\n<<x>>",
+            &["p", "x"],
+            &[],
+        );
+        assert_renders(&doc, &["p", "x", "x"]);
+        assert_eq!(reftext(&doc, "x"), Some("Second"));
+    }
+
+    #[test]
     fn paragraph_attached_to_a_list_item() {
         let doc = assert_catalog("* a\n+\nb [[lp]]c\n\n<<lp>>", &["lp"], &[]);
         assert_renders(&doc, &["lp"]);
@@ -499,17 +537,6 @@ mod deliberate_divergence {
         // paragraph (`a [[md]]b [[md]]c`). Asciidoctor reports this one three
         // times.
         assert_catalog("> a [[md]]b [[md]]c", &["md"], &[duplicate("md")]);
-    }
-
-    #[test]
-    fn adjacent_anchors_are_both_cataloged() {
-        // Asciidoctor 2.0.26 catalogs only `p1` and reports `<<p2>>`: its scan
-        // pattern tests the character before an anchor by consuming it, and
-        // the first anchor's match has already consumed the `]` before the
-        // second. It renders both, as this crate does, and this crate catalogs
-        // both.
-        let doc = assert_catalog("a [[p1]][[p2]]b\n\n<<p2>>", &["p1", "p2"], &[]);
-        assert_renders(&doc, &["p1", "p2"]);
     }
 }
 

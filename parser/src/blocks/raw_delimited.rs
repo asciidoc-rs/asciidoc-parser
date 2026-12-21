@@ -7,7 +7,7 @@ use crate::{
         fenced_code_linenums, metadata::BlockMetadata, parse_utils::normalize_line_endings,
         promoted_listing_attrlist, source_block_attrlist,
     },
-    content::{Content, SubstitutionGroup, inline_builder::CatalogedAnchors},
+    content::{Content, SubstitutionGroup},
     inlines::InlineNode,
     span::MatchedItem,
     strings::CowStr,
@@ -339,16 +339,9 @@ impl<'src> RawDelimitedBlock<'src> {
                     .without_unused_callouts(&content.rendered)
             };
 
-            // None of the content's inline anchors is cataloged, even under
-            // `subs=+macros`: Asciidoctor catalogs a paragraph's anchors as it
-            // reads one, and reads a delimited block's lines without looking
-            // for any, so an anchor here is only converted.
-            substitution_group.apply_cataloging(
-                &mut content,
-                parser,
-                attrlist.as_ref(),
-                CatalogedAnchors::Nothing,
-            );
+            // A delimited verbatim, raw or comment block is never scanned for
+            // an anchor, even with the macros substitution added.
+            substitution_group.apply_without_ids(&mut content, parser, attrlist.as_ref());
 
             // As in Asciidoctor's `Block#content`, a verbatim or raw block's
             // content loses its leading and trailing blank lines once the

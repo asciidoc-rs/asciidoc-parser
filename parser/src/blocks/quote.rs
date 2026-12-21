@@ -13,7 +13,7 @@ use crate::{
         parse_utils::{normalize_line_endings, parse_blocks_until},
         simple::interrupts_paragraph,
     },
-    content::{Content, OwnedContent, SubstitutionGroup, inline_builder::CatalogedAnchors},
+    content::{Content, OwnedContent, SubstitutionGroup},
     inlines::InlineNode,
     internal::debug::DebugSliceReference,
     parser::{InlineRenderer, ReferenceResolver, ReferenceWarnings},
@@ -794,30 +794,17 @@ fn render_verbatim<'src>(
 ) -> Content<'src> {
     let trimmed = inside.discard_empty_lines().trim_trailing_whitespace();
     let mut content = Content::from_filtered(trimmed, normalize_line_endings(trimmed.data()));
-
-    // A verse block's lines are read verbatim, never as a paragraph, so
-    // Asciidoctor catalogs none of their inline anchors.
     SubstitutionGroup::Normal
         .override_via_attrlist(attrlist, Some(parser))
-        .apply_cataloging(&mut content, parser, attrlist, CatalogedAnchors::Nothing);
-
+        .apply_without_ids(&mut content, parser, attrlist);
     content
 }
 
 /// Builds the content of a fragment of an attribution line (the attribution or
 /// citation) by applying normal inline substitutions.
-///
-/// None of its inline anchors is cataloged. Asciidoctor takes the line off a
-/// quoted paragraph's lines before it catalogs their anchors, and only converts
-/// it.
 fn render_inline<'src>(parser: &Parser, span: Span<'src>) -> AttributionText<'src> {
     let mut content = Content::from_span(span);
-    SubstitutionGroup::Normal.apply_cataloging(
-        &mut content,
-        parser,
-        None,
-        CatalogedAnchors::Nothing,
-    );
+    SubstitutionGroup::Normal.apply_without_ids(&mut content, parser, None);
     AttributionText::Line(Box::new(content))
 }
 

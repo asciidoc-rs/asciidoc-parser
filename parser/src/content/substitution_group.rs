@@ -343,8 +343,8 @@ impl SubstitutionGroup {
     }
 
     /// [`apply`](Self::apply) for a content that catalogs only some of its
-    /// inline anchors, or none, as `cataloged` says: a list item's own text, a
-    /// styled or literal paragraph, or a verbatim block's text (see
+    /// inline anchors, as `cataloged` says: a list item's own text, a table
+    /// cell's, or a block Asciidoctor does not read as a paragraph (see
     /// [`CatalogedAnchors`]).
     pub(crate) fn apply_cataloging<'src>(
         &self,
@@ -414,9 +414,9 @@ impl SubstitutionGroup {
         // `SpelledAnchors`). A content that catalogs no anchor needs no scan.
         let spelled = match cataloged {
             CatalogedAnchors::Nothing => SpelledAnchors::default(),
-            CatalogedAnchors::All | CatalogedAnchors::ListItemText { .. } => {
-                SpelledAnchors::scan(&value, content.original())
-            }
+            CatalogedAnchors::All
+            | CatalogedAnchors::ListItemText { .. }
+            | CatalogedAnchors::Leading => SpelledAnchors::scan(&value, content.original()),
         };
 
         {
