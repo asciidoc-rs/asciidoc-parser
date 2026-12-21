@@ -450,10 +450,13 @@ pub(crate) use callouts::{apply_callout_side_effects, source_has_callouts};
 use char_replacements::apply_character_replacements;
 pub(crate) use fold::{fold_deferring_xrefs, fold_html, fold_reference_text};
 use footnotes::apply_footnotes;
-pub(crate) use macros::apply_macro_side_effects;
 #[cfg(test)]
 pub(crate) use macros::level_may_have_macros;
 use macros::{ComputedSpecials, apply_macros};
+pub(crate) use macros::{
+    anchors::{CatalogedAnchors, leading_anchor},
+    apply_macro_side_effects,
+};
 use passthrough_step::apply_passthroughs;
 use post_replacements::apply_post_replacements;
 use quotes::apply_quotes;

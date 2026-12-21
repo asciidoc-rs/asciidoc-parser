@@ -1980,7 +1980,12 @@ fn commit_title_side_effects<'src>(built: BuiltTitle<'src>, parser: &Parser) -> 
     parser.push_substitution_warnings(built.diagnostics);
 
     let content = built.content;
-    inline_builder::apply_macro_side_effects(content.inlines(), parser, content.original(), false);
+    inline_builder::apply_macro_side_effects(
+        content.inlines(),
+        parser,
+        content.original(),
+        inline_builder::CatalogedAnchors::All,
+    );
     content
 }
 
