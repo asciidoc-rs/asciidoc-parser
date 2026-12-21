@@ -234,20 +234,22 @@ impl<'src> SectionBlock<'src> {
             || metadata.anchor_reftext.is_some()
             || embedded_reftext.is_some();
 
-        // An anchor reftext can carry attribute references (`[[install,install
-        // on {platform-name}]]`), whether the anchor sits above the heading
-        // (`metadata.anchor_reftext`) or is embedded in the title
-        // (`embedded_reftext`). Resolve them against the attributes in effect
-        // at the anchor's location — captured here, before the section
-        // body is parsed and can itself redefine those attributes —
-        // mirroring how the anchor ID and a `reftext=` attribute are
-        // already substituted when the attribute list is parsed.
+        // A block anchor's reftext can carry attribute references
+        // (`[[install,install on {platform-name}]]`). Resolve them against the
+        // attributes in effect at the anchor's location — captured here,
+        // before the section body is parsed and can itself redefine those
+        // attributes — mirroring how the anchor ID and a `reftext=` attribute
+        // are already substituted when the attribute list is parsed.
+        //
+        // The reftext of an anchor embedded in the title (`embedded_reftext`)
+        // is *not* resolved: Asciidoctor's `Parser.parse_section_title` takes
+        // it straight from the title match and `initialize_section` stores it
+        // as typed, so `== Sect [[s1,Anchor {name}]]` is referred to as
+        // `Anchor {name}`. Only the reftext substitutions below apply to it.
         let anchor_reftext = metadata
             .anchor_reftext
             .as_ref()
             .map(|span| substitute_attributes_in_reftext(*span, parser));
-        let embedded_reftext =
-            embedded_reftext.map(|span| substitute_attributes_in_reftext(span, parser));
 
         // What Asciidoctor calls this section (`Section#sectname`): a
         // cross-reference to it takes its signifier from the
@@ -472,8 +474,8 @@ impl<'src> SectionBlock<'src> {
 
         // Reftext precedence: an embedded-anchor reftext, then an explicit
         // `reftext` attribute, then a `[[id,reftext]]` block-anchor reftext
-        // (both anchors' with their attribute references already resolved
-        // above), then the section title. The embedded anchor comes first
+        // (with its attribute references already resolved above), then the
+        // section title. The embedded anchor comes first
         // because Asciidoctor's `Parser.initialize_section` overwrites the
         // `reftext` attribute with the reftext parsed from the title. It is
         // only parsed when no ID was given above the heading, so in practice
@@ -486,7 +488,7 @@ impl<'src> SectionBlock<'src> {
         let heading_source = metadata.source.trim_remainder(level_and_title.after);
 
         let reftext: CowStr<'_> = embedded_reftext
-            .as_deref()
+            .map(|span| span.data())
             .or_else(|| {
                 metadata
                     .attrlist
@@ -4204,6 +4206,176 @@ mod tests {
                 );
                 assert_eq!(reftext_of(&doc, "b1").as_deref(), Some("From Attribute"));
             }
+        }
+    }
+
+    mod embedded_anchor_reftext_attribute_references {
+        use crate::tests::prelude::*;
+
+        fn reftext_of(doc: &crate::Document, id: &str) -> Option<String> {
+            doc.catalog()
+                .entry(id)
+                .and_then(|entry| entry.reftext.clone())
+        }
+
+        #[test]
+        fn are_kept_as_typed() {
+            // Asciidoctor 2.0.26 keeps an embedded-anchor reftext as typed: its
+            // `parse_section_title` never substitutes attributes in it.
+            let doc = Parser::default().parse(concat!(
+                ":name: Value\n",
+                "\n",
+                "== Sect [[s1,Anchor {name}]]\n",
+                "\n",
+                "see <<s1>>\n",
+            ));
+
+            assert_eq!(
+                rendered_paragraphs(&doc),
+                [r##"see <a href="#s1">Anchor {name}</a>"##]
+            );
+            assert_eq!(reftext_of(&doc, "s1").as_deref(), Some("Anchor {name}"));
+            assert_eq!(doc.catalog().resolve_id("Anchor {name}"), Some("s1"));
+            assert_eq!(doc.catalog().resolve_id("Anchor Value"), None);
+        }
+
+        #[test]
+        fn natural_cross_references_do_not_resolve() {
+            // The cross-reference target has its attribute references resolved
+            // (`Anchor Value`), which is not the section's reference text, so
+            // neither form finds the section.
+            let doc = Parser::default().parse(concat!(
+                ":name: Value\n",
+                "\n",
+                "== Sect [[s1,Anchor {name}]]\n",
+                "\n",
+                "see <<Anchor {name}>>\n",
+                "\n",
+                "see <<Anchor Value>>\n",
+            ));
+
+            assert_eq!(
+                rendered_paragraphs(&doc),
+                [
+                    r##"see <a href="#Anchor Value">[Anchor Value]</a>"##,
+                    r##"see <a href="#Anchor Value">[Anchor Value]</a>"##,
+                ]
+            );
+        }
+
+        #[test]
+        fn are_kept_as_typed_on_a_discrete_heading() {
+            let doc = Parser::default().parse(concat!(
+                ":name: Value\n",
+                "\n",
+                "[discrete]\n",
+                "== Sect [[s1,Anchor {name}]]\n",
+                "\n",
+                "see <<s1>> and <<Anchor {name}>> and <<Anchor Value>>\n",
+            ));
+
+            assert_eq!(
+                rendered_paragraphs(&doc),
+                [concat!(
+                    r##"see <a href="#s1">Anchor {name}</a> and "##,
+                    r##"<a href="#Anchor Value">[Anchor Value]</a> and "##,
+                    r##"<a href="#Anchor Value">[Anchor Value]</a>"##,
+                )]
+            );
+        }
+
+        #[test]
+        fn still_take_the_reftext_substitutions_once() {
+            let doc = Parser::default().parse(concat!(
+                "== Sect [[s1,A & B]]\n",
+                "\n",
+                "see <<s1>>\n",
+                "\n",
+                "== Other [[s2,A *b* -- {name}]]\n",
+                "\n",
+                "see <<s2>>\n",
+            ));
+
+            assert_eq!(
+                rendered_paragraphs(&doc),
+                [
+                    r##"see <a href="#s1">A &amp; B</a>"##,
+                    r##"see <a href="#s2">A <strong>b</strong>&#8201;&#8212;&#8201;{name}</a>"##,
+                ]
+            );
+        }
+
+        #[test]
+        fn are_explicit_for_xrefstyle() {
+            let doc = Parser::default().parse(concat!(
+                ":sectnums:\n",
+                ":xrefstyle: full\n",
+                ":name: Value\n",
+                "\n",
+                "== Sect [[s1,Anchor {name}]]\n",
+                "\n",
+                "see <<s1>>\n",
+            ));
+
+            assert_eq!(
+                rendered_paragraphs(&doc),
+                [r##"see <a href="#s1">Anchor {name}</a>"##]
+            );
+        }
+
+        #[test]
+        fn empty_or_missing_attributes_have_no_effect() {
+            for (source, expected) in [
+                (
+                    ":name:\n\n== Sect [[s1,Anchor {name}]]\n\nsee <<s1>>\n",
+                    r##"see <a href="#s1">Anchor {name}</a>"##,
+                ),
+                (
+                    ":attribute-missing: warn\n\n== Sect [[s1,Anchor {nope}]]\n\nsee <<s1>>\n",
+                    r##"see <a href="#s1">Anchor {nope}</a>"##,
+                ),
+                (
+                    ":attribute-missing: drop-line\n\n== Sect [[s1,Anchor {nope}]]\n\nsee <<s1>>\n",
+                    r##"see <a href="#s1">Anchor {nope}</a>"##,
+                ),
+            ] {
+                let doc = Parser::default().parse(source);
+                assert_eq!(rendered_paragraphs(&doc), [expected], "{source}");
+                assert!(doc.warnings().next().is_none(), "{source}");
+            }
+        }
+
+        #[test]
+        fn are_resolved_in_the_other_reftext_forms() {
+            // A block anchor above the heading, a `reftext` attribute and an
+            // inline anchor in a paragraph all resolve attribute references.
+            let doc = Parser::default().parse(concat!(
+                ":name: Value\n",
+                "\n",
+                "[[b1,Block {name}]]\n",
+                "== Sect\n",
+                "\n",
+                "see <<b1>>\n",
+                "\n",
+                "[reftext=\"From {name}\"]\n",
+                "== Sect [[s1]]\n",
+                "\n",
+                "see <<s1>>\n",
+                "\n",
+                "Para [[i1,Inline {name}]] text.\n",
+                "\n",
+                "see <<i1>>\n",
+            ));
+
+            assert_eq!(
+                rendered_paragraphs(&doc),
+                [
+                    r##"see <a href="#b1">Block Value</a>"##,
+                    r##"see <a href="#s1">From Value</a>"##,
+                    r##"Para <a id="i1"></a> text."##,
+                    r##"see <a href="#i1">Inline Value</a>"##,
+                ]
+            );
         }
     }
 
