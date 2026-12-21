@@ -217,14 +217,14 @@ A best practice is to only use lowercase letters in the name and avoid starting 
         assert_eq!(mi.item.value(), &InterpretedValue::Set);
 
         let mi =
-            crate::document::Attribute::parse(crate::Span::new(":URL-REPO:"), &Parser::default())
+            crate::document::Attribute::parse(crate::Span::new(":URL-Repo:"), &Parser::default())
                 .unwrap();
 
         assert_eq!(
             mi.item,
             Attribute {
                 name: Span {
-                    data: "URL-REPO",
+                    data: "URL-Repo",
                     line: 1,
                     col: 2,
                     offset: 1,
@@ -232,7 +232,7 @@ A best practice is to only use lowercase letters in the name and avoid starting 
                 value_source: None,
                 value: InterpretedValue::Set,
                 source: Span {
-                    data: ":URL-REPO:",
+                    data: ":URL-Repo:",
                     line: 1,
                     col: 1,
                     offset: 0,

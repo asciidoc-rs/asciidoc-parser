@@ -752,10 +752,12 @@ pub struct RefEntry {
 
     /// The signifier and number used to build `full`/`short`
     /// [`xrefstyle`](crate::parser::XrefStyle) cross-reference text for this
-    /// target. Present only for a numbered section or captioned block that has
-    /// no explicit reftext; `None` for every other element (plain anchors,
-    /// bibliography entries, unnumbered sections, and targets carrying an
-    /// explicit reftext, for which `xrefstyle` formatting does not apply).
+    /// target. Present only for a numbered section, a chapter (numbered or not;
+    /// an unnumbered one's signifier only emphasizes its title), or a captioned
+    /// block that has no explicit reftext; `None` for every other element
+    /// (plain anchors, bibliography entries, other unnumbered sections, and
+    /// targets carrying an explicit reftext, for which `xrefstyle` formatting
+    /// does not apply).
     pub signifier: Option<XrefSignifier>,
 }
 

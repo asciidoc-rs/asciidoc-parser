@@ -15,10 +15,9 @@ use crate::{
     content::{Content, SubstitutionGroup, SubstitutionStep},
     document::{FootnoteEntry, Header, InterpretedValue, TocConfig, TocMode},
     parser::{
-        AllowableValue, AttributeValue, DeferredWarning, Fidelity, InlineRenderer,
-        ModificationContext, ReferenceResolver, ReferenceWarnings, ResolvedAttributes, SourceLine,
-        SourceMap, built_in_attr, built_in_attrs_iter,
-        preprocessor::preprocess_with_initial_file_name,
+        AttributeValue, DeferredWarning, Fidelity, InlineRenderer, ModificationContext,
+        ReferenceResolver, ReferenceWarnings, ResolvedAttributes, SourceLine, SourceMap,
+        built_in_attr, built_in_attrs_iter, preprocessor::preprocess_with_initial_file_name,
     },
     span::MatchedItem,
     strings::CowStr,
@@ -2401,6 +2400,9 @@ fn parse_asciidoc_cell_body<'src>(
     let saved_topmost_section_type =
         std::mem::replace(&mut parser.topmost_section_type, SectionType::Normal);
 
+    // A nested document numbers its book parts from `I` as well.
+    let saved_last_part_number = std::mem::take(&mut parser.last_part_number);
+
     // The cell's top-level sections have the cell document as their parent,
     // not the section enclosing the table, so a `=== …` opening the cell is
     // numbered `1`, not `1.1`.
@@ -2414,28 +2416,13 @@ fn parse_asciidoc_cell_body<'src>(
     // As at the top level, the `title` attribute does not outlive the header.
     parser.remove_title_attribute();
 
-    // The header assigns `authorcount` only where the cell's locks allow it,
-    // and the cell locks the count it inherited (the default `0` included).
-    // Asciidoctor assigns the count regardless whenever the header names an
-    // author, so a cell with an author line counts its own authors.
-    if !header.authors().is_empty() {
-        parser.attribute_values.insert(
-            "authorcount".to_owned(),
-            AttributeValue {
-                allowable_value: AllowableValue::Any,
-                modification_context: ModificationContext::Anywhere,
-                silent_when_locked: false,
-                value: InterpretedValue::Value(header.authors().len().to_string()),
-            },
-        );
-    }
-
     let mut maw = parse_blocks_until(body, |_, _| false, parser);
 
     parser.enclosing_special_section_numbered = previous_special_section_numbered;
     parser.last_section_number = saved_last_section_number;
     parser.last_appendix_section_number = saved_last_appendix_section_number;
     parser.topmost_section_type = saved_topmost_section_type;
+    parser.last_part_number = saved_last_part_number;
     parser.enclosing_section_numbered = saved_section_numbered;
     parser.in_delimited_block = previously_in_delimited_block;
     parser.owned_subsource_depth -= 1;

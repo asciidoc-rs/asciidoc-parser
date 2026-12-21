@@ -73,8 +73,13 @@ impl XrefStyle {
 #[non_exhaustive]
 pub struct XrefSignifier {
     /// The signifier and reference number, already combined (e.g. `"Section
-    /// 2.3"`, `"Figure 1"`, or just `"2.3"` when the target's `*-refsig`
-    /// attribute is unset).
+    /// 2.3"`, `"Chapter 1"`, `"Part II"`, `"Figure 1"`, or just `"2.3"` when
+    /// the target's `*-refsig` attribute is unset).
+    ///
+    /// Empty when the target has no number to show: a chapter written while
+    /// `sectnums` is unset carries a signifier only so that its title is
+    /// emphasized. Every style then renders like [`Basic`](XrefStyle::Basic),
+    /// as Asciidoctor does.
     pub label: String,
 
     /// Whether the target's title is emphasized (rendered inside `<em>`) rather
@@ -108,9 +113,10 @@ pub struct ResolvedReference {
     pub text: Option<String>,
 
     /// The target's signifier and number, when it carries one and has no
-    /// explicit reftext. Present only for targets eligible for `full`/`short`
-    /// [`xrefstyle`](XrefStyle) formatting (numbered sections and captioned
-    /// blocks); `None` otherwise. Ignored unless the reference selects a style.
+    /// explicit reftext. Present only for targets eligible for
+    /// [`xrefstyle`](XrefStyle) formatting (numbered sections, chapters
+    /// numbered or not, and captioned blocks); `None` otherwise. Ignored
+    /// unless the reference selects a style.
     pub signifier: Option<XrefSignifier>,
 }
 
