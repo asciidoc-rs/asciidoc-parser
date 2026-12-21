@@ -4,7 +4,6 @@ use regex::{Captures, Regex, Replacer};
 
 use crate::{
     Parser, Span,
-    attributes::element_attribute::{SplicedValueEscaping, escape_masked_piece_bytes},
     content::Content,
     document::InterpretedValue,
     parser::{
@@ -238,30 +237,18 @@ struct AttributeReplacer<'p> {
     /// whole line in `drop-line` mode, or a line the dropped reference left
     /// empty in `drop` mode (Asciidoctor's `reject_if_empty`).
     missing_on_line: bool,
-
-    /// Whether a resolved value is escaped as it is spliced, because the
-    /// haystack is **tokened** macro-bracket text. See
-    /// [`SplicedValueEscaping`], and [`replace_append`](Self::replace_append)
-    /// for why a resolved value is the only thing here that needs it.
-    escaping: SplicedValueEscaping,
 }
 
 impl<'p> AttributeReplacer<'p> {
     /// Builds the replacer over a haystack rendered from somewhere other than
     /// `fallback_source` itself, so a recorded warning names that coarse span.
-    fn new(
-        parser: &'p Parser,
-        mode: AttributeMissing,
-        fallback_source: Span<'p>,
-        escaping: SplicedValueEscaping,
-    ) -> Self {
+    fn new(parser: &'p Parser, mode: AttributeMissing, fallback_source: Span<'p>) -> Self {
         Self {
             parser,
             mode,
             fallback_source,
             haystack_is_source: false,
             missing_on_line: false,
-            escaping,
         }
     }
 
@@ -292,25 +279,6 @@ impl<'p> AttributeReplacer<'p> {
                 name: attr_name.to_string(),
             },
         );
-    }
-
-    /// The bytes a **resolved** reference's `value` contributes to the output.
-    ///
-    /// This is the one thing
-    /// [`replace_append`](Replacer::replace_append) writes that did not come
-    /// out of the haystack, so it is the one thing that has to be escaped for
-    /// a **tokened** haystack to go on holding no reserved codepoint the
-    /// tokener did not write. See [`SplicedValueEscaping`].
-    fn spliced<'v>(&self, value: &'v str) -> Cow<'v, str> {
-        match self.escaping {
-            SplicedValueEscaping::Verbatim => Cow::Borrowed(value),
-
-            // A document attribute's value is document text — it never holds
-            // a placeholder a tokener wrote — so escaping it is unambiguous,
-            // and the consumer's own unescape on the way out hands the
-            // document its bytes back.
-            SplicedValueEscaping::MaskedPieceBytes => escape_masked_piece_bytes(value),
-        }
     }
 
     /// The source span to attribute a recorded warning to: the offending
@@ -351,15 +319,6 @@ impl<'p> AttributeReplacer<'p> {
 }
 
 impl Replacer for AttributeReplacer<'_> {
-    /// Everything written here comes out of the haystack itself — the escaped
-    /// spelling of a reference, the literal `{name}` a missing reference keeps
-    /// — except the one thing that does not: the **resolved value** of a
-    /// reference that did resolve. Under
-    /// [`SplicedValueEscaping::MaskedPieceBytes`] that is the one write that
-    /// escapes, which is exactly what a tokened haystack needs and all it
-    /// needs: a [`Replacer`] only ever writes replacement text, never touching
-    /// the bytes around a match, so the tokener's own already-escaped copy is
-    /// left alone and nothing is escaped twice.
     fn replace_append(&mut self, caps: &Captures<'_>, dest: &mut String) {
         // A backslash immediately before the opening brace (`\{name}`) or
         // before the closing brace (`{name\}`) — or both, as in
@@ -398,8 +357,7 @@ impl Replacer for AttributeReplacer<'_> {
             let name = parts.next().unwrap_or_default();
             let seed = parts.next();
 
-            let (value, from_persisted_state) =
-                self.parser.counter_reporting_provenance(name, seed);
+            let value = self.parser.counter(name, seed);
 
             // `counter` displays the new value; `counter2` advances silently.
             // A displayed value is charged like any other expansion: a counter
@@ -407,27 +365,7 @@ impl Replacer for AttributeReplacer<'_> {
             // amplifies exactly as a plain reference does. Refused, the
             // directive stays literal (the counter has still advanced).
             if directive.as_str() == "counter" && self.admit(caps, value.len(), dest) {
-                if from_persisted_state {
-                    // Advanced from the counter's own persisted state — a
-                    // prior counter value, or a plain document attribute of
-                    // the same name — rather than derived from this call's
-                    // own `seed`. Persisted state was never escaped for
-                    // *this* haystack (it may have entered as an ordinary
-                    // document attribute, or from an earlier, unrelated
-                    // reference elsewhere in the document), so it needs
-                    // exactly the same escape a resolved reference's value
-                    // does. See [`Parser::counter_reporting_provenance`].
-                    dest.push_str(&self.spliced(&value));
-                } else {
-                    // Fresh from `seed` (or the `"1"` default): a slice of
-                    // this call's own haystack, already escaped where it
-                    // came from a tokener and free to hold a genuine
-                    // placeholder the tokener wrote between the braces
-                    // (`{counter:a++x++}`). Escaping it here would both
-                    // double-escape an escape the tokener already wrote and
-                    // hide an occurrence the restore walk holds a body for.
-                    dest.push_str(&value);
-                }
+                dest.push_str(&value);
             }
             return;
         }
@@ -482,7 +420,7 @@ impl Replacer for AttributeReplacer<'_> {
             // Charged against the parse's attribute-expansion budget; over it,
             // the reference stays literal, as a skipped missing one does.
             if self.admit(caps, value.len(), dest) {
-                dest.push_str(&self.spliced(value.as_ref()));
+                dest.push_str(value);
             }
         }
     }
@@ -501,19 +439,8 @@ fn drop_emptied_line(replaced: &str) -> bool {
     replaced.strip_suffix('\r').unwrap_or(replaced).is_empty()
 }
 
-/// Runs the attribute-references substitution over `content`, escaping each
-/// value it splices as `escaping` says to.
-///
-/// Reached through [`SubstitutionStep::AttributeReferences`] — always
-/// [`SplicedValueEscaping::Verbatim`] — by everything except the one caller
-/// that needs otherwise:
-/// [`Attrlist::parse_tokened`](crate::attributes::Attrlist), whose haystack is
-/// already-tokened macro-bracket text and which calls this directly.
-pub(crate) fn apply_attributes(
-    content: &mut Content<'_>,
-    parser: &Parser,
-    escaping: SplicedValueEscaping,
-) {
+/// Runs the attribute-references substitution over `content`.
+pub(crate) fn apply_attributes(content: &mut Content<'_>, parser: &Parser) {
     if !content.rendered.contains('{') {
         return;
     }
@@ -540,7 +467,7 @@ pub(crate) fn apply_attributes(
             continue;
         }
 
-        let mut replacer = AttributeReplacer::new(parser, mode, source, escaping);
+        let mut replacer = AttributeReplacer::new(parser, mode, source);
 
         let replaced = ATTRIBUTE_REFERENCE.replace_all(line, replacer.by_ref());
 
@@ -600,11 +527,8 @@ pub(crate) fn substitute_attributes_in_macro_target<'src>(
     let mode = AttributeMissing::from_parser(parser);
 
     // The haystack is the target's own text, so a match's offsets are source
-    // offsets and a warning names the exact reference. A macro *target* is
-    // never tokened — it is the source between the `::` and the `[` — so a
-    // resolved value is spliced verbatim.
-    let mut replacer = AttributeReplacer::new(parser, mode, target, SplicedValueEscaping::Verbatim)
-        .over_its_own_source();
+    // offsets and a warning names the exact reference.
+    let mut replacer = AttributeReplacer::new(parser, mode, target).over_its_own_source();
 
     let replaced = ATTRIBUTE_REFERENCE.replace_all(text, replacer.by_ref());
 
@@ -634,7 +558,7 @@ pub(crate) fn substitute_attributes_in_reftext<'src>(
     }
 
     let mut content = Content::from_span(reftext);
-    apply_attributes(&mut content, parser, SplicedValueEscaping::Verbatim);
+    apply_attributes(&mut content, parser);
     CowStr::from(content.rendered.to_string())
 }
 
@@ -813,7 +737,6 @@ mod tests {
 
     mod attribute_references {
         use crate::{
-            attributes::element_attribute::SplicedValueEscaping,
             content::{Content, apply_attributes},
             strings::CowStr,
             tests::prelude::*,
@@ -823,7 +746,7 @@ mod tests {
         fn empty() {
             let mut content = Content::from_span(crate::Span::default());
             let p = Parser::default();
-            apply_attributes(&mut content, &p, SplicedValueEscaping::Verbatim);
+            apply_attributes(&mut content, &p);
             assert!(content.is_empty());
             assert_eq!(content.rendered, CowStr::from(""));
         }
@@ -832,7 +755,7 @@ mod tests {
         fn basic_non_empty_span() {
             let mut content = Content::from_span(crate::Span::new("blah"));
             let p = Parser::default();
-            apply_attributes(&mut content, &p, SplicedValueEscaping::Verbatim);
+            apply_attributes(&mut content, &p);
             assert!(!content.is_empty());
             assert_eq!(content.rendered, CowStr::from("blah"));
         }
@@ -841,7 +764,7 @@ mod tests {
         fn ignore_non_match() {
             let mut content = Content::from_span(crate::Span::new("bl{ah}"));
             let p = Parser::default();
-            apply_attributes(&mut content, &p, SplicedValueEscaping::Verbatim);
+            apply_attributes(&mut content, &p);
             assert!(!content.is_empty());
             assert_eq!(content.rendered, CowStr::from("bl{ah}".to_string()));
         }
@@ -853,7 +776,7 @@ mod tests {
             // matching Asciidoctor (see issue #667).
             let mut content = Content::from_span(crate::Span::new("bl\\{ah}"));
             let p = Parser::default();
-            apply_attributes(&mut content, &p, SplicedValueEscaping::Verbatim);
+            apply_attributes(&mut content, &p);
             assert!(!content.is_empty());
             assert_eq!(content.rendered, CowStr::from("bl{ah}".to_string()));
         }
@@ -862,7 +785,7 @@ mod tests {
         fn replace_sp_match() {
             let mut content = Content::from_span(crate::Span::new("bl{sp}ah"));
             let p = Parser::default();
-            apply_attributes(&mut content, &p, SplicedValueEscaping::Verbatim);
+            apply_attributes(&mut content, &p);
             assert!(!content.is_empty());
             assert_eq!(content.rendered, CowStr::from("bl ah".to_string()));
         }
@@ -871,7 +794,7 @@ mod tests {
         fn ignore_escaped_sp_match() {
             let mut content = Content::from_span(crate::Span::new("bl\\{sp}ah"));
             let p = Parser::default();
-            apply_attributes(&mut content, &p, SplicedValueEscaping::Verbatim);
+            apply_attributes(&mut content, &p);
             assert!(!content.is_empty());
             assert_eq!(content.rendered, CowStr::from("bl{sp}ah".to_string()));
         }
@@ -880,7 +803,7 @@ mod tests {
         fn counter_directive_displays_and_advances() {
             let mut content = Content::from_span(crate::Span::new("{counter:n}-{counter:n}"));
             let p = Parser::default();
-            apply_attributes(&mut content, &p, SplicedValueEscaping::Verbatim);
+            apply_attributes(&mut content, &p);
             assert_eq!(content.rendered, CowStr::from("1-2".to_string()));
         }
 
@@ -888,7 +811,7 @@ mod tests {
         fn counter2_directive_advances_silently() {
             let mut content = Content::from_span(crate::Span::new("{counter2:n}{counter:n}"));
             let p = Parser::default();
-            apply_attributes(&mut content, &p, SplicedValueEscaping::Verbatim);
+            apply_attributes(&mut content, &p);
             assert_eq!(content.rendered, CowStr::from("2".to_string()));
         }
 
@@ -896,7 +819,7 @@ mod tests {
         fn escaped_counter_directive_is_literal_and_does_not_advance() {
             let mut content = Content::from_span(crate::Span::new("\\{counter:n} {counter:n}"));
             let p = Parser::default();
-            apply_attributes(&mut content, &p, SplicedValueEscaping::Verbatim);
+            apply_attributes(&mut content, &p);
             assert_eq!(content.rendered, CowStr::from("{counter:n} 1".to_string()));
         }
 
@@ -913,7 +836,7 @@ mod tests {
             );
 
             let mut content = Content::from_span(crate::Span::new("\\{group-id\\}"));
-            apply_attributes(&mut content, &p, SplicedValueEscaping::Verbatim);
+            apply_attributes(&mut content, &p);
             assert_eq!(content.rendered, CowStr::from("{group-id}".to_string()));
         }
 
@@ -929,7 +852,7 @@ mod tests {
             );
 
             let mut content = Content::from_span(crate::Span::new("{group-id\\}"));
-            apply_attributes(&mut content, &p, SplicedValueEscaping::Verbatim);
+            apply_attributes(&mut content, &p);
             assert_eq!(content.rendered, CowStr::from("{group-id}".to_string()));
         }
 
@@ -941,7 +864,7 @@ mod tests {
             // counter, so the following unescaped reference is `1`.
             let mut content = Content::from_span(crate::Span::new("{counter:n\\} {counter:n}"));
             let p = Parser::default();
-            apply_attributes(&mut content, &p, SplicedValueEscaping::Verbatim);
+            apply_attributes(&mut content, &p);
             assert_eq!(content.rendered, CowStr::from("{counter:n} 1".to_string()));
         }
 
@@ -950,7 +873,6 @@ mod tests {
 
             use crate::{
                 Span,
-                attributes::element_attribute::SplicedValueEscaping,
                 content::{Content, SubstitutionGroup, apply_attributes},
                 parser::ModificationContext,
                 tests::prelude::*,
@@ -967,7 +889,7 @@ mod tests {
 
             fn render(text: &str, parser: &Parser) -> String {
                 let mut content = Content::from_span(crate::Span::new(text));
-                apply_attributes(&mut content, parser, SplicedValueEscaping::Verbatim);
+                apply_attributes(&mut content, parser);
                 content.rendered.to_string()
             }
 
@@ -1162,7 +1084,7 @@ mod tests {
                 let p = parser_with_mode("drop-line");
                 let text = "x {foo} y";
                 let mut content = Content::from_span(Span::new(text));
-                apply_attributes(&mut content, &p, SplicedValueEscaping::Verbatim);
+                apply_attributes(&mut content, &p);
 
                 let warnings = p.take_substitution_warnings();
                 assert_eq!(warnings.len(), 1);
@@ -1323,7 +1245,7 @@ mod tests {
                 let p = parser_with_mode("warn");
                 let text = "x {foo} y";
                 let mut content = Content::from_span(Span::new(text));
-                apply_attributes(&mut content, &p, SplicedValueEscaping::Verbatim);
+                apply_attributes(&mut content, &p);
 
                 let warnings = p.take_substitution_warnings();
                 assert_eq!(warnings.len(), 1);

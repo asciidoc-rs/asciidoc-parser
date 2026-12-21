@@ -13,10 +13,7 @@ use super::{
 };
 use crate::{
     Parser, Span,
-    attributes::{
-        Attrlist, AttrlistContext,
-        element_attribute::{MASKED_PIECE_PLACEHOLDER, SplicedValueEscaping},
-    },
+    attributes::{Attrlist, AttrlistContext, element_attribute::MASKED_PIECE_PLACEHOLDER},
     content::inline_builder::{
         quotes::{
             LevelContext, LevelSlicer, Piece, SPAN_PLACEHOLDER, build_match_string,
@@ -138,23 +135,16 @@ static INLINE_LINK_MACRO: LazyLock<Regex> = LazyLock::new(|| {
 /// Precondition: Any new-line characters (`\n`) must be replaced with spaces
 /// prior to calling this function.
 ///
-/// `escaping` names which of the link family's two display-text paths `text`
-/// came off: a verbatim slice of the source
-/// ([`Verbatim`](SplicedValueEscaping::Verbatim)) or the output of
-/// `tokened_bracket`
-/// ([`MaskedPieceBytes`](SplicedValueEscaping::MaskedPieceBytes)),
-/// whose masked-piece invariant this parse's own attribute-reference
-/// substitution has to keep. See [`Attrlist::parse_tokened`].
+/// The parse substitutes no attribute references of its own, as
+/// Asciidoctor's `extract_attributes_from_text` (a bare `AttributeList#parse`)
+/// does not: the content-level attributes step has already expanded every
+/// reference that is going to be expanded. See [`Attrlist::parse_substituted`].
 fn extract_attributes_from_text<'src>(
     text: Span<'src>,
     parser: &Parser,
     default_text: Option<&str>,
-    escaping: SplicedValueEscaping,
 ) -> (String, Attrlist<'src>) {
-    let attrlist_maw = match escaping {
-        SplicedValueEscaping::Verbatim => Attrlist::parse(text, parser, AttrlistContext::Macro),
-        SplicedValueEscaping::MaskedPieceBytes => Attrlist::parse_tokened(text, parser),
-    };
+    let attrlist_maw = Attrlist::parse_substituted(text, parser, AttrlistContext::Macro);
 
     let attrs = attrlist_maw.item.item;
 
@@ -168,11 +158,10 @@ fn extract_attributes_from_text<'src>(
         // survive intact: the already-rendered inner macro output happens to
         // contain `=` and `"` characters, but is not a real attribute list.
         if resolved_text.value() == text.data() {
-            // A zero-length span: no bytes to splice into, so it takes the
-            // plain parse whichever path the caller is on.
-            let empty_attrs = Attrlist::parse(Span::default(), parser, AttrlistContext::Macro)
-                .item
-                .item;
+            let empty_attrs =
+                Attrlist::parse_substituted(Span::default(), parser, AttrlistContext::Macro)
+                    .item
+                    .item;
             (text.data().to_owned(), empty_attrs)
         } else {
             (resolved_text.value().to_owned(), attrs)
@@ -2130,10 +2119,8 @@ fn text_attrlist<'src>(
     let source = slicer.source_slice(pieces, text_range.clone());
 
     if range_is_verbatim(pieces, &verbatim_range) && source.data() == normalized {
-        // The author's own bytes, never tokened, so a resolved attribute
-        // reference is spliced into them verbatim.
-        let (text, attrs) =
-            extract_attributes_from_text(source, parser, None, SplicedValueEscaping::Verbatim);
+        // The author's own bytes, never tokened.
+        let (text, attrs) = extract_attributes_from_text(source, parser, None);
 
         return Some(TextAttrlist {
             adopted: text != normalized,
@@ -2156,14 +2143,7 @@ fn text_attrlist<'src>(
         Tokened::MaskedOrRendered,
     );
 
-    // Tokened, so the parse's own attribute-reference substitution escapes each
-    // value it splices — see [`Attrlist::parse_tokened`].
-    let (text, attrs) = extract_attributes_from_text(
-        Span::new(&tokened),
-        parser,
-        None,
-        SplicedValueEscaping::MaskedPieceBytes,
-    );
+    let (text, attrs) = extract_attributes_from_text(Span::new(&tokened), parser, None);
 
     // One thing has to hold before a token may stand for a **rendered** piece:
     // the *split* must land where a parse of the rendered
