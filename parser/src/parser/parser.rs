@@ -39,7 +39,9 @@ use crate::{
             user_home_default,
         },
         is_datetime_attribute,
-        preprocessor::{SharedIncludeBudget, preprocess, trim_trailing_whitespace_per_line},
+        preprocessor::{
+            SharedIncludeBudget, preprocess, ruby_to_i, trim_trailing_whitespace_per_line,
+        },
         safe_mode::masked_doc_path,
     },
     warnings::{Warning, WarningKind},
@@ -1524,12 +1526,15 @@ impl Parser {
     /// heading in scope (see the include directive's `leveloffset` option and
     /// the `:leveloffset:` attribute entry). Relative assignments (`+N` / `-N`)
     /// are resolved to an absolute value when the attribute is set (see
-    /// [`resolve_leveloffset_assignment`](Self::resolve_leveloffset_assignment)),
-    /// so the stored value is always a plain integer; a non-integer or unset
-    /// value yields an offset of `0`.
+    /// [`resolve_leveloffset_assignment`](Self::resolve_leveloffset_assignment)).
+    ///
+    /// The value is read as Asciidoctor reads it, with Ruby's `String#to_i`
+    /// (see [`leveloffset_to_i32`]): `1abc` is an offset of `1`, and a value
+    /// with no leading integer, an empty value, or an unset attribute is an
+    /// offset of `0`.
     pub(crate) fn level_offset(&self) -> i32 {
         match &*self.attribute_value("leveloffset") {
-            InterpretedValue::Value(v) => v.trim().parse::<i32>().unwrap_or(0),
+            InterpretedValue::Value(v) => leveloffset_to_i32(v),
             _ => 0,
         }
     }
@@ -1707,46 +1712,45 @@ impl Parser {
 
     /// Resolves a `leveloffset` assignment value, converting a relative form
     /// (`+N` / `-N`) into the absolute value it produces given the
-    /// `leveloffset` currently in effect. Absolute values, and values that
-    /// aren't a signed integer, are returned unchanged.
+    /// `leveloffset` currently in effect. Absolute values are returned
+    /// unchanged.
     ///
     /// This mirrors Asciidoctor, where a relative `leveloffset` accumulates on
     /// top of the offset already in effect. That accumulation is what lets the
     /// offsets of nested includes compose: each `include::[leveloffset=+1]`
     /// (and its `:leveloffset: +1` wrapper) shifts headings one level further
     /// down relative to wherever the surrounding content already sits.
+    ///
+    /// As in Asciidoctor, the delta is whatever follows the sign, read with
+    /// Ruby's `String#to_i`: `+1abc` adds `1`, `+x` adds `0`, and `+-1`
+    /// subtracts `1`.
     fn resolve_leveloffset_assignment(&self, value: InterpretedValue) -> InterpretedValue {
         let InterpretedValue::Value(ref v) = value else {
             return value;
         };
 
-        // Only a leading `+`/`-` marks a relative assignment; anything else
-        // (an absolute value, or a non-numeric value) is stored unchanged.
+        // Only a leading `+`/`-` marks a relative assignment; anything else is
+        // an absolute value, stored unchanged.
+        //
+        // The running offset is a valid `i32`, so widening it to `i64` leaves
+        // room for any `i32`-sized delta (including `2147483648`, the magnitude
+        // of `-2147483648`); the saturating arithmetic guards the (already
+        // absurd) case of a delta near `i64::MIN/MAX`, and the result is
+        // clamped back into the `i32` the attribute stores. This keeps a
+        // pathological offset from overflowing — which would panic in debug
+        // builds and wrap in release builds — rather than imposing a real bound
+        // the syntax does not otherwise impose.
         let trimmed = v.trim();
-        if !trimmed.starts_with(['+', '-']) {
+        let current = i64::from(self.level_offset());
+        let resolved = if let Some(delta) = trimmed.strip_prefix('+') {
+            current.saturating_add(ruby_to_i(delta))
+        } else if let Some(delta) = trimmed.strip_prefix('-') {
+            current.saturating_sub(ruby_to_i(delta))
+        } else {
             return value;
-        }
+        };
 
-        // Parse the whole signed value as `i64` so the extreme relative delta
-        // `-2147483648` (whose magnitude exceeds `i32::MAX`) is still read as
-        // itself rather than failing and being stored as an absolute value.
-        match trimmed.parse::<i64>() {
-            // The running offset is a valid `i32`, so widening it to `i64`
-            // makes the accumulation itself infallible; `saturating_add` then
-            // guards the (already absurd) case of a delta near `i64::MIN/MAX`,
-            // and the result is clamped back into the `i32` the attribute
-            // stores. This keeps a pathological offset from overflowing —
-            // which would panic in debug builds and wrap in release builds —
-            // rather than imposing a real bound the syntax does not otherwise
-            // impose.
-            Ok(delta) => InterpretedValue::Value(
-                (self.level_offset() as i64)
-                    .saturating_add(delta)
-                    .clamp(i32::MIN as i64, i32::MAX as i64)
-                    .to_string(),
-            ),
-            Err(_) => value,
-        }
+        InterpretedValue::Value(saturate_to_i32(resolved).to_string())
     }
 
     /// Resolves a `leveloffset` assignment (see
@@ -1766,8 +1770,10 @@ impl Parser {
     ) -> InterpretedValue {
         let value = self.resolve_leveloffset_assignment(value);
 
+        // Read the value as `level_offset` will, so the warning reports the
+        // offset that headings actually receive.
         if let InterpretedValue::Value(ref v) = value
-            && let Ok(offset) = v.trim().parse::<i32>()
+            && let offset = leveloffset_to_i32(v)
             && !leveloffset_admits_any_heading(offset)
         {
             warnings.push(Warning::new(
@@ -4016,6 +4022,22 @@ impl Parser {
                 }
         })
     }
+}
+
+/// Reads a `leveloffset` value as an offset, the way Asciidoctor does: with
+/// Ruby's `String#to_i` (see [`ruby_to_i`]), which takes the leading integer
+/// after any leading whitespace and yields `0` when there is none. So `1abc`
+/// reads as `1`, ` 1` as `1`, and `abc` or an empty value as `0`.
+///
+/// Ruby's integers are unbounded; a value beyond the range of `i32` saturates
+/// to `i32::MIN`/`i32::MAX` (by sign) rather than wrapping or reading as `0`.
+fn leveloffset_to_i32(value: &str) -> i32 {
+    saturate_to_i32(ruby_to_i(value))
+}
+
+/// Narrows `value` to `i32`, saturating at `i32::MIN`/`i32::MAX`.
+fn saturate_to_i32(value: i64) -> i32 {
+    i32::try_from(value).unwrap_or(if value < 0 { i32::MIN } else { i32::MAX })
 }
 
 /// Whether a `leveloffset` of `offset` leaves at least one syntactic heading
