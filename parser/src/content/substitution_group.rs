@@ -3,7 +3,7 @@ use crate::{
     attributes::Attrlist,
     content::{
         Content, Passthrough, SubstitutionStep,
-        inline_builder::{CatalogedAnchors, leading_anchor, source_has_callouts},
+        inline_builder::{CatalogedAnchors, SpelledAnchors, leading_anchor, source_has_callouts},
     },
     document::RefType,
     inlines::InlineNode,
@@ -306,8 +306,8 @@ impl SubstitutionGroup {
     }
 
     /// [`apply`](Self::apply) for a content that catalogs only some of its
-    /// inline anchors, as `cataloged` says: a list item's own text, or a
-    /// paragraph Asciidoctor reads from indented lines (see
+    /// inline anchors, or none, as `cataloged` says: a list item's own text, a
+    /// styled or literal paragraph, or a verbatim block's text (see
     /// [`CatalogedAnchors`]).
     pub(crate) fn apply_cataloging<'src>(
         &self,
@@ -370,6 +370,17 @@ impl SubstitutionGroup {
         // instead (see `inline_builder::snapshot` and that directory's
         // README for why).
         let value = content.rendered.clone();
+
+        // The inline anchors that value spells, read before the build: an
+        // anchor is cataloged only if it is written in the content's own text,
+        // not if it reaches the tree through an attribute reference (see
+        // `SpelledAnchors`). A content that catalogs no anchor needs no scan.
+        let spelled = match cataloged {
+            CatalogedAnchors::Nothing => SpelledAnchors::default(),
+            CatalogedAnchors::All | CatalogedAnchors::ListItemText { .. } => {
+                SpelledAnchors::scan(&value)
+            }
+        };
 
         {
             // Where this build's own diagnostics start — see
@@ -480,6 +491,7 @@ impl SubstitutionGroup {
                 parser,
                 content.original(),
                 cataloged,
+                spelled,
             );
 
             // The callouts step's own registration, replayed the same way. It

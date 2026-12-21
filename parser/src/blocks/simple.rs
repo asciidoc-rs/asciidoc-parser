@@ -696,6 +696,12 @@ fn parse_lines<'src>(
 
     // Which of the content's inline anchors are cataloged, decided before the
     // lines below lose their indent, since an indented paragraph's are not.
+    //
+    // Asciidoctor catalogs a paragraph's anchors only on the path in
+    // `Parser.next_block` that builds a plain `:paragraph` (an admonition
+    // paragraph and a quoted paragraph go that way too). A paragraph that a
+    // style makes into a block of its own, or one read as a literal
+    // paragraph, goes another way, and its anchors are only converted.
     let cataloged = match follows_marker {
         // A list item's own text: the line with the marker, and the lines
         // below, which Asciidoctor reads as a paragraph of their own and
@@ -709,11 +715,18 @@ fn parse_lines<'src>(
                 .is_some_and(|line| !line.starts_with([' ', '\t'])),
         },
 
-        // A paragraph that is one only because a description list reads
-        // indented lines that way. Asciidoctor reads it as a literal
-        // paragraph turned into a normal one, which it does not catalog; a
-        // block style (even `normal`) makes it an ordinary paragraph.
-        FollowsMarker::Nothing if indented && force_paragraph_style && block_style.is_none() => {
+        // A paragraph styled `[quote]`, `[sidebar]`, `[NOTE]`, `[listing]`,
+        // … is that block, built by `build_block` from the paragraph's lines.
+        FollowsMarker::Nothing | FollowsMarker::AdmonitionLabel if styled_paragraph => {
+            CatalogedAnchors::Nothing
+        }
+
+        // An indented paragraph is a literal paragraph, or one that a
+        // description list turns into a normal one. Asciidoctor catalogs
+        // neither. Only the `normal` style makes it an ordinary paragraph:
+        // Asciidoctor drops an unrecognized style before it looks at the
+        // indent.
+        FollowsMarker::Nothing if indented && block_style != Some("normal") => {
             CatalogedAnchors::Nothing
         }
 

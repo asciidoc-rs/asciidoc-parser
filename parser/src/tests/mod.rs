@@ -3,6 +3,7 @@
 #![allow(clippy::panic)]
 #![allow(clippy::unwrap_used)]
 
+mod anchor_cataloging;
 mod asciidoc_lang;
 mod asciidoctor_rb;
 pub(crate) mod assert_dom;

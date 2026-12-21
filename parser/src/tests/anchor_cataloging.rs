@@ -1,0 +1,451 @@
+//! Which of a content's inline anchors (`[[id]]`, `anchor:id[]`) the parse
+//! catalogs, by the kind of content they are written in.
+//!
+//! Asciidoctor catalogs an inline anchor only while it **parses** a content it
+//! scans for one. For a block's text that is a plain paragraph:
+//! `Parser.catalog_inline_anchors` runs on the paragraph's raw lines in
+//! `Parser.next_block` (`parser.rb`, around line 812), only on the path that
+//! builds a `:paragraph`. That path also reads an admonition paragraph
+//! (`NOTE: …`), a quoted paragraph (`"…"` then `-- Who`) and a Markdown quote,
+//! and every paragraph inside a compound block. Every other block's text is
+//! only **converted**: a paragraph that a style makes into another block, a
+//! literal paragraph, and a delimited verbatim block. An anchor there is
+//! rendered but never cataloged, so a cross-reference to it is reported. And
+//! since the scan reads the raw lines, an anchor that only an attribute
+//! reference puts into the text is never cataloged either.
+//!
+//! Every expected value here was read from Asciidoctor 2.0.26:
+//! `Asciidoctor.load(src, safe: :safe)`, `doc.catalog[:refs].keys`, and the
+//! messages of a `MemoryLogger` at the `INFO` level, the anchors rendered being
+//! read from `doc.convert`. Its `INFO: possible invalid reference: id` is this
+//! crate's [`PossibleInvalidReference`], and its `WARN: id assigned to anchor
+//! already in use: id` is [`DuplicateId`].
+//!
+//! [`PossibleInvalidReference`]: WarningKind::PossibleInvalidReference
+//! [`DuplicateId`]: WarningKind::DuplicateId
+
+use crate::{Document, blocks::Block, tests::prelude::*};
+
+/// Asserts that `source` catalogs exactly `ids` (in any order) and raises
+/// exactly `warnings`, in order, among its reference warnings: duplicate ids
+/// and unresolved cross-references. Other warnings are not this module's
+/// concern.
+#[track_caller]
+fn assert_catalog(source: &str, ids: &[&str], warnings: &[WarningKind]) -> Document {
+    let doc = Parser::default().parse(source);
+
+    let mut cataloged: Vec<&str> = doc.catalog().ids().collect();
+    cataloged.sort_unstable();
+
+    let mut expected = ids.to_vec();
+    expected.sort_unstable();
+
+    assert_eq!(cataloged, expected, "ids cataloged for {source:?}");
+
+    let reference_warnings: Vec<WarningKind> = doc
+        .warnings()
+        .map(|warning| warning.kind.clone())
+        .filter(|kind| {
+            matches!(
+                kind,
+                WarningKind::DuplicateId { .. } | WarningKind::PossibleInvalidReference { .. }
+            )
+        })
+        .collect();
+
+    assert_eq!(reference_warnings, warnings, "warnings for {source:?}");
+
+    doc
+}
+
+/// Asserts that `doc` renders an anchor for each of `ids`, in document order,
+/// somewhere in its blocks' rendered content.
+#[track_caller]
+fn assert_renders(doc: &Document, ids: &[&str]) {
+    fn walk(block: &Block<'_>, out: &mut String) {
+        if let Some(rendered) = block.rendered_content() {
+            out.push_str(rendered);
+            out.push('\n');
+        }
+
+        for child in block.child_blocks() {
+            walk(child, out);
+        }
+    }
+
+    let mut rendered = String::new();
+    for block in doc.child_blocks() {
+        walk(block, &mut rendered);
+    }
+
+    let anchors: Vec<&str> = rendered
+        .match_indices("<a id=\"")
+        .filter_map(|(at, open)| {
+            let rest = rendered.get(at + open.len()..)?;
+            rest.split_once("\"></a>").map(|(id, _)| id)
+        })
+        .collect();
+
+    assert_eq!(anchors, ids, "anchors rendered in {rendered:?}");
+}
+
+fn unresolved(target: &str) -> WarningKind {
+    WarningKind::PossibleInvalidReference {
+        target: target.to_owned(),
+    }
+}
+
+fn duplicate(id: &str) -> WarningKind {
+    WarningKind::DuplicateId { id: id.to_owned() }
+}
+
+/// A paragraph that a style makes into a block of its own: Asciidoctor builds
+/// it with `build_block`, which never scans its lines for an anchor.
+mod styled_paragraph {
+    use super::*;
+
+    #[test]
+    fn quote() {
+        let doc = assert_catalog("[quote]\na [[q]]b\n\n<<q>>", &[], &[unresolved("q")]);
+        assert_renders(&doc, &["q"]);
+    }
+
+    #[test]
+    fn verse() {
+        let doc = assert_catalog("[verse]\na [[v]]b\n\n<<v>>", &[], &[unresolved("v")]);
+        assert_renders(&doc, &["v"]);
+    }
+
+    #[test]
+    fn sidebar() {
+        let doc = assert_catalog("[sidebar]\na [[sb]]b\n\n<<sb>>", &[], &[unresolved("sb")]);
+        assert_renders(&doc, &["sb"]);
+    }
+
+    #[test]
+    fn admonition_style() {
+        let doc = assert_catalog("[NOTE]\na [[nb]]b\n\n<<nb>>", &[], &[unresolved("nb")]);
+        assert_renders(&doc, &["nb"]);
+
+        let doc = assert_catalog("[TIP]\na [[tp]]b\n\n<<tp>>", &[], &[unresolved("tp")]);
+        assert_renders(&doc, &["tp"]);
+    }
+
+    #[test]
+    fn example() {
+        let doc = assert_catalog(
+            "[example]\na [[exs]]b\n\n<<exs>>",
+            &[],
+            &[unresolved("exs")],
+        );
+        assert_renders(&doc, &["exs"]);
+    }
+
+    #[test]
+    fn abstract_and_open() {
+        let doc = assert_catalog("[abstract]\na [[ab]]b\n\n<<ab>>", &[], &[unresolved("ab")]);
+        assert_renders(&doc, &["ab"]);
+
+        let doc = assert_catalog("[open]\na [[op]]b\n\n<<op>>", &[], &[unresolved("op")]);
+        assert_renders(&doc, &["op"]);
+    }
+
+    #[test]
+    fn verbatim_and_pass_styles_with_macros() {
+        for (source, id) in [
+            ("[pass,subs=+macros]\na [[ps]]b\n\n<<ps>>", "ps"),
+            ("[listing,subs=+macros]\na [[lst]]b\n\n<<lst>>", "lst"),
+            ("[literal,subs=+macros]\na [[lit]]b\n\n<<lit>>", "lit"),
+            ("[source,subs=+macros]\na [[src]]b\n\n<<src>>", "src"),
+        ] {
+            let doc = assert_catalog(source, &[], &[unresolved(id)]);
+            assert_renders(&doc, &[id]);
+        }
+    }
+
+    #[test]
+    fn block_id_is_still_cataloged() {
+        // The block's own id is the block's, registered as any block's is.
+        let doc = assert_catalog(
+            "[quote#qid]\na [[qx]]b\n\n<<qx>>",
+            &["qid"],
+            &[unresolved("qx")],
+        );
+        assert_renders(&doc, &["qx"]);
+    }
+
+    #[test]
+    fn attached_to_a_list_item() {
+        let doc = assert_catalog(
+            "* a\n+\n[quote]\nb [[lq]]c\n\n<<lq>>",
+            &[],
+            &[unresolved("lq")],
+        );
+        assert_renders(&doc, &["lq"]);
+    }
+
+    #[test]
+    fn leaves_the_id_free_for_a_paragraph() {
+        // Asciidoctor catalogs only the paragraph's `q`, so neither order
+        // raises a duplicate-id warning.
+        let doc = assert_catalog("[quote]\na [[q]]b\n\n[[q]]c", &["q"], &[]);
+        assert_renders(&doc, &["q", "q"]);
+
+        let doc = assert_catalog("a [[x]]b\n\n[quote]\nc [[x]]d", &["x"], &[]);
+        assert_renders(&doc, &["x", "x"]);
+    }
+}
+
+/// Text that Asciidoctor reads verbatim, as a literal paragraph or between a
+/// verbatim block's delimiters. Even under `subs=+macros`, which renders an
+/// anchor there, it is never scanned for one.
+mod verbatim {
+    use super::*;
+
+    #[test]
+    fn listing_block() {
+        let doc = assert_catalog(
+            "[subs=+macros]\n----\na [[lm]]b\n----\n\n<<lm>>",
+            &[],
+            &[unresolved("lm")],
+        );
+        assert_renders(&doc, &["lm"]);
+    }
+
+    #[test]
+    fn literal_block() {
+        let doc = assert_catalog(
+            "[subs=+macros]\n....\na [[dl]]b\n....\n\n<<dl>>",
+            &[],
+            &[unresolved("dl")],
+        );
+        assert_renders(&doc, &["dl"]);
+    }
+
+    #[test]
+    fn passthrough_block() {
+        let doc = assert_catalog(
+            "[subs=+macros]\n++++\na [[pb]]b\n++++\n\n<<pb>>",
+            &[],
+            &[unresolved("pb")],
+        );
+        assert_renders(&doc, &["pb"]);
+    }
+
+    #[test]
+    fn verse_block() {
+        let doc = assert_catalog(
+            "[verse]\n____\na [[vd]]b\n____\n\n<<vd>>",
+            &[],
+            &[unresolved("vd")],
+        );
+        assert_renders(&doc, &["vd"]);
+    }
+
+    #[test]
+    fn literal_paragraph() {
+        let doc = assert_catalog(
+            "[subs=+macros]\n  a [[ilit]]b\n\n<<ilit>>",
+            &[],
+            &[unresolved("ilit")],
+        );
+        assert_renders(&doc, &["ilit"]);
+    }
+}
+
+/// The `-- Who` line of a quoted paragraph or a Markdown quote. Asciidoctor
+/// takes it off the paragraph's lines before it catalogs their anchors, and
+/// only converts it.
+mod credit_line {
+    use super::*;
+
+    #[test]
+    fn quoted_paragraph() {
+        assert_catalog("\"a\"\n-- Who [[ac]]\n\n<<ac>>", &[], &[unresolved("ac")]);
+    }
+
+    #[test]
+    fn markdown_quote() {
+        assert_catalog("> a\n> -- Who [[mc]]\n\n<<mc>>", &[], &[unresolved("mc")]);
+    }
+}
+
+/// An anchor that reaches a content only through an attribute reference: the
+/// raw lines Asciidoctor scans do not hold it.
+mod attribute_reference {
+    use super::*;
+
+    #[test]
+    fn paragraph() {
+        let doc = assert_catalog(":a: [[ae]]x\n\n{a}\n\n<<ae>>", &[], &[unresolved("ae")]);
+        assert_renders(&doc, &["ae"]);
+    }
+
+    #[test]
+    fn admonition_paragraph() {
+        let doc = assert_catalog(
+            ":a: [[an]]x\n\nNOTE: {a}\n\n<<an>>",
+            &[],
+            &[unresolved("an")],
+        );
+        assert_renders(&doc, &["an"]);
+    }
+
+    #[test]
+    fn anchor_macro() {
+        let doc = assert_catalog(
+            ":a: anchor:am[]x\n\n{a}\n\n<<am>>",
+            &[],
+            &[unresolved("am")],
+        );
+        assert_renders(&doc, &["am"]);
+    }
+
+    #[test]
+    fn id_assembled_from_a_reference() {
+        // `[[{id}]]` is no anchor until the reference is replaced, and the scan
+        // reads the text before that.
+        let doc = assert_catalog(
+            ":id: foo\n\na [[{id}]]b\n\n<<foo>>",
+            &[],
+            &[unresolved("foo")],
+        );
+        assert_renders(&doc, &["foo"]);
+    }
+
+    #[test]
+    fn list_item_text_below_its_first_line() {
+        assert_catalog(
+            ":a: [[ae]]x\n\n* y\n{a}\n\n<<ae>>",
+            &[],
+            &[unresolved("ae")],
+        );
+    }
+
+    #[test]
+    fn table_cell() {
+        assert_catalog(
+            ":a: [[ae]]x\n\n|===\n|{a}\n|===\n\n<<ae>>",
+            &[],
+            &[unresolved("ae")],
+        );
+    }
+
+    #[test]
+    fn beside_the_same_anchor_written_out() {
+        // The written-out `ae` is cataloged; the one the reference adds is
+        // only rendered, so it is no duplicate, wherever it falls.
+        let doc = assert_catalog(":a: [[ae]]x\n\nb [[ae]]c {a}", &["ae"], &[]);
+        assert_renders(&doc, &["ae", "ae"]);
+
+        let doc = assert_catalog(":a: [[ae]]x\n\nb {a} [[ae]]c", &["ae"], &[]);
+        assert_renders(&doc, &["ae", "ae"]);
+    }
+
+    #[test]
+    fn reference_text_from_a_reference_is_cataloged() {
+        // Only the reference text comes from the attribute here; the anchor
+        // itself is written out.
+        let doc = assert_catalog(":r: Ref\n\na [[x,{r}]]b\n\n<<x>>", &["x"], &[]);
+        assert_renders(&doc, &["x"]);
+
+        assert_eq!(
+            doc.catalog()
+                .entry("x")
+                .and_then(|entry| entry.reftext.as_deref()),
+            Some("Ref")
+        );
+    }
+}
+
+/// The paragraphs Asciidoctor does catalog, which this crate must keep
+/// cataloging.
+mod still_cataloged {
+    use super::*;
+
+    #[test]
+    fn admonition_paragraph() {
+        let doc = assert_catalog("NOTE: a [[n]]b\n\n<<n>>", &["n"], &[]);
+        assert_renders(&doc, &["n"]);
+    }
+
+    #[test]
+    fn quoted_paragraph() {
+        let doc = assert_catalog("\"a [[aq]]b\"\n-- Who\n\n<<aq>>", &["aq"], &[]);
+        assert_renders(&doc, &["aq"]);
+    }
+
+    #[test]
+    fn paragraph_inside_a_compound_block() {
+        let doc = assert_catalog("====\na [[ex]]b\n====\n\n<<ex>>", &["ex"], &[]);
+        assert_renders(&doc, &["ex"]);
+
+        let doc = assert_catalog("____\na [[qd]]b\n____\n\n<<qd>>", &["qd"], &[]);
+        assert_renders(&doc, &["qd"]);
+    }
+
+    #[test]
+    fn normal_style() {
+        let doc = assert_catalog("[normal]\na [[nm]]b\n\n<<nm>>", &["nm"], &[]);
+        assert_renders(&doc, &["nm"]);
+
+        // `normal` makes even an indented paragraph an ordinary one.
+        let doc = assert_catalog("[normal]\n  a [[ni]]b\n\n<<ni>>", &["ni"], &[]);
+        assert_renders(&doc, &["ni"]);
+    }
+
+    #[test]
+    fn style_that_is_not_a_paragraph_style() {
+        // Asciidoctor drops a style it does not recognize for a paragraph, and
+        // `stem` is not one of its paragraph styles, so each is a plain
+        // paragraph.
+        let doc = assert_catalog("[foo]\na [[uk]]b\n\n<<uk>>", &["uk"], &[]);
+        assert_renders(&doc, &["uk"]);
+
+        let doc = assert_catalog("[stem]\na [[st]]b\n\n<<st>>", &["st"], &[]);
+        assert_renders(&doc, &["st"]);
+    }
+
+    #[test]
+    fn paragraph_attached_to_a_list_item() {
+        let doc = assert_catalog("* a\n+\nb [[lp]]c\n\n<<lp>>", &["lp"], &[]);
+        assert_renders(&doc, &["lp"]);
+    }
+}
+
+/// Where Asciidoctor's cataloging is an artifact of how it is written, and
+/// this crate deliberately does not copy it.
+mod deliberate_divergence {
+    use super::*;
+
+    #[test]
+    fn markdown_quote_paragraph_is_cataloged_once() {
+        // Asciidoctor 2.0.26 catalogs `md` and logs `WARN: id assigned to
+        // anchor already in use: md`: it parses the quote's lines as the
+        // quote's paragraph, cataloging their anchors, and then catalogs the
+        // same lines again as it finishes the Markdown quote in `next_block`.
+        // A single anchor is no duplicate, so this crate catalogs it once and
+        // raises no warning.
+        let doc = assert_catalog("> a [[md]]b\n\n<<md>>", &["md"], &[]);
+        assert_renders(&doc, &["md"]);
+
+        let doc = assert_catalog("> a [[md]]b\n> c [[md2]]d", &["md", "md2"], &[]);
+        assert_renders(&doc, &["md", "md2"]);
+
+        // A real duplicate is still reported, once, as it is in an ordinary
+        // paragraph (`a [[md]]b [[md]]c`). Asciidoctor reports this one three
+        // times.
+        assert_catalog("> a [[md]]b [[md]]c", &["md"], &[duplicate("md")]);
+    }
+
+    #[test]
+    fn adjacent_anchors_are_both_cataloged() {
+        // Asciidoctor 2.0.26 catalogs only `p1` and reports `<<p2>>`: its scan
+        // pattern tests the character before an anchor by consuming it, and
+        // the first anchor's match has already consumed the `]` before the
+        // second. It renders both, as this crate does, and this crate catalogs
+        // both.
+        let doc = assert_catalog("a [[p1]][[p2]]b\n\n<<p2>>", &["p1", "p2"], &[]);
+        assert_renders(&doc, &["p1", "p2"]);
+    }
+}

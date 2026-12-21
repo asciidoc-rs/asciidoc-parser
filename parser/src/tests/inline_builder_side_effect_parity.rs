@@ -44,7 +44,7 @@
 use crate::{
     Parser, Span,
     content::inline_builder::{
-        CatalogedAnchors, apply_macro_side_effects, build,
+        CatalogedAnchors, SpelledAnchors, apply_macro_side_effects, build,
         snapshot::{quote, recorded, unquote},
     },
     document::RefType,
@@ -491,6 +491,7 @@ fn side_effects_with(
         &builder_parser,
         Span::new(source),
         CatalogedAnchors::All,
+        SpelledAnchors::scan(source),
     );
 
     (frozen(config, source), snapshot(&builder_parser))

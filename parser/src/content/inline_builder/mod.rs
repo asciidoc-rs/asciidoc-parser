@@ -456,7 +456,7 @@ use footnotes::apply_footnotes;
 pub(crate) use macros::level_may_have_macros;
 use macros::{ComputedSpecials, apply_macros};
 pub(crate) use macros::{
-    anchors::{CatalogedAnchors, leading_anchor},
+    anchors::{CatalogedAnchors, SpelledAnchors, leading_anchor},
     apply_asset_side_effects, apply_macro_side_effects,
 };
 use passthrough_step::apply_passthroughs;

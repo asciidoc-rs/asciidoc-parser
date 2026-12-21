@@ -715,9 +715,9 @@ impl LevelSniff {
 /// It runs *after* the whole tree is built rather than during the macros step
 /// itself. Across contents that preserves document order, and within one
 /// content the composition below preserves the crate's own macro-family
-/// order, which is what the two orderings above require. `source` and
-/// `cataloged` are threaded straight through to
-/// [`anchors::apply_ref_side_effects`] — see its own doc comment for both.
+/// order, which is what the two orderings above require. `source`,
+/// `cataloged` and `spelled` are threaded straight through to
+/// [`anchors::apply_ref_side_effects`] — see its own doc comment for all three.
 ///
 /// The image and link families' share is [`apply_asset_side_effects`], which
 /// a content that catalogs its assets but registers no id calls on its own.
@@ -726,10 +726,11 @@ pub(crate) fn apply_macro_side_effects(
     parser: &Parser,
     source: Span<'_>,
     cataloged: anchors::CatalogedAnchors,
+    spelled: anchors::SpelledAnchors,
 ) {
     anchors::apply_biblio_side_effects(nodes, parser, source);
     apply_asset_side_effects(nodes, parser, source);
-    anchors::apply_ref_side_effects(nodes, parser, source, cataloged);
+    anchors::apply_ref_side_effects(nodes, parser, source, cataloged, spelled);
 }
 
 /// The **asset** side effects alone — [`image::apply_image_side_effects`],
@@ -1397,7 +1398,9 @@ mod tests {
     #![allow(clippy::unwrap_used)]
 
     use super::{
-        super::special_chars::Masked, ComputedSpecials, anchors::CatalogedAnchors,
+        super::special_chars::Masked,
+        ComputedSpecials,
+        anchors::{CatalogedAnchors, SpelledAnchors},
         apply_macro_side_effects, apply_macros, escaped_value_children,
     };
     use crate::{
@@ -1895,7 +1898,13 @@ mod tests {
         let parser = Parser::default().with_catalog_assets(true);
         let nodes = build(Span::new(source), &parser, None);
 
-        apply_macro_side_effects(&nodes, &parser, Span::new(source), CatalogedAnchors::All);
+        apply_macro_side_effects(
+            &nodes,
+            &parser,
+            Span::new(source),
+            CatalogedAnchors::All,
+            SpelledAnchors::scan(source),
+        );
 
         let catalog = parser.catalog();
         assert_eq!(
@@ -1929,6 +1938,7 @@ mod tests {
             &builder_parser,
             Span::new(source),
             CatalogedAnchors::All,
+            SpelledAnchors::scan(source),
         );
 
         // Frozen at the last differentially-verified parity, like every other
@@ -1984,6 +1994,7 @@ mod tests {
             &builder_parser,
             Span::new(source),
             CatalogedAnchors::All,
+            SpelledAnchors::scan(source),
         );
 
         let builder_warnings = builder_parser

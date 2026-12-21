@@ -61,6 +61,8 @@ Do not report the crate for declining to copy these.
 | `[separator=\|\|]` on a table | Strips only one character of a two-character separator at line start. |
 | `include::a.rb[lines=0..2;-1]` | Produces an empty block. |
 | An attribute entry on the last line of a delimited block | Does not take effect in Asciidoctor; it does in the crate. |
+| `> a [[md]]b` (an inline anchor in a Markdown quote) | Catalogs the quote's lines twice, so every anchor in it logs `id assigned to anchor already in use`. The crate catalogs it once, with no warning. Test `anchor_cataloging::deliberate_divergence::markdown_quote_paragraph_is_cataloged_once`. |
+| `a [[p1]][[p2]]b` (adjacent inline anchors in a paragraph) | Catalogs only `p1`, though it renders both: `InlineAnchorScanRx` tests the character before an anchor by consuming it, and the first match has already consumed it. The crate catalogs both. Test `anchor_cataloging::deliberate_divergence::adjacent_anchors_are_both_cataloged`. |
 
 ## 4. Converter-level (asciidoc-html5)
 
