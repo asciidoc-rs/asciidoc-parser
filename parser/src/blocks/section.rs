@@ -1,4 +1,4 @@
-use std::{collections::HashSet, fmt, sync::LazyLock};
+use std::{fmt, sync::LazyLock};
 
 use regex::Regex;
 
@@ -7,14 +7,13 @@ use crate::{
     attributes::Attrlist,
     blocks::{
         Block, ChildBlocks, CommonMetadata, ContentModel, IsBlock, IsBlockSealed,
-        block::apply_reftext_subs,
         list_item_marker::to_roman_numeral_upper,
         metadata::{BlockMetadata, MetadataContext},
         parse_utils::parse_blocks_until,
     },
     content::{
-        Content, DeferredParts, SubstitutionGroup, inline_builder::fold_reference_text,
-        substitute_attributes_in_reftext,
+        Content, DeferredParts, SubstitutionGroup, apply_reftext_subs,
+        inline_builder::fold_reference_text, substitute_attributes_in_reftext,
     },
     document::{Attribute, InterpretedValue, RefType, title_freeze},
     inlines::InlineNode,
@@ -426,28 +425,30 @@ impl<'src> SectionBlock<'src> {
         // there is nothing left for either to resolve. A title carrying one,
         // when this section is about to auto-generate its own id, is instead
         // resolved *now*, against the catalog as it currently stands —
-        // recursively demanding (and permanently freezing) any *earlier*
-        // title it depends on, exactly the eager conversion Asciidoctor
-        // performs at this same point to build the id string. This section's
-        // *own* result is used only for that string (and, below, as a
-        // provisional catalog reference text) — never frozen itself; see
-        // `title_freeze`'s own "It is the target, never the demander"
+        // demanding (and permanently freezing) any *earlier* title it depends
+        // on, exactly the eager conversion Asciidoctor performs at this same
+        // point to build the id string. This section's *own* result is used
+        // for that string, as a provisional catalog reference text, and for a
+        // later section's demand of this one (below) — never frozen itself;
+        // see `title_freeze`'s own "It is the target, never the demander"
         // section. Every other title (an explicit id, or `sectids` disabled)
         // keeps the plain unresolved-fallback fold: nothing forces its
         // conversion this early either way.
-        let title_reftext = match will_auto_generate_id
+        let (title_reftext, converted_title) = match will_auto_generate_id
             .then_some(recomputable_title.as_ref())
             .flatten()
         {
             Some(node) => {
-                title_freeze::resolve_now(node, parser, &mut HashSet::new())
-                    .0
-                    .rendered
+                let (resolution, freezable) = title_freeze::resolve_now(node, parser);
+                (resolution.rendered.clone(), Some((resolution, freezable)))
             }
-            None => fold_reference_text(
-                section_title.inlines(),
-                &*parser.renderer,
-                &parser.render_context(),
+            None => (
+                fold_reference_text(
+                    section_title.inlines(),
+                    &*parser.renderer,
+                    &parser.render_context(),
+                ),
+                None,
             ),
         };
 
@@ -474,7 +475,11 @@ impl<'src> SectionBlock<'src> {
         // it competes with the attribute alone. The other two keep the order
         // of `Block::block_reftext`. An explicit reftext takes the reftext
         // substitutions as it does there (see `apply_reftext_subs`); the
-        // title's reference text is already substituted.
+        // title's reference text is already substituted. A warning those
+        // substitutions raise is reported at the section's metadata and
+        // heading, as a duplicate ID is below.
+        let heading_source = metadata.source.trim_remainder(level_and_title.after);
+
         let reftext: CowStr<'_> = embedded_reftext
             .as_deref()
             .or_else(|| {
@@ -486,7 +491,7 @@ impl<'src> SectionBlock<'src> {
             .or(anchor_reftext.as_deref())
             .map_or_else(
                 || CowStr::from(title_reftext.as_str()),
-                |explicit| CowStr::from(apply_reftext_subs(explicit, parser)),
+                |explicit| CowStr::from(apply_reftext_subs(explicit, heading_source, parser)),
             );
 
         // Whether a `manual_id` above was actually registered to *this*
@@ -524,7 +529,7 @@ impl<'src> SectionBlock<'src> {
                     }
                     Err(_duplicate_error) => {
                         warnings.push(Warning::new(
-                            metadata.source.trim_remainder(level_and_title.after),
+                            heading_source,
                             WarningKind::DuplicateId {
                                 id: manual_id.to_string(),
                             },
@@ -578,7 +583,8 @@ impl<'src> SectionBlock<'src> {
         // deferred cross-references on hand, so register them under the id
         // just determined — this section's own eager conversion above never
         // freezes *itself* (see `title_freeze`'s own docs), so this always
-        // runs regardless of `will_auto_generate_id`. See
+        // runs regardless of `will_auto_generate_id`. That eager conversion,
+        // when there was one, is what a later demand gets. See
         // `document::title_freeze` (issue #1110).
         //
         // The same three facts — this section won `id`, nothing shadows its
@@ -592,6 +598,10 @@ impl<'src> SectionBlock<'src> {
         {
             parser.set_ref_title_reftext(id, title_span);
             title_freeze::register_recomputable_title(parser, id, recomputable_title);
+
+            if let Some((resolution, freezable)) = converted_title {
+                title_freeze::register_converted_title(parser, id, resolution, freezable);
+            }
         }
 
         // A section carrying the `bibliography` style implicitly adds that
@@ -3948,6 +3958,64 @@ mod tests {
         let entry = catalog.entry("_section_title");
         assert!(entry.is_some());
         assert_eq!(entry.unwrap().reftext, Some("Section Title".to_string()));
+    }
+
+    // Each expected reference text in the four tests below is the link text
+    // Asciidoctor 2.0.26 gives a cross reference to the section.
+
+    #[test]
+    fn section_reftext_attribute_takes_the_reftext_substitutions() {
+        // An explicit reference text is source text: special characters,
+        // quotes, and replacements are applied before it is registered.
+        let document =
+            Parser::default().parse("[reftext=\"Ref *Text* & <x> (C)\"]\n== Section Title");
+
+        assert_eq!(
+            document
+                .catalog()
+                .entry("_section_title")
+                .unwrap()
+                .reftext
+                .as_deref(),
+            Some("Ref <strong>Text</strong> &amp; &lt;x&gt; &#169;")
+        );
+    }
+
+    #[test]
+    fn section_block_anchor_reftext_takes_the_reftext_substitutions() {
+        let document = Parser::default().parse("[[s1,Ref *Text* & <x> (C)]]\n== Section Title");
+
+        assert_eq!(
+            document.catalog().entry("s1").unwrap().reftext.as_deref(),
+            Some("Ref <strong>Text</strong> &amp; &lt;x&gt; &#169;")
+        );
+    }
+
+    #[test]
+    fn section_embedded_anchor_reftext_takes_the_reftext_substitutions() {
+        let document = Parser::default().parse("== Section Title [[s1,Ref *Text* & <x> (C)]]");
+
+        assert_eq!(
+            document.catalog().entry("s1").unwrap().reftext.as_deref(),
+            Some("Ref <strong>Text</strong> &amp; &lt;x&gt; &#169;")
+        );
+    }
+
+    #[test]
+    fn section_title_used_as_reftext_is_not_substituted_again() {
+        // With no explicit reference text the title names the section. It is
+        // rendered already, and escaping it again would break it.
+        let document = Parser::default().parse("== Section *Title* & <x> (C)");
+
+        assert_eq!(
+            document
+                .catalog()
+                .entry("_section_title_x")
+                .unwrap()
+                .reftext
+                .as_deref(),
+            Some("Section <strong>Title</strong> &amp; &lt;x&gt; &#169;")
+        );
     }
 
     /// A reftext in an anchor embedded at the end of a section title

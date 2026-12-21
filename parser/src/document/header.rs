@@ -3,7 +3,7 @@ use crate::{
     attributes::{Attrlist, AttrlistContext},
     blocks::metadata::{block_title_text, is_block_attrlist_body},
     content::{
-        Content, SubstitutionGroup, inline_builder, sanitize_title,
+        Content, SubstitutionGroup, apply_reftext_subs, inline_builder, sanitize_title,
         substitute_attributes_in_reftext,
     },
     document::{
@@ -426,9 +426,9 @@ impl<'src> Header<'src> {
                     // title is read, against the finished header; a title
                     // that an entry replaces is never read. So nothing in the
                     // title takes effect here: no `{counter:…}` advances, no
-                    // footnote is defined, and no anchor, image or link is
-                    // registered. `title` holds the attribute's value until
-                    // then, as a placeholder that only says a title was seen.
+                    // footnote is defined, and no image or link is cataloged.
+                    // `title` holds the attribute's value until then, as a
+                    // placeholder that only says a title was seen.
                     //
                     // The title line assigns the attribute whether or not it
                     // is locked, and leaves a lock in place (see
@@ -569,11 +569,10 @@ impl<'src> Header<'src> {
                 // which converts only the title the document ends up with.
                 // The title line is never built (see the title-line branch
                 // above), so nothing in it takes effect: a footnote is not
-                // defined, a `{counter:…}` does not advance again, an anchor,
-                // image or link is not registered, and a reference that is
-                // still missing raises no warning. So `= [[a]]Old` under
-                // `:doctitle: [[a]]New` raises no `DuplicateId` warning, and
-                // `<<a>>` names the new title.
+                // defined, a `{counter:…}` does not advance again, an image
+                // or link is not cataloged, and a reference that is still
+                // missing raises no warning. So `= image:old.png[]Old` under
+                // `:doctitle: image:new.png[]New` catalogs `new.png` alone.
                 replacement
             } else {
                 // A `:doctitle:` entry below the title that leaves the
@@ -607,14 +606,13 @@ impl<'src> Header<'src> {
                 // substitutions do not include macros.
                 //
                 // Being the title line's only build, this is also the only one
-                // to commit the title's deferred registrations (an anchor's
-                // `DuplicateId` check, an image's or link's catalog entry,
-                // replayed from the finished tree by
-                // `apply_macro_side_effects`; see
-                // `commit_title_side_effects`), so `= {project-name} [[dup]]`
-                // raises no spurious `DuplicateId` warning, and `=
-                // {project-name} image:pic.png[]` enters the document catalog
-                // once (#1132).
+                // to commit the title's deferred registrations (an image's or
+                // link's catalog entry, replayed from the finished tree by
+                // `apply_asset_side_effects`; see
+                // `commit_title_side_effects`), so `= {project-name}
+                // image:pic.png[]` enters the document catalog once (#1132).
+                // No build registers an anchor the title carries, as in
+                // Asciidoctor.
                 if !implicit_overridden_from_above && let Some(raw) = title_source {
                     let built = build_title(CowStr::from(raw.data()), raw, parser);
                     title = Some(built.content.rendered_owned());
@@ -697,9 +695,20 @@ impl<'src> Header<'src> {
         // the time it converts the reference. The header is parsed before the
         // body, so this ID registers ahead of any body anchor; a later
         // duplicate is ignored here and reported by the body parse.
+        //
+        // The two are not alike. The title is already rendered. An explicit
+        // reftext is source text however it was written — a `reftext`
+        // attribute or a `[[id,reftext]]` anchor above the title, or a
+        // `:reftext:` entry below it — so it takes the reftext substitutions
+        // here, as a block's or a section's does when it is registered (see
+        // `apply_reftext_subs`), and the catalog holds rendered text either
+        // way. A warning those substitutions raise is reported at the header,
+        // which holds every place the reftext can be written in the document.
         if let Some(doc_id) = id.as_deref() {
             let reftext = match &*parser.attribute_value("reftext") {
-                InterpretedValue::Value(reftext) if !reftext.is_empty() => Some(reftext.clone()),
+                InterpretedValue::Value(reftext) if !reftext.is_empty() => Some(
+                    apply_reftext_subs(reftext, source.trim_trailing_whitespace(), parser),
+                ),
                 _ => title.clone().filter(|title| !title.is_empty()),
             };
 
@@ -1896,10 +1905,11 @@ fn doctitle_attribute_value(location: Span<'_>, parser: &Parser) -> String {
 ///
 /// This builds and folds the tree exactly as [`SubstitutionGroup::apply`]
 /// does, but leaves committing what it found to
-/// [`commit_title_side_effects`]: until then, no anchor/image/link is
-/// registered into the document catalog, no
-/// `DuplicateId`/dangerous-link-scheme warning is raised, and no recognition
-/// diagnostic (`attribute-missing`, …) reaches `parser`'s warnings.
+/// [`commit_title_side_effects`]: until then, no image/link is registered into
+/// the document catalog, no dangerous-link-scheme warning is raised, and no
+/// recognition diagnostic (`attribute-missing`, …) reaches `parser`'s
+/// warnings. (An anchor's id is never committed at all — see that function's
+/// doc comment.)
 ///
 /// A `counter`/`counter2` directive's advance and a footnote's assigned
 /// number and catalog entry are not deferred that way:
@@ -1954,22 +1964,35 @@ fn build_title<'src>(
 
 /// Commits a [`build_title`] result as the document title's **authoritative**
 /// substitution: carries its recognition diagnostics onto `parser` (in the
-/// same order [`SubstitutionGroup::apply`] would) and replays its
-/// anchor/image/link recognition via [`apply_macro_side_effects`].
+/// same order [`SubstitutionGroup::apply`] would) and replays its image and
+/// link recognition via [`apply_asset_side_effects`].
 ///
 /// Titles are inline content, never verbatim, so — unlike
 /// [`SubstitutionGroup::apply`] — this has no callouts side effect to
 /// replay.
 ///
+/// # No id is registered
+///
+/// Unlike [`SubstitutionGroup::apply`], this registers none of the ids the
+/// title carries: an inline anchor (`[[a]]`, `anchor:a[]`, one in a footnote)
+/// or a `[#a]#…#` span stays out of the reference catalog, and so raises no
+/// `DuplicateId` warning against a body anchor of the same name. This mirrors
+/// Asciidoctor, which never catalogs them: its `parse_section_title` extracts
+/// only a *trailing* `[[id]]`, as the document ID (`Header::parse` registers
+/// that one itself), it never runs `catalog_inline_anchors` over the title,
+/// and converting the title builds the anchor without registering it. So in
+/// `= [[a]]T` followed by `<<a>>`, the reference is to an undefined id,
+/// rendered `[a]` and reported as a possible invalid reference.
+///
 /// Returns the committed build's [`Content`] for the header to keep.
 ///
 /// [`SubstitutionGroup::apply`]: crate::content::SubstitutionGroup::apply
-/// [`apply_macro_side_effects`]: crate::content::inline_builder::apply_macro_side_effects
+/// [`apply_asset_side_effects`]: crate::content::inline_builder::apply_asset_side_effects
 fn commit_title_side_effects<'src>(built: BuiltTitle<'src>, parser: &Parser) -> Content<'src> {
     parser.push_substitution_warnings(built.diagnostics);
 
     let content = built.content;
-    inline_builder::apply_macro_side_effects(content.inlines(), parser, content.original(), false);
+    inline_builder::apply_asset_side_effects(content.inlines(), parser, content.original());
     content
 }
 
@@ -2541,80 +2564,248 @@ mod tests {
         assert_eq!(missing, 2);
     }
 
-    #[test]
-    fn an_anchor_in_a_title_from_the_doctitle_attribute_is_registered_once() {
-        let doc = Parser::default().parse(":doctitle: [[aid]]Anchored\n\nBody.");
-
-        assert_eq!(doc.header().title(), Some(r#"<a id="aid"></a>Anchored"#));
-        assert!(doc.catalog().contains_id("aid"));
-        assert!(doc.warnings().next().is_none());
-    }
-
-    #[test]
-    fn a_title_line_that_a_doctitle_entry_replaces_registers_no_anchor() {
-        // Asciidoctor converts only the title the document ends up with, so
-        // the title line's title registers nothing once an entry below
-        // replaces it: the anchor that both titles carry is defined once, by
-        // the new title, and no warning is raised. The second source has a
-        // title line that resolves against the finished header.
-        for source in [
-            "= [[aid,Old]]Old\n:doctitle: [[aid,New]]New\n\n<<aid>>",
-            "= {x} [[aid,Old]]Old\n:x: Y\n:doctitle: [[aid,New]]New\n\n<<aid>>",
-        ] {
-            let doc = Parser::default().parse(source);
-
-            assert_eq!(
-                doc.header().title(),
-                Some(r#"<a id="aid"></a>New"#),
-                "source: {source:?}"
-            );
-            assert_eq!(
-                rendered_paragraphs(&doc),
-                [r##"<a href="#aid">New</a>"##],
-                "source: {source:?}"
-            );
-            assert!(doc.warnings().next().is_none(), "source: {source:?}");
-        }
-
-        // An anchor that only the replaced title carries is not defined, and
-        // a reference to it is reported, as in Asciidoctor.
-        let doc =
-            Parser::default().parse("= [[a1,Old]]Old\n:doctitle: [[a2,New]]New\n\n<<a1>> <<a2>>");
+    /// Asserts that the id `id`, which an inline anchor in `header`'s document
+    /// title carries, is not registered: a reference to it from the body
+    /// renders `[id]` and is reported as a possible invalid reference, and a
+    /// body anchor of the same name is its one definition, with no
+    /// duplicate-id warning. Both are Asciidoctor's behavior.
+    #[track_caller]
+    fn assert_title_registers_no_id(header: &str, id: &str) {
+        let doc = Parser::default().parse(&format!("{header}\n\n<<{id}>>"));
 
         assert_eq!(
             rendered_paragraphs(&doc),
-            [r##"<a href="#a1">[a1]</a> <a href="#a2">New</a>"##]
+            [format!(r##"<a href="#{id}">[{id}]</a>"##)],
+            "header: {header:?}"
         );
+        assert_eq!(
+            doc.warnings()
+                .map(|warning| warning.kind.clone())
+                .collect::<Vec<_>>(),
+            [WarningKind::PossibleInvalidReference {
+                target: id.to_owned()
+            }],
+            "header: {header:?}"
+        );
+
+        let doc = Parser::default().parse(&format!("{header}\n\n[[{id}]]b"));
+
+        assert_eq!(
+            rendered_paragraphs(&doc),
+            [format!(r#"<a id="{id}"></a>b"#)],
+            "header: {header:?}"
+        );
+        assert_eq!(
+            doc.catalog().ids().collect::<Vec<_>>(),
+            [id],
+            "header: {header:?}"
+        );
+        assert!(doc.warnings().next().is_none(), "header: {header:?}");
+    }
+
+    #[test]
+    fn an_anchor_in_the_document_title_is_not_registered() {
+        // Asciidoctor takes only a trailing `[[id]]` out of the document
+        // title, as the document ID, and converts the rest of the title
+        // without cataloging the anchors it finds. So a body anchor of the
+        // same name is no duplicate, and a reference to the title's anchor is
+        // to an undefined id. Each expectation is Asciidoctor's.
+        let doc = Parser::default().parse("= [[a]]T\n\n[[a]]body");
+
+        assert_eq!(doc.header().title(), Some(r#"<a id="a"></a>T"#));
+        assert_eq!(rendered_paragraphs(&doc), [r#"<a id="a"></a>body"#]);
+        assert_eq!(doc.catalog().ids().collect::<Vec<_>>(), ["a"]);
+        assert!(doc.warnings().next().is_none());
+
+        let doc = Parser::default().parse("= [[a]]T\n\nsee <<a>>");
+
+        assert_eq!(doc.header().title(), Some(r#"<a id="a"></a>T"#));
+        assert_eq!(rendered_paragraphs(&doc), [r##"see <a href="#a">[a]</a>"##]);
+        assert!(doc.catalog().is_empty());
 
         let kinds: Vec<_> = doc.warnings().map(|warning| &warning.kind).collect();
 
         assert_eq!(
             kinds,
             [&WarningKind::PossibleInvalidReference {
-                target: "a1".to_owned()
+                target: "a".to_owned()
             }]
         );
     }
 
     #[test]
-    fn a_title_line_that_stands_registers_its_anchor() {
-        // An entry below the title that leaves `doctitle` empty or unset
-        // replaces nothing, so the title line's anchor is defined.
-        for source in [
-            "= [[aid,Old]]Old\n\n<<aid>>",
-            "= [[aid,Old]]Old\n:!doctitle:\n\n<<aid>>",
-            "= [[aid,Old]]Old\n:doctitle: New\n:!doctitle:\n\n<<aid>>",
+    fn an_anchor_in_the_document_title_is_not_registered_whichever_title_stands() {
+        // Whichever title the document ends up with — the title line's,
+        // standing alone, after an entry below that leaves `doctitle` empty
+        // or unset, or referencing an attribute that the header defines
+        // later; or a title that a `:doctitle:` entry supplies, below, above
+        // or instead of the title line — its anchor is not registered, and
+        // neither is the anchor of a title line that an entry replaces. Each
+        // expectation is Asciidoctor's.
+        for (header, title) in [
+            ("= [[aid,Old]]Old", r#"<a id="aid"></a>Old"#),
+            ("= [[aid,Old]]Old\n:!doctitle:", r#"<a id="aid"></a>Old"#),
+            (
+                "= [[aid,Old]]Old\n:doctitle: New\n:!doctitle:",
+                r#"<a id="aid"></a>Old"#,
+            ),
+            ("= {x} [[aid,Old]]Old\n:x: Y", r#"Y <a id="aid"></a>Old"#),
+            (
+                "= [[aid,Old]]Old\n:doctitle: [[aid,New]]New",
+                r#"<a id="aid"></a>New"#,
+            ),
+            (
+                "= {x} [[aid,Old]]Old\n:x: Y\n:doctitle: [[aid,New]]New",
+                r#"<a id="aid"></a>New"#,
+            ),
+            (":doctitle: [[aid,New]]New", r#"<a id="aid"></a>New"#),
+            (
+                ":doctitle: [[aid,New]]New\n= [[aid,Old]]Old",
+                r#"<a id="aid"></a>New"#,
+            ),
         ] {
-            let doc = Parser::default().parse(source);
+            let doc = Parser::default().parse(header);
+
+            assert_eq!(doc.header().title(), Some(title), "header: {header:?}");
+
+            assert_title_registers_no_id(header, "aid");
+        }
+
+        // Anchors that the replaced title and the new one carry are both
+        // undefined, and each reference to them is reported.
+        let doc =
+            Parser::default().parse("= [[a1,Old]]Old\n:doctitle: [[a2,New]]New\n\n<<a1>> <<a2>>");
+
+        assert_eq!(
+            rendered_paragraphs(&doc),
+            [r##"<a href="#a1">[a1]</a> <a href="#a2">[a2]</a>"##]
+        );
+
+        let kinds: Vec<_> = doc.warnings().map(|warning| &warning.kind).collect();
+
+        assert_eq!(
+            kinds,
+            [
+                &WarningKind::PossibleInvalidReference {
+                    target: "a1".to_owned()
+                },
+                &WarningKind::PossibleInvalidReference {
+                    target: "a2".to_owned()
+                }
+            ]
+        );
+    }
+
+    #[test]
+    fn no_inline_id_in_the_document_title_is_registered() {
+        // An anchor short of the end of the title (and so not the document
+        // ID), the `anchor:` macro, an id-carrying `[#x]#…#` span and an
+        // anchor in a footnote's text all go unregistered alike. Each
+        // expectation is Asciidoctor's.
+        for (header, title) in [
+            ("= T [[x,Ref]]anch", r#"T <a id="x"></a>anch"#),
+            ("= anchor:x[Ref]T", r#"<a id="x"></a>T"#),
+            ("= [#x]#T#", r#"<span id="x">T</span>"#),
+            (
+                "= T footnote:[n [[x]]y]",
+                concat!(
+                    r#"T <sup class="footnote">[<a id="_footnoteref_1" class="footnote" "#,
+                    r##"href="#_footnotedef_1" title="View footnote.">1</a>]</sup>"##,
+                ),
+            ),
+        ] {
+            let doc = Parser::default().parse(header);
+
+            assert_eq!(doc.header().title(), Some(title), "header: {header:?}");
+
+            assert_title_registers_no_id(header, "x");
+        }
+    }
+
+    #[test]
+    fn the_document_title_catalogs_its_assets_but_not_its_anchor() {
+        // The image and link in the title are cataloged, as Asciidoctor
+        // catalogs them when it converts the title; its anchor is not.
+        let doc = Parser::default()
+            .with_catalog_assets(true)
+            .parse("= [[a]]T image:pic.png[] https://example.org[l]\n\n[[a]]b");
+
+        assert_eq!(
+            doc.header().title(),
+            Some(concat!(
+                r#"<a id="a"></a>T "#,
+                r#"<span class="image"><img src="pic.png" alt="pic"></span> "#,
+                r#"<a href="https://example.org">l</a>"#,
+            ))
+        );
+        assert_eq!(
+            doc.catalog()
+                .images()
+                .iter()
+                .map(|i| i.target.as_str())
+                .collect::<Vec<_>>(),
+            ["pic.png"]
+        );
+        assert_eq!(doc.catalog().links(), ["https://example.org"]);
+        assert_eq!(doc.catalog().ids().collect::<Vec<_>>(), ["a"]);
+        assert!(doc.warnings().next().is_none());
+    }
+
+    #[test]
+    fn a_title_line_that_a_doctitle_entry_replaces_catalogs_no_image() {
+        // Asciidoctor converts only the title the document ends up with, so
+        // the title line's title catalogs nothing once an entry below
+        // replaces it: only the new title's image is cataloged. The second
+        // source has a title line that resolves against the finished header.
+        // Each expectation is Asciidoctor's.
+        for source in [
+            "= image:old.png[]Old\n:doctitle: image:new.png[]New\n\nbody",
+            "= {x} image:old.png[]Old\n:x: Y\n:doctitle: image:new.png[]New\n\nbody",
+        ] {
+            let doc = Parser::default().with_catalog_assets(true).parse(source);
 
             assert_eq!(
                 doc.header().title(),
-                Some(r#"<a id="aid"></a>Old"#),
+                Some(r#"<span class="image"><img src="new.png" alt="new"></span>New"#),
                 "source: {source:?}"
             );
             assert_eq!(
-                rendered_paragraphs(&doc),
-                [r##"<a href="#aid">Old</a>"##],
+                doc.catalog()
+                    .images()
+                    .iter()
+                    .map(|i| i.target.as_str())
+                    .collect::<Vec<_>>(),
+                ["new.png"],
+                "source: {source:?}"
+            );
+            assert!(doc.warnings().next().is_none(), "source: {source:?}");
+        }
+    }
+
+    #[test]
+    fn a_title_line_that_stands_catalogs_its_image() {
+        // An entry below the title that leaves `doctitle` empty or unset
+        // replaces nothing, so the title line's image is cataloged. Each
+        // expectation is Asciidoctor's.
+        for source in [
+            "= image:old.png[]Old\n\nbody",
+            "= image:old.png[]Old\n:!doctitle:\n\nbody",
+            "= image:old.png[]Old\n:doctitle: New\n:!doctitle:\n\nbody",
+        ] {
+            let doc = Parser::default().with_catalog_assets(true).parse(source);
+
+            assert_eq!(
+                doc.header().title(),
+                Some(r#"<span class="image"><img src="old.png" alt="old"></span>Old"#),
+                "source: {source:?}"
+            );
+            assert_eq!(
+                doc.catalog()
+                    .images()
+                    .iter()
+                    .map(|i| i.target.as_str())
+                    .collect::<Vec<_>>(),
+                ["old.png"],
                 "source: {source:?}"
             );
             assert!(doc.warnings().next().is_none(), "source: {source:?}");
@@ -3511,15 +3702,17 @@ mod tests {
     }
 
     #[test]
-    fn title_with_anchor_and_image_sharing_a_later_defined_reference_registers_once() {
+    fn title_with_anchor_and_image_sharing_a_later_defined_reference_catalogs_the_image_once() {
         // Regression test for #1132: an implicit title referencing an
         // attribute defined later in the header used to be built twice, at
         // the title line (still unresolved) and again once the full header was
-        // known, and both builds committed their anchor/image/link
-        // registration, double-entering the document catalog and, for the
-        // shared `[[dup]]` anchor, priming a spurious second registration
-        // attempt. The title is built once now, once the header has been read,
-        // so the body's own `[[dup]]` is the *only* genuine duplicate.
+        // known, and both builds committed their image/link registration,
+        // double-entering the document catalog. The title is built once now,
+        // once the header has been read, so the image is cataloged once.
+        //
+        // The build does not register the title's `[[dup]]` anchor, so the
+        // body's own `[[dup]]` is its only definition and no duplicate. Each
+        // expectation is Asciidoctor's.
         let doc = Parser::default().with_catalog_assets(true).parse(
             "= {project-name} [[dup]] image:pic.png[]\n:project-name: ACME\n\n[[dup]]\ncontent",
         );
@@ -3540,14 +3733,8 @@ mod tests {
             ["pic.png"]
         );
 
-        let warnings: Vec<_> = doc.warnings().collect();
-        assert_eq!(warnings.len(), 1);
-        assert_eq!(
-            warnings.first().unwrap().kind,
-            WarningKind::DuplicateId {
-                id: "dup".to_string()
-            }
-        );
+        assert_eq!(doc.catalog().ids().collect::<Vec<_>>(), ["dup"]);
+        assert!(doc.warnings().next().is_none());
     }
 
     #[test]
@@ -4700,6 +4887,16 @@ mod tests {
 
         assert_eq!(doc.header().title(), Some("Title"));
         assert_eq!(doc.header().id(), Some("other"));
+
+        // An anchor earlier in the title that names the same ID registers
+        // nothing ahead of it, so a reference to the ID shows the title, as
+        // in Asciidoctor.
+        let doc = Parser::default().parse("= [[a]]T [[a]]\n\n<<a>>");
+
+        assert_eq!(doc.header().title(), Some(r#"<a id="a"></a>T"#));
+        assert_eq!(doc.header().id(), Some("a"));
+        assert_eq!(rendered_paragraphs(&doc), [r##"<a href="#a">T</a>"##]);
+        assert!(doc.warnings().next().is_none());
     }
 
     #[test]
@@ -6259,6 +6456,147 @@ mod tests {
             InterpretedValue::Value("Links and Stuff")
         );
         assert_eq!(rendered_paragraphs(&doc), vec!["Body."]);
+    }
+
+    /// The reference text the catalog holds for the document's own ID, which
+    /// is what a cross reference to that ID shows.
+    ///
+    /// Each expected reference text is the link text Asciidoctor 2.0.26 gives
+    /// `<<docid>>` in a document with the same header (and, where the
+    /// `reftext` attribute is checked too, what its API reports for
+    /// `doc.attributes['reftext']`).
+    mod document_id_reference_text {
+        use crate::tests::prelude::*;
+
+        fn docid_reftext(doc: &crate::Document) -> Option<String> {
+            doc.catalog().entry("docid").unwrap().reftext.clone()
+        }
+
+        #[test]
+        fn reftext_attribute_takes_the_reftext_substitutions() {
+            // An explicit reference text is source text: special characters,
+            // quotes, and replacements are applied before it is registered.
+            // The `reftext` attribute keeps the value as written.
+            let doc = Parser::default()
+                .parse("[#docid,reftext=\"Ref *Text* & <x>\"]\n= Doc *Title*\n\nsee <<docid>>");
+
+            assert_eq!(
+                doc.attribute_value("reftext"),
+                InterpretedValue::Value("Ref *Text* & <x>")
+            );
+
+            assert_eq!(
+                docid_reftext(&doc).as_deref(),
+                Some("Ref <strong>Text</strong> &amp; &lt;x&gt;")
+            );
+        }
+
+        #[test]
+        fn block_anchor_reftext_takes_the_reftext_substitutions() {
+            let doc = Parser::default()
+                .parse("[[docid,Ref *Text* & <x> (C)]]\n= Doc *Title*\n\nsee <<docid>>");
+
+            assert_eq!(
+                doc.attribute_value("reftext"),
+                InterpretedValue::Value("Ref *Text* & <x> (C)")
+            );
+
+            assert_eq!(
+                docid_reftext(&doc).as_deref(),
+                Some("Ref <strong>Text</strong> &amp; &lt;x&gt; &#169;")
+            );
+        }
+
+        #[test]
+        fn reftext_attribute_entry_takes_the_reftext_substitutions() {
+            // The header substitutions have already escaped the special
+            // characters of an attribute entry's value. They are not escaped
+            // a second time.
+            let doc = Parser::default()
+                .parse("[#docid]\n= Doc *Title*\n:reftext: Ref *Text* & <x>\n\nsee <<docid>>");
+
+            assert_eq!(
+                doc.attribute_value("reftext"),
+                InterpretedValue::Value("Ref *Text* &amp; &lt;x&gt;")
+            );
+
+            assert_eq!(
+                docid_reftext(&doc).as_deref(),
+                Some("Ref <strong>Text</strong> &amp; &lt;x&gt;")
+            );
+        }
+
+        #[test]
+        fn reftext_attribute_entry_wins_over_block_attribute() {
+            // The entry below the title replaces the value the block attribute
+            // above it set, and is substituted the same way.
+            let doc = Parser::default().parse(concat!(
+                "[#docid,reftext=\"Block *Attr* & <a>\"]\n",
+                "= Doc *Title*\n",
+                ":reftext: Entry *Value* & <e>\n",
+                "\n",
+                "see <<docid>>",
+            ));
+
+            assert_eq!(
+                docid_reftext(&doc).as_deref(),
+                Some("Entry <strong>Value</strong> &amp; &lt;e&gt;")
+            );
+        }
+
+        #[test]
+        fn title_is_registered_as_rendered() {
+            // With no explicit reference text the title names the document. It
+            // is rendered already, and escaping it again would break it.
+            let doc = Parser::default().parse("[#docid]\n= Doc *Title* & <x>\n\nsee <<docid>>");
+
+            assert_eq!(
+                docid_reftext(&doc).as_deref(),
+                Some("Doc <strong>Title</strong> &amp; &lt;x&gt;")
+            );
+
+            // An empty `reftext` names nothing, so the title still does.
+            let doc =
+                Parser::default().parse("[#docid,reftext=\"\"]\n= Doc *Title*\n\nsee <<docid>>");
+
+            assert_eq!(
+                docid_reftext(&doc).as_deref(),
+                Some("Doc <strong>Title</strong>")
+            );
+        }
+
+        #[test]
+        fn substituting_the_reftext_reports_a_missing_attribute_once() {
+            // The attribute list reports the missing attribute where it is
+            // written. Substituting the reference text parses the attributed
+            // quote's own attribute list, which names it again at an offset
+            // into the reference text; that second report is discarded.
+            let doc = Parser::default()
+                .with_intrinsic_attribute(
+                    "attribute-missing",
+                    "warn",
+                    ModificationContext::Anywhere,
+                )
+                .parse("[#docid,reftext=\"Ref [.{missing}]#styled#\"]\n= Doc\n\nsee <<docid>>");
+
+            assert_eq!(
+                docid_reftext(&doc).as_deref(),
+                Some(r#"Ref <span class="{missing}">styled</span>"#)
+            );
+
+            let warnings: Vec<_> = doc.warnings().collect();
+
+            assert_eq!(warnings.len(), 1);
+
+            assert_eq!(
+                warnings[0].kind,
+                WarningKind::SkippingReferenceToMissingAttribute {
+                    name: "missing".to_string()
+                }
+            );
+
+            assert_eq!(warnings[0].location.line(), 1);
+        }
     }
 
     #[test]
