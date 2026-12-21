@@ -694,7 +694,7 @@ fn structural_anchor_reftext<'src>(
 /// [`SubstitutionGroup::apply`](crate::content::SubstitutionGroup) calls this
 /// once per content, from the tree it just built. A table's header cells are
 /// the one exception: that call registers nothing for them, and the table
-/// calls this again for each, from its stored tree, once the rest of the
+/// calls this again for each, from a copy of its tree, once the rest of the
 /// table has been read (see [`CatalogedAnchors::Leading`]).
 ///
 /// `source` is the whole original content span being processed, used — like
