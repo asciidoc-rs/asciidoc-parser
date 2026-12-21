@@ -1,7 +1,10 @@
 use crate::{
     HasSpan, Parser,
     attributes::Attrlist,
-    content::{Content, Passthrough, SubstitutionStep, inline_builder::source_has_callouts},
+    content::{
+        Content, Passthrough, SubstitutionStep,
+        inline_builder::{CatalogedAnchors, leading_anchor, source_has_callouts},
+    },
     document::RefType,
     inlines::InlineNode,
     warnings::{Warning, WarningKind},
@@ -299,14 +302,30 @@ impl SubstitutionGroup {
         parser: &Parser,
         attrlist: Option<&Attrlist<'src>>,
     ) {
-        self.apply_inner(content, parser, attrlist, None);
+        self.apply_inner(content, parser, attrlist, None, CatalogedAnchors::All);
+    }
+
+    /// [`apply`](Self::apply) for a content that catalogs only some of its
+    /// inline anchors, as `cataloged` says: a list item's own text, or a
+    /// paragraph Asciidoctor reads from indented lines (see
+    /// [`CatalogedAnchors`]).
+    pub(crate) fn apply_cataloging<'src>(
+        &self,
+        content: &mut Content<'src>,
+        parser: &Parser,
+        attrlist: Option<&Attrlist<'src>>,
+        cataloged: CatalogedAnchors,
+    ) {
+        self.apply_inner(content, parser, attrlist, None, cataloged);
     }
 
     /// [`apply`](Self::apply) for a description-list **term**, which is the one
     /// content with a registration rule of its own: a leading `[[id]]` /
     /// `[[id,reftext]]` at the very start of the term is registered with the
     /// **rest of the term** as its default reference text, so `[[cpu]]CPU::`
-    /// makes `<<cpu>>` display *CPU*.
+    /// makes `<<cpu>>` display *CPU*. No other inline anchor in a term is
+    /// cataloged, as in Asciidoctor, which catalogs a term's anchors only by
+    /// that rule (`parse_list_item`).
     ///
     /// That rule cannot live in
     /// [`apply_ref_side_effects`](crate::content::inline_builder): a leading
@@ -314,15 +333,21 @@ impl SubstitutionGroup {
     /// fact about the caller, not about the node. So the term passes its
     /// warnings list here, the rule runs between the tree build and the replay
     /// — the one point where the tree exists and nothing has registered from it
-    /// yet — and the replay is then told the anchor is already registered, so
-    /// it does not raise a second duplicate-id warning for it.
+    /// yet — and the replay then registers none of the term's anchors
+    /// ([`CatalogedAnchors::Nothing`]).
     pub(crate) fn apply_to_description_list_term<'src>(
         &self,
         content: &mut Content<'src>,
         parser: &Parser,
         warnings: &mut Vec<Warning<'src>>,
     ) {
-        self.apply_inner(content, parser, None, Some(warnings));
+        self.apply_inner(
+            content,
+            parser,
+            None,
+            Some(warnings),
+            CatalogedAnchors::Nothing,
+        );
     }
 
     fn apply_inner<'src>(
@@ -331,6 +356,7 @@ impl SubstitutionGroup {
         parser: &Parser,
         attrlist: Option<&Attrlist<'src>>,
         term_warnings: Option<&mut Vec<Warning<'src>>>,
+        cataloged: CatalogedAnchors,
     ) {
         // The pre-substitution value the build is seeded from.
         //
@@ -444,17 +470,16 @@ impl SubstitutionGroup {
             //
             // A description-list term's own leading-anchor rule runs first,
             // between the build and the replay — see
-            // `apply_to_description_list_term`. Every other content passes
-            // `false`: it has no anchor registered ahead of the replay.
-            let leading_anchor_registered = term_warnings.is_some_and(|warnings| {
-                Self::register_term_leading_anchor(&tree, parser, content, warnings)
-            });
+            // `apply_to_description_list_term`.
+            if let Some(warnings) = term_warnings {
+                Self::register_term_leading_anchor(&tree, parser, content, warnings);
+            }
 
             crate::content::inline_builder::apply_macro_side_effects(
                 &tree,
                 parser,
                 content.original(),
-                leading_anchor_registered,
+                cataloged,
             );
 
             // The callouts step's own registration, replayed the same way. It
@@ -495,38 +520,35 @@ impl SubstitutionGroup {
     }
 
     /// Registers a description-list term's leading inline anchor, from the
-    /// term's own tree, and answers whether it did.
+    /// term's own tree.
     ///
-    /// The rule mirrors what the term used to read out of its half-substituted
-    /// string with a regex: the anchor must be the term's **first** node and
-    /// must start at the term's own first byte, and its reference text is its
-    /// own `[[id,reftext]]` text when it has one, or else the **rest of the
-    /// term**, trimmed.
+    /// The anchor is the one [`leading_anchor`] finds: the tree's first node,
+    /// spelled `[[id]]` / `[[id,reftext]]` at the term's own first byte, as
+    /// Asciidoctor's `LeadingInlineAnchorRx` requires (an `anchor:id[]` macro
+    /// there is not cataloged). That is "at the start of the term" because a
+    /// term's own source begins at its first non-space character. There is no
+    /// [`is_bibliography`](crate::inlines::Anchor) check: a bibliography anchor
+    /// cannot lead a term, since a bibliography list item's principal text is
+    /// never parsed as one.
     ///
-    /// Reading "the rest of the term" from the tree rather than from that
-    /// string is one deliberate difference. The regex ran *before* the macros
-    /// step, so a term whose remainder held a macro registered the macro's
-    /// **source** as its reference text (`[[x]]image:a.png[]Term` registered
+    /// Its reference text is its own `[[id,reftext]]` text when it has one, or
+    /// else the **rest of the term**, trimmed.
+    ///
+    /// Reading "the rest of the term" from the tree rather than from the term's
+    /// half-substituted string, as a regex once did, is one deliberate
+    /// difference. The regex ran *before* the macros step, so a term whose
+    /// remainder held a macro registered the macro's **source** as its
+    /// reference text (`[[x]]image:a.png[]Term` registered
     /// `image:a.png[]Term`); the fold of the same nodes gives the rendering
     /// instead, which is what every other reference text is.
-    ///
-    /// Being the tree's **first** node is the whole of "at the start of the
-    /// term": that is what the regex's `^` anchor said, and the two agree
-    /// because a term's own source begins at its first non-space character.
-    /// There is deliberately no second test of the node's byte offset, and no
-    /// [`is_bibliography`](crate::inlines::Anchor) check either — a
-    /// bibliography anchor registers under its own
-    /// [`RefType`] from its own earlier pass, but it cannot lead a term in the
-    /// first place, since a bibliography list item's principal text is never
-    /// parsed as one. Both would be branches no input can take.
     fn register_term_leading_anchor<'src>(
         tree: &[InlineNode<'src>],
         parser: &Parser,
         content: &Content<'src>,
         warnings: &mut Vec<Warning<'src>>,
-    ) -> bool {
-        let Some(InlineNode::Anchor(anchor)) = tree.first() else {
-            return false;
+    ) {
+        let Some(anchor) = leading_anchor(tree, content.original()) else {
+            return;
         };
 
         let reftext = match &anchor.reftext {
@@ -558,8 +580,6 @@ impl SubstitutionGroup {
                 },
             ));
         }
-
-        true
     }
 
     /// Applies any block style masquerade and `subs` attribute override from

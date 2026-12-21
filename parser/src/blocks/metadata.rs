@@ -23,7 +23,16 @@ pub(crate) enum FollowsMarker {
 
     /// A list item marker. Lines after the first are the item's wrapped text,
     /// which loses the indent those lines share.
-    ListMarker,
+    ListMarker {
+        /// Whether an inline anchor that leads the text is cataloged, as
+        /// Asciidoctor catalogs one that leads an outline, ordered or callout
+        /// list item's text, but not a checklist item's, a bibliography
+        /// entry's or a description-list item's (see
+        /// [`CatalogedAnchors::ListItemText`]).
+        ///
+        /// [`CatalogedAnchors::ListItemText`]: crate::content::inline_builder::CatalogedAnchors::ListItemText
+        catalogs_leading_anchor: bool,
+    },
 
     /// An admonition label (`NOTE:` and the like). The paragraph's later lines
     /// keep their indent, as Asciidoctor reads them unchanged.
