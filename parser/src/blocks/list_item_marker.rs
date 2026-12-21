@@ -4,7 +4,6 @@ use regex::Regex;
 
 use crate::{
     HasSpan, Parser, Span,
-    attributes::element_attribute::SplicedValueEscaping,
     content::{Content, SubstitutionGroup, SubstitutionStep, apply_attributes},
     span::MatchedItem,
     warnings::Warning,
@@ -227,10 +226,10 @@ impl<'src> ListItemMarker<'src> {
         // determining if this is a valid definition list
         // marker.
         if keep {
-            apply_attributes(&mut term, parser, SplicedValueEscaping::Verbatim);
+            apply_attributes(&mut term, parser);
         } else {
             let checkpoint = parser.look_ahead_checkpoint();
-            apply_attributes(&mut term, parser, SplicedValueEscaping::Verbatim);
+            apply_attributes(&mut term, parser);
             parser.roll_back_look_ahead(checkpoint);
         }
 

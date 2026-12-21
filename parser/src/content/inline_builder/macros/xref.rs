@@ -14,7 +14,7 @@ use super::{
 use crate::{
     Parser, Span,
     attributes::{
-        Attrlist,
+        Attrlist, AttrlistContext,
         element_attribute::{MASKED_PIECE_PLACEHOLDER_END, MASKED_PIECE_PLACEHOLDER_START},
     },
     content::{
@@ -571,7 +571,7 @@ fn attrlist_text_carries_its_opaque_pieces(
 
     let (tokened, _carried) = tokened_text(&raw_text.replace('\n', " "), text_range, nodes, pieces);
 
-    let attrlist = Attrlist::parse_tokened(Span::new(&tokened), parser)
+    let attrlist = Attrlist::parse_substituted(Span::new(&tokened), parser, AttrlistContext::Macro)
         .item
         .item;
 
@@ -776,9 +776,10 @@ fn xref_macro_text<'src>(
         let (normalized, carried) =
             tokened_text(&raw_text.replace('\n', " "), &text_range, nodes, pieces);
 
-        let attrlist = Attrlist::parse_tokened(Span::new(&normalized), parser)
-            .item
-            .item;
+        let attrlist =
+            Attrlist::parse_substituted(Span::new(&normalized), parser, AttrlistContext::Macro)
+                .item
+                .item;
 
         let first = attrlist.nth_attribute(1).map(|a| a.value().to_string());
 

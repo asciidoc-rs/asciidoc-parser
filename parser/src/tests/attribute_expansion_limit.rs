@@ -219,11 +219,25 @@ fn an_attribute_list_reference_is_charged_through_the_string_pipeline() {
 
 #[test]
 fn a_warning_lost_inside_an_inline_build_is_still_reported() {
-    // Under `subs=macros` the attributes step does not run, so the link's
-    // attribute list (an attribute list because of the `,role=x`) expands
-    // `{t}` itself, from inside the inline build, whose incidental warnings
-    // are discarded. The document still says the limit was reached, at its
-    // own start.
+    // Under `subs=quotes` the attributes step does not run, so the quoted
+    // text's attribute list expands `{t}` itself (as Asciidoctor's
+    // `parse_quoted_text_attributes` does), from inside the inline build,
+    // whose incidental warnings are discarded. The document still says the
+    // limit was reached, at its own start.
+    let doc = parser_with_limit("0").parse(":t: Text\n\n[subs=quotes]\n[.{t}]#hi#");
+
+    assert_eq!(
+        rendered_paragraphs(&doc),
+        [r#"<span class="{t}">hi</span>"#]
+    );
+    assert_eq!(expansion_warnings(&doc), [(0, 0)]);
+}
+
+#[test]
+fn an_inline_macro_attribute_list_spends_nothing_of_its_own() {
+    // Under `subs=macros` the attributes step does not run, and an inline
+    // macro's attribute list substitutes nothing of its own (Asciidoctor
+    // 2.0.26 renders `{t}` here), so there is no expansion to refuse.
     let doc = parser_with_limit("0")
         .parse(":t: Text\n\n[subs=macros]\nlink:https://example.com[{t},role=x]");
 
@@ -231,7 +245,7 @@ fn a_warning_lost_inside_an_inline_build_is_still_reported() {
         rendered_paragraphs(&doc),
         [r#"<a href="https://example.com" class="x">{t}</a>"#]
     );
-    assert_eq!(expansion_warnings(&doc), [(0, 0)]);
+    assert!(expansion_warnings(&doc).is_empty());
 }
 
 /// Where each
