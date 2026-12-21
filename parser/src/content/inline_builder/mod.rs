@@ -409,7 +409,9 @@
 //! Callouts are a sibling of that call rather than
 //! one of the three, registered by [`apply_callout_side_effects`] instead,
 //! since callouts are recognized in verbatim content, where the macros step
-//! does not run at all.
+//! does not run at all. The document title replays only the image and link
+//! share, [`apply_asset_side_effects`], since Asciidoctor never registers an
+//! id written in it.
 //!
 //! # A note on quote nesting
 //!
@@ -450,10 +452,10 @@ pub(crate) use callouts::{apply_callout_side_effects, source_has_callouts};
 use char_replacements::apply_character_replacements;
 pub(crate) use fold::{fold_deferring_xrefs, fold_html, fold_reference_text};
 use footnotes::apply_footnotes;
-pub(crate) use macros::apply_macro_side_effects;
 #[cfg(test)]
 pub(crate) use macros::level_may_have_macros;
 use macros::{ComputedSpecials, apply_macros};
+pub(crate) use macros::{apply_asset_side_effects, apply_macro_side_effects};
 use passthrough_step::apply_passthroughs;
 use post_replacements::apply_post_replacements;
 use quotes::apply_quotes;
