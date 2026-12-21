@@ -5,5 +5,7 @@ similar. It generates [Codecov]-compatible coverage results by reading
 Rust code containing special markers describing what parts of the
 specification it covers.
 
-Please consider this very early proof-of-concept quality code and
-excuse the many shortcuts taken herein.
+CI's "Generate spec coverage" job runs it on every pull request and
+uploads the output to Codecov. The paths are hard-coded relative to this
+directory, so run it from here with `cargo run`; it prints the report to
+standard output. It is written for this repository only.
