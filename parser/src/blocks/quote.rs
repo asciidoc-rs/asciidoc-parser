@@ -874,11 +874,17 @@ fn non_empty(span: Span<'_>) -> Option<Span<'_>> {
     if span.is_empty() { None } else { Some(span) }
 }
 
+/// Returns `line` without its trailing whitespace, as Asciidoctor's reader
+/// leaves it. A no-break space, or any other whitespace outside ASCII, is text.
+fn trim_line_end(line: &str) -> &str {
+    Span::new(line).trim_trailing_whitespace().data()
+}
+
 /// Reports whether `line` is an attribution line: `--`, a space or tab, and
 /// then some text. (Trailing whitespace is not text, as Asciidoctor's reader
 /// drops it.)
 fn is_attribution_line(line: &str) -> bool {
-    line.trim_end()
+    trim_line_end(line)
         .strip_prefix("--")
         .is_some_and(|rest| rest.starts_with([' ', '\t']))
 }
@@ -903,7 +909,7 @@ fn split_quoted_paragraph(data: &str) -> Option<(&str, Range<usize>)> {
             line_end = start.saturating_sub(1);
             (start, line)
         })
-        .filter(|(_, line)| !line.trim_end().is_empty() && !is_comment_line(line));
+        .filter(|(_, line)| !trim_line_end(line).is_empty() && !is_comment_line(line));
 
     let ((attribution_start, attribution), (last_start, last_quoted)) = lines
         .next()
@@ -911,7 +917,7 @@ fn split_quoted_paragraph(data: &str) -> Option<(&str, Range<usize>)> {
         .zip(lines.next())?;
 
     let inner = data
-        .split_at(last_start + last_quoted.trim_end().len())
+        .split_at(last_start + trim_line_end(last_quoted).len())
         .0
         .strip_prefix('"')
         .and_then(|s| s.strip_suffix('"'))
@@ -940,7 +946,7 @@ fn quoted_lines(inner: &str) -> Vec<&str> {
         .flat_map(|above| above.split('\n'))
         .enumerate()
         .filter(|(index, line)| *index == 0 || !is_comment_line(line))
-        .map(|(_, line)| line.trim_end())
+        .map(|(_, line)| trim_line_end(line))
         .chain([last])
         .collect()
 }
@@ -1407,6 +1413,11 @@ mod tests {
                 "\"Be brief.\"\n-- Ann\n-- Bob",
                 "\"Be brief.\"&#8201;&#8212;&#8201;Ann&#8201;&#8212;&#8201;Bob",
             ),
+            // A no-break space is text, so it comes after the closing quote.
+            (
+                "\"Be brief.\"\u{a0}\n-- Ann",
+                "\"Be brief.\"\u{a0}&#8201;&#8212;&#8201;Ann",
+            ),
         ] {
             let block = parse_one(source);
             assert_eq!(block.raw_context().deref(), "paragraph", "{source:?}");
@@ -1443,6 +1454,8 @@ mod tests {
             ("\"a\n/// c\nb\"\n-- Ann", "a\n/// c\nb"),
             ("\"// a\nb\"\n-- Ann", "// a\nb"),
             ("\"a  \nb \"\n-- Ann", "a\nb "),
+            // A no-break space is text, not trailing whitespace.
+            ("\"a\u{a0}\nb\"\n-- Ann", "a\u{a0}\nb"),
         ] {
             let block = parse_one(source);
             let quote = as_quote(&block);
