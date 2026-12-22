@@ -992,6 +992,13 @@ pub(crate) fn cataloged_anchors(text: &str, cataloged: CatalogedAnchors) -> Vec<
 
 /// Every anchor [`INLINE_ANCHOR_SCAN`] finds in `text`.
 fn scanned_anchors(text: &str) -> Vec<CatalogedAnchor> {
+    // A pre-check, which spares most contents the scan: the pattern starts
+    // with a character class, which the regex engine cannot search for as
+    // quickly as a literal.
+    if !text.contains("[[") && !text.contains("anchor:") {
+        return vec![];
+    }
+
     INLINE_ANCHOR_SCAN
         .captures_iter(text)
         .map(|caps| {
