@@ -79,9 +79,10 @@
 //! - A heading whose ID was generated from its title was converted while the
 //!   document was parsed, before any reference in the body.
 //!
-//! A forward reference in such a heading is the one deliberate departure:
-//! Asciidoctor cannot resolve it yet, and keeps its brackets, where this pass
-//! resolves it (see [`title_freeze`](super::title_freeze)).
+//! A forward reference in such a heading is a deliberate departure: Asciidoctor
+//! cannot resolve it yet, and keeps its brackets, where this pass resolves it
+//! (see [`title_freeze`](super::title_freeze)). So is a natural reference in a
+//! title (see `TitlePass::convert_targets`).
 
 use std::collections::HashMap;
 
@@ -689,6 +690,11 @@ impl<'a> TitlePass<'a> {
     /// letter in it) makes Asciidoctor compare it with every element's
     /// reference text. The first one therefore converts every title, before
     /// any is needed for link text.
+    ///
+    /// Asciidoctor does the same on meeting a natural reference in a title,
+    /// in the middle of converting that title, so that others keep `[id]` for
+    /// their references. That is deliberately not copied: a title's natural
+    /// reference converts only its own target.
     fn convert_targets(&mut self, content: &Content<'_>) {
         let Some(deferred) = content.deferred_parts() else {
             return;
