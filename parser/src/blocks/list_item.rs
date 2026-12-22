@@ -772,10 +772,11 @@ impl<'src> ListItem<'src> {
                         // A block attribute line or block anchor ends a
                         // description list, and decorates the new list that the
                         // term starts (see `ListBlock::parse_inside_list`), so
-                        // leave it there. In any other list it decorates
+                        // leave it there. In any other list, or if a list
+                        // continuation attaches it to this item, it decorates
                         // nothing.
                         let attribute_line = match continued_marker {
-                            ListItemMarker::DefinedTerm { .. } => {
+                            ListItemMarker::DefinedTerm { .. } if !continuation_active => {
                                 first_block_attribute_line(next, ext_block_start)
                             }
                             _ => None,

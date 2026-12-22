@@ -1311,7 +1311,12 @@ mod attribute_line_above_a_later_description_list_term {
     #[test]
     fn attached_by_a_list_continuation() {
         // The line is the item's, and decorates nothing there.
-        for source in ["a:: b\n+\n[#x]\nc:: d", "a:: b\n+\n[[]]\nc:: d"] {
+        for source in [
+            "a:: b\n+\n[#x]\nc:: d",
+            "a:: b\n+\n[[]]\nc:: d",
+            "a:: b\n+\n[#x]\n\nc:: d",
+            "a:: b\n+\n[[x]]\n\n\nc:: d",
+        ] {
             let doc = assert_catalog(source, &[], &[]);
             assert_eq!(
                 outline(&doc),
