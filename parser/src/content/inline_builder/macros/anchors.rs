@@ -13,7 +13,7 @@ use super::{
 use crate::{
     HasSpan, Parser, Span,
     content::inline_builder::{
-        fold_html,
+        fold_html, line_map,
         quotes::{
             LevelContext, LevelSlicer, Piece, SPAN_PLACEHOLDER, build_match_string, emit_range,
             range_overlaps_synthesized, single_text_value, source_slice, text_slice,
@@ -208,18 +208,28 @@ static INLINE_ANCHOR_SCAN: LazyLock<Regex> = LazyLock::new(|| {
 ///   if one is. One that came from a reference is located at the reference,
 ///   where none is. So `b {a} [[x,Right]]`, where `:a: [[x,Wrong]]v`, registers
 ///   `x` with the reference text `Right`, as Asciidoctor does.
-/// - Otherwise (lines that lost their indent, a comment line dropped from a
-///   paragraph, a CRLF source) every tree anchor is located at the whole
-///   content, which does not say where it came from. Then each tree anchor
-///   stands for the next anchor spelled with its id, in order, and once those
-///   run out the rest are not registered. That still keeps `[[a]]x {a}` from
-///   registering `a` twice. But when a reference brings in an anchor with the
-///   same id as one spelled after it, it is the reference's anchor that is
-///   registered, which only a verbatim text can tell apart.
+/// - So it is when the text's lines line up with the source's, one by one (see
+///   [`line_map`]): lines that lost a comment line between them, lines that
+///   lost their indent, or the lines of a CRLF source. The tree built from such
+///   a text locates each node on the source line it was read from, so each
+///   anchor the text spells is keyed by where that same mapping puts it. An
+///   anchor written on a dropped comment line is not in the text, so it is not
+///   spelled at all, as Asciidoctor does not scan that line either.
+/// - Otherwise every tree anchor is located at the whole content, which does
+///   not say where it came from: a text of one line that is not its source's
+///   own (one that lost its indent or an escape, or whose source runs on over a
+///   comment line below it), whose single line [`line_map`] does not line up.
+///   Then each tree anchor stands for the next anchor spelled with its id, in
+///   order, and once those run out the rest are not registered. That still
+///   keeps `[[a]]x {a}` from registering `a` twice. But when a reference brings
+///   in an anchor with the same id as one spelled after it, it is the
+///   reference's anchor that is registered, which only a located text can tell
+///   apart.
 #[derive(Debug)]
 pub(crate) enum SpelledAnchors {
-    /// A verbatim text: the id of each anchor it spells, by the absolute byte
-    /// offset in the document source where the anchor starts.
+    /// A text whose tree locates its nodes where they were read: the id of
+    /// each anchor it spells, by the absolute byte offset in the document
+    /// source where the anchor starts.
     Located(HashMap<usize, String>),
 
     /// Any other text: the number of anchors it spells with each id.
@@ -245,30 +255,33 @@ impl SpelledAnchors {
     /// anchor in the tree, so unlike Asciidoctor this crate does not catalog
     /// it.
     pub(crate) fn scan(text: &str, source: Span<'_>) -> Self {
-        let mut anchors = Vec::new();
-
         // A pre-check, which spares most contents the scan.
-        if text.contains("[[") || text.contains("anchor:") {
-            for caps in INLINE_ANCHOR_SCAN.captures_iter(text) {
-                // `unwrap` is safe on both: one alternative matches, and each
-                // has its anchor and its id groups.
-                #[allow(clippy::unwrap_used)]
-                let (anchor, id) = (
-                    caps.get(1).or_else(|| caps.get(3)).unwrap(),
-                    caps.get(2).or_else(|| caps.get(4)).unwrap(),
-                );
-
-                anchors.push((anchor.start(), id.as_str().to_owned()));
-            }
+        if !text.contains("[[") && !text.contains("anchor:") {
+            return Self::default();
         }
 
-        if text == source.data() {
-            Self::Located(
-                anchors
-                    .into_iter()
-                    .map(|(start, id)| (source.byte_offset() + start, id))
-                    .collect(),
-            )
+        let mut anchors = Vec::new();
+
+        for caps in INLINE_ANCHOR_SCAN.captures_iter(text) {
+            // `unwrap` is safe on both: one alternative matches, and each has
+            // its anchor and its id groups.
+            #[allow(clippy::unwrap_used)]
+            let (anchor, id) = (
+                caps.get(1).or_else(|| caps.get(3)).unwrap(),
+                caps.get(2).or_else(|| caps.get(4)).unwrap(),
+            );
+
+            anchors.push((anchor.start(), id.as_str().to_owned()));
+        }
+
+        // Where in the source the tree locates a node read at an offset of
+        // the text: at the same offset, if the text is the source; on the same
+        // line, if their lines line up, as the build lays such a text down
+        // line by line; and nowhere it can say, for any other text.
+        let lines = if text == source.data() {
+            None
+        } else if let Some(lines) = line_map::line_up(text, source.data()) {
+            Some(lines)
         } else {
             let mut counts: HashMap<String, usize> = HashMap::new();
 
@@ -276,14 +289,27 @@ impl SpelledAnchors {
                 *counts.entry(id).or_default() += 1;
             }
 
-            Self::Counted(counts)
-        }
+            return Self::Counted(counts);
+        };
+
+        Self::Located(
+            anchors
+                .into_iter()
+                .map(|(start, id)| {
+                    let start = lines
+                        .as_deref()
+                        .map_or(start, |lines| line_map::source_offset(lines, start));
+
+                    (source.byte_offset() + start, id)
+                })
+                .collect(),
+        )
     }
 
     /// Takes the spelled anchor that `anchor`, a node of the tree built from
     /// the text, stands for, reporting whether there was one to take.
     ///
-    /// In a verbatim text, that is the one spelled where `anchor`'s location
+    /// In a located text, that is the one spelled where `anchor`'s location
     /// starts. Nothing else in the tree is an anchor located at the first byte
     /// of one the text spells, so no id has to be compared.
     fn take(&mut self, anchor: &Anchor<'_>) -> bool {
@@ -1061,10 +1087,9 @@ impl<'a, 'src> RefWalk<'a, 'src> {
 /// one whose own text drops the line feed (an image's alt text, an index
 /// term's terms). It does so even where the content's text is not a slice of
 /// its source (a CRLF source, lines that lost a comment line or their indent),
-/// whose lines map onto their source one by one (see
-/// [`line_map`](super::super::line_map)), so that a node read across a line
-/// break is located across it too. A container's nested nodes are walked
-/// before this is asked of it.
+/// whose lines map onto their source one by one (see [`line_map`]), so that a
+/// node read across a line break is located across it too. A container's
+/// nested nodes are walked before this is asked of it.
 fn holds_line_feed(node: &InlineNode<'_>) -> bool {
     node.span().data().contains('\n')
 }
@@ -2726,11 +2751,11 @@ mod tests {
         below_first_line: true,
     };
 
-    /// The anchors a scan finds in `text`, read verbatim from `source`, by
-    /// where each starts.
+    /// The anchors a scan finds in `text`, read from `source`, by where each
+    /// starts in the document.
     fn located(text: &str, source: Span<'_>) -> Vec<(usize, String)> {
         let SpelledAnchors::Located(located) = SpelledAnchors::scan(text, source) else {
-            panic!("{text:?} is its source's own text");
+            panic!("{text:?} is not located");
         };
 
         let mut located: Vec<_> = located.into_iter().collect();
@@ -2766,15 +2791,30 @@ mod tests {
     }
 
     #[test]
+    fn spelled_anchors_locates_each_anchor_a_lined_up_text_spells() {
+        // A text whose lines line up with its source's, here past a CRLF line
+        // ending, a dropped comment line and a lost indent, locates each
+        // anchor where it is written in the source. `c`, on the comment line,
+        // is not in the text, so it is not spelled.
+        let source = Span::new("[[a]] anchor:b[]\r\n// [[c]]\n  x [[a]]");
+
+        assert_eq!(
+            located("[[a]] anchor:b[]\nx [[a]]", source),
+            [(0, "a"), (6, "b"), (31, "a")].map(|(at, id)| (at, id.to_owned()))
+        );
+    }
+
+    #[test]
     fn spelled_anchors_counts_the_anchors_any_other_text_spells() {
-        // A text that is not its source's own, such as one a comment line was
-        // dropped from, says only how many times it spells each id.
-        let source = Span::new("[[a]] anchor:b[]\n// [[c]]\n[[a]]");
+        // A text that is not its source's own and does not line up with it,
+        // such as a single line that lost its indent, says only how many
+        // times it spells each id.
+        let source = Span::new("  [[a]] anchor:b[] [[a]]");
 
         let SpelledAnchors::Counted(counts) =
-            SpelledAnchors::scan("[[a]] anchor:b[]\n[[a]]", source)
+            SpelledAnchors::scan("[[a]] anchor:b[] [[a]]", source)
         else {
-            panic!("the text is not its source's own");
+            panic!("the text does not line up with its source");
         };
 
         assert_eq!(
@@ -2790,8 +2830,12 @@ mod tests {
         let source = "\\[[a]] \\anchor:b[] [[[c]]] [anchor:d[]";
         assert_eq!(located(source, Span::new(source)), [(28, "d".to_owned())]);
 
-        // A text with neither spelling is not scanned at all.
-        assert_eq!(located("{a} [x]", Span::new("{a} [x]")), []);
+        // A text with neither spelling is not scanned at all, so it spells
+        // none.
+        assert!(matches!(
+            SpelledAnchors::scan("{a} [x]", Span::new("{a} [x]")),
+            SpelledAnchors::Counted(counts) if counts.is_empty()
+        ));
     }
 
     #[test]
