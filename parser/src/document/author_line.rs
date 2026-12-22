@@ -4,7 +4,7 @@ use regex::Regex;
 
 use crate::{
     HasSpan, Parser, Span,
-    document::{Author, set_author_metadata_keeping},
+    document::{Author, set_author_metadata_with},
     internal::opaque_iter::opaque_slice_iter,
 };
 
@@ -26,6 +26,10 @@ pub struct AuthorLine<'src> {
     /// it assigned to `authorcount` (see
     /// [`parse_keeping`](Self::parse_keeping)).
     counted: usize,
+
+    /// Whether the first of the authors counted is one the line does not name
+    /// (see [`counted_an_unnamed_author`](Self::counted_an_unnamed_author)).
+    first_is_unnamed: bool,
 }
 
 impl<'src> AuthorLine<'src> {
@@ -86,7 +90,11 @@ impl<'src> AuthorLine<'src> {
         // An entry that the substitutions leave with no name at all
         // (`{empty}`) names no author there, so it is left out. The line has
         // counted it by then (see `counted_an_unnamed_author`).
+        let mut first_is_unnamed = false;
+
         if authors.len() > 1 {
+            let first_entry = authors.first().map(|(raw_author, _)| *raw_author);
+
             authors = authors
                 .into_iter()
                 .filter_map(|(raw_author, author)| {
@@ -103,6 +111,8 @@ impl<'src> AuthorLine<'src> {
                     Some((raw_author, author))
                 })
                 .collect();
+
+            first_is_unnamed = authors.first().map(|(raw_author, _)| *raw_author) != first_entry;
         }
 
         let authors: Vec<Author> = authors.into_iter().map(|(_, author)| author).collect();
@@ -115,13 +125,18 @@ impl<'src> AuthorLine<'src> {
         // `process_authors` does. Setting them here, during header parsing,
         // keeps `{author}`, `{authors}`, etc. available to later header lines.
         if !authors.is_empty() {
-            set_author_metadata_keeping(parser, &authors, keep);
+            set_author_metadata_with(&authors, |name, value| {
+                if !keep(&name) {
+                    parser.set_attribute_by_value_from_header(name, value);
+                }
+            });
         }
 
         Self {
             authors,
             source,
             counted,
+            first_is_unnamed,
         }
     }
 
@@ -136,6 +151,12 @@ impl<'src> AuthorLine<'src> {
     /// parser).
     pub(crate) fn counted_an_unnamed_author(&self) -> bool {
         self.counted != self.authors.len()
+    }
+
+    /// Returns `true` when the first author the line counted is one it does not
+    /// name (see [`counted_an_unnamed_author`](Self::counted_an_unnamed_author)).
+    pub(crate) fn starts_with_an_unnamed_author(&self) -> bool {
+        self.first_is_unnamed
     }
 
     /// Return an iterator over the authors in this author line.

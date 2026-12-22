@@ -11,7 +11,7 @@ use crate::{
         starts_with_admonition_label,
     },
     content::{Content, SubstitutionGroup, apply_reftext_subs},
-    document::{Attribute, InterpretedValue, RefType},
+    document::{Attribute, InterpretedValue, RefType, title_refs::ResolvedTitles},
     inlines::InlineNode,
     parser::{InlineRenderer, ReferenceResolver, ReferenceWarnings, XrefSignifier},
     span::MatchedItem,
@@ -1041,21 +1041,36 @@ impl<'src> Block<'src> {
     /// using `resolver` to map targets to destinations and `renderer` to render
     /// the resulting links. Unresolved targets are reported in `warnings`.
     ///
+    /// Section headings and block titles are not resolved here but installed,
+    /// as the document-order title pass (`title_refs::TitlePass`) resolved
+    /// them in `titles`: it coordinates cross-references *between* titles
+    /// (forward and circular), which per-content resolution cannot see.
+    ///
     /// This drives the recursion uniformly via the
     /// [`content_mut`](Self::content_mut) and [`child_blocks_mut`](Self::child_blocks_mut)
     /// accessors, so it needs no per-block-type special casing.
     pub(crate) fn resolve_references(
         &mut self,
+        titles: &ResolvedTitles,
         resolver: &dyn ReferenceResolver,
         renderer: &dyn InlineRenderer,
         warnings: &mut ReferenceWarnings<'src>,
     ) {
-        // A section is not resolved here: its resolvable content is its
-        // heading, which `content_mut` deliberately does not expose (see
-        // `SectionBlock`). Headings are resolved by the document-order title
-        // pass (`title_refs::TitlePass`), which coordinates
-        // cross-references *between* titles (forward and circular) — something
-        // per-content resolution cannot see.
+        if let Self::Section(section) = self {
+            let title_source = section.section_title_source();
+            titles.install(
+                section.section_title_content_mut(),
+                title_source,
+                renderer,
+                warnings,
+            );
+        }
+
+        let source = self.span();
+        if let Some(title) = self.block_title_content_mut() {
+            titles.install(title, source, renderer, warnings);
+        }
+
         if let Some(content) = self.content_mut() {
             content.resolve_references(resolver, renderer, warnings);
         }
@@ -1063,18 +1078,41 @@ impl<'src> Block<'src> {
         // Tables hold their resolvable content in cells rather than in a single
         // `content_mut()` value, so they are resolved explicitly here.
         if let Self::Table(table) = self {
-            table.resolve_references(resolver, renderer, warnings);
+            table.resolve_references(titles, resolver, renderer, warnings);
         }
 
         // A Markdown-style blockquote holds its nested blocks in its own owned
         // source, which the generic `child_blocks_mut()` walk below does not
         // reach, so they are resolved explicitly here.
         if let Self::Quote(quote) = self {
-            quote.resolve_references(resolver, renderer, warnings);
+            quote.resolve_references(titles, resolver, renderer, warnings);
         }
 
         for child in self.child_blocks_mut() {
-            child.resolve_references(resolver, renderer, warnings);
+            child.resolve_references(titles, resolver, renderer, warnings);
+        }
+    }
+
+    /// Returns this block's nested blocks, for the document-order title pass
+    /// (`title_refs::TitlePass`): those that `child_blocks_mut()` returns, and
+    /// a Markdown-style blockquote's as well. A table has none; its cells are
+    /// documents of their own.
+    pub(crate) fn nested_blocks(&self) -> &[Block<'_>] {
+        match self {
+            Self::Section(b) => b.child_blocks().as_slice(),
+            Self::List(b) => b.child_blocks().as_slice(),
+            Self::ListItem(b) => b.child_blocks().as_slice(),
+            Self::CompoundDelimited(b) => b.child_blocks().as_slice(),
+            Self::Admonition(b) => b.child_blocks().as_slice(),
+            Self::Quote(b) => b.blocks(),
+            Self::Preamble(b) => b.child_blocks().as_slice(),
+            Self::Simple(_)
+            | Self::Media(_)
+            | Self::RawDelimited(_)
+            | Self::Table(_)
+            | Self::Break(_)
+            | Self::Toc(_)
+            | Self::DocumentAttribute(_) => &[],
         }
     }
 
@@ -1114,6 +1152,27 @@ impl<'src> Block<'src> {
             Self::RawDelimited(b) => b.content_mut(),
             Self::Admonition(b) => b.content_mut(),
             Self::Quote(b) => b.content_mut(),
+            Self::Section(_)
+            | Self::Media(_)
+            | Self::List(_)
+            | Self::CompoundDelimited(_)
+            | Self::Table(_)
+            | Self::Preamble(_)
+            | Self::Break(_)
+            | Self::Toc(_)
+            | Self::DocumentAttribute(_) => None,
+        }
+    }
+
+    /// Returns this block's own resolvable content, as
+    /// [`content_mut`](Self::content_mut) does.
+    pub(crate) fn content(&self) -> Option<&Content<'src>> {
+        match self {
+            Self::Simple(b) => Some(b.content()),
+            Self::ListItem(b) => b.term(),
+            Self::RawDelimited(b) => Some(b.content()),
+            Self::Admonition(b) => b.content(),
+            Self::Quote(b) => b.content(),
             Self::Section(_)
             | Self::Media(_)
             | Self::List(_)

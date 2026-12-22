@@ -1631,6 +1631,11 @@ fn description_list_keeps_metadata<'src>(
 impl<'src> IsBlockSealed<'src> for ListItem<'src> {}
 
 impl<'src> ListItem<'src> {
+    /// Returns the term of a description-list item.
+    pub(crate) fn term(&self) -> Option<&Content<'src>> {
+        self.marker.term()
+    }
+
     pub(crate) fn content_mut(&mut self) -> Option<&mut Content<'src>> {
         // A description-list item's resolvable content is its term.
         self.marker.term_mut()

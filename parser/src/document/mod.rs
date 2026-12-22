@@ -6,7 +6,7 @@ pub use attribute::{Attribute, InterpretedValue};
 
 mod author;
 pub use author::Author;
-pub(crate) use author::{set_author_metadata, set_author_metadata_keeping};
+pub(crate) use author::{set_author_metadata, set_author_metadata_with};
 
 mod author_line;
 pub use author_line::{AuthorLine, Authors};
@@ -36,7 +36,7 @@ pub use revision_line::RevisionLine;
 
 pub(crate) mod title_freeze;
 
-mod title_refs;
+pub(crate) mod title_refs;
 
 mod toc;
 pub(crate) use toc::TocConfig;

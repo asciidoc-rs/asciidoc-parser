@@ -222,7 +222,7 @@ pub(super) fn other_document_reference(
 /// `root` is the content the reference is written in, where a warning raised
 /// in building the text is reported.
 pub(super) fn this_document_reference(root: Span<'_>, parser: &Parser) -> DerivedReference {
-    let reftext = parser.attribute_value("reftext");
+    let reftext = parser.document_reftext();
 
     // An empty `reftext` names nothing, so it falls through to the title just
     // as an unset one does. A `reftext` is shown with the reference text
@@ -230,14 +230,11 @@ pub(super) fn this_document_reference(root: Span<'_>, parser: &Parser) -> Derive
     // run each time the document is referenced, inside the build of the
     // content that refers to it, so a refusal for want of attribute-expansion
     // budget is reported as that build's diagnostic, at `root`.
-    let reftext = reftext
-        .as_str()
-        .filter(|reftext| !reftext.is_empty())
-        .map(|reftext| {
-            apply_reftext_subs_reporting(reftext, parser, |warning| {
-                parser.record_builder_diagnostic(root, warning);
-            })
-        });
+    let reftext = reftext.as_deref().map(|reftext| {
+        apply_reftext_subs_reporting(reftext, parser, |warning| {
+            parser.record_builder_diagnostic(root, warning);
+        })
+    });
 
     // The title is the document's fully substituted title, as its header
     // left it, and not the `doctitle` attribute, which holds the title with

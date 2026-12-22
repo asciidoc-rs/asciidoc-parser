@@ -505,6 +505,11 @@ impl<'a, 'src> ChildBlocks<'a, 'src> {
     pub(crate) fn empty() -> Self {
         ChildBlocks(Iter::default())
     }
+
+    /// Returns the blocks not yet yielded as a slice.
+    pub(crate) fn as_slice(&self) -> &'a [Block<'src>] {
+        self.0.as_slice()
+    }
 }
 
 impl std::fmt::Debug for ChildBlocks<'_, '_> {

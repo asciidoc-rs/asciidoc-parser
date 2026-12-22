@@ -673,6 +673,20 @@ pub struct Parser {
     /// has been parsed, and for a document without a title. Reset at the
     /// start of every parse.
     document_title: Option<String>,
+
+    /// The outermost document's ID, with its `reftext` attribute as its header
+    /// left it: the one that the catalog's reference text for that ID was made
+    /// from. `None` until the header has been parsed, or when the document has
+    /// no ID. See [`document_reftext_has_changed`].
+    ///
+    /// [`document_reftext_has_changed`]: Self::document_reftext_has_changed
+    document_id: Option<(String, Option<String>)>,
+
+    /// The outermost document's `reftext` attribute where the AsciiDoc table
+    /// cell being parsed stands. The cell's own document may give itself
+    /// another one, which a reference to the outermost document does not show.
+    /// See [`document_reftext`](Self::document_reftext).
+    enclosing_reftext: Option<String>,
 }
 
 // `Parser` is `Send` (see "Threads" in its docs). Pinned at compile time so a
@@ -817,6 +831,8 @@ impl Default for Parser {
             input_mtime: None,
             datetime_context: RefCell::new(None),
             document_title: None,
+            document_id: None,
+            enclosing_reftext: None,
         }
     }
 }
@@ -988,6 +1004,8 @@ impl Parser {
         // references one does no datetime work.
         *self.datetime_context.borrow_mut() = None;
         self.document_title = None;
+        self.document_id = None;
+        self.enclosing_reftext = None;
 
         // Strip a leading UTF-8 byte-order mark (U+FEFF), which is valid but
         // non-content in a UTF-8 document. Left in place it becomes the first
@@ -2211,6 +2229,12 @@ impl Parser {
         self.catalog.borrow_mut().set_title_reftext(id, title);
     }
 
+    /// Records that `id` was generated from the title it stands for; see
+    /// [`Catalog::set_title_converted`].
+    pub(crate) fn set_ref_title_converted(&self, id: &str) {
+        self.catalog.borrow_mut().set_title_converted(id);
+    }
+
     /// Overwrites an already-registered element's reference text — see
     /// [`Catalog::set_reftext`].
     ///
@@ -3388,6 +3412,55 @@ impl Parser {
         self.document_title.as_deref()
     }
 
+    /// The outermost document's `reftext` attribute in effect here, unless it
+    /// is unset or empty. It is the text that a reference to that document
+    /// shows in place of its title.
+    pub(crate) fn document_reftext(&self) -> Option<String> {
+        if self.nested_document_depth > 0 {
+            return self.enclosing_reftext.clone();
+        }
+
+        self.attribute_value("reftext")
+            .as_str()
+            .filter(|reftext| !reftext.is_empty())
+            .map(str::to_owned)
+    }
+
+    /// Called as an AsciiDoc table cell's nested document begins, before the
+    /// cell changes any attribute, to keep the outermost document's `reftext`
+    /// for [`document_reftext`](Self::document_reftext) to give out. A cell
+    /// nested in another one changes nothing.
+    pub(crate) fn enter_nested_document(&mut self) {
+        self.enclosing_reftext = self.document_reftext();
+        self.nested_document_depth += 1;
+    }
+
+    /// Called from [`Header::parse()`] with the document's ID, once its header
+    /// has been parsed. The nested document of an AsciiDoc table cell keeps the
+    /// text its header gives it, so it is not recorded.
+    ///
+    /// [`Header::parse()`]: crate::document::Header::parse
+    pub(crate) fn set_document_id(&mut self, id: &str) {
+        if self.nested_document_depth == 0 {
+            self.document_id = Some((id.to_owned(), self.document_reftext()));
+        }
+    }
+
+    /// Whether `target` is the outermost document's ID and an attribute entry
+    /// in the body has changed that document's `reftext` since its header.
+    ///
+    /// The catalog holds the reference text as the header left it, but
+    /// Asciidoctor reads the attribute each time it converts a reference
+    /// (`Document#xreftext`), so a reference written here shows the value in
+    /// effect here.
+    pub(crate) fn document_reftext_has_changed(&self, target: &str) -> bool {
+        self.document_id
+            .as_ref()
+            .is_some_and(|(id, header_reftext)| {
+                id == target && *header_reftext != self.document_reftext()
+            })
+    }
+
     /// Hides the title of the enclosing document from the AsciiDoc table cell
     /// about to be parsed.
     ///
@@ -3504,17 +3577,42 @@ impl Parser {
     ///
     /// [`Header::parse()`]: crate::document::Header::parse
     pub(crate) fn assign_doctitle(&mut self, value: InterpretedValue) {
+        self.assign_past_lock("doctitle", value);
+    }
+
+    /// Called from [`Header::parse()`] for a value that the block metadata
+    /// above the document title gives the document's `reftext` or `role`
+    /// attribute.
+    ///
+    /// As in [`assign_doctitle`](Self::assign_doctitle), no lock stops the
+    /// assignment, and it lifts none: Asciidoctor writes the attribute
+    /// directly (`doc_attrs['reftext'] = …`). So the header of an AsciiDoc
+    /// table cell gives the cell's document its own value here, although the
+    /// value it inherits from the enclosing document keeps a `:reftext:` entry
+    /// from changing it.
+    ///
+    /// [`Header::parse()`]: crate::document::Header::parse
+    pub(crate) fn assign_title_metadata(&mut self, name: &str, value: String) {
+        self.assign_past_lock(name, InterpretedValue::Value(value));
+    }
+
+    /// Assigns an attribute whether or not it is locked, and leaves any lock in
+    /// place.
+    ///
+    /// Asciidoctor writes the attributes it derives at the end of the header
+    /// this way as well, those that describe the authors among them.
+    pub(crate) fn assign_past_lock(&mut self, name: &str, value: InterpretedValue) {
         let (modification_context, silent_when_locked) = self
             .attribute_values
-            .get("doctitle")
+            .get(name)
             .map_or((ModificationContext::Anywhere, false), |existing| {
                 (existing.modification_context, existing.silent_when_locked)
             });
 
-        self.reset_counter("doctitle");
+        self.reset_counter(name);
 
         self.attribute_values.insert(
-            "doctitle".to_owned(),
+            name.to_owned(),
             AttributeValue {
                 allowable_value: AllowableValue::Any,
                 modification_context,

@@ -2,7 +2,7 @@ use std::sync::LazyLock;
 
 use regex::Regex;
 
-use crate::{Parser, Span, content::Content};
+use crate::{Parser, Span, content::Content, document::InterpretedValue};
 
 /// Represents a single author as (typically) described on the [author line].
 ///
@@ -344,6 +344,21 @@ impl Author {
         })
     }
 
+    /// Parse the author that the value of the `author` attribute describes,
+    /// when no attribute entry in the header at hand supplied it: the API did,
+    /// or the document that an AsciiDoc table cell stands in.
+    ///
+    /// As in Asciidoctor's `process_authors`, the value is taken as it stands:
+    /// no attribute reference in it is resolved, and an email in it is not
+    /// split off.
+    pub(crate) fn parse_attribute_value(value: &str) -> Option<Self> {
+        if value.contains('<') {
+            Self::parse_substituted_names_only(value)
+        } else {
+            partition_expanded_names_only(value, value)
+        }
+    }
+
     /// Partitions this author's (substituted) name again as a names-only
     /// value, keeping its email. See `AuthorLine::parse` for when Asciidoctor
     /// does this.
@@ -525,27 +540,19 @@ impl Author {
 /// derived `authorinitials` always wins for the `authors` and `author_N`
 /// forms. Only a single `:author:` entry (resolved at the end of
 /// [`Header::parse`](crate::document::Header), through
-/// [`set_author_metadata_keeping`]) preserves an explicit override, exactly as
+/// [`set_author_metadata_with`]) preserves an explicit override, exactly as
 /// Asciidoctor does — its `authorinitials` deletion guard lives only in the
 /// `author` branch of `parse_header_metadata`, not the `authors`/indexed
 /// branches.
 pub(crate) fn set_author_metadata(parser: &mut Parser, authors: &[Author]) {
-    set_author_metadata_keeping(parser, authors, |_| false);
+    set_author_metadata_with(authors, |name, value| {
+        parser.assign_past_lock(&name, InterpretedValue::Value(value.to_owned()));
+    });
 }
 
-/// Like [`set_author_metadata`], but leaves alone every attribute for which
-/// `keep` returns `true`.
-pub(crate) fn set_author_metadata_keeping(
-    parser: &mut Parser,
-    authors: &[Author],
-    keep: impl Fn(&str) -> bool,
-) {
-    let mut set = |name: String, value: &str| {
-        if !keep(&name) {
-            parser.set_attribute_by_value_from_header(name, value);
-        }
-    };
-
+/// Like [`set_author_metadata`], but hands each attribute's name and value to
+/// `set`, which decides whether and how to assign it.
+pub(crate) fn set_author_metadata_with(authors: &[Author], mut set: impl FnMut(String, &str)) {
     for (idx, author) in authors.iter().enumerate() {
         set_author_keys(
             &mut set,

@@ -12,13 +12,12 @@ use crate::{
         parse_utils::parse_blocks_until,
     },
     content::{
-        Content, DeferredParts, SubstitutionGroup, apply_reftext_subs,
-        inline_builder::fold_reference_text,
+        Content, SubstitutionGroup, apply_reftext_subs, inline_builder::fold_reference_text,
     },
     document::{Attribute, InterpretedValue, RefType, title_freeze},
     inlines::InlineNode,
     internal::debug::DebugSliceReference,
-    parser::{RenderSnapshot, ResolvedReference, XrefSignifier},
+    parser::XrefSignifier,
     span::MatchedItem,
     strings::CowStr,
     warnings::{Warning, WarningKind},
@@ -647,6 +646,7 @@ impl<'src> SectionBlock<'src> {
             title_freeze::register_recomputable_title(parser, id, recomputable_title);
 
             if let Some((resolution, freezable)) = converted_title {
+                parser.set_ref_title_converted(id);
                 title_freeze::register_converted_title(parser, id, resolution, freezable);
             }
         }
@@ -861,39 +861,6 @@ impl<'src> SectionBlock<'src> {
         self.section_number.as_ref()
     }
 
-    /// Returns the section title's deferred cross-references, if the title
-    /// contains any.
-    ///
-    /// Used by the document-order title resolution pass (see
-    /// [`Document::resolve_references`]).
-    ///
-    /// [`Document::resolve_references`]: crate::Document::resolve_references
-    pub(crate) fn section_title_deferred_parts(&self) -> Option<DeferredParts<'_>> {
-        self.section_title.deferred_parts()
-    }
-
-    /// Overwrites the rendered section title, used by the document-order title
-    /// resolution pass to install a title whose cross-references were resolved
-    /// with cross-title coordination.
-    pub(crate) fn set_section_title_rendered(&mut self, rendered: String) {
-        self.section_title.set_rendered(rendered);
-    }
-
-    /// Mirrors the section title's resolved cross-reference destinations —
-    /// computed by the document-order title resolution pass — into the title's
-    /// inline tree, so a caller that walks the title's
-    /// [`inlines`](Content::inlines) sees the same destinations
-    /// [`set_section_title_rendered`](Self::set_section_title_rendered)
-    /// installed in the rendered string. A no-op when no inline tree was built.
-    pub(crate) fn mirror_section_title_tree_xrefs(
-        &mut self,
-        block_ordered: &[Option<ResolvedReference>],
-        footnote_ordered: &[Option<ResolvedReference>],
-    ) {
-        self.section_title
-            .mirror_tree_xref_resolution(block_ordered, footnote_ordered);
-    }
-
     /// Returns the section title's inline tree — the tree the document-order
     /// title pass folds to render this heading, and which that pass then
     /// mirrors its resolved destinations into.
@@ -901,18 +868,17 @@ impl<'src> SectionBlock<'src> {
         self.section_title.inlines()
     }
 
-    /// Returns the section title's [`Content`] itself, for a caller that needs
-    /// more of it than [`section_title_inlines`](Self::section_title_inlines)
-    /// and [`section_title_render_snapshot`](Self::section_title_render_snapshot)
-    /// expose — the deferred cross-reference segments a heading carries, which
-    /// the document-order title pass resolves.
-    ///
-    /// No longer test-only: that pass folds a heading's own defining footnotes
-    /// through [`Content::collect_own_folded_footnotes`], which wants the
-    /// content rather than the two halves, so that both passes which collect
-    /// folds ask for them the same way.
+    /// Returns the section title's [`Content`] itself, for the document-order
+    /// title pass (`document::title_refs`), which reads the deferred
+    /// cross-references it carries.
     pub(crate) fn section_title_content(&self) -> &Content<'src> {
         &self.section_title
+    }
+
+    /// Returns the section title's [`Content`] as a mutable reference, for
+    /// installing the title as the document-order title pass resolved it.
+    pub(crate) fn section_title_content_mut(&mut self) -> &mut Content<'src> {
+        &mut self.section_title
     }
 
     /// Returns the section's `.Title` decoration as a mutable [`Content`], if
@@ -928,13 +894,6 @@ impl<'src> SectionBlock<'src> {
     /// [`section_title_content`](Self::section_title_content).
     pub(crate) fn title_content_mut(&mut self) -> Option<&mut Content<'src>> {
         self.meta.title_mut()
-    }
-
-    /// The render snapshot taken where this heading was written, when it was
-    /// retained — what a fold of the tree above needs besides a renderer. See
-    /// [`Content::render_snapshot`](crate::content::Content).
-    pub(crate) fn section_title_render_snapshot(&self) -> Option<&RenderSnapshot> {
-        self.section_title.render_snapshot()
     }
 
     /// Returns the ID under which this section is registered in the catalog, if

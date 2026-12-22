@@ -8,7 +8,7 @@ use crate::{
     },
     document::{
         Attribute, Author, AuthorLine, InterpretedValue, RefType, RevisionLine,
-        is_attribute_entry_pass_macro, set_author_metadata, set_author_metadata_keeping,
+        is_attribute_entry_pass_macro, set_author_metadata, set_author_metadata_with,
         title_freeze::{self, RecomputableDocumentTitle, RecomputableTitle, Resolution},
         title_refs::DocumentReference,
     },
@@ -432,7 +432,7 @@ impl<'src> Header<'src> {
                     parser.set_attribute_by_value_from_header_checked("title-separator", separator);
                 }
                 if let Some(reftext) = metadata.reftext {
-                    parser.set_attribute_by_value_from_header("reftext", reftext);
+                    parser.assign_title_metadata("reftext", reftext);
                 }
                 if !metadata.roles.is_empty() {
                     // Fold the role(s) into the `role` document attribute
@@ -440,7 +440,7 @@ impl<'src> Header<'src> {
                     // `attributes['role']`) and also retain them on the header
                     // so `Document::roles()` agrees with the document
                     // attribute (see #820).
-                    parser.set_attribute_by_value_from_header("role", metadata.roles.join(" "));
+                    parser.assign_title_metadata("role", metadata.roles.join(" "));
                     roles = metadata.roles;
                 }
 
@@ -482,6 +482,23 @@ impl<'src> Header<'src> {
             }
         }
 
+        // Telling a demoted title line from a missing one takes a scan of the
+        // whole leading run. Only a header in which an attribute names the
+        // authors needs to know, so no other header pays for it.
+        let title_line = if saw_implicit_title {
+            TitleLine::Title
+        } else if title.is_none()
+            && ["author", "authors"]
+                .iter()
+                .any(|name| attribute_text(parser, name).is_some())
+            && *leading_run.get_or_insert_with(|| LeadingRun::scan(source, parser))
+                == LeadingRun::DemotedTitle
+        {
+            TitleLine::Demoted
+        } else {
+            TitleLine::Missing
+        };
+
         let after = source.discard_empty_lines();
         let source = original_source.trim_remainder(source);
 
@@ -513,8 +530,7 @@ impl<'src> Header<'src> {
         // Resolve the document's author list. The author line, when present, is
         // the source of truth; otherwise the list is derived from the `author`,
         // `authors`, and indexed `author_N` document attributes (see
-        // [`resolve_authors`]). Those attributes can only be set by header
-        // attribute entries, so a header with none needs no reconciliation.
+        // [`resolve_authors`]).
         //
         // This comes ahead of the title's finalization below, which resolves
         // a title's attribute references against the finished header: a
@@ -527,7 +543,7 @@ impl<'src> Header<'src> {
             implicit_authors,
             &implicit_authorinitials,
             author_entry,
-            !attributes.is_empty(),
+            title_line,
             parser,
         );
 
@@ -544,23 +560,11 @@ impl<'src> Header<'src> {
         // entry below the line may have changed it (`:authorcount: 5` stays
         // `5`, and `:authorcount!:` leaves it unset): Asciidoctor assigns it
         // again only when an entry below the line replaces the authors.
-        //
-        // The header of an AsciiDoc table cell with neither an author line nor
-        // an attribute entry leaves the count the cell inherited. Asciidoctor
-        // counts the author the cell inherits there (one, if the enclosing
-        // document has any), which is the inherited count unless the enclosing
-        // document counts two or more authors.
         let authors = match resolved_authors {
             ResolvedAuthors::AuthorLine(authors) => authors,
             ResolvedAuthors::Attributes(authors) => {
                 parser.assign_authorcount(authors.len());
                 authors
-            }
-            ResolvedAuthors::Unnamed => {
-                if parser.nested_document_depth == 0 {
-                    parser.assign_authorcount(0);
-                }
-                vec![]
             }
         };
 
@@ -744,6 +748,7 @@ impl<'src> Header<'src> {
             };
 
             let _ = parser.register_ref(doc_id, reftext.as_deref(), RefType::Section);
+            parser.set_document_id(doc_id);
         }
 
         // A title that holds a cross-reference is rendered with the reference
@@ -771,16 +776,17 @@ impl<'src> Header<'src> {
                 let doctitle_follows_title =
                     matches!(&*parser.attribute_value("title"), InterpretedValue::Unset);
 
-                // The ID registered above shows the title unless a `reftext`
-                // takes its place; a `title` entry does not (see the
-                // registration). The text that `<<#>>` shows is the one
-                // `this_document_reference` builds.
+                // A reference to the ID registered above shows the title
+                // unless a `reftext` takes its place; a `title` entry does not
+                // (see the registration). The text that `<<#>>` shows is the
+                // one `this_document_reference` builds.
                 let reference = DocumentReference {
-                    id: id.clone().filter(|_| outermost && !reftext),
+                    id: id.clone().filter(|_| outermost),
                     self_reference_text: parser
                         .reference_title()
-                        .filter(|_| outermost && !reftext)
+                        .filter(|_| outermost)
                         .map(drop_anchor_tags),
+                    header_sets_reftext: reftext,
                 };
 
                 // Only the outermost document's title is the one a reference
@@ -922,14 +928,13 @@ impl<'src> Header<'src> {
     /// [`Content::collect_own_folded_footnotes`]).
     pub(crate) fn install_resolved_title(
         &mut self,
-        resolution: Option<&Resolution>,
+        resolution: &Resolution,
         renderer: &dyn InlineRenderer,
         warnings: &mut ReferenceWarnings<'src>,
     ) {
         // A title that holds a cross-reference always has a
         // `ResolvableTitle`.
-        if let Some(resolution) = resolution
-            && let Some(content) = self.title.as_mut()
+        if let Some(content) = self.title.as_mut()
             && let Some(resolvable) = &self.resolvable_title
         {
             content.set_rendered(resolution.rendered.clone());
@@ -1704,11 +1709,17 @@ fn assign_author_entry(
     let keeps_authorinitials =
         *parser.attribute_value("authorinitials") != *implicit_authorinitials;
 
-    set_author_metadata_keeping(parser, std::slice::from_ref(&author), |name| match name {
-        "author" => !rebuilds_value,
-        "authorinitials" => keeps_authorinitials,
-        "email" => email_superseded,
-        _ => false,
+    set_author_metadata_with(std::slice::from_ref(&author), |name, value| {
+        let keeps_value = match name.as_str() {
+            "author" => !rebuilds_value,
+            "authorinitials" => keeps_authorinitials,
+            "email" => email_superseded,
+            _ => false,
+        };
+
+        if !keeps_value {
+            parser.assign_past_lock(&name, InterpretedValue::Value(value.to_owned()));
+        }
     });
 
     author.with_email(attribute_string(parser, "email"))
@@ -1729,18 +1740,19 @@ fn assign_author_entry(
 /// 2. the `authors` attribute, a semicolon-separated list that is split into
 ///    individual authors;
 /// 3. a contiguous run of indexed `author_N` attributes (`author_1`,
-///    `author_2`, …), each of which contributes one author.
+///    `author_2`, …), each of which contributes one author. As in Asciidoctor,
+///    only a header with a title line has these consulted.
+///
+/// It does not matter what set the attribute: the API can, and an AsciiDoc
+/// table cell inherits its enclosing document's. A cell with no author line
+/// therefore has one author at most, the one the inherited `author` attribute
+/// names. A header whose title line a block title demotes (see
+/// [`LeadingRun::DemotedTitle`]) names no author at all.
 ///
 /// An attribute that is set to nothing counts as set: an `:author:` entry
 /// with no value names no author, and the `authors` and `author_N` attributes
 /// are not consulted in its place. Below an author line, that leaves the
 /// line's authors as they are.
-///
-/// One difference from Asciidoctor remains in the first step. The `author`
-/// attribute names an author here only through an `:author:` entry
-/// (`author_entry`): a name that the API supplied, with no entry in the
-/// header, is passed over for the next attribute in line, where Asciidoctor
-/// partitions it as it does an entry's value.
 ///
 /// In each case the email is taken from the companion `email`/`email_N`
 /// attribute, reflecting its final value.
@@ -1761,10 +1773,7 @@ fn assign_author_entry(
 /// whether an `:author:` entry assigns its own initials (see
 /// [`assign_author_entry`]).
 ///
-/// `header_has_attributes` reports whether the header carried any attribute
-/// entries. When it did not, none of the `author` / `authors` / `author_N`
-/// attributes can be set, so the attribute lookups are skipped — the common
-/// case for a document whose header is just a title (or absent).
+/// `title_line` is what became of the document's title line, if it has one.
 ///
 /// The result says where the list came from, which decides whether the end of
 /// the header assigns `authorcount` (see [`Header::parse`]).
@@ -1774,7 +1783,7 @@ fn resolve_authors(
     implicit_authors: Option<String>,
     implicit_authorinitials: &InterpretedValue,
     author_entry: Option<AuthorEntry>,
-    header_has_attributes: bool,
+    title_line: TitleLine,
     parser: &mut Parser,
 ) -> ResolvedAuthors {
     if let Some(author_line) = author_line {
@@ -1791,9 +1800,13 @@ fn resolve_authors(
         //
         // An entry that sets `author` to nothing overrides the line as well,
         // but names no author: the line's authors stand, and neither an
-        // `:authors:` entry nor an `:author_N:` entry is consulted.
+        // `:authors:` entry nor an `:author_N:` entry is consulted. The
+        // exception is a line whose first entry the substitutions left with no
+        // name (`{empty}; Jane Doe`): in Asciidoctor that empty name is what
+        // the line gave `author`, so such an entry changes nothing.
         if let Some(current) = attribute_text(parser, "author")
             && Some(&current) != implicit_author.as_ref()
+            && !(current.is_empty() && author_line.starts_with_an_unnamed_author())
         {
             return match author_entry {
                 Some(author_entry) if !current.trim().is_empty() => {
@@ -1905,41 +1918,54 @@ fn resolve_authors(
         // does not name — an entry that the substitutions left with no name
         // (`{empty}; Jane Doe`) — Asciidoctor finds that entry's `author_N`
         // attribute changed from what the line gave it, and so takes the
-        // authors from the attributes: the count is assigned again. The
-        // header lines below the author line saw the number of entries, and
-        // the header ends with the number of authors.
+        // authors from the attributes: the count is assigned again, and so are
+        // the attributes derived from the authors. The header lines below the
+        // author line saw the number of entries, and the header ends with the
+        // number of authors.
         if author_line.counted_an_unnamed_author() {
+            if !line_authors.is_empty() {
+                set_author_metadata(parser, &line_authors);
+            }
+
             return ResolvedAuthors::Attributes(line_authors);
         }
 
         return ResolvedAuthors::AuthorLine(line_authors);
     }
 
-    if !header_has_attributes {
-        return ResolvedAuthors::Unnamed;
+    if title_line == TitleLine::Demoted {
+        return ResolvedAuthors::Attributes(vec![]);
     }
 
-    // A directly-assigned `author` attribute describes a single author — but
-    // only while it remains set, which is why the name parts and the rebuilt
-    // `author` name wait until here: a later `:author!:` leaves no author to
-    // derive them from.
+    // An `author` attribute describes a single author — but only while it
+    // remains set, which is why the name parts and the rebuilt `author` name
+    // wait until here: a later `:author!:` leaves no author to derive them
+    // from.
     //
     // An `author` attribute that is set to nothing names no author, and, as
     // in Asciidoctor, it still outranks the `authors` and `author_N`
-    // attributes: neither is consulted in its place. (An `author` name that
-    // no entry supplied is passed over; see this function's doc comment.)
+    // attributes: neither is consulted in its place.
     if let Some(current) = attribute_text(parser, "author") {
-        if current.trim().is_empty() {
-            return ResolvedAuthors::Attributes(vec![]);
-        }
+        let author_entry = if current.trim().is_empty() {
+            None
+        } else {
+            // A value that no entry in this header supplied is partitioned as
+            // it stands.
+            author_entry.or_else(|| {
+                Author::parse_attribute_value(&current).map(|author| AuthorEntry {
+                    author,
+                    rebuilds_value: true,
+                    email_superseded: false,
+                })
+            })
+        };
 
-        if let Some(author_entry) = author_entry {
-            return ResolvedAuthors::Attributes(vec![assign_author_entry(
-                author_entry,
-                implicit_authorinitials,
-                parser,
-            )]);
-        }
+        return ResolvedAuthors::Attributes(
+            author_entry
+                .map(|entry| assign_author_entry(entry, implicit_authorinitials, parser))
+                .into_iter()
+                .collect(),
+        );
     }
 
     // A semicolon-separated `authors` attribute entry contributes one author
@@ -1952,6 +1978,10 @@ fn resolve_authors(
 
         set_author_metadata(parser, &authors);
         return ResolvedAuthors::Attributes(authors);
+    }
+
+    if title_line == TitleLine::Missing {
+        return ResolvedAuthors::Attributes(vec![]);
     }
 
     // Otherwise, walk the indexed `author_N` attributes until one is missing.
@@ -1988,10 +2018,22 @@ enum ResolvedAuthors {
     /// author line or of the one that an entry below it replaced. There may be
     /// none.
     Attributes(Vec<Author>),
+}
 
-    /// The header has neither an author line nor an attribute entry, so
-    /// nothing in it names an author.
-    Unnamed,
+/// What became of the title line (`= Title`) at the top of a document.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+enum TitleLine {
+    /// The line gives the document its title.
+    Title,
+
+    /// A block title above the line keeps it from being the document title
+    /// (see [`LeadingRun::DemotedTitle`]).
+    Demoted,
+
+    /// There is no such line, or it is demoted in a header where neither the
+    /// `author` nor the `authors` attribute is set, which has no author either
+    /// way.
+    Missing,
 }
 
 /// Builds the author list described by an `authors` attribute value, splitting
@@ -6591,7 +6633,8 @@ mod tests {
         // `:author:` entry. For the indexed `author_N` form (and, as tested
         // elsewhere, the `:authors:` form) the derived initials overwrite it,
         // matching Asciidoctor (see [`set_author_metadata`]).
-        let doc = Parser::default().parse(":authorinitials: DOC\n:author_1: Doc Writer\n\nBody.");
+        let doc =
+            Parser::default().parse("= T\n:authorinitials: DOC\n:author_1: Doc Writer\n\nBody.");
 
         assert_eq!(
             doc.attribute_value("author"),
@@ -6600,6 +6643,155 @@ mod tests {
         assert_eq!(
             doc.attribute_value("authorinitials"),
             InterpretedValue::Value("DW")
+        );
+    }
+
+    /// Parses `source`, whose last paragraph reports the author attributes, and
+    /// returns that paragraph.
+    fn author_report(parser: Parser, source: &str) -> String {
+        const REPORT: &str =
+            "{authorcount}|{author}|{firstname}|{middlename}|{lastname}|{authorinitials}|{authors}";
+
+        let mut parser = parser;
+        let doc = parser.parse(&format!("{source}{REPORT}"));
+        rendered_paragraphs(&doc).pop().unwrap()
+    }
+
+    #[test]
+    fn an_author_from_the_api_is_the_documents_author() {
+        // Each expectation is Asciidoctor's.
+        for (author, expected) in [
+            ("Jane Doe", "1|Jane Doe|Jane|{middlename}|Doe|JD|Jane Doe"),
+            (
+                "Ann_Marie van der Doe",
+                "1|Ann Marie van der Doe|Ann Marie|van|der Doe|Avd|Ann Marie van der Doe",
+            ),
+            ("{x} Doe", "1|{x} Doe|{x}|{middlename}|Doe|{D|{x} Doe"),
+            (
+                "Jane <b>Doe</b>",
+                "1|Jane <b>Doe</b>|Jane|{middlename}|Doe|JD|Jane <b>Doe</b>",
+            ),
+            (
+                "",
+                "0||{firstname}|{middlename}|{lastname}|{authorinitials}|{authors}",
+            ),
+        ] {
+            for ctx in [ModificationContext::ApiOnly, ModificationContext::Anywhere] {
+                for header in ["", "= T\n\n"] {
+                    let parser = Parser::default().with_intrinsic_attribute("author", author, ctx);
+
+                    assert_eq!(
+                        author_report(parser, header),
+                        expected,
+                        "{author:?} {header:?}"
+                    );
+                }
+            }
+        }
+
+        let doc = Parser::default()
+            .with_intrinsic_attribute("author", "Jane Doe", ModificationContext::ApiOnly)
+            .parse("= T\n\nx");
+        assert_eq!(doc.authors().len(), 1);
+        assert_eq!(doc.authors()[0].lastname(), Some("Doe"));
+
+        // Initials that the API set are kept.
+        let parser = Parser::default()
+            .with_intrinsic_attribute("author", "Jane Doe", ModificationContext::ApiOnly)
+            .with_intrinsic_attribute("authorinitials", "ZZ", ModificationContext::ApiOnly);
+        assert_eq!(
+            author_report(parser, ""),
+            "1|Jane Doe|Jane|{middlename}|Doe|ZZ|Jane Doe"
+        );
+    }
+
+    #[test]
+    fn a_cell_with_no_author_line_has_the_one_author_it_inherits() {
+        // Each expectation is Asciidoctor's.
+        for title in ["", "= Cell\n\n"] {
+            let doc = Parser::default().parse(&format!(
+                "= Doc\nJane Doe; Ann Lee\n\n|===\na|\n{title}n={{authorcount}} {{authors}} {{author_2}}\n|===\n\nafter={{authorcount}} {{authors}}"
+            ));
+            assert_rendered_contains(&doc, "n=1 Jane Doe Ann Lee");
+            assert_rendered_contains(&doc, "after=2 Jane Doe, Ann Lee");
+        }
+    }
+
+    #[test]
+    fn indexed_author_entries_need_a_title_line() {
+        let entries = ":author_1: Jane Doe\n:author_2: Ann Lee\n\n";
+        let unnamed = "0|{author}|{firstname}|{middlename}|{lastname}|{authorinitials}|{authors}";
+
+        // Each expectation is Asciidoctor's.
+        assert_eq!(author_report(Parser::default(), entries), unnamed);
+        assert_eq!(
+            author_report(Parser::default(), &format!("= T\n{entries}")),
+            "2|Jane Doe|Jane|{middlename}|Doe|JD|Jane Doe, Ann Lee"
+        );
+    }
+
+    #[test]
+    fn a_demoted_title_line_leaves_the_document_without_an_author() {
+        // Each expectation is Asciidoctor's.
+        assert_eq!(
+            author_report(
+                Parser::default(),
+                ":author: Jane Doe\n.Block title\n= T\n\n"
+            ),
+            "0|Jane Doe|{firstname}|{middlename}|{lastname}|{authorinitials}|{authors}"
+        );
+
+        let doc = Parser::default().parse(":author: Jane Doe\n.Block title\n= T\n\nx");
+        assert!(doc.authors().is_empty());
+
+        // A block title with no title line below it demotes nothing.
+        assert_eq!(
+            author_report(Parser::default(), ":author: Jane Doe\n.Block title\n"),
+            "1|Jane Doe|Jane|{middlename}|Doe|JD|Jane Doe"
+        );
+    }
+
+    #[test]
+    fn an_empty_author_entry_below_a_line_that_starts_with_an_unnamed_author() {
+        // Each expectation is Asciidoctor's, but that it keeps the empty name
+        // in `authors` in the second one.
+        assert_eq!(
+            author_report(Parser::default(), "= T\n{empty}; Jane Doe\n:author:\n\n"),
+            "1|Jane Doe|Jane|{middlename}|Doe|JD|Jane Doe"
+        );
+
+        // The entry is what counts when the line's first author has a name.
+        assert_eq!(
+            author_report(Parser::default(), "= T\nJane Doe; {empty}\n:author:\n\n"),
+            "2||Jane|{middlename}|Doe|JD|Jane Doe"
+        );
+    }
+
+    #[test]
+    fn an_unnamed_author_is_deliberately_not_kept() {
+        // Asciidoctor treats an entry that resolves to nothing as an author
+        // until the header ends, which leaves traces this crate does not copy
+        // (issue #1726): the attributes of a position past the final count, a
+        // `{` for the initials, and empty names in `authors`. Nor does it
+        // count an entry that is only whitespace (issue #1732).
+        for (line, count, authors) in [
+            ("A B; {empty}; C D", 2, "A B, C D"),
+            ("Jane Doe;  ; Ann Lee", 2, "Jane Doe, Ann Lee"),
+        ] {
+            let doc = Parser::default().parse(&format!("= T\n{line}\n\nx"));
+            assert_eq!(doc.authors().len(), count);
+            assert_eq!(
+                doc.attribute_value("authors"),
+                InterpretedValue::Value(authors)
+            );
+            assert_eq!(doc.attribute_value("author_3"), InterpretedValue::Unset);
+        }
+
+        let doc = Parser::default().parse("= T\n{empty}; {empty}\n\nx");
+        assert!(doc.authors().is_empty());
+        assert_eq!(
+            doc.attribute_value("authorinitials"),
+            InterpretedValue::Unset
         );
     }
 
