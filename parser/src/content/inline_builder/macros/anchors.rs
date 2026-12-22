@@ -11,15 +11,17 @@ use super::{
     image::range_is_verbatim_or_synthesized, rebuild_macro_level,
 };
 use crate::{
-    Parser, Span,
+    HasSpan, Parser, Span,
     content::{
         apply_reftext_subs,
         inline_builder::{
+            passthrough_step::apply_passthroughs,
             quotes::{
                 LevelContext, LevelSlicer, Piece, SPAN_PLACEHOLDER, build_match_string, emit_range,
                 range_overlaps_synthesized, single_text_value, source_slice, text_slice,
             },
             special_chars::Masked,
+            stem_step::apply_stem,
         },
         substitute_attributes_in_reftext,
     },
@@ -692,9 +694,10 @@ fn structural_anchor_reftext<'src>(
 /// Asciidoctor registers them from its own scan of the source
 /// (`catalog_inline_anchors`, `catalog_inline_anchor`). So:
 ///
-/// - an anchor with no node is registered all the same: one inside a
-///   passthrough's text (`+[[x,L]]+`), or in a paragraph whose macros
-///   substitution is off (`[subs=-macros]`);
+/// - an anchor with no node is registered all the same: one in a paragraph
+///   whose macros substitution is off (`[subs=-macros]`) — though not one
+///   inside a passthrough (`+[[x,L]]+`), a deliberate divergence that
+///   [`cataloged_anchors`] makes;
 /// - an anchor with a node but not in the source is not: one spliced in from an
 ///   attribute value (`{a}` with `:a: [[x]]`), or the inner `[[id]]` of a
 ///   `[[[id]]]`, which the scan skips because a `[` precedes it;
@@ -914,8 +917,7 @@ impl CatalogedAnchor {
     /// Substituting the attribute references reports a missing one as the
     /// content's own substitutions do, at `source`. So, as in Asciidoctor, an
     /// anchor in a paragraph's text reports it twice — once here and once
-    /// where the paragraph is substituted — and one inside a passthrough
-    /// once.
+    /// where the paragraph is substituted.
     pub(crate) fn registered_reftext(
         &self,
         parser: &Parser,
@@ -965,24 +967,44 @@ fn substitute_attributes_reporting(text: &str, parser: &Parser, source: Span<'_>
 /// The anchors `text` — a content's source text, before any substitution —
 /// catalogs under `cataloged`, in source order, one entry per anchor (so an id
 /// written twice appears twice).
-pub(crate) fn cataloged_anchors(text: &str, cataloged: CatalogedAnchors) -> Vec<CatalogedAnchor> {
+///
+/// `passthroughs` says whether the content's substitutions extract
+/// passthroughs. Where they do, an anchor written inside one (`+[[x]]+`,
+/// `pass:[ [[x]]]`, …) is not cataloged, since the passthrough renders it as
+/// text. That is a deliberate divergence: Asciidoctor scans the raw lines
+/// before it extracts passthroughs, so it catalogs an id that no element has
+/// (see `tests::anchor_cataloging::deliberate_divergence`). Where they do not
+/// (`[subs=-macros]`), the passthrough is text as well, and an anchor in it is
+/// cataloged like any other, as in Asciidoctor.
+pub(crate) fn cataloged_anchors(
+    text: &str,
+    cataloged: CatalogedAnchors,
+    passthroughs: bool,
+) -> Vec<CatalogedAnchor> {
     match cataloged {
-        CatalogedAnchors::All => scanned_anchors(text),
+        CatalogedAnchors::All => scanned_anchors(text, passthroughs),
         CatalogedAnchors::Nothing => vec![],
         CatalogedAnchors::Leading => leading_source_anchor(text).into_iter().collect(),
         CatalogedAnchors::ListItemText {
             leading,
             below_first_line,
         } => {
-            let (first_line, lines_below) = text.split_once('\n').unwrap_or((text, ""));
             let mut anchors = vec![];
 
             if leading {
+                let first_line = text.split('\n').next().unwrap_or_default();
                 anchors.extend(leading_source_anchor(first_line));
             }
 
-            if below_first_line {
-                anchors.extend(scanned_anchors(lines_below));
+            if below_first_line && let Some(line_feed) = text.find('\n') {
+                // The whole text is scanned, so that a passthrough that runs
+                // across the line break is still recognized, and only the
+                // anchors below it are kept.
+                anchors.extend(
+                    scanned_anchor_matches(text, passthroughs)
+                        .filter(|(start, _)| *start > line_feed)
+                        .map(|(_, anchor)| anchor),
+                );
             }
 
             anchors
@@ -990,17 +1012,37 @@ pub(crate) fn cataloged_anchors(text: &str, cataloged: CatalogedAnchors) -> Vec<
     }
 }
 
-/// Every anchor [`INLINE_ANCHOR_SCAN`] finds in `text`.
-fn scanned_anchors(text: &str) -> Vec<CatalogedAnchor> {
+/// Every anchor [`INLINE_ANCHOR_SCAN`] finds in `text`, leaving out one written
+/// inside a passthrough when `passthroughs` is set (see [`cataloged_anchors`]).
+fn scanned_anchors(text: &str, passthroughs: bool) -> Vec<CatalogedAnchor> {
+    scanned_anchor_matches(text, passthroughs)
+        .map(|(_, anchor)| anchor)
+        .collect()
+}
+
+/// The anchors [`scanned_anchors`] finds, each with the byte offset in `text`
+/// where its match starts.
+fn scanned_anchor_matches(
+    text: &str,
+    passthroughs: bool,
+) -> impl Iterator<Item = (usize, CatalogedAnchor)> {
     // A pre-check, which spares most contents the scan: the pattern starts
     // with a character class, which the regex engine cannot search for as
     // quickly as a literal.
-    if !text.contains("[[") && !text.contains("anchor:") {
-        return vec![];
-    }
+    let spells_anchor = text.contains("[[") || text.contains("anchor:");
 
-    INLINE_ANCHOR_SCAN
-        .captures_iter(text)
+    // The scan runs on a copy with each passthrough blanked out, which has the
+    // same byte offsets as `text`, and reads each anchor back from `text`. So
+    // an anchor that only encloses a passthrough (`[[x,+a+]]`) keeps it in its
+    // reference text, as written.
+    let scanned = match (spells_anchor, passthroughs) {
+        (false, _) => String::new(),
+        (true, true) => masking_passthroughs(text),
+        (true, false) => text.to_owned(),
+    };
+
+    let matches: Vec<_> = INLINE_ANCHOR_SCAN
+        .captures_iter(&scanned)
         .map(|caps| {
             let (id, reftext, form) = match caps.get(1) {
                 Some(id) => (id, caps.get(2), AnchorForm::Shorthand),
@@ -1011,11 +1053,67 @@ fn scanned_anchors(text: &str) -> Vec<CatalogedAnchor> {
                 None => (caps.get(3).unwrap(), caps.get(4), AnchorForm::Macro),
             };
 
-            CatalogedAnchor {
-                id: id.as_str().to_string(),
-                reftext: reftext.map(|reftext| reftext.as_str().to_string()),
-                form,
-            }
+            let as_written =
+                |m: regex::Match<'_>| text.get(m.range()).unwrap_or_default().to_owned();
+
+            (
+                id.start(),
+                CatalogedAnchor {
+                    id: as_written(id),
+                    reftext: reftext.map(as_written),
+                    form,
+                },
+            )
+        })
+        .collect();
+
+    matches.into_iter()
+}
+
+/// `text` with every passthrough the inline build would extract from it
+/// replaced, byte for byte, by `\x01` (line feeds kept), which no anchor
+/// pattern takes as part of an anchor's spelling.
+///
+/// The passthroughs are found by the build's own passthrough and inline-STEM
+/// steps, run on `text` alone with a parser of their own, so that what they
+/// substitute or report while recognizing one is not the document's.
+fn masking_passthroughs(text: &str) -> String {
+    // A cheap gate: every passthrough form is spelled with one of these.
+    if !text.contains(['+', '$'])
+        && !text.contains("pass:")
+        && !text.contains("stem:")
+        && !text.contains("math:")
+    {
+        return text.to_owned();
+    }
+
+    let span = Span::new(text);
+    let parser = Parser::default();
+    let seeded = vec![InlineNode::Text {
+        value: CowStr::from(text),
+        location: span,
+    }];
+
+    let nodes = apply_stem(apply_passthroughs(seeded, span, &parser), span, &parser);
+
+    let masked: Vec<std::ops::Range<usize>> = nodes
+        .iter()
+        .filter(|node| !matches!(node, InlineNode::Text { .. }))
+        .map(|node| {
+            let location = node.span();
+            location.byte_offset()..location.byte_offset() + location.len()
+        })
+        .collect();
+
+    text.char_indices()
+        .flat_map(|(at, c)| {
+            let blank = c != '\n' && masked.iter().any(|range| range.contains(&at));
+            let (c, count) = if blank {
+                ('\x01', c.len_utf8())
+            } else {
+                (c, 1)
+            };
+            std::iter::repeat_n(c, count)
         })
         .collect()
 }
@@ -2335,7 +2433,7 @@ mod tests {
     /// Registers what `source` catalogs under `cataloged` into `parser`.
     fn register(source: &str, parser: &Parser, cataloged: CatalogedAnchors) {
         register_cataloged_anchors(
-            &cataloged_anchors(source, cataloged),
+            &cataloged_anchors(source, cataloged, true),
             parser,
             Span::new(source),
         );
@@ -2496,6 +2594,40 @@ mod tests {
             ),
             ["d"]
         );
+    }
+
+    #[test]
+    fn the_scan_skips_an_anchor_written_inside_a_passthrough() {
+        let sorted = |mut ids: Vec<String>| {
+            ids.sort();
+            ids
+        };
+
+        // Inside a passthrough of any form, the STEM macro's included, with
+        // other text before it in the passthrough, of any width. An anchor that
+        // only encloses one is still found.
+        assert_eq!(
+            sorted(cataloged_ids(
+                "+é[[a]]+ [[b]] $$[[c]]$$ stem:[ [[d]]] pass:[ anchor:e[]] [[f,+g+]]",
+                CatalogedAnchors::All
+            )),
+            ["b", "f"]
+        );
+
+        // A passthrough that runs across the end of a list item's first line
+        // hides the anchor it holds below that line, and no other.
+        assert_eq!(
+            sorted(cataloged_ids("x +y\n[[a]] z+ [[b]]\n[[c]]", LIST_ITEM_TEXT)),
+            ["b", "c"]
+        );
+
+        // Where the substitutions extract no passthrough, it is text, and the
+        // anchor in it is found.
+        let ids: Vec<String> = cataloged_anchors("+[[a]]+", CatalogedAnchors::All, false)
+            .into_iter()
+            .map(|anchor| anchor.id)
+            .collect();
+        assert_eq!(ids, ["a"]);
     }
 
     #[test]

@@ -4,8 +4,8 @@ use crate::{
     content::{
         Content, Passthrough, SubstitutionStep,
         inline_builder::{
-            CatalogedAnchors, cataloged_anchors, leading_anchor, leading_source_anchor,
-            source_has_callouts,
+            CatalogedAnchors, cataloged_anchors, extracts_passthroughs, leading_anchor,
+            leading_source_anchor, source_has_callouts,
         },
     },
     document::RefType,
@@ -414,7 +414,7 @@ impl SubstitutionGroup {
         // The anchors this content catalogs, found in its source text as
         // Asciidoctor finds them (see `CatalogedAnchors`), and registered from
         // that text by the replay below.
-        let cataloged = cataloged_anchors(&value, cataloged);
+        let cataloged = cataloged_anchors(&value, cataloged, extracts_passthroughs(self));
 
         {
             // Where this build's own diagnostics start — see

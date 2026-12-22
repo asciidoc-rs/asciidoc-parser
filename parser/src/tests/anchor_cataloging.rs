@@ -24,7 +24,11 @@
 //! [`PossibleInvalidReference`]: WarningKind::PossibleInvalidReference
 //! [`DuplicateId`]: WarningKind::DuplicateId
 
-use crate::{Document, blocks::Block, tests::prelude::*};
+use crate::{
+    Document,
+    blocks::{Block, TableCellContent},
+    tests::prelude::*,
+};
 
 /// Asserts that `source` catalogs exactly `ids` (in any order) and raises
 /// exactly `warnings`, in order, among its reference warnings: duplicate ids
@@ -66,13 +70,36 @@ fn reftext<'a>(doc: &'a Document, id: &str) -> Option<&'a str> {
 }
 
 /// Asserts that `doc` renders an anchor for each of `ids`, in document order,
-/// somewhere in its blocks' rendered content.
+/// somewhere in its blocks' rendered content or its table cells' text.
 #[track_caller]
 fn assert_renders(doc: &Document, ids: &[&str]) {
     fn walk(block: &Block<'_>, out: &mut String) {
         if let Some(rendered) = block.rendered_content() {
             out.push_str(rendered);
             out.push('\n');
+        }
+
+        // A table's cells are not among its child blocks.
+        if let Block::Table(table) = block {
+            let rows = table
+                .header_row()
+                .into_iter()
+                .chain(table.body_rows())
+                .chain(table.footer_row());
+
+            for cell in rows.flat_map(|row| row.cells()) {
+                match cell.content() {
+                    TableCellContent::Simple(content) => {
+                        out.push_str(content.rendered());
+                        out.push('\n');
+                    }
+                    TableCellContent::AsciiDoc(cell) => {
+                        for child in cell.blocks() {
+                            walk(child, out);
+                        }
+                    }
+                }
+            }
         }
 
         for child in block.child_blocks() {
@@ -362,14 +389,17 @@ mod attribute_reference {
     fn beside_the_same_anchor_with_other_reference_text() {
         // Which of the two is cataloged shows in its reference text: the one
         // written out, wherever the reference falls.
-        // That holds in a text that is not its source verbatim too (here a
-        // comment line is dropped from the paragraph), as it does in
-        // Asciidoctor 2.0.26: the anchors cataloged are read from the text
-        // before any substitution, not matched to the tree's.
+        //
+        // That holds in a text that is not its source verbatim too, of one line
+        // or more (a comment line dropped from the paragraph, an indent lost),
+        // as it does in Asciidoctor 2.0.26: the anchors cataloged are read from
+        // the text before any substitution, not matched to the tree's.
         for source in [
             ":a: [[x,Wrong]]v\n\nb {a} [[x,Right]]\n\n<<x>>",
             ":a: [[x,Wrong]]v\n\nb [[x,Right]] {a}\n\n<<x>>",
             ":a: [[x,Wrong]]v\n\na {a} [[x,Right]]\n// c\nb\n\n<<x>>",
+            ":a: [[x,Wrong]]v\n\na {a} [[x,Right]]\n// c\n\n<<x>>",
+            ":a: [[x,Wrong]]v\n\n[normal]\n  a {a} [[x,Right]]\n\n<<x>>",
         ] {
             let doc = assert_catalog(source, &["x"], &[]);
             assert_eq!(reftext(&doc, "x"), Some("Right"), "{source:?}");
@@ -391,10 +421,12 @@ mod attribute_reference {
     }
 }
 
-/// A content whose text is not a verbatim slice of its source, here a
-/// paragraph or a list item's text that a comment line was dropped from. Its
-/// anchors are located only at the whole content, so they are matched to the
-/// anchors its text spells by id, in order, rather than by where they are.
+/// A content whose text is not a verbatim slice of its source: a paragraph or a
+/// list item's text that a comment line was dropped from, lines that lost
+/// their indent, or a CRLF source. Its lines still line up with its source's,
+/// and its nodes are located on the source line each was read from, so its
+/// anchors are matched to the ones its text spells by where they are written,
+/// as a verbatim text's are.
 mod text_not_verbatim {
     use super::*;
 
@@ -420,9 +452,51 @@ mod text_not_verbatim {
     }
 
     #[test]
+    fn reference_ahead_of_the_same_anchor_with_other_reference_text() {
+        // The reference's anchor comes first, but it is located at the
+        // reference, where the text spells none, so the one cataloged is the
+        // one written out, with its reference text.
+        for source in [
+            // A comment line dropped below the line.
+            ":a: [[x,Wrong]]v\n\na {a} [[x,Right]]\n// c\nb\n\n<<x>>",
+            // One dropped above the line, in a list item's text below its
+            // first line.
+            ":a: [[x,Wrong]]v\n\n* t\n// c\nb {a} [[x,Right]]\n\n<<x>>",
+            // One dropped below it, in a list item's or a description-list
+            // item's text.
+            ":a: [[x,Wrong]]v\n\n* t\nb {a} [[x,Right]]\n// c\nc\n\n<<x>>",
+            ":a: [[x,Wrong]]v\n\nt:: d\nb {a} [[x,Right]]\n// c\nc\n\n<<x>>",
+            // In an admonition paragraph.
+            ":a: [[x,Wrong]]v\n\nNOTE: a {a} [[x,Right]]\n// c\nb\n\n<<x>>",
+            // Behind special characters, whose replacements are longer than
+            // the characters.
+            ":a: [[x,Wrong]]v\n\na < {a} & [[x,Right]]\n// c\nb\n\n<<x>>",
+            // Lines that lost their indent.
+            ":a: [[x,Wrong]]v\n\n[normal]\n  a {a} [[x,Right]]\n  b\n\n<<x>>",
+            // A CRLF source.
+            ":a: [[x,Wrong]]v\r\n\r\na {a} [[x,Right]]\r\nb\r\n\r\n<<x>>",
+        ] {
+            let doc = assert_catalog(source, &["x"], &[]);
+            assert_eq!(reftext(&doc, "x"), Some("Right"), "{source:?}");
+        }
+    }
+
+    #[test]
+    fn reference_and_the_same_anchor_on_either_side_of_the_comment_line() {
+        for source in [
+            ":a: [[x,Wrong]]v\n\na {a}\n// c\n[[x,Right]] b\n\n<<x>>",
+            // Inside a span that runs across the comment line.
+            ":a: [[x,Wrong]]v\n\n*b {a}\n// c\n[[x,Right]] c*\n\n<<x>>",
+        ] {
+            let doc = assert_catalog(source, &["x"], &[]);
+            assert_eq!(reftext(&doc, "x"), Some("Right"), "{source:?}");
+        }
+    }
+
+    #[test]
     fn list_item_text_beside_the_same_anchor_on_its_first_line() {
-        // The first line's anchor is left out, but it still stands for the
-        // anchor spelled there, so the reference's below it is left out too.
+        // The first line's anchor is left out, and the one the reference adds
+        // below it is too, since the text does not spell it.
         assert_catalog(
             ":a: [[x]]v\n\n* text [[x]]\n// c\n{a}\n\n<<x>>",
             &[],
@@ -434,6 +508,22 @@ mod text_not_verbatim {
             &["x"],
             &[],
         );
+    }
+}
+
+/// A content of one line whose text is not its source's own: it lost its
+/// indent, or its source runs on over a comment line below it. Its one line
+/// does not line up with its source, so its anchors are located only at the
+/// whole content, and they are matched to the ones its text spells by id, in
+/// order (see `known_gap` for where that falls short).
+mod one_line_not_verbatim {
+    use super::*;
+
+    #[test]
+    fn repeated_anchor() {
+        for source in ["[normal]\n  a [[x]] b [[x]]", "a [[x]] b [[x]]\n// c"] {
+            assert_catalog(source, &["x"], &[duplicate("x")]);
+        }
     }
 }
 
@@ -542,5 +632,86 @@ mod deliberate_divergence {
         // paragraph (`a [[md]]b [[md]]c`). Asciidoctor reports this one three
         // times.
         assert_catalog("> a [[md]]b [[md]]c", &["md"], &[duplicate("md")]);
+    }
+
+    #[test]
+    fn anchor_spelled_in_a_passthrough_is_not_cataloged() {
+        // Asciidoctor 2.0.26 catalogs `pt` for each of these and reports
+        // nothing, because `catalog_inline_anchors` scans the paragraph's raw
+        // lines before the passthroughs are extracted. But the passthrough
+        // renders `[[pt]]` as text, so no element has the id, and `<<pt>>`
+        // links to a fragment that does not exist. This crate catalogs only
+        // anchors that render, so it reports the reference. The link is
+        // `<a href="#pt">[pt]</a>` in both.
+        for source in [
+            "a +[[pt]]+ b\n\n<<pt>>",
+            "a ++[[pt]]++ b\n\n<<pt>>",
+            "a +++[[pt]]+++ b\n\n<<pt>>",
+            "a `+[[pt]]+` b\n\n<<pt>>",
+            "a $$[[pt]]$$ b\n\n<<pt>>",
+            "a pass:[ [[pt]]] b\n\n<<pt>>",
+            "a +anchor:pt[]+ b\n\n<<pt>>",
+            // Asciidoctor's link shows the reference text, `Text`, instead.
+            "a +[[pt,Text]]+ b\n\n<<pt>>",
+            // Any paragraph that Asciidoctor scans.
+            "NOTE: a +[[pt]]+ b\n\n<<pt>>",
+            "* a\n+\nb +[[pt]]+ c\n\n<<pt>>",
+        ] {
+            let doc = assert_catalog(source, &[], &[unresolved("pt")]);
+            assert_renders(&doc, &[]);
+        }
+
+        // An attribute reference can render an anchor with the same id.
+        // Neither implementation catalogs that one (see `attribute_reference`),
+        // but Asciidoctor's `<<pt>>` lands on it all the same: the passthrough
+        // has already cataloged the id, so it reports nothing, and the link
+        // shows the passthrough's reference text, `P`. This crate reports the
+        // reference, as it does for `{a}` alone.
+        let doc = assert_catalog(
+            ":a: [[pt,LBL]]x\n\na +[[pt,P]]+ b {a}\n\n<<pt>>",
+            &[],
+            &[unresolved("pt")],
+        );
+        assert_renders(&doc, &["pt"]);
+
+        // Asciidoctor's scan misses these, so it reports the reference too.
+        // The scan takes a shorthand right after a `[` for the inner `[[pt]]`
+        // of a `[[[pt]]]`. And it never reads the text of a list item, a
+        // description or a table cell, where Asciidoctor looks for no more
+        // than a leading anchor.
+        for source in [
+            "a pass:[[[pt]]] b\n\n<<pt>>",
+            "* a +[[pt]]+ b\n\n<<pt>>",
+            "term:: a +[[pt]]+ b\n\n<<pt>>",
+            "|===\n|a +[[pt]]+ b\n|===\n\n<<pt>>",
+        ] {
+            let doc = assert_catalog(source, &[], &[unresolved("pt")]);
+            assert_renders(&doc, &[]);
+        }
+
+        // That check reads a table cell's text: a real anchor there is found.
+        assert_renders(&Parser::default().parse("|===\n|a [[pt]]b\n|==="), &["pt"]);
+    }
+
+    #[test]
+    fn anchor_spelled_in_a_passthrough_is_no_duplicate() {
+        // Asciidoctor 2.0.26 catalogs the passthrough's `pt` first, then logs
+        // `WARN: id assigned to anchor already in use: pt` for the real anchor,
+        // in the same paragraph or a later one. Its `<<pt>>` also shows the
+        // passthrough's reference text, `Wrong`. This crate catalogs only the
+        // real anchor, with its own reference text, and reports no duplicate.
+        for source in [
+            "a +[[pt,Wrong]]+ b [[pt,Right]]c\n\n<<pt>>",
+            "a +[[pt,Wrong]]+ b\n\nc [[pt,Right]]d\n\n<<pt>>",
+        ] {
+            let doc = assert_catalog(source, &["pt"], &[]);
+            assert_renders(&doc, &["pt"]);
+
+            assert_eq!(
+                reftext(&doc, "pt"),
+                Some("Right"),
+                "reference text for {source:?}"
+            );
+        }
     }
 }

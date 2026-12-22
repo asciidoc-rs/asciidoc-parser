@@ -242,16 +242,9 @@ const CASES: &[(&str, &str, &str)] = &[
     ("cell-start-styled", "|===\n|*[[x,LBL]]*x\n|===", "[x]"),
     ("cell-verse-start", "|===\nv|[[x,LBL]]cell\n|===", "LBL"),
     // The scan reads the source, so an anchor with no node of its own is
-    // cataloged too: one inside a passthrough, or in a paragraph whose macros
-    // substitution is off.
-    ("pass-in-para", "para +[[x,LBL]]+ y", "LBL"),
-    ("triple-plus-in-para", "para +++[[x,LBL]]+++ y", "LBL"),
-    ("mono-pass-in-para", "para `+[[x,LBL]]+` y", "LBL"),
-    (
-        "pass-reftext-subs",
-        ":n: Nm\n\npara +[[x,L {n} & *b*]]+ y",
-        "L Nm &amp; <strong>b</strong>",
-    ),
+    // cataloged too: one in a paragraph whose macros substitution is off. (One
+    // inside a passthrough is not, a deliberate divergence: see
+    // `anchor_cataloging::deliberate_divergence`.)
     ("subs-no-macros", "[subs=-macros]\npara [[x,LBL]]", "LBL"),
     (
         "subs-none",
@@ -361,11 +354,6 @@ fn two_cataloged_anchors_are_still_a_duplicate() {
 
     // An anchor with no node of its own is one of them.
     assert_eq!(
-        reftext_and_warnings("para +[[x,P]]+ y [[x,Q]]\n\nsee <<x>>\n"),
-        (Some("P".to_string()), vec![duplicate_id()])
-    );
-
-    assert_eq!(
         reftext_and_warnings("[subs=-macros]\npara [[x,P]]\n\npara [[x,Q]]\n\nsee <<x>>\n"),
         (Some("P".to_string()), vec![duplicate_id()])
     );
@@ -441,31 +429,18 @@ fn a_missing_attribute_in_a_reference_text_is_reported_where_asciidoctor_reports
     // Asciidoctor 2.0.26 substitutes the reference text's attributes as it
     // catalogs the anchor, and again as it substitutes the paragraph, so with
     // `attribute-missing=warn` it logs `skipping reference to missing
-    // attribute: nope` twice for the anchor in the paragraph's text, and once
-    // for the one inside a passthrough, which the paragraph's substitutions
-    // never reach. `<<x>>` renders `L {nope}` in both.
-    for (source, count) in [
-        (
-            ":attribute-missing: warn\n\npara [[x,L {nope}]]\n\nsee <<x>>\n",
-            2,
-        ),
-        (
-            ":attribute-missing: warn\n\npara +[[x,L {nope}]]+\n\nsee <<x>>\n",
-            1,
-        ),
-    ] {
-        let (reftext, warnings) = reftext_and_warnings(source);
+    // attribute: nope` twice for the anchor. `<<x>>` renders `L {nope}`.
+    let (reftext, warnings) =
+        reftext_and_warnings(":attribute-missing: warn\n\npara [[x,L {nope}]]\n\nsee <<x>>\n");
 
-        assert_eq!(reftext.as_deref(), Some("L {nope}"), "{source:?}");
-        assert_eq!(
-            warnings,
-            vec![
-                WarningKind::SkippingReferenceToMissingAttribute {
-                    name: "nope".to_string()
-                };
-                count
-            ],
-            "{source:?}"
-        );
-    }
+    assert_eq!(reftext.as_deref(), Some("L {nope}"));
+    assert_eq!(
+        warnings,
+        vec![
+            WarningKind::SkippingReferenceToMissingAttribute {
+                name: "nope".to_string()
+            };
+            2
+        ]
+    );
 }

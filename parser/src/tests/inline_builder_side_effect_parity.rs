@@ -490,7 +490,7 @@ fn side_effects_with(
         &nodes,
         &builder_parser,
         Span::new(source),
-        &cataloged_anchors(source, CatalogedAnchors::All),
+        &cataloged_anchors(source, CatalogedAnchors::All, true),
     );
 
     (
