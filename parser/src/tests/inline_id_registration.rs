@@ -219,8 +219,29 @@ mod span {
 
     #[test]
     fn a_span_id_is_not_registered() {
-        for span in ["[#a]#S#", "[#a]*S*"] {
-            assert_registers_no_id(span);
+        // Every quote type, with the id alone and beside roles.
+        for quote in [
+            "#S#", "##S##", "*S*", "**S**", "_S_", "__S__", "`S`", "``S``", "^S^", "~S~",
+        ] {
+            for attrlist in ["[#a]", "[.role#a]", "[#a.role]", "[.r1.r2#a]"] {
+                assert_registers_no_id(&format!("{attrlist}{quote}"));
+            }
+        }
+
+        // The places a leading anchor is registered, which a span in the same
+        // place is not, and a span nested inside another construct.
+        for before in [
+            "* a\nb [#a]#S#",
+            ". a\nb [.role#a]_S_",
+            "* [#a]#S#",
+            ". [#a]*S*",
+            "term:: [#a]#S#",
+            "[#a]#S#:: def",
+            "|===\n|[#a]#S#\n|===",
+            "a footnote:[[#a]#S#]",
+            "*b [#a]_S_*",
+        ] {
+            assert_registers_no_id(before);
         }
 
         let doc = Parser::default().parse("= D\n\n[#sid]#T#\n\n<<sid>>");
@@ -266,6 +287,55 @@ mod span {
             );
             assert_eq!(warning_kinds(&doc), [], "source: {source:?}");
         }
+    }
+
+    #[test]
+    fn a_later_anchor_defines_a_span_ids_name_with_its_own_reftext() {
+        // The anchor is no duplicate of the span, and its reference text is
+        // what the cross-reference renders.
+        let doc = Parser::default().parse("[#qs]#x#\n\n[[qs,Later]]y\n\n<<qs>>");
+
+        assert_eq!(
+            paragraphs(&doc),
+            [
+                r#"<span id="qs">x</span>"#,
+                r#"<a id="qs"></a>y"#,
+                r##"<a href="#qs">Later</a>"##,
+            ]
+        );
+
+        let refs: Vec<_> = doc
+            .catalog()
+            .entries()
+            .map(|(id, entry)| (id, entry.reftext.as_deref()))
+            .collect();
+
+        assert_eq!(refs, [("qs", Some("Later"))]);
+        assert_eq!(warning_kinds(&doc), []);
+    }
+
+    #[test]
+    fn a_span_id_below_a_list_items_first_line_is_not_registered() {
+        // The lines below a list item's first are cataloged like a paragraph's,
+        // which still leaves a span's id out.
+        let doc = Parser::default().parse("* a\nb [#qs]#x#\n\n<<qs>>");
+
+        assert_eq!(
+            paragraphs(&doc),
+            [
+                "a\nb <span id=\"qs\">x</span>",
+                r##"<a href="#qs">[qs]</a>"##,
+            ]
+        );
+
+        assert_eq!(doc.catalog().ids().count(), 0);
+
+        assert_eq!(
+            warning_kinds(&doc),
+            [WarningKind::PossibleInvalidReference {
+                target: "qs".to_owned()
+            }]
+        );
     }
 
     #[test]

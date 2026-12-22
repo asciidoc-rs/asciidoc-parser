@@ -13,8 +13,8 @@ use crate::{
     blocks::{metadata::block_title_text, verbatim_indent::set_block_indent},
     content::AttributeMissing,
     document::{
-        Attribute, Header, InterpretedValue, document_title_marker, is_document_metadata_line,
-        metadata_line_block_style_is_discrete,
+        Attribute, Header, InterpretedValue, is_document_metadata_line,
+        metadata_line_block_style_is_discrete, title_marker,
     },
     parser::{
         DeferredWarning, Fidelity, IncludeContext, IncludeResolution, SourceLine, SourceMap,
@@ -245,10 +245,11 @@ struct HeaderTracker<'p> {
 
     phase: HeaderPhase,
 
-    /// Set when the line just read looks like the document title. Whether it
-    /// is, and what it assigns, is settled when the next line is read: the
-    /// position is then [`HeaderPhase::AfterTitle`] if it is, and the end of
-    /// a header without a title if not.
+    /// Set when the line just read may be the document title: a section title
+    /// of any level, below nothing that keeps it from being one. Whether it
+    /// is, and what it assigns, is settled by [`Header`] when the next line is
+    /// read: the position is then [`HeaderPhase::AfterTitle`] if it is, and
+    /// the end of a header without a title if not.
     title_pending: bool,
 
     /// Set when the author or revision line has been read and the attributes
@@ -308,7 +309,7 @@ impl<'p> HeaderTracker<'p> {
             }
         }
 
-        match self.phase.after_line(text, parser.level_offset()) {
+        match self.phase.after_line(text) {
             HeaderStep::To(phase) => self.phase = phase,
 
             HeaderStep::Assigned(phase) => {
@@ -433,7 +434,7 @@ enum HeaderStep {
 
 impl HeaderPhase {
     /// Where reading `text` leaves the header, from this phase.
-    fn after_line(self, text: &str, level_offset: i32) -> HeaderStep {
+    fn after_line(self, text: &str) -> HeaderStep {
         let line = HeaderLine::of(text);
 
         match self {
@@ -463,7 +464,15 @@ impl HeaderPhase {
                     // (`is_next_line_section?`), and the header without a
                     // title ends with it.
                     HeaderStep::End
-                } else if !block_title && document_title_marker(span, level_offset).is_some() {
+                } else if !block_title && title_marker(span).is_some() {
+                    // Whether a section title here is the document title
+                    // depends on the `leveloffset` in effect, which this pass
+                    // may not hold: it does not apply an entry that a comment
+                    // follows a blank line with (see `can_have_attribute`),
+                    // where the header does. So a section title of any level is
+                    // read as the title, and the header settles whether it is
+                    // once the next line is read (see
+                    // `HeaderTracker::note_line`).
                     HeaderStep::Title
                 } else {
                     HeaderStep::To(Self::FirstLineRead)
@@ -6747,7 +6756,7 @@ mod tests {
                 assert_dom::{assert_rendered_contains, refute_rendered_contains},
                 fixtures::inline_file_handler::InlineFileHandler,
                 linear_time::{assert_roughly_linear, timed_parse},
-                prelude::rendered_paragraphs,
+                prelude::{InterpretedValue, first_section, rendered_paragraphs},
             },
         };
 
@@ -6991,24 +7000,88 @@ mod tests {
         }
 
         #[test]
-        fn title_line_that_the_header_does_not_take() {
-            // Here Asciidoctor takes `= T` for the document title, but this
-            // crate's header does not, and its body begins with a level-0
-            // section instead. The pass follows the crate's header: the header
-            // ends below the line, as it would below the first line of any
-            // document without a title. The paragraphs still come out as
-            // Asciidoctor's.
+        fn title_line_below_block_metadata_and_blank_lines_or_comments() {
+            // Asciidoctor reads the block attribute line, and the blank lines
+            // and comments below it, as block metadata before it looks for
+            // the document title, so `= T` is the title, and the header takes
+            // it too. The directive below it is evaluated before the title
+            // line has assigned anything, as below any title line.
             for source in [
                 "[.role]\n\n= T\nifndef::authorcount[:x: yes]\n\nx={x} count={authorcount}",
                 "[.role]\n// c\n= T\nifndef::authorcount[:x: yes]\n\nx={x} count={authorcount}",
             ] {
                 let doc = Parser::default().parse(source);
+                assert_eq!(doc.header().title(), Some("T"), "source: {source:?}");
                 assert_eq!(
                     rendered_paragraphs(&doc),
                     ["x=yes count=0"],
                     "source: {source:?}"
                 );
             }
+        }
+
+        #[test]
+        fn title_line_that_the_header_does_not_take() {
+            // This pass applies no attribute entry below a blank line and a
+            // line of the body (the comment, to it), so it does not hold the
+            // `leveloffset` of 1 that makes `= T` a level-1 section heading,
+            // and reads `= T` as the title, as it reads a section title of any
+            // level. The header applies the entry, as Asciidoctor does, and
+            // finds `= T` is no title. The pass follows the header: once the
+            // line after `= T` is read, the header ends, as it does below the
+            // first line of any document without a title and the line after
+            // it, so the directive below them sees the `authorcount` that the
+            // end of the header assigns.
+            let doc = Parser::default().parse(
+                "[.r]\n\n// c\n:leveloffset: 1\n= T\nJane Doe\nifndef::authorcount[:x: yes]\n\nx={x} count={authorcount}",
+            );
+
+            assert_eq!(doc.header().title(), None);
+            assert_eq!(first_section(&doc).level(), 1);
+            assert_eq!(rendered_paragraphs(&doc), ["Jane Doe", "x={x} count=0"]);
+        }
+
+        #[test]
+        fn title_line_under_an_offset_that_this_pass_has_not_applied() {
+            // The reverse of the test above: the header applies the entry and
+            // takes `== T` as the title under `leveloffset` -1, while this
+            // pass, which does not apply it, holds `== T` a level-1 heading.
+            // The pass follows the header, so the author line is read, and
+            // the directive below it sees `author`: what it leaves is the
+            // revision line.
+            for source in [
+                "[.r]\n\n// c\n:leveloffset: -1\n== T\nJane Doe\nifdef::author[yes]\n\nbody",
+                "\n// c\n:leveloffset: -1\n== T\nJane Doe\nifdef::author[yes]\n\nbody",
+            ] {
+                let doc = Parser::default().parse(source);
+
+                assert_eq!(doc.header().title(), Some("T"), "source: {source:?}");
+                assert_eq!(
+                    doc.attribute_value("author"),
+                    InterpretedValue::Value("Jane Doe"),
+                    "source: {source:?}"
+                );
+                assert_eq!(
+                    doc.attribute_value("revdate"),
+                    InterpretedValue::Value("yes"),
+                    "source: {source:?}"
+                );
+                assert_eq!(rendered_paragraphs(&doc), ["body"], "source: {source:?}");
+            }
+        }
+
+        #[test]
+        fn anchor_with_an_invalid_name_is_the_first_line_of_the_body() {
+            // `[[1a]]` is not a block anchor, so it is not block metadata
+            // either: it is the first line of a document without a title, and
+            // `= T` the line after it. The header ends with these two, so the
+            // directive below them sees the `authorcount` that its end
+            // assigns.
+            let doc = Parser::default()
+                .parse("[[1a]]\n= T\nifndef::authorcount[:x: yes]\n\nx={x} count={authorcount}");
+
+            assert_eq!(doc.header().title(), None);
+            assert_eq!(rendered_paragraphs(&doc), ["[[1a]]\n= T", "x={x} count=0"]);
         }
 
         #[test]

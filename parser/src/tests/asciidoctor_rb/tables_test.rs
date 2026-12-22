@@ -42,6 +42,10 @@
 //! asserting behavior this crate does not model); each carries a comment noting
 //! why it is not ported. A few `#[test] fn`s extend the Ruby coverage with
 //! crate-specific cases and so carry no `verifies!` block.
+//!
+//! The tests in [`inline_anchors_in_cells`] have no Ruby counterpart in v2.0.26
+//! either: they cover which inline anchors in a table cell are cataloged, with
+//! expected values taken from Asciidoctor's own output.
 
 use crate::tests::sdd::*;
 
@@ -5315,4 +5319,378 @@ mod csv {
 end
 "#
     );
+}
+
+/// Inline anchors in a table cell, which Asciidoctor catalogs only where the
+/// cell's text starts with one (`Table::Cell#catalog_inline_anchor`): a
+/// `[[id]]` or `[[id,reftext]]` at the start of a cell of the default `psv`
+/// format, whatever the cell's style but `literal`. A header cell's anchor is
+/// cataloged once the rest of the table has been read. Every other anchor in a
+/// cell is rendered but not cataloged, except in an `asciidoc` cell, whose
+/// paragraphs catalog their own.
+///
+/// These have no Ruby counterpart in v2.0.26 (its tests cover only leading
+/// anchors, above), so they carry no `verifies!` block. Every expected value
+/// is Asciidoctor 2.0.26's own output for the same input: the catalog
+/// `Asciidoctor.load(src, safe: :safe)` builds, and the messages a
+/// `MemoryLogger` at `INFO` level collects.
+mod inline_anchors_in_cells {
+    use crate::tests::prelude::*;
+
+    /// The ids in the document's catalog, sorted.
+    fn cataloged_ids(doc: &crate::Document) -> Vec<&str> {
+        let mut ids: Vec<&str> = doc.catalog().ids().collect();
+        ids.sort_unstable();
+        ids
+    }
+
+    /// The kinds of the document's warnings, in order.
+    fn warnings(doc: &crate::Document) -> Vec<WarningKind> {
+        doc.warnings().map(|w| w.kind.clone()).collect()
+    }
+
+    /// The reference text registered for `id`.
+    fn reftext<'a>(doc: &'a crate::Document, id: &str) -> Option<&'a str> {
+        doc.catalog().entry(id)?.reftext.as_deref()
+    }
+
+    fn possible_invalid_reference(target: &str) -> WarningKind {
+        WarningKind::PossibleInvalidReference {
+            target: target.to_owned(),
+        }
+    }
+
+    fn duplicate_id(id: &str) -> WarningKind {
+        WarningKind::DuplicateId { id: id.to_owned() }
+    }
+
+    /// Asserts that each source catalogs exactly the ids it is paired with.
+    fn assert_cataloged(cases: &[(&str, &[&str])]) {
+        for (src, expected) in cases {
+            let doc = Parser::default().parse(src);
+            assert_eq!(cataloged_ids(&doc), *expected, "{src:?}");
+        }
+    }
+
+    #[test]
+    fn mid_cell_anchor_is_rendered_but_not_cataloged() {
+        let doc = Parser::default().parse("= D\n\n|===\n|x [[c2]]y\n|===\n\n<<c2>>");
+
+        assert_xpath(&doc, "//td/p[@class=\"tableblock\"]/a[@id=\"c2\"]", 1);
+        assert_eq!(rendered_paragraphs(&doc), [r##"<a href="#c2">[c2]</a>"##]);
+
+        assert!(cataloged_ids(&doc).is_empty());
+        assert_eq!(warnings(&doc), [possible_invalid_reference("c2")]);
+    }
+
+    #[test]
+    fn mid_cell_anchor_leaves_its_id_to_a_later_anchor() {
+        let doc = Parser::default().parse("= D\n\n|===\n|x [[c2]]y\n|===\n\n[[c2]]other");
+
+        assert_eq!(cataloged_ids(&doc), ["c2"]);
+        assert!(warnings(&doc).is_empty());
+
+        // The later anchor's reference text is the one registered.
+        let doc = Parser::default()
+            .parse("= D\n\n|===\n|x [[c2,Cell]]y\n|===\n\n[[c2,Para]]other\n\n<<c2>>");
+
+        assert_eq!(
+            rendered_paragraphs(&doc),
+            [r#"<a id="c2"></a>other"#, r##"<a href="#c2">Para</a>"##]
+        );
+
+        assert!(warnings(&doc).is_empty());
+    }
+
+    #[test]
+    fn anchor_in_a_csv_cell_is_not_cataloged() {
+        let doc = Parser::default().parse("= D\n\n[format=csv]\n|===\n[[cs]]a,b\n|===\n\n<<cs>>");
+
+        assert_xpath(&doc, "//td/p[@class=\"tableblock\"]/a[@id=\"cs\"]", 1);
+        assert!(cataloged_ids(&doc).is_empty());
+        assert_eq!(warnings(&doc), [possible_invalid_reference("cs")]);
+    }
+
+    #[test]
+    fn anchor_macro_leading_a_cell_is_not_cataloged() {
+        let doc = Parser::default().parse("= D\n\n|===\n|anchor:am[]x\n|===\n\n<<am>>");
+
+        assert_xpath(&doc, "//td/p[@class=\"tableblock\"]/a[@id=\"am\"]", 1);
+        assert!(cataloged_ids(&doc).is_empty());
+        assert_eq!(warnings(&doc), [possible_invalid_reference("am")]);
+    }
+
+    #[test]
+    fn mid_cell_anchor_in_an_emphasis_cell_is_not_cataloged() {
+        let doc = Parser::default().parse("= D\n\n|===\ne|x [[em]]y\n|===\n\n<<em>>");
+
+        assert_xpath(&doc, "//td/p[@class=\"tableblock\"]/em/a[@id=\"em\"]", 1);
+        assert!(cataloged_ids(&doc).is_empty());
+        assert_eq!(warnings(&doc), [possible_invalid_reference("em")]);
+    }
+
+    #[test]
+    fn leading_anchor_is_cataloged() {
+        let doc = Parser::default().parse("= D\n\n|===\n|[[c1]]x\n|===\n\n<<c1>>");
+
+        assert_xpath(&doc, "//td/p[@class=\"tableblock\"]/a[@id=\"c1\"]", 1);
+        assert_eq!(cataloged_ids(&doc), ["c1"]);
+        assert!(warnings(&doc).is_empty());
+
+        // With its own reference text, which is substituted.
+        let doc = Parser::default()
+            .parse("= D\n\n|===\n|[[r,{doctitle}]]x |[[rt,a *b* c]]y\n|===\n\n<<r>>");
+
+        assert_eq!(rendered_paragraphs(&doc), [r##"<a href="#r">D</a>"##]);
+        assert_eq!(reftext(&doc, "rt"), Some("a <strong>b</strong> c"));
+    }
+
+    #[test]
+    fn only_an_anchor_leading_the_cell_is_cataloged() {
+        let cases: &[(&str, &[&str])] = &[
+            // Only the first of several anchors leads the cell.
+            ("|===\n|[[a]][[b]]x\n|===\n", &["a"]),
+            ("|===\n|[[x]] [[y]]\n|===\n", &["x"]),
+            ("|===\n|[[sp]]x [[np]]y\n|===\n", &["sp"]),
+            ("|===\n|[[c1]]x \\| [[c2]]y\n|===\n", &["c1"]),
+            (
+                "[separator=!]\n|===\n![[c1]]x ![[c2]]y [[c3]]z\n|===\n",
+                &["c1", "c2"],
+            ),
+            // Nested in a span or a footnote, an anchor does not lead the cell.
+            ("|===\n|*[[st]]x*\n|===\n", &[]),
+            ("|===\n|x footnote:[[[fn]]y]\n|===\n", &[]),
+            ("|===\n|[[c1]]footnote:[x [[fn]]y]\n|===\n", &["c1"]),
+            // Nor does one after an attribute that expands to nothing, or
+            // after an escaped separator.
+            ("|===\n|{empty}[[ea]]x\n|===\n", &[]),
+            ("|===\n|\\|[[esc]]x\n|===\n", &[]),
+            // Nor a `[#id]` span, a bibliography anchor, or text that only
+            // looks like an anchor after a line comment.
+            ("|===\n|[#qs]#x#\n|===\n", &[]),
+            ("|===\n|x [#qs]#x#\n|===\n", &[]),
+            ("|===\n|[[[bib]]] x\n|===\n", &[]),
+            ("|===\n|// c\n[[lc]]x\n|===\n", &[]),
+            // The cell's text is trimmed before it is looked at.
+            ("|===\n|  [[sp]]x\n|===\n", &["sp"]),
+            ("|===\n|\n[[nl]]x\n|===\n", &["nl"]),
+            ("|===\n|\n\n[[x]]a\n|===\n", &["x"]),
+            ("|===\n|[[c1]]\n|===\n", &["c1"]),
+            // A cell spanning columns, or another table's.
+            ("|===\n2+|[[sp2]]x\n|y\n|z\n|===\n", &["sp2"]),
+            ("[%autowidth]\n|===\n|[[aw]]x\n|===\n", &["aw"]),
+            (
+                "[cols=2*]\n|===\n|[[a1]]x\n|[[a2]]y\n\n|[[b1]]x\n|[[b2]]y\n|===\n",
+                &["a1", "a2", "b1", "b2"],
+            ),
+            // A table nested in an AsciiDoc cell catalogs its own cells' the
+            // same way.
+            (
+                "|===\n|outer\na|\n!===\n![[inner]]x !x [[innermid]]y\n!===\n|===\n",
+                &["inner"],
+            ),
+            // In a CRLF source.
+            ("|===\r\n|[[c1]]x\r\n|x [[c2]]y\r\n|===\r\n", &["c1"]),
+            ("|===\r\n|[[c1]]x\r\n[[c2]]y\r\n|===\r\n", &["c1"]),
+        ];
+
+        assert_cataloged(cases);
+    }
+
+    #[test]
+    fn anchors_below_the_first_line_are_not_cataloged() {
+        let cases: &[(&str, &[&str])] = &[
+            ("|===\n|[[m1]]x\n[[m2]]y\nz [[m3]]\n|===\n", &["m1"]),
+            ("|===\n|x\n[[m2]]y\n|===\n", &[]),
+            ("|===\n|x\n// c\n[[lc]]x\n|===\n", &[]),
+            // Nor in a paragraph of its own after a blank line.
+            ("|===\n|[[a]]x\n\n[[b]]y\n|===\n", &["a"]),
+            ("|===\n|x\n\n[[p2]]y\n|===\n", &[]),
+            // A first line that starts with a single bracket.
+            ("|===\n|[x\n[[a]]y\n|===\n", &[]),
+            ("|===\n|[[x\n  [[ind]]y\n|===\n", &[]),
+        ];
+
+        assert_cataloged(cases);
+    }
+
+    #[test]
+    fn leading_anchor_is_cataloged_whatever_the_cells_style() {
+        let cases: &[(&str, &[&str])] = &[
+            // A style operator on the cell.
+            ("|===\nd|[[de]]y\n|===\n", &["de"]),
+            ("|===\ne|[[em]]y\n|===\n", &["em"]),
+            ("|===\ns|[[st]]y\n|===\n", &["st"]),
+            ("|===\nm|[[mo]]y\n|===\n", &["mo"]),
+            ("|===\nh|[[he]]y\n|===\n", &["he"]),
+            ("|===\nv|[[ve]]y\n|===\n", &["ve"]),
+            // Or on the column.
+            ("[cols=\"1e\"]\n|===\n|[[ce]]y\n|===\n", &["ce"]),
+            ("[cols=\"1h\"]\n|===\n|[[hc]]x [[hn]]y\n|===\n", &["hc"]),
+            // But only the leading one.
+            ("|===\ne|x [[em]]y\n|===\n", &[]),
+            ("|===\nm|x [[mm]]y\n|===\n", &[]),
+            // A literal cell is not scanned for anchors at all.
+            ("|===\nl|[[li]]y\n|===\n", &[]),
+            ("[cols=\"1l\"]\n|===\n|[[cl]]y\n|===\n", &[]),
+            // An AsciiDoc cell is a nested document, whose paragraphs catalog
+            // every anchor.
+            ("|===\na|[[ad]]y\n|===\n", &["ad"]),
+            ("|===\na|x [[an]]y\n|===\n", &["an"]),
+            ("[cols=\"1a\"]\n|===\n|x [[an]]y\n|===\n", &["an"]),
+            ("[cols=\"1a\"]\n|===\nd|[[cd]]y\n|===\n", &["cd"]),
+            ("[cols=\"1a\"]\n|===\ne|[[ce2]]y\n|===\n", &["ce2"]),
+        ];
+
+        assert_cataloged(cases);
+    }
+
+    #[test]
+    fn header_cell_catalogs_its_leading_anchor_whatever_the_columns_style() {
+        let cases: &[(&str, &[&str])] = &[
+            // An implicit header row, and an explicit one.
+            ("|===\n|[[h1]]H\n\n|[[b1]]B\n|===\n", &["b1", "h1"]),
+            ("[%header]\n|===\n|[[h1]]H\n|[[b1]]B\n|===\n", &["b1", "h1"]),
+            // Only the leading one.
+            ("|===\n|x [[h1]]H\n\n|y\n|===\n", &[]),
+            // A header cell ignores the column's style, and the cell's own.
+            (
+                "[%header,cols=\"1l\"]\n|===\n|[[h1]]H\n|[[b1]]B\n|===\n",
+                &["h1"],
+            ),
+            ("[cols=\"1l\"]\n|===\n|[[h1]]H\n\n|[[b1]]B\n|===\n", &["h1"]),
+            ("|===\nl|[[h1]]H\n\n|[[b1]]B\n|===\n", &["b1", "h1"]),
+            ("|===\na|[[h1]]H\n\n|[[b1]]B\n|===\n", &["b1", "h1"]),
+            // Without a blank line below it, the first row is not a header.
+            ("[cols=\"1l\"]\n|===\n|[[h1]]H\n|[[b1]]B\n|===\n", &[]),
+            // A footer row is cataloged like any body row.
+            ("[%footer]\n|===\n|[[b1]]B\n|[[f1]]F\n|===\n", &["b1", "f1"]),
+        ];
+
+        assert_cataloged(cases);
+    }
+
+    #[test]
+    fn header_cell_is_cataloged_after_the_rest_of_its_table() {
+        // A body cell's anchor is registered first, so the header cell's is
+        // the duplicate, reported on the header cell's line.
+        for src in [
+            "|===\n|[[d,H]]H\n\n|[[d,B]]B\n|===\n\n<<d>>",
+            "[%header]\n|===\n|[[d,H]]H\n|[[d,B]]B\n|===\n\n<<d>>",
+            "|===\n|[[d,H]]H\n\na|\n[[d,B]]B\n|===\n\n<<d>>",
+        ] {
+            let doc = Parser::default().parse(src);
+
+            assert_eq!(reftext(&doc, "d"), Some("B"), "{src:?}");
+
+            let warnings: Vec<_> = doc.warnings().collect();
+            assert_eq!(warnings.len(), 1, "{src:?}");
+            assert_eq!(warnings[0].kind, duplicate_id("d"), "{src:?}");
+
+            let header_line = if src.starts_with('[') { 3 } else { 2 };
+            assert_eq!(warnings[0].location.line(), header_line, "{src:?}");
+        }
+
+        // The header cells are registered in order among themselves, after
+        // anything before the table and before anything after it.
+        let cases = [
+            (
+                "|===\n|[[d,H]]H |[[d,H2]]H2\n\n|x |y\n|===\n\n<<d>>",
+                "H",
+                2,
+            ),
+            (
+                "[[d,P]]para\n\n|===\n|[[d,H]]H\n\n|x\n|===\n\n<<d>>",
+                "P",
+                4,
+            ),
+            (
+                "|===\n|[[d,H]]H\n\n|x\n|===\n\n[[d,P]]para\n\n<<d>>",
+                "H",
+                7,
+            ),
+        ];
+
+        for (src, registered, duplicate_line) in cases {
+            let doc = Parser::default().parse(src);
+
+            assert_eq!(reftext(&doc, "d"), Some(registered), "{src:?}");
+
+            let warnings: Vec<_> = doc.warnings().collect();
+            assert_eq!(warnings.len(), 1, "{src:?}");
+            assert_eq!(warnings[0].kind, duplicate_id("d"), "{src:?}");
+            assert_eq!(warnings[0].location.line(), duplicate_line, "{src:?}");
+        }
+    }
+
+    #[test]
+    fn leading_anchors_of_body_cells_are_registered_in_order() {
+        let doc = Parser::default().parse("|===\n|[[d,One]]x\n|[[d,Two]]y\n|===\n\n<<d>>");
+
+        assert_eq!(reftext(&doc, "d"), Some("One"));
+        assert_eq!(warnings(&doc), [duplicate_id("d")]);
+        assert_eq!(doc.warnings().next().unwrap().location.line(), 3);
+
+        // An anchor that does not lead its cell is no duplicate.
+        let doc = Parser::default().parse("|===\n|x [[d,One]]x\n|[[d,Two]]y\n|===\n\n<<d>>");
+
+        assert_eq!(reftext(&doc, "d"), Some("Two"));
+        assert!(warnings(&doc).is_empty());
+
+        // A cell duplicated by its specifier registers its anchor once and
+        // repeats it as a duplicate for each copy.
+        let doc = Parser::default().parse("|===\n3*|[[dup3]]x\n|===\n");
+
+        assert_eq!(cataloged_ids(&doc), ["dup3"]);
+        assert_eq!(warnings(&doc), [duplicate_id("dup3"), duplicate_id("dup3")]);
+
+        // A list item's leading anchor after the table is the duplicate.
+        let doc = Parser::default().parse("|===\n|[[i]]x\n|===\n\n* [[i]]y\n");
+
+        assert_eq!(warnings(&doc), [duplicate_id("i")]);
+        assert_eq!(doc.warnings().next().unwrap().location.line(), 5);
+    }
+
+    #[test]
+    fn data_format_cells_catalog_no_anchor() {
+        let cases: &[(&str, &[&str])] = &[
+            ("[format=csv]\n|===\n[[cs]]a,b\n|===\n", &[]),
+            (",===\n[[cs2]]a,b\n,===\n", &[]),
+            ("[format=dsv]\n|===\n[[ds]]a:b\n|===\n", &[]),
+            (":===\n[[ds]]a:b\n:===\n", &[]),
+            ("[format=tsv]\n|===\n[[ts]]a\tb\n|===\n", &[]),
+            // A header row, and a styled column, are no different.
+            (
+                "[%header,format=csv]\n|===\n[[ch]]a,b\n[[cb]]c,d\n|===\n",
+                &[],
+            ),
+            ("[format=csv,cols=\"1e,1\"]\n|===\n[[cs3]]a,b\n|===\n", &[]),
+            // But an AsciiDoc column's cells are nested documents, whose
+            // paragraphs catalog every anchor.
+            (
+                "[format=csv,cols=\"1a,1\"]\n|===\n[[ca]]a,b\n|===\n",
+                &["ca"],
+            ),
+            (
+                "[format=csv,cols=\"1a,1\"]\n|===\nx [[ca]]a,b\n|===\n",
+                &["ca"],
+            ),
+        ];
+
+        assert_cataloged(cases);
+    }
+
+    #[test]
+    fn anchor_leading_a_later_line_is_not_cataloged() {
+        // Asciidoctor 2.0.26 catalogs `nl2` here, because the pattern it tests
+        // the cell's text with, once the text starts with `[[`, is anchored by
+        // Ruby's `^`, which matches at the start of any line. That is an
+        // accident of the pattern rather than a rule of the cell (see
+        // `CatalogedAnchors::Leading`), and the crate does not copy it.
+        let doc = Parser::default().parse("|===\n|[[ x\n[[nl2]]x\n|===\n\n<<nl2>>");
+
+        assert_xpath(&doc, "//td/p[@class=\"tableblock\"]/a[@id=\"nl2\"]", 1);
+        assert!(cataloged_ids(&doc).is_empty());
+        assert_eq!(warnings(&doc), [possible_invalid_reference("nl2")]);
+    }
 }

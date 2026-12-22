@@ -112,9 +112,9 @@ static INLINE_ANCHOR: LazyLock<Regex> = LazyLock::new(|| {
     .unwrap()
 });
 
-/// Matches an inline anchor at the very start of a list item's text or of a
-/// description-list term: Asciidoctor's `LeadingInlineAnchorRx`, which is
-/// what it catalogs such an anchor by.
+/// Matches an inline anchor at the very start of a list item's text, of a
+/// description-list term, or of a table cell's text: Asciidoctor's
+/// `LeadingInlineAnchorRx`, which is what it catalogs such an anchor by.
 ///
 /// Only the `[[id]]` / `[[id,reftext]]` shorthand counts; an `anchor:id[]`
 /// macro there is not a leading anchor. Unlike [`INLINE_ANCHOR`], the pattern
@@ -140,8 +140,9 @@ static LEADING_INLINE_ANCHOR: LazyLock<Regex> = LazyLock::new(|| {
     .unwrap()
 });
 
-/// Returns the inline anchor that leads `source`, the text a list item or a
-/// description-list term was built from, as `nodes`, the tree built from it.
+/// Returns the inline anchor that leads `source`, the text a list item, a
+/// description-list term, or a table cell was built from, as `nodes`, the tree
+/// built from it.
 ///
 /// The anchor is the tree's first node, and `source` begins with it in the
 /// shorthand spelling ([`LEADING_INLINE_ANCHOR`]). The test is made on the
@@ -777,22 +778,45 @@ static INLINE_ANCHOR_SCAN: LazyLock<Regex> = LazyLock::new(|| {
 /// below as a paragraph of their own, cataloged like any other, which it then
 /// folds into the item's text. This crate reads all those lines as one
 /// content, so it says which part of that content is which.
+///
+/// Nor is a table cell's text a paragraph: Asciidoctor catalogs only an anchor
+/// that leads it (`Table::Cell#catalog_inline_anchor`), see
+/// [`Leading`](Self::Leading).
+///
+/// Whichever is chosen, the anchors are read from the content's own text
+/// before any substitution ([`cataloged_anchors`]), as Asciidoctor reads them,
+/// so one that only an attribute reference puts into the text is not among
+/// them.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) enum CatalogedAnchors {
     /// Every one Asciidoctor's scan of the source finds: a paragraph, and
     /// every content that is not one of the cases below.
     All,
 
-    /// None at all: a description-list term, whose leading anchor is
-    /// registered by the term's own rule before this function runs (see
-    /// `SubstitutionGroup::apply_to_description_list_term`), and a paragraph
-    /// read from indented lines inside a description list. Asciidoctor reads
-    /// the latter as a literal paragraph that it turns into a normal one, and
-    /// the inline anchors of a literal paragraph are never cataloged.
+    /// None at all, for a content Asciidoctor only converts:
     ///
-    /// Also a content Asciidoctor never scans for an anchor at all, because it
-    /// only converts it: a section title, a block title, or a single-quoted
-    /// block attribute value (see `SubstitutionGroup::apply_without_ids`).
+    /// - a description-list term, whose leading anchor is registered by the
+    ///   term's own rule before this function runs (see
+    ///   `SubstitutionGroup::apply_to_description_list_term`);
+    /// - a section title, a block title, a single-quoted block attribute value,
+    ///   an attribute entry's value, docinfo, the revision line, or a text
+    ///   `Parser::apply_substitutions` is given, none of which Asciidoctor
+    ///   scans for an anchor at all (see
+    ///   `SubstitutionGroup::apply_without_ids`);
+    /// - a paragraph that a style makes into a block of its own (`[quote]`,
+    ///   `[sidebar]`, `[NOTE]`, `[listing]`, …), which Asciidoctor builds with
+    ///   `build_block` rather than as a paragraph;
+    /// - a literal paragraph, read from indented lines, and a paragraph read
+    ///   from indented lines inside a description list, which Asciidoctor reads
+    ///   as a literal paragraph that it turns into a normal one;
+    /// - the text of a delimited verbatim block (listing, literal, passthrough,
+    ///   verse), whose anchors only a `subs` attribute adding `macros` renders;
+    /// - the `-- Who` line of a quoted paragraph or a Markdown quote, which
+    ///   Asciidoctor takes off the paragraph's lines before it catalogs them.
+    /// - the text of a cell in a table of a delimiter-separated format (`csv`,
+    ///   `tsv`, `dsv`), where Asciidoctor catalogs no anchor, and the text of a
+    ///   header cell in the default `psv` format until the rest of its table
+    ///   has been read (see [`Leading`](Self::Leading)).
     Nothing,
 
     /// A list item's own text, read from the line with its marker and any
@@ -813,10 +837,29 @@ pub(crate) enum CatalogedAnchors {
         below_first_line: bool,
     },
 
-    /// Only an anchor that leads the content: a table cell's text, which
-    /// Asciidoctor scans only for that (`Table::Cell#catalog_inline_anchor`),
-    /// so an anchor later in the cell, even at the start of its second line,
-    /// is not cataloged.
+    /// Only an inline anchor that leads the content, spelled `[[id]]` or
+    /// `[[id,reftext]]` (see [`leading_anchor`]): the text of a table cell in
+    /// the default `psv` format, which Asciidoctor scans only for that
+    /// (`Table::Cell#catalog_inline_anchor`).
+    ///
+    /// Asciidoctor catalogs that one anchor whatever the cell's style, header
+    /// cells included, but no other anchor in the cell, on its first line or
+    /// any line below. An `anchor:id[]` macro and an anchor after other text
+    /// are rendered but not cataloged. (A `literal` cell is not scanned for
+    /// anchors at all, and an `asciidoc` cell is a nested document, whose
+    /// paragraphs catalog their own.)
+    ///
+    /// Asciidoctor catalogs a header cell's anchor only once it has read the
+    /// rest of the table, so the table's header cells take
+    /// [`Nothing`](Self::Nothing) and have their leading anchor registered
+    /// afterwards, from their source text (`blocks::table`).
+    ///
+    /// The cell's text must start with the anchor. Asciidoctor finds it with
+    /// Ruby's `^`, which matches at the start of any line, once the text
+    /// starts with `[[`; so where the first line starts with `[[` but no
+    /// anchor (`[[ x`), an anchor that starts a later line is cataloged in its
+    /// place. That is an accident of the pattern, not a rule of the cell, and
+    /// this crate does not copy it.
     Leading,
 }
 
@@ -2424,6 +2467,29 @@ mod tests {
         leading: true,
         below_first_line: true,
     };
+
+    #[test]
+    fn the_scan_finds_each_anchor_asciidoctors_scan_does() {
+        // `e`, written directly after `d`, is not found; `f` is, since `e`
+        // left the `]` before it unconsumed.
+        assert_eq!(
+            cataloged_ids(
+                "[[a]] [[a2,Ref]] anchor:b[] anchor:c[x\\]y]\n[[d]][[e]]anchor:f[] [[g ]]",
+                CatalogedAnchors::All
+            ),
+            ["a", "a2", "b", "c", "d", "f", "g"]
+        );
+
+        // An escaped anchor, of either spelling, and the inner `[[id]]` of a
+        // `[[[id]]]` are not found; a macro may follow a `[`.
+        assert_eq!(
+            cataloged_ids(
+                "\\[[a]] \\anchor:b[] [[[c]]] [anchor:d[]",
+                CatalogedAnchors::All
+            ),
+            ["d"]
+        );
+    }
 
     #[test]
     fn nothing_registers_no_id() {
