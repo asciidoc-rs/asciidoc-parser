@@ -57,6 +57,17 @@ fn ids(source: &str) -> Vec<String> {
         .collect()
 }
 
+/// Returns the IDs in the catalog of `source`, sorted.
+///
+/// Unlike [`ids`], this includes an ID that no block carries, such as one that
+/// decorates the text that a list item folds into its own.
+fn cataloged_ids(source: &str) -> Vec<String> {
+    let doc = Parser::default().parse(source);
+    let mut ids: Vec<String> = doc.catalog().ids().map(str::to_owned).collect();
+    ids.sort_unstable();
+    ids
+}
+
 /// Returns the footnotes of `source` as `index: text` lines.
 fn footnotes(source: &str) -> Vec<String> {
     Parser::default()
@@ -306,9 +317,9 @@ mod block_metadata {
     }
 }
 
-/// Metadata that a look-ahead finds on a later list item, or above a nested
-/// list, decorates that item or list. It is parsed again to be kept, so it is
-/// still evaluated exactly once.
+/// Metadata that a look-ahead finds above a later list item or a nested list
+/// is parsed again where it decorates the nested list, or where the item above
+/// drops it, so it is still evaluated exactly once.
 ///
 /// These compare IDs only. Asciidoctor evaluates a block attribute line while
 /// parsing, but substitutes paragraph text (and the title of a list item's
@@ -319,11 +330,18 @@ mod kept_after_look_ahead {
 
     #[test]
     fn list_item_attribute_list() {
-        // Asciidoctor drops the attribute list of a list item that isn't the
-        // first, but still evaluates it, so the next ID is `j-2` there too.
+        // An attribute list above a list item that isn't the first is the last
+        // line of the item above it, so it decorates nothing. Asciidoctor still
+        // evaluates it, though, so the next ID is `j-2`.
         assert_eq!(
             ids("* a\n[#i-{counter:n}]\n* b\n\n[#j-{counter:n}]\nNext."),
-            ["i-1", "j-2"]
+            ["j-2"]
+        );
+
+        // The same goes for one that a list continuation attaches.
+        assert_eq!(
+            ids("* a\n+\n[#i-{counter:n}]\n* b\n\n[#j-{counter:n}]\nNext."),
+            ["j-2"]
         );
     }
 
@@ -358,27 +376,32 @@ mod kept_after_look_ahead {
 mod item_not_kept {
     use super::*;
 
+    // The marker line is text that the item above folds into its own, and the
+    // metadata above it, which decorates that text, is cataloged but carried by
+    // no block.
+
     #[test]
     fn list_item() {
-        assert_eq!(
-            ids(". a\n[#x-{counter:n}]\n. \n\n[#y-{counter:n}]\nNext."),
-            ["x-1", "y-2"]
-        );
+        let source = ". a\n[#x-{counter:n}]\n. \n\n[#y-{counter:n}]\nNext.";
+        assert_eq!(ids(source), ["y-2"]);
+        assert_eq!(cataloged_ids(source), ["x-1", "y-2"]);
     }
 
     #[test]
     fn nested_list() {
-        assert_eq!(
-            ids("* a\n[#x-{counter:n}]\n** \n\n[#y-{counter:n}]\nNext."),
-            ["x-1", "y-2"]
-        );
+        let source = "* a\n[#x-{counter:n}]\n** \n\n[#y-{counter:n}]\nNext.";
+        assert_eq!(ids(source), ["y-2"]);
+        assert_eq!(cataloged_ids(source), ["x-1", "y-2"]);
     }
 
     #[test]
     fn nested_list_after_blank_line() {
+        // With no list below the blank line, the metadata is the last line of
+        // the item above it, where it decorates nothing, but it is still
+        // evaluated.
         assert_eq!(
             ids("* a\n[#x-{counter:n}]\n\n** \n\n[#y-{counter:n}]\nNext."),
-            ["x-1", "y-2"]
+            ["y-2"]
         );
     }
 }

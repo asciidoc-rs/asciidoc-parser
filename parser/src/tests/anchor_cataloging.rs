@@ -14,6 +14,10 @@
 //! since the scan reads the raw lines, an anchor that only an attribute
 //! reference puts into the text is never cataloged either.
 //!
+//! A line inside a list item that holds only a block anchor is not an inline
+//! anchor, but where Asciidoctor reads it decides whether its ID is cataloged
+//! at all; `block_anchor_line_in_a_list_item` covers it.
+//!
 //! Every expected value here was read from Asciidoctor 2.0.26:
 //! `Asciidoctor.load(src, safe: :safe)`, `doc.catalog[:refs].keys`, and the
 //! messages of a `MemoryLogger` at the `INFO` level, the anchors rendered being
@@ -63,6 +67,30 @@ fn reftext<'a>(doc: &'a Document, id: &str) -> Option<&'a str> {
     doc.catalog()
         .entry(id)
         .and_then(|entry| entry.reftext.as_deref())
+}
+
+/// The blocks of `doc`, each as its context, `#` and its ID, and its
+/// blocks in parentheses: `list(list_item(paragraph paragraph#x))`.
+fn outline(doc: &Document) -> String {
+    fn block_outline(block: &Block) -> String {
+        let mut outline = block.raw_context().to_string();
+
+        if let Some(id) = block.id() {
+            outline = format!("{outline}#{id}");
+        }
+
+        let children: Vec<String> = block.child_blocks().map(block_outline).collect();
+        if !children.is_empty() {
+            outline = format!("{outline}({})", children.join(" "));
+        }
+
+        outline
+    }
+
+    doc.child_blocks()
+        .map(block_outline)
+        .collect::<Vec<_>>()
+        .join(" ")
 }
 
 /// Asserts that `doc` renders an anchor for each of `ids`, in document order,
@@ -514,6 +542,324 @@ mod still_cataloged {
     }
 }
 
+/// A line inside a list item that holds only a block anchor (or a block
+/// attribute list). Asciidoctor's `read_lines_for_list_item` keeps that line in
+/// an item of any list but a description list, whether or not a list
+/// continuation attaches it. So it decorates the next block in the item, or
+/// nothing: it never reaches a block below the list.
+///
+/// Where the line heads the lines below the marker line, with only comment
+/// lines above it, Asciidoctor's `parse_list_item` reads it as metadata of the
+/// item's own text (`next_block` with `text_only`). It folds the text below it
+/// into the item's text and catalogs its ID, though no element carries it.
+mod block_anchor_line_in_a_list_item {
+    use super::*;
+
+    /// The rendered text of each block in the first item of the first list in
+    /// `doc`.
+    fn first_item_texts(doc: &Document) -> Vec<&str> {
+        doc.child_blocks()
+            .next()
+            .and_then(|list| list.child_blocks().next())
+            .map(|item| {
+                item.child_blocks()
+                    .filter_map(|block| block.rendered_content())
+                    .collect()
+            })
+            .unwrap_or_default()
+    }
+
+    #[test]
+    fn last_line_of_an_item_decorates_nothing() {
+        assert_catalog("* f\nf\n[[x,Right]]\n\n<<x>>", &[], &[unresolved("x")]);
+        assert_catalog(
+            "* f\nf\n// c\n[[x,Right]]\n\n<<x>>",
+            &[],
+            &[unresolved("x")],
+        );
+        assert_catalog("* f\nf\n[[x,Right]]", &[], &[]);
+        assert_catalog("* f\nf\n[#x]\n\n<<x>>", &[], &[unresolved("x")]);
+
+        // Also where it heads the lines below the marker line.
+        assert_catalog("* f\n[[x,Right]]", &[], &[]);
+        assert_catalog("* f\n[[x,Right]]\n// c", &[], &[]);
+    }
+
+    #[test]
+    fn in_every_kind_of_list_but_a_description_list() {
+        assert_catalog(". f\nf\n[[x,Right]]\n\n<<x>>", &[], &[unresolved("x")]);
+        assert_catalog("<1> f\nf\n[[x,Right]]\n\n<<x>>", &[], &[unresolved("x")]);
+        assert_catalog(
+            "* a\n** f\nf\n[[x,Right]]\n\n<<x>>",
+            &[],
+            &[unresolved("x")],
+        );
+
+        // A description list gives the line back to the lines around it, where
+        // it decorates the next block.
+        assert_catalog("term:: f\n[[x,Right]]\n\n<<x>>", &["x"], &[]);
+
+        // Unless a list follows it, past blank lines and further metadata,
+        // which is then nested in the item.
+        let doc = assert_catalog("a:: b\n[loweralpha]\n\n[[x]]\n. Boo\n\n<<x>>", &["x"], &[]);
+        assert_eq!(
+            outline(&doc),
+            "list(list_item(paragraph list#x(list_item(paragraph)))) paragraph"
+        );
+
+        // So does a description list for an item nested in it: it reads its
+        // lines first.
+        assert_catalog(
+            "* f\nterm:: d\n[[x,Right]]\n\n<<x>>",
+            &[],
+            &[unresolved("x")],
+        );
+    }
+
+    #[test]
+    fn above_a_later_item() {
+        assert_catalog("* f\nf\n[[x,Right]]\n* g\n\n<<x>>", &[], &[unresolved("x")]);
+        assert_catalog(
+            "* a\n** f\nf\n[[x,Right]]\n* g\n\n<<x>>",
+            &[],
+            &[unresolved("x")],
+        );
+        assert_catalog(
+            "* a\n[[x,Right]]\n// c\n* b\n\n<<x>>",
+            &[],
+            &[unresolved("x")],
+        );
+
+        // A list continuation attaches the lines past a blank line, but no
+        // block follows them in the item.
+        assert_catalog(
+            "* a\n+\n[[x]]\n\n[[y]]\n* b\n\n<<x>> <<y>>",
+            &[],
+            &[unresolved("x"), unresolved("y")],
+        );
+        assert_catalog(
+            "* a\n** b\n+\n[[x]]\n\n[[y]]\n* c\n\n<<x>> <<y>>",
+            &[],
+            &[unresolved("x"), unresolved("y")],
+        );
+
+        // A description list nested in the item keeps the line past a blank
+        // line only above a list nested in it.
+        assert_catalog("* a\nb:: c\n[[x]]\n\n* d\n\n<<x>>", &[], &[unresolved("x")]);
+    }
+
+    #[test]
+    fn above_a_delimited_block_that_ends_the_list() {
+        assert_catalog(
+            "* f\nf\n[[x,Right]]\n----\nl\n----\n\n<<x>>",
+            &[],
+            &[unresolved("x")],
+        );
+
+        // A comment block is a delimited block too.
+        assert_catalog(
+            "* a\nb\n[[x]]\n////\nc\n////\nd\n\n<<x>>",
+            &[],
+            &[unresolved("x")],
+        );
+        assert_catalog(
+            "* a\n[[x]]\n////\nc\n////\nb\n\n<<x>>",
+            &[],
+            &[unresolved("x")],
+        );
+    }
+
+    #[test]
+    fn above_a_metadata_line_past_a_blank_line() {
+        // The blank line ends the item, so the anchor below it decorates the
+        // list that follows, and the one above it nothing.
+        assert_catalog(
+            "* a\nb\n[[x]]\n\n[[y]]\n** c\n\n<<x>> <<y>>",
+            &["y"],
+            &[unresolved("x")],
+        );
+    }
+
+    #[test]
+    fn decorating_a_block_in_the_item() {
+        for source in [
+            "* f\nf\n[[x,Right]]\ng\n\n<<x>>",
+            "* f\nf\n[[x,Right]]\n+\ng\n\n<<x>>",
+            "* f\nf\n[[x,Right]]\n** g\n\n<<x>>",
+            "* f\nf\n[[x,Right]]\n\n** g\n\n<<x>>",
+            "* a\n[[x,Right]]\n// c\n** b\n\n<<x>>",
+            "* a\n[NOTE]\n[[x,Right]]\nb\n\n<<x>>",
+        ] {
+            let doc = assert_catalog(source, &["x"], &[]);
+            assert_eq!(reftext(&doc, "x"), Some("Right"), "for {source:?}");
+        }
+    }
+
+    #[test]
+    fn decorating_a_block_in_the_item_past_a_blank_line() {
+        // Past a blank line, an indented (literal) line or a list continuation
+        // is still the item's, and so is the block that the anchor decorates.
+        for source in [
+            "* a\nb\n[[x]]\n\n  lit\n\n<<x>>",
+            "* a\nb\n[[x]]\n\n+\nc\n\n<<x>>",
+        ] {
+            let doc = assert_catalog(source, &["x"], &[]);
+            assert_eq!(
+                outline(&doc),
+                "list(list_item(paragraph paragraph#x)) paragraph",
+                "for {source:?}"
+            );
+        }
+
+        // So is a nested list that the lines attached by a list continuation
+        // decorate, though more of them follow the blank line.
+        for source in [
+            "* parent\n+\n[[x]]\n\n** child\n\n<<x>>",
+            "* a\n+\n[loweralpha]\n\n[[x]]\n. Boo\n\n<<x>>",
+        ] {
+            let doc = assert_catalog(source, &["x"], &[]);
+            assert_eq!(
+                outline(&doc),
+                "list(list_item(paragraph list#x(list_item(paragraph)))) paragraph",
+                "for {source:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn heading_the_items_lines_above_nothing() {
+        // The item's own text is the inline anchor, which is cataloged; the
+        // block anchor below it decorates nothing.
+        let doc = assert_catalog("* [[x,Right]]\n// c\n[[x,Dup]]\n\n<<x>>", &["x"], &[]);
+        assert_eq!(reftext(&doc, "x"), Some("Right"));
+
+        // `BlockAnchorRx` reads the whole line as one block anchor, with the
+        // reference text `First]] {a} [[x,Second`.
+        assert_catalog(
+            ":a: [[x,Wrong]]v\n\n* f\n// c\n[[x,First]] {a} [[x,Second]]\n\n<<x>>",
+            &[],
+            &[unresolved("x")],
+        );
+    }
+
+    #[test]
+    fn heading_the_items_lines_above_more_of_its_text() {
+        // The lines below the anchor are the item's text, even one that would
+        // otherwise be a block title or an attribute entry.
+        for (source, text) in [
+            ("* a\n[[x,Right]]\nb\n\n<<x>>", "a\nb"),
+            ("* a\n[[x,Right]]\n.T\n\n<<x>>", "a\n.T"),
+            ("* a\n[[x,Right]]\n:k: v\n\n<<x>>", "a\n:k: v"),
+            ("* a\n[[x,Right]]\n+\n\nb\n\n<<x>>", "a\nb"),
+            ("* a\n[[x,Right]]\n\n+\nb\n\n<<x>>", "a\nb"),
+            ("* a\n[discrete#x,reftext=Right]\nb\n\n<<x>>", "a\nb"),
+        ] {
+            let doc = assert_catalog(source, &["x"], &[]);
+            assert_eq!(reftext(&doc, "x"), Some("Right"), "for {source:?}");
+            assert_eq!(first_item_texts(&doc), [text], "for {source:?}");
+            assert_eq!(
+                outline(&doc),
+                "list(list_item(paragraph)) paragraph",
+                "for {source:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn heading_the_items_lines_with_no_id() {
+        let doc = assert_catalog("* a\n[.r]\nb", &[], &[]);
+        assert_eq!(first_item_texts(&doc), ["a\nb"]);
+        assert_eq!(outline(&doc), "list(list_item(paragraph))");
+    }
+
+    #[test]
+    fn heading_the_items_lines_with_reference_text_attribute() {
+        // The `reftext` attribute is the reference text, even beside an
+        // anchor's.
+        let doc = assert_catalog("* a\n[#x,reftext=R]\nb\n\n<<x>>", &["x"], &[]);
+        assert_eq!(reftext(&doc, "x"), Some("R"));
+
+        let doc = assert_catalog("* a\n[[x,A]]\n[reftext=B]\nb\n\n<<x>>", &["x"], &[]);
+        assert_eq!(reftext(&doc, "x"), Some("B"));
+    }
+
+    #[test]
+    fn heading_the_items_lines_with_two_anchors() {
+        // A list continuation between them is read as a blank line, and the
+        // second anchor replaces the first.
+        let doc = assert_catalog(
+            "* a\n[[x]]\n+\n[[y]]\nb\n\n<<x>> <<y>>",
+            &["y"],
+            &[unresolved("x")],
+        );
+        assert_eq!(first_item_texts(&doc), ["a\nb"]);
+    }
+
+    #[test]
+    fn heading_the_items_lines_above_a_discrete_heading() {
+        // The heading is a block of the item's own, not folded text.
+        for source in [
+            "* a\n[discrete#h]\n== H\n\n<<h>>",
+            "* a\n[float#h]\n=== H\n\n<<h>>",
+        ] {
+            let doc = assert_catalog(source, &["h"], &[]);
+            assert_eq!(
+                outline(&doc),
+                "list(list_item(paragraph floating_title#h)) paragraph",
+                "for {source:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn heading_the_items_lines_above_an_inline_anchor_with_its_id() {
+        // The inline anchor in the folded text is cataloged first.
+        let doc = assert_catalog(
+            "* a\n[[x,Block]]\nb [[x,Inline]]\n\n<<x>>",
+            &["x"],
+            &[duplicate("x")],
+        );
+        assert_eq!(reftext(&doc, "x"), Some("Inline"));
+    }
+
+    #[test]
+    fn heading_the_items_lines_above_adjacent_list_continuations() {
+        // The second of two adjacent list continuations is text, which the
+        // anchor decorates.
+        let doc = assert_catalog(
+            "* a\n[[x]]\n+\n+\n[#s]\n\n<<x>> <<s>>",
+            &["x"],
+            &[unresolved("s")],
+        );
+        assert_eq!(first_item_texts(&doc), ["a\n+"]);
+    }
+
+    #[test]
+    fn heading_the_items_lines_above_an_attached_title_line() {
+        // The title line is folded into the item's text, and the list
+        // continuation above it still attaches what follows it, past a blank
+        // line.
+        let doc = assert_catalog("* a\n[[x,Right]]\n+\n.T\n\n<<x>>", &["x"], &[]);
+        assert_eq!(reftext(&doc, "x"), Some("Right"));
+        assert_eq!(
+            first_item_texts(&doc),
+            ["a\n.T", "<a href=\"#x\">Right</a>"]
+        );
+
+        assert_catalog("* a\n[[x]]\n+\n.T\n[#s]\nb\n\n<<s>>", &["s", "x"], &[]);
+    }
+
+    #[test]
+    fn outside_a_list() {
+        let doc = assert_catalog(
+            ":a: [[x,Wrong]]v\n\n{a} [[x,Right]]\n[[x,Other]]\n\n<<x>>",
+            &["x"],
+            &[duplicate("x")],
+        );
+        assert_eq!(reftext(&doc, "x"), Some("Right"));
+    }
+}
+
 /// Where Asciidoctor's cataloging is an artifact of how it is written, and
 /// this crate deliberately does not copy it.
 mod deliberate_divergence {
@@ -559,5 +905,52 @@ mod known_gap {
         );
 
         assert_eq!(reftext(&doc, "x"), Some("Wrong"));
+    }
+
+    #[test]
+    fn block_anchor_line_in_a_literal_paragraphs_lines() {
+        // Asciidoctor reads every line from an attached literal paragraph to
+        // the next blank line into the item, so the example block (and the
+        // attribute list above it) is the item's too. It catalogs `q` and `s`.
+        // This crate ends the list at the example block, and drops `[#s]`.
+        assert_catalog(
+            "- h\n+\n[[q,Q]]\n  lit\ny z\n[#s]\n====\ne\n====\n\n<<s>>",
+            &["q"],
+            &[unresolved("s")],
+        );
+    }
+
+    #[test]
+    fn block_anchor_line_above_a_list_continuation_below_a_nested_description_list() {
+        // Asciidoctor keeps a list continuation in a nested list as a line of
+        // text, so the anchor above it decorates a paragraph made of that `+`:
+        // it catalogs `p` and `q`.
+        assert_catalog(
+            "- h\nt:: d\n[[p,Other]]\n+\n[[q,Q]]\n\n<<p>>",
+            &["q"],
+            &[unresolved("p")],
+        );
+    }
+
+    #[test]
+    fn block_anchor_line_two_blank_lines_above_a_literal_paragraph() {
+        // Asciidoctor reads the literal paragraph into the item, below any
+        // number of blank lines: `list(list_item(paragraph paragraph#x))
+        // paragraph`. This crate leaves it below the list, though the anchor
+        // decorates it there too, so `x` is cataloged all the same.
+        let doc = assert_catalog("* a\nb\n[[x]]\n\n\n  lit\n\n<<x>>", &["x"], &[]);
+        assert_eq!(
+            outline(&doc),
+            "list(list_item(paragraph)) paragraph#x paragraph"
+        );
+    }
+
+    #[test]
+    fn block_anchor_line_above_a_later_description_list_term() {
+        // Asciidoctor ends the description list at the anchor and starts a new
+        // one below it, which carries `x`. This crate keeps one list and drops
+        // the anchor.
+        assert_catalog("a:: b\n[[x]]\nc:: d\n\n<<x>>", &[], &[unresolved("x")]);
+        assert_catalog("a:: b\n[[x]]\n\nc:: d\n\n<<x>>", &[], &[unresolved("x")]);
     }
 }

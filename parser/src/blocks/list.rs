@@ -1108,190 +1108,24 @@ mod tests {
     }
 
     #[test]
-    fn metadata_merged_across_empty_lines_for_nested_list() {
-        // Exercises the `if ext_anchor.is_none()` merge path in
-        // ListItem::parse (circa line 283 of list_item.rs).
-        let list = list_parse("* Foo\n[loweralpha]\n\n[[anchor]]\n. Boo\n* Blech").unwrap();
+    fn metadata_above_blank_line_and_more_metadata_ends_item() {
+        // A blank line with more metadata below it ends an outline list's
+        // item, so the attribute list above that line decorates nothing, and
+        // the anchor below it decorates the list that follows this one
+        // (Asciidoctor 2.0.26).
+        let doc =
+            crate::Parser::default().parse("* Foo\n[loweralpha]\n\n[[anchor]]\n. Boo\n* Blech");
 
-        assert_eq!(
-            list.item,
-            ListBlock {
-                kind: ListType::Unordered,
-                items: &[
-                    Block::ListItem(ListItem {
-                        marker: ListItemMarker::Asterisks(Span {
-                            data: "*",
-                            line: 1,
-                            col: 1,
-                            offset: 0,
-                        },),
-                        blocks: &[
-                            Block::Simple(SimpleBlock {
-                                content: Content {
-                                    original: Span {
-                                        data: "Foo",
-                                        line: 1,
-                                        col: 3,
-                                        offset: 2,
-                                    },
-                                    rendered: "Foo",
-                                },
-                                source: Span {
-                                    data: "Foo",
-                                    line: 1,
-                                    col: 3,
-                                    offset: 2,
-                                },
-                                style: SimpleBlockStyle::Paragraph,
-                                title_source: None,
-                                title: None,
-                                caption: None,
-                                number: None,
-                                anchor: None,
-                                anchor_reftext: None,
-                                attrlist: None,
-                            },),
-                            Block::List(ListBlock {
-                                kind: ListType::Ordered,
-                                items: &[Block::ListItem(ListItem {
-                                    marker: ListItemMarker::Dots(Span {
-                                        data: ".",
-                                        line: 5,
-                                        col: 1,
-                                        offset: 31,
-                                    },),
-                                    blocks: &[Block::Simple(SimpleBlock {
-                                        content: Content {
-                                            original: Span {
-                                                data: "Boo",
-                                                line: 5,
-                                                col: 3,
-                                                offset: 33,
-                                            },
-                                            rendered: "Boo",
-                                        },
-                                        source: Span {
-                                            data: "Boo",
-                                            line: 5,
-                                            col: 3,
-                                            offset: 33,
-                                        },
-                                        style: SimpleBlockStyle::Paragraph,
-                                        title_source: None,
-                                        title: None,
-                                        caption: None,
-                                        number: None,
-                                        anchor: None,
-                                        anchor_reftext: None,
-                                        attrlist: None,
-                                    },),],
-                                    source: Span {
-                                        data: ". Boo",
-                                        line: 5,
-                                        col: 1,
-                                        offset: 31,
-                                    },
-                                    anchor: None,
-                                    anchor_reftext: None,
-                                    attrlist: None,
-                                },),],
-                                source: Span {
-                                    data: "[loweralpha]\n\n[[anchor]]\n. Boo",
-                                    line: 2,
-                                    col: 1,
-                                    offset: 6,
-                                },
-                                title_source: None,
-                                title: None,
-                                anchor: Some(Span {
-                                    data: "anchor",
-                                    line: 4,
-                                    col: 3,
-                                    offset: 22,
-                                },),
-                                anchor_reftext: None,
-                                attrlist: Some(Attrlist {
-                                    attributes: &[ElementAttribute {
-                                        name: None,
-                                        value: "loweralpha",
-                                        shorthand_items: &["loweralpha"],
-                                    },],
-                                    anchor: None,
-                                    source: Span {
-                                        data: "loweralpha",
-                                        line: 2,
-                                        col: 2,
-                                        offset: 7,
-                                    },
-                                },),
-                            },),
-                        ],
-                        source: Span {
-                            data: "* Foo\n[loweralpha]\n\n[[anchor]]\n. Boo",
-                            line: 1,
-                            col: 1,
-                            offset: 0,
-                        },
-                        anchor: None,
-                        anchor_reftext: None,
-                        attrlist: None,
-                    },),
-                    Block::ListItem(ListItem {
-                        marker: ListItemMarker::Asterisks(Span {
-                            data: "*",
-                            line: 6,
-                            col: 1,
-                            offset: 37,
-                        },),
-                        blocks: &[Block::Simple(SimpleBlock {
-                            content: Content {
-                                original: Span {
-                                    data: "Blech",
-                                    line: 6,
-                                    col: 3,
-                                    offset: 39,
-                                },
-                                rendered: "Blech",
-                            },
-                            source: Span {
-                                data: "Blech",
-                                line: 6,
-                                col: 3,
-                                offset: 39,
-                            },
-                            style: SimpleBlockStyle::Paragraph,
-                            title_source: None,
-                            title: None,
-                            caption: None,
-                            number: None,
-                            anchor: None,
-                            anchor_reftext: None,
-                            attrlist: None,
-                        },),],
-                        source: Span {
-                            data: "* Blech",
-                            line: 6,
-                            col: 1,
-                            offset: 37,
-                        },
-                        anchor: None,
-                        anchor_reftext: None,
-                        attrlist: None,
-                    },),
-                ],
-                source: Span {
-                    data: "* Foo\n[loweralpha]\n\n[[anchor]]\n. Boo\n* Blech",
-                    line: 1,
-                    col: 1,
-                    offset: 0,
-                },
-                title_source: None,
-                title: None,
-                anchor: None,
-                anchor_reftext: None,
-                attrlist: None,
-            }
-        );
+        let lists: Vec<_> = doc.child_blocks().collect();
+        assert_eq!(lists.len(), 2);
+
+        let first_items: Vec<_> = lists[0].child_blocks().collect();
+        assert_eq!(first_items.len(), 1);
+        assert_eq!(first_items[0].child_blocks().count(), 1);
+        assert!(lists[0].attrlist().is_none());
+
+        assert_eq!(lists[1].id(), Some("anchor"));
+        assert!(lists[1].attrlist().is_none());
     }
 
     #[test]
@@ -1341,22 +1175,21 @@ mod tests {
     }
 
     #[test]
-    fn block_metadata_on_a_subsequent_item_is_captured() {
+    fn block_metadata_before_a_subsequent_item_is_dropped() {
         // A block anchor and attribute list written directly before a later
-        // item (no intervening blank line) keep the item in this list and
-        // attach to it, rather than being dropped or splitting the list.
+        // item (no intervening blank line) keep the item in this list, rather
+        // than splitting it. They are the last lines of the item above, though,
+        // where they decorate nothing, so neither item carries them (as in
+        // Asciidoctor 2.0.26).
         let list = list_parse("* one\n[[second]]\n[.special]\n* two").unwrap();
 
         let items: Vec<_> = list.item.child_blocks().collect();
         assert_eq!(items.len(), 2);
 
-        // The metadata attaches to the second item.
-        assert_eq!(items[1].anchor().unwrap().data(), "second");
-        assert_eq!(items[1].attrlist().unwrap().roles(), vec!["special"]);
-
-        // The first item carries none of it.
-        assert!(items[0].anchor().is_none());
-        assert!(items[0].attrlist().is_none());
+        for item in items {
+            assert!(item.anchor().is_none());
+            assert!(item.attrlist().is_none());
+        }
     }
 
     #[test]

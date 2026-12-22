@@ -229,15 +229,23 @@ fn empty_over_nested_scope_is_truncated_silently() {
 fn nested_list_after_separated_metadata_is_capped() {
     // A nested list reached via the "block metadata (anchor/attrlist) separated
     // by empty lines" path is bounded by the same guard as a directly-adjacent
-    // nested list. With a limit of 0 the first nesting is refused.
-    let doc = Parser::default()
-        .with_intrinsic_attribute("max-block-nesting", "0", ModificationContext::ApiOnly)
-        .parse("* parent\n[[anchor]]\n\n** child");
+    // nested list. With a limit of 0 the first nesting is refused. A
+    // description list's item reads the metadata on that path. In any other
+    // list's item, the metadata heads the item's lines and is read with the
+    // nested list directly below it, so it reaches the other guard.
+    for source in [
+        "term:: def\n[[anchor]]\n\n* child",
+        "* parent\n[[anchor]]\n\n** child",
+    ] {
+        let doc = Parser::default()
+            .with_intrinsic_attribute("max-block-nesting", "0", ModificationContext::ApiOnly)
+            .parse(source);
 
-    assert!(
-        !nesting_warning_limits(&doc).is_empty(),
-        "expected the metadata-separated nested list to be capped"
-    );
+        assert!(
+            !nesting_warning_limits(&doc).is_empty(),
+            "expected the metadata-separated nested list to be capped for {source:?}"
+        );
+    }
 }
 
 #[test]
