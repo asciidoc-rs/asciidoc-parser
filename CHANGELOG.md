@@ -12,6 +12,47 @@ From 1.0.0 on, see the "Stability and versioning" section of the [README](README
 ## [0.34.0](https://github.com/asciidoc-rs/asciidoc-parser/compare/v0.33.0...v0.34.0)
 _22 December 2026_
 
+**This release is a release candidate for 1.0.**
+
+### Breaking changes
+
+Only one change can stop code from compiling, and it affects few callers. No public item was removed or renamed, and no signature changed. Many parse results do change, to match Asciidoctor more closely; the ones most likely to affect code that calls this crate are listed under "Behavior changes". To move from 0.33.x:
+
+* **`Attribute` and `HeaderAttributes` are no longer `UnwindSafe` or `RefUnwindSafe`** ([#1764](https://github.com/asciidoc-rs/asciidoc-parser/pull/1764)). `Document`, `Header`, `Block` and `Content` already were not. You need to act only if you pass one of these types, or a reference to one, into `std::panic::catch_unwind` or another API with an `UnwindSafe` bound. In that case, wrap the closure in `AssertUnwindSafe`. Both types are still `Send` and `Sync`.
+
+  ```rust
+  use std::panic::{AssertUnwindSafe, catch_unwind};
+
+  // 0.33.x
+  catch_unwind(|| inspect(attribute))
+
+  // 0.34.0
+  catch_unwind(AssertUnwindSafe(|| inspect(attribute)))
+  ```
+
+#### Behavior changes
+
+The compiler does not point these out. If you snapshot parse results or rendered HTML, expect differences, and review them before you accept the new snapshots.
+
+* **Some attributes are no longer predefined** ([#1691](https://github.com/asciidoc-rs/asciidoc-parser/pull/1691)). Unless the document or your code sets them, `attribute_value` now returns `InterpretedValue::Unset` for the attributes below, and `has_attribute` and `is_attribute_set` return `false`. The parser still applies the same defaults itself. If your code reads one of them, supply the default there, but only for `InterpretedValue::Unset`: an entry with no value, such as `:idprefix:`, gives `InterpretedValue::Set` and means an empty value.
+
+  | Attribute | Value in 0.33.x | Default to apply when unset |
+  |---|---|---|
+  | `imagesdir` | set, with no value | no directory |
+  | `idprefix` | `_` | `_` |
+  | `idseparator` | `_` | `_` |
+  | `sectnumlevels` | `3` | `3` |
+  | `relfilesuffix` | `.html` | the value of `outfilesuffix` |
+
+  In the other direction, `toc-placement` (`auto`) and `htmlsyntax` (`html`) are now predefined.
+* **The `doctitle` attribute holds the title before its formatting is applied** ([#1687](https://github.com/asciidoc-rs/asciidoc-parser/pull/1687)). For `= The *bold* one`, `doc.attribute_value("doctitle")` is now `The *bold* one`, not `The <strong>bold</strong> one`. For the formatted title, use `Header::title()` or `Document::doctitle()`.
+* **Some generated section IDs are different** ([#1685](https://github.com/asciidoc-rs/asciidoc-parser/pull/1685)). A subsection that repeats its parent's title now gets the `_2` suffix, where the parent used to get it. Text between `<` and `>` in a title is now part of the ID. Check any stored links to generated IDs.
+* **Fewer inline anchors are in the `Catalog`** ([#1723](https://github.com/asciidoc-rs/asciidoc-parser/pull/1723), [#1738](https://github.com/asciidoc-rs/asciidoc-parser/pull/1738), [#1746](https://github.com/asciidoc-rs/asciidoc-parser/pull/1746)). Inline anchors in section and block titles, IDs on formatted text (`[#id]#text#`), and anchors in styled paragraphs such as `[quote]` are still rendered, but `Catalog::entry` no longer finds them. A cross reference to one shows `[id]` and reports `WarningKind::PossibleInvalidReference`. To make such a target referenceable, put a block anchor (`[[id]]` or `[#id]`) on the line above the section or block.
+* **Macro attribute lists do not read shorthand** ([#1690](https://github.com/asciidoc-rs/asciidoc-parser/pull/1690)). In `image::a.png[.thumb]`, `.thumb` is now the alt text and not a role. In your documents, write `image::a.png[role=thumb]`, or put `[.thumb]` on the line above a block macro.
+* **Block metadata with no block below it is dropped** ([#1689](https://github.com/asciidoc-rs/asciidoc-parser/pull/1689)). It used to become a paragraph.
+* **`IndexTerm::terms` is filled in for concealed terms** ([#1683](https://github.com/asciidoc-rs/asciidoc-parser/pull/1683)). `(((p, s, t)))` and `indexterm:[p, s, t]` now give `["p", "s", "t"]`, where the list used to be empty. If your renderer treats an empty list as the sign of a concealed term, check `visible_term` in `render_index_term` instead. The list can hold more than three values; an index with three levels should read the first three.
+* **`XrefSignifier::label` can be empty** ([#1715](https://github.com/asciidoc-rs/asciidoc-parser/pull/1715)). This happens for a reference to an unnumbered chapter. A custom `render_xref` that builds its own text from the signifier should then show only the title.
+
 ### Added
 
 * Add Document::attribute_inlines for attribute value trees ([#1764](https://github.com/asciidoc-rs/asciidoc-parser/pull/1764))
@@ -85,13 +126,6 @@ _22 December 2026_
 * Align apostrophe, dash and monospace edge cases with Asciidoctor ([#1682](https://github.com/asciidoc-rs/asciidoc-parser/pull/1682))
 * Apply subs, hardbreaks and styles to styled paragraphs as Asciidoctor does ([#1681](https://github.com/asciidoc-rs/asciidoc-parser/pull/1681))
 * Ignore trailing whitespace on every source line, as Asciidoctor does ([#1680](https://github.com/asciidoc-rs/asciidoc-parser/pull/1680))
-
-### Other
-
-* Merge branch 'main' into claude/blissful-thompson-hyfu8y
-* Merge pull request #1752 from asciidoc-rs/claude/focused-ramanujan-emix28
-* Merge branch 'main' into claude/focused-ramanujan-emix28
-* Merge branch 'main' into claude/focused-ramanujan-emix28
 
 ## [0.33.0](https://github.com/asciidoc-rs/asciidoc-parser/compare/v0.32.0...v0.33.0)
 _19 December 2026_
