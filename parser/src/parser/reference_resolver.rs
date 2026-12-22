@@ -192,6 +192,11 @@ pub struct DerivedReference {
     /// The hyperlink destination: the rewritten output path plus the target's
     /// fragment, if it had one (e.g. `tigers.html#about`), or `#` for a
     /// reference to the current document.
+    ///
+    /// It is `#` and the current document's ID for a reference to that ID
+    /// below an attribute entry that changes the document's `reftext`. The
+    /// catalog holds the text that the document's header gave it, so such a
+    /// reference carries the one in effect where it is written.
     pub href: String,
 
     /// The display text to use when the cross-reference did not supply its

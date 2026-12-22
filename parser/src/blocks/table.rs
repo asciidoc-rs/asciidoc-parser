@@ -19,7 +19,9 @@ use crate::{
             resolve_cataloged_anchors,
         },
     },
-    document::{FootnoteEntry, Header, InterpretedValue, TocConfig, TocMode},
+    document::{
+        FootnoteEntry, Header, InterpretedValue, TocConfig, TocMode, title_refs::ResolvedTitles,
+    },
     parser::{
         AttributeValue, DeferredWarning, Fidelity, InlineRenderer, ModificationContext,
         ReferenceResolver, ReferenceWarnings, ResolvedAttributes, SourceLine, SourceMap,
@@ -582,9 +584,20 @@ impl<'src> TableBlock<'src> {
         self.footer_row.as_ref()
     }
 
+    /// Returns this table's cells in reading order: the header row's, the body
+    /// rows', and the footer row's.
+    pub(crate) fn cells(&self) -> impl Iterator<Item = &TableCell<'src>> {
+        self.header_row
+            .iter()
+            .chain(&self.body_rows)
+            .chain(&self.footer_row)
+            .flat_map(|row| &row.cells)
+    }
+
     /// Resolves any deferred cross-references in this table's cells.
     pub(crate) fn resolve_references(
         &mut self,
+        titles: &ResolvedTitles,
         resolver: &dyn ReferenceResolver,
         renderer: &dyn InlineRenderer,
         warnings: &mut ReferenceWarnings<'src>,
@@ -597,7 +610,7 @@ impl<'src> TableBlock<'src> {
 
         for row in rows {
             for cell in row.cells.iter_mut() {
-                cell.resolve_references(resolver, renderer, warnings);
+                cell.resolve_references(titles, resolver, renderer, warnings);
             }
         }
     }
@@ -2429,7 +2442,7 @@ fn parse_asciidoc_cell_body<'src>(
     // duration of the parse, so a table found within defaults its cell
     // separator to `!` rather than `|` (matching Asciidoctor's
     // `Document#nested?`).
-    parser.nested_document_depth += 1;
+    parser.enter_nested_document();
 
     // The cell body parses from its own owned source (whether include-expanded
     // or a borrowed `a|` cell), whose offsets do not map to the document.
@@ -2899,6 +2912,7 @@ impl<'src> TableCell<'src> {
     /// Resolves any deferred cross-references in this cell's content.
     fn resolve_references(
         &mut self,
+        titles: &ResolvedTitles,
         resolver: &dyn ReferenceResolver,
         renderer: &dyn InlineRenderer,
         warnings: &mut ReferenceWarnings<'src>,
@@ -2910,7 +2924,7 @@ impl<'src> TableCell<'src> {
                 content.resolve_references(resolver, renderer, warnings);
             }
             TableCellContent::AsciiDoc(cell) => {
-                cell.resolve_references(resolver, renderer, warnings, source);
+                cell.resolve_references(titles, resolver, renderer, warnings, source);
             }
         }
     }
@@ -2997,6 +3011,15 @@ impl<'src> AsciiDocCell<'src> {
                 .title
                 .as_ref()
                 .map(Content::rendered_str),
+        }
+    }
+
+    /// Returns the cell's nested-document title as a [`Content`], when
+    /// [`title`](Self::title) returns it.
+    pub(crate) fn title_content(&self) -> Option<&Content<'_>> {
+        match &self.store {
+            CellStore::Borrowed(cell) => cell.title.as_ref(),
+            CellStore::Owned(cell) => cell.borrow_dependent().title.as_ref(),
         }
     }
 
@@ -3140,6 +3163,7 @@ impl<'src> AsciiDocCell<'src> {
     /// source.
     fn resolve_references(
         &mut self,
+        titles: &ResolvedTitles,
         resolver: &dyn ReferenceResolver,
         renderer: &dyn InlineRenderer,
         warnings: &mut ReferenceWarnings<'src>,
@@ -3160,7 +3184,7 @@ impl<'src> AsciiDocCell<'src> {
                 }
 
                 for block in &mut cell.blocks {
-                    block.resolve_references(resolver, renderer, warnings);
+                    block.resolve_references(titles, resolver, renderer, warnings);
                 }
 
                 let mut folded = crate::document::folds_by_index(warnings.take_footnote_texts());
@@ -3194,7 +3218,12 @@ impl<'src> AsciiDocCell<'src> {
                         }
 
                         for block in &mut dependent.blocks {
-                            block.resolve_references(resolver, renderer, &mut owned_warnings);
+                            block.resolve_references(
+                                titles,
+                                resolver,
+                                renderer,
+                                &mut owned_warnings,
+                            );
                         }
 
                         // A cell footnote records no document location, so its
@@ -4000,7 +4029,7 @@ mod tests {
     use crate::{
         Span,
         content::{FootnoteDeferred, XrefTemplatePiece},
-        document::FootnoteEntry,
+        document::{FootnoteEntry, title_refs::ResolvedTitles},
         parser::{
             HtmlInlineRenderer, ReferenceResolver, ReferenceWarnings, ResolutionContext,
             ResolvedReference, SourceLine,
@@ -4112,6 +4141,7 @@ mod tests {
         let mut warnings = ReferenceWarnings::default();
 
         cell.resolve_references(
+            &ResolvedTitles::none(),
             &NoopResolver,
             &HtmlInlineRenderer::new(),
             &mut warnings,

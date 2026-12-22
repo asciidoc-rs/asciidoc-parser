@@ -1,4 +1,4 @@
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, HashMap, HashSet};
 
 use crate::{
     Span,
@@ -110,6 +110,11 @@ pub struct Catalog {
     /// and no explicit reftext shadows its title. This is bookkeeping, so it
     /// takes no part in equality.
     title_reftexts: HashMap<String, usize>,
+
+    /// The IDs among [`title_reftexts`](Self::title_reftexts) that were
+    /// generated from the title, which Asciidoctor converts then and there.
+    /// Bookkeeping for the same pass.
+    converted_titles: HashSet<String>,
 }
 
 impl PartialEq for Catalog {
@@ -144,6 +149,7 @@ impl Catalog {
             unique_id_next_suffix: HashMap::new(),
             registered_ids: Vec::new(),
             title_reftexts: HashMap::new(),
+            converted_titles: HashSet::new(),
         }
     }
 
@@ -342,6 +348,18 @@ impl Catalog {
         self.title_reftexts.get(id) == Some(&title.byte_offset())
     }
 
+    /// Records that the title `id` stands for was converted while the document
+    /// was parsed, to generate `id` from it.
+    pub(crate) fn set_title_converted(&mut self, id: &str) {
+        self.converted_titles.insert(id.to_string());
+    }
+
+    /// Whether the title `id` stands for was converted while the document was
+    /// parsed, to generate `id` from it.
+    pub(crate) fn is_title_converted(&self, id: &str) -> bool {
+        self.converted_titles.contains(id)
+    }
+
     /// Returns an iterator over all registered reference IDs, sorted by ID.
     ///
     /// This lets a multi-document pipeline enumerate a document's anchors and
@@ -500,6 +518,7 @@ impl Catalog {
         if self.registered_ids.len() > checkpoint.registered_ids {
             for id in self.registered_ids.split_off(checkpoint.registered_ids) {
                 self.title_reftexts.remove(&id);
+                self.converted_titles.remove(&id);
 
                 if let Some(entry) = self.refs.remove(&id)
                     && let Some(reftext) = entry.reftext
@@ -639,8 +658,8 @@ impl FootnoteEntry {
     /// resolved by the document-order title pass rather than by
     /// `Content::resolve_references` and so went unfolded here — but the
     /// title pass now collects its own folds too (see
-    /// `title_refs::write_back`'s `collect_own_folded_footnotes` calls), and
-    /// an instrumented run of the whole suite (5,477 tests,
+    /// `title_refs::ResolvedTitles::install`'s `collect_own_folded_footnotes`
+    /// call), and an instrumented run of the whole suite (5,477 tests,
     /// `--test-threads=1`) found `folded: None` reached exactly once: this
     /// module's own
     /// `a_footnote_folds_when_given_one_and_renders_its_template_otherwise`,

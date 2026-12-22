@@ -812,29 +812,23 @@ impl<'src> InternalDependent<'src> {
         let own = CatalogResolver::new(&self.catalog);
         let resolver = host.unwrap_or(&own);
 
-        // Titles are resolved separately, in document order, so
-        // cross-references between titles (forward and circular) coordinate
-        // the way Asciidoctor's converts-once-and-caches model does. They are
-        // resolved ahead of the content, the document title first, so that
-        // every reference that shows a title shows it resolved: see
-        // `title_refs`' "The document title" and "References from the body".
-        let mut titles = TitlePass::collect(
+        // Titles are resolved separately, in the order Asciidoctor converts
+        // them, so cross-references between titles (forward and circular)
+        // coordinate the way its converts-once-and-caches model does. They are
+        // resolved ahead of the content, so that every reference that shows a
+        // title shows it resolved: see `title_refs`' "The document title" and
+        // "References from the body".
+        let titles = TitlePass::resolve(
             &self.header,
-            &mut self.blocks,
+            &self.blocks,
+            &self.toc,
             &self.catalog,
             &self.frozen_titles,
-            &mut warnings,
-        );
-
-        titles.resolve_document_title(
-            &mut self.header,
-            &self.catalog,
             resolver,
             renderer,
-            &mut warnings,
         );
 
-        let (titles, title_texts) = titles.resolve_titles(&self.catalog, resolver, renderer);
+        titles.install_document_title(&mut self.header, renderer, &mut warnings);
 
         // Every reference in the content that shows a title is given the one
         // just resolved.
@@ -844,14 +838,11 @@ impl<'src> InternalDependent<'src> {
             Some(document_resolver) => document_resolver,
             None => resolver,
         };
-        let content_resolver =
-            TitleTextResolver::new(document_resolver, &self.catalog, &title_texts);
+        let content_resolver = TitleTextResolver::new(document_resolver, &self.catalog, &titles);
 
         for block in self.blocks.iter_mut() {
-            block.resolve_references(&content_resolver, renderer, &mut warnings);
+            block.resolve_references(&titles, &content_resolver, renderer, &mut warnings);
         }
-
-        titles.finish(&mut self.blocks, renderer, &mut warnings);
 
         // Footnote text is extracted out of block content, so its
         // cross-references are resolved here rather than by the block pass

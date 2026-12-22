@@ -50,6 +50,9 @@ use them.
 | Include `indent` leaves a block alone when one of its lines is already flush left | The language documentation's WARNING says so; `include_with_indent.rs` asserts it. The tab-handling half of the same code was a real finding (issue 1644). |
 | Non-numeric `toclevels` falls back to 2; Asciidoctor uses 0 | Pinned by a test in `document/toc.rs`. |
 | Per-macro `imagesdir=` on an image is honored; `window=` on an internal `xref:` is emitted | The crate follows the language documentation here; Asciidoctor 2.0.x does not implement either. |
+| `image:a.png[link=self]` links to the image; Asciidoctor writes `href="self"` for an inline image | Declined in #1690 (issue 1640): a literal `self` is never what an author means. The comment in `render_icon_or_image` records it. |
+| An unknown `frame`, `grid` or `stripes` value on a table falls back to the default; Asciidoctor writes it into the class | Declined in #1686 (issue 1652, item 7): the values are public enums with a documented fallback. |
+| ` ---` (one to three leading spaces) is a literal paragraph; Asciidoctor makes it a thematic break | Declined in #1689 (issue 1659, item 9): leading whitespace makes a literal paragraph in AsciiDoc generally. The port in `asciidoctor_rb/text_test.rs` records it. |
 
 ## 3. Asciidoctor's own bugs and quirks
 
@@ -64,6 +67,9 @@ Do not report the crate for declining to copy these.
 | `> a [[md]]b` (an inline anchor in a Markdown quote) | Catalogs the quote's lines twice, so every anchor in it logs `id assigned to anchor already in use`. The crate catalogs it once, with no warning. Test `anchor_cataloging::deliberate_divergence::markdown_quote_paragraph_is_cataloged_once`. |
 | A table cell whose first line starts with `[[` but not with an anchor (`[[ x`), above a line that starts with one (`[[id]]y`) | Catalogs the anchor on the later line: the cell's leading-anchor pattern is anchored by Ruby's `^`, which matches at the start of any line. The crate catalogs only an anchor that starts the cell (test `anchor_leading_a_later_line_is_not_cataloged` in `tables_test.rs`). |
 | `a +[[pt]]+ b` (an inline anchor inside a passthrough: `+…+`, `+++…+++`, `` `+…+` ``, `$$…$$`, `pass:[ …]`) | Catalogs `pt`, though the passthrough renders `[[pt]]` as text and no element has the id: `catalog_inline_anchors` scans a paragraph's raw lines before passthroughs are extracted. So `<<pt>>` links to a fragment that does not exist, and nothing reports it. Beside a real `[[pt]]`, the literal one takes the id: the real anchor logs `id assigned to anchor already in use`, and `<<pt>>` shows the literal one's reference text. The scan misses `pass:[[[pt]]]` and never reads list-item text or table cells. The crate catalogs only anchors that render, so it reports the reference. Tests `anchor_cataloging::deliberate_divergence::anchor_spelled_in_a_passthrough_is_not_cataloged` and `…_is_no_duplicate`. |
+| `[[[id,_Italic_ Ref]]]`: formatting in a bibliography label | Escapes the label's markup a second time in the entry itself (`[&lt;em&gt;Italic&lt;/em&gt; Ref]`), though a reference to it shows `[<em>Italic</em> Ref]`. An attribute reference in the label is resolved in the entry and left as written in a reference to it. The crate shows the formatted label, with the attribute resolved, in both places (issue 1734). |
+| An author line entry that resolves to nothing (`{empty}; Jane Doe`) or is only whitespace (`Jane Doe;  ; Ann Lee`) | Treats the first as an author until the header ends, which leaves the attributes of a position past `authorcount` set, a `{` in `authorinitials`, and empty names in `authors`; counts the second as an author with no name. The crate leaves both out from the start (issue 1726, items 1, 3 and 4; issue 1732, item 4). Test `an_unnamed_author_is_deliberately_not_kept` in `document/header.rs`. |
+| `footnote:[N <<s>>]` where the text of `<<s>>` ends in a bracketed fallback (`First [t]`) | Ends the footnote at the fallback's `]`, which cuts the note short and spills the rest into the paragraph. |
 
 ## 4. Converter-level (asciidoc-html5)
 
@@ -81,6 +87,8 @@ may be outside the session's reach, so list them in the report.
 - A description list item whose text is `{empty}` does not get the empty `<dd><p></p></dd>`, although the
   parser reports `has_empty_principal_text`.
 - `[indent=N]` and `tabsize` re-indent an implicit (indented) literal paragraph.
+- A table cell's blank line does not separate paragraphs when the source has CRLF line endings: the
+  converter looks for `\n\n` in the cell's source span. The parser's cell content has it (issue 1694).
 - `toc::[title=…]` is ignored; the `sectlevel` class differs when a heading level is skipped.
 - `[comment]` above a list, a block macro or a delimited block is handled differently; `[role=]` leaves
   different class spacing.

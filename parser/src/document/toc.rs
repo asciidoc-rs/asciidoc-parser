@@ -310,10 +310,17 @@ impl TocConfig {
 /// falls back to the default of 2.
 fn resolve_levels(parser: &Parser) -> usize {
     match &*parser.attribute_value("toclevels") {
-        InterpretedValue::Value(value) => ruby_to_i(value).clamp(1, 5) as usize,
+        InterpretedValue::Value(value) => levels_from_value(value),
         InterpretedValue::Set => 1,
         InterpretedValue::Unset => DEFAULT_TOCLEVELS,
     }
+}
+
+/// The depth that `value`, from the `toclevels` attribute or a `toc::[]`
+/// macro's `levels`, stands for: its leading integer, clamped to `1..=5` (see
+/// [`resolve_levels`]).
+pub(crate) fn levels_from_value(value: &str) -> usize {
+    ruby_to_i(value).clamp(1, 5) as usize
 }
 
 /// Resolves the `toc-title`. An empty `:toc-title:` (set but with no value)
@@ -553,6 +560,7 @@ mod tests {
         // As with Ruby's `to_i`, the leading integer is used and a value
         // without one reads as `0`, so only level-1 sections are listed.
         assert_eq!(doc_with(":toc:\n:toclevels: 3x").toc_levels(), 3);
+        assert_eq!(doc_with(":toc:\n:toclevels: 0_3").toc_levels(), 3);
         assert_eq!(doc_with(":toc:\n:toclevels: -2").toc_levels(), 1);
         assert_eq!(doc_with(":toc:\n:toclevels: nope").toc_levels(), 1);
         assert_eq!(doc_with(":toc:\n:toclevels:").toc_levels(), 1);

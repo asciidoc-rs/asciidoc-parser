@@ -14,6 +14,7 @@ use crate::{
         simple::interrupts_paragraph,
     },
     content::{Content, OwnedContent, SubstitutionGroup},
+    document::title_refs::ResolvedTitles,
     inlines::InlineNode,
     internal::debug::DebugSliceReference,
     parser::{InlineRenderer, ReferenceResolver, ReferenceWarnings},
@@ -509,8 +510,13 @@ impl<'src> QuoteBlock<'src> {
             .data()
             .split('\n')
             .filter_map(|line| {
+                let line_end = line_start + line.len() + 1;
+
+                // The carriage return of a CRLF line ending is not part of the
+                // line, as Asciidoctor's reader strips it.
+                let line = line.strip_suffix('\r').unwrap_or(line);
                 let line_span = cursor.slice(line_start..line_start + line.len());
-                line_start += line.len() + 1;
+                line_start = line_end;
 
                 if line == ">" {
                     Some(line_span.slice_from(1..))
@@ -697,6 +703,7 @@ impl<'src> QuoteBlock<'src> {
     /// the block's own owned source.
     pub(crate) fn resolve_references(
         &mut self,
+        titles: &ResolvedTitles,
         resolver: &dyn ReferenceResolver,
         renderer: &dyn InlineRenderer,
         warnings: &mut ReferenceWarnings<'src>,
@@ -716,7 +723,7 @@ impl<'src> QuoteBlock<'src> {
                 let mut owned_warnings = ReferenceWarnings::default();
 
                 for block in &mut dependent.blocks {
-                    block.resolve_references(resolver, renderer, &mut owned_warnings);
+                    block.resolve_references(titles, resolver, renderer, &mut owned_warnings);
                 }
 
                 // A Markdown-style blockquote's blocks register their

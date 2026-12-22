@@ -282,6 +282,15 @@ impl<'src> ListItemMarker<'src> {
         TERM_SUBSTITUTIONS.apply_to_description_list_term(term, parser, warnings);
     }
 
+    /// Return the term content of a description-list marker, or `None` for
+    /// other marker kinds.
+    pub(crate) fn term(&self) -> Option<&Content<'src>> {
+        match self {
+            Self::DefinedTerm { term, .. } => Some(term),
+            _ => None,
+        }
+    }
+
     /// Return a mutable reference to the term content of a description-list
     /// marker, or `None` for other marker kinds.
     pub(crate) fn term_mut(&mut self) -> Option<&mut Content<'src>> {
@@ -644,7 +653,7 @@ static DESCRIPTION_LIST_MARKER: LazyLock<Regex> = LazyLock::new(|| {
                 .*?                     # Any characters (rest of term, non-greedy)
             )
             (?::::?:?|;;)           # Delimiter: ::, :::, ::::, or ;;
-            (?:$|[\ \t])            # End of line or whitespace after marker
+            (?:\r?$|[\ \t])         # End of line or whitespace after marker
         "#,
     )
     .unwrap()

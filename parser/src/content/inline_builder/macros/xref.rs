@@ -94,7 +94,10 @@ fn document_xrefstyle(parser: &Parser) -> Option<XrefStyle> {
 ///   whole, and a target naming another document — or a file that was included
 ///   into this one in full, which is a reference within it after all — carries
 ///   a destination *derived* from the target itself, computed here from the
-///   path attributes in effect at the reference (no catalog consulted).
+///   path attributes in effect at the reference (no catalog consulted). So does
+///   the document's own ID, below an attribute entry that changes the
+///   document's `reftext`: the catalog holds the text that the header gave it,
+///   and the reference shows the one in effect where it is written.
 ///
 /// The returned target is the node's `Ref::target` (see its field docs): the
 /// interpreted id for a same-document reference, the fragment for a
@@ -122,7 +125,10 @@ fn xref_target_and_derived(
             (id, Some(this_document_reference(root, parser)))
         }
 
-        XrefTarget::SameDocument(id) => (id, None),
+        XrefTarget::SameDocument(id) => {
+            let derived = document_id_reference(&id, root, parser);
+            (id, derived)
+        }
 
         // A target that names *this* document, or a file that was included
         // into it in full, is a reference within it after all.
@@ -135,7 +141,10 @@ fn xref_target_and_derived(
                 || parser.catalog_include_is_full(&path)) =>
         {
             match fragment {
-                Some(fragment) => (fragment, None),
+                Some(fragment) => {
+                    let derived = document_id_reference(&fragment, root, parser);
+                    (fragment, derived)
+                }
                 None => (String::new(), Some(this_document_reference(root, parser))),
             }
         }
@@ -163,6 +172,15 @@ fn xref_target_and_derived(
 
             (raw_target.to_string(), Some(derived))
         }
+    })
+}
+
+/// The destination of a reference to `id`, when that is the document's own ID
+/// and the body has changed the document's `reftext` since the header. `None`
+/// for every other reference, which the catalog resolves.
+fn document_id_reference(id: &str, root: Span<'_>, parser: &Parser) -> Option<DerivedReference> {
+    parser.document_reftext_has_changed(id).then(|| {
+        DerivedReference::new(format!("#{id}"), this_document_reference(root, parser).text)
     })
 }
 

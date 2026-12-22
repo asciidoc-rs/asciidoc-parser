@@ -2460,12 +2460,6 @@ fn coerce_unquoted(s: &str) -> Value {
     }
 }
 
-/// Parse the leading integer of a string, Ruby `String#to_i` style (a string
-/// with no leading numeric portion yields `0`).
-///
-/// Ruby's integers are unbounded; a value beyond the range of `i64` saturates
-/// to `i64::MIN`/`i64::MAX` (by sign) so that a very large magnitude is not
-/// mistaken for 0.
 /// Reads one of the include budget attributes (`max-include-count` or
 /// `max-include-size`), coercing its value as Ruby's `to_i` would. A
 /// non-positive value permits no includes at all; an unset attribute means no
@@ -2480,10 +2474,44 @@ fn include_budget_limit(parser: &Parser, name: &str) -> Option<usize> {
     }
 }
 
+/// Removes each underscore that stands between two digits, which Ruby's
+/// `String#to_i` and `String#to_f` skip (`1_0` is 10). Any other underscore
+/// (doubled, leading or trailing) is kept, so it ends the number, as it does in
+/// Ruby (`1__0` is 1).
+fn strip_digit_separators(s: &str) -> Cow<'_, str> {
+    if !s.contains('_') {
+        return Cow::Borrowed(s);
+    }
+
+    let mut result = String::with_capacity(s.len());
+    let mut chars = s.chars().peekable();
+    let mut after_digit = false;
+
+    while let Some(ch) = chars.next() {
+        let separates_digits =
+            ch == '_' && after_digit && chars.peek().is_some_and(char::is_ascii_digit);
+
+        if !separates_digits {
+            result.push(ch);
+        }
+
+        after_digit = ch.is_ascii_digit();
+    }
+
+    Cow::Owned(result)
+}
+
+/// Parse the leading integer of a string, Ruby `String#to_i` style (a string
+/// with no leading numeric portion yields `0`, and a single underscore between
+/// two digits is skipped).
+///
+/// Ruby's integers are unbounded; a value beyond the range of `i64` saturates
+/// to `i64::MIN`/`i64::MAX` (by sign) so that a very large magnitude is not
+/// mistaken for 0.
 pub(crate) fn ruby_to_i(s: &str) -> i64 {
     let mut digits = String::new();
 
-    for (idx, ch) in s.trim().char_indices() {
+    for (idx, ch) in strip_digit_separators(s.trim()).char_indices() {
         if (idx == 0 && (ch == '+' || ch == '-')) || ch.is_ascii_digit() {
             digits.push(ch);
         } else {
@@ -2505,9 +2533,10 @@ pub(crate) fn ruby_to_i(s: &str) -> i64 {
 }
 
 /// Parse the leading float of a string, Ruby `String#to_f` style (a string with
-/// no leading numeric portion yields `0.0`).
+/// no leading numeric portion yields `0.0`, and a single underscore between two
+/// digits is skipped).
 fn ruby_to_f(s: &str) -> f64 {
-    let s = s.trim();
+    let s = strip_digit_separators(s.trim());
     if let Ok(f) = s.parse::<f64>() {
         return f;
     }
@@ -6126,6 +6155,57 @@ mod tests {
                 WarningKind::MaxIncludeDepthExceeded { limit: 1 }
             );
         }
+    }
+
+    #[test]
+    fn ruby_to_i_skips_an_underscore_between_digits() {
+        use super::ruby_to_i;
+
+        // Every value is what Ruby's `to_i` returns.
+        for (s, expected) in [
+            ("1_0", 10),
+            ("0_3", 3),
+            ("-1_0", -10),
+            ("+1_0", 10),
+            ("1_2_3", 123),
+            ("1_0x", 10),
+            // Any other underscore ends the number.
+            ("1__0", 1),
+            ("_1", 0),
+            ("1_", 1),
+            ("-_1", 0),
+            ("1_a", 1),
+        ] {
+            assert_eq!(ruby_to_i(s), expected, "{s}");
+        }
+    }
+
+    #[test]
+    fn ruby_to_f_skips_an_underscore_between_digits() {
+        use super::ruby_to_f;
+
+        // Every value is what Ruby's `to_f` returns.
+        for (s, expected) in [
+            ("1_0.5", 10.5),
+            ("1.5_5", 1.55),
+            ("-1_0.2_5x", -10.25),
+            // Any other underscore ends the number.
+            ("1._5", 1.0),
+            ("1_.5", 1.0),
+            ("1__0.5", 1.0),
+            ("_1.5", 0.0),
+            ("1.5_", 1.5),
+        ] {
+            assert_eq!(ruby_to_f(s), expected, "{s}");
+        }
+    }
+
+    #[test]
+    fn ifeval_reads_an_underscore_between_digits() {
+        let doc = Parser::default().parse(
+            ":x: 1_0\n\nifeval::[{x} == 10]\nequal to 10\nendif::[]\n\nifeval::[{x} == 1]\nequal to 1\nendif::[]",
+        );
+        assert_eq!(rendered_paragraphs(&doc), ["equal to 10"]);
     }
 
     #[test]

@@ -4,9 +4,9 @@
 //! reference text as its link text. When targets reference each other — a
 //! forward reference, or a circular one — the reference text of one title
 //! depends on another, so the per-content resolution pass (which resolves each
-//! [`Content`](crate::content::Content) in isolation) cannot get this right on
-//! its own: it would resolve every title's cross-references independently,
-//! against each target's *parse-time* reference text.
+//! [`Content`] in isolation) cannot get this right on its own: it would resolve
+//! every title's cross-references independently, against each target's
+//! *parse-time* reference text.
 //!
 //! This pass mirrors Asciidoctor, which converts each title once, the first
 //! time anything needs it, and caches the result. A title is needed for its own
@@ -34,9 +34,9 @@
 //!   heading converts its own title for its link text, under the guard, and
 //!   then caches the heading's own conversion over it.
 //!
-//! [`TitlePass::compute`] does the same. A title computed for its own heading
-//! computes each title it references for that reference's link text, which
-//! brackets every reference *that* title holds. Its memo holds whichever
+//! [`Coordination::compute`] does the same. A title computed for its own
+//! heading computes each title it references for that reference's link text,
+//! which brackets every reference *that* title holds. Its memo holds whichever
 //! conversion came first. No title is followed more than one reference deep,
 //! so a cycle needs no special case.
 //!
@@ -51,44 +51,52 @@
 //!
 //! Every other reference to the document — in a paragraph, a table cell, a
 //! footnote — is resolved by the per-content pass, which sees each content in
-//! isolation, so the document title is resolved first (see
-//! [`TitlePass::resolve_document_title`]) and those references are given the
-//! title it resolved to (see [`DocumentTitleResolver`]). Asciidoctor has
-//! converted, and cached, the document title by the time it converts any of
-//! them.
+//! isolation, so this pass runs first and those references are given the title
+//! it resolved (see [`DocumentTitleResolver`]). Asciidoctor has converted, and
+//! cached, the document title by the time it converts any of them.
 //!
 //! # References from the body
 //!
 //! A reference in that content to a section heading or a block title shows
-//! the title as resolved too, as it does in Asciidoctor once the title has
-//! been converted: the reference reuses that conversion. The catalog cannot
+//! the title as resolved too, as it does in Asciidoctor. The catalog cannot
 //! supply that text, because it records each title as rendered while the
 //! document was parsed, before the title's own cross-references resolved. So
-//! the other titles are resolved ahead of the per-content pass as well (see
-//! [`TitlePass::resolve_titles`]), and those references are given the text
-//! each one resolved to (see [`TitleTextResolver`]). The titles are still
-//! written back after the content, by [`ResolvedTitles::finish`].
+//! those references are given the text this pass resolved (see
+//! [`TitleTextResolver`]).
 //!
-//! Asciidoctor converts a title the first time anything needs it, so a
-//! reference that comes *before* its target's heading, with no table of
-//! contents converting the headings first, converts the target's title for
-//! its link text (see "Link text taken from a title"), and the heading then
-//! shows that conversion as well. This pass converts titles in document order
-//! only, as if the headings came first, so such a document still differs.
+//! Asciidoctor converts a title the first time anything needs it, and a
+//! reference that comes *before* its target's heading needs it first: it
+//! converts the target's title for its link text (see "Link text taken from a
+//! title"), and the heading then shows that conversion as well. `See <<s>>.`
+//! above `[#s]` `== First <<t>>` gives `First [t]` in both places. So the pass
+//! walks the whole document, not only its titles, in the order Asciidoctor's
+//! HTML converter does (see [`TitlePass::walk`]):
+//!
+//! - A table of contents converts the headings it lists, for themselves, where
+//!   it is generated. An automatically placed one comes before the body.
+//! - An AsciiDoc table cell is walked where its table is, with the table of
+//!   contents its nested document generates.
+//! - A heading whose ID was generated from its title was converted while the
+//!   document was parsed, before any reference in the body.
+//!
+//! A forward reference in such a heading is the one deliberate departure:
+//! Asciidoctor cannot resolve it yet, and keeps its brackets, where this pass
+//! resolves it (see [`title_freeze`](super::title_freeze)).
 
 use std::collections::HashMap;
 
 use crate::{
-    HasSpan, Span,
-    blocks::{Block, IsBlock},
+    Span,
+    blocks::{Block, IsBlock, SectionType, TableCellContent},
     content::{
-        SELF_REFERENCE_FALLBACK_TEXT, XrefSegment, XrefTemplatePiece,
+        Content, SELF_REFERENCE_FALLBACK_TEXT, XrefSegment, XrefTemplatePiece,
         inline_builder::{fold_html, fold_reference_text},
         render_xref_template, resolved_destinations, resolved_title_tree,
     },
     document::{
         Catalog, Header,
         title_freeze::{FrozenTitles, Resolution},
+        toc::{TocConfig, TocMode, levels_from_value},
     },
     inlines::InlineNode,
     parser::{
@@ -269,8 +277,9 @@ struct TitleNode<'src> {
     /// text by [`DocumentTitleResolver`] instead.
     reference_text_omits_footnotes: bool,
 
-    /// The title's source span, for anchoring an unresolved-reference warning.
-    source: Span<'src>,
+    /// Whether the title was converted while the document was parsed, to
+    /// generate its element's ID (see [`Catalog::is_title_converted`]).
+    converted_at_parse: bool,
 
     /// A copy of the title's inline tree, which the pass folds to produce
     /// `rendered` — see [`resolved_title_tree`] for why it is a copy.
@@ -288,7 +297,7 @@ struct TitleNode<'src> {
     render_snapshot: RenderSnapshot,
 }
 
-/// What [`compute`](TitlePass::compute) produces for one title.
+/// What [`compute`](Coordination::compute) produces for one title.
 struct Computed {
     /// The title's own final rendering, plus the resolved destinations of its
     /// cross-references.
@@ -298,6 +307,11 @@ struct Computed {
     /// [`Resolution::rendered`]: a heading's, with its footnote markers
     /// omitted. `None` when the two are the same.
     reference_text: Option<String>,
+
+    /// The targets of the title's own block-level cross-references that did
+    /// not resolve, reported when the title is installed (see
+    /// [`ResolvedTitles::install`]).
+    unresolved: Vec<String>,
 }
 
 impl Computed {
@@ -307,92 +321,116 @@ impl Computed {
             .as_deref()
             .unwrap_or(&self.resolution.rendered)
     }
+
+    /// Reports the title's unresolved targets in `warnings`, against `source`.
+    fn report_unresolved<'src>(&self, source: Span<'src>, warnings: &mut ReferenceWarnings<'src>) {
+        for target in &self.unresolved {
+            warnings.unresolved(target, source);
+        }
+    }
 }
 
 /// The document-order title pass over the document title and every section
-/// heading and block title in a document's blocks, coordinating references
-/// between titles (including circular ones) the way Asciidoctor does.
+/// heading and block title in a document, coordinating references between
+/// titles (including circular ones) the way Asciidoctor does.
 ///
-/// The per-content pass skips section headings (see
-/// [`Block::resolve_references`]) and does not resolve block titles or the
-/// document title at all; this pass owns them. It installs each title's final
-/// rendering directly and reports any unresolved target in the sweep's
-/// warnings.
+/// It covers every block the document holds, including those of its AsciiDoc
+/// table cells and Markdown-style quotes, which share the document's catalog.
 ///
-/// The pass runs in three steps, around the per-content pass:
-/// [`resolve_document_title`](Self::resolve_document_title) resolves the
-/// document title (and whatever titles it reaches), which the per-content pass
-/// then gives to the references that show it;
-/// [`resolve_titles`](Self::resolve_titles) resolves the rest, which the
-/// per-content pass gives to the references to them; and
-/// [`ResolvedTitles::finish`] installs those, after the per-content pass, as
-/// they always were. A document whose title holds no cross-reference has
-/// nothing for the first step to do.
-pub(crate) struct TitlePass<'src> {
-    /// The titles carrying cross-references, in document order. When
-    /// [`document`](Self::document) is `Some`, the first is the document
-    /// title.
-    nodes: Vec<TitleNode<'src>>,
+/// The pass only reads the document. [`resolve`](Self::resolve) gives the
+/// titles as [`ResolvedTitles`], which the per-content pass installs as it
+/// reaches each one (see [`Block::resolve_references`]).
+pub(crate) struct TitlePass<'a> {
+    /// What computing a title consults.
+    coordination: Coordination<'a>,
 
     /// Each node's resolution, once computed (or seeded from a frozen one).
     memo: Vec<Option<Computed>>,
 
-    /// What a reference to the document is recognized by, when the first
-    /// node is the document title.
-    document: Option<DocumentReference>,
+    /// The index of each section heading and block title among the nodes.
+    title_index: HashMap<TitleKey, usize>,
+
+    /// Whether a natural reference has converted every title (see
+    /// [`convert_targets`](Self::convert_targets)).
+    natural_reference_seen: bool,
 }
 
-/// The titles of the blocks, as [`TitlePass::resolve_titles`] resolved them,
-/// waiting to be installed by [`finish`](Self::finish).
-pub(crate) struct ResolvedTitles<'src> {
-    /// One entry per title [`TitlePass::collect`] found, in the same document
-    /// order.
-    computed: Vec<Computed>,
+/// Identifies a title in the document by where its [`Content`] is stored.
+///
+/// The document is not moved or rebuilt between the time the title pass reads
+/// it and the time the per-content pass installs the result, so a title keeps
+/// its address. Spans would not serve: the blocks of a Markdown-style quote
+/// have a source of their own, whose offsets repeat the document's.
+#[derive(Clone, Copy, Eq, Hash, PartialEq)]
+struct TitleKey(usize);
 
-    /// Whether the first entry is the document title's, which
-    /// [`TitlePass::resolve_document_title`] has already installed.
-    has_document_title: bool,
-
-    /// What resolving them reported, held so that the sweep reports it in the
-    /// order it always has: after the content's own warnings.
-    warnings: ReferenceWarnings<'src>,
+impl TitleKey {
+    fn of(title: &Content<'_>) -> Self {
+        Self(std::ptr::from_ref(title).addr())
+    }
 }
 
-/// The text a reference to each referenceable section heading or block title
-/// shows, keyed by the ID it is the reference text of. [`TitleTextResolver`]
-/// reads it.
-pub(crate) struct TitleReferenceTexts(HashMap<String, String>);
+/// A document, or the nested document of an AsciiDoc table cell, as the pass
+/// walks it: its blocks and the table of contents it generates.
+#[derive(Clone, Copy)]
+struct DocumentScope<'a> {
+    blocks: &'a [Block<'a>],
+    toc: &'a TocConfig,
+}
 
-/// What [`compute`](TitlePass::compute) consults and never changes.
-struct Coordination<'a, 'src> {
+/// The titles that hold a cross-reference, as [`TitlePass::resolve`] resolved
+/// them.
+pub(crate) struct ResolvedTitles {
+    /// The document title, when it holds a cross-reference.
+    document: Option<Computed>,
+
+    /// The section headings and block titles.
+    titles: HashMap<TitleKey, Computed>,
+
+    /// The text a reference to each referenceable section heading or block
+    /// title shows, keyed by the ID it is the reference text of.
+    /// [`TitleTextResolver`] reads it.
+    texts: HashMap<String, String>,
+}
+
+/// What [`compute`](Coordination::compute) consults and never changes.
+struct Coordination<'a> {
+    /// The titles carrying cross-references, in document order. When
+    /// [`document`](Self::document) is `Some`, the first is the document
+    /// title.
+    nodes: &'a [TitleNode<'a>],
+
     /// Referenceable titles, keyed by ID (first registration wins, mirroring
     /// the catalog's own duplicate handling). Each entry carries the node
     /// itself alongside its index, so the recursion never has to look a node
     /// up by index.
-    id_to_node: HashMap<&'a str, (usize, &'a TitleNode<'src>)>,
+    id_to_node: HashMap<&'a str, (usize, &'a TitleNode<'a>)>,
 
     /// What a reference to the document is recognized by, and the first node,
     /// the document title, when the document title is a node.
-    document: Option<(&'a DocumentReference, &'a TitleNode<'src>)>,
+    document: Option<(&'a DocumentReference, &'a TitleNode<'a>)>,
     catalog: &'a Catalog,
     resolver: &'a dyn ReferenceResolver,
     renderer: &'a dyn InlineRenderer,
 }
 
-impl<'src> TitlePass<'src> {
-    /// Collects the titles of `header` and `blocks` that carry
-    /// cross-references, seeding those that were frozen while the document
-    /// was parsed, and reports those frozen titles' unresolved targets in
-    /// `warnings`. `catalog` is the document's own, which says which of those
-    /// titles are their IDs' reference text.
-    pub(crate) fn collect(
-        header: &Header<'src>,
-        blocks: &mut [Block<'src>],
-        catalog: &Catalog,
+impl<'a> TitlePass<'a> {
+    /// Resolves the cross-references of every title in the document with
+    /// `header`, `blocks` and `toc`, through `resolver`. `catalog` is the
+    /// document's own, which says which titles are their IDs' reference text,
+    /// and `frozen_titles` are the titles already converted for good while the
+    /// document was parsed.
+    pub(crate) fn resolve(
+        header: &'a Header<'_>,
+        blocks: &'a [Block<'_>],
+        toc: &'a TocConfig,
+        catalog: &'a Catalog,
         frozen_titles: &FrozenTitles,
-        warnings: &mut ReferenceWarnings<'src>,
-    ) -> Self {
-        let mut nodes: Vec<TitleNode<'src>> = Vec::new();
+        resolver: &'a dyn ReferenceResolver,
+        renderer: &'a dyn InlineRenderer,
+    ) -> ResolvedTitles {
+        let mut nodes: Vec<TitleNode<'a>> = Vec::new();
+        let mut title_index: HashMap<TitleKey, usize> = HashMap::new();
 
         // The document title is first in document order. It is a node only
         // when it holds a cross-reference, which is also when the header has
@@ -401,24 +439,23 @@ impl<'src> TitlePass<'src> {
 
         if let Some(reference) = header.document_reference()
             && let Some(title) = header.title_content()
-            && let Some(deferred) = title.deferred_parts()
-            && let Some(render_snapshot) = title.render_snapshot()
+            && let Some(node) = TitleNode::new(title)
         {
             nodes.push(TitleNode {
-                block: deferred.block.to_vec(),
-                footnote: deferred.footnote.to_vec(),
-                template: deferred.template.to_vec(),
                 map_id: reference.id.clone(),
-                reference_text_omits_footnotes: false,
-                source: title.original(),
-                inlines: title.inlines().to_vec(),
-                render_snapshot: render_snapshot.clone(),
+                ..node
             });
 
-            document = Some(reference.clone());
+            document = Some(reference);
         }
 
-        collect(blocks, catalog, &mut nodes);
+        collect(blocks, catalog, &mut nodes, &mut title_index);
+
+        // Most documents have no title carrying a cross-reference, and then
+        // there is nothing to walk them for.
+        if nodes.is_empty() {
+            return ResolvedTitles::none();
+        }
 
         // A title whose reference text was already demanded (and so frozen)
         // during parsing — see `document::title_freeze`, issue #1110 — is
@@ -447,181 +484,12 @@ impl<'src> TitlePass<'src> {
                 frozen.map(|resolution| Computed {
                     resolution: resolution.clone(),
                     reference_text: None,
+                    unresolved: node.unresolved_in(resolution),
                 })
             })
             .collect();
 
-        // A frozen node's own segments are never walked by `compute` (its
-        // memo entry short-circuits before that loop runs), so this is the one
-        // chance to report whichever of them never resolved —
-        // `document::title_freeze` deliberately reports none of its own,
-        // precisely so it lands here: a `PossibleInvalidReference` warning
-        // only survives as part of a resolution sweep's own output, and this
-        // pre-seeding happens inside one. `frozen.block_ordered` already says
-        // which segment never resolved (a `None` — computed once, at freeze
-        // time, against whatever the catalog knew then, and never revisited);
-        // zipped against this same node's freshly-collected segments, position
-        // for position, that becomes the same `(target, source)` pair
-        // `compute` would have reported. A footnote's segments are left to the
-        // footnote pass, as in `compute`.
-        for (node, frozen) in nodes.iter().zip(memo.iter()) {
-            let Some(frozen) = frozen else { continue };
-
-            for (segment, destination) in node
-                .block
-                .iter()
-                .zip(frozen.resolution.block_ordered.iter())
-            {
-                if destination.is_none() && segment.derived.is_none() {
-                    warnings.unresolved(&segment.target, node.source);
-                }
-            }
-        }
-
-        Self {
-            nodes,
-            memo,
-            document,
-        }
-    }
-
-    /// Resolves the document title, when it holds a cross-reference, and
-    /// installs the result in `header` (see
-    /// [`Header::install_resolved_title`]). The titles it reaches through its
-    /// references are resolved along the way and kept for
-    /// [`resolve_titles`](Self::resolve_titles). Called for every document,
-    /// whether or not its title is a node.
-    pub(crate) fn resolve_document_title(
-        &mut self,
-        header: &mut Header<'src>,
-        catalog: &Catalog,
-        resolver: &dyn ReferenceResolver,
-        renderer: &dyn InlineRenderer,
-        warnings: &mut ReferenceWarnings<'src>,
-    ) {
-        let coordination = Coordination::new(
-            &self.nodes,
-            self.document.as_ref(),
-            catalog,
-            resolver,
-            renderer,
-        );
-
-        if let Some((_, node)) = coordination.document {
-            Self::compute(&coordination, 0, node, &mut self.memo, false, warnings);
-        }
-
-        // The first node's resolution, when it is the document title's.
-        let resolution = self
-            .document
-            .as_ref()
-            .and(self.memo.first())
-            .and_then(Option::as_ref)
-            .map(|computed| &computed.resolution);
-
-        header.install_resolved_title(resolution, renderer, warnings);
-    }
-
-    /// Resolves every title not yet resolved, in document order, ready to be
-    /// installed by [`ResolvedTitles::finish`], and gives the text a
-    /// reference to each referenceable one shows.
-    pub(crate) fn resolve_titles(
-        mut self,
-        catalog: &Catalog,
-        resolver: &dyn ReferenceResolver,
-        renderer: &dyn InlineRenderer,
-    ) -> (ResolvedTitles<'src>, TitleReferenceTexts) {
-        let mut warnings = ReferenceWarnings::default();
-
-        let coordination = Coordination::new(
-            &self.nodes,
-            self.document.as_ref(),
-            catalog,
-            resolver,
-            renderer,
-        );
-
-        // Each title is computed for its own heading here, unless something
-        // already computed it: a title before it, for a reference's link text.
-        for (index, node) in self.nodes.iter().enumerate() {
-            Self::compute(
-                &coordination,
-                index,
-                node,
-                &mut self.memo,
-                false,
-                &mut warnings,
-            );
-        }
-
-        // The loop above computed every title, so nothing is dropped here and
-        // the entries stay aligned with the nodes.
-        let computed: Vec<Computed> = self.memo.into_iter().flatten().collect();
-
-        // A reference to the document title is given its text by
-        // `DocumentTitleResolver`, so only the blocks' titles are listed. Each
-        // one's text is its memoized conversion, which is what Asciidoctor's
-        // reference reuses once the title has been converted.
-        let has_document_title = self.document.is_some();
-
-        let texts = TitleReferenceTexts(
-            self.nodes
-                .iter()
-                .zip(&computed)
-                .skip(usize::from(has_document_title))
-                .filter_map(|(node, computed)| {
-                    node.map_id
-                        .clone()
-                        .map(|id| (id, computed.reference_text().to_owned()))
-                })
-                .collect(),
-        );
-
-        let titles = ResolvedTitles {
-            computed,
-            has_document_title,
-            warnings,
-        };
-
-        (titles, texts)
-    }
-}
-
-impl<'src> ResolvedTitles<'src> {
-    /// Installs each title's final rendering in `blocks` (the blocks
-    /// [`TitlePass::collect`] read them from), and reports in `warnings` what
-    /// resolving them reported.
-    pub(crate) fn finish(
-        self,
-        blocks: &mut [Block<'src>],
-        renderer: &dyn InlineRenderer,
-        warnings: &mut ReferenceWarnings<'src>,
-    ) {
-        warnings.host.extend(self.warnings.host);
-        warnings.doc.extend(self.warnings.doc);
-
-        // Most documents have no title carrying a cross-reference, and then
-        // there is nothing to walk the blocks for.
-        if self.computed.is_empty() {
-            return;
-        }
-
-        // The document title, if it is a node, was installed by
-        // `resolve_document_title`; the blocks' titles follow it.
-        let mut index = usize::from(self.has_document_title);
-        write_back(blocks, &self.computed, &mut index, renderer, warnings);
-    }
-}
-
-impl<'a, 'src> Coordination<'a, 'src> {
-    fn new(
-        nodes: &'a [TitleNode<'src>],
-        document: Option<&'a DocumentReference>,
-        catalog: &'a Catalog,
-        resolver: &'a dyn ReferenceResolver,
-        renderer: &'a dyn InlineRenderer,
-    ) -> Self {
-        let mut id_to_node: HashMap<&str, (usize, &TitleNode<'src>)> = HashMap::new();
+        let mut id_to_node: HashMap<&str, (usize, &TitleNode<'_>)> = HashMap::new();
         for (index, node) in nodes.iter().enumerate() {
             if let Some(id) = &node.map_id {
                 id_to_node.entry(id.as_str()).or_insert((index, node));
@@ -631,44 +499,360 @@ impl<'a, 'src> Coordination<'a, 'src> {
         // When the document title is a node, it is the first.
         let document = document.zip(nodes.first());
 
-        Self {
-            id_to_node,
+        let mut pass = TitlePass {
+            coordination: Coordination {
+                nodes: &nodes,
+                id_to_node,
+                document,
+                catalog,
+                resolver,
+                renderer,
+            },
+            memo,
+            title_index,
+            natural_reference_seen: false,
+        };
+
+        if let Some((_, node)) = document {
+            pass.compute(0, node, false);
+        }
+
+        pass.convert_all(|node| node.converted_at_parse);
+
+        pass.walk_document(DocumentScope { blocks, toc });
+
+        // Every title is on the walk's path but the few that no conversion
+        // reaches (a pass block's, say). They are still the block's title.
+        pass.convert_all(|_| true);
+        pass.finish()
+    }
+
+    /// Computes, in document order and each for its own heading, every title
+    /// that `include` selects and nothing has computed yet.
+    fn convert_all(&mut self, include: impl Fn(&TitleNode<'a>) -> bool) {
+        let nodes = self.coordination.nodes;
+
+        for (index, node) in nodes.iter().enumerate().filter(|(_, node)| include(node)) {
+            self.compute(index, node, false);
+        }
+    }
+
+    /// Hands over the computed titles, once every one has been.
+    fn finish(self) -> ResolvedTitles {
+        let has_document_title = self.coordination.document.is_some();
+        let mut computed: Vec<Option<Computed>> = self.memo;
+
+        // A reference to the document title is given its text by
+        // `DocumentTitleResolver`, so only the blocks' titles are listed. Each
+        // one's text is its memoized conversion, which is what Asciidoctor's
+        // reference reuses once the title has been converted.
+        let texts = self
+            .coordination
+            .nodes
+            .iter()
+            .zip(&computed)
+            .skip(usize::from(has_document_title))
+            .filter_map(|(node, computed)| {
+                Some((
+                    node.map_id.clone()?,
+                    computed.as_ref()?.reference_text().to_owned(),
+                ))
+            })
+            .collect();
+
+        let document = has_document_title
+            .then(|| computed.first_mut().and_then(Option::take))
+            .flatten();
+
+        let titles = self
+            .title_index
+            .into_iter()
+            .filter_map(|(key, index)| Some((key, computed.get_mut(index)?.take()?)))
+            .collect();
+
+        ResolvedTitles {
             document,
-            catalog,
-            resolver,
-            renderer,
+            titles,
+            texts,
+        }
+    }
+
+    /// Converts the titles of `scope` in the order Asciidoctor's HTML
+    /// converter first needs each one: for its own heading, for an entry in the
+    /// table of contents, or as the link text of a reference to it.
+    fn walk_document(&mut self, scope: DocumentScope<'a>) {
+        // The table of contents precedes the body for every placement but
+        // these.
+        if !matches!(
+            scope.toc.mode,
+            TocMode::Disabled | TocMode::Macro | TocMode::Preamble
+        ) {
+            self.convert_outline(scope.blocks, scope.toc.levels);
+        }
+
+        self.walk(scope.blocks, scope);
+    }
+
+    /// Converts the titles `blocks` need, in conversion order. `scope` is the
+    /// document they are in.
+    fn walk(&mut self, blocks: &'a [Block<'a>], scope: DocumentScope<'a>) {
+        for block in blocks {
+            // This table of contents follows the preamble, but is converted
+            // ahead of it.
+            if scope.toc.mode == TocMode::Preamble && matches!(block, Block::Preamble(_)) {
+                self.convert_outline(scope.blocks, scope.toc.levels);
+            }
+
+            if let Block::Section(section) = block {
+                self.convert_title(section.section_title_content());
+            }
+
+            if let Some(title) = block.title_content() {
+                self.convert_title(title);
+            }
+
+            if let Some(content) = block.content() {
+                self.convert_targets(content);
+            }
+
+            match block {
+                Block::Table(table) => {
+                    for cell in table.cells() {
+                        match cell.content() {
+                            TableCellContent::Simple(content) => self.convert_targets(content),
+
+                            TableCellContent::AsciiDoc(cell) => {
+                                if let Some(title) = cell.title_content() {
+                                    self.convert_targets(title);
+                                }
+
+                                self.walk_document(DocumentScope {
+                                    blocks: cell.blocks(),
+                                    toc: cell.toc(),
+                                });
+                            }
+                        }
+                    }
+                }
+
+                Block::Toc(toc) if scope.toc.mode == TocMode::Macro => {
+                    let levels = toc
+                        .macro_attrlist()
+                        .named_attribute("levels")
+                        .map_or(scope.toc.levels, |levels| levels_from_value(levels.value()));
+
+                    self.convert_outline(scope.blocks, levels);
+                }
+
+                _ => self.walk(block.nested_blocks(), scope),
+            }
+        }
+    }
+
+    /// Converts the headings a table of contents `levels` deep lists for the
+    /// sections in `blocks`. The first level of sections is always listed.
+    fn convert_outline(&mut self, blocks: &'a [Block<'a>], levels: usize) {
+        for block in blocks {
+            if let Block::Section(section) = block
+                && section.section_type() != SectionType::Discrete
+            {
+                self.convert_title(section.section_title_content());
+
+                if section.level() < levels {
+                    self.convert_outline(block.nested_blocks(), levels);
+                }
+            }
+        }
+    }
+
+    /// Computes `node`, the title at `index`, if nothing has yet (see
+    /// [`Coordination::compute`]).
+    fn compute(&mut self, index: usize, node: &TitleNode<'a>, resolving_xref: bool) {
+        self.coordination
+            .compute(index, node, &mut self.memo, resolving_xref);
+    }
+
+    /// Converts `title` for its own heading, if it holds a cross-reference.
+    fn convert_title(&mut self, title: &Content<'_>) {
+        if let Some(&index) = self.title_index.get(&TitleKey::of(title))
+            && let Some(node) = self.coordination.nodes.get(index)
+        {
+            self.compute(index, node, false);
+        }
+    }
+
+    /// Converts the titles that the references in `content`, which is not a
+    /// title, need for their link text.
+    ///
+    /// A reference whose target could be a title's text rather than an ID (a
+    /// natural reference: the target is no ID, and has a space or a capital
+    /// letter in it) makes Asciidoctor compare it with every element's
+    /// reference text. The first one therefore converts every title, before
+    /// any is needed for link text.
+    fn convert_targets(&mut self, content: &Content<'_>) {
+        let Some(deferred) = content.deferred_parts() else {
+            return;
+        };
+
+        for xref in deferred.block.iter().chain(deferred.footnote) {
+            let catalog = self.coordination.catalog;
+
+            if !self.natural_reference_seen
+                && xref.derived.is_none()
+                && !catalog.contains_id(&xref.target)
+                && xref.target.contains(|c: char| c == ' ' || c.is_uppercase())
+            {
+                self.natural_reference_seen = true;
+                self.convert_all(|_| true);
+            }
+
+            let context = ResolutionContext {
+                target: &xref.target,
+                provided_text: xref.provided_text.as_deref(),
+                derived: xref.derived.as_ref(),
+            };
+
+            // The resolver is asked only about a title still to be converted.
+            if let Some(id) = catalog.same_document_id(&xref.target)
+                && let Some(&(index, node)) = self.coordination.id_to_node.get(id.as_str())
+                && self.memo.get(index).is_some_and(Option::is_none)
+                && let Some(reference) = self.coordination.resolver.resolve(&context)
+                && local_title_target(catalog, &context, &reference).is_some()
+            {
+                self.compute(index, node, true);
+            }
+        }
+    }
+}
+
+impl<'a> TitleNode<'a> {
+    /// The node for `title`, when it holds a cross-reference: one that no
+    /// reference reaches, which the caller amends.
+    fn new(title: &'a Content<'_>) -> Option<Self> {
+        let deferred = title.deferred_parts()?;
+        let render_snapshot = title.render_snapshot()?;
+
+        Some(Self {
+            block: deferred.block.to_vec(),
+            footnote: deferred.footnote.to_vec(),
+            template: deferred.template.to_vec(),
+            map_id: None,
+            reference_text_omits_footnotes: false,
+            converted_at_parse: false,
+            inlines: title.inlines().to_vec(),
+            render_snapshot: render_snapshot.clone(),
+        })
+    }
+
+    /// The targets that a frozen title's `resolution` left unresolved.
+    ///
+    /// `compute` never walks a frozen node's segments, and
+    /// `document::title_freeze` deliberately reports nothing itself, because a
+    /// `PossibleInvalidReference` warning only survives as part of a
+    /// resolution sweep's own output. `resolution.block_ordered` already says
+    /// which segment never resolved (a `None` — computed once, at freeze time,
+    /// against whatever the catalog knew then, and never revisited). A
+    /// footnote's segments are left to the footnote pass, as in `compute`.
+    fn unresolved_in(&self, resolution: &Resolution) -> Vec<String> {
+        self.block
+            .iter()
+            .zip(&resolution.block_ordered)
+            .filter(|(segment, destination)| destination.is_none() && segment.derived.is_none())
+            .map(|(segment, _)| segment.target.clone())
+            .collect()
+    }
+}
+
+impl ResolvedTitles {
+    /// The result for a document with no title that holds a cross-reference.
+    pub(crate) fn none() -> Self {
+        Self {
+            document: None,
+            titles: HashMap::new(),
+            texts: HashMap::new(),
+        }
+    }
+
+    /// Installs the document title in `header` (see
+    /// [`Header::install_resolved_title`]), if it holds a cross-reference, and
+    /// reports its unresolved targets in `warnings`.
+    pub(crate) fn install_document_title<'src>(
+        &self,
+        header: &mut Header<'src>,
+        renderer: &dyn InlineRenderer,
+        warnings: &mut ReferenceWarnings<'src>,
+    ) {
+        if let Some(computed) = &self.document {
+            if let Some(title) = header.title_content() {
+                computed.report_unresolved(title.original(), warnings);
+            }
+
+            header.install_resolved_title(&computed.resolution, renderer, warnings);
+        }
+    }
+
+    /// Installs the final rendering of `title`, a section heading or block
+    /// title, if it holds a cross-reference, and reports its unresolved targets
+    /// in `warnings` against `source`.
+    ///
+    /// This installs both views the resolution carries: the coordinated
+    /// rendered string, and — mirrored into the title's inline tree — the
+    /// resolved destinations of its cross-references.
+    pub(crate) fn install<'src>(
+        &self,
+        title: &mut Content<'src>,
+        source: Span<'src>,
+        renderer: &dyn InlineRenderer,
+        warnings: &mut ReferenceWarnings<'src>,
+    ) {
+        if let Some(computed) = self.titles.get(&TitleKey::of(title)) {
+            computed.report_unresolved(source, warnings);
+
+            let resolution = &computed.resolution;
+            title.set_rendered(resolution.rendered.clone());
+            title.mirror_tree_xref_resolution(
+                &resolution.block_ordered,
+                &resolution.footnote_ordered,
+            );
+
+            // **After** the mirror, not before: a footnote defined in this
+            // title is folded from the title's own subtree, and that subtree
+            // only carries the destinations just resolved once
+            // `mirror_tree_xref_resolution` has installed them. The fold
+            // `compute` took cannot serve — it ran on a *clone* holding only
+            // the block-level list, because the pass only reads the document.
+            title.collect_own_folded_footnotes(renderer, warnings);
         }
     }
 }
 
 /// Walks `blocks` in document order, collecting each section heading and block
-/// title that carries cross-references.
-fn collect<'src>(blocks: &mut [Block<'src>], catalog: &Catalog, nodes: &mut Vec<TitleNode<'src>>) {
-    for block in blocks.iter_mut() {
+/// title that carries cross-references, along with its index.
+fn collect<'a>(
+    blocks: &'a [Block<'a>],
+    catalog: &Catalog,
+    nodes: &mut Vec<TitleNode<'a>>,
+    title_index: &mut HashMap<TitleKey, usize>,
+) {
+    for block in blocks {
+        // A section's resolvable title is its heading.
         if let Block::Section(section) = block {
-            // A section's resolvable title is its heading.
-            if let Some(deferred) = section.section_title_deferred_parts()
-                && let Some(render_snapshot) = section.section_title_render_snapshot()
-            {
-                let source = section.section_title_source();
+            let title = section.section_title_content();
 
+            if let Some(node) = TitleNode::new(title) {
                 let map_id = section
                     .reference_id()
-                    .filter(|id| catalog.is_title_reftext(id, source));
+                    .filter(|id| catalog.is_title_reftext(id, title.original()));
 
-                let block = deferred.block.to_vec();
-                let footnote = deferred.footnote.to_vec();
-                let template = deferred.template.to_vec();
+                title_index.insert(TitleKey::of(title), nodes.len());
 
                 nodes.push(TitleNode {
-                    block,
-                    footnote,
-                    template,
+                    converted_at_parse: map_id
+                        .as_deref()
+                        .is_some_and(|id| catalog.is_title_converted(id)),
                     map_id,
                     reference_text_omits_footnotes: true,
-                    source,
-                    inlines: section.section_title_inlines().to_vec(),
-                    render_snapshot: render_snapshot.clone(),
+                    ..node
                 });
             }
         }
@@ -677,118 +861,36 @@ fn collect<'src>(blocks: &mut [Block<'src>], catalog: &Catalog, nodes: &mut Vec<
         // which is the one section kind that keeps its own (a non-discrete
         // section's is carried into its first block; its heading was collected
         // above). When the block's ID has the title as its reference text, a
-        // reference to the block shows the title as resolved here.
-        //
-        // The span is taken before the title borrow: `block` stays mutably
-        // borrowed while the template is in scope. The ID is checked before it
-        // too, against the title's own span (a discrete heading's ID is its
-        // heading's, never this decoration's).
+        // reference to the block shows the title as resolved here. The ID is
+        // checked against the title's own span: a discrete heading's ID is its
+        // heading's, never this decoration's.
+        if let Some(title) = block.title_content()
+            && let Some(node) = TitleNode::new(title)
         {
-            let source = block.span();
+            title_index.insert(TitleKey::of(title), nodes.len());
 
-            let map_id = block
-                .block_title_content_mut()
-                .filter(|title| title.deferred_parts().is_some())
-                .map(|title| title.original())
-                .and_then(|title| {
-                    block
-                        .id()
-                        .filter(|id| catalog.is_title_reftext(id, title))
-                        .map(str::to_owned)
-                });
+            nodes.push(TitleNode {
+                map_id: block
+                    .id()
+                    .filter(|id| catalog.is_title_reftext(id, title.original()))
+                    .map(str::to_owned),
+                ..node
+            });
+        }
 
-            if let Some(title) = block.block_title_content_mut()
-                && let Some(deferred) = title.deferred_parts()
-                && let Some(render_snapshot) = title.render_snapshot()
-            {
-                let block = deferred.block.to_vec();
-                let footnote = deferred.footnote.to_vec();
-                let template = deferred.template.to_vec();
-
-                nodes.push(TitleNode {
-                    block,
-                    footnote,
-                    template,
-                    map_id,
-                    reference_text_omits_footnotes: false,
-                    source,
-                    inlines: title.inlines().to_vec(),
-                    render_snapshot: render_snapshot.clone(),
-                });
+        if let Block::Table(table) = block {
+            for cell in table.cells() {
+                if let TableCellContent::AsciiDoc(cell) = cell.content() {
+                    collect(cell.blocks(), catalog, nodes, title_index);
+                }
             }
         }
 
-        collect(block.child_blocks_mut(), catalog, nodes);
+        collect(block.nested_blocks(), catalog, nodes, title_index);
     }
 }
 
-/// Installs each collected title's computed resolution, walking `blocks` in the
-/// same document order as [`collect`] so `index` stays aligned. For every title
-/// this installs both views the resolution carries: the coordinated rendered
-/// string, and — mirrored into the title's inline tree — the resolved
-/// destinations of its cross-references.
-fn write_back<'src>(
-    blocks: &mut [Block<'src>],
-    computed: &[Computed],
-    index: &mut usize,
-    renderer: &dyn InlineRenderer,
-    warnings: &mut ReferenceWarnings<'src>,
-) {
-    for block in blocks.iter_mut() {
-        if let Block::Section(section) = block
-            && section.section_title_deferred_parts().is_some()
-        {
-            if let Some(Computed { resolution, .. }) = computed.get(*index) {
-                section.set_section_title_rendered(resolution.rendered.clone());
-                section.mirror_section_title_tree_xrefs(
-                    &resolution.block_ordered,
-                    &resolution.footnote_ordered,
-                );
-
-                // **After** the mirror, not before: a footnote defined in
-                // this heading is folded from the heading's own subtree, and
-                // that subtree only carries the destinations just resolved
-                // once `mirror_section_title_tree_xrefs` has installed them.
-                // The fold `compute` took above cannot serve — it ran on a
-                // *clone* holding only the block-level list, because the real
-                // tree is not reachable while the pass is still computing.
-                section
-                    .section_title_content()
-                    .collect_own_folded_footnotes(renderer, warnings);
-            }
-            *index += 1;
-        }
-
-        // The block-title decoration's write-back — the same order [`collect`]
-        // pushed them in: a section's heading first, then any block's own
-        // `.Title`, a discrete heading's included.
-        if let Some(title) = block.block_title_content_mut()
-            && title.deferred_parts().is_some()
-        {
-            if let Some(Computed { resolution, .. }) = computed.get(*index) {
-                title.set_rendered(resolution.rendered.clone());
-                title.mirror_tree_xref_resolution(
-                    &resolution.block_ordered,
-                    &resolution.footnote_ordered,
-                );
-
-                // After the mirror, for the reason given in the section arm.
-                title.collect_own_folded_footnotes(renderer, warnings);
-            }
-            *index += 1;
-        }
-
-        write_back(
-            block.child_blocks_mut(),
-            computed,
-            index,
-            renderer,
-            warnings,
-        );
-    }
-}
-
-impl<'src> TitlePass<'src> {
+impl<'a> Coordination<'a> {
     /// Computes (and memoizes) the resolved rendering of `node`, the title at
     /// `index`.
     ///
@@ -810,12 +912,11 @@ impl<'src> TitlePass<'src> {
     /// `@converted_title ||=` does. The nested anchor that results when a
     /// resolved title is used as link text is dropped by the renderer.
     fn compute(
-        coordination: &Coordination<'_, 'src>,
+        &self,
         index: usize,
-        node: &TitleNode<'src>,
+        node: &TitleNode<'a>,
         memo: &mut [Option<Computed>],
         resolving_xref: bool,
-        warnings: &mut ReferenceWarnings<'src>,
     ) -> String {
         if let Some(Some(computed)) = memo.get(index) {
             return computed.resolution.rendered.clone();
@@ -827,10 +928,10 @@ impl<'src> TitlePass<'src> {
             catalog,
             resolver,
             renderer,
-        } = coordination;
+            ..
+        } = self;
 
-        // The targets this title cannot resolve. They are reported once the
-        // title is computed, and only by its first computation.
+        // The targets this title cannot resolve, reported when it is installed.
         let mut unresolved: Vec<String> = Vec::new();
 
         let mut block = node.block.clone();
@@ -875,14 +976,7 @@ impl<'src> TitlePass<'src> {
             {
                 // The target's reference text is its own title, computed for
                 // this link text.
-                reference.text = Some(Self::compute(
-                    coordination,
-                    target_index,
-                    target_node,
-                    memo,
-                    true,
-                    warnings,
-                ));
+                reference.text = Some(self.compute(target_index, target_node, memo, true));
             }
 
             // A reference to the document as a whole that shows the document
@@ -902,14 +996,7 @@ impl<'src> TitlePass<'src> {
                         || (index == 0 && document.shows_title_within_title(derived))
                 })
             {
-                let text = drop_anchor_tags(&Self::compute(
-                    coordination,
-                    0,
-                    document_node,
-                    memo,
-                    true,
-                    warnings,
-                ));
+                let text = drop_anchor_tags(&self.compute(0, document_node, memo, true));
 
                 resolved = Some(ResolvedReference::new("#".to_owned(), Some(text)));
             }
@@ -927,8 +1014,9 @@ impl<'src> TitlePass<'src> {
         // The resolved destinations, in the document order the title's own tree
         // holds its cross-reference nodes in — which is the order the two lists
         // were read off that tree in, so they line up one-to-one when mirrored
-        // (see `write_back`). These are the very segments the rendering below
-        // is computed from, so the tree cannot disagree with the string.
+        // (see [`ResolvedTitles::install`]). These are the very segments the
+        // rendering below is computed from, so the tree cannot disagree with
+        // the string.
         let block_ordered = resolved_destinations(&block);
         let footnote_ordered = resolved_destinations(&footnote);
 
@@ -971,14 +1059,6 @@ impl<'src> TitlePass<'src> {
             ),
         };
 
-        // A title that references itself was computed, and its targets
-        // reported, for that reference's link text already.
-        if memo.get(index).is_some_and(Option::is_none) {
-            for target in &unresolved {
-                warnings.unresolved(target, node.source);
-            }
-        }
-
         if let Some(slot) = memo.get_mut(index) {
             *slot = Some(Computed {
                 resolution: Resolution {
@@ -987,6 +1067,7 @@ impl<'src> TitlePass<'src> {
                     footnote_ordered,
                 },
                 reference_text,
+                unresolved,
             });
         }
         rendered
@@ -994,7 +1075,7 @@ impl<'src> TitlePass<'src> {
 }
 
 /// A [`ReferenceResolver`] that shows a section heading or block title as
-/// [`TitlePass::resolve_titles`] resolved it, for the references in a
+/// [`TitlePass::resolve`] resolved it, for the references in a
 /// document's content, and otherwise defers to `inner`.
 ///
 /// It changes only the display text of a reference that resolved to a
@@ -1004,21 +1085,21 @@ impl<'src> TitlePass<'src> {
 pub(crate) struct TitleTextResolver<'a> {
     inner: &'a dyn ReferenceResolver,
     catalog: &'a Catalog,
-    texts: &'a TitleReferenceTexts,
+    titles: &'a ResolvedTitles,
 }
 
 impl<'a> TitleTextResolver<'a> {
-    /// Wraps `inner`, showing the titles in `texts`. `catalog` is the
+    /// Wraps `inner`, showing `titles`. `catalog` is the
     /// document's own, which those titles' IDs are registered in.
     pub(crate) fn new(
         inner: &'a dyn ReferenceResolver,
         catalog: &'a Catalog,
-        texts: &'a TitleReferenceTexts,
+        titles: &'a ResolvedTitles,
     ) -> Self {
         Self {
             inner,
             catalog,
-            texts,
+            titles,
         }
     }
 }
@@ -1029,7 +1110,7 @@ impl ReferenceResolver for TitleTextResolver<'_> {
 
         if let Some(reference) = resolved.as_mut()
             && let Some(id) = local_title_target(self.catalog, context, reference)
-            && let Some(text) = self.texts.0.get(&id)
+            && let Some(text) = self.titles.texts.get(&id)
         {
             reference.text = Some(text.clone());
         }
@@ -1111,7 +1192,9 @@ fn echoes_catalog_reftext(reference: &ResolvedReference, catalog: &Catalog, id: 
 ///   resolved to, so a natural reference (`<<Section Title>>`) shows
 ///   `[section-id]`. Its signifier is dropped, so no `xrefstyle` applies.
 /// - A reference to the document as a whole that no resolver claimed. It shows
-///   `[^top]`, whether the document has a `reftext` or not.
+///   `[^top]`, whether the document has a `reftext` or not. One to the
+///   document's ID that carries its own text, because the body changed the
+///   document's `reftext`, shows `[id]`.
 ///
 /// A reference with text of its own, one the resolver sent elsewhere or gave
 /// text of its own, a reference to another document, and an unresolved one
@@ -1143,15 +1226,16 @@ pub(crate) fn resolved_while_resolving_xref(
             }
         }
 
-        None => xref
-            .derived
-            .as_ref()
-            .filter(|derived| derived.href == "#")
-            .map(|_| {
-                ResolvedReference::new(
-                    "#".to_owned(),
-                    Some(SELF_REFERENCE_FALLBACK_TEXT.to_owned()),
-                )
-            }),
+        None => xref.derived.as_ref().and_then(|derived| {
+            let text = if derived.href == "#" {
+                SELF_REFERENCE_FALLBACK_TEXT.to_owned()
+            } else if derived.href.strip_prefix('#') == Some(xref.target.as_str()) {
+                format!("[{}]", xref.target)
+            } else {
+                return None;
+            };
+
+            Some(ResolvedReference::new(derived.href.clone(), Some(text)))
+        }),
     }
 }

@@ -504,3 +504,24 @@ fn apply_substitutions_reads_the_current_limit() {
         );
     }
 }
+
+#[test]
+fn a_refusal_in_a_bibliography_label_is_reported_at_the_entry() {
+    // The label is substituted as the reference text to register before the
+    // entry's own text is rendered, so that is the first expansion refused.
+    let doc = parser_with_limit("1")
+        .with_intrinsic_attribute("role", "wide", ModificationContext::Anywhere)
+        .parse("[bibliography]\n* [[[it,[.\\{role}]#styled#]]] Entry.\n\nsee <<it>>");
+
+    assert_eq!(
+        rendered_paragraphs(&doc),
+        [
+            r#"<a id="it"></a>[<span class="{role}">styled</span>] Entry."#,
+            r##"see <a href="#it">[<span class="{role}">styled</span>]</a>"##,
+        ]
+    );
+
+    let locations = expansion_warning_locations(&doc);
+    assert_eq!(locations.len(), 1);
+    assert_eq!(locations[0].1, 2);
+}

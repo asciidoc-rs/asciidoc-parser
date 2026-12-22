@@ -13,7 +13,7 @@ use super::{
 use crate::{
     HasSpan, Parser, Span,
     content::{
-        apply_reftext_subs,
+        apply_reftext_subs, apply_reftext_subs_reporting,
         inline_builder::{
             passthrough_step::apply_passthroughs,
             quotes::{
@@ -221,21 +221,21 @@ pub(crate) fn leading_anchor<'a, 'src>(
 /// it: the fold hands `render_anchor` `None` for a bibliography anchor (see
 /// `fold_anchor`), matching Asciidoctor's own rendering.
 ///
-/// # Deferred: a label crossing an opaque piece
+/// # A label crossing an opaque piece
 ///
 /// What the match string cannot reconstruct is an opaque piece — a rendered
-/// [`Styled`](crate::inlines::Styled) span (`[[[gof,*G*]]]`), a passthrough or
-/// STEM expression (not even restored yet), or a character replacement
-/// (`[[[gof,(C) 1995]]]`, `[[[oreilly,O'Reilly]]]`) — which stands in as a
-/// single [`SPAN_PLACEHOLDER`] here rather than as the markup or entity
-/// itself. Such an anchor is left unrecognized,
-/// exactly the boundary the index-term family's own visible term documents
-/// (and, for the character replacements, the same one every macro family
-/// already has at this point: `build_match_string` serves the quotes step too,
-/// where the replacements have not run yet, so it can only treat them as
-/// opaque). A label reached through a synthesized run (an attribute expansion,
-/// or a filtered block's joined seed) *is* recognized — the run contributes its
-/// expanded value to the match string directly.
+/// [`Styled`](crate::inlines::Styled) span (`[[[gof,*G*]]]`), or a passthrough
+/// or STEM expression (not even restored yet) — which stands in as a single
+/// [`SPAN_PLACEHOLDER`] here rather than as the markup itself. The label is
+/// pushed into the flow all the same, since its nodes are there to emit. Only
+/// the registered text has to come from somewhere else: the label as written,
+/// with the reference text substitutions applied (see
+/// [`biblio_reftext_from_source`]), which is how Asciidoctor obtains it for
+/// every label.
+///
+/// The entry shows such a label as it is rendered (`[<em>TAOCP</em>]`).
+/// Asciidoctor escapes the rendered markup once more, so that a reader sees
+/// the tags (`[&lt;em&gt;TAOCP&lt;/em&gt;]`); that is not copied.
 ///
 /// As in the builder generally, this performs *no* recognition side effect
 /// itself; [`apply_biblio_side_effects`] performs the `register_ref` call once
@@ -288,16 +288,15 @@ pub(super) fn biblio_anchor_level<'src>(
     let id_range = id_match.start()..id_match.end();
     let label_range = label_match.start()..label_match.end();
 
-    // The label is registered (and shown) as already-substituted text, which
-    // this level's match string reproduces for every piece except an opaque one
-    // — a rendered span, a passthrough, or a STEM expression — which stands in
-    // as a single placeholder.
-    let label = match s.get(label_range.clone()) {
-        Some(label) if !label.contains(SPAN_PLACEHOLDER) => label,
-        _ => return nodes,
+    // The label is registered as already-substituted text, which this level's
+    // match string reproduces for every piece except an opaque one — a rendered
+    // span, a passthrough, or a STEM expression — which stands in as a single
+    // placeholder.
+    let reftext = if label_match.as_str().contains(SPAN_PLACEHOLDER) {
+        biblio_reftext_from_source(root, id_match.as_str(), parser)
+    } else {
+        format!("[{}]", label_match.as_str())
     };
-
-    let reftext = CowStr::from(format!("[{label}]"));
 
     // The id, by contrast, rides on the node as logical text, so it is sliced
     // back to `'src` (borrowing where it can) exactly as an ordinary anchor's
@@ -315,7 +314,7 @@ pub(super) fn biblio_anchor_level<'src>(
     let mut out = vec![InlineNode::Anchor(Box::new(Anchor {
         id,
         reftext: Some(vec![InlineNode::Text {
-            value: reftext,
+            value: CowStr::from(reftext),
             location,
         }]),
         is_bibliography: true,
@@ -334,6 +333,33 @@ pub(super) fn biblio_anchor_level<'src>(
     emit_range(&nodes, &pieces, full.end..s.len(), &mut out);
 
     out
+}
+
+/// The reference text to register for the bibliography anchor `id` that leads
+/// `source`, when its label holds a piece that has no text to read yet: the
+/// label as written, in brackets, with its attribute references resolved and
+/// the reference text substitutions applied.
+///
+/// An anchor that `source` doesn't begin with, because an attribute reference
+/// expanded to it, has no label as written, and is registered as `[id]`.
+fn biblio_reftext_from_source(source: Span<'_>, id: &str, parser: &Parser) -> String {
+    let Some(label) = INLINE_BIBLIO_ANCHOR
+        .captures(source.data())
+        .and_then(|caps| caps.get(2))
+    else {
+        return format!("[{id}]");
+    };
+
+    // The entry's own text has resolved these references already, so resolving
+    // them again must not advance a counter or report a missing attribute a
+    // second time.
+    let checkpoint = parser.look_ahead_checkpoint();
+    let label = substitute_attributes_in_reftext(source.slice(label.range()), parser);
+    parser.roll_back_look_ahead(checkpoint);
+
+    apply_reftext_subs_reporting(&format!("[{label}]"), parser, |warning| {
+        parser.record_builder_diagnostic(source, warning);
+    })
 }
 
 /// An anchor needs either the shorthand `[[` opener or the `anchor:` macro
@@ -3198,31 +3224,48 @@ mod tests {
     }
 
     #[test]
-    fn a_bibliography_label_over_an_opaque_piece_is_a_documented_divergence() {
-        // A label crossing an opaque piece — a rendered span or a passthrough,
-        // each a single placeholder in this level's match string rather than
-        // the markup itself — cannot be
-        // reconstructed as the already-substituted text that gets registered
-        // and shown, so the anchor is left unrecognized. The entry
-        // then keeps the shape of an ordinary, unregistered anchor (the inner
-        // `[[…]]` as an ordinary anchor), which is what diverges from the
-        // frozen recording. This is exactly the
-        // boundary the index-term family's own visible term documents, and the
-        // one every macro family still has for a rendered span.
-        let parser = biblio_parser();
+    fn a_bibliography_label_over_an_opaque_piece_is_recognized() {
+        // The label is shown as rendered, and registered as written with the
+        // reference text substitutions applied. The registered texts are the
+        // ones Asciidoctor 2.0.26 shows in a cross-reference, except that it
+        // leaves an attribute reference (`{a}`) unresolved there.
+        let parser = biblio_parser().with_intrinsic_attribute(
+            "a",
+            "AT",
+            crate::parser::ModificationContext::Anywhere,
+        );
+        parser.in_bibliography_list_item.set(true);
 
-        for source in [
-            "[[[gof,*GoF*]]] Gamma.",
-            "[[[gof,+++<b>GoF</b>+++]]] Gamma.",
+        for (source, shown, registered) in [
+            (
+                "[[[it,_Italic_ Ref]]] C.",
+                "<a id=\"it\"></a>[<em>Italic</em> Ref] C.",
+                "[<em>Italic</em> Ref]",
+            ),
+            (
+                "[[[gof,+++<b>GoF</b>+++]]] Gamma.",
+                "<a id=\"gof\"></a>[<b>GoF</b>] Gamma.",
+                "[+++&lt;b&gt;GoF&lt;/b&gt;+++]",
+            ),
+            (
+                "[[[st,stem:[x] y]]] A",
+                "<a id=\"st\"></a>[\\$x\\$ y] A",
+                "[stem:[x] y]",
+            ),
+            (
+                "[[[at,{a} *x* & y]]] A",
+                "<a id=\"at\"></a>[AT <strong>x</strong> &amp; y] A",
+                "[AT <strong>x</strong> &amp; y]",
+            ),
         ] {
             let nodes = build_with(Span::new(source), &parser);
 
-            assert!(
-                !nodes
-                    .iter()
-                    .any(|n| matches!(n, InlineNode::Anchor(a) if a.is_bibliography)),
-                "expected no bibliography anchor node for {source:?}: {nodes:?}"
-            );
+            let InlineNode::Anchor(anchor) = &nodes[0] else {
+                panic!("expected an anchor first for {source:?}: {nodes:?}");
+            };
+
+            assert!(anchor.is_bibliography);
+            assert_eq!(super::biblio_reftext_string(anchor), Some(registered));
 
             let folded = crate::content::inline_builder::fold_html(
                 &nodes,
@@ -3230,8 +3273,20 @@ mod tests {
                 &parser.render_context(),
             );
 
-            assert_ne!(folded, golden_passthroughs_with(source, &parser));
+            assert_eq!(folded, shown);
         }
+    }
+
+    #[test]
+    fn a_bibliography_label_from_an_expanded_attribute_falls_back_to_the_id() {
+        // The source holds no label to register, only the attribute reference
+        // that expands to it.
+        let source = Span::new("{entry} A.");
+
+        assert_eq!(
+            super::biblio_reftext_from_source(source, "it", &biblio_parser()),
+            "[it]"
+        );
     }
 
     #[test]
