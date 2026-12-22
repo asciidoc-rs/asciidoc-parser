@@ -11,7 +11,7 @@ use crate::{
         is_paragraph_style,
         metadata::BlockMetadata,
         parse_utils::{normalize_line_endings, parse_blocks_until},
-        simple::interrupts_paragraph,
+        simple::{interrupts_paragraph, is_comment_line},
     },
     content::{Content, OwnedContent, SubstitutionGroup},
     inlines::InlineNode,
@@ -417,7 +417,7 @@ impl<'src> QuoteBlock<'src> {
         // below always gets the normal substitutions, as in Asciidoctor,
         // which substitutes it before the block's own `subs` are resolved.)
         let attrlist = metadata.attrlist.as_ref();
-        let mut content = Content::from_span(inner_span);
+        let mut content = Content::from_filtered_lines(inner_span, &quoted_lines(inner));
         SubstitutionGroup::Normal
             .override_via_attrlist(attrlist, Some(parser))
             .apply(&mut content, parser, attrlist);
@@ -757,8 +757,7 @@ fn take_trailing_attribution<'src>(
     }
 
     if let Some(last) = lines.last()
-        && let Some(rest) = last.data().strip_prefix("--")
-        && (rest.starts_with(' ') || rest.starts_with('\t'))
+        && is_attribution_line(last.data())
     {
         let result = split_attribution_line(trim_span(last.slice_from(2..)), parser);
         lines.pop();
@@ -852,12 +851,14 @@ fn extract_attribution<'src>(
 }
 
 /// Splits an attribution line's text (everything after the leading `-- `) into
-/// the attribution and the optional citation, separated by the first comma.
+/// the attribution and the optional citation, separated by the first comma that
+/// a space follows. As in Asciidoctor, any other comma is part of the text
+/// (`Acme,Inc`).
 fn split_attribution_line<'src>(
     text: Span<'src>,
     parser: &Parser,
 ) -> (Option<AttributionText<'src>>, Option<AttributionText<'src>>) {
-    match text.data().find(',') {
+    match text.data().find(", ") {
         Some(comma) => (
             non_empty(trim_span(text.slice(0..comma))).map(|v| render_inline(parser, v)),
             non_empty(trim_span(text.slice_from(comma + 1..))).map(|v| render_inline(parser, v)),
@@ -873,61 +874,81 @@ fn non_empty(span: Span<'_>) -> Option<Span<'_>> {
     if span.is_empty() { None } else { Some(span) }
 }
 
-/// Finds the attribution line in a quoted paragraph and splits it from the
-/// quoted text.
-///
-/// The attribution line begins with `--` followed by at least one space or tab
-/// and then more text. The **last** such line is used (matching Asciidoctor's
-/// greedy match and the Markdown-style path), so a `-- …` that appears earlier
-/// in the quoted body does not prematurely terminate the quote. Returns the
-/// text before that line (the quoted text) and the byte range within `data` of
-/// the attribution text (everything after the `--` marker and its trailing
-/// whitespace), or `None` if no attribution line is present.
-fn split_at_attribution_line(data: &str) -> Option<(&str, Range<usize>)> {
-    let mut line_start = 0;
-    let mut attribution: Option<(usize, Range<usize>)> = None;
+/// Returns `line` without its trailing whitespace, as Asciidoctor's reader
+/// leaves it. A no-break space, or any other whitespace outside ASCII, is text.
+fn trim_line_end(line: &str) -> &str {
+    Span::new(line).trim_trailing_whitespace().data()
+}
 
-    for line in data.split_inclusive('\n') {
-        let trimmed = line.strip_suffix('\n').unwrap_or(line);
-
-        if let Some(rest) = trimmed.strip_prefix("--")
-            && (rest.starts_with(' ') || rest.starts_with('\t'))
-        {
-            let attribution_text = rest.trim_start_matches([' ', '\t']);
-
-            // `line_start > 0` ensures there is at least one line of quoted
-            // text before the attribution line.
-            if !attribution_text.is_empty() && line_start > 0 {
-                let end = line_start + trimmed.len();
-                attribution = Some((line_start, end - attribution_text.len()..end));
-            }
-        }
-
-        line_start += line.len();
-    }
-
-    // `line_start` is always a line boundary, so `split_at` never lands inside
-    // a character.
-    attribution.map(|(start, range)| (data.split_at(start).0, range))
+/// Reports whether `line` is an attribution line: `--`, a space or tab, and
+/// then some text. (Trailing whitespace is not text, as Asciidoctor's reader
+/// drops it.)
+fn is_attribution_line(line: &str) -> bool {
+    trim_line_end(line)
+        .strip_prefix("--")
+        .is_some_and(|rest| rest.starts_with([' ', '\t']))
 }
 
 /// Splits a quoted paragraph into the text inside its double quotes and the
 /// byte range within `data` of the text of its attribution line. Returns `None`
 /// if `data`, a full paragraph, does not have this shape.
+///
+/// As in Asciidoctor, the attribution line must be the paragraph's **last**
+/// line, and the line above it must end with the closing quote. Any text below
+/// a `-- …` line therefore makes the whole an ordinary paragraph (or, if a
+/// later line is the attribution, makes that `-- …` line part of the quoted
+/// text). Comment lines don't count, as they are not part of the paragraph.
 fn split_quoted_paragraph(data: &str) -> Option<(&str, Range<usize>)> {
-    // Locate the attribution line, which separates the quoted text from the
-    // attribution text.
-    let (quoted, attribution_range) = split_at_attribution_line(data)?;
+    let mut line_end = data.len();
 
-    // The quoted text, with surrounding whitespace removed, must be wrapped in
-    // double quotes.
-    let inner = quoted
-        .trim_end()
+    // The byte range of each line, last line first.
+    let mut lines = data
+        .rsplit('\n')
+        .map(|line| {
+            let start = line_end - line.len();
+            line_end = start.saturating_sub(1);
+            (start, line)
+        })
+        .filter(|(_, line)| !trim_line_end(line).is_empty() && !is_comment_line(line));
+
+    let ((attribution_start, attribution), (last_start, last_quoted)) = lines
+        .next()
+        .filter(|(_, line)| is_attribution_line(line))
+        .zip(lines.next())?;
+
+    let inner = data
+        .split_at(last_start + trim_line_end(last_quoted).len())
+        .0
         .strip_prefix('"')
         .and_then(|s| s.strip_suffix('"'))
         .filter(|inner| !inner.is_empty())?;
 
-    Some((inner, attribution_range))
+    Some((
+        inner,
+        attribution_start + "--".len()..attribution_start + attribution.len(),
+    ))
+}
+
+/// The lines of `inner`, the text inside a quoted paragraph's double quotes, as
+/// Asciidoctor reads them: without comment lines or trailing whitespace.
+///
+/// The first line follows the opening quote, so it is never a comment line, and
+/// whitespace at the end of the last line precedes the closing quote, so it is
+/// kept.
+fn quoted_lines(inner: &str) -> Vec<&str> {
+    let (above, last) = match inner.rsplit_once('\n') {
+        Some((above, last)) => (Some(above), last),
+        None => (None, inner),
+    };
+
+    above
+        .into_iter()
+        .flat_map(|above| above.split('\n'))
+        .enumerate()
+        .filter(|(index, line)| *index == 0 || !is_comment_line(line))
+        .map(|(_, line)| trim_line_end(line))
+        .chain([last])
+        .collect()
 }
 
 /// Returns `true` if `source` begins a blockquote that is recognized by its
@@ -1372,6 +1393,96 @@ mod tests {
             rendered.contains("line one") && rendered.contains("line two"),
             "content was: {rendered}"
         );
+    }
+
+    #[test]
+    fn quoted_paragraph_attribution_must_be_last_line() {
+        // Text below the `-- …` line belongs to the paragraph, so the whole is
+        // an ordinary paragraph and none of it is lost (Asciidoctor 2.0.26).
+        for (source, expected) in [
+            (
+                "\"Be brief.\"\n-- Ann\nmore text",
+                "\"Be brief.\"&#8201;&#8212;&#8201;Ann\nmore text",
+            ),
+            (
+                "\"Be\nbrief.\"\n-- Ann\nmore\ntext",
+                "\"Be\nbrief.\"&#8201;&#8212;&#8201;Ann\nmore\ntext",
+            ),
+            // The line above the last `-- …` line doesn't end with a quote.
+            (
+                "\"Be brief.\"\n-- Ann\n-- Bob",
+                "\"Be brief.\"&#8201;&#8212;&#8201;Ann&#8201;&#8212;&#8201;Bob",
+            ),
+            // A no-break space is text, so it comes after the closing quote.
+            (
+                "\"Be brief.\"\u{a0}\n-- Ann",
+                "\"Be brief.\"\u{a0}&#8201;&#8212;&#8201;Ann",
+            ),
+        ] {
+            let block = parse_one(source);
+            assert_eq!(block.raw_context().deref(), "paragraph", "{source:?}");
+            assert_eq!(block.rendered_content(), Some(expected), "{source:?}");
+        }
+    }
+
+    #[test]
+    fn quoted_paragraph_ignores_comment_lines_around_attribution() {
+        for source in [
+            "\"Be brief.\"\n-- Ann\n// c",
+            "\"Be brief.\"\n// c\n-- Ann",
+            "\"Be brief.\"\r\n// c\r\n-- Ann\r\n// d\r\n",
+        ] {
+            let block = parse_one(source);
+            let quote = as_quote(&block);
+            assert_eq!(quote.content().unwrap().rendered(), "Be brief.");
+            assert_eq!(quote.attribution(), Some("Ann"), "{source:?}");
+        }
+    }
+
+    #[test]
+    fn quoted_paragraph_drops_comment_lines_in_quoted_text() {
+        // Every expected value is Asciidoctor 2.0.26's.
+        for (source, expected) in [
+            ("\"a\n// c\nb\"\n-- Ann", "a\nb"),
+            ("\"a\n// c\n// d\nb\n//\ne\"\n-- Ann", "a\nb\ne"),
+            ("\"a\r\n// c\r\nb\"\r\n-- Ann\r\n", "a\nb"),
+            // A comment line doesn't end the quoted text, even if it ends with
+            // a quote.
+            ("\"a\n// c\"\nb\"\n-- Ann", "a\nb"),
+            // Three slashes don't make a comment line, and nor do two that
+            // follow the opening quote.
+            ("\"a\n/// c\nb\"\n-- Ann", "a\n/// c\nb"),
+            ("\"// a\nb\"\n-- Ann", "// a\nb"),
+            ("\"a  \nb \"\n-- Ann", "a\nb "),
+            // A no-break space is text, not trailing whitespace.
+            ("\"a\u{a0}\nb\"\n-- Ann", "a\u{a0}\nb"),
+        ] {
+            let block = parse_one(source);
+            let quote = as_quote(&block);
+            assert_eq!(quote.content().unwrap().rendered(), expected, "{source:?}");
+            assert_eq!(quote.attribution(), Some("Ann"), "{source:?}");
+        }
+    }
+
+    #[test]
+    fn attribution_line_splits_only_at_comma_and_space() {
+        // As in Asciidoctor 2.0.26, for both forms of attribution line.
+        for (line, attribution, citetitle) in [
+            ("-- Acme,Inc", "Acme,Inc", None),
+            ("-- Acme,Inc, Book", "Acme,Inc", Some("Book")),
+            ("-- Ann, Book, ch,2", "Ann", Some("Book, ch,2")),
+            ("-- Ann,", "Ann,", None),
+        ] {
+            for source in [
+                format!("\"Quoted.\"\n{line}"),
+                format!("> Quoted.\n> {line}"),
+            ] {
+                let doc = Parser::default().parse(&source);
+                let quote = as_quote(doc.child_blocks().next().unwrap());
+                assert_eq!(quote.attribution(), Some(attribution), "{source:?}");
+                assert_eq!(quote.citetitle(), citetitle, "{source:?}");
+            }
+        }
     }
 
     #[test]
