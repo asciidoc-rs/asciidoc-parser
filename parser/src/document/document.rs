@@ -11,15 +11,16 @@ use crate::{
         Block, ContentModel, IsBlock, IsBlockSealed, Preamble, SectionType,
         parse_utils::parse_blocks_until,
     },
-    content::SubstitutionGroup,
+    content::{OwnedContent, SubstitutionGroup},
     document::{
-        Author, Catalog, Docinfo, DocinfoLocation, Header, InterpretedValue, TocConfig, TocMode,
+        AttributeInlines, Author, Catalog, Docinfo, DocinfoLocation, Header, InterpretedValue,
+        TocConfig, TocMode,
         title_freeze::FrozenTitles,
         title_refs::{DocumentTitleResolver, TitlePass, TitleTextResolver},
     },
     internal::{debug::DebugSliceReference, opaque_iter::opaque_slice_iter},
     parser::{
-        CatalogResolver, DeferredWarning, InlineRenderer, Origin, ReferenceResolver,
+        AttrMap, CatalogResolver, DeferredWarning, InlineRenderer, Origin, ReferenceResolver,
         ReferenceWarning, ReferenceWarnings, ResolvedAttributes, SourceMap, remap_attr_name,
     },
     strings::CowStr,
@@ -127,6 +128,9 @@ struct InternalDependent<'src> {
     catalog: Catalog,
     frozen_titles: FrozenTitles,
     attributes: ResolvedAttributes,
+
+    /// See [`Parser::attribute_contents`].
+    attribute_contents: AttrMap<Arc<OwnedContent>>,
     toc: TocConfig,
     docinfo: Docinfo,
 }
@@ -409,6 +413,7 @@ impl Document {
                 catalog: parser.take_catalog(),
                 frozen_titles: parser.take_frozen_titles(),
                 attributes,
+                attribute_contents: parser.attribute_contents.clone(),
                 toc,
                 docinfo,
             }
@@ -504,6 +509,74 @@ impl Document {
             .borrow_dependent()
             .attributes
             .attribute_value(name)
+    }
+
+    /// Returns the inline tree of the named [document attribute]'s value, as of
+    /// the end of parsing: the structured form of the text that
+    /// [`attribute_value`](Self::attribute_value) returns.
+    ///
+    /// Author and revision details are document attributes too, so this also
+    /// gives the tree of `author`, `author_2`, `email`, `revnumber`, `revdate`,
+    /// `revremark` and so on, whether the author line, the revision line, an
+    /// attribute entry or the API set them.
+    ///
+    /// `None` when the attribute has no textual value: it is absent, [unset],
+    /// or set without a value.
+    ///
+    /// # What the tree holds
+    ///
+    /// The tree holds what the value's text says, and rendering it gives that
+    /// text. An attribute value gets only the header substitutions (special
+    /// characters and attribute references), so `*bold*` in one is literal
+    /// text, as it is in Asciidoctor's output. Such a value is made of
+    /// [`Text`] nodes, with a [`CharRef`] node for each escaped `<`, `>` or
+    /// `&`.
+    ///
+    /// Inline formatting needs a value that is wholly a `pass:` macro with
+    /// substitutions, such as `pass:q[*bold*]`. Its tree holds the nodes those
+    /// substitutions produce. A cross-reference in it is not resolved, as it is
+    /// not in the value's text.
+    ///
+    /// Any other `<`, `>` or `&` that the value holds as output (in a value set
+    /// through the API, in `pass:[<b>]`, or taken from another attribute's
+    /// formatted value) is a [`Raw`] node, as it is when the attribute is
+    /// referenced in content.
+    ///
+    /// The `doctitle` attribute holds the title before its formatting is
+    /// applied. For the title's tree, use [`Header::title_inlines`].
+    ///
+    /// The tree is built by this call, not by the parse, except that of a
+    /// `pass:` macro with substitutions.
+    ///
+    /// # Example
+    ///
+    /// ```
+    /// use asciidoc_parser::{Parser, inlines::InlineNode};
+    ///
+    /// let doc = Parser::default().parse("= Guide\n:toc-title: pass:q[*In* this guide]");
+    ///
+    /// let title = doc.attribute_inlines("toc-title").unwrap();
+    /// let [InlineNode::Styled(strong), InlineNode::Text { value, .. }] = title.inlines() else {
+    ///     panic!("expected bold text, then plain text");
+    /// };
+    ///
+    /// assert_eq!(strong.children.len(), 1);
+    /// assert_eq!(value.as_ref(), " this guide");
+    /// ```
+    ///
+    /// [document attribute]: https://docs.asciidoctor.org/asciidoc/latest/attributes/document-attributes/
+    /// [unset]: https://docs.asciidoctor.org/asciidoc/latest/attributes/unset-attributes/
+    /// [`CharRef`]: crate::inlines::InlineNode::CharRef
+    /// [`Raw`]: crate::inlines::InlineNode::Raw
+    /// [`Text`]: crate::inlines::InlineNode::Text
+    pub fn attribute_inlines(&self, name: &str) -> Option<AttributeInlines> {
+        let internal = self.internal.borrow_dependent();
+        let value = internal.attributes.attribute_value(name);
+
+        Some(AttributeInlines::new(
+            value.as_str()?,
+            internal.attribute_contents.get(name),
+        ))
     }
 
     /// Returns `true` if the document has a [document attribute] by this name

@@ -4,6 +4,9 @@ mod attribute;
 pub(crate) use attribute::is_attribute_entry_pass_macro;
 pub use attribute::{Attribute, InterpretedValue};
 
+mod attribute_inlines;
+pub use attribute_inlines::AttributeInlines;
+
 mod author;
 pub use author::Author;
 pub(crate) use author::{set_author_metadata, set_author_metadata_with};

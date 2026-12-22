@@ -2,7 +2,7 @@ use self_cell::self_cell;
 
 use crate::{
     Parser, Span,
-    content::{Content, SubstitutionGroup},
+    content::{Content, SubstitutionGroup, inline_builder},
     inlines::InlineNode,
     strings::CowStr,
 };
@@ -66,6 +66,60 @@ impl OwnedContent {
 
             content
         })
+    }
+
+    /// Builds the content of `text`, the stored value of a document attribute.
+    ///
+    /// The value has already been substituted, so nothing in it is interpreted
+    /// again: its rendered form is `text` itself, and its inline tree is what
+    /// a reference to the attribute adds to the content that holds it.
+    pub(crate) fn attribute_value(text: String) -> Self {
+        Self::new(text, |text| {
+            let span = Span::new(text);
+            let mut content = Content::from_span(span);
+            content.set_inlines(inline_builder::attribute_value_nodes(text, span));
+            content
+        })
+    }
+
+    /// Applies the substitutions of `group` to `source`, a part of the
+    /// document, and keeps the result past the end of the parse step that asked
+    /// for it.
+    ///
+    /// `value` is the text to substitute, if that is not `source` as written
+    /// (see [`Content::rendered`]).
+    ///
+    /// This is [`apply_without_ids`](SubstitutionGroup::apply_without_ids) with
+    /// all its effects on `parser`. The warnings it records are located in the
+    /// document, although the nodes of the tree are located within the text of
+    /// `source`.
+    pub(crate) fn substituted_from(
+        source: Span<'_>,
+        value: Option<String>,
+        group: &SubstitutionGroup,
+        parser: &Parser,
+    ) -> Self {
+        let warnings_before = parser.substitution_warnings_len();
+
+        let owned = Self::new(source.data().to_owned(), |text| {
+            let mut content = Content::from_span(Span::new(text));
+
+            if let Some(value) = value {
+                content.rendered = CowStr::from(value);
+            }
+
+            group.apply_without_ids(&mut content, parser, None);
+            content
+        });
+
+        // The substitutions saw the copied text as if it began at offset 0.
+        let mut warnings = parser.drain_substitution_warnings_since(warnings_before);
+        for warning in &mut warnings {
+            warning.offset += source.byte_offset();
+        }
+        parser.push_substitution_warnings(warnings);
+
+        owned
     }
 
     /// Returns the content, borrowing the owned text.

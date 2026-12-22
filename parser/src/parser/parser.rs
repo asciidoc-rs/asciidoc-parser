@@ -19,7 +19,7 @@ use regex::Regex;
 use crate::{
     Document, HasSpan, Span,
     blocks::{SectionNumber, SectionType},
-    content::{OwnedTitle, SubstitutionGroup, XrefSegment, XrefTemplatePiece},
+    content::{OwnedContent, OwnedTitle, SubstitutionGroup, XrefSegment, XrefTemplatePiece},
     document::{
         Attribute, Catalog, CatalogCheckpoint, DuplicateIdError, FootnoteEntry, InterpretedValue,
         RefType, TakenFootnotes,
@@ -162,6 +162,15 @@ pub struct Parser {
     /// [`attribute_value`]: Self::attribute_value
     /// [`built_in_attrs`]: super::built_in_attrs
     pub(crate) attribute_values: AttrMap<AttributeValue>,
+
+    /// The inline trees of the attribute values that were written as a `pass:`
+    /// macro with substitutions, by attribute name, for
+    /// [`Document::attribute_inlines`](crate::Document::attribute_inlines).
+    ///
+    /// Only an attribute entry updates this table, so an entry in it can
+    /// outlive the value it was built for. A reader must therefore use one only
+    /// if its rendered form is still the attribute's value.
+    pub(crate) attribute_contents: AttrMap<Arc<OwnedContent>>,
 
     /// The configured baseline of [`attribute_values`](Self::attribute_values):
     /// a snapshot of the API-established attributes as of the last builder
@@ -784,6 +793,7 @@ impl Default for Parser {
             // Starts empty: built-in defaults are resolved on the fly via the
             // shared table (see `attribute_value`), not copied in per parser.
             attribute_values: AttrMap::new(),
+            attribute_contents: AttrMap::new(),
             baseline_attribute_values: AttrMap::new(),
             default_attribute_values: built_in_default_values(),
             renderer: Arc::new(HtmlInlineRenderer::new()),
@@ -1055,6 +1065,9 @@ impl Parser {
                 catalog.register_include(&key, full);
             }
         }
+
+        // Start each parse with no attribute value's inline tree.
+        self.attribute_contents.clear();
 
         // Start each parse with an empty callout catalog.
         *self.callouts.borrow_mut() = CalloutCatalog::default();
@@ -3375,9 +3388,21 @@ impl Parser {
 
         // The derived `backend-html5-doctype-*` attribute tracks `doctype`
         // automatically (it is synthesized on lookup), so no refresh is needed.
+        self.record_attribute_content(&attr_name, attr);
         self.attribute_values.insert(attr_name, attribute_value);
 
         true
+    }
+
+    /// Records the inline tree of the value that `attr` assigns to the
+    /// attribute `name`, or forgets the one an earlier entry left there.
+    fn record_attribute_content(&mut self, name: &str, attr: &Attribute<'_>) {
+        match attr.value_content() {
+            Some(content) => self
+                .attribute_contents
+                .insert(name.to_owned(), Arc::clone(content)),
+            None => self.attribute_contents.remove(name),
+        }
     }
 
     /// Called from [`Header::parse()`] with the title of the document, once
@@ -3807,6 +3832,7 @@ impl Parser {
 
         // The derived `backend-html5-doctype-*` attribute tracks `doctype`
         // automatically (it is synthesized on lookup), so no refresh is needed.
+        self.record_attribute_content(&attr_name, attr);
         self.attribute_values.insert(attr_name, attribute_value);
 
         if refresh_sectnumlevels {

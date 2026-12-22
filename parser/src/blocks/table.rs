@@ -2038,6 +2038,7 @@ fn process_content<'src>(
         // boundary (matching Asciidoctor, where a `:foo:` set inside a
         // cell is not visible after the table).
         let saved_attributes = parser.attribute_values.clone();
+        let saved_attribute_contents = parser.attribute_contents.clone();
 
         // An attribute that is set in the parent document cannot be modified
         // inside the cell. Lock every inherited attribute that currently holds
@@ -2332,6 +2333,7 @@ fn process_content<'src>(
 
         parser.locked_attribute_names = saved_locks;
         parser.attribute_values = saved_attributes;
+        parser.attribute_contents = saved_attribute_contents;
         parser.sectnumlevels = saved_sectnumlevels;
         TableCellContent::AsciiDoc(cell)
     } else {

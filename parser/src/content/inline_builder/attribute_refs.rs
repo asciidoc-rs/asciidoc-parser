@@ -1533,6 +1533,18 @@ fn rebuild_attribute_level<'src>(
     out
 }
 
+/// Builds the inline tree of an attribute's stored `value` on its own: the
+/// nodes a reference to the attribute splices into content whose special
+/// characters have already been escaped. Every node is located at `location`.
+pub(crate) fn attribute_value_nodes<'src>(
+    value: &str,
+    location: Span<'src>,
+) -> Vec<InlineNode<'src>> {
+    let mut nodes = vec![];
+    split_attribute_value(value, location, SplicedSpecials::Verbatim, &mut nodes);
+    nodes
+}
+
 /// Splices a resolved attribute `value` into the node stream, classifying its
 /// literal `<`, `>`, and `&` by which substitution steps still act on it
 /// under the group's effective order — which, here, is exactly the
