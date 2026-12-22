@@ -15,7 +15,8 @@ use crate::{
     content::{
         Content, SubstitutionGroup, SubstitutionStep,
         inline_builder::{
-            CatalogedAnchor, CatalogedAnchors, leading_source_anchor, register_cataloged_anchors,
+            CatalogedAnchors, ResolvedAnchor, leading_source_anchor, register_cataloged_anchors,
+            resolve_cataloged_anchors,
         },
     },
     document::{FootnoteEntry, Header, InterpretedValue, TocConfig, TocMode},
@@ -1554,16 +1555,16 @@ fn build_psv_table<'src>(
     // table catalog the same ID, the rest of the table's is registered and the
     // header cell's is the duplicate.
     for (anchor, source) in &header_anchors {
-        register_cataloged_anchors(anchor.as_slice(), parser, *source);
+        register_cataloged_anchors(anchor, parser, *source);
     }
 
     (columns, rows)
 }
 
-/// The anchor that leads a header cell's text, if any, and the cell's source,
-/// kept until the rest of the table has been read so that the anchor can be
-/// cataloged then (see [`build_psv_table`]).
-type HeaderAnchor<'src> = (Option<CatalogedAnchor>, Span<'src>);
+/// The anchor that leads a header cell's text, if any, with its reference text
+/// resolved, and the cell's source, kept until the rest of the table has been
+/// read so that the anchor can be cataloged then (see [`build_psv_table`]).
+type HeaderAnchor<'src> = (Vec<ResolvedAnchor>, Span<'src>);
 
 /// Build the columns and rows of a delimiter-separated table (CSV, TSV, or
 /// DSV).
@@ -2347,12 +2348,28 @@ fn process_content<'src>(
             cataloged
         };
 
+        // A header cell's leading anchor, with its reference text resolved
+        // now, before the cell's own text or any cell below it is substituted
+        // (and so before either advances a counter it reads), as Asciidoctor
+        // resolves it as it reads the cell.
+        let leading_anchor = header_anchors
+            .as_ref()
+            .filter(|_| style != ColumnStyle::Literal)
+            .map(|_| {
+                resolve_cataloged_anchors(
+                    &leading_source_anchor(text).into_iter().collect::<Vec<_>>(),
+                    parser,
+                    content.original(),
+                )
+            })
+            .unwrap_or_default();
+
         substitutions.apply_cataloging(&mut content, parser, None, cataloged);
 
         if let Some(header_anchors) = header_anchors
             && style != ColumnStyle::Literal
         {
-            header_anchors.push((leading_source_anchor(text), content.original()));
+            header_anchors.push((leading_anchor, content.original()));
         }
 
         TableCellContent::Simple(content)

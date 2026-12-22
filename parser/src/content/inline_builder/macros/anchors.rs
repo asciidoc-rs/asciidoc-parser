@@ -714,21 +714,22 @@ fn structural_anchor_reftext<'src>(
 /// followed by `<<sid>>` is a possible invalid reference, and
 /// `[#sid]#T# [[sid]]x` defines `sid` once, through the anchor.
 ///
+/// `cataloged` comes from [`resolve_cataloged_anchors`], which a caller runs
+/// **before** it builds the content's tree, as Asciidoctor substitutes a
+/// reference text as it catalogs the anchor, before the content's own
+/// substitutions run. So a counter the content advances (`[[x,{n}]]
+/// {counter:n}`) gives the reference text its earlier value.
+///
 /// `source` is the whole original content span being processed, which the
-/// duplicate-id warning (and any warning substituting a reference text
-/// raises) is located at, as `InlineAnchorReplacer` locates it.
+/// duplicate-id warning is located at, as `InlineAnchorReplacer` locates it.
 pub(crate) fn register_cataloged_anchors(
-    cataloged: &[CatalogedAnchor],
+    cataloged: &[ResolvedAnchor],
     parser: &Parser,
     source: Span<'_>,
 ) {
     for anchor in cataloged {
-        let Some(reftext) = anchor.registered_reftext(parser, source) else {
-            continue;
-        };
-
         if parser
-            .register_ref(&anchor.id, reftext.as_deref(), RefType::Anchor)
+            .register_ref(&anchor.id, anchor.reftext.as_deref(), RefType::Anchor)
             .is_err()
         {
             parser.record_substitution_warning(
@@ -739,6 +740,37 @@ pub(crate) fn register_cataloged_anchors(
             );
         }
     }
+}
+
+/// An anchor [`cataloged_anchors`] found, with the reference text it is to be
+/// registered with, ready for [`register_cataloged_anchors`].
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub(crate) struct ResolvedAnchor {
+    /// The anchor's id.
+    id: String,
+
+    /// The reference text it is registered with, if it has one.
+    reftext: Option<String>,
+}
+
+/// Resolves each of `cataloged` to the reference text it is registered with
+/// ([`CatalogedAnchor::registered_reftext`]), leaving out one that is not
+/// registered at all. Any warning substituting a reference text raises is
+/// located at `source`, the whole original content span.
+pub(crate) fn resolve_cataloged_anchors(
+    cataloged: &[CatalogedAnchor],
+    parser: &Parser,
+    source: Span<'_>,
+) -> Vec<ResolvedAnchor> {
+    cataloged
+        .iter()
+        .filter_map(|anchor| {
+            Some(ResolvedAnchor {
+                id: anchor.id.clone(),
+                reftext: anchor.registered_reftext(parser, source)?,
+            })
+        })
+        .collect()
 }
 
 /// Asciidoctor's `InlineAnchorScanRx`, the scan `catalog_inline_anchors` runs
@@ -947,6 +979,18 @@ impl CatalogedAnchor {
         }
 
         Some(Some(apply_reftext_subs(&substituted, source, parser)))
+    }
+
+    /// The reference text this anchor is registered with when it was read from
+    /// a text whose attribute references are already substituted: only the
+    /// reference-text substitutions are left to apply (see
+    /// [`registered_reftext`](Self::registered_reftext)). A description-list
+    /// term is such a text, its references substituted in order as its marker
+    /// was parsed.
+    pub(crate) fn substituted_reftext(&self, parser: &Parser, source: Span<'_>) -> Option<String> {
+        self.reftext
+            .as_deref()
+            .map(|reftext| apply_reftext_subs(reftext, source, parser))
     }
 }
 
@@ -2421,6 +2465,7 @@ mod tests {
 
     use super::{
         CatalogedAnchors, cataloged_anchors, leading_source_anchor, register_cataloged_anchors,
+        resolve_cataloged_anchors,
     };
     use crate::{content::inline_builder::build, document::RefType, warnings::WarningKind};
 
@@ -2432,10 +2477,15 @@ mod tests {
 
     /// Registers what `source` catalogs under `cataloged` into `parser`.
     fn register(source: &str, parser: &Parser, cataloged: CatalogedAnchors) {
+        let source = Span::new(source);
         register_cataloged_anchors(
-            &cataloged_anchors(source, cataloged, true),
+            &resolve_cataloged_anchors(
+                &cataloged_anchors(source.data(), cataloged, true),
+                parser,
+                source,
+            ),
             parser,
-            Span::new(source),
+            source,
         );
     }
 
@@ -2864,7 +2914,11 @@ mod tests {
             Parser::default().with_intrinsic_attribute("e", "", ModificationContext::Anywhere);
         let text = "[[x,{e}]]i";
         register_cataloged_anchors(
-            &leading_source_anchor(text).into_iter().collect::<Vec<_>>(),
+            &resolve_cataloged_anchors(
+                &leading_source_anchor(text).into_iter().collect::<Vec<_>>(),
+                &parser,
+                Span::new(text),
+            ),
             &parser,
             Span::new(text),
         );

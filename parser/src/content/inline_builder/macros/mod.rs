@@ -725,7 +725,7 @@ pub(crate) fn apply_macro_side_effects(
     nodes: &[InlineNode<'_>],
     parser: &Parser,
     source: Span<'_>,
-    cataloged: &[anchors::CatalogedAnchor],
+    cataloged: &[anchors::ResolvedAnchor],
 ) {
     anchors::apply_biblio_side_effects(nodes, parser, source);
     apply_asset_side_effects(nodes, parser, source);
@@ -1405,7 +1405,7 @@ mod tests {
     use super::{
         super::special_chars::Masked,
         ComputedSpecials,
-        anchors::{CatalogedAnchors, cataloged_anchors},
+        anchors::{CatalogedAnchors, cataloged_anchors, resolve_cataloged_anchors},
         apply_macro_side_effects, apply_macros, escaped_value_children,
     };
     use crate::{
@@ -1907,7 +1907,11 @@ mod tests {
             &nodes,
             &parser,
             Span::new(source),
-            &cataloged_anchors(source, CatalogedAnchors::All, true),
+            &resolve_cataloged_anchors(
+                &cataloged_anchors(source, CatalogedAnchors::All, true),
+                &parser,
+                Span::new(source),
+            ),
         );
 
         let catalog = parser.catalog();
@@ -1941,7 +1945,11 @@ mod tests {
             &nodes,
             &builder_parser,
             Span::new(source),
-            &cataloged_anchors(source, CatalogedAnchors::All, true),
+            &resolve_cataloged_anchors(
+                &cataloged_anchors(source, CatalogedAnchors::All, true),
+                &builder_parser,
+                Span::new(source),
+            ),
         );
 
         // Frozen at the last differentially-verified parity, like every other
@@ -1996,7 +2004,11 @@ mod tests {
             &nodes,
             &builder_parser,
             Span::new(source),
-            &cataloged_anchors(source, CatalogedAnchors::All, true),
+            &resolve_cataloged_anchors(
+                &cataloged_anchors(source, CatalogedAnchors::All, true),
+                &builder_parser,
+                Span::new(source),
+            ),
         );
 
         let builder_warnings = builder_parser

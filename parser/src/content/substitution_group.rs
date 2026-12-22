@@ -5,7 +5,7 @@ use crate::{
         Content, Passthrough, SubstitutionStep,
         inline_builder::{
             CatalogedAnchors, cataloged_anchors, extracts_passthroughs, leading_anchor,
-            leading_source_anchor, source_has_callouts,
+            leading_source_anchor, resolve_cataloged_anchors, source_has_callouts,
         },
     },
     document::RefType,
@@ -413,8 +413,28 @@ impl SubstitutionGroup {
 
         // The anchors this content catalogs, found in its source text as
         // Asciidoctor finds them (see `CatalogedAnchors`), and registered from
-        // that text by the replay below.
-        let cataloged = cataloged_anchors(&value, cataloged, extracts_passthroughs(self));
+        // that text by the replay below. Their reference texts are resolved
+        // now, before the build, as Asciidoctor resolves them as it catalogs
+        // the anchors: a counter the content advances (`[[x,{n}]]
+        // {counter:n}`) gives them its earlier value.
+        let cataloged = resolve_cataloged_anchors(
+            &cataloged_anchors(&value, cataloged, extracts_passthroughs(self)),
+            parser,
+            content.original(),
+        );
+
+        // A description-list term's own leading anchor, likewise read before
+        // the build: the reference text it writes, if any (see
+        // `register_term_leading_anchor`). It is read from the term's value,
+        // whose attribute references were already substituted, in order, as
+        // its marker was parsed, so a counter the term advances after the
+        // anchor has not moved for it. (Where that substitution emptied the
+        // reference text, `[[x,{empty}]]`, the value starts with no anchor, so
+        // the tree does not either and nothing is registered.)
+        let term_leading_reftext = term_warnings.as_ref().map(|_| {
+            leading_source_anchor(&value)
+                .and_then(|leading| leading.substituted_reftext(parser, content.original()))
+        });
 
         {
             // Where this build's own diagnostics start — see
@@ -516,8 +536,8 @@ impl SubstitutionGroup {
             // A description-list term's own leading-anchor rule runs first,
             // between the build and the replay — see
             // `apply_to_description_list_term`.
-            if let Some(warnings) = term_warnings {
-                Self::register_term_leading_anchor(&tree, parser, content, warnings);
+            if let (Some(warnings), Some(written)) = (term_warnings, term_leading_reftext) {
+                Self::register_term_leading_anchor(&tree, written, parser, content, warnings);
             }
 
             crate::content::inline_builder::apply_macro_side_effects(
@@ -581,7 +601,8 @@ impl SubstitutionGroup {
     /// `CatalogedAnchor::registered_reftext`
     /// substitutes any leading anchor's (so `[[x,T ]]term::` keeps the
     /// trailing space, as in Asciidoctor), or else the **rest of the term**,
-    /// trimmed.
+    /// trimmed. The written one is `written`, read before the term's tree was
+    /// built, so a counter the term advances gives it its earlier value.
     ///
     /// Reading "the rest of the term" from the tree rather than from the term's
     /// half-substituted string, as a regex once did, is one deliberate
@@ -592,6 +613,7 @@ impl SubstitutionGroup {
     /// instead, which is what every other reference text is.
     fn register_term_leading_anchor<'src>(
         tree: &[InlineNode<'src>],
+        written: Option<String>,
         parser: &Parser,
         content: &Content<'src>,
         warnings: &mut Vec<Warning<'src>>,
@@ -600,15 +622,11 @@ impl SubstitutionGroup {
             return;
         };
 
-        // `leading_anchor` found the same pattern at the start of the same
-        // source, so the source reading always finds it too. A leading anchor
-        // is always registered, so the outer `None` (not registered) never
-        // arises; `flatten` leaves only whether the anchor wrote a reference
-        // text of its own.
-        let written = leading_source_anchor(content.original().data())
-            .and_then(|leading| leading.registered_reftext(parser, content.original()))
-            .flatten();
-
+        // `written` is the reference text the anchor writes, read from the
+        // term's source before the build. `leading_anchor` found the same
+        // pattern at the start of the same source, so the source reading
+        // found it too; a leading anchor is always registered, so only
+        // whether it wrote a reference text of its own is left.
         let reftext = match written {
             Some(reftext) => reftext,
 

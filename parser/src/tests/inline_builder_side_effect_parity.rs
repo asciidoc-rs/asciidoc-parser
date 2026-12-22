@@ -45,6 +45,7 @@ use crate::{
     Parser, Span,
     content::inline_builder::{
         CatalogedAnchors, apply_macro_side_effects, build, cataloged_anchors,
+        resolve_cataloged_anchors,
         snapshot::{quote, recorded, unquote},
     },
     document::RefType,
@@ -490,7 +491,11 @@ fn side_effects_with(
         &nodes,
         &builder_parser,
         Span::new(source),
-        &cataloged_anchors(source, CatalogedAnchors::All, true),
+        &resolve_cataloged_anchors(
+            &cataloged_anchors(source, CatalogedAnchors::All, true),
+            &builder_parser,
+            Span::new(source),
+        ),
     );
 
     (

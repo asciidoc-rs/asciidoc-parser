@@ -444,3 +444,28 @@ fn a_missing_attribute_in_a_reference_text_is_reported_where_asciidoctor_reports
         ]
     );
 }
+
+#[test]
+fn a_reference_text_takes_a_counters_value_from_before_the_content() {
+    // Asciidoctor 2.0.26 catalogs a paragraph's anchors, and a list item's
+    // leading one, as it reads them, before it substitutes the text, so a
+    // counter the text advances shows its earlier value: `<<x>>` renders `4`
+    // for each of these.
+    for source in [
+        ":n: 4\n\npara [[x,{n}]] {counter:n}\n\n<<x>>\n",
+        ":n: 4\n\npara {counter:n} [[x,{n}]]\n\n<<x>>\n",
+        ":n: 4\n\n* [[x,{n}]]item {counter:n}\n\n<<x>>\n",
+        ":n: 4\n\n[[x,{n}]]term {counter:n}:: d\n\n<<x>>\n",
+        ":n: 4\n\n|===\n|[[x,{n}]]a {counter:n}\n|===\n\n<<x>>\n",
+        // A header cell's anchor is cataloged once the rest of the table has
+        // been read, but its reference text is still the counter's value
+        // before the body's cells advance it.
+        ":n: 4\n\n[%header]\n|===\n|[[x,{n}]]h\n|b {counter:n}\n|===\n\n<<x>>\n",
+    ] {
+        assert_eq!(
+            reftext_and_warnings(source),
+            (Some("4".to_string()), vec![]),
+            "{source:?}"
+        );
+    }
+}
