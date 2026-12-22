@@ -478,8 +478,8 @@ pub(super) fn find_anchor_matches<'src>(
 /// id text for that case too, unlike [`source_slice`], which would silently
 /// fall back to the enclosing synthesized run's *coarse* span
 /// for both the id and the node's `location`. Only `location` keeps that
-/// coarse fallback here (and not even it in a joined seed whose lines map
-/// back to their source one by one); the id text itself is always precise.
+/// coarse fallback here (and not even it in a seed whose lines map back to
+/// their source one by one); the id text itself is always precise.
 ///
 /// The optional reference text is captured as the node's `reftext` — a single
 /// [`Text`](InlineNode::Text) child — whenever it does not cross an atomic

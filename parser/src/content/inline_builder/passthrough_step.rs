@@ -1531,13 +1531,35 @@ mod tests {
             "<b>a</b> &lt;i&gt; &amp; <u>"
         );
 
-        // A synthesized body has no exact source position, so each node's
-        // `location` falls back to the seed's coarse span.
+        // The seed is its source's one line behind an indent, so each
+        // passthrough is located where it was read.
+        let raws: Vec<_> = nodes
+            .iter()
+            .filter(|n| matches!(n, InlineNode::Raw { .. }))
+            .map(|n| n.span().data())
+            .collect();
+        assert_eq!(raws, ["+++<b>a</b>+++", "++<i>++", "$$&$$", "pass:[<u>]"]);
+
+        // A synthesized body that does not line up with its source has no
+        // exact source position, so each node's `location` falls back to the
+        // seed's coarse span.
+        let root = Span::new("{x}");
+        let nodes = apply_passthroughs(
+            synthesized_seed("+++<b>a</b>+++ ++<i>++", root),
+            root,
+            &Parser::default(),
+        );
+
+        assert_eq!(
+            fold_html(&nodes, &HtmlInlineRenderer {}),
+            "<b>a</b> &lt;i&gt;"
+        );
+
         let raws: Vec<_> = nodes
             .iter()
             .filter(|n| matches!(n, InlineNode::Raw { .. }))
             .collect();
-        assert_eq!(raws.len(), 4);
+        assert_eq!(raws.len(), 2);
         for raw in raws {
             assert_eq!(raw.span(), root);
         }
