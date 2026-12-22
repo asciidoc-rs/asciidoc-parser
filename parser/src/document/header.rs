@@ -1171,7 +1171,49 @@ impl LeadingRun {
     /// lets a `:leveloffset:` entry decide, as it does in Asciidoctor, whether
     /// the heading below it is the document title (under `-1`, a `==` heading
     /// is), with the value that the header will give it.
-    fn scan(mut source: Span<'_>, parser: &Parser) -> Self {
+    fn scan(source: Span<'_>, parser: &Parser) -> Self {
+        let run = RunScan::of(source, parser);
+
+        match run.end {
+            Some((line, level_offset))
+                if !run.style_is_discrete
+                    && document_title_marker(line, level_offset).is_some() =>
+            {
+                if run.has_block_title {
+                    Self::DemotedTitle
+                } else {
+                    Self::Title
+                }
+            }
+            _ => Self::NoTitle,
+        }
+    }
+
+    /// Whether a title line follows the run, whether or not it is the
+    /// document title.
+    fn ends_in_title_line(self) -> bool {
+        self != Self::NoTitle
+    }
+}
+
+/// What [`LeadingRun::scan`] reads of a run: the run's effective block style,
+/// whether it holds a block title, and the line that ends it.
+struct RunScan<'src> {
+    /// Whether the run's effective block style is `discrete` or `float`.
+    style_is_discrete: bool,
+
+    /// Whether the run holds a block title.
+    has_block_title: bool,
+
+    /// The line after the run, with the `leveloffset` in effect at it; `None`
+    /// if the source ends with the run.
+    end: Option<(Span<'src>, i32)>,
+}
+
+impl<'src> RunScan<'src> {
+    /// Scans the run that `source` begins, or stands in (see
+    /// [`LeadingRun::scan`]).
+    fn of(mut source: Span<'src>, parser: &Parser) -> Self {
         /// Applies the attribute entry that `source` begins with, if it does,
         /// to `scratch`, and returns the source that follows the entry.
         fn apply_entry<'src>(source: Span<'src>, scratch: &mut Parser) -> Option<Span<'src>> {
@@ -1181,7 +1223,7 @@ impl LeadingRun {
         }
 
         let mut scratch: Option<Parser> = None;
-        let mut effective_style_is_discrete = false;
+        let mut style_is_discrete = false;
         let mut has_block_title = false;
 
         while !source.is_empty() {
@@ -1218,33 +1260,41 @@ impl LeadingRun {
                 if let Some(is_discrete) =
                     resolved_metadata_line_block_style_is_discrete(line, &mut scratch, parser)
                 {
-                    effective_style_is_discrete = is_discrete;
+                    style_is_discrete = is_discrete;
                 }
 
                 source = line_mi.after;
             } else {
                 let level_offset = scratch.as_ref().unwrap_or(parser).level_offset();
 
-                return if effective_style_is_discrete
-                    || document_title_marker(line, level_offset).is_none()
-                {
-                    Self::NoTitle
-                } else if has_block_title {
-                    Self::DemotedTitle
-                } else {
-                    Self::Title
+                return Self {
+                    style_is_discrete,
+                    has_block_title,
+                    end: Some((line, level_offset)),
                 };
             }
         }
 
-        Self::NoTitle
+        Self {
+            style_is_discrete,
+            has_block_title,
+            end: None,
+        }
     }
+}
 
-    /// Whether a title line follows the run, whether or not it is the
-    /// document title.
-    fn ends_in_title_line(self) -> bool {
-        self != Self::NoTitle
-    }
+/// Whether the effective block style of the run of block metadata that
+/// `source` holds, the lines above the document title read so far, is
+/// `discrete` or `float`, as the header will find it (see
+/// [`LeadingRun::scan`]): with the attribute entries of the run applied, as
+/// the header applies them, and the attribute references in its block
+/// attribute lines resolved, on a scratch copy of `parser`.
+///
+/// This is how the preprocessor's header tracker reads a style that an
+/// attribute reference gives, since the preprocessor may not have applied an
+/// entry that the header applies (see `HeaderPhase::after_line`).
+pub(crate) fn leading_run_style_is_discrete(source: &str, parser: &Parser) -> bool {
+    RunScan::of(Span::new(source), parser).style_is_discrete
 }
 
 /// Returns the ATX marker character and its run length for a `line` that is a
@@ -1325,7 +1375,7 @@ pub(crate) fn title_marker(line: Span<'_>) -> Option<(char, usize)> {
 /// [`resolved_metadata_line_block_style_is_discrete`], once the references
 /// are resolved (on a scratch parser, so that no `{counter:…}` advances). A
 /// block style is the first positional attribute's leading shorthand token.
-fn metadata_line_block_style_is_discrete(line: Span<'_>) -> Option<bool> {
+pub(crate) fn metadata_line_block_style_is_discrete(line: Span<'_>) -> Option<bool> {
     // Drop the enclosing square brackets (the caller has confirmed they are
     // present via [`is_document_metadata_line`]).
     let inner = line.slice(1..line.len() - 1).data();
@@ -1366,7 +1416,7 @@ fn metadata_line_block_style_is_discrete(line: Span<'_>) -> Option<bool> {
 /// `{counter:…}` advancing) stays out of `parser`; a caller that reads several
 /// lines in order keeps the same `scratch` across them, so a counter advances
 /// from one to the next as in the real parse.
-pub(crate) fn resolved_metadata_line_block_style_is_discrete(
+fn resolved_metadata_line_block_style_is_discrete(
     line: Span<'_>,
     scratch: &mut Option<Parser>,
     parser: &Parser,

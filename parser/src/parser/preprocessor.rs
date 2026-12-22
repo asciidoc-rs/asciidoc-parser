@@ -14,7 +14,7 @@ use crate::{
     content::AttributeMissing,
     document::{
         Attribute, Header, InterpretedValue, is_document_metadata_line,
-        resolved_metadata_line_block_style_is_discrete, title_marker,
+        leading_run_style_is_discrete, metadata_line_block_style_is_discrete, title_marker,
     },
     parser::{
         DeferredWarning, Fidelity, IncludeContext, IncludeResolution, SourceLine, SourceMap,
@@ -270,6 +270,7 @@ impl<'p> HeaderTracker<'p> {
             phase: HeaderPhase::BeforeTitle {
                 discrete: false,
                 block_title: false,
+                has_reference: false,
             },
             title_pending: false,
             stale: false,
@@ -309,7 +310,10 @@ impl<'p> HeaderTracker<'p> {
             }
         }
 
-        match self.phase.after_line(text, parser) {
+        let origin = self.origin;
+        let run_is_discrete = || leading_run_style_is_discrete(output, origin);
+
+        match self.phase.after_line(text, run_is_discrete) {
             HeaderStep::To(phase) => self.phase = phase,
 
             HeaderStep::Assigned(phase) => {
@@ -365,7 +369,19 @@ enum HeaderPhase {
     /// `discrete` or `float` style, and `block_title` whether one is a block
     /// title; either keeps a title line below them from being the document
     /// title.
-    BeforeTitle { discrete: bool, block_title: bool },
+    ///
+    /// `has_reference` records whether a block attribute line among them
+    /// holds an attribute reference. Its style is not read from the raw text:
+    /// at the line below the run, the header's reading of the run's style
+    /// stands in for `discrete` (see [`leading_run_style_is_discrete`]),
+    /// because the header resolves the reference with its own attributes,
+    /// entries included that this pass has not applied (see
+    /// `can_have_attribute`), as Asciidoctor does.
+    BeforeTitle {
+        discrete: bool,
+        block_title: bool,
+        has_reference: bool,
+    },
 
     /// Below the title line, above the author line.
     AfterTitle,
@@ -435,18 +451,19 @@ enum HeaderStep {
 impl HeaderPhase {
     /// Where reading `text` leaves the header, from this phase.
     ///
-    /// `parser` holds the attributes in effect at `text`, against which the
-    /// attribute references in a block attribute line above the title are
-    /// resolved before its block style is read, as the header resolves them
-    /// (on a copy of it, so that a `{counter:…}` in the line does not
-    /// advance).
-    fn after_line(self, text: &str, parser: &Parser) -> HeaderStep {
+    /// `run_is_discrete` reports the effective block style of the run above
+    /// `text` as the header reads it (see
+    /// [`leading_run_style_is_discrete`]). It is called only at the line that
+    /// ends a run in which a block attribute line holds an attribute
+    /// reference, so at most once per document.
+    fn after_line(self, text: &str, run_is_discrete: impl FnOnce() -> bool) -> HeaderStep {
         let line = HeaderLine::of(text);
 
         match self {
             Self::BeforeTitle {
                 discrete,
                 block_title,
+                has_reference,
             } => {
                 if line != HeaderLine::Other {
                     return HeaderStep::To(self);
@@ -456,18 +473,17 @@ impl HeaderPhase {
 
                 if is_document_metadata_line(span) {
                     HeaderStep::To(Self::BeforeTitle {
-                        discrete: resolved_metadata_line_block_style_is_discrete(
-                            span, &mut None, parser,
-                        )
-                        .unwrap_or(discrete),
+                        discrete: metadata_line_block_style_is_discrete(span).unwrap_or(discrete),
                         block_title,
+                        has_reference: has_reference || span.contains('{'),
                     })
                 } else if block_title_text(span).is_some() {
                     HeaderStep::To(Self::BeforeTitle {
                         discrete,
                         block_title: true,
+                        has_reference,
                     })
-                } else if discrete {
+                } else if (has_reference && run_is_discrete()) || (!has_reference && discrete) {
                     // Below a `discrete` or `float` style, Asciidoctor does
                     // not look past this line for a title
                     // (`is_next_line_section?`), and the header without a
@@ -7039,6 +7055,33 @@ mod tests {
                     "source: {source:?}"
                 );
             }
+        }
+
+        #[test]
+        fn style_from_an_entry_that_this_pass_has_not_applied() {
+            // This pass applies no attribute entry below a blank line and a
+            // line of the body (the comment, to it), so it holds the `s` of
+            // the entry above, where the header holds the one below, as
+            // Asciidoctor does. The style is read with the header's value of
+            // `s`: under `abstract`, `= T` is the title, so the directive
+            // below it sees no `authorcount`; under `discrete`, it is a
+            // discrete heading, and the directive sees the finished header.
+            assert_outlines(&[
+                (
+                    ":s: discrete\n[.r]\n\n// c\n:s: abstract\n[{s}]\n= T\nifdef::authorcount[x]\n\nbody",
+                    "body",
+                ),
+                (
+                    ":s: abstract\n[.r]\n\n// c\n:s: discrete\n[{s}]\n= T\nifdef::authorcount[x]\n\nbody",
+                    "h1:T | x | body",
+                ),
+            ]);
+
+            let doc = Parser::default().parse(
+                ":s: discrete\n[.r]\n\n// c\n:s: abstract\n[{s}]\n= T\nifdef::authorcount[x]\n\nbody",
+            );
+            assert_eq!(doc.header().title(), Some("T"));
+            assert_eq!(doc.attribute_value("author"), InterpretedValue::Unset);
         }
 
         #[test]
