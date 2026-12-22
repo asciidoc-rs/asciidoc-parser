@@ -5,6 +5,7 @@ use crate::{
         Block, ChildBlocks, CommonMetadata, ContentModel, IsBlock, IsBlockSealed, ListItem,
         ListItemMarker,
         metadata::{BlockMetadata, FollowsMarker, MetadataContext},
+        simple::is_block_attribute_line,
     },
     content::Content,
     internal::debug::DebugSliceReference,
@@ -125,10 +126,10 @@ impl<'src> ListBlock<'src> {
             // Parse any block metadata (title, anchor, attribute list) that
             // precedes this item's marker so it is captured on the item rather
             // than dropped. A metadata line with no intervening blank line
-            // keeps the item in this list (matching Asciidoctor);
-            // the blank-separated case is handled in
-            // `ListItem::parse`, which finalizes the previous
-            // item before such metadata.
+            // keeps the item in this list (matching Asciidoctor), unless this
+            // is a description list (see below); the blank-separated case is
+            // handled in `ListItem::parse`, which finalizes the previous item
+            // before such metadata.
             //
             // Only subsequent items can carry their own metadata: the caller
             // has already consumed any that precedes the list, so
@@ -181,6 +182,20 @@ impl<'src> ListBlock<'src> {
                     // The marker belongs to a parent list, or it starts a new
                     // list. In either case, this list is complete; roll up the
                     // hierarchy.
+                    break;
+                }
+
+                // A block attribute line or block anchor above a later term
+                // ends a description list, and decorates the new list that the
+                // term starts. (Asciidoctor's `read_lines_for_list_item` gives
+                // the line back to the lines around the list.) Any metadata
+                // above that line, which can only be a title, is left behind,
+                // as Asciidoctor reads it as a line of the previous item.
+                if matches!(first_marker, ListItemMarker::DefinedTerm { .. })
+                    && let Some(attribute_line) =
+                        first_block_attribute_line(next_item_source, list_item_metadata.block_start)
+                {
+                    next_item_source = attribute_line;
                     break;
                 }
 
@@ -361,6 +376,14 @@ impl<'src> ListBlock<'src> {
         })
     }
 
+    /// Returns `true` if `marker` could mark a later item of this list.
+    pub(crate) fn is_match_for(&self, marker: &ListItemMarker<'src>) -> bool {
+        self.items
+            .first()
+            .and_then(Block::as_list_item)
+            .is_some_and(|item| item.list_item_marker().is_match_for(marker))
+    }
+
     /// Returns the type of this list.
     pub fn kind(&self) -> ListType {
         self.kind
@@ -462,6 +485,25 @@ impl<'src> ListBlock<'src> {
         // `<ol>`, so it is reported as `None` rather than `Some(1)`.
         resolved.filter(|&n| n != 1)
     }
+}
+
+/// Returns the source from the first block attribute line or block anchor that
+/// begins between `source` and `end`, if there is one.
+pub(crate) fn first_block_attribute_line<'src>(
+    source: Span<'src>,
+    end: Span<'src>,
+) -> Option<Span<'src>> {
+    let mut cursor = source;
+
+    while cursor.byte_offset() < end.byte_offset() {
+        let line = cursor.take_normalized_line();
+        if is_block_attribute_line(line.item.data()) {
+            return Some(cursor);
+        }
+        cursor = line.after;
+    }
+
+    None
 }
 
 impl<'src> IsBlockSealed<'src> for ListBlock<'src> {}

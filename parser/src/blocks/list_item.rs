@@ -5,6 +5,7 @@ use crate::{
         Block, ChildBlocks, CommonMetadata, CompoundDelimitedBlock, ContentModel, IsBlock,
         IsBlockSealed, ListBlock, ListItemMarker, RawDelimitedBlock, SimpleBlock, TableBlock,
         block::BlockParseOutcome,
+        list::first_block_attribute_line,
         metadata::{
             AnchorReftext, BlockMetadata, FollowsMarker, MetadataContext, block_title_text,
         },
@@ -502,7 +503,7 @@ impl<'src> ListItem<'src> {
                     let following_metadata =
                         BlockMetadata::parse(after_blanks, metadata_context, parser).item;
 
-                    if !following_metadata.is_empty() {
+                    if following_metadata.block_start.byte_offset() != after_blanks.byte_offset() {
                         // The one exception is an outermost description list,
                         // which keeps attribute and anchor lines (but not a
                         // title) when they lead into a list that is not one of
@@ -585,6 +586,10 @@ impl<'src> ListItem<'src> {
             let is_indented = next.starts_with(' ') || next.starts_with('\t');
             let metadata = BlockMetadata::parse(next, metadata_context, parser);
 
+            // `true` if there is any metadata line here, even one that supplies
+            // nothing (`[[]]`).
+            let has_metadata_lines = metadata.item.block_start.byte_offset() != next.byte_offset();
+
             if let Some(list_item_marker_mi) =
                 ListItemMarker::parse(metadata.item.block_start, parser)
             {
@@ -598,7 +603,7 @@ impl<'src> ListItem<'src> {
                 // this or an enclosing list follows it: Asciidoctor reads it as
                 // the last lines of this item, where it dangles and is dropped.
                 let drops_metadata =
-                    (continuation_active || keeps_attribute_lines) && !metadata.item.is_empty();
+                    (continuation_active || keeps_attribute_lines) && has_metadata_lines;
 
                 if marker.is_match_for(&new_item_marker) {
                     // New item is a peer to this item; nothing further for the
@@ -639,11 +644,20 @@ impl<'src> ListItem<'src> {
                 // level up, keeps it with its metadata as a new, separate list.
                 // Directly below an attached block, though, the metadata and
                 // the list are read into this item (`after_attached_block`).
+                // So are they below a nested description list that the metadata
+                // ended above one of its own terms (see
+                // `ListBlock::parse_inside_list`).
+                let restarts_nested_list = matches!(
+                    blocks.last(),
+                    Some(Block::List(list)) if list.is_match_for(&new_item_marker)
+                );
+
                 if next_block_must_be_indented
                     && !is_indented
                     && !continuation_active
                     && !after_kept_blank_line
                     && !after_attached_block
+                    && !restarts_nested_list
                     && !blocks.is_empty()
                     && (metadata.item.title.is_some()
                         || metadata.item.attrlist.is_some()
@@ -710,7 +724,7 @@ impl<'src> ListItem<'src> {
             // If no list marker found directly after metadata, try extending
             // metadata past empty lines. This handles block attribute lines
             // (anchors, attrlists) separated by empty lines above nested lists.
-            if !metadata.item.is_empty() {
+            if has_metadata_lines {
                 // Asciidoctor reads this metadata as the last lines of this
                 // item, which ends at the blank lines below it unless a list
                 // item or an indented line follows them. The metadata then
@@ -751,16 +765,23 @@ impl<'src> ListItem<'src> {
                 if let Some(ext_marker_mi) = ListItemMarker::parse(ext_block_start, parser) {
                     let new_item_marker = ext_marker_mi.item;
 
-                    if marker.is_match_for(&new_item_marker) {
-                        next = ext_block_start;
-                        break;
-                    }
-
-                    if parent_list_markers
-                        .iter()
-                        .any(|parent| parent.is_match_for(&new_item_marker))
+                    if let Some(continued_marker) = std::iter::once(&marker)
+                        .chain(parent_list_markers)
+                        .find(|list_marker| list_marker.is_match_for(&new_item_marker))
                     {
-                        next = ext_block_start;
+                        // A block attribute line or block anchor ends a
+                        // description list, and decorates the new list that the
+                        // term starts (see `ListBlock::parse_inside_list`), so
+                        // leave it there. In any other list it decorates
+                        // nothing.
+                        let attribute_line = match continued_marker {
+                            ListItemMarker::DefinedTerm { .. } => {
+                                first_block_attribute_line(next, ext_block_start)
+                            }
+                            _ => None,
+                        };
+
+                        next = attribute_line.unwrap_or(ext_block_start);
                         break;
                     }
 

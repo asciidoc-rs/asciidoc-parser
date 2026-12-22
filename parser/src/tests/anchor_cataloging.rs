@@ -1183,6 +1183,168 @@ mod deliberate_divergence {
     }
 }
 
+/// A block attribute line or block anchor above a later term of a description
+/// list ends that list, and decorates the new list that the term starts.
+mod attribute_line_above_a_later_description_list_term {
+    use super::*;
+
+    const TWO_LISTS: &str = "list(list_item(paragraph)) list#x(list_item(paragraph)) paragraph";
+
+    #[test]
+    fn directly_above_the_term() {
+        for source in [
+            "a:: b\n[[x]]\nc:: d\n\n<<x>>",
+            "a:: b\n[#x]\nc:: d\n\n<<x>>",
+            "a:: b\n[.r]\n[[x]]\nc:: d\n\n<<x>>",
+            "a:: b\n[[x]]\n// comment\nc:: d\n\n<<x>>",
+        ] {
+            let doc = assert_catalog(source, &["x"], &[]);
+            assert_eq!(outline(&doc), TWO_LISTS, "blocks for {source:?}");
+        }
+    }
+
+    #[test]
+    fn past_a_blank_line() {
+        for source in [
+            "a:: b\n[[x]]\n\nc:: d\n\n<<x>>",
+            "a:: b\n[#x]\n\n\nc:: d\n\n<<x>>",
+        ] {
+            let doc = assert_catalog(source, &["x"], &[]);
+            assert_eq!(outline(&doc), TWO_LISTS, "blocks for {source:?}");
+        }
+    }
+
+    #[test]
+    fn puts_its_attributes_on_the_new_list() {
+        let doc = Parser::default().parse("a:: b\n[.r]\nc:: d\ne:: f");
+        let lists: Vec<&Block> = doc.child_blocks().collect();
+
+        assert_eq!(lists.len(), 2);
+        assert!(lists[0].roles().is_empty());
+        assert_eq!(lists[1].roles(), vec!["r"]);
+
+        // The later terms stay together, and none of them carries the role.
+        assert_eq!(lists[1].child_blocks().count(), 2);
+        assert!(
+            lists[1]
+                .child_blocks()
+                .all(|item| item.attrlist().is_none())
+        );
+    }
+
+    #[test]
+    fn that_supplies_nothing() {
+        for source in [
+            "a:: b\n[]\nc:: d",
+            "a:: b\n[[]]\nc:: d",
+            "a:: b\n[[]]\n\nc:: d",
+        ] {
+            let doc = assert_catalog(source, &[], &[]);
+            assert_eq!(
+                outline(&doc),
+                "list(list_item(paragraph)) list(list_item(paragraph))",
+                "blocks for {source:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn below_a_term_with_no_text() {
+        let doc = assert_catalog("a::\n[[x]]\nc:: d\n\n<<x>>", &["x"], &[]);
+        assert_eq!(
+            outline(&doc),
+            "list(list_item) list#x(list_item(paragraph)) paragraph"
+        );
+    }
+
+    #[test]
+    fn below_a_nested_list() {
+        for source in [
+            "a:: b\n* y\n[[x]]\nc:: d\n\n<<x>>",
+            "a:: b\n* y\n[[x]]\n\nc:: d\n\n<<x>>",
+        ] {
+            let doc = assert_catalog(source, &["x"], &[]);
+            assert_eq!(
+                outline(&doc),
+                "list(list_item(paragraph list(list_item(paragraph)))) \
+                 list#x(list_item(paragraph)) paragraph",
+                "blocks for {source:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn in_a_nested_description_list() {
+        // The new list is nested in the same item as the one that ended.
+        for source in [
+            "* h\na:: b\n[[x]]\nc:: d\n\n<<x>>",
+            "* h\na:: b\n[[x]]\n\nc:: d\n\n<<x>>",
+            "g:: h\na::: b\n[[x]]\nc::: d\n\n<<x>>",
+        ] {
+            let doc = assert_catalog(source, &["x"], &[]);
+            assert_eq!(
+                outline(&doc),
+                "list(list_item(paragraph list(list_item(paragraph)) \
+                 list#x(list_item(paragraph)))) paragraph",
+                "blocks for {source:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn above_an_item_of_an_enclosing_list_of_another_kind() {
+        // The line is the outer item's, and decorates nothing there.
+        for source in [
+            "* h\na:: b\n[[x]]\n* i\n\n<<x>>",
+            "* h\na:: b\n[[x]]\n\n* i\n\n<<x>>",
+        ] {
+            let doc = assert_catalog(source, &[], &[unresolved("x")]);
+            assert_eq!(
+                outline(&doc),
+                "list(list_item(paragraph list(list_item(paragraph))) \
+                 list_item(paragraph)) paragraph",
+                "blocks for {source:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn attached_by_a_list_continuation() {
+        // The line is the item's, and decorates nothing there.
+        for source in ["a:: b\n+\n[#x]\nc:: d", "a:: b\n+\n[[]]\nc:: d"] {
+            let doc = assert_catalog(source, &[], &[]);
+            assert_eq!(
+                outline(&doc),
+                "list(list_item(paragraph) list_item(paragraph))",
+                "blocks for {source:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn below_a_title_line() {
+        // The title line is the previous item's, so it is not the title of the
+        // new list. With no attribute line below it, it doesn't end the list.
+        for source in [
+            "a:: b\n+\n====\ne\n====\n.T\n[[x]]\nc:: d",
+            "a:: b\n+\n====\ne\n====\n.T\n[[x]]\n\nc:: d",
+        ] {
+            let doc = assert_catalog(source, &["x"], &[]);
+            let lists: Vec<&Block> = doc.child_blocks().collect();
+            assert_eq!(lists.len(), 2, "lists for {source:?}");
+            assert_eq!(lists[1].title(), None, "title for {source:?}");
+        }
+
+        for source in [
+            "a:: b\n+\n====\ne\n====\n.T\nc:: d",
+            "a:: b\n+\n====\ne\n====\n.T\n\nc:: d",
+        ] {
+            let doc = Parser::default().parse(source);
+            assert_eq!(doc.child_blocks().count(), 1, "lists for {source:?}");
+        }
+    }
+}
+
 /// Where this crate does not yet match Asciidoctor. The value pinned here is
 /// the crate's own, not Asciidoctor's, so that a change to it shows.
 mod known_gap {
@@ -1227,11 +1389,15 @@ mod known_gap {
     }
 
     #[test]
-    fn block_anchor_line_above_a_later_description_list_term() {
-        // Asciidoctor ends the description list at the anchor and starts a new
-        // one below it, which carries `x`. This crate keeps one list and drops
-        // the anchor.
-        assert_catalog("a:: b\n[[x]]\nc:: d\n\n<<x>>", &[], &[unresolved("x")]);
-        assert_catalog("a:: b\n[[x]]\n\nc:: d\n\n<<x>>", &[], &[unresolved("x")]);
+    fn attribute_line_two_blank_lines_below_a_term_with_no_text() {
+        // Asciidoctor takes the first line below two or more blank lines as
+        // the term's text, whatever it is, so the attribute line is the term's
+        // and decorates nothing: there is one list. (Below one blank line, it
+        // ends the list there too.)
+        let doc = assert_catalog("a::\n\n\n[#x]\nc:: d\n\n<<x>>", &["x"], &[]);
+        assert_eq!(
+            outline(&doc),
+            "list(list_item) list#x(list_item(paragraph)) paragraph"
+        );
     }
 }
