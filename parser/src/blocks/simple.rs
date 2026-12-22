@@ -1103,7 +1103,7 @@ fn is_block_macro_line(line: Span<'_>) -> bool {
 }
 
 /// Reports whether `line` is a line comment (`//`, but not `///`).
-fn is_comment_line(line: &str) -> bool {
+pub(super) fn is_comment_line(line: &str) -> bool {
     line.starts_with("//") && !line.starts_with("///")
 }
 
