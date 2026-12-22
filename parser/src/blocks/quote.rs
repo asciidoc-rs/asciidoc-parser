@@ -417,7 +417,7 @@ impl<'src> QuoteBlock<'src> {
         // below always gets the normal substitutions, as in Asciidoctor,
         // which substitutes it before the block's own `subs` are resolved.)
         let attrlist = metadata.attrlist.as_ref();
-        let mut content = Content::from_span(inner_span);
+        let mut content = Content::from_filtered_lines(inner_span, &quoted_lines(inner));
         SubstitutionGroup::Normal
             .override_via_attrlist(attrlist, Some(parser))
             .apply(&mut content, parser, attrlist);
@@ -923,6 +923,28 @@ fn split_quoted_paragraph(data: &str) -> Option<(&str, Range<usize>)> {
     ))
 }
 
+/// The lines of `inner`, the text inside a quoted paragraph's double quotes, as
+/// Asciidoctor reads them: without comment lines or trailing whitespace.
+///
+/// The first line follows the opening quote, so it is never a comment line, and
+/// whitespace at the end of the last line precedes the closing quote, so it is
+/// kept.
+fn quoted_lines(inner: &str) -> Vec<&str> {
+    let (above, last) = match inner.rsplit_once('\n') {
+        Some((above, last)) => (Some(above), last),
+        None => (None, inner),
+    };
+
+    above
+        .into_iter()
+        .flat_map(|above| above.split('\n'))
+        .enumerate()
+        .filter(|(index, line)| *index == 0 || !is_comment_line(line))
+        .map(|(_, line)| line.trim_end())
+        .chain([last])
+        .collect()
+}
+
 /// Returns `true` if `source` begins a blockquote that is recognized by its
 /// text alone: a Markdown-style blockquote or a quoted paragraph.
 pub(crate) fn starts_unstyled_quote(
@@ -1402,6 +1424,29 @@ mod tests {
             let block = parse_one(source);
             let quote = as_quote(&block);
             assert_eq!(quote.content().unwrap().rendered(), "Be brief.");
+            assert_eq!(quote.attribution(), Some("Ann"), "{source:?}");
+        }
+    }
+
+    #[test]
+    fn quoted_paragraph_drops_comment_lines_in_quoted_text() {
+        // Every expected value is Asciidoctor 2.0.26's.
+        for (source, expected) in [
+            ("\"a\n// c\nb\"\n-- Ann", "a\nb"),
+            ("\"a\n// c\n// d\nb\n//\ne\"\n-- Ann", "a\nb\ne"),
+            ("\"a\r\n// c\r\nb\"\r\n-- Ann\r\n", "a\nb"),
+            // A comment line doesn't end the quoted text, even if it ends with
+            // a quote.
+            ("\"a\n// c\"\nb\"\n-- Ann", "a\nb"),
+            // Three slashes don't make a comment line, and nor do two that
+            // follow the opening quote.
+            ("\"a\n/// c\nb\"\n-- Ann", "a\n/// c\nb"),
+            ("\"// a\nb\"\n-- Ann", "// a\nb"),
+            ("\"a  \nb \"\n-- Ann", "a\nb "),
+        ] {
+            let block = parse_one(source);
+            let quote = as_quote(&block);
+            assert_eq!(quote.content().unwrap().rendered(), expected, "{source:?}");
             assert_eq!(quote.attribution(), Some("Ann"), "{source:?}");
         }
     }
