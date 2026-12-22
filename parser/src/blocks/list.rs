@@ -1169,22 +1169,21 @@ mod tests {
     }
 
     #[test]
-    fn block_metadata_on_a_subsequent_item_is_captured() {
+    fn block_metadata_before_a_subsequent_item_is_dropped() {
         // A block anchor and attribute list written directly before a later
-        // item (no intervening blank line) keep the item in this list and
-        // attach to it, rather than being dropped or splitting the list.
+        // item (no intervening blank line) keep the item in this list, rather
+        // than splitting it. They are the last lines of the item above, though,
+        // where they decorate nothing, so neither item carries them (as in
+        // Asciidoctor 2.0.26).
         let list = list_parse("* one\n[[second]]\n[.special]\n* two").unwrap();
 
         let items: Vec<_> = list.item.child_blocks().collect();
         assert_eq!(items.len(), 2);
 
-        // The metadata attaches to the second item.
-        assert_eq!(items[1].anchor().unwrap().data(), "second");
-        assert_eq!(items[1].attrlist().unwrap().roles(), vec!["special"]);
-
-        // The first item carries none of it.
-        assert!(items[0].anchor().is_none());
-        assert!(items[0].attrlist().is_none());
+        for item in items {
+            assert!(item.anchor().is_none());
+            assert!(item.attrlist().is_none());
+        }
     }
 
     #[test]

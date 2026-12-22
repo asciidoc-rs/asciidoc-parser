@@ -126,6 +126,7 @@ impl<'src> SimpleBlock<'src> {
             false,
             parser,
             &[],
+            None,
         )?;
 
         // A paragraph carrying a captionable block style (e.g. `[example]`) is
@@ -170,17 +171,25 @@ impl<'src> SimpleBlock<'src> {
         is_continuation: bool,
     ) -> Option<MatchedItem<'src, Self>> {
         if let Some(parent_list_markers) = parent_list_markers {
-            Self::parse_for_list_item(metadata, parser, is_continuation, parent_list_markers)
+            Self::parse_for_list_item(metadata, parser, is_continuation, parent_list_markers, None)
         } else {
             Self::parse(metadata, parser)
         }
     }
 
+    /// Parse a simple block inside a list item, which may be the item's own
+    /// text (`metadata.follows_marker` is then a list marker).
+    ///
+    /// `resume_text_at` is set for an item's own text when the item folds
+    /// block metadata below its marker line into that text: the text then
+    /// resumes at `resume_text_at`, below the metadata lines. See
+    /// `LeadingMetadata` in `list_item.rs`.
     pub(crate) fn parse_for_list_item(
         metadata: &BlockMetadata<'src>,
         parser: &mut Parser,
         is_continuation: bool,
         parent_list_markers: &[ListItemMarker<'src>],
+        resume_text_at: Option<Span<'src>>,
     ) -> Option<MatchedItem<'src, Self>> {
         let MatchedItem {
             item: (content, style, substitution_group),
@@ -195,6 +204,7 @@ impl<'src> SimpleBlock<'src> {
             false,
             parser,
             parent_list_markers,
+            resume_text_at,
         )?;
 
         // A paragraph carrying a captionable block style (e.g. `[example]`) is
@@ -246,6 +256,7 @@ impl<'src> SimpleBlock<'src> {
             false,
             parser,
             &[],
+            None,
         )?;
 
         // A paragraph carrying a captionable block style (e.g. `[example]`) is
@@ -301,6 +312,7 @@ impl<'src> SimpleBlock<'src> {
             true,
             parser,
             &[],
+            None,
         )
         .map(
             |MatchedItem {
@@ -336,6 +348,7 @@ impl<'src> SimpleBlock<'src> {
             false,
             parser,
             &[],
+            None,
         )?;
 
         let source = content.original();
@@ -398,6 +411,11 @@ impl<'src> SimpleBlock<'src> {
 /// Asciidoctor's `read_paragraph_lines` reads an indented block directly below
 /// a block attached to a list item (see
 /// [`SimpleBlock::parse_below_list_item_block`]).
+///
+/// `resume_text_at` is for a list item's own text whose marker line is
+/// directly above block metadata that the item folds into that text: the
+/// text skips the metadata lines and resumes at `resume_text_at` (see
+/// [`SimpleBlock::parse_for_list_item`]).
 #[allow(clippy::too_many_arguments)]
 fn parse_lines<'src>(
     source: Span<'src>,
@@ -409,6 +427,7 @@ fn parse_lines<'src>(
     break_at_list: bool,
     parser: &Parser,
     parent_list_markers: &[ListItemMarker<'src>],
+    mut resume_text_at: Option<Span<'src>>,
 ) -> Option<MatchedItem<'src, (Content<'src>, SimpleBlockStyle, SubstitutionGroup)>> {
     let source_after_whitespace = source.discard_whitespace();
     let first_line_indent = source_after_whitespace.col() - 1;
@@ -514,6 +533,10 @@ fn parse_lines<'src>(
     let mut next = source;
     let mut filtered_lines: Vec<&'src str> = vec![];
 
+    // `true` while the next line is the first of a list item's text below the
+    // metadata that `resume_text_at` skips.
+    let mut resumes_text = false;
+
     // Source span of each surviving line, kept in lockstep with
     // `filtered_lines` so the attribute-references substitution can locate
     // an `attribute-missing=warn` warning at the precise source offset of
@@ -572,7 +595,7 @@ fn parse_lines<'src>(
         // "shouldn't" be encountered on the first line (we shouldn't be calling
         // `SimpleBlock::parse` in these conditions), but in case it is, we
         // simply ignore them on the first line.
-        if !filtered_lines.is_empty() {
+        if !filtered_lines.is_empty() && !std::mem::take(&mut resumes_text) {
             // The first line below a description-list item's own text (past
             // any comment lines) may start a block of its own, or carry a
             // title that Asciidoctor drops; see
@@ -663,6 +686,17 @@ fn parse_lines<'src>(
             // content model does, so an attribute list, an anchor, or a
             // delimiter line is kept.
             if !reads_verbatim && interrupts_paragraph(&line) {
+                // The block metadata below a list item's marker line, which the
+                // item folds into its text, is skipped like a comment line.
+                // Its first line is text, whatever it holds (even a `+`).
+                if let Some(text_start) = resume_text_at.take()
+                    && filtered_lines.len() == 1
+                {
+                    next = text_start;
+                    resumes_text = true;
+                    continue;
+                }
+
                 break;
             }
         }
@@ -889,7 +923,7 @@ fn base_substitution_group(style: SimpleBlockStyle) -> SubstitutionGroup {
 /// resets an unrecognized style, so an indented paragraph carrying one is a
 /// literal paragraph, and an indented `[normal]` paragraph loses its common
 /// indentation.
-fn is_styled_paragraph_style(style: &str) -> bool {
+pub(crate) fn is_styled_paragraph_style(style: &str) -> bool {
     matches!(
         style,
         "abstract"
@@ -1103,7 +1137,7 @@ fn is_block_macro_line(line: Span<'_>) -> bool {
 }
 
 /// Reports whether `line` is a line comment (`//`, but not `///`).
-fn is_comment_line(line: &str) -> bool {
+pub(crate) fn is_comment_line(line: &str) -> bool {
     line.starts_with("//") && !line.starts_with("///")
 }
 
