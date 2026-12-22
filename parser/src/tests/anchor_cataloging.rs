@@ -861,6 +861,28 @@ mod block_anchor_line_in_a_list_item {
     }
 
     #[test]
+    fn heading_the_items_lines_below_an_anchor_on_the_marker_line() {
+        // The marker line's anchor is rendered but, not leading the text, not
+        // cataloged; the folded text's anchor is. Skipping the metadata lines
+        // must not shift either one's place in the text.
+        let doc = assert_catalog(
+            "* a [[bad]]\n[[meta]]\nb\n\n<<bad>>",
+            &["meta"],
+            &[unresolved("bad")],
+        );
+        assert_renders(&doc, &["bad"]);
+
+        for source in [
+            "* a [[bad]]\n[[meta]]\nb [[ok]]\n\n<<bad>> <<ok>>",
+            "* a [[bad]]\n[[meta]]\n+\nb [[ok]]\n\n<<bad>> <<ok>>",
+            "* a [[bad]]\n// c\n[[meta]]\n// d\nb [[ok]]\n\n<<bad>> <<ok>>",
+        ] {
+            let doc = assert_catalog(source, &["meta", "ok"], &[unresolved("bad")]);
+            assert_renders(&doc, &["bad", "ok"]);
+        }
+    }
+
+    #[test]
     fn heading_the_items_lines_with_no_id() {
         let doc = assert_catalog("* a\n[.r]\nb", &[], &[]);
         assert_eq!(first_item_texts(&doc), ["a\nb"]);
