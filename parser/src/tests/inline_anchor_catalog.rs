@@ -240,6 +240,44 @@ const CASES: &[(&str, &str, &str)] = &[
         "[x]",
     ),
     ("cell-start-styled", "|===\n|*[[x,LBL]]*x\n|===", "[x]"),
+    ("cell-verse-start", "|===\nv|[[x,LBL]]cell\n|===", "LBL"),
+    // The scan reads the source, so an anchor with no node of its own is
+    // cataloged too: one in a paragraph whose macros substitution is off. (One
+    // inside a passthrough is not, a deliberate divergence: see
+    // `anchor_cataloging::deliberate_divergence`.)
+    ("subs-no-macros", "[subs=-macros]\npara [[x,LBL]]", "LBL"),
+    (
+        "subs-none",
+        "[subs=none]\npara [[x,L & *b*]]",
+        "L &amp; <strong>b</strong>",
+    ),
+    // `LeadingInlineAnchorRx` takes no space before the `]]`, so a leading
+    // anchor's reference text keeps its trailing one, where a paragraph's
+    // drops it.
+    ("ulist-start-trailing-space", "* [[x,LBL ]]item", "LBL "),
+    (
+        "cell-start-trailing-space",
+        "|===\n|[[x,LBL ]]cell\n|===",
+        "LBL ",
+    ),
+    ("dlist-term-trailing-space", "[[x,LBL ]]term:: d", "LBL "),
+    ("para-trailing-space", "para [[x,LBL ]] y", "LBL"),
+    ("ulist-start-empty-reftext", ":e:\n\n* [[x,{e}]]i", ""),
+    // The scan consumes the `]` before `[[x,First]]`, so it catalogs the
+    // second anchor with that id, on its line or the next.
+    ("repeated-id", "para [[a]][[x,First]] [[x,LBL]]", "LBL"),
+    (
+        "repeated-id-next-line",
+        "para [[a]][[x,First]]\nline [[x,LBL]]",
+        "LBL",
+    ),
+    // The reference text takes only the reference-text substitutions.
+    (
+        "reftext-macro",
+        "para [[x,see image:t.png[T] there]] y",
+        "see image:t.png[T] there",
+    ),
+    ("reftext-pass", "para [[x,+a+]] y", "+a+"),
 ];
 
 #[test]
@@ -313,6 +351,12 @@ fn two_cataloged_anchors_are_still_a_duplicate() {
         reftext_and_warnings("para [[x,P]]\n\n[[x,T]]term:: d\n\nsee <<x>>\n"),
         (Some("P".to_string()), vec![duplicate_id()])
     );
+
+    // An anchor with no node of its own is one of them.
+    assert_eq!(
+        reftext_and_warnings("[subs=-macros]\npara [[x,P]]\n\npara [[x,Q]]\n\nsee <<x>>\n"),
+        (Some("P".to_string()), vec![duplicate_id()])
+    );
 }
 
 #[test]
@@ -323,6 +367,8 @@ fn a_reference_to_an_uncataloged_anchor_is_a_possible_invalid_reference() {
         "* a [[x,L]]\n* b [[x,M]]\n\nsee <<x>>\n",
         "anchor:x[T]term:: d\n\nsee <<x>>\n",
         "para [#x]#S#\n\nsee <<x>>\n",
+        // A shorthand whose reference text substitutes to nothing is skipped.
+        ":e:\n\npara [[x,{e}]] y\n\nsee <<x>>\n",
     ] {
         assert_eq!(
             reftext_and_warnings(source),
@@ -376,4 +422,50 @@ fn a_paragraph_of_many_anchors_catalogs_them_in_linear_time() {
         assert_eq!(doc.catalog().ids().count(), n);
         time
     });
+}
+
+#[test]
+fn a_missing_attribute_in_a_reference_text_is_reported_where_asciidoctor_reports_it() {
+    // Asciidoctor 2.0.26 substitutes the reference text's attributes as it
+    // catalogs the anchor, and again as it substitutes the paragraph, so with
+    // `attribute-missing=warn` it logs `skipping reference to missing
+    // attribute: nope` twice for the anchor. `<<x>>` renders `L {nope}`.
+    let (reftext, warnings) =
+        reftext_and_warnings(":attribute-missing: warn\n\npara [[x,L {nope}]]\n\nsee <<x>>\n");
+
+    assert_eq!(reftext.as_deref(), Some("L {nope}"));
+    assert_eq!(
+        warnings,
+        vec![
+            WarningKind::SkippingReferenceToMissingAttribute {
+                name: "nope".to_string()
+            };
+            2
+        ]
+    );
+}
+
+#[test]
+fn a_reference_text_takes_a_counters_value_from_before_the_content() {
+    // Asciidoctor 2.0.26 catalogs a paragraph's anchors, and a list item's
+    // leading one, as it reads them, before it substitutes the text, so a
+    // counter the text advances shows its earlier value: `<<x>>` renders `4`
+    // for each of these.
+    for source in [
+        ":n: 4\n\npara [[x,{n}]] {counter:n}\n\n<<x>>\n",
+        ":n: 4\n\npara {counter:n} [[x,{n}]]\n\n<<x>>\n",
+        ":n: 4\n\n* [[x,{n}]]item {counter:n}\n\n<<x>>\n",
+        ":n: 4\n\n[[x,{n}]]term {counter:n}:: d\n\n<<x>>\n",
+        ":n: 4\n\n|===\n|[[x,{n}]]a {counter:n}\n|===\n\n<<x>>\n",
+        // A header cell's anchor is cataloged once the rest of the table has
+        // been read, but its reference text is still the counter's value
+        // before the body's cells advance it.
+        ":n: 4\n\n[%header]\n|===\n|[[x,{n}]]h\n|b {counter:n}\n|===\n\n<<x>>\n",
+    ] {
+        assert_eq!(
+            reftext_and_warnings(source),
+            (Some("4".to_string()), vec![]),
+            "{source:?}"
+        );
+    }
 }

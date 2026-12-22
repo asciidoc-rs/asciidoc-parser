@@ -13,12 +13,7 @@
 //! It is what lets
 //! [`build_match_string`](super::quotes::build_match_string) lay such a run
 //! down as one exact piece per line, so that every node built from the run has
-//! an honest `location` of its own, rather than the run's whole span. And it is
-//! what lets [`SpelledAnchors`] say where in the source each anchor a
-//! content's text spells is written, so that a tree anchor can be matched to
-//! the one written where it is located.
-//!
-//! [`SpelledAnchors`]: super::macros::anchors::SpelledAnchors
+//! an honest `location` of its own, rather than the run's whole span.
 
 use std::ops::Range;
 
@@ -115,7 +110,7 @@ pub(super) fn line_up(text: &str, source: &str) -> Option<Vec<Line>> {
 /// the end of the line before it and the offset just past one to the start of
 /// the line after it. The source that lies between two lines is therefore
 /// part of a range that covers the line feed, and of no range that does not.
-pub(super) fn source_offset(lines: &[Line], offset: usize) -> usize {
+fn source_offset(lines: &[Line], offset: usize) -> usize {
     let index = lines.partition_point(|line| line.text + line.len < offset);
 
     lines.get(index).or(lines.last()).map_or(0, |line| {

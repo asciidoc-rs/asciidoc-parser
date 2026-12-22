@@ -389,9 +389,17 @@ mod attribute_reference {
     fn beside_the_same_anchor_with_other_reference_text() {
         // Which of the two is cataloged shows in its reference text: the one
         // written out, wherever the reference falls.
+        //
+        // That holds in a text that is not its source verbatim too, of one line
+        // or more (a comment line dropped from the paragraph, an indent lost),
+        // as it does in Asciidoctor 2.0.26: the anchors cataloged are read from
+        // the text before any substitution, not matched to the tree's.
         for source in [
             ":a: [[x,Wrong]]v\n\nb {a} [[x,Right]]\n\n<<x>>",
             ":a: [[x,Wrong]]v\n\nb [[x,Right]] {a}\n\n<<x>>",
+            ":a: [[x,Wrong]]v\n\na {a} [[x,Right]]\n// c\nb\n\n<<x>>",
+            ":a: [[x,Wrong]]v\n\na {a} [[x,Right]]\n// c\n\n<<x>>",
+            ":a: [[x,Wrong]]v\n\n[normal]\n  a {a} [[x,Right]]\n\n<<x>>",
         ] {
             let doc = assert_catalog(source, &["x"], &[]);
             assert_eq!(reftext(&doc, "x"), Some("Right"), "{source:?}");
@@ -704,32 +712,6 @@ mod deliberate_divergence {
                 Some("Right"),
                 "reference text for {source:?}"
             );
-        }
-    }
-}
-
-/// Where this crate does not yet match Asciidoctor. The value pinned here is
-/// the crate's own, not Asciidoctor's, so that a change to it shows.
-mod known_gap {
-    use super::*;
-
-    #[test]
-    fn reference_ahead_of_the_same_anchor_in_one_line_not_verbatim() {
-        // A text of one line that is not its source's own (its source runs on
-        // over a comment line below it, or it lost its indent) does not line
-        // up with its source, so its nodes are located only at the whole
-        // content. Its anchors are then matched to the ones it spells by id,
-        // in order, and the reference's anchor, coming first, is cataloged in
-        // place of the one written out, with its reference text. Asciidoctor
-        // catalogs `x` with `Right`, as this crate does once the text has a
-        // second line
-        // (`text_not_verbatim::reference_ahead_of_the_same_anchor_with_other_reference_text`).
-        for source in [
-            ":a: [[x,Wrong]]v\n\na {a} [[x,Right]]\n// c\n\n<<x>>",
-            ":a: [[x,Wrong]]v\n\n[normal]\n  a {a} [[x,Right]]\n\n<<x>>",
-        ] {
-            let doc = assert_catalog(source, &["x"], &[]);
-            assert_eq!(reftext(&doc, "x"), Some("Wrong"), "{source:?}");
         }
     }
 }
