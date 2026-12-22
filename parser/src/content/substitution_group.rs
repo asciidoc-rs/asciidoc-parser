@@ -3,7 +3,7 @@ use crate::{
     attributes::Attrlist,
     content::{
         Content, Passthrough, SubstitutionStep,
-        inline_builder::{CatalogedAnchors, leading_anchor, source_has_callouts},
+        inline_builder::{CatalogedAnchors, SpelledAnchors, leading_anchor, source_has_callouts},
     },
     document::RefType,
     inlines::InlineNode,
@@ -408,6 +408,17 @@ impl SubstitutionGroup {
         // README for why).
         let value = content.rendered.clone();
 
+        // The inline anchors that value spells, read before the build: an
+        // anchor is cataloged only if it is written in the content's own text,
+        // not if it reaches the tree through an attribute reference (see
+        // `SpelledAnchors`). A content that catalogs no anchor needs no scan.
+        let spelled = match cataloged {
+            CatalogedAnchors::Nothing => SpelledAnchors::default(),
+            CatalogedAnchors::All
+            | CatalogedAnchors::ListItemText { .. }
+            | CatalogedAnchors::Leading => SpelledAnchors::scan(&value, content.original()),
+        };
+
         {
             // Where this build's own diagnostics start — see
             // `Parser::drain_builder_diagnostics_since` for why a mark rather
@@ -517,6 +528,7 @@ impl SubstitutionGroup {
                 parser,
                 content.original(),
                 cataloged,
+                spelled,
             );
 
             // The callouts step's own registration, replayed the same way. It

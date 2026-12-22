@@ -14,7 +14,7 @@ use crate::{
     },
     content::{
         Content, SubstitutionGroup, SubstitutionStep,
-        inline_builder::{CatalogedAnchors, apply_ref_side_effects},
+        inline_builder::{CatalogedAnchors, SpelledAnchors, apply_ref_side_effects},
     },
     document::{FootnoteEntry, Header, InterpretedValue, TocConfig, TocMode},
     inlines::InlineNode,
@@ -1552,8 +1552,18 @@ fn build_psv_table<'src>(
     // the trees they kept. So where a header cell and the rest of the table
     // catalog the same ID, the rest of the table's is registered and the
     // header cell's is the duplicate.
+    //
+    // The anchors are read from the cell's source itself. Only one that starts
+    // the cell is registered, and its location starts where the source does
+    // however the cell's text was read, so it is found there.
     for (nodes, source) in &header_trees {
-        apply_ref_side_effects(nodes, parser, *source, CatalogedAnchors::Leading);
+        apply_ref_side_effects(
+            nodes,
+            parser,
+            *source,
+            CatalogedAnchors::Leading,
+            SpelledAnchors::scan(source.data(), *source),
+        );
     }
 
     (columns, rows)
