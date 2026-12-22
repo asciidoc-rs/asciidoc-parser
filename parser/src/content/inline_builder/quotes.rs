@@ -3474,8 +3474,8 @@ pub(super) fn slice_synthesized_run(
     let lined_up = run.len() > 1 || run.first().is_some_and(|piece| piece.exact);
 
     let source = lined_up.then(|| {
-        s_to_src(run, lo, Bias::Start).saturating_sub(base)
-            ..s_to_src(run, hi, Bias::End).saturating_sub(base)
+        let source = s_range_to_src(run, lo..hi);
+        source.start.saturating_sub(base)..source.end.saturating_sub(base)
     });
 
     SynthesizedSlice {
@@ -3580,11 +3580,10 @@ pub(super) fn source_slice_at<'src>(
     range: std::ops::Range<usize>,
     root: &mut SpanCursor<'src>,
 ) -> Span<'src> {
-    let start = s_to_src(pieces, range.start, Bias::Start);
-    let end = s_to_src(pieces, range.end, Bias::End);
+    let source = s_range_to_src(pieces, range);
 
     let base = root.base().byte_offset();
-    root.slice(start.saturating_sub(base)..end.saturating_sub(base))
+    root.slice(source.start.saturating_sub(base)..source.end.saturating_sub(base))
 }
 
 /// Maps each of `ranges` back to its source [`Span`] as [`source_slice`]
@@ -3600,13 +3599,25 @@ pub(super) fn source_slices<'src>(
     let src_ranges: Vec<_> = ranges
         .into_iter()
         .map(|range| {
-            let start = s_to_src(pieces, range.start, Bias::Start);
-            let end = s_to_src(pieces, range.end, Bias::End);
-            start.saturating_sub(base)..end.saturating_sub(base)
+            let source = s_range_to_src(pieces, range);
+            source.start.saturating_sub(base)..source.end.saturating_sub(base)
         })
         .collect();
 
     root.slice_many(&src_ranges)
+}
+
+/// Maps a match-string `range` back to an absolute source range: its start
+/// through [`s_to_src`] with [`Bias::Start`], its end with [`Bias::End`].
+///
+/// The start is clamped to the end, so the range is never inverted. Only an
+/// empty range could invert: a start at the end of a piece that an empty
+/// attribute reference follows skips past that reference's source (see
+/// [`s_to_src`]), while an end at the same offset stays before it.
+fn s_range_to_src(pieces: &[Piece], range: Range<usize>) -> Range<usize> {
+    let end = s_to_src(pieces, range.end, Bias::End);
+    let start = s_to_src(pieces, range.start, Bias::Start).min(end);
+    start..end
 }
 
 /// Which edge of a piece [`s_to_src`] falls back to when a boundary lands
@@ -3628,7 +3639,9 @@ fn s_to_src(pieces: &[Piece], x: usize, bias: Bias) -> usize {
     // than by walking the level from its first piece for every offset mapped.
     let first = pieces.partition_point(|piece| piece.s_start + piece.s_len < x);
 
-    for piece in pieces.get(first..).unwrap_or_default() {
+    let rest = pieces.get(first..).unwrap_or_default();
+
+    for (index, piece) in rest.iter().enumerate() {
         let p_start = piece.s_start;
         let p_end = piece.s_start + piece.s_len;
 
@@ -3661,6 +3674,26 @@ fn s_to_src(pieces: &[Piece], x: usize, bias: Bias) -> usize {
         // fallback, if there is none) lets that boundary resolve correctly
         // instead.
         if ((piece.synthesized && !piece.exact) || piece.atomic) && x == p_end {
+            continue;
+        }
+
+        // The *start* of a node at the end of a verbatim or `exact` piece
+        // belongs to the next piece when that one starts at the same offset
+        // in the match string but later in the source: source between them
+        // that contributed nothing to the match string, which an attribute
+        // reference that expanded to nothing leaves (it emits no node, so no
+        // piece). `[[x]]` in `a{empty}[[x]]` then starts at `[[`, not at
+        // `{empty}`. Elsewhere the two edges are the same source offset, so
+        // skipping would change nothing. An end at this offset stays here,
+        // so the node before ends before the reference; with no next piece
+        // there is nothing to skip to, so a trailing empty reference changes
+        // nothing.
+        if matches!(bias, Bias::Start)
+            && x == p_end
+            && rest.get(index + 1).is_some_and(|next| {
+                next.s_start == x && next.src_offset > piece.src_offset + piece.src_len
+            })
+        {
             continue;
         }
 
@@ -5310,6 +5343,52 @@ mod tests {
     }
 
     #[test]
+    fn a_node_right_after_an_attribute_reference_that_expands_to_nothing_starts_after_it() {
+        use crate::{
+            HasSpan, Parser,
+            blocks::{FindBlocks, IsBlock},
+        };
+
+        // Each paragraph's inline spans, through the real parse path.
+        fn spans(source: &str) -> Vec<String> {
+            let doc = Parser::default().parse(source);
+
+            doc.descendant_blocks()
+                .filter_map(|block| block.inlines().map(<[_]>::to_vec))
+                .flatten()
+                .map(|node| node.span().data().to_string())
+                .collect()
+        }
+
+        // The anchor starts at `[[`, not at `{empty}`: verbatim, lost-indent
+        // and trailing-comment paragraphs alike.
+        for source in [
+            "a{empty}[[x]]",
+            "[normal]\n  a{empty}[[x]]",
+            "a{empty}[[x]]\n// c",
+        ] {
+            assert_eq!(spans(source), ["a", "[[x]]"], "{source:?}");
+        }
+
+        // So do other macros, and nodes after several empty references.
+        assert_eq!(spans("a{empty}<<id>>"), ["a", "<<id>>"]);
+        assert_eq!(spans("a{empty}image:x.png[]"), ["a", "image:x.png[]"]);
+        assert_eq!(spans("a{empty}{empty}[[x]]"), ["a", "[[x]]"]);
+        assert_eq!(spans("a{empty}[[x]]{empty}[[y]]"), ["a", "[[x]]", "[[y]]"]);
+
+        // A span the quotes step recognizes was already right.
+        assert_eq!(spans("a{empty}*b*"), ["a", "*b*"]);
+
+        // A reference that expands to something keeps its own node.
+        assert_eq!(spans(":x: v\n\na{x}[[y]]"), ["a", "{x}", "[[y]]"]);
+
+        // A trailing empty reference has nothing after it to start.
+        for source in ["a{empty}", "a{empty}\n// c", "[normal]\n  a{empty}"] {
+            assert_eq!(spans(source), ["a"], "{source:?}");
+        }
+    }
+
+    #[test]
     fn s_to_src_guards_are_defensive() {
         use super::{Bias, Piece, s_to_src};
 
@@ -5446,6 +5525,62 @@ mod tests {
         assert_eq!(s_to_src(&pieces, 14, Bias::Start), 110);
         assert_eq!(s_to_src(&pieces, 14, Bias::End), 110);
         assert_eq!(s_to_src(&pieces, 16, Bias::Start), 112);
+    }
+
+    #[test]
+    fn s_to_src_starts_past_source_that_contributed_nothing() {
+        use super::{Bias, Piece, s_range_to_src, s_to_src};
+
+        // The level `a{empty}[[x]]` builds once its empty reference is gone:
+        // `a` and `[[x]]` meet at match offset 1, but `{empty}` lies between
+        // them in the source.
+        let a = Piece {
+            node_index: 0,
+            s_start: 0,
+            s_len: 1,
+            src_offset: 0,
+            src_len: 1,
+            atomic: false,
+            synthesized: false,
+            exact: false,
+        };
+        let anchor = Piece {
+            node_index: 1,
+            s_start: 1,
+            s_len: 5,
+            src_offset: 8,
+            src_len: 5,
+            ..a
+        };
+        let pieces = [a.clone(), anchor.clone()];
+
+        // A start there is the next piece's start; an end stays at `a`'s.
+        assert_eq!(s_to_src(&pieces, 1, Bias::Start), 8);
+        assert_eq!(s_to_src(&pieces, 1, Bias::End), 1);
+        assert_eq!(s_range_to_src(&pieces, 0..1), 0..1);
+        assert_eq!(s_range_to_src(&pieces, 1..6), 8..13);
+
+        // An empty range there is not inverted.
+        assert_eq!(s_range_to_src(&pieces, 1..1), 1..1);
+
+        // The same for one line of a run that lines up with its source.
+        let exact = Piece {
+            synthesized: true,
+            exact: true,
+            ..a.clone()
+        };
+        assert_eq!(s_to_src(&[exact, anchor.clone()], 1, Bias::Start), 8);
+
+        // Pieces whose sources meet are unchanged: the edges agree anyway.
+        let adjacent = Piece {
+            src_offset: 1,
+            ..anchor
+        };
+        assert_eq!(s_to_src(&[a.clone(), adjacent], 1, Bias::Start), 1);
+
+        // With nothing after (a trailing empty reference), a start stays.
+        assert_eq!(s_to_src(std::slice::from_ref(&a), 1, Bias::Start), 1);
+        assert_eq!(s_range_to_src(std::slice::from_ref(&a), 1..1), 1..1);
     }
 
     #[test]
