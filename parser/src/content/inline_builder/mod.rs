@@ -451,6 +451,7 @@ pub(crate) mod snapshot;
 #[cfg(test)]
 mod test_support;
 
+pub(crate) use attribute_refs::attribute_value_nodes;
 use attribute_refs::{SplicedSpecials, apply_attribute_references};
 use callouts::apply_callouts;
 pub(crate) use callouts::{apply_callout_side_effects, source_has_callouts};

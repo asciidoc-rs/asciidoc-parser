@@ -2,7 +2,7 @@ use self_cell::self_cell;
 
 use crate::{
     Parser, Span,
-    content::{Content, SubstitutionGroup},
+    content::{Content, SubstitutionGroup, inline_builder},
     inlines::InlineNode,
     strings::CowStr,
 };
@@ -66,6 +66,56 @@ impl OwnedContent {
 
             content
         })
+    }
+
+    /// Builds the content of `text`, the stored value of a document attribute.
+    ///
+    /// The value has already been substituted, so nothing in it is interpreted
+    /// again: its rendered form is `text` itself, and its inline tree is what
+    /// a reference to the attribute adds to the content that holds it.
+    pub(crate) fn attribute_value(text: String) -> Self {
+        Self::new(text, |text| {
+            let span = Span::new(text);
+            let mut content = Content::from_span(span);
+            content.set_inlines(inline_builder::attribute_value_nodes(text, span));
+            content
+        })
+    }
+
+    /// Builds the content of `text` with the substitutions of `group` applied,
+    /// leaving `parser` as it was: no counter advances, nothing is cataloged,
+    /// and no warning is recorded.
+    ///
+    /// This is for a caller that also applies `group` to the same text in the
+    /// document, where those effects and the locations of any warnings belong.
+    /// It must call this *first*, so that both see the same parser state.
+    pub(crate) fn preview(text: String, group: &SubstitutionGroup, parser: &Parser) -> Self {
+        let checkpoint = parser.look_ahead_checkpoint();
+        let diagnostics = parser.builder_diagnostics_len();
+
+        let owned = Self::new(text, |text| {
+            let span = Span::new(text);
+
+            let tree = inline_builder::build_for_group(
+                group,
+                CowStr::from(text.as_str()),
+                span,
+                parser,
+                None,
+            );
+
+            let rendered =
+                inline_builder::fold_html(&tree, &*parser.renderer, &parser.render_context());
+
+            let mut content = Content::from_span(span);
+            content.set_rendered(rendered);
+            content.set_inlines(tree);
+            content
+        });
+
+        let _ = parser.drain_builder_diagnostics_since(diagnostics);
+        parser.roll_back_look_ahead(checkpoint);
+        owned
     }
 
     /// Returns the content, borrowing the owned text.

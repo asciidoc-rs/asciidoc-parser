@@ -1,4 +1,7 @@
-use std::{borrow::Cow, sync::LazyLock};
+use std::{
+    borrow::Cow,
+    sync::{Arc, LazyLock},
+};
 
 use regex::Regex;
 
@@ -6,7 +9,7 @@ use crate::{
     HasSpan, Parser, Span,
     attributes::Attrlist,
     blocks::{ContentModel, IsBlock, IsBlockSealed},
-    content::{Content, SubstitutionGroup},
+    content::{Content, OwnedContent, SubstitutionGroup},
     parser::{preprocessor::ruby_to_i, remap_attr_name},
     span::MatchedItem,
     strings::CowStr,
@@ -33,12 +36,29 @@ use crate::{
 /// attribute. Since it lives between blocks, we treat it as though it was a
 /// block (and thus implement [`IsBlock`] on this type) even though is not
 /// technically a block.
-#[derive(Clone, Debug, Eq, Hash, PartialEq)]
+#[derive(Clone, Eq, Hash, PartialEq)]
 pub struct Attribute<'src> {
     name: Span<'src>,
     value_source: Option<Span<'src>>,
     value: InterpretedValue,
+
+    /// The value with its inline tree, for a value written as a `pass:` macro
+    /// with substitutions: the one kind of value whose string form can hold
+    /// markup that its text alone does not give back. `None` for any other.
+    value_content: Option<Arc<OwnedContent>>,
     source: Span<'src>,
+}
+
+impl std::fmt::Debug for Attribute<'_> {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        // `value_content` is left out: it repeats `value`.
+        f.debug_struct("Attribute")
+            .field("name", &self.name)
+            .field("value_source", &self.value_source)
+            .field("value", &self.value)
+            .field("source", &self.source)
+            .finish()
+    }
 }
 
 /// The syntax of an attribute entry, before its value is interpreted.
@@ -140,9 +160,9 @@ impl<'src> Attribute<'src> {
             after,
         } = AttributeEntrySyntax::parse(source)?;
 
-        let value = match value_source {
-            _ if unset => InterpretedValue::Unset,
-            None => InterpretedValue::Set,
+        let (value, value_content) = match value_source {
+            _ if unset => (InterpretedValue::Unset, None),
+            None => (InterpretedValue::Set, None),
             Some(raw_value) => InterpretedValue::from_raw_value(&name, &raw_value, parser),
         };
 
@@ -152,6 +172,7 @@ impl<'src> Attribute<'src> {
                 name,
                 value_source,
                 value,
+                value_content,
                 source: source.trim_trailing_whitespace(),
             },
             after,
@@ -191,6 +212,12 @@ impl<'src> Attribute<'src> {
     /// computed from that text and not from a substituted one.
     pub fn value(&self) -> &InterpretedValue {
         &self.value
+    }
+
+    /// The value with its inline tree, if the entry's value is a `pass:` macro
+    /// with substitutions.
+    pub(crate) fn value_content(&self) -> Option<&Arc<OwnedContent>> {
+        self.value_content.as_ref()
     }
 
     /// The signed change in `leveloffset` this entry makes, if it assigns a
@@ -316,7 +343,13 @@ impl std::fmt::Debug for InterpretedValue {
 }
 
 impl InterpretedValue {
-    fn from_raw_value(name: &Span<'_>, raw_value: &Span<'_>, parser: &Parser) -> Self {
+    /// Interprets the raw value of the attribute entry for `name`. The second
+    /// item is [`Attribute::value_content`].
+    fn from_raw_value(
+        name: &Span<'_>,
+        raw_value: &Span<'_>,
+        parser: &Parser,
+    ) -> (Self, Option<Arc<OwnedContent>>) {
         // A relative `leveloffset` is resolved from its value as written, and
         // Asciidoctor never substitutes that value (see
         // [`Attribute::relative_leveloffset`]). Leaving it alone here is what
@@ -325,7 +358,8 @@ impl InterpretedValue {
         // reported.
         if is_relative_leveloffset(name.data(), raw_value.data()) {
             let folded = fold_continuation_value(raw_value.data());
-            return InterpretedValue::Value(folded.unwrap_or_else(|| raw_value.data().to_owned()));
+            let value = folded.unwrap_or_else(|| raw_value.data().to_owned());
+            return (InterpretedValue::Value(value), None);
         }
 
         let mut content = Content::from_span(*raw_value);
@@ -354,13 +388,16 @@ impl InterpretedValue {
             let inner_match = captures.get(2).unwrap();
             let inner = inner_match.as_str();
 
-            let rendered = match captures.get(1).map(|m| m.as_str()) {
+            let (rendered, value_content) = match captures.get(1).map(|m| m.as_str()) {
                 // `pass:[…]` with no substitution list keeps its content
                 // verbatim.
-                None => inner.to_string(),
+                None => (inner.to_string(), None),
 
                 Some(subs) => {
                     let (group, _invalid) = SubstitutionGroup::from_custom_string(None, subs);
+
+                    let value_content = OwnedContent::preview(inner.to_owned(), &group, parser);
+
                     let mut inner_content = if folded.is_none() {
                         Content::from_span(raw_value.slice(inner_match.range()))
                     } else {
@@ -369,16 +406,23 @@ impl InterpretedValue {
                         content
                     };
                     group.apply_without_ids(&mut inner_content, parser, None);
-                    inner_content.rendered().to_string()
+
+                    (
+                        inner_content.rendered().to_string(),
+                        Some(Arc::new(value_content)),
+                    )
                 }
             };
 
-            return InterpretedValue::Value(rendered);
+            return (InterpretedValue::Value(rendered), value_content);
         }
 
         SubstitutionGroup::Header.apply_without_ids(&mut content, parser, None);
 
-        InterpretedValue::Value(content.rendered.into_string())
+        (
+            InterpretedValue::Value(content.rendered.into_string()),
+            None,
+        )
     }
 
     /// Returns the textual value, or `None` when there is none: a value-less
