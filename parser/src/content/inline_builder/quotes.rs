@@ -1057,9 +1057,10 @@ pub(super) struct Piece {
     /// location, and [`s_to_src`] falls back to the piece's whole node span
     /// (its coarse fallback) rather than a proportional one.
     ///
-    /// The exception is a multi-line run that lines up with its source line by
-    /// line (see [`line_map`]): a CRLF source, or lines that
-    /// lost a comment line or their indent. Such a run is laid down as one
+    /// The exception is a run that lines up with its source line by line (see
+    /// [`line_map`]): a CRLF source, lines that lost a comment line or their
+    /// indent, or a single line that lost its indent or whose source runs on
+    /// over a comment line below it. Such a run is laid down as one
     /// [`exact`](Self::exact) piece per line, with a one-byte piece for each
     /// line feed between them, so its boundaries do map back honestly. Each of
     /// those pieces is still `synthesized`, as its node is.
@@ -1731,8 +1732,8 @@ pub(super) fn build_match_string(
                 // own): still splittable for matching purposes, but any
                 // resulting node falls back to this node's whole `location`
                 // (its coarse fallback) rather than a proportional slice of it
-                // — unless the run is several lines that line up with their
-                // source, which maps back line by line.
+                // — unless the run's lines line up with their source's, which
+                // maps it back line by line.
                 s.push_str(value);
 
                 match line_map::line_up(value, location.data()) {
@@ -1897,8 +1898,10 @@ pub(super) fn build_match_string(
 /// [`line_map::line_up`]): one [`exact`](Piece::exact) piece per line, and
 /// between each two a one-byte piece for the line feed, covering the source
 /// that lies between the two lines (a carriage return, a dropped line, an
-/// indent). An empty line, which only the first and the last can be, has no
-/// piece of its own: the line feed beside it already maps its one offset.
+/// indent). An empty line, which only the first and the last of several can
+/// be, has no piece of its own: the line feed beside it already maps its one
+/// offset. A run of one line is never empty (an empty text does not line up),
+/// so it is laid down as that line's one piece.
 fn push_line_pieces(
     pieces: &mut Vec<Piece>,
     node_index: usize,
@@ -3420,8 +3423,8 @@ pub(super) struct SynthesizedSlice {
     pub(super) value: Range<usize>,
 
     /// The part of the run's `location` the node is located at, for a run laid
-    /// down line by line; `None` for a run laid down as one piece, whose node
-    /// keeps the whole `location`.
+    /// down line by line; `None` for a run that does not line up, laid down as
+    /// one piece, whose node keeps the whole `location`.
     pub(super) source: Option<Range<usize>>,
 
     /// The index of the first piece past the run's own, where the caller
@@ -3434,13 +3437,15 @@ pub(super) struct SynthesizedSlice {
 /// `location`, covers.
 ///
 /// No `'src` slice exists for a synthesized run's bytes, so the node slices
-/// the run's *value* rather than its location. A run laid down as one piece
-/// keeps its whole `location` as the slice's coarse fallback span — the same
-/// policy `split_attribute_value` already applies to every fragment of an
-/// expanded value. A run laid down line by line ([`push_line_pieces`]) maps
-/// the slice back through its own pieces instead, so the slice's location is
-/// the source it was read from. The caller slices `location` itself, through
-/// the cursor it keeps for a run sliced at many ascending places.
+/// the run's *value* rather than its location. A run that does not line up,
+/// laid down as one piece, keeps its whole `location` as the slice's coarse
+/// fallback span — the same policy `split_attribute_value` already applies to
+/// every fragment of an expanded value. A run laid down line by line
+/// ([`push_line_pieces`]), even a single line laid down as its one
+/// [`exact`](Piece::exact) piece, maps the slice back through its own pieces
+/// instead, so the slice's location is the source it was read from. The
+/// caller slices `location` itself, through the cursor it keeps for a run
+/// sliced at many ascending places.
 ///
 /// A caller emits no node for a slice whose value range overruns the value,
 /// which only a hand-built level can hold.
@@ -3464,7 +3469,11 @@ pub(super) fn slice_synthesized_run(
     let hi = range.end.min(run_end);
     let base = location.byte_offset();
 
-    let source = (run.len() > 1).then(|| {
+    // Laid down line by line: as several pieces, or as the one `exact` piece
+    // of a single line.
+    let lined_up = run.len() > 1 || run.first().is_some_and(|piece| piece.exact);
+
+    let source = lined_up.then(|| {
         s_to_src(run, lo, Bias::Start).saturating_sub(base)
             ..s_to_src(run, hi, Bias::End).saturating_sub(base)
     });
@@ -5253,6 +5262,46 @@ mod tests {
         let root = Span::new("{x}");
         let seed = vec![InlineNode::Text {
             value: CowStr::from("a *b*\nc".to_string()),
+            location: root,
+        }];
+
+        let nodes = apply_quotes(seed, root, &Parser::default(), &mut None);
+        assert!(nodes.iter().all(|node| node.span() == root));
+    }
+
+    #[test]
+    fn a_seed_of_one_line_that_lines_up_with_its_source_locates_each_node() {
+        use super::apply_quotes;
+        use crate::Parser;
+
+        // What a paragraph of one line hands the builder when it lost its
+        // indent, or when its source runs on over a comment line below it.
+        for root in ["  a *b* c", "a *b* c\r\n// x"] {
+            let root = Span::new(root);
+            let seed = vec![InlineNode::Text {
+                value: CowStr::from("a *b* c".to_string()),
+                location: root,
+            }];
+
+            let nodes = apply_quotes(seed, root, &Parser::default(), &mut None);
+
+            assert_eq!(
+                fold_html(&nodes, &HtmlInlineRenderer {}),
+                "a <strong>b</strong> c"
+            );
+
+            // Each node is located where it was read, not at the whole seed.
+            let spans: Vec<&str> = nodes.iter().map(|node| node.span().data()).collect();
+            assert_eq!(spans, ["a ", "*b*", " c"], "{root:?}");
+
+            let strong = assert_styled(&nodes[1], StyleVariant::Strong, SpanForm::Constrained);
+            assert_eq!(strong[0].span().data(), "b");
+        }
+
+        // One that does not line up keeps its whole span, as before.
+        let root = Span::new("{x}");
+        let seed = vec![InlineNode::Text {
+            value: CowStr::from("a *b* c".to_string()),
             location: root,
         }];
 

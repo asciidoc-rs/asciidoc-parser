@@ -567,8 +567,8 @@ fn span_identity(location: Span<'_>) -> (usize, usize) {
 /// each carrying the whole `location` as its coarse fallback span; a run is
 /// never emitted empty.
 ///
-/// A value of several lines that line up with their source (see
-/// [`line_map`]) has a source of its own line by line, so
+/// A value whose lines line up with its source's (see [`line_map`]), even a
+/// single line that lost its indent, has a source of its own line by line, so
 /// each run and special there carries the part of `location` it was read
 /// from instead, sliced through a [`SpanCursor`] since the parts ascend.
 fn split_synthesized<'src>(
@@ -903,6 +903,19 @@ mod tests {
                 location: location.slice(3..9),
             }
         );
+
+        // So does a value of a single line that lost its indent.
+        let location = Span::new("  a & b");
+
+        let text = InlineNode::Text {
+            value: CowStr::from("a & b".to_string()),
+            location,
+        };
+
+        let out = apply_special_characters(vec![text]);
+
+        let spans: Vec<&str> = out.iter().map(|node| node.span().data()).collect();
+        assert_eq!(spans, ["a ", "&", " b"]);
     }
 
     /// The frozen recording (see `parser/snapshots/README.md`) for `source`,

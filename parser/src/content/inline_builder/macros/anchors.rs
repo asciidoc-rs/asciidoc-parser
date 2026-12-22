@@ -210,21 +210,23 @@ static INLINE_ANCHOR_SCAN: LazyLock<Regex> = LazyLock::new(|| {
 ///   `x` with the reference text `Right`, as Asciidoctor does.
 /// - So it is when the text's lines line up with the source's, one by one (see
 ///   [`line_map`]): lines that lost a comment line between them, lines that
-///   lost their indent, or the lines of a CRLF source. The tree built from such
-///   a text locates each node on the source line it was read from, so each
-///   anchor the text spells is keyed by where that same mapping puts it. An
-///   anchor written on a dropped comment line is not in the text, so it is not
-///   spelled at all, as Asciidoctor does not scan that line either.
+///   lost their indent, the lines of a CRLF source, or a single line that lost
+///   its indent or whose source runs on over a comment line below it. The tree
+///   built from such a text locates each node on the source line it was read
+///   from, so each anchor the text spells is keyed by where that same mapping
+///   puts it. An anchor written on a dropped comment line is not in the text,
+///   so it is not spelled at all, as Asciidoctor does not scan that line
+///   either.
 /// - Otherwise every tree anchor is located at the whole content, which does
-///   not say where it came from: a text of one line that is not its source's
-///   own (one that lost its indent or an escape, or whose source runs on over a
-///   comment line below it), whose single line [`line_map`] does not line up.
+///   not say where it came from: a text whose lines are not its source's own,
+///   such as a table cell's that an escaped separator (`\|`) was unescaped in.
 ///   Then each tree anchor stands for the next anchor spelled with its id, in
 ///   order, and once those run out the rest are not registered. That still
-///   keeps `[[a]]x {a}` from registering `a` twice. But when a reference brings
-///   in an anchor with the same id as one spelled after it, it is the
-///   reference's anchor that is registered, which only a located text can tell
-///   apart.
+///   keeps `[[a]]x {a}` from registering `a` twice. When a reference brings in
+///   an anchor with the same id as one spelled after it, it is the reference's
+///   anchor that is registered, which only a located text can tell apart; but
+///   such a cell catalogs only the anchor that leads its source, which no
+///   reference can come ahead of.
 #[derive(Debug)]
 pub(crate) enum SpelledAnchors {
     /// A text whose tree locates its nodes where they were read: the id of
@@ -232,7 +234,8 @@ pub(crate) enum SpelledAnchors {
     /// source where the anchor starts.
     Located(HashMap<usize, String>),
 
-    /// Any other text: the number of anchors it spells with each id.
+    /// Any other text (a table cell with an escaped separator): the number of
+    /// anchors it spells with each id.
     Counted(HashMap<String, usize>),
 }
 
@@ -645,8 +648,8 @@ pub(super) fn find_anchor_matches<'src>(
 /// id text for that case too, unlike [`source_slice`], which would silently
 /// fall back to the enclosing synthesized run's *coarse* span
 /// for both the id and the node's `location`. Only `location` keeps that
-/// coarse fallback here (and not even it in a joined seed whose lines map
-/// back to their source one by one); the id text itself is always precise.
+/// coarse fallback here (and not even it in a seed whose lines map back to
+/// their source one by one); the id text itself is always precise.
 ///
 /// The optional reference text is captured as the node's `reftext` — a single
 /// [`Text`](InlineNode::Text) child — whenever it does not cross an atomic
@@ -2802,17 +2805,25 @@ mod tests {
             located("[[a]] anchor:b[]\nx [[a]]", source),
             [(0, "a"), (6, "b"), (31, "a")].map(|(at, id)| (at, id.to_owned()))
         );
+
+        // So does a single line that lost its indent, or whose source runs on
+        // over a comment line below it.
+        let source = Span::new("  x [[a]]");
+        assert_eq!(located("x [[a]]", source), [(4, "a".to_owned())]);
+
+        let source = Span::new("x [[a]]\n// [[c]]");
+        assert_eq!(located("x [[a]]", source), [(2, "a".to_owned())]);
     }
 
     #[test]
     fn spelled_anchors_counts_the_anchors_any_other_text_spells() {
-        // A text that is not its source's own and does not line up with it,
-        // such as a single line that lost its indent, says only how many
-        // times it spells each id.
-        let source = Span::new("  [[a]] anchor:b[] [[a]]");
+        // A text whose lines are not its source's own, such as a table cell's
+        // that an escaped separator was unescaped in, says only how many times
+        // it spells each id.
+        let source = Span::new("[[a]] anchor:b[] \\| [[a]]");
 
         let SpelledAnchors::Counted(counts) =
-            SpelledAnchors::scan("[[a]] anchor:b[] [[a]]", source)
+            SpelledAnchors::scan("[[a]] anchor:b[] | [[a]]", source)
         else {
             panic!("the text does not line up with its source");
         };

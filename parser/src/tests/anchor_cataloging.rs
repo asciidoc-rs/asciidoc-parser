@@ -415,16 +415,24 @@ mod attribute_reference {
 
 /// A content whose text is not a verbatim slice of its source: a paragraph or a
 /// list item's text that a comment line was dropped from, lines that lost
-/// their indent, or a CRLF source. Its lines still line up with its source's,
-/// and its nodes are located on the source line each was read from, so its
-/// anchors are matched to the ones its text spells by where they are written,
-/// as a verbatim text's are.
+/// their indent, or a CRLF source, and a content of one line that lost its
+/// indent or whose source runs on over a comment line below it. Its lines
+/// still line up with its source's, and its nodes are located on the source
+/// line each was read from, so its anchors are matched to the ones its text
+/// spells by where they are written, as a verbatim text's are.
 mod text_not_verbatim {
     use super::*;
 
     #[test]
     fn repeated_anchor() {
-        assert_catalog("a [[x]]\n// c\nb [[x]]", &["x"], &[duplicate("x")]);
+        for source in [
+            "a [[x]]\n// c\nb [[x]]",
+            // In one line.
+            "[normal]\n  a [[x]] b [[x]]",
+            "a [[x]] b [[x]]\n// c",
+        ] {
+            assert_catalog(source, &["x"], &[duplicate("x")]);
+        }
     }
 
     #[test]
@@ -474,6 +482,27 @@ mod text_not_verbatim {
     }
 
     #[test]
+    fn reference_ahead_of_the_same_anchor_in_one_line() {
+        // So it is in a text of a single line, which lines up with its source
+        // as well: the reference's anchor is located at the reference, and the
+        // one cataloged is the one written out.
+        for source in [
+            // A comment line below the line, which its source runs on over.
+            ":a: [[x,Wrong]]v\n\na {a} [[x,Right]]\n// c\n\n<<x>>",
+            ":a: [[x,Wrong]]v\r\n\r\na {a} [[x,Right]]\r\n// c\r\n\r\n<<x>>",
+            ":a: [[x,Wrong]]v\n\nNOTE: a {a} [[x,Right]]\n// c\n\n<<x>>",
+            // A line that lost its indent.
+            ":a: [[x,Wrong]]v\n\n[normal]\n  a {a} [[x,Right]]\n\n<<x>>",
+            // Behind special characters, or inside a span.
+            ":a: [[x,Wrong]]v\n\n[normal]\n  a < {a} & [[x,Right]]\n\n<<x>>",
+            ":a: [[x,Wrong]]v\n\n[normal]\n  *a {a}* [[x,Right]]\n\n<<x>>",
+        ] {
+            let doc = assert_catalog(source, &["x"], &[]);
+            assert_eq!(reftext(&doc, "x"), Some("Right"), "{source:?}");
+        }
+    }
+
+    #[test]
     fn reference_and_the_same_anchor_on_either_side_of_the_comment_line() {
         for source in [
             ":a: [[x,Wrong]]v\n\na {a}\n// c\n[[x,Right]] b\n\n<<x>>",
@@ -503,19 +532,25 @@ mod text_not_verbatim {
     }
 }
 
-/// A content of one line whose text is not its source's own: it lost its
-/// indent, or its source runs on over a comment line below it. Its one line
-/// does not line up with its source, so its anchors are located only at the
-/// whole content, and they are matched to the ones its text spells by id, in
-/// order (see `known_gap` for where that falls short).
-mod one_line_not_verbatim {
+/// A content whose text is not its source's lines at all: a table cell that an
+/// escaped separator (`\|`) was unescaped in. Its anchors are located only at
+/// the whole content, so they are matched to the ones its text spells by id,
+/// in order. A cell catalogs only the anchor that leads its source, which is
+/// the first one its text spells.
+mod text_not_lined_up {
     use super::*;
 
     #[test]
-    fn repeated_anchor() {
-        for source in ["[normal]\n  a [[x]] b [[x]]", "a [[x]] b [[x]]\n// c"] {
-            assert_catalog(source, &["x"], &[duplicate("x")]);
-        }
+    fn leading_anchor_beside_the_same_id_after_an_escaped_separator() {
+        let doc = assert_catalog("|===\n|[[x]]a \\| [[x]]b\n|===\n\n<<x>>", &["x"], &[]);
+        assert_renders(&doc, &["x", "x"]);
+
+        let doc = assert_catalog(
+            "|===\n|[[x,First]]a \\| [[x,Second]]b\n|===\n\n<<x>>",
+            &["x"],
+            &[],
+        );
+        assert_eq!(reftext(&doc, "x"), Some("First"));
     }
 }
 
@@ -704,32 +739,6 @@ mod deliberate_divergence {
                 Some("Right"),
                 "reference text for {source:?}"
             );
-        }
-    }
-}
-
-/// Where this crate does not yet match Asciidoctor. The value pinned here is
-/// the crate's own, not Asciidoctor's, so that a change to it shows.
-mod known_gap {
-    use super::*;
-
-    #[test]
-    fn reference_ahead_of_the_same_anchor_in_one_line_not_verbatim() {
-        // A text of one line that is not its source's own (its source runs on
-        // over a comment line below it, or it lost its indent) does not line
-        // up with its source, so its nodes are located only at the whole
-        // content. Its anchors are then matched to the ones it spells by id,
-        // in order, and the reference's anchor, coming first, is cataloged in
-        // place of the one written out, with its reference text. Asciidoctor
-        // catalogs `x` with `Right`, as this crate does once the text has a
-        // second line
-        // (`text_not_verbatim::reference_ahead_of_the_same_anchor_with_other_reference_text`).
-        for source in [
-            ":a: [[x,Wrong]]v\n\na {a} [[x,Right]]\n// c\n\n<<x>>",
-            ":a: [[x,Wrong]]v\n\n[normal]\n  a {a} [[x,Right]]\n\n<<x>>",
-        ] {
-            let doc = assert_catalog(source, &["x"], &[]);
-            assert_eq!(reftext(&doc, "x"), Some("Wrong"), "{source:?}");
         }
     }
 }
