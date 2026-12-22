@@ -14,7 +14,7 @@ use crate::{
     content::AttributeMissing,
     document::{
         Attribute, Header, InterpretedValue, is_document_metadata_line,
-        metadata_line_block_style_is_discrete, title_marker,
+        resolved_metadata_line_block_style_is_discrete, title_marker,
     },
     parser::{
         DeferredWarning, Fidelity, IncludeContext, IncludeResolution, SourceLine, SourceMap,
@@ -309,7 +309,7 @@ impl<'p> HeaderTracker<'p> {
             }
         }
 
-        match self.phase.after_line(text) {
+        match self.phase.after_line(text, parser) {
             HeaderStep::To(phase) => self.phase = phase,
 
             HeaderStep::Assigned(phase) => {
@@ -434,7 +434,13 @@ enum HeaderStep {
 
 impl HeaderPhase {
     /// Where reading `text` leaves the header, from this phase.
-    fn after_line(self, text: &str) -> HeaderStep {
+    ///
+    /// `parser` holds the attributes in effect at `text`, against which the
+    /// attribute references in a block attribute line above the title are
+    /// resolved before its block style is read, as the header resolves them
+    /// (on a copy of it, so that a `{counter:…}` in the line does not
+    /// advance).
+    fn after_line(self, text: &str, parser: &Parser) -> HeaderStep {
         let line = HeaderLine::of(text);
 
         match self {
@@ -450,7 +456,10 @@ impl HeaderPhase {
 
                 if is_document_metadata_line(span) {
                     HeaderStep::To(Self::BeforeTitle {
-                        discrete: metadata_line_block_style_is_discrete(span).unwrap_or(discrete),
+                        discrete: resolved_metadata_line_block_style_is_discrete(
+                            span, &mut None, parser,
+                        )
+                        .unwrap_or(discrete),
                         block_title,
                     })
                 } else if block_title_text(span).is_some() {
@@ -6992,6 +7001,18 @@ mod tests {
                     "para | one",
                 ),
                 ("[discrete]\n= T\nifdef::authorcount[x]", "h1:T | x"),
+                ("[discrete]\npara\nifdef::authorcount[x]", "para\nx"),
+                // A style that an attribute reference gives is read as
+                // resolved, as the header reads it.
+                (
+                    ":s: discrete\n[{s}]\n= T\nifdef::authorcount[x]",
+                    "h1:T | x",
+                ),
+                (":s: float\n[{s}.r]\n= T\nifdef::authorcount[x]", "h1:T | x"),
+                (
+                    ":s: discrete\n[{s}]\npara\nifdef::authorcount[x]",
+                    "para\nx",
+                ),
                 (
                     ".Block\n= T\nifdef::authorcount[x]\n\nifdef::authorcount[y]",
                     "h1:T | y",
