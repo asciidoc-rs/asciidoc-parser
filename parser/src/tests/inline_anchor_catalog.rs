@@ -14,7 +14,7 @@
 
 use crate::{
     Parser,
-    blocks::{Block, FindBlocks, IsBlock},
+    blocks::{Block, BlockSelector, FindBlocks, IsBlock, TableCellContent},
     document::RefType,
     warnings::WarningKind,
 };
@@ -357,15 +357,30 @@ fn a_phrase_id_leaves_the_id_free_for_a_later_anchor() {
     );
 }
 
-/// Whether any block of `source` renders an anchor with the id `x`.
+/// Whether `source` renders an anchor with the id `x`, in a block or in a table
+/// cell's text, which no block holds.
 fn renders_an_anchor_for_x(source: &str) -> bool {
-    Parser::default()
-        .parse(source)
-        .descendant_blocks()
+    let doc = Parser::default().parse(source);
+    let is_anchor_for_x = |rendered: &str| rendered.contains("<a id=\"x\"></a>");
+
+    doc.find_blocks(&BlockSelector::new().traverse_documents(true))
         .any(|block| {
-            block
-                .rendered_content()
-                .is_some_and(|rendered| rendered.contains("<a id=\"x\"></a>"))
+            let cells = match block {
+                Block::Table(table) => table
+                    .header_row()
+                    .into_iter()
+                    .chain(table.body_rows())
+                    .chain(table.footer_row())
+                    .flat_map(|row| row.cells())
+                    .collect(),
+                _ => vec![],
+            };
+
+            block.rendered_content().is_some_and(is_anchor_for_x)
+                || cells.iter().any(|cell| match cell.content() {
+                    TableCellContent::Simple(content) => is_anchor_for_x(content.rendered()),
+                    TableCellContent::AsciiDoc(_) => false,
+                })
         })
 }
 
@@ -419,6 +434,10 @@ fn an_anchor_spelled_in_a_passthrough_is_not_cataloged() {
         assert_eq!(reftext_and_warnings(&source), unresolved, "{source:?}");
         assert!(!renders_an_anchor_for_x(&source), "{source:?}");
     }
+
+    // The table case's check reads the cell's text: a real anchor there is
+    // found.
+    assert!(renders_an_anchor_for_x("|===\n|a [[x,LBL]]b\n|==="));
 }
 
 #[test]
