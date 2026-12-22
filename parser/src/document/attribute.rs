@@ -396,20 +396,17 @@ impl InterpretedValue {
                 Some(subs) => {
                     let (group, _invalid) = SubstitutionGroup::from_custom_string(None, subs);
 
-                    let value_content = OwnedContent::preview(inner.to_owned(), &group, parser);
-
-                    let mut inner_content = if folded.is_none() {
-                        Content::from_span(raw_value.slice(inner_match.range()))
+                    let content = if folded.is_none() {
+                        let source = raw_value.slice(inner_match.range());
+                        OwnedContent::substituted_from(source, None, &group, parser)
                     } else {
-                        let mut content = Content::from_span(*raw_value);
-                        content.rendered = CowStr::from(inner.to_owned());
-                        content
+                        let value = Some(inner.to_owned());
+                        OwnedContent::substituted_from(*raw_value, value, &group, parser)
                     };
-                    group.apply_without_ids(&mut inner_content, parser, None);
 
                     (
-                        inner_content.rendered().to_string(),
-                        Some(Arc::new(value_content)),
+                        content.content().rendered_str().to_owned(),
+                        Some(Arc::new(content)),
                     )
                 }
             };

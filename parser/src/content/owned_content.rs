@@ -82,39 +82,43 @@ impl OwnedContent {
         })
     }
 
-    /// Builds the content of `text` with the substitutions of `group` applied,
-    /// leaving `parser` as it was: no counter advances, nothing is cataloged,
-    /// and no warning is recorded.
+    /// Applies the substitutions of `group` to `source`, a part of the
+    /// document, and keeps the result past the end of the parse step that asked
+    /// for it.
     ///
-    /// This is for a caller that also applies `group` to the same text in the
-    /// document, where those effects and the locations of any warnings belong.
-    /// It must call this *first*, so that both see the same parser state.
-    pub(crate) fn preview(text: String, group: &SubstitutionGroup, parser: &Parser) -> Self {
-        let checkpoint = parser.look_ahead_checkpoint();
-        let diagnostics = parser.builder_diagnostics_len();
+    /// `value` is the text to substitute, if that is not `source` as written
+    /// (see [`Content::rendered`]).
+    ///
+    /// This is [`apply_without_ids`](SubstitutionGroup::apply_without_ids) with
+    /// all its effects on `parser`. The warnings it records are located in the
+    /// document, although the nodes of the tree are located within the text of
+    /// `source`.
+    pub(crate) fn substituted_from(
+        source: Span<'_>,
+        value: Option<String>,
+        group: &SubstitutionGroup,
+        parser: &Parser,
+    ) -> Self {
+        let warnings_before = parser.substitution_warnings_len();
 
-        let owned = Self::new(text, |text| {
-            let span = Span::new(text);
+        let owned = Self::new(source.data().to_owned(), |text| {
+            let mut content = Content::from_span(Span::new(text));
 
-            let tree = inline_builder::build_for_group(
-                group,
-                CowStr::from(text.as_str()),
-                span,
-                parser,
-                None,
-            );
+            if let Some(value) = value {
+                content.rendered = CowStr::from(value);
+            }
 
-            let rendered =
-                inline_builder::fold_html(&tree, &*parser.renderer, &parser.render_context());
-
-            let mut content = Content::from_span(span);
-            content.set_rendered(rendered);
-            content.set_inlines(tree);
+            group.apply_without_ids(&mut content, parser, None);
             content
         });
 
-        let _ = parser.drain_builder_diagnostics_since(diagnostics);
-        parser.roll_back_look_ahead(checkpoint);
+        // The substitutions saw the copied text as if it began at offset 0.
+        let mut warnings = parser.drain_substitution_warnings_since(warnings_before);
+        for warning in &mut warnings {
+            warning.offset += source.byte_offset();
+        }
+        parser.push_substitution_warnings(warnings);
+
         owned
     }
 

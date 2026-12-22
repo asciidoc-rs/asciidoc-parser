@@ -48,12 +48,17 @@ mod tests {
     #![allow(clippy::panic)]
     #![allow(clippy::unwrap_used)]
 
+    use std::sync::{
+        Arc,
+        atomic::{AtomicUsize, Ordering},
+    };
+
     use crate::{
-        Document, HasSpan, Parser,
+        Document, HasSpan, Parser, SafeMode,
         blocks::{Block, FindBlocks},
         content::inline_builder::fold_html,
         inlines::{CharRef, InlineNode},
-        parser::{HtmlInlineRenderer, ModificationContext},
+        parser::{HtmlInlineRenderer, ImageContext, ImageFileHandler, ModificationContext},
         warnings::WarningKind,
     };
 
@@ -281,9 +286,9 @@ mod tests {
     }
 
     #[test]
-    fn building_the_tree_has_no_side_effect() {
-        // The entry's value is substituted twice, for its text and for its
-        // tree; the document must see the effects of only one of them.
+    fn keeping_the_tree_has_no_side_effect() {
+        // Keeping the tree must leave the entry with the effects of one
+        // substitution of its value: one counter step, footnote and warning.
         let doc = parse(
             "= T\n:attribute-missing: warn\n:x: pass:a,m[{counter:n} {nope} footnote:[Note.] https://example.org[e]]\n\n{x} {counter:n} footnote:[Other.]",
         );
@@ -306,6 +311,55 @@ mod tests {
             .map(|w| w.location.data())
             .collect();
         assert_eq!(missing, ["{nope}"]);
+    }
+
+    #[test]
+    fn value_is_rendered_once() {
+        #[derive(Clone, Debug, Default)]
+        struct CountingHandler(Arc<AtomicUsize>);
+
+        impl ImageFileHandler for CountingHandler {
+            fn resolve_image(&self, _context: &ImageContext<'_>) -> Option<Vec<u8>> {
+                self.0.fetch_add(1, Ordering::Relaxed);
+                Some(vec![1, 2, 3])
+            }
+        }
+
+        let handler = CountingHandler::default();
+        let mut parser = Parser::default()
+            .with_safe_mode(SafeMode::Safe)
+            .with_image_file_handler(handler.clone());
+
+        let _ = parser.parse("Body.\n\n:data-uri:\n:x: pass:m[image:logo.png[]]\n\nMore.");
+        assert_eq!(handler.0.load(Ordering::Relaxed), 1);
+    }
+
+    #[test]
+    fn continued_value_keeps_the_tree_its_text_came_from() {
+        let doc = parse("= T\n:x: pass:n[*bold* [.role]++text++ \\\nmore]\n\nBody.");
+        let inlines = doc.attribute_inlines("x").unwrap();
+
+        assert!(
+            matches!(inlines.inlines(), [InlineNode::Styled(_), ..]),
+            "{inlines:?}"
+        );
+    }
+
+    #[test]
+    fn warning_in_a_pass_macro_is_located_in_the_document() {
+        for (source, location) in [
+            ("Body.\n\n:x: pass:a[é {nope}]\n\nMore.", "{nope}"),
+            (
+                "Body.\n\n:x: pass:a[é \\\n{nope}]\n\nMore.",
+                "pass:a[é \\\n{nope}]",
+            ),
+        ] {
+            let source = format!(":attribute-missing: warn\n\n{source}");
+            let doc = parse(&source);
+            let warnings: Vec<_> = doc.warnings().map(|w| w.location.data()).collect();
+
+            assert_eq!(warnings, [location]);
+        }
     }
 
     #[test]
