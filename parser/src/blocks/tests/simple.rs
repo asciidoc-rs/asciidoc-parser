@@ -2042,26 +2042,30 @@ mod metadata_above_comment {
 
     #[test]
     fn above_list_item() {
+        // The metadata and the comment are the last lines of the item above,
+        // where they decorate nothing, so neither item carries the role.
         check(
             "* a\n[.r]\n// c\n* b",
-            "list(list_item(paragraph:a) list_item@r(paragraph:b))",
+            "list(list_item(paragraph:a) list_item(paragraph:b))",
         );
 
         check(
             "* a\n[.r]\n// c\n\n* b",
-            "list(list_item(paragraph:a) list_item@r(paragraph:b))",
+            "list(list_item(paragraph:a) list_item(paragraph:b))",
         );
 
-        // A blank line above the metadata starts a new list.
+        // A blank line above the metadata starts a new list, which the
+        // metadata decorates.
         check(
             "* a\n\n[.r]\n// c\n* b",
             "list(list_item(paragraph:a)) list@r(list_item(paragraph:b))",
         );
 
-        // As does a comment block, since it ends the list item.
+        // As does a comment block, since it ends the list item. The metadata
+        // is still the item's last line, though, so it decorates nothing.
         check(
             "* a\n[.r]\n////\nc\n////\n* b",
-            "list(list_item(paragraph:a)) list@r(list_item(paragraph:b))",
+            "list(list_item(paragraph:a)) comment:c list(list_item(paragraph:b))",
         );
     }
 

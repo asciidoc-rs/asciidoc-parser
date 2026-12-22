@@ -141,6 +141,20 @@ pub(crate) enum MetadataContext {
         /// description list.
         in_description_list: bool,
     },
+
+    /// The metadata that heads the lines below a list item's marker line, with
+    /// only comment lines above it, which Asciidoctor reads as metadata of the
+    /// item's own text (its `next_block` with `text_only`; see
+    /// `ListItem::parse`).
+    ///
+    /// Only block anchors, attribute lists, and comment lines are metadata
+    /// there; a `.Title` line or an attribute entry below them is the item's
+    /// text. A blank line or a list continuation (`+`) between them is looked
+    /// past, as Asciidoctor reads one there as a blank line. So the caller
+    /// passes only lines that the item reads: either just the metadata lines,
+    /// or those lines and the nested list that they decorate (see
+    /// `scan_leading_metadata` in `list_item.rs`).
+    ListItemText,
 }
 
 impl MetadataContext {
@@ -291,6 +305,15 @@ impl<'src> BlockMetadata<'src> {
                 },
 
                 MetadataContext::ListItem { .. } => {}
+
+                MetadataContext::ListItemText => loop {
+                    block_start = block_start.discard_empty_lines();
+                    let line = block_start.take_normalized_line();
+                    if line.item.data() != "+" {
+                        break;
+                    }
+                    block_start = line.after;
+                },
             }
 
             let original_block_start = block_start;
@@ -303,7 +326,9 @@ impl<'src> BlockMetadata<'src> {
             // is the block title `.gitignore`. As with anchors (below), the
             // last of several titles wins.
             let maybe_title = block_start.take_normalized_line();
-            if let Some(title) = block_title_text(maybe_title.item) {
+            if !matches!(context, MetadataContext::ListItemText)
+                && let Some(title) = block_title_text(maybe_title.item)
+            {
                 title_source = Some(title);
                 block_start = maybe_title.after;
                 continue;
@@ -467,7 +492,7 @@ impl<'src> BlockMetadata<'src> {
             if mode == Mode::Keep(AttributeEntries::Apply) && has_metadata {
                 let entry_start = match context {
                     MetadataContext::Block => block_start.discard_empty_lines(),
-                    MetadataContext::ListItem { .. } => block_start,
+                    MetadataContext::ListItem { .. } | MetadataContext::ListItemText => block_start,
                 };
 
                 if let Some(entry) = parse_attribute_entry(entry_start, parser) {
@@ -646,19 +671,17 @@ pub(crate) fn title_from_attribute<'src>(
 /// `has_attribute_line` is true if that metadata includes an anchor or an
 /// attribute list.
 ///
-/// Outside a list item, the comments are looked past even if no block follows
-/// them, so that the metadata dangles and is dropped with them.
+/// The comments are looked past even if no block follows them (nothing does,
+/// or only further metadata and attribute entries), so that the metadata
+/// dangles and is dropped with them, as Asciidoctor reads the comments as
+/// metadata lines.
 ///
 /// Returns `None`, which leaves the comment in place as a block of its own that
-/// owns the metadata, if there is no comment or no block for the metadata to
-/// decorate:
-///
-/// * Within a list item, nothing but comments, or nothing but further metadata
-///   and attribute entries, remains.
-/// * Within a list item, Asciidoctor wouldn't attach the block below the
-///   comment to that item. The comment uses up any list continuation above it.
-///   So, as for a block that has no continuation, a blank line detaches
-///   anything but another list, and a delimited block is always detached.
+/// owns the metadata, if there is no comment, or if, within a list item,
+/// Asciidoctor wouldn't attach the block below the comment to that item. The
+/// comment uses up any list continuation above it. So, as for a block that has
+/// no continuation, a blank line detaches anything but another list, and a
+/// delimited block is always detached.
 fn skip_comments<'src>(
     source: Span<'src>,
     context: MetadataContext,
@@ -691,10 +714,12 @@ fn skip_comments<'src>(
     let first_line_below = loop {
         let probe = cursor.discard_empty_lines();
         if probe.is_empty() {
-            // Outside a list item, metadata above nothing but comments
-            // dangles, and it is dropped along with them (as Asciidoctor reads
-            // the comments as metadata lines).
-            return (skipped_any && matches!(context, MetadataContext::Block)).then_some(probe);
+            // Metadata above nothing but comments dangles, and it is dropped
+            // along with them (as Asciidoctor reads the comments as metadata
+            // lines). Within a list item, the item's lines end there; at the
+            // end of the metadata that heads a list item's text, so do the
+            // metadata lines that its caller passes.
+            return skipped_any.then_some(probe);
         }
 
         // Compare offsets rather than spans (here and below). Comparing spans
@@ -771,7 +796,7 @@ fn skip_comments<'src>(
     };
 
     if block.is_empty() {
-        return matches!(context, MetadataContext::Block).then_some(first_line_below);
+        return Some(first_line_below);
     }
 
     if matches!(context, MetadataContext::ListItem { .. }) {

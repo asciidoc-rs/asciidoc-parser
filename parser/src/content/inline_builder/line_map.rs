@@ -1,14 +1,17 @@
-//! Lines up a multi-line [`Text`](crate::inlines::InlineNode::Text) run with
-//! its source, line by line.
+//! Lines up a [`Text`](crate::inlines::InlineNode::Text) run with its source,
+//! line by line.
 //!
 //! A content read from several lines is seeded with those lines joined by a
 //! line feed, and the result is not always a slice of the source: a CRLF source
 //! keeps a carriage return ahead of each line feed, a line comment between two
 //! lines is dropped (as is a block title below a description-list item's
 //! text), and the lines below a list item's first lose the indent they share.
-//! Each line of such a run is still a slice of its own source line, though, so
-//! the run maps onto its source exactly, line by line, with each line feed
-//! standing for the bytes between two lines. [`line_up`] finds that mapping.
+//! A content of one line is not always its source's slice either: it can lose
+//! its indent (a `[normal]` paragraph that would otherwise be literal), and its
+//! source can run on past it over a comment line below it. Each line of such a
+//! run is still a slice of its own source line, though, so the run maps onto
+//! its source exactly, line by line, with each line feed standing for the
+//! bytes between two lines. [`line_up`] finds that mapping.
 //!
 //! It is what lets
 //! [`build_match_string`](super::quotes::build_match_string) lay such a run
@@ -31,8 +34,7 @@ pub(super) struct Line {
 }
 
 /// Lines up `text`, a run's value, with `source`, the source its location
-/// covers, or returns `None` if `text` holds no line feed or the two do not
-/// line up.
+/// covers, or returns `None` if `text` is empty or the two do not line up.
 ///
 /// They line up when the text's lines are the source's lines, in order, except
 /// that:
@@ -51,11 +53,22 @@ pub(super) struct Line {
 /// The text's line feeds are then exactly the bytes between two of its lines in
 /// the source.
 ///
-/// A run whose text is not its source for any other reason (a value an
-/// attribute reference expanded to, which shares no lines with the reference)
-/// does not line up, so it keeps the coarse location it has always had.
+/// So a text of a single line lines up too, when its source is that line behind
+/// indent, or runs on past it over lines that could be dropped.
+///
+/// A run whose text is not its source for any other reason does not line up,
+/// so it keeps the coarse location it has always had. A value an attribute
+/// reference expanded to is located at the reference, which is not the value
+/// behind indent (`{name}`, `\{name}`, `{counter:name}` all start with a
+/// character no indent holds), unless the value is the reference's own text,
+/// which then maps onto it byte for byte.
+///
+/// An empty text does not line up either, so that
+/// [`build_match_string`](super::quotes::build_match_string) still lays its run
+/// down as a piece: a run whose only line is empty would have none, since an
+/// empty line has no piece of its own.
 pub(super) fn line_up(text: &str, source: &str) -> Option<Vec<Line>> {
-    if !text.contains('\n') {
+    if text.is_empty() {
         return None;
     }
 
@@ -206,16 +219,35 @@ mod tests {
     }
 
     #[test]
-    fn text_without_a_line_feed_is_not_lined_up() {
-        // Not even with a source it would line up with: one line of text has
-        // nothing to line up.
-        assert_eq!(line_up("b", "  b"), None);
+    fn a_single_line_lines_up() {
+        // One that lost its indent.
+        assert_eq!(line_up("b c", " \tb c").unwrap(), [line(0, 2, 3)]);
+
+        // One whose source runs on over a comment line below it, past a CRLF
+        // line ending.
+        assert_eq!(line_up("b c", "b c\r\n// d").unwrap(), [line(0, 0, 3)]);
+    }
+
+    #[test]
+    fn an_empty_text_is_not_lined_up() {
+        // Not even with a source it would line up with: an empty line has no
+        // piece of its own to be laid down as.
+        assert_eq!(line_up("", "  "), None);
     }
 
     #[test]
     fn text_that_is_not_its_sources_lines_does_not_line_up() {
-        // An attribute's value, in place of the reference to it.
+        // An attribute's value, in place of the reference to it, even where the
+        // value is the reference's own last characters.
         assert_eq!(line_up("a\nb", "{x}"), None);
+        assert_eq!(line_up("v", "{x}"), None);
+        assert_eq!(line_up("x}", "{x}"), None);
+
+        // An escaped reference, in place of the escape.
+        assert_eq!(line_up("{x}", "\\{x}"), None);
+
+        // A counter's value, in place of the directive.
+        assert_eq!(line_up("1", "{counter:n}"), None);
 
         // A first line that is not the source's first.
         assert_eq!(line_up("a\nb", "x\na\nb"), None);
@@ -229,6 +261,7 @@ mod tests {
 
         // A last line that is not the source's last.
         assert_eq!(line_up("a\nb", "a\nb\nc"), None);
+        assert_eq!(line_up("a", "a\nb"), None);
 
         // Fewer lines in the source than in the text.
         assert_eq!(line_up("a\nb\nc", "a\r\nb"), None);
