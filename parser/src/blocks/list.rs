@@ -1108,24 +1108,18 @@ mod tests {
     }
 
     #[test]
-    fn metadata_above_blank_line_and_more_metadata_ends_item() {
-        // A blank line with more metadata below it ends an outline list's
-        // item, so the attribute list above that line decorates nothing, and
-        // the anchor below it decorates the list that follows this one
-        // (Asciidoctor 2.0.26).
-        let doc =
-            crate::Parser::default().parse("* Foo\n[loweralpha]\n\n[[anchor]]\n. Boo\n* Blech");
+    fn metadata_above_empty_lines_and_more_metadata_ends_the_list() {
+        // With no list continuation, Asciidoctor reads `[loweralpha]` as the
+        // last line of the item, which ends at the blank line because more
+        // metadata, not a list item, follows it. The list ends there, and the
+        // metadata is dropped.
+        let list = list_parse("* Foo\n[loweralpha]\n\n[[anchor]]\n. Boo\n* Blech").unwrap();
 
-        let lists: Vec<_> = doc.child_blocks().collect();
-        assert_eq!(lists.len(), 2);
-
-        let first_items: Vec<_> = lists[0].child_blocks().collect();
-        assert_eq!(first_items.len(), 1);
-        assert_eq!(first_items[0].child_blocks().count(), 1);
-        assert!(lists[0].attrlist().is_none());
-
-        assert_eq!(lists[1].id(), Some("anchor"));
-        assert!(lists[1].attrlist().is_none());
+        let items: Vec<_> = list.item.child_blocks().collect();
+        assert_eq!(items.len(), 1);
+        assert_eq!(items[0].child_blocks().count(), 1);
+        assert_eq!(list.item.span().data(), "* Foo\n[loweralpha]");
+        assert_eq!(list.after.data(), "\n[[anchor]]\n. Boo\n* Blech");
     }
 
     #[test]

@@ -4886,6 +4886,41 @@ mod list_ids {
     }
 
     #[test]
+    fn metadata_above_a_blank_line_and_more_metadata_is_dropped() {
+        // Metadata read into a list item that blank lines and more metadata
+        // follow, with no list continuation, decorates nothing: the item ends
+        // at the blank line, and the list below it, with only the metadata
+        // below the blank line, follows the list that held the item.
+        let unresolved = "* item\n[[l1,From Block Anchor]]\n\n[.role]\n. nested\n\nsee <<l1>>\n";
+        let doc = Parser::default().parse(unresolved);
+        assert_eq!(last_paragraph(&doc), r##"see <a href="#l1">[l1]</a>"##);
+        assert_eq!(
+            warnings(&doc),
+            [(
+                WarningKind::PossibleInvalidReference {
+                    target: "l1".to_owned()
+                },
+                7
+            )]
+        );
+
+        let doc = Parser::default().parse(
+            "* item\n[[l1,From Block Anchor]]\n\n[reftext=\"From Attribute\"]\n. nested\n\nsee <<l1>>\n",
+        );
+        assert_eq!(last_paragraph(&doc), r##"see <a href="#l1">[l1]</a>"##);
+
+        // The other way round, the anchor below the blank line is kept.
+        let doc = Parser::default().parse(
+            "* item\n[reftext=\"From Attribute\"]\n\n[[l1,From Block Anchor]]\n. nested\n\nsee <<l1>>\n",
+        );
+        assert_eq!(
+            last_paragraph(&doc),
+            r##"see <a href="#l1">From Block Anchor</a>"##
+        );
+        assert!(warnings(&doc).is_empty());
+    }
+
+    #[test]
     fn xref_to_list_with_id_in_other_contexts() {
         let cases = [
             // A callout list.

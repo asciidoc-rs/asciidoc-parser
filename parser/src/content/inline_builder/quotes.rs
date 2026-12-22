@@ -3040,7 +3040,7 @@ fn attributes_of_attrlist<'src>(
     //
     // An assigned id is never registered in the catalog, here or later:
     // Asciidoctor renders a span's id and never catalogs it (see
-    // `apply_ref_side_effects` in `macros::anchors`).
+    // `register_cataloged_anchors` in `macros::anchors`).
     let id = attrlist.id().map(|id| CowStr::from(id.to_string()));
 
     // The same roles the HTML renderer writes into `class`, so a consumer

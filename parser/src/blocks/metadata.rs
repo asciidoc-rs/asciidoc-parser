@@ -108,18 +108,8 @@ enum Mode {
     /// A speculative look-ahead: see [`BlockMetadata::parse`].
     LookAhead,
 
-    /// Metadata that decorates nothing: see [`BlockMetadata::parse_to_drop`].
-    Drop,
-
     /// Metadata that is kept, treating attribute entries as given.
     Keep(AttributeEntries),
-}
-
-impl Mode {
-    /// Whether the title is left unsubstituted.
-    fn leaves_title_raw(self) -> bool {
-        matches!(self, Self::LookAhead | Self::Drop)
-    }
 }
 
 /// How [`BlockMetadata::parse_impl`] treats an attribute entry that follows
@@ -216,6 +206,22 @@ impl<'src> BlockMetadata<'src> {
     }
 
     /// Parse the title and attribute list for a block, if any, as metadata that
+    /// decorates nothing and is dropped.
+    ///
+    /// As in Asciidoctor, which evaluates an attribute list as it reads the
+    /// line but substitutes a title only when it converts the block, evaluating
+    /// the attribute list (such as advancing a `{counter:…}`) takes effect,
+    /// but the title is not substituted. Like [`parse`](Self::parse),
+    /// collection stops at an attribute entry.
+    pub(crate) fn parse_to_drop(
+        source: Span<'src>,
+        context: MetadataContext,
+        parser: &mut Parser,
+    ) -> MatchAndWarnings<'src, Self> {
+        Self::parse_impl(source, context, Mode::LookAhead, parser)
+    }
+
+    /// Parse the title and attribute list for a block, if any, as metadata that
     /// is kept: the title is substituted, and evaluating the title and
     /// attribute list takes effect.
     ///
@@ -227,23 +233,6 @@ impl<'src> BlockMetadata<'src> {
         parser: &mut Parser,
     ) -> MatchAndWarnings<'src, Self> {
         Self::parse_impl(source, context, Mode::Keep(AttributeEntries::Stop), parser)
-    }
-
-    /// Parse the title and attribute list for a block, if any, as metadata that
-    /// decorates nothing and is dropped. Evaluating the attribute list takes
-    /// effect (once), as it does in Asciidoctor, which parses such lines before
-    /// it finds that no block follows them. The title is left unsubstituted,
-    /// since Asciidoctor substitutes a block's title only once it converts the
-    /// block.
-    ///
-    /// Like [`parse`](Self::parse), collection stops at an attribute entry, so
-    /// this never changes the parser's attributes.
-    pub(crate) fn parse_to_drop(
-        source: Span<'src>,
-        context: MetadataContext,
-        parser: &mut Parser,
-    ) -> MatchAndWarnings<'src, Self> {
-        Self::parse_impl(source, context, Mode::Drop, parser)
     }
 
     /// Parse the title and attribute list for a block, if any, continuing past
@@ -528,10 +517,9 @@ impl<'src> BlockMetadata<'src> {
         // Asciidoctor never scans a block title for an anchor (see
         // `SubstitutionGroup::apply_without_ids`).
         let title: Option<Content<'src>> = match title_source.as_ref() {
-            // A look-ahead only asks whether there is a title, and a dropped
-            // title is never converted, so either is left unsubstituted (see
-            // `BlockMetadata::parse` and `BlockMetadata::parse_to_drop`).
-            Some(span) if mode.leaves_title_raw() => Some(Content::from_span(*span)),
+            // A look-ahead only asks whether there is a title, so it is left
+            // unsubstituted (see `BlockMetadata::parse`).
+            Some(span) if mode == Mode::LookAhead => Some(Content::from_span(*span)),
             Some(span) => {
                 let mut content = Content::from_span(*span);
                 SubstitutionGroup::Normal.apply_without_ids(&mut content, parser, None);
@@ -541,7 +529,7 @@ impl<'src> BlockMetadata<'src> {
                 |(value, value_is_substituted)| {
                     title_from_attribute(
                         value,
-                        value_is_substituted || mode.leaves_title_raw(),
+                        value_is_substituted || mode == Mode::LookAhead,
                         source,
                         parser,
                     )
@@ -708,6 +696,14 @@ fn skip_comments<'src>(
     } = context
         && has_attribute_line
     {
+        return None;
+    }
+
+    // Within a list item, a blank line between the metadata and the comment
+    // ends the item there, unless another list follows it (the list item
+    // parser decides which). A list continuation's single blank line has
+    // already been skipped (see the top of `parse_impl`).
+    if matches!(context, MetadataContext::ListItem { .. }) && source.take_empty_line().is_some() {
         return None;
     }
 

@@ -14,10 +14,12 @@ use crate::{
     },
     content::{
         Content, SubstitutionGroup, SubstitutionStep,
-        inline_builder::{CatalogedAnchors, SpelledAnchors, apply_ref_side_effects},
+        inline_builder::{
+            CatalogedAnchors, ResolvedAnchor, leading_source_anchor, register_cataloged_anchors,
+            resolve_cataloged_anchors,
+        },
     },
     document::{FootnoteEntry, Header, InterpretedValue, TocConfig, TocMode},
-    inlines::InlineNode,
     parser::{
         AttributeValue, DeferredWarning, Fidelity, InlineRenderer, ModificationContext,
         ReferenceResolver, ReferenceWarnings, ResolvedAttributes, SourceLine, SourceMap,
@@ -1527,7 +1529,7 @@ fn build_psv_table<'src>(
     // processed as plain header content, regardless of the column styles,
     // so that a style operator doesn't affect the header row.
     let mut rows: Vec<TableRow<'src>> = Vec::with_capacity(raw_rows.len());
-    let mut header_trees: Vec<HeaderTree<'src>> = vec![];
+    let mut header_anchors: Vec<HeaderAnchor<'src>> = vec![];
     for (row_idx, raw_row) in raw_rows.into_iter().enumerate() {
         let is_header = has_header && row_idx == 0;
         let mut cells = Vec::with_capacity(raw_row.len());
@@ -1538,7 +1540,7 @@ fn build_psv_table<'src>(
                 &column,
                 is_header,
                 separator,
-                &mut header_trees,
+                &mut header_anchors,
                 parser,
                 warnings,
             ));
@@ -1549,30 +1551,20 @@ fn build_psv_table<'src>(
     // Asciidoctor catalogs the anchor that leads a header cell only once it has
     // read the rest of the table (`Table#partition_header_footer`), so the
     // header cells were built cataloging nothing and are cataloged now, from
-    // the trees they kept. So where a header cell and the rest of the table
-    // catalog the same ID, the rest of the table's is registered and the
+    // the leading anchors they kept. So where a header cell and the rest of the
+    // table catalog the same ID, the rest of the table's is registered and the
     // header cell's is the duplicate.
-    //
-    // The anchors are read from the cell's source itself. Only one that starts
-    // the cell is registered, and its location starts where the source does
-    // however the cell's text was read, so it is found there.
-    for (nodes, source) in &header_trees {
-        apply_ref_side_effects(
-            nodes,
-            parser,
-            *source,
-            CatalogedAnchors::Leading,
-            SpelledAnchors::scan(source.data(), *source),
-        );
+    for (anchor, source) in &header_anchors {
+        register_cataloged_anchors(anchor, parser, *source);
     }
 
     (columns, rows)
 }
 
-/// A header cell's inline tree and the source it was built from, kept until
-/// the rest of the table has been read so that the anchor that leads it can be
-/// cataloged then (see [`build_psv_table`]).
-type HeaderTree<'src> = (Vec<InlineNode<'src>>, Span<'src>);
+/// The anchor that leads a header cell's text, if any, with its reference text
+/// resolved, and the cell's source, kept until the rest of the table has been
+/// read so that the anchor can be cataloged then (see [`build_psv_table`]).
+type HeaderAnchor<'src> = (Vec<ResolvedAnchor>, Span<'src>);
 
 /// Build the columns and rows of a delimiter-separated table (CSV, TSV, or
 /// DSV).
@@ -2011,16 +2003,16 @@ fn make_dsv_field<'src>(
 /// `cataloged` says which inline anchors of inline content are cataloged:
 /// [`Leading`](CatalogedAnchors::Leading) for a cell of the default PSV
 /// format, [`Nothing`](CatalogedAnchors::Nothing) for a cell of a data format
-/// or a header cell. A header cell passes `header_trees`, where its tree is
-/// kept so that its leading anchor can be cataloged once the table has been
-/// read (see [`build_psv_table`]). The paragraphs of an AsciiDoc cell's nested
-/// document catalog their own.
+/// or a header cell. A header cell passes `header_anchors`, where the anchor
+/// that leads its source text is kept so that it can be cataloged once the
+/// table has been read (see [`build_psv_table`]). The paragraphs of an AsciiDoc
+/// cell's nested document catalog their own.
 fn process_content<'src>(
     trimmed: Span<'src>,
     replacement: Option<String>,
     style: ColumnStyle,
     cataloged: CatalogedAnchors,
-    header_trees: Option<&mut Vec<HeaderTree<'src>>>,
+    header_anchors: Option<&mut Vec<HeaderAnchor<'src>>>,
     parser: &mut Parser,
     warnings: &mut Vec<Warning<'src>>,
 ) -> TableCellContent<'src> {
@@ -2346,10 +2338,38 @@ fn process_content<'src>(
         } else {
             SubstitutionGroup::Normal
         };
+        // A literal cell is not scanned for anchors at all: only a cell with
+        // neither the `asciidoc` nor the `literal` style (`normal_psv`) makes
+        // Asciidoctor's `Table::Cell#catalog_inline_anchor` call. In
+        // `l|[[x,LBL]]cell`, `<<x>>` renders `[x]` in Asciidoctor 2.0.26.
+        let cataloged = if style == ColumnStyle::Literal {
+            CatalogedAnchors::Nothing
+        } else {
+            cataloged
+        };
+
+        // A header cell's leading anchor, with its reference text resolved
+        // now, before the cell's own text or any cell below it is substituted
+        // (and so before either advances a counter it reads), as Asciidoctor
+        // resolves it as it reads the cell.
+        let leading_anchor = header_anchors
+            .as_ref()
+            .filter(|_| style != ColumnStyle::Literal)
+            .map(|_| {
+                resolve_cataloged_anchors(
+                    &leading_source_anchor(text).into_iter().collect::<Vec<_>>(),
+                    parser,
+                    content.original(),
+                )
+            })
+            .unwrap_or_default();
+
         substitutions.apply_cataloging(&mut content, parser, None, cataloged);
 
-        if let Some(header_trees) = header_trees {
-            header_trees.push((content.inlines().to_vec(), content.original()));
+        if let Some(header_anchors) = header_anchors
+            && style != ColumnStyle::Literal
+        {
+            header_anchors.push((leading_anchor, content.original()));
         }
 
         TableCellContent::Simple(content)
@@ -2676,7 +2696,7 @@ impl<'src> TableCell<'src> {
         column: &TableColumn,
         is_header: bool,
         separator: &str,
-        header_trees: &mut Vec<HeaderTree<'src>>,
+        header_anchors: &mut Vec<HeaderAnchor<'src>>,
         parser: &mut Parser,
         warnings: &mut Vec<Warning<'src>>,
     ) -> Self {
@@ -2733,10 +2753,10 @@ impl<'src> TableCell<'src> {
         };
 
         // Asciidoctor catalogs only the anchor that leads a PSV cell's text. A
-        // header cell keeps its tree in `header_trees` instead, to be cataloged
-        // once the table has been read (see `build_psv_table`).
-        let (cataloged, header_trees) = if is_header {
-            (CatalogedAnchors::Nothing, Some(header_trees))
+        // header cell keeps that anchor in `header_anchors` instead, to be
+        // cataloged once the table has been read (see `build_psv_table`).
+        let (cataloged, header_anchors) = if is_header {
+            (CatalogedAnchors::Nothing, Some(header_anchors))
         } else {
             (CatalogedAnchors::Leading, None)
         };
@@ -2746,7 +2766,7 @@ impl<'src> TableCell<'src> {
             replacement,
             style,
             cataloged,
-            header_trees,
+            header_anchors,
             parser,
             warnings,
         );

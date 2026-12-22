@@ -171,6 +171,10 @@ impl<'src> ListItem<'src> {
         // metadata is then read as the item's text reads it.
         let mut reads_leading_metadata = false;
 
+        // `true` if the blank lines below the leading metadata end the item
+        // (see `LeadingMetadata::EndsItem`).
+        let mut ends_at_leading_metadata = false;
+
         match leading_metadata {
             Some(LeadingMetadata::FoldsText {
                 metadata,
@@ -191,6 +195,12 @@ impl<'src> ListItem<'src> {
             Some(LeadingMetadata::DecoratesNothing { metadata, after }) => {
                 drop_metadata(metadata, MetadataContext::ListItemText, parser, warnings);
                 lines_resume_at = Some(after);
+            }
+
+            Some(LeadingMetadata::EndsItem { metadata, at }) => {
+                drop_metadata(metadata, MetadataContext::ListItemText, parser, warnings);
+                lines_resume_at = Some(at);
+                ends_at_leading_metadata = true;
             }
 
             Some(LeadingMetadata::DecoratesNestedList) => reads_leading_metadata = true,
@@ -396,7 +406,7 @@ impl<'src> ListItem<'src> {
         let mut keeps_blank_separated_metadata = false;
 
         loop {
-            if next.is_empty() {
+            if next.is_empty() || std::mem::take(&mut ends_at_leading_metadata) {
                 break;
             }
 
@@ -701,6 +711,35 @@ impl<'src> ListItem<'src> {
             // metadata past empty lines. This handles block attribute lines
             // (anchors, attrlists) separated by empty lines above nested lists.
             if !metadata.item.is_empty() {
+                // Asciidoctor reads this metadata as the last lines of this
+                // item, which ends at the blank lines below it unless a list
+                // item or an indented line follows them. The metadata then
+                // decorates nothing and is dropped, and what follows the blank
+                // lines, including any metadata of its own, is a new block
+                // after this list and every list it is nested in. Leave `next`
+                // at the blank line so that each enclosing item sees it, as
+                // above.
+                //
+                // A list continuation attaches metadata across a single blank
+                // line, which `BlockMetadata::parse` has already skipped, so
+                // any blank line left here is one of two or more, which detach
+                // what follows from the item as well. (An item of a description
+                // list reads on past the blank lines instead.)
+                if !matches!(marker, ListItemMarker::DefinedTerm { .. })
+                    && blank_lines_end_item(
+                        metadata.item.block_start,
+                        &list_markers_including_peer,
+                        parser,
+                    )
+                {
+                    // Asciidoctor still evaluates the attribute list (a
+                    // `{counter:…}`, for example) as it reads the lines, so
+                    // evaluate it here, once, as it is dropped.
+                    BlockMetadata::parse_to_drop(next, metadata_context, parser);
+                    next = metadata.item.block_start;
+                    break;
+                }
+
                 let ext_block_start = extend_metadata_past_empty_lines(
                     &metadata.item,
                     metadata_context,
@@ -709,25 +748,7 @@ impl<'src> ListItem<'src> {
                 )
                 .block_start;
 
-                // Unless a list continuation attaches the metadata, an item of
-                // any list but a description list ends at a blank line with
-                // more metadata below it: Asciidoctor's
-                // `read_lines_for_list_item` keeps a blank line there only
-                // above a list continuation, a nested list, or an indented
-                // line. So the metadata reaches a nested list only directly
-                // below the blank lines.
-                let reaches_nested_list = !keeps_attribute_lines
-                    || continuation_active
-                    || ext_block_start.byte_offset()
-                        == metadata
-                            .item
-                            .block_start
-                            .discard_empty_lines()
-                            .byte_offset();
-
-                if reaches_nested_list
-                    && let Some(ext_marker_mi) = ListItemMarker::parse(ext_block_start, parser)
-                {
+                if let Some(ext_marker_mi) = ListItemMarker::parse(ext_block_start, parser) {
                     let new_item_marker = ext_marker_mi.item;
 
                     if marker.is_match_for(&new_item_marker) {
@@ -1180,6 +1201,14 @@ enum LeadingMetadata<'src> {
         after: Span<'src>,
     },
 
+    /// The metadata decorates nothing, and the blank lines at `at` below it
+    /// end the item. As where other metadata above blank lines ends an item,
+    /// each list that contains the item reads those blank lines in turn.
+    EndsItem {
+        metadata: Span<'src>,
+        at: Span<'src>,
+    },
+
     /// The metadata decorates a list nested in the item, which begins below
     /// it.
     DecoratesNestedList,
@@ -1217,7 +1246,8 @@ fn scan_leading_metadata<'src>(
     // the metadata up to a blank line, and replaces each list continuation in
     // them with a blank line, which the metadata looks past. Past a blank line,
     // only a list continuation, an indented line (read as a literal
-    // paragraph), or a nested list is still the item's.
+    // paragraph), or a nested list is still the item's (see
+    // `blank_lines_end_item`).
     let mut cursor = start;
     let mut attached = false;
     let mut below_continuation = false;
@@ -1229,6 +1259,15 @@ fn scan_leading_metadata<'src>(
         // A second list continuation directly below a first is text (as
         // Asciidoctor reads adjacent ones), and attaches nothing.
         if data == "+" && below_continuation {
+            if let Some(ends) = ends_below_trailing_continuation(
+                start.trim_remainder(cursor),
+                line.after,
+                list_markers,
+                parser,
+            ) {
+                return Some(ends);
+            }
+
             attached = false;
             break cursor;
         }
@@ -1259,22 +1298,23 @@ fn scan_leading_metadata<'src>(
 
         let below = below_blank_lines.take_normalized_line();
 
-        if below.item.data() == "+" {
+        // A list continuation below the blank lines attaches what follows it
+        // to this item only if no other item contains it (see
+        // `blank_lines_end_item`).
+        if below.item.data() == "+" && list_markers.len() == 1 {
             attached = true;
             below_continuation = true;
             cursor = below.after;
             continue;
         }
 
-        if below.item.starts_with([' ', '\t'])
-            || ListItemMarker::parse(below_blank_lines, parser).is_some()
-        {
+        if !blank_lines_end_item(cursor, list_markers, parser) {
             break below_blank_lines;
         }
 
-        return Some(LeadingMetadata::DecoratesNothing {
+        return Some(LeadingMetadata::EndsItem {
             metadata: start.trim_remainder(cursor),
-            after: cursor,
+            at: cursor,
         });
     };
 
@@ -1334,6 +1374,56 @@ fn scan_leading_metadata<'src>(
             attached,
         }),
     }
+}
+
+/// Reports how the item ends if its lines end at `rest`, below a list
+/// continuation that is text, being the second of two adjacent ones; `None` if
+/// the item reads on below it, so that the continuation is text that the
+/// `metadata` above it decorates.
+///
+/// Asciidoctor drops a list continuation that ends an item's lines, so the
+/// metadata then decorates nothing. Those lines end at the end of the input, a
+/// later item of this list or of one that contains it, a delimited block (as
+/// no continuation attaches it), or blank lines that end the item. Any further
+/// list continuations directly below are not read into the item at all.
+fn ends_below_trailing_continuation<'src>(
+    metadata: Span<'src>,
+    mut rest: Span<'src>,
+    list_markers: &[ListItemMarker<'src>],
+    parser: &Parser,
+) -> Option<LeadingMetadata<'src>> {
+    loop {
+        let line = rest.take_normalized_line();
+        if line.item.data() != "+" {
+            break;
+        }
+        rest = line.after;
+    }
+
+    let is_later_item = |source: Span<'src>| {
+        ListItemMarker::parse(source, parser).is_some_and(|marker| {
+            list_markers
+                .iter()
+                .any(|list_marker| list_marker.is_match_for(&marker.item))
+        })
+    };
+
+    let rest_line = rest.take_normalized_line().item;
+
+    if rest.is_empty() || is_later_item(rest) || starts_delimited_block(&rest_line) {
+        return Some(LeadingMetadata::DecoratesNothing {
+            metadata,
+            after: rest,
+        });
+    }
+
+    let below_blank_lines = rest.discard_empty_lines();
+
+    (rest_line.is_empty()
+        && (below_blank_lines.is_empty()
+            || blank_lines_end_item(rest, list_markers, parser)
+            || is_later_item(below_blank_lines)))
+    .then_some(LeadingMetadata::EndsItem { metadata, at: rest })
 }
 
 /// Reports whether every line from `source` up to `end` is a block title
@@ -1398,6 +1488,35 @@ fn register_folded_text_id<'src>(
             WarningKind::DuplicateId { id: id.to_string() },
         ));
     }
+}
+
+/// Reports whether `source` begins with one or more blank lines that end the
+/// list item read so far: that is, whether the blank lines are followed by a
+/// line that is neither indented nor the start of a list item, or by a callout
+/// list that does not continue one of the `list_markers` in the hierarchy.
+///
+/// This is the test that Asciidoctor's `read_lines_for_list_item` makes after a
+/// blank line. Whether any other list item that follows is nested in the item
+/// or ends it is left to the caller.
+///
+/// A list continuation (`+`) below the blank lines continues an item that no
+/// other item contains, as Asciidoctor reads it. Below an item nested in
+/// another, it ends that item, so that it attaches what follows it to an
+/// ancestor item instead.
+fn blank_lines_end_item<'src>(
+    source: Span<'src>,
+    list_markers: &[ListItemMarker<'src>],
+    parser: &Parser,
+) -> bool {
+    let after_blanks = source.discard_empty_lines();
+
+    after_blanks != source
+        && !after_blanks.is_empty()
+        && !after_blanks.starts_with(' ')
+        && !after_blanks.starts_with('\t')
+        && !(list_markers.len() == 1 && after_blanks.take_normalized_line().item.data() == "+")
+        && (ListItemMarker::parse(after_blanks, parser).is_none()
+            || starts_unnested_callout_list(after_blanks, list_markers, parser))
 }
 
 /// Extends `metadata` with any further metadata that follows it past empty
