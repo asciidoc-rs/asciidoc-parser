@@ -192,6 +192,22 @@ impl<'src> BlockMetadata<'src> {
     }
 
     /// Parse the title and attribute list for a block, if any, as metadata that
+    /// decorates nothing and is dropped.
+    ///
+    /// As in Asciidoctor, which evaluates an attribute list as it reads the
+    /// line but substitutes a title only when it converts the block, evaluating
+    /// the attribute list (such as advancing a `{counter:…}`) takes effect,
+    /// but the title is not substituted. Like [`parse`](Self::parse),
+    /// collection stops at an attribute entry.
+    pub(crate) fn parse_to_drop(
+        source: Span<'src>,
+        context: MetadataContext,
+        parser: &mut Parser,
+    ) -> MatchAndWarnings<'src, Self> {
+        Self::parse_impl(source, context, Mode::LookAhead, parser)
+    }
+
+    /// Parse the title and attribute list for a block, if any, as metadata that
     /// is kept: the title is substituted, and evaluating the title and
     /// attribute list takes effect.
     ///
@@ -657,6 +673,14 @@ fn skip_comments<'src>(
     } = context
         && has_attribute_line
     {
+        return None;
+    }
+
+    // Within a list item, a blank line between the metadata and the comment
+    // ends the item there, unless another list follows it (the list item
+    // parser decides which). A list continuation's single blank line has
+    // already been skipped (see the top of `parse_impl`).
+    if matches!(context, MetadataContext::ListItem { .. }) && source.take_empty_line().is_some() {
         return None;
     }
 

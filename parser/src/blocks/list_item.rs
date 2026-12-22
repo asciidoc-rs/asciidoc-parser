@@ -593,6 +593,35 @@ impl<'src> ListItem<'src> {
             // metadata past empty lines. This handles block attribute lines
             // (anchors, attrlists) separated by empty lines above nested lists.
             if !metadata.item.is_empty() {
+                // Asciidoctor reads this metadata as the last lines of this
+                // item, which ends at the blank lines below it unless a list
+                // item or an indented line follows them. The metadata then
+                // decorates nothing and is dropped, and what follows the blank
+                // lines, including any metadata of its own, is a new block
+                // after this list and every list it is nested in. Leave `next`
+                // at the blank line so that each enclosing item sees it, as
+                // above.
+                //
+                // A list continuation attaches metadata across a single blank
+                // line, which `BlockMetadata::parse` has already skipped, so
+                // any blank line left here is one of two or more, which detach
+                // what follows from the item as well. (An item of a description
+                // list reads on past the blank lines instead.)
+                if !matches!(marker, ListItemMarker::DefinedTerm { .. })
+                    && blank_lines_end_item(
+                        metadata.item.block_start,
+                        &list_markers_including_peer,
+                        parser,
+                    )
+                {
+                    // Asciidoctor still evaluates the attribute list (a
+                    // `{counter:…}`, for example) as it reads the lines, so
+                    // evaluate it here, once, as it is dropped.
+                    BlockMetadata::parse_to_drop(next, metadata_context, parser);
+                    next = metadata.item.block_start;
+                    break;
+                }
+
                 let ext_block_start = extend_metadata_past_empty_lines(
                     &metadata.item,
                     metadata_context,
@@ -930,19 +959,6 @@ impl<'src> ListItem<'src> {
     }
 }
 
-/// Returns `true` if an item of an outermost description list (`marker`) keeps
-/// the blank-separated block `metadata` that follows its content, rather than
-/// ending the list there.
-///
-/// Asciidoctor reads attribute and anchor lines below a description-list item
-/// as part of that item when the line after them starts a list that is not a
-/// sibling of the item. A block title is not kept this way.
-/// Extends `metadata` with any further metadata that follows it past empty
-/// lines, which can sit above a nested list. Where both supply a title, an
-/// anchor, or an attribute list, the one in `metadata` (the first) is used.
-///
-/// `parse` reads each further run of metadata: [`BlockMetadata::parse`] for a
-/// look-ahead, or [`BlockMetadata::parse_to_keep`] once the result is kept.
 /// Reports whether `after`, where parsing resumes after `block`, begins on the
 /// line directly below the block's last line, with no blank line between them.
 ///
@@ -956,6 +972,35 @@ fn ends_directly_above(block: &Block<'_>, after: Span<'_>) -> bool {
     after.line() <= last_line + 1
 }
 
+/// Reports whether `source` begins with one or more blank lines that end the
+/// list item read so far: that is, whether the blank lines are followed by a
+/// line that is neither indented nor the start of a list item, or by a callout
+/// list that does not continue one of the `list_markers` in the hierarchy.
+///
+/// This is the test that Asciidoctor's `read_lines_for_list_item` makes after a
+/// blank line. Whether any other list item that follows is nested in the item
+/// or ends it is left to the caller.
+fn blank_lines_end_item<'src>(
+    source: Span<'src>,
+    list_markers: &[ListItemMarker<'src>],
+    parser: &Parser,
+) -> bool {
+    let after_blanks = source.discard_empty_lines();
+
+    after_blanks != source
+        && !after_blanks.is_empty()
+        && !after_blanks.starts_with(' ')
+        && !after_blanks.starts_with('\t')
+        && (ListItemMarker::parse(after_blanks, parser).is_none()
+            || starts_unnested_callout_list(after_blanks, list_markers, parser))
+}
+
+/// Extends `metadata` with any further metadata that follows it past empty
+/// lines, which can sit above a nested list. Where both supply a title, an
+/// anchor, or an attribute list, the one in `metadata` (the first) is used.
+///
+/// `parse` reads each further run of metadata: [`BlockMetadata::parse`] for a
+/// look-ahead, or [`BlockMetadata::parse_to_keep`] once the result is kept.
 fn extend_metadata_past_empty_lines<'src>(
     metadata: &BlockMetadata<'src>,
     metadata_context: MetadataContext,
@@ -1041,6 +1086,13 @@ fn starts_unnested_callout_list<'src>(
         })
 }
 
+/// Returns `true` if an item of an outermost description list (`marker`) keeps
+/// the blank-separated block `metadata` that follows its content, rather than
+/// ending the list there.
+///
+/// Asciidoctor reads attribute and anchor lines below a description-list item
+/// as part of that item when the line after them starts a list that is not a
+/// sibling of the item. A block title is not kept this way.
 fn description_list_keeps_metadata<'src>(
     marker: &ListItemMarker<'src>,
     metadata: &BlockMetadata<'src>,

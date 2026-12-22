@@ -376,9 +376,35 @@ mod item_not_kept {
 
     #[test]
     fn nested_list_after_blank_line() {
+        // With no list below them, the blank lines end the item, which drops
+        // the metadata above them (see `dropped`).
         assert_eq!(
             ids("* a\n[#x-{counter:n}]\n\n** \n\n[#y-{counter:n}]\nNext."),
-            ["x-1", "y-2"]
+            ["y-2"]
+        );
+    }
+}
+
+/// Metadata that decorates nothing and is dropped is still evaluated, once, as
+/// in Asciidoctor, which evaluates an attribute line as it reads it.
+mod dropped {
+    use super::*;
+
+    #[test]
+    fn list_item_metadata_above_a_blank_line() {
+        assert_eq!(
+            ids("* a\n[#x-{counter:n}]\n\n[#y-{counter:n}]\nNext."),
+            ["y-2"]
+        );
+    }
+
+    #[test]
+    fn list_item_title_above_a_blank_line() {
+        // A dropped title is not substituted, so its footnote is not
+        // registered.
+        assert_eq!(
+            footnotes("* a\n+\n----\nx\n----\n.T footnote:[one]\n\ntext footnote:[two]\n"),
+            ["1: two"]
         );
     }
 }
