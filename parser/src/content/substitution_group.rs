@@ -3,7 +3,10 @@ use crate::{
     attributes::Attrlist,
     content::{
         Content, Passthrough, SubstitutionStep,
-        inline_builder::{CatalogedAnchors, SpelledAnchors, leading_anchor, source_has_callouts},
+        inline_builder::{
+            CatalogedAnchors, cataloged_anchors, extracts_passthroughs, leading_anchor,
+            leading_source_anchor, resolve_cataloged_anchors, source_has_callouts,
+        },
     },
     document::RefType,
     inlines::InlineNode,
@@ -365,12 +368,12 @@ impl SubstitutionGroup {
     /// that rule (`parse_list_item`).
     ///
     /// That rule cannot live in
-    /// [`apply_ref_side_effects`](crate::content::inline_builder): a leading
-    /// anchor is only special because of where it sits in a *term*, which is a
-    /// fact about the caller, not about the node. So the term passes its
-    /// warnings list here, the rule runs between the tree build and the replay
-    /// — the one point where the tree exists and nothing has registered from it
-    /// yet — and the replay then registers none of the term's anchors
+    /// `register_cataloged_anchors` (in `inline_builder::macros::anchors`): a
+    /// leading anchor is only special because of where it sits in a *term*,
+    /// which is a fact about the caller, not about the node. So the term passes
+    /// its warnings list here, the rule runs between the tree build and the
+    /// replay — the one point where the tree exists and nothing has registered
+    /// from it yet — and the replay then registers none of the term's anchors
     /// ([`CatalogedAnchors::Nothing`]).
     pub(crate) fn apply_to_description_list_term<'src>(
         &self,
@@ -408,16 +411,30 @@ impl SubstitutionGroup {
         // README for why).
         let value = content.rendered.clone();
 
-        // The inline anchors that value spells, read before the build: an
-        // anchor is cataloged only if it is written in the content's own text,
-        // not if it reaches the tree through an attribute reference (see
-        // `SpelledAnchors`). A content that catalogs no anchor needs no scan.
-        let spelled = match cataloged {
-            CatalogedAnchors::Nothing => SpelledAnchors::default(),
-            CatalogedAnchors::All
-            | CatalogedAnchors::ListItemText { .. }
-            | CatalogedAnchors::Leading => SpelledAnchors::scan(&value, content.original()),
-        };
+        // The anchors this content catalogs, found in its source text as
+        // Asciidoctor finds them (see `CatalogedAnchors`), and registered from
+        // that text by the replay below. Their reference texts are resolved
+        // now, before the build, as Asciidoctor resolves them as it catalogs
+        // the anchors: a counter the content advances (`[[x,{n}]]
+        // {counter:n}`) gives them its earlier value.
+        let cataloged = resolve_cataloged_anchors(
+            &cataloged_anchors(&value, cataloged, extracts_passthroughs(self)),
+            parser,
+            content.original(),
+        );
+
+        // A description-list term's own leading anchor, likewise read before
+        // the build: the reference text it writes, if any (see
+        // `register_term_leading_anchor`). It is read from the term's value,
+        // whose attribute references were already substituted, in order, as
+        // its marker was parsed, so a counter the term advances after the
+        // anchor has not moved for it. (Where that substitution emptied the
+        // reference text, `[[x,{empty}]]`, the value starts with no anchor, so
+        // the tree does not either and nothing is registered.)
+        let term_leading_reftext = term_warnings.as_ref().map(|_| {
+            leading_source_anchor(&value)
+                .and_then(|leading| leading.substituted_reftext(parser, content.original()))
+        });
 
         {
             // Where this build's own diagnostics start — see
@@ -519,16 +536,15 @@ impl SubstitutionGroup {
             // A description-list term's own leading-anchor rule runs first,
             // between the build and the replay — see
             // `apply_to_description_list_term`.
-            if let Some(warnings) = term_warnings {
-                Self::register_term_leading_anchor(&tree, parser, content, warnings);
+            if let (Some(warnings), Some(written)) = (term_warnings, term_leading_reftext) {
+                Self::register_term_leading_anchor(&tree, written, parser, content, warnings);
             }
 
             crate::content::inline_builder::apply_macro_side_effects(
                 &tree,
                 parser,
                 content.original(),
-                cataloged,
-                spelled,
+                &cataloged,
             );
 
             // The callouts step's own registration, replayed the same way. It
@@ -580,8 +596,13 @@ impl SubstitutionGroup {
     /// cannot lead a term, since a bibliography list item's principal text is
     /// never parsed as one.
     ///
-    /// Its reference text is its own `[[id,reftext]]` text when it has one, or
-    /// else the **rest of the term**, trimmed.
+    /// Its reference text is its own `[[id,reftext]]` text when it has one,
+    /// read from the term's source and substituted as
+    /// `CatalogedAnchor::registered_reftext`
+    /// substitutes any leading anchor's (so `[[x,T ]]term::` keeps the
+    /// trailing space, as in Asciidoctor), or else the **rest of the term**,
+    /// trimmed. The written one is `written`, read before the term's tree was
+    /// built, so a counter the term advances gives it its earlier value.
     ///
     /// Reading "the rest of the term" from the tree rather than from the term's
     /// half-substituted string, as a regex once did, is one deliberate
@@ -592,6 +613,7 @@ impl SubstitutionGroup {
     /// instead, which is what every other reference text is.
     fn register_term_leading_anchor<'src>(
         tree: &[InlineNode<'src>],
+        written: Option<String>,
         parser: &Parser,
         content: &Content<'src>,
         warnings: &mut Vec<Warning<'src>>,
@@ -600,12 +622,13 @@ impl SubstitutionGroup {
             return;
         };
 
-        let reftext = match &anchor.reftext {
-            Some(reftext) => Some(crate::content::inline_builder::fold_html(
-                reftext,
-                parser.renderer.as_ref(),
-                &parser.render_context(),
-            )),
+        // `written` is the reference text the anchor writes, read from the
+        // term's source before the build. `leading_anchor` found the same
+        // pattern at the start of the same source, so the source reading
+        // found it too; a leading anchor is always registered, so only
+        // whether it wrote a reference text of its own is left.
+        let reftext = match written {
+            Some(reftext) => reftext,
 
             None => {
                 let rest = crate::content::inline_builder::fold_html(
@@ -614,12 +637,12 @@ impl SubstitutionGroup {
                     &parser.render_context(),
                 );
 
-                Some(rest.trim().to_string())
+                rest.trim().to_string()
             }
         };
 
         if parser
-            .register_ref(&anchor.id, reftext.as_deref(), RefType::Anchor)
+            .register_ref(&anchor.id, Some(&reftext), RefType::Anchor)
             .is_err()
         {
             warnings.push(Warning::new(

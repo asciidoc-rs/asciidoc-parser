@@ -1160,17 +1160,60 @@ impl LeadingRun {
     /// header's decision always agrees with the `BlockMetadata::is_discrete`
     /// decision the block parser would make on the same run.
     ///
-    /// The block style of a block attribute line is read structurally (see
-    /// [`metadata_line_block_style_is_discrete`]). The attribute entries are
-    /// applied, as the header will apply them, and the attribute references in
-    /// the block metadata lines resolved, as the header will resolve them, but
-    /// against a scratch copy of `parser` (made at the first line that needs
-    /// it), so the look-ahead has no side effects: no `{counter:…}` in the run
-    /// advances. That is what lets a `:leveloffset:` entry decide, as it does
-    /// in Asciidoctor, whether the heading below it is the document title
-    /// (under `-1`, a `==` heading is), with the value that the header will
-    /// give it.
-    fn scan(mut source: Span<'_>, parser: &Parser) -> Self {
+    /// The attribute entries are applied, as the header will apply them, and
+    /// the attribute references in the block metadata lines resolved, as the
+    /// header will resolve them, but against a scratch copy of `parser` (made
+    /// at the first line that needs it), so the look-ahead has no side effects:
+    /// no `{counter:…}` in the run advances. The block style of a block
+    /// attribute line is read from the line as resolved (see
+    /// [`resolved_metadata_line_block_style_is_discrete`]), so `[{s}]` under
+    /// `:s: discrete` is a `discrete` style, as in Asciidoctor. That is what
+    /// lets a `:leveloffset:` entry decide, as it does in Asciidoctor, whether
+    /// the heading below it is the document title (under `-1`, a `==` heading
+    /// is), with the value that the header will give it.
+    fn scan(source: Span<'_>, parser: &Parser) -> Self {
+        let run = RunScan::of(source, parser);
+
+        match run.end {
+            Some((line, level_offset))
+                if !run.style_is_discrete
+                    && document_title_marker(line, level_offset).is_some() =>
+            {
+                if run.has_block_title {
+                    Self::DemotedTitle
+                } else {
+                    Self::Title
+                }
+            }
+            _ => Self::NoTitle,
+        }
+    }
+
+    /// Whether a title line follows the run, whether or not it is the
+    /// document title.
+    fn ends_in_title_line(self) -> bool {
+        self != Self::NoTitle
+    }
+}
+
+/// What [`LeadingRun::scan`] reads of a run: the run's effective block style,
+/// whether it holds a block title, and the line that ends it.
+struct RunScan<'src> {
+    /// Whether the run's effective block style is `discrete` or `float`.
+    style_is_discrete: bool,
+
+    /// Whether the run holds a block title.
+    has_block_title: bool,
+
+    /// The line after the run, with the `leveloffset` in effect at it; `None`
+    /// if the source ends with the run.
+    end: Option<(Span<'src>, i32)>,
+}
+
+impl<'src> RunScan<'src> {
+    /// Scans the run that `source` begins, or stands in (see
+    /// [`LeadingRun::scan`]).
+    fn of(mut source: Span<'src>, parser: &Parser) -> Self {
         /// Applies the attribute entry that `source` begins with, if it does,
         /// to `scratch`, and returns the source that follows the entry.
         fn apply_entry<'src>(source: Span<'src>, scratch: &mut Parser) -> Option<Span<'src>> {
@@ -1180,7 +1223,7 @@ impl LeadingRun {
         }
 
         let mut scratch: Option<Parser> = None;
-        let mut effective_style_is_discrete = false;
+        let mut style_is_discrete = false;
         let mut has_block_title = false;
 
         while !source.is_empty() {
@@ -1205,46 +1248,53 @@ impl LeadingRun {
                 // Fold this line's block style into the running effective
                 // style (last-wins), leaving it unchanged when the line
                 // specifies none.
-                if let Some(is_discrete) = metadata_line_block_style_is_discrete(line) {
-                    effective_style_is_discrete = is_discrete;
-                }
-
+                //
                 // The header parses the line where it stands (see
                 // `Header::parse_part`), so an attribute reference in it, the
                 // only thing in it that can change the parser, is resolved
                 // here too: a `{counter:…}` in it advances before one in an
-                // entry below, as it does there.
-                if line.contains('{') {
-                    let _ = parse_document_metadata(
-                        line,
-                        scratch.get_or_insert_with(|| parser.clone()),
-                    );
+                // entry below, as it does there. The style is read from the
+                // line as resolved, as Asciidoctor substitutes attributes
+                // into the whole attribute list before it reads the style
+                // (`parse_block_metadata_line`).
+                if let Some(is_discrete) =
+                    resolved_metadata_line_block_style_is_discrete(line, &mut scratch, parser)
+                {
+                    style_is_discrete = is_discrete;
                 }
 
                 source = line_mi.after;
             } else {
                 let level_offset = scratch.as_ref().unwrap_or(parser).level_offset();
 
-                return if effective_style_is_discrete
-                    || document_title_marker(line, level_offset).is_none()
-                {
-                    Self::NoTitle
-                } else if has_block_title {
-                    Self::DemotedTitle
-                } else {
-                    Self::Title
+                return Self {
+                    style_is_discrete,
+                    has_block_title,
+                    end: Some((line, level_offset)),
                 };
             }
         }
 
-        Self::NoTitle
+        Self {
+            style_is_discrete,
+            has_block_title,
+            end: None,
+        }
     }
+}
 
-    /// Whether a title line follows the run, whether or not it is the
-    /// document title.
-    fn ends_in_title_line(self) -> bool {
-        self != Self::NoTitle
-    }
+/// Whether the effective block style of the run of block metadata that
+/// `source` holds, the lines above the document title read so far, is
+/// `discrete` or `float`, as the header will find it (see
+/// [`LeadingRun::scan`]): with the attribute entries of the run applied, as
+/// the header applies them, and the attribute references in its block
+/// attribute lines resolved, on a scratch copy of `parser`.
+///
+/// This is how the preprocessor's header tracker reads a style that an
+/// attribute reference gives, since the preprocessor may not have applied an
+/// entry that the header applies (see `HeaderPhase::after_line`).
+pub(crate) fn leading_run_style_is_discrete(source: &str, parser: &Parser) -> bool {
+    RunScan::of(Span::new(source), parser).style_is_discrete
 }
 
 /// Returns the ATX marker character and its run length for a `line` that is a
@@ -1320,12 +1370,11 @@ pub(crate) fn title_marker(line: Span<'_>) -> Option<(char, usize)> {
 /// * `Some(true)` — the block style is `discrete` or `float`.
 /// * `Some(false)` — the block style is some other value (e.g. `[appendix]`).
 ///
-/// Reading the style off the raw text — rather than parsing the attribute list
-/// — keeps an embedded `{counter:…}` in a *value* from being evaluated at
-/// header time (the invariant the `rejected_metadata_run_does_not_fire_counter`
-/// test guards). This is safe because a block style is always the first
-/// positional attribute's leading shorthand token — a bare name that can never
-/// itself be a counter.
+/// This reads a line with no attribute reference in it, where the raw text is
+/// the resolved text: a line with one is read by
+/// [`resolved_metadata_line_block_style_is_discrete`], once the references
+/// are resolved (on a scratch parser, so that no `{counter:…}` advances). A
+/// block style is the first positional attribute's leading shorthand token.
 pub(crate) fn metadata_line_block_style_is_discrete(line: Span<'_>) -> Option<bool> {
     // Drop the enclosing square brackets (the caller has confirmed they are
     // present via [`is_document_metadata_line`]).
@@ -1353,6 +1402,32 @@ pub(crate) fn metadata_line_block_style_is_discrete(line: Span<'_>) -> Option<bo
 
     let token = &inner[..token_len];
     Some(token == "discrete" || token == "float")
+}
+
+/// Classifies the block style of a document-metadata `line` as
+/// [`metadata_line_block_style_is_discrete`] does, but after resolving the
+/// attribute references in it, as Asciidoctor's `parse_block_metadata_line`
+/// does (`parse_attributes … sub_input: true`) before it reads the style.
+///
+/// A line with no `{` has nothing to resolve, and is read structurally. A line
+/// with one is parsed (see [`parse_document_metadata`]) against `scratch`,
+/// which is made from `parser` if it is not there yet. The caller owns
+/// `scratch` and drops it, so whatever the references change in the parser (a
+/// `{counter:…}` advancing) stays out of `parser`; a caller that reads several
+/// lines in order keeps the same `scratch` across them, so a counter advances
+/// from one to the next as in the real parse.
+fn resolved_metadata_line_block_style_is_discrete(
+    line: Span<'_>,
+    scratch: &mut Option<Parser>,
+    parser: &Parser,
+) -> Option<bool> {
+    if !line.contains('{') {
+        return metadata_line_block_style_is_discrete(line);
+    }
+
+    let (metadata, _) =
+        parse_document_metadata(line, scratch.get_or_insert_with(|| parser.clone()));
+    metadata.block_style_is_discrete
 }
 
 /// Reports whether `line` is a block attribute line that this crate folds into
@@ -1422,6 +1497,15 @@ struct DocumentMetadata {
     separator: Option<String>,
     reftext: Option<String>,
     roles: Vec<String>,
+
+    /// Whether the line's block style is `discrete` or `float`, `None` when it
+    /// has none (as [`metadata_line_block_style_is_discrete`] reports it, but
+    /// of the line with its attribute references resolved). Only the
+    /// look-ahead reads it (see
+    /// [`resolved_metadata_line_block_style_is_discrete`]); the header takes a
+    /// run with such a style as no document metadata at all, so
+    /// [`absorb`](Self::absorb) leaves it out.
+    block_style_is_discrete: Option<bool>,
 }
 
 impl DocumentMetadata {
@@ -1486,6 +1570,9 @@ fn parse_document_metadata<'src>(
             .named_attribute("reftext")
             .map(|attr| attr.value().to_string()),
         roles: attrlist.roles().iter().map(|r| r.to_string()).collect(),
+        block_style_is_discrete: attrlist
+            .block_style()
+            .map(|style| style == "discrete" || style == "float"),
     };
 
     (metadata, warnings)
@@ -1509,6 +1596,7 @@ fn parse_document_metadata_anchor(anchor: Span<'_>, parser: &Parser) -> Document
         reftext: reftext
             .map(|reftext| substitute_attributes_in_reftext(reftext, parser).to_string()),
         roles: vec![],
+        block_style_is_discrete: None,
     }
 }
 
@@ -7255,6 +7343,122 @@ mod tests {
         assert_eq!(sec.section_type(), SectionType::Discrete);
         assert_eq!(sec.level(), 0);
         assert_eq!(sec.section_title(), "Some Title");
+    }
+
+    /// The block style of a block attribute line above the title is read
+    /// after its attribute references are resolved, as Asciidoctor's
+    /// `parse_block_metadata_line` reads it (`parse_attributes … sub_input:
+    /// true`).
+    ///
+    /// Each expected value is what Asciidoctor 2.0.26 reports for the same
+    /// source (`Asciidoctor.load`, then `convert`): `header?`, `doctitle`, the
+    /// document's `role`, and the heading's ID and classes.
+    mod block_style_from_attribute_reference {
+        use crate::tests::prelude::*;
+
+        /// Asserts that `source` has no document title, and that its first
+        /// block is a level-0 discrete heading `T` with `id` and `roles`.
+        #[track_caller]
+        fn assert_discrete_heading(source: &str, id: &str, roles: &[&str]) {
+            let doc = Parser::default().parse(source);
+
+            assert_eq!(doc.header().title(), None, "source: {source:?}");
+            assert_eq!(
+                doc.attribute_value("role"),
+                InterpretedValue::Unset,
+                "source: {source:?}"
+            );
+
+            let sec = first_section(&doc);
+            assert_eq!(
+                sec.section_type(),
+                SectionType::Discrete,
+                "source: {source:?}"
+            );
+            assert_eq!(sec.level(), 0, "source: {source:?}");
+            assert_eq!(sec.section_title(), "T", "source: {source:?}");
+            assert_eq!(sec.id(), Some(id), "source: {source:?}");
+            assert_eq!(sec.roles(), roles, "source: {source:?}");
+            assert_eq!(rendered_paragraphs(&doc), ["body"], "source: {source:?}");
+        }
+
+        /// Asserts that `source` has the document title `T`, with `role` as
+        /// the document's role, and no section.
+        #[track_caller]
+        fn assert_document_title(source: &str, role: Option<&'static str>) {
+            let doc = Parser::default().parse(source);
+
+            assert_eq!(doc.header().title(), Some("T"), "source: {source:?}");
+            assert_eq!(
+                doc.attribute_value("role"),
+                role.map_or(InterpretedValue::Unset, InterpretedValue::Value),
+                "source: {source:?}"
+            );
+            assert_eq!(
+                doc.header().roles(),
+                role.into_iter().collect::<Vec<_>>(),
+                "source: {source:?}"
+            );
+            assert!(all_sections(&doc).is_empty(), "source: {source:?}");
+            assert_eq!(rendered_paragraphs(&doc), ["body"], "source: {source:?}");
+        }
+
+        #[test]
+        fn discrete_or_float_style_from_a_reference() {
+            // `<h1 id="_t" class="discrete">T</h1>`, and no header.
+            assert_discrete_heading(":s: discrete\n[{s}]\n= T\n\nbody", "_t", &[]);
+            assert_discrete_heading(":s: float\n[{s}]\n= T\n\nbody", "_t", &[]);
+
+            // The role, and an ID, go to the heading, not to the document:
+            // `<h1 id="_t" class="discrete role">T</h1>`.
+            assert_discrete_heading(":s: discrete\n[{s}.role]\n= T\n\nbody", "_t", &["role"]);
+            assert_discrete_heading(":s: float\n[{s}.role]\n= T\n\nbody", "_t", &["role"]);
+            assert_discrete_heading(":s: discrete\n[{s}#x.r]\n= T\n\nbody", "x", &["r"]);
+
+            // A reference that makes up only part of the style.
+            assert_discrete_heading(":s: crete\n[dis{s}]\n= T\n\nbody", "_t", &[]);
+
+            // The style holds over a later line that has none.
+            assert_discrete_heading(":s: discrete\n[{s}]\n[.r]\n= T\n\nbody", "_t", &["r"]);
+
+            // Under `leveloffset` -1, the `==` heading is what the style
+            // keeps from being the document title.
+            assert_discrete_heading(
+                ":leveloffset: -1\n:s: discrete\n[{s}]\n== T\n\nbody",
+                "_t",
+                &[],
+            );
+        }
+
+        #[test]
+        fn other_style_from_a_reference() {
+            // A style other than `discrete`/`float` leaves the title the
+            // document's, and a role goes to the document.
+            assert_document_title(":s: appendix\n[{s}]\n= T\n\nbody", None);
+            assert_document_title(":s: abstract\n[{s}.role]\n= T\n\nbody", Some("role"));
+
+            // A later line's style overrides the resolved one.
+            assert_document_title(":s: discrete\n[{s}]\n[abstract]\n= T\n\nbody", None);
+        }
+
+        #[test]
+        fn missing_attribute_reference() {
+            // Under the default `attribute-missing` (`skip`), the reference
+            // stays as it is, and is no `discrete` style.
+            assert_document_title("[{nope}]\n= T\n\nbody", None);
+            assert_document_title("[{nope}.role]\n= T\n\nbody", Some("role"));
+        }
+
+        #[test]
+        fn resolving_the_style_advances_no_counter() {
+            // The look-ahead resolves `{counter:c}` on a scratch parser; the
+            // header, which takes the run as document metadata, resolves it
+            // once.
+            let doc = Parser::default().parse("[{counter:c}.r]\n= T\n\n{c}");
+
+            assert_eq!(doc.header().title(), Some("T"));
+            assert_eq!(rendered_paragraphs(&doc), ["1"]);
+        }
     }
 
     /// A run of block metadata lines above the title may hold blank lines,
