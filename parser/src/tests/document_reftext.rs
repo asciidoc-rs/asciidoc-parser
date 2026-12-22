@@ -11,10 +11,12 @@ fn paragraphs(source: &str) -> Vec<String> {
     rendered_paragraphs(&Parser::default().parse(source))
 }
 
-/// The paragraphs of the first cell of the document's first table.
+/// The paragraphs of the first cell of the document's first table, which may
+/// stand in the preamble.
 fn cell_paragraphs(doc: &crate::Document) -> Vec<String> {
     let Some(Block::Table(table)) = doc
         .child_blocks()
+        .flat_map(|block| std::iter::once(block).chain(block.child_blocks()))
         .find(|block| matches!(block, Block::Table(_)))
     else {
         panic!("expected a table");
@@ -55,6 +57,42 @@ fn unsetting_it_in_the_body_restores_the_title() {
             r##"<a href="#d">Doc Title</a>"##,
         ]
     );
+}
+
+/// The title is shown as resolved, as in a standalone Asciidoctor document,
+/// whose heading converts the title first.
+#[test]
+fn unsetting_it_in_the_body_restores_a_title_with_a_cross_reference() {
+    assert_eq!(
+        paragraphs(
+            "[#d,reftext=Early]\n= Doc <<s>>\n\n<<d>> <<#>>\n\n[#s]\n== S\n\n:reftext!:\n\n<<d>> <<#>>"
+        ),
+        [
+            r##"<a href="#d">Early</a> <a href="#">Early</a>"##,
+            r##"<a href="#d">Doc S</a> <a href="#">Doc S</a>"##,
+        ]
+    );
+}
+
+/// The same, in a footnote, a heading and an AsciiDoc table cell.
+#[test]
+fn unsetting_it_in_the_body_reaches_every_kind_of_content() {
+    let source = "[#d,reftext=Early]\n= Doc <<u>>\n\n:reftext!:\n\nx footnote:[<<d>>]\n\n|===\na|<<d>>\n|===\n\n[#s]\n== S <<d>>\n\n<<s>>\n\n[#u]\n== U";
+    let doc = Parser::default().parse(source);
+    let shown = r##"<a href="#d">Doc U</a>"##;
+
+    assert_eq!(doc.catalog().footnotes()[0].text, shown);
+    assert_eq!(cell_paragraphs(&doc), [shown]);
+    assert_eq!(
+        rendered_paragraphs(&doc).pop().unwrap(),
+        r##"<a href="#s">S Doc U</a>"##
+    );
+
+    let heading = doc.child_blocks().find_map(|block| match block {
+        Block::Section(section) => Some(section.section_title()),
+        _ => None,
+    });
+    assert_eq!(heading, Some(format!("S {shown}").as_str()));
 }
 
 #[test]

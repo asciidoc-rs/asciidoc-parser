@@ -116,30 +116,43 @@ use crate::{
 /// resolution give it the resolved title instead.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub(crate) struct DocumentReference {
-    /// The document's ID, when a reference to it shows the title: the
-    /// document has no `reftext`.
+    /// The document's ID. `None` for the nested document of an AsciiDoc table
+    /// cell, as is `self_reference_text`: a reference to the document names
+    /// the outermost one.
     pub(crate) id: Option<String>,
 
-    /// The text a reference to the document as a whole (`<<#>>`) was given
-    /// for the title as parsed — that title, with its anchors' tags dropped —
-    /// when such a reference shows the title: the document has no `reftext`.
+    /// The text that a reference which shows the title was given for the title
+    /// as parsed: that title, with its anchors' tags dropped.
     pub(crate) self_reference_text: Option<String>,
+
+    /// Whether the header left the document with a `reftext`, which a
+    /// reference shows in place of the title. An entry in the body may unset
+    /// it, and the references that follow show the title after all; they carry
+    /// a destination of their own (see [`shows_title`](Self::shows_title)).
+    pub(crate) header_sets_reftext: bool,
 }
 
 impl DocumentReference {
-    /// Whether `href` leads to the document's ID, when a reference to that ID
-    /// shows the title.
+    /// Whether `href` leads to the document's ID, when a reference that the
+    /// catalog resolves to that ID shows the title.
     pub(crate) fn is_document_href(&self, href: &str) -> bool {
+        !self.header_sets_reftext && self.is_id_href(href)
+    }
+
+    /// Whether `href` leads to the document's ID.
+    fn is_id_href(&self, href: &str) -> bool {
         self.id
             .as_deref()
             .is_some_and(|id| href.strip_prefix('#') == Some(id))
     }
 
     /// Whether `derived` is the destination of a reference to the document
-    /// as a whole that shows the title as parsed (and not, say, the
-    /// document's `reftext`).
+    /// that shows the title as parsed (and not, say, the document's
+    /// `reftext`). The reference is to the document as a whole, or to its ID
+    /// where the body has changed the `reftext` that the header left.
     pub(crate) fn shows_title(&self, derived: &DerivedReference) -> bool {
-        derived.href == "#" && self.self_reference_text.as_deref() == Some(derived.text.as_str())
+        (derived.href == "#" || self.is_id_href(&derived.href))
+            && self.self_reference_text.as_deref() == Some(derived.text.as_str())
     }
 
     /// Whether `derived`, met in the document title itself, is the
@@ -150,7 +163,7 @@ impl DocumentReference {
     /// given the text for a document with no title (`[^top]`), not the title
     /// as parsed. It is recognized by its destination alone.
     pub(crate) fn shows_title_within_title(&self, derived: &DerivedReference) -> bool {
-        derived.href == "#" && self.self_reference_text.is_some()
+        derived.href == "#" && !self.header_sets_reftext && self.self_reference_text.is_some()
     }
 }
 
@@ -231,12 +244,12 @@ impl ReferenceResolver for DocumentTitleResolver<'_> {
             }
 
             None => {
-                if context
+                if let Some(derived) = context
                     .derived
-                    .is_some_and(|derived| self.reference.shows_title(derived))
+                    .filter(|derived| self.reference.shows_title(derived))
                 {
                     resolved = Some(ResolvedReference::new(
-                        "#".to_owned(),
+                        derived.href.clone(),
                         Some(self.self_reference_text.clone()),
                     ));
                 }
@@ -997,14 +1010,14 @@ impl<'a> Coordination<'a> {
                 && !has_explicit_text
                 && resolved.is_none()
                 && let Some((document, document_node)) = document
-                && xref.derived.as_ref().is_some_and(|derived| {
+                && let Some(derived) = xref.derived.as_ref().filter(|derived| {
                     document.shows_title(derived)
                         || (index == 0 && document.shows_title_within_title(derived))
                 })
             {
                 let text = drop_anchor_tags(&self.compute(0, document_node, memo, true));
 
-                resolved = Some(ResolvedReference::new("#".to_owned(), Some(text)));
+                resolved = Some(ResolvedReference::new(derived.href.clone(), Some(text)));
             }
 
             // A target that resolved to nothing — and did not carry its own

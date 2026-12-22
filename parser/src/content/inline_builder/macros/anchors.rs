@@ -293,7 +293,9 @@ pub(super) fn biblio_anchor_level<'src>(
     // span, a passthrough, or a STEM expression — which stands in as a single
     // placeholder.
     let reftext = if label_match.as_str().contains(SPAN_PLACEHOLDER) {
-        biblio_reftext_from_source(root, id_match.as_str(), parser)
+        let mut label = vec![];
+        emit_range(&nodes, &pieces, label_range.clone(), &mut label);
+        biblio_reftext_from_source(root, id_match.as_str(), &label, parser)
     } else {
         format!("[{}]", label_match.as_str())
     };
@@ -340,9 +342,18 @@ pub(super) fn biblio_anchor_level<'src>(
 /// label as written, in brackets, with its attribute references resolved and
 /// the reference text substitutions applied.
 ///
+/// A label with a counter in it is registered as `built`, the label's own
+/// nodes, renders instead: the counter has advanced already, so that reading it
+/// again would give a number other than the one the entry shows.
+///
 /// An anchor that `source` doesn't begin with, because an attribute reference
 /// expanded to it, has no label as written, and is registered as `[id]`.
-fn biblio_reftext_from_source(source: Span<'_>, id: &str, parser: &Parser) -> String {
+fn biblio_reftext_from_source(
+    source: Span<'_>,
+    id: &str,
+    built: &[InlineNode<'_>],
+    parser: &Parser,
+) -> String {
     let Some(label) = INLINE_BIBLIO_ANCHOR
         .captures(source.data())
         .and_then(|caps| caps.get(2))
@@ -350,9 +361,19 @@ fn biblio_reftext_from_source(source: Span<'_>, id: &str, parser: &Parser) -> St
         return format!("[{id}]");
     };
 
+    if label.as_str().contains("{counter") {
+        return format!(
+            "[{}]",
+            crate::content::inline_builder::fold_html(
+                built,
+                &*parser.renderer,
+                &parser.render_context()
+            )
+        );
+    }
+
     // The entry's own text has resolved these references already, so resolving
-    // them again must not advance a counter or report a missing attribute a
-    // second time.
+    // them again must not report a missing attribute a second time.
     let checkpoint = parser.look_ahead_checkpoint();
     let label = substitute_attributes_in_reftext(source.slice(label.range()), parser);
     parser.roll_back_look_ahead(checkpoint);
@@ -3278,13 +3299,30 @@ mod tests {
     }
 
     #[test]
+    fn a_counter_in_a_formatted_bibliography_label_is_read_once() {
+        // Asciidoctor 2.0.26 leaves the counter as written in a reference.
+        let doc = Parser::default().parse(
+            "[bibliography]\n* [[[a,*{counter:n}*]]] One.\n* [[[b,*{counter:n}* {counter:n}]]] Two.\n\nSee <<a>>, <<b>> and {n}.",
+        );
+
+        assert_eq!(
+            crate::tests::prelude::rendered_paragraphs(&doc),
+            [
+                r#"<a id="a"></a>[<strong>1</strong>] One."#,
+                r#"<a id="b"></a>[<strong>2</strong> 3] Two."#,
+                r##"See <a href="#a">[<strong>1</strong>]</a>, <a href="#b">[<strong>2</strong> 3]</a> and 3."##,
+            ]
+        );
+    }
+
+    #[test]
     fn a_bibliography_label_from_an_expanded_attribute_falls_back_to_the_id() {
         // The source holds no label to register, only the attribute reference
         // that expands to it.
         let source = Span::new("{entry} A.");
 
         assert_eq!(
-            super::biblio_reftext_from_source(source, "it", &biblio_parser()),
+            super::biblio_reftext_from_source(source, "it", &[], &biblio_parser()),
             "[it]"
         );
     }

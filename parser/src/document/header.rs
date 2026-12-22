@@ -482,9 +482,15 @@ impl<'src> Header<'src> {
             }
         }
 
+        // Telling a demoted title line from a missing one takes a scan of the
+        // whole leading run. Only a header in which an attribute names the
+        // authors needs to know, so no other header pays for it.
         let title_line = if saw_implicit_title {
             TitleLine::Title
         } else if title.is_none()
+            && ["author", "authors"]
+                .iter()
+                .any(|name| attribute_text(parser, name).is_some())
             && *leading_run.get_or_insert_with(|| LeadingRun::scan(source, parser))
                 == LeadingRun::DemotedTitle
         {
@@ -770,16 +776,17 @@ impl<'src> Header<'src> {
                 let doctitle_follows_title =
                     matches!(&*parser.attribute_value("title"), InterpretedValue::Unset);
 
-                // The ID registered above shows the title unless a `reftext`
-                // takes its place; a `title` entry does not (see the
-                // registration). The text that `<<#>>` shows is the one
-                // `this_document_reference` builds.
+                // A reference to the ID registered above shows the title
+                // unless a `reftext` takes its place; a `title` entry does not
+                // (see the registration). The text that `<<#>>` shows is the
+                // one `this_document_reference` builds.
                 let reference = DocumentReference {
-                    id: id.clone().filter(|_| outermost && !reftext),
+                    id: id.clone().filter(|_| outermost),
                     self_reference_text: parser
                         .reference_title()
-                        .filter(|_| outermost && !reftext)
+                        .filter(|_| outermost)
                         .map(drop_anchor_tags),
+                    header_sets_reftext: reftext,
                 };
 
                 // Only the outermost document's title is the one a reference
@@ -2023,7 +2030,9 @@ enum TitleLine {
     /// (see [`LeadingRun::DemotedTitle`]).
     Demoted,
 
-    /// There is no such line.
+    /// There is no such line, or it is demoted in a header where neither the
+    /// `author` nor the `authors` attribute is set, which has no author either
+    /// way.
     Missing,
 }
 
