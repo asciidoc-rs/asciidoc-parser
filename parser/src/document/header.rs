@@ -14,9 +14,7 @@ use crate::{
     },
     inlines::InlineNode,
     internal::{debug::DebugSliceReference, opaque_iter::opaque_slice_iter},
-    parser::{
-        DeferredWarning, InlineRenderer, ReferenceWarnings, drop_anchor_tags, remap_attr_name,
-    },
+    parser::{DeferredWarning, InlineRenderer, ReferenceWarnings, remap_attr_name},
     span::MatchedItem,
     strings::CowStr,
     warnings::{MatchAndWarnings, Warning, WarningKind},
@@ -243,9 +241,9 @@ impl<'src> Header<'src> {
                 // rendered markup is stripped before
                 // partitioning so it does not leak into
                 // `firstname`/`middlename`/`lastname`, while the `author` value
-                // keeps the rendered markup. A value that produced no markup
-                // keeps the original raw-value partitioning, so every other
-                // form is unchanged.
+                // keeps the rendered markup. The same goes for markup that
+                // comes from an attribute reference (see
+                // `Author::parse_from_entry`).
                 //
                 // An entry in the header of an AsciiDoc table cell that the
                 // cell's lock on an inherited `author` is about to reject (see
@@ -257,10 +255,9 @@ impl<'src> Header<'src> {
                     // names no author.
                     author_entry = None;
 
-                    if let Some(raw_value) = attr.item.raw_value()
+                    if let Some(raw) = attr.item.joined_raw_value()
                         && let Some(value) = attr.item.value().as_str()
-                        && let Some(author) =
-                            Author::parse_from_entry(raw_value.data(), Some(value), parser)
+                        && let Some(author) = Author::parse_from_entry(&raw, Some(value), parser)
                     {
                         // The reconstructed name replaces the stored `author`
                         // value when the value was partitioned rather than
@@ -271,21 +268,19 @@ impl<'src> Header<'src> {
                         // partitioned from its substituted value, so the
                         // reconstructed name (the rendered markup with
                         // name-joiner underscores turned to spaces) replaces
-                        // the stored value. Otherwise the value is replaced
-                        // only for a plain name; a value that carries an
-                        // inline email (`<…>`) keeps the substituted entry
-                        // value.
-                        let raw = raw_value.data();
-                        let rebuilds_value =
-                            is_attribute_entry_pass_macro(raw) || !raw.contains('<');
+                        // the stored value. The exception is a value that
+                        // carries an inline email (`<…>`): the rebuilt name
+                        // would lack it, so such a value keeps the substituted
+                        // entry value.
+                        let rebuilds_value = is_attribute_entry_pass_macro(&raw)
+                            || !raw.contains('<')
+                            || author.email().is_none();
 
                         // The entry's value as it was written, where that is
                         // plain text: neither a macro, nor a value with
-                        // references in it, which are resolved only once, nor
-                        // one that is continued over several lines.
-                        let written = (!is_attribute_entry_pass_macro(raw)
-                            && !raw.contains(['{', '\n']))
-                        .then(|| raw.trim().to_owned());
+                        // references in it, which are resolved only once.
+                        let written = (!is_attribute_entry_pass_macro(&raw) && !raw.contains('{'))
+                            .then(|| raw.trim().to_owned());
 
                         author_entry = Some(AuthorEntry {
                             author,
@@ -755,7 +750,9 @@ impl<'src> Header<'src> {
         // an explicit `reftext` attribute, otherwise the document title. That
         // is the title itself, not the `title` attribute that overrides it in
         // `Document::doctitle()`: Asciidoctor has removed that attribute by
-        // the time it converts the reference. The header is parsed before the
+        // the time it converts the body. A reference where the attribute is set
+        // carries the text itself (see `Parser::document_reftext_has_changed`).
+        // The header is parsed before the
         // body, so this ID registers ahead of any body anchor; a later
         // duplicate is ignored here and reported by the body parse.
         //
@@ -772,7 +769,7 @@ impl<'src> Header<'src> {
                 InterpretedValue::Value(reftext) if !reftext.is_empty() => Some(
                     apply_reftext_subs(reftext, source.trim_trailing_whitespace(), parser),
                 ),
-                _ => title.clone().filter(|title| !title.is_empty()),
+                _ => title.clone(),
             };
 
             let _ = parser.register_ref(doc_id, reftext.as_deref(), RefType::Section);
@@ -782,8 +779,8 @@ impl<'src> Header<'src> {
         // A title that holds a cross-reference is rendered with the reference
         // unresolved until the whole document has been parsed; resolution
         // installs the resolved one (see `install_resolved_title`). What a
-        // reference to the document shows is recognized here, by the title it
-        // was given as parsed, so resolution can give it the resolved one.
+        // reference to the document is recognized by is recorded here, so
+        // resolution can give one that shows the title the resolved one.
         //
         // The title of an AsciiDoc table cell's nested document is not the
         // document's: a reference to the document as a whole names the
@@ -806,39 +803,25 @@ impl<'src> Header<'src> {
 
                 // A reference to the ID registered above shows the title
                 // unless a `reftext` takes its place; a `title` entry does not
-                // (see the registration). The text that `<<#>>` shows is the
-                // one `this_document_reference` builds.
+                // (see the registration). One to the document as a whole
+                // is marked when it does (see `this_document_reference`).
                 let reference = DocumentReference {
                     id: id.clone().filter(|_| outermost),
-                    self_reference_text: parser
-                        .reference_title()
-                        .filter(|_| outermost)
-                        .map(drop_anchor_tags),
+                    outermost,
                     header_sets_reftext: reftext,
+                    header_sets_title_attribute: !doctitle_follows_title,
                 };
 
                 // Only the outermost document's title is the one a reference
-                // to the document demands while the document is parsed. A
-                // `title` entry keeps the title from being demanded at all:
-                // until it converts the body, Asciidoctor shows the `title`
-                // attribute for a reference to the document, so the title
-                // is converted only once the catalog is complete.
-                if outermost
-                    && doctitle_follows_title
-                    && let Some((deferred, snapshot)) = content
-                        .to_owned_title(parser)
-                        .deferred_parts()
-                        .zip(content.render_snapshot())
-                {
+                // to the document demands while the document is parsed. While
+                // the `title` attribute is set, a reference carries that for
+                // its text and does not demand the title, but an entry in the
+                // body can unset the attribute.
+                if outermost && let Some(title) = RecomputableTitle::new(content, parser) {
                     title_freeze::register_document_title(
                         parser,
                         RecomputableDocumentTitle {
-                            title: RecomputableTitle {
-                                block: deferred.block.to_vec(),
-                                footnote: deferred.footnote.to_vec(),
-                                template: deferred.template.to_vec(),
-                                render_snapshot: snapshot.clone(),
-                            },
+                            title,
                             reference: reference.clone(),
                         },
                     );
@@ -4673,6 +4656,236 @@ mod tests {
     }
 
     #[test]
+    fn author_entry_name_parts_are_substituted() {
+        // Asciidoctor partitions the substituted value of an `author` entry, so
+        // the special characters are escaped in `author` (#1774, item 5) and in
+        // each name part (#1782). The expected values are Asciidoctor's.
+        let parts = |entry: &str| {
+            body_text(&format!(
+                "= T\n:author: {entry}\n\n{{author}} / {{firstname}} / {{middlename}} / {{lastname}}"
+            ))
+        };
+
+        assert_eq!(
+            parts("Tom & Jerry"),
+            "Tom &amp; Jerry / Tom / &amp; / Jerry"
+        );
+
+        assert_eq!(
+            parts("Foo <script>x</script>"),
+            "Foo &lt;script&gt;x&lt;/script&gt; / Foo / {middlename} / &lt;script&gt;x&lt;/script&gt;"
+        );
+
+        assert_eq!(
+            parts("<i>A</i> <b>B</b> C & D"),
+            "&lt;i&gt;A&lt;/i&gt; &lt;b&gt;B&lt;/b&gt; C &amp; D / &lt;i&gt;A&lt;/i&gt; / &lt;b&gt;B&lt;/b&gt; / C &amp; D"
+        );
+
+        // A value that contains a `<` is rebuilt from its parts like any other.
+        assert_eq!(
+            parts("Ann_Marie <b>x_y</b>"),
+            "Ann Marie &lt;b&gt;x y&lt;/b&gt; / Ann Marie / {middlename} / &lt;b&gt;x y&lt;/b&gt;"
+        );
+
+        // An entity in the source is not escaped twice.
+        assert_eq!(parts("A &amp; B"), "A &amp; B / A / &amp; / B");
+        assert_eq!(
+            parts("A &#167; & B"),
+            "A &#167; &amp; B / A / &#167; / &amp; B"
+        );
+
+        // A macro that makes up the whole value still yields live markup.
+        assert_eq!(parts("pass:[<b>A</b> & B]"), "<b>A</b> & B / A / & / B");
+    }
+
+    #[test]
+    fn author_entry_name_has_rendered_and_raw_values() {
+        let doc = Parser::default().parse("= T\n:author: Q & <b>R</b>");
+        let author = &doc.authors()[0];
+
+        assert_eq!(author.name(), "Q &amp; &lt;b&gt;R&lt;/b&gt;");
+        assert_eq!(author.firstname(), "Q");
+        assert_eq!(author.middlename(), Some("&amp;"));
+        assert_eq!(author.lastname(), Some("&lt;b&gt;R&lt;/b&gt;"));
+        assert_eq!(author.initials(), "Q&&");
+
+        assert_eq!(author.raw_name(), "Q & <b>R</b>");
+        assert_eq!(author.raw_firstname(), "Q");
+        assert_eq!(author.raw_middlename(), Some("&"));
+        assert_eq!(author.raw_lastname(), Some("<b>R</b>"));
+    }
+
+    #[test]
+    fn author_entry_with_special_characters_keeps_its_inline_email() {
+        // Taking an email from an `author` entry is this crate's own (see
+        // `email_in_author_entry_follows_the_entry`). The `author` attribute
+        // keeps the whole value.
+        let doc = Parser::default().parse("= T\n:author: Jane & Co <jane@example.com>");
+        let author = &doc.authors()[0];
+
+        assert_eq!(author.name(), "Jane &amp; Co");
+        assert_eq!(author.raw_name(), "Jane & Co");
+        assert_eq!(author.email(), Some("jane@example.com"));
+
+        assert_eq!(
+            doc.attribute_value("author"),
+            InterpretedValue::Value("Jane &amp; Co &lt;jane@example.com&gt;")
+        );
+    }
+
+    #[test]
+    fn author_entry_takes_only_an_address_as_its_email() {
+        // Text in brackets that is no email address is part of the name
+        // (#1781). The expected values are Asciidoctor's.
+        let parts = |entry: &str| {
+            body_text(&format!(
+                "= T\n:org: Acme\n:author: {entry}\n\n{{author}} / {{firstname}} / {{middlename}} / {{lastname}} / {{email}}"
+            ))
+        };
+
+        assert_eq!(
+            parts("Jane Doe <Acme Corp>"),
+            "Jane Doe &lt;Acme Corp&gt; / Jane / Doe / &lt;Acme Corp&gt; / {email}"
+        );
+        assert_eq!(
+            parts("Jane Q Public Doe <Acme Corp>"),
+            "Jane Q Public Doe &lt;Acme Corp&gt; / Jane / Q / Public Doe &lt;Acme Corp&gt; / {email}"
+        );
+        assert_eq!(
+            parts("Jane <{org}>"),
+            "Jane &lt;Acme&gt; / Jane / {middlename} / &lt;Acme&gt; / {email}"
+        );
+
+        for text in [
+            "https://example.org",
+            "https://example.org/@jane",
+            "mailto:jd@example.com",
+            "@jane",
+            "jane@",
+            "@jane@example.org",
+            "a b@example.org",
+            "{nope}",
+        ] {
+            let doc = Parser::default().parse(&format!("= T\n:author: Jane Doe <{text}>"));
+            let author = &doc.authors()[0];
+            assert_eq!(author.raw_name(), format!("Jane Doe <{text}>"));
+            assert_eq!(author.name(), format!("Jane Doe &lt;{text}&gt;"));
+            assert_eq!(author.email(), None);
+        }
+
+        // An address is still taken, whatever the length of the name.
+        for name in ["Jane", "Jane Q Doe", "Jane Q Public Doe"] {
+            let doc = Parser::default().parse(&format!("= T\n:author: {name} <a&b@example.com>"));
+            let author = &doc.authors()[0];
+            assert_eq!(author.name(), name);
+            assert_eq!(author.email(), Some("a&amp;b@example.com"));
+        }
+
+        // The author line is not limited to addresses, as in Asciidoctor.
+        let doc = Parser::default().parse("= T\nJane Doe <Acme Corp>");
+        assert_eq!(doc.authors()[0].email(), Some("Acme Corp"));
+    }
+
+    #[test]
+    fn author_entry_name_parts_leave_out_tags_from_a_reference() {
+        // The value of a reference to a `pass:` attribute is inserted as it is.
+        // Its tags stay in `author`, and are stripped from the name parts. The
+        // expected values are Asciidoctor's.
+        let parts = |entry: &str| {
+            body_text(&format!(
+                "= T\n:b: pass:[<b>Bo</b>]\n:link: pass:[<a href=\"u\">Li Nk</a>]\n:author: {entry}\n\n{{author}} / {{firstname}} / {{middlename}} / {{lastname}} / {{authorinitials}}"
+            ))
+        };
+
+        assert_eq!(
+            parts("{b}"),
+            "<b>Bo</b> / Bo / {middlename} / {lastname} / B"
+        );
+        assert_eq!(
+            parts("Jane {b}"),
+            "Jane <b>Bo</b> / Jane / {middlename} / Bo / JB"
+        );
+        assert_eq!(
+            parts("Jane Q {b} Doe"),
+            "Jane Q <b>Bo</b> Doe / Jane / Q / Bo Doe / JQB"
+        );
+        assert_eq!(
+            parts("{link} Doe"),
+            "<a href=\"u\">Li Nk</a> Doe / Li / Nk / Doe / LND"
+        );
+
+        // Only the reference's tags are stripped. Those written in the entry
+        // are text, and stay escaped.
+        assert_eq!(
+            parts("{b} <script>x</script>"),
+            "<b>Bo</b> &lt;script&gt;x&lt;/script&gt; / Bo / {middlename} / &lt;script&gt;x&lt;/script&gt; / B&"
+        );
+        assert_eq!(
+            parts("{b} & <i>x</i> Roe"),
+            "<b>Bo</b> &amp; &lt;i&gt;x&lt;/i&gt; Roe / Bo / &amp; / &lt;i&gt;x&lt;/i&gt; Roe / B&&"
+        );
+
+        let doc =
+            Parser::default().parse("= T\n:b: pass:[<b>Bo</b>]\n:author: {b} & <i>x</i> <b@e.org>");
+        let author = &doc.authors()[0];
+        assert_eq!(author.name(), "<b>Bo</b> &amp; &lt;i&gt;x&lt;/i&gt;");
+        assert_eq!(author.raw_name(), "<b>Bo</b> & <i>x</i>");
+        assert_eq!(author.raw_firstname(), "Bo");
+        assert_eq!(author.raw_middlename(), Some("&"));
+        assert_eq!(author.raw_lastname(), Some("<i>x</i>"));
+        assert_eq!(author.email(), Some("b@e.org"));
+    }
+
+    #[test]
+    fn author_entry_cannot_smuggle_markup_through_a_placeholder() {
+        // `partition_entry` stands in noncharacters for special characters. One
+        // that the document contains comes out escaped, not as markup.
+        let doc = Parser::default().parse("= T\n:author: Jane \u{fdd0}b\u{fdd1}\u{fdd2}");
+        let author = &doc.authors()[0];
+        assert_eq!(author.name(), "Jane &lt;b&gt;&amp;");
+        assert_eq!(author.lastname(), Some("&lt;b&gt;&amp;"));
+    }
+
+    #[test]
+    fn author_entry_with_an_unresolved_reference_warns_once() {
+        let doc =
+            Parser::default().parse("= T\n:attribute-missing: warn\n:author: Jane {nope} <Acme>");
+        assert_eq!(doc.warnings().count(), 1);
+    }
+
+    #[test]
+    fn author_entry_joins_continued_lines() {
+        // The lines of a continued value are joined before it is partitioned,
+        // so the continuation marker is no part of the name (#1783).
+        let parts = |entry: &str| {
+            body_text(&format!(
+                "= T\n{entry}\n\n{{author}} / {{firstname}} / {{middlename}} / {{lastname}}"
+            ))
+        };
+
+        assert_eq!(
+            parts(":author: Jane \\\nDoe"),
+            "Jane Doe / Jane / {middlename} / Doe"
+        );
+        assert_eq!(
+            parts(":author: Jane Q \\\nPublic Doe"),
+            "Jane Q Public Doe / Jane / Q / Public Doe"
+        );
+        assert_eq!(
+            parts(":author: Tom + \\\nJerry"),
+            "Tom + Jerry / Tom / + / Jerry"
+        );
+        assert_eq!(
+            parts(":org: Acme\n:author: {org} \\\nTeam"),
+            "Acme Team / Acme / {middlename} / Team"
+        );
+
+        let doc = Parser::default().parse("= T\n:author: Tom & \\\nJerry");
+        assert_eq!(doc.authors()[0].name(), "Tom &amp; Jerry");
+        assert_eq!(doc.authors()[0].raw_name(), "Tom & Jerry");
+    }
+
+    #[test]
     fn author_attribute_turns_underscores_into_spaces() {
         // The `author` attribute is rebuilt from the partitioned name, so the
         // underscores that join a compound name become spaces in it as they
@@ -5186,7 +5399,8 @@ mod tests {
                 "x{doctitle}x",
             ),
             (":title: Ti\n\npara\n\n:doctitle: B\n\nx{doctitle}x", "xBx"),
-            // The document has no title for a reference to it to show.
+            // The attribute is not the document's title in the body, so a
+            // reference to the document has none to show.
             (":title: Ti\n\n<<#>>", r##"<a href="#">[^top]</a>"##),
         ] {
             assert_eq!(last_paragraph(source), expected, "source: {source:?}");

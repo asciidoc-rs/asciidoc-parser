@@ -144,6 +144,17 @@ impl<'src> RawDelimitedBlock<'src> {
         }
     }
 
+    /// Returns the line that closes the block that `opening` opens. Every
+    /// delimiter closes on a line that matches it exactly, except a fence that
+    /// declares a language (`` ```ruby ``), which closes on a bare `` ``` ``.
+    pub(crate) fn closing_delimiter(opening: Span<'src>) -> &'src str {
+        if fenced_code_info(&opening).is_some() {
+            "```"
+        } else {
+            opening.data()
+        }
+    }
+
     pub(crate) fn parse(
         metadata: &BlockMetadata<'src>,
         parser: &mut Parser,
@@ -151,10 +162,7 @@ impl<'src> RawDelimitedBlock<'src> {
         let delimiter = metadata.block_start.take_normalized_line();
         let delimiter_data = delimiter.item.data();
 
-        // The line that closes the block. Every delimiter closes on a line that
-        // matches it exactly, except a language-aware fenced code block
-        // (```ruby), whose closing fence is a bare ``` — set below.
-        let mut close_delimiter = delimiter_data;
+        let close_delimiter = Self::closing_delimiter(delimiter.item);
 
         // The info string on the opening fence of a language-aware fenced code
         // block (```ruby): its language and whether it requests line numbers.
@@ -188,7 +196,6 @@ impl<'src> RawDelimitedBlock<'src> {
             // `linenums` request text after a comma makes (```ruby,numbered),
             // are recorded on the block's attribute list below so a downstream
             // renderer can resolve them.
-            close_delimiter = "```";
             fence_info = Some(info);
             (
                 ContentModel::Verbatim,

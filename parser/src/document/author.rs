@@ -237,14 +237,15 @@ impl Author {
                 ))
             }
         } else if names_only {
-            // Input comes from an attribute entry (e.g. `:author:`) and does
-            // not match the author pattern — typically a name with
-            // four or more parts or one containing punctuation such
-            // as a comma. Asciidoctor still partitions it by
-            // splitting on whitespace into at most three parts,
-            // assigning any trailing parts to `lastname`. This path applies no
-            // special-characters substitution, so the raw and rendered values
-            // are identical.
+            // Input is the value of an attribute (e.g. `author_1`) and does not
+            // match the author pattern — typically a name with four or more
+            // parts or one containing punctuation such as a comma. Asciidoctor
+            // still partitions it by splitting on whitespace into at most three
+            // parts, assigning any trailing parts to `lastname`. The value was
+            // substituted when it was assigned, so no special-characters
+            // substitution is applied here, and the raw and rendered values are
+            // identical. (The value of an `:author:` entry is not substituted
+            // yet, and does not come here; see `parse_from_entry`.)
             Some(partition_names_only(data, data))
         } else {
             // Input doesn't contain attributes and doesn't match the author
@@ -266,13 +267,14 @@ impl Author {
 
     /// Parse the single author described by an `:author:` attribute entry.
     ///
-    /// `raw` is the entry's raw (pre-substitution) value and `substituted` is
-    /// its substituted value (the stored attribute value). When the entry is a
-    /// whole-value `pass:[…]` macro its substituted value is the resolved
-    /// content, so that value is partitioned rather than the raw macro syntax,
-    /// as any other attribute value is (see [`parse_attribute_value`]). Every
-    /// other value is partitioned from the raw value as before, so plain names,
-    /// attribute references, and inline emails are unaffected.
+    /// `raw` is the entry's value before substitution, with its line
+    /// continuations joined, and `substituted` is its substituted value (the
+    /// stored attribute value). When the entry is a whole-value `pass:[…]`
+    /// macro its substituted value is the resolved content, so that value is
+    /// partitioned rather than the raw macro syntax, as any other attribute
+    /// value is (see [`parse_attribute_value`]).
+    ///
+    /// Any other value goes through [`partition_entry`].
     ///
     /// [`parse_attribute_value`]: Self::parse_attribute_value
     pub(crate) fn parse_from_entry(
@@ -283,7 +285,7 @@ impl Author {
         if crate::document::is_attribute_entry_pass_macro(raw) {
             substituted.and_then(Self::parse_attribute_value)
         } else {
-            Self::parse(raw, parser, true)
+            partition_entry(raw, parser)
         }
     }
 
@@ -791,6 +793,80 @@ fn partition_names_only(escaped_source: &str, raw_source: &str) -> Author {
     }
 }
 
+/// Partitions the value of an `:author:` entry, given as written in the source,
+/// or returns `None` when it names no author.
+///
+/// As in Asciidoctor, the substituted value is what gets partitioned, and the
+/// tags in it are kept out of the name parts (see
+/// [`Author::parse_attribute_value`]). Only the value of an attribute reference
+/// can bring in a tag, because a special character in the entry itself is
+/// escaped. Such a character is represented by a placeholder (see
+/// [`mark_special_characters`]) until the value has been partitioned, so that
+/// the rendered and the raw parts come from the same split.
+///
+/// Unlike Asciidoctor, an email address in angle brackets at the end of the
+/// value becomes the author's email. Any other text in brackets is part of the
+/// name.
+fn partition_entry(source: &str, parser: &Parser) -> Option<Author> {
+    let marked = resolve_attribute_references(&mark_special_characters(source), parser);
+    let marked = marked.trim();
+
+    let (name, email) = match ENTRY_EMAIL.captures(marked) {
+        Some(captures) => (
+            captures.get(1).map_or(marked, |m| m.as_str()),
+            Some(captures[2].to_string()),
+        ),
+        None => (marked, None),
+    };
+
+    let parts = Author::parse_attribute_value(name)?;
+
+    let raw = |part: &str| {
+        part.replace(MARKED_LT, "<")
+            .replace(MARKED_GT, ">")
+            .replace(MARKED_AMP, "&")
+    };
+
+    let [lt, gt, amp] = ["<", ">", "&"].map(|c| escape_special_characters(c, parser));
+    let escaped = |part: &str| {
+        part.replace(MARKED_LT, &lt)
+            .replace(MARKED_GT, &gt)
+            .replace(MARKED_AMP, &amp)
+    };
+
+    Some(Author {
+        name: escaped(&parts.name),
+        firstname: escaped(&parts.firstname),
+        middlename: parts.middlename.as_deref().map(escaped),
+        lastname: parts.lastname.as_deref().map(escaped),
+        email: email.as_deref().map(escaped),
+        raw_name: raw(&parts.name),
+        raw_firstname: raw(&parts.firstname),
+        raw_middlename: parts.middlename.as_deref().map(raw),
+        raw_lastname: parts.lastname.as_deref().map(raw),
+        raw_email: email.as_deref().map(raw),
+        explicit_initials: None,
+    })
+}
+
+/// The placeholders that stand for a `<`, `>` or `&` written in an `:author:`
+/// entry (see [`partition_entry`]). They are Unicode noncharacters, which are
+/// reserved for internal use. One that does occur in a document is treated as
+/// the character it stands for, so it is escaped as well.
+const MARKED_LT: char = '\u{fdd0}';
+const MARKED_GT: char = '\u{fdd1}';
+const MARKED_AMP: char = '\u{fdd2}';
+
+/// Replaces each special character that [`apply_author_special_characters`]
+/// would escape in `source` with its placeholder.
+fn mark_special_characters(source: &str) -> String {
+    map_outside_character_references(source, |text| {
+        text.replace('<', MARKED_LT.encode_utf8(&mut [0; 4]))
+            .replace('>', MARKED_GT.encode_utf8(&mut [0; 4]))
+            .replace('&', MARKED_AMP.encode_utf8(&mut [0; 4]))
+    })
+}
+
 /// Partitions a names-only author value whose attribute references have been
 /// expanded (see [`partition_names_only`]), or returns `None` when the
 /// expansion left no name at all: a value such as `{empty}` is not empty as
@@ -1040,6 +1116,26 @@ static NAMES_ONLY_EMAIL: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(r"^(.*\S)\s+<([^>]+)>$").unwrap()
 });
 
+/// Splits the value of an `:author:` entry into its name portion (group 1) and
+/// the email address in angle brackets at its end (group 2). The brackets may
+/// be placeholders (see [`partition_entry`]).
+///
+/// Unlike [`NAMES_ONLY_EMAIL`], this accepts nothing but an address: one `@`
+/// with text on both sides, and no whitespace, `:` or `/`, which rules out a
+/// URL and a handle such as `@jane`.
+static ENTRY_EMAIL: LazyLock<Regex> = LazyLock::new(|| {
+    #[allow(clippy::unwrap_used)]
+    Regex::new(
+        r"(?x)
+            ^ (.*\S) \s+
+            [<\u{fdd0}]
+            ( [^\s<>\u{fdd0}\u{fdd1}@:/]+ @ [^\s<>\u{fdd0}\u{fdd1}@:/]+ )
+            [>\u{fdd1}] $
+        ",
+    )
+    .unwrap()
+});
+
 /// Apply the header substitution group to an author-line fragment: special
 /// characters first, then attribute references — matching Asciidoctor's
 /// `apply_header_subs` (`HEADER_SUBS = [:specialcharacters, :attributes]`).
@@ -1098,18 +1194,22 @@ fn resolve_attribute_references(source: &str, parser: &Parser) -> String {
 /// keeps its ® entity rather than degrading to `AsciiDoc&amp;#174;` (issue
 /// #757).
 fn apply_author_special_characters(source: &str, parser: &Parser) -> String {
+    map_outside_character_references(source, |text| escape_special_characters(text, parser))
+}
+
+/// Applies `transform` to the text between the numeric character references in
+/// `source`, and keeps the references as they are.
+fn map_outside_character_references(source: &str, transform: impl Fn(&str) -> String) -> String {
     let mut result = String::with_capacity(source.len());
     let mut last = 0;
 
-    // Escape the text between the character references, emitting each reference
-    // verbatim so its `&` is never doubled.
     for m in NUMERIC_CHARACTER_REFERENCE.find_iter(source) {
-        result.push_str(&escape_special_characters(&source[last..m.start()], parser));
+        result.push_str(&transform(&source[last..m.start()]));
         result.push_str(m.as_str());
         last = m.end();
     }
 
-    result.push_str(&escape_special_characters(&source[last..], parser));
+    result.push_str(&transform(&source[last..]));
     result
 }
 
@@ -1307,20 +1407,30 @@ mod tests {
 
         #[test]
         fn names_only_email_split_stays_aligned_between_raw_and_rendered() {
-            // A four-part `:author:` entry that wraps an attribute reference in
-            // literal brackets fails the author pattern, so it is partitioned.
-            // The rendered value escapes the brackets and keeps no
-            // email; the raw value must follow that decision rather
-            // than splitting the still- literal `<…>` off as an
-            // email, so the two stay structurally aligned.
+            // An email that comes from an attribute reference in literal
+            // brackets is taken from a four-part name as it is from a shorter
+            // one, in the rendered and in the raw value alike.
             let a = only_author(":mail: someone@example.com\n:author: A B C D <{mail}>\n\nbody\n");
 
-            assert_eq!(a.name(), "A B C D &lt;someone@example.com&gt;");
-            assert_eq!(a.raw_name(), "A B C D <someone@example.com>");
-            assert_eq!(a.email(), None);
-            assert_eq!(a.raw_email(), None);
-            assert_eq!(a.lastname(), Some("C D &lt;someone@example.com&gt;"));
-            assert_eq!(a.raw_lastname(), Some("C D <someone@example.com>"));
+            assert_eq!(a.name(), "A B C D");
+            assert_eq!(a.raw_name(), "A B C D");
+            assert_eq!(a.email(), Some("someone@example.com"));
+            assert_eq!(a.raw_email(), Some("someone@example.com"));
+            assert_eq!(a.lastname(), Some("C D"));
+            assert_eq!(a.raw_lastname(), Some("C D"));
+        }
+
+        #[test]
+        fn names_only_email_splits_from_an_indexed_author_value() {
+            // The value of an `author_N` attribute is partitioned as it stands,
+            // so brackets that a `pass:` macro kept unescaped end the name.
+            let a = only_author("= T\n:author_1: pass:[A B C D <d@example.com>]\n\nbody\n");
+
+            assert_eq!(a.name(), "A B C D");
+            assert_eq!(a.lastname(), Some("C D"));
+            assert_eq!(a.email(), Some("d@example.com"));
+            assert_eq!(a.raw_name(), "A B C D");
+            assert_eq!(a.raw_email(), Some("d@example.com"));
         }
 
         #[test]
@@ -1411,8 +1521,8 @@ mod tests {
     }
 
     // The entry dispatcher routes a *whole-value* `pass:[…]` macro to its
-    // substituted value (the resolved content) and every other value to the
-    // raw-value partitioning, so the literal macro syntax never leaks into the
+    // substituted value (the resolved content) and every other value to
+    // `partition_entry`, so the literal macro syntax never leaks into the
     // name parts.
     mod parse_from_entry {
         use super::Author;

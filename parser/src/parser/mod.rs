@@ -36,7 +36,7 @@ pub(crate) use inline_renderer::{
 
 mod parser;
 pub use parser::Parser;
-pub(crate) use parser::{DeferredWarning, remap_attr_name};
+pub(crate) use parser::{DeferredWarning, TitleTiming, remap_attr_name};
 
 mod path_resolver;
 pub use path_resolver::{DefaultPathResolver, PathResolver};

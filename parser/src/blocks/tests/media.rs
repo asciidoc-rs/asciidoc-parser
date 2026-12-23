@@ -827,3 +827,123 @@ fn macro_attrlist_has_no_shorthand() {
     let block = doc.child_blocks().next().unwrap();
     assert_eq!(block.id(), Some("logo"));
 }
+
+/// A macro's brackets that hold a bracketed value hold no anchor. Every
+/// expected value here is what Asciidoctor 2.0.26 gives for the same source.
+mod brackets_in_the_macro_are_no_anchor {
+    use pretty_assertions_sorted::assert_eq;
+
+    use crate::{
+        blocks::{Block, IsBlock},
+        tests::prelude::*,
+    };
+
+    /// Checks the ID, the alt text and the first two positional attributes.
+    #[track_caller]
+    fn check(
+        source: &str,
+        id: Option<&str>,
+        alt: Option<&str>,
+        first: Option<&str>,
+        second: Option<&str>,
+    ) {
+        let doc = Parser::default().parse(source);
+
+        let Some(Block::Media(media)) = doc.child_blocks().next() else {
+            panic!("expected a media block");
+        };
+
+        let positional = |n| {
+            media
+                .macro_attrlist()
+                .nth_attribute(n)
+                .map(|attr| attr.value())
+        };
+
+        assert_eq!(media.id(), id, "{source}");
+        assert_eq!(media.alt(), alt, "{source}");
+        assert_eq!(positional(1), first, "{source}");
+        assert_eq!(positional(2), second, "{source}");
+        assert_eq!(media.macro_attrlist().anchor(), None, "{source}");
+    }
+
+    #[track_caller]
+    fn check_image(source: &str, id: Option<&str>, alt: &str) {
+        check(source, id, Some(alt), Some(alt), None);
+    }
+
+    #[test]
+    fn image() {
+        check_image("image::a.png[[x]]", None, "[x]");
+        check_image("image::a.png[[]]", None, "[]");
+        check_image("image::a.png[[[x]]]", None, "[[x]]");
+        check_image("image::a.png[[x][y]]", None, "[x][y]");
+        check_image("image::a.png[[id=y]]", None, "[id=y]");
+        check_image(":p: [x]\n\nimage::a.png[{p}]", None, "[x]");
+    }
+
+    #[test]
+    fn image_with_more_attributes() {
+        check_image("image::a.png[[x],id=y]", Some("y"), "[x]");
+
+        // The list is split at the comma, inside the inner brackets or not.
+        check_image("image::a.png[[x,id=y]]", Some("y]"), "[x");
+
+        check(
+            "image::a.png[[x,y]]",
+            None,
+            Some("[x"),
+            Some("[x"),
+            Some("y]"),
+        );
+    }
+
+    #[test]
+    fn image_with_attributes_above() {
+        check_image("[[above]]\nimage::a.png[[x]]", Some("above"), "[x]");
+        check_image("[#above]\nimage::a.png[[x]]", Some("above"), "[x]");
+        check_image("[Above]\nimage::a.png[[x]]", None, "[x]");
+    }
+
+    #[test]
+    fn video_and_audio() {
+        check("video::a.mp4[[x]]", None, None, Some("[x]"), None);
+        check(
+            "video::a.mp4[[x,100]]",
+            None,
+            None,
+            Some("[x"),
+            Some("100]"),
+        );
+        check("audio::a.mp3[[x]]", None, None, Some("[x]"), None);
+        check("audio::a.mp3[[x],id=y]", Some("y"), None, Some("[x]"), None);
+    }
+
+    #[test]
+    fn inline_macros() {
+        for (source, rendered) in [
+            (
+                "image:a.png[[x]]",
+                "<span class=\"image\"><img src=\"a.png\" alt=\"[x\"></span>]",
+            ),
+            (
+                "image:a.png[[x\\]]",
+                "<span class=\"image\"><img src=\"a.png\" alt=\"[x]\"></span>",
+            ),
+            (
+                "image:a.png[[x\\],role=r]",
+                "<span class=\"image r\"><img src=\"a.png\" alt=\"[x]\"></span>",
+            ),
+            ("link:a[[x\\]]", "<a href=\"a\">[x]</a>"),
+        ] {
+            let doc = Parser::default().parse(source);
+            let block = doc.child_blocks().next().unwrap();
+            assert_eq!(block.rendered_content(), Some(rendered), "{source}");
+        }
+
+        // The list has no ID: not `x,role=r]`.
+        let doc = Parser::default().parse("link:a[[x,role=r\\]]");
+        let block = doc.child_blocks().next().unwrap();
+        assert!(!block.rendered_content().unwrap().contains("id="));
+    }
+}

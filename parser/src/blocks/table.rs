@@ -2137,8 +2137,10 @@ fn process_content<'src>(
         }
 
         // Nor does a cell inherit the parent's title: it has one only if its
-        // own header declares it.
+        // own header declares it. It does inherit the `title` attribute, which
+        // is its title for a `doctitle` that its header leaves unset.
         parser.hide_document_title();
+        let saved_title_attribute = parser.inherit_title_attribute();
 
         // A cell whose content holds a preprocessor directive (see
         // [`content_has_directive`]), or whose text differs from its source
@@ -2340,6 +2342,7 @@ fn process_content<'src>(
 
         parser.locked_attribute_names = saved_locks;
         parser.attribute_values = saved_attributes;
+        parser.leave_title_attribute(saved_title_attribute);
         parser.attribute_contents = saved_attribute_contents;
         parser.sectnumlevels = saved_sectnumlevels;
         TableCellContent::AsciiDoc(cell)
@@ -4150,7 +4153,7 @@ mod tests {
         let mut warnings = ReferenceWarnings::default();
 
         cell.resolve_references(
-            &ResolvedTitles::none(),
+            &ResolvedTitles::unwalked(None),
             &NoopResolver,
             &HtmlInlineRenderer::new(),
             &mut warnings,

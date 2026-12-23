@@ -256,6 +256,7 @@ mod merged_attrlists {
     fn brackets_in_the_macro_are_no_anchor() {
         check_id("toc::[[x]]", None);
         check_id("[#above]\ntoc::[[x]]", Some("above"));
+        check_id("toc::[[x,id=y]]", Some("y]"));
     }
 
     #[test]

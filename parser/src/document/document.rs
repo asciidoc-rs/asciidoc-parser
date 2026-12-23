@@ -458,6 +458,16 @@ impl Document {
     /// Use [`Header::main_title`] and [`Header::subtitle`] (via [`header`]) to
     /// access the partitioned section title.
     ///
+    /// This is `None` when the document has no title of its own, where
+    /// Asciidoctor's `Document#doctitle` goes on to return the title of the
+    /// first section. That is deliberate: a caller that shows this title above
+    /// the body would otherwise repeat the section's heading there. A reference
+    /// to the document (`<<#>>`) does show the first section's title, as in
+    /// Asciidoctor. To get that title, for the HTML `<title>` element say,
+    /// read the first [`Block::Section`] among
+    /// [`child_blocks`](crate::blocks::FindBlocks::child_blocks) that is not a
+    /// [discrete](SectionType::Discrete) heading.
+    ///
     /// The title is the output of the parser's inline renderer (HTML by
     /// default; see
     /// [`Parser::with_inline_renderer`](crate::Parser::with_inline_renderer)).
