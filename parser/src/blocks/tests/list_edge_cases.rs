@@ -876,6 +876,63 @@ mod attribute_entry_below_description_text {
     }
 }
 
+/// Metadata on both sides of a blank line below a description list's term
+/// accumulates (issue #1773, item 3).
+mod metadata_around_a_blank_line_in_a_description_list {
+    use super::check_with_ids;
+
+    #[test]
+    fn above_a_nested_list() {
+        check_with_ids(
+            "term::\n[.r1]\n\n[.r2]\n* nested\n",
+            "list(list_item(list.r1.r2(list_item(paragraph(nested)))))",
+        );
+        check_with_ids(
+            "term::\n[.r1]\n\n[.r2]\n\n[.r3]\n* nested\n",
+            "list(list_item(list.r1.r2.r3(list_item(paragraph(nested)))))",
+        );
+        check_with_ids(
+            "a:: A\n[.r1]\n\n[.r2]\n* nested\n",
+            "list(list_item(paragraph(A) list.r1.r2(list_item(paragraph(nested)))))",
+        );
+    }
+
+    #[test]
+    fn above_a_paragraph() {
+        check_with_ids(
+            "term::\n[.r1]\n\n[.r2]\npara\n",
+            "list(list_item()) paragraph.r1.r2(para)",
+        );
+    }
+}
+
+/// A block title below a blank line ends a description list, and the metadata
+/// above that blank line goes with it (issue #1773, item 4).
+mod title_below_a_blank_line_in_a_description_list {
+    use super::check_with_ids;
+
+    #[test]
+    fn above_a_list() {
+        check_with_ids(
+            "term::\n[[a1]]\n\n.Title\n* nested\n\n<<a1>>\n",
+            "list(list_item()) list#a1[Title](list_item(paragraph(nested))) \
+             paragraph(<a href=\"#a1\">Title</a>)",
+        );
+        check_with_ids(
+            "a:: A\n[[a1]]\n\n.Title\n* nested\n",
+            "list(list_item(paragraph(A))) list#a1[Title](list_item(paragraph(nested)))",
+        );
+    }
+
+    #[test]
+    fn above_a_paragraph() {
+        check_with_ids(
+            "term::\n[[a1]]\n\n.Title\npara\n",
+            "list(list_item()) paragraph#a1[Title](para)",
+        );
+    }
+}
+
 /// A callout list continues below a blank line only if the outermost list is a
 /// callout list, whatever metadata is above the blank line (issue #1773, item
 /// 5).

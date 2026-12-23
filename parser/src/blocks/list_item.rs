@@ -11,7 +11,7 @@ use crate::{
         },
         simple::{
             is_block_attribute_line, is_comment_line, is_section_header, is_styled_paragraph_style,
-            starts_block_below_description_text,
+            skip_attribute_lines, starts_block_below_description_text,
         },
     },
     content::{Content, apply_reftext_subs},
@@ -19,7 +19,7 @@ use crate::{
     internal::debug::DebugSliceReference,
     span::MatchedItem,
     strings::CowStr,
-    warnings::{MatchAndWarnings, Warning, WarningKind},
+    warnings::{Warning, WarningKind},
 };
 
 /// A list item is a special kind of block that contains one or more blocks
@@ -606,6 +606,21 @@ impl<'src> ListItem<'src> {
             // nothing (`[[]]`).
             let has_metadata_lines = metadata.item.block_start.byte_offset() != next.byte_offset();
 
+            // An item of a description list gives a block attribute line or
+            // block anchor that no list continuation attaches back to the lines
+            // around the list, unless only more of them and blank lines
+            // separate it from a list item.
+            if matches!(marker, ListItemMarker::DefinedTerm { .. })
+                && !continuation_active
+                && next.byte_offset() >= literal_run_end_offset
+                && let Some(attribute_line) =
+                    first_block_attribute_line(next, metadata.item.block_start)
+                && ListItemMarker::parse(skip_attribute_lines(attribute_line), parser).is_none()
+            {
+                next = attribute_line;
+                break;
+            }
+
             if let Some(list_item_marker_mi) =
                 ListItemMarker::parse(metadata.item.block_start, parser)
             {
@@ -770,13 +785,20 @@ impl<'src> ListItem<'src> {
                     break;
                 }
 
-                let ext_block_start = extend_metadata_past_empty_lines(
-                    &metadata.item,
-                    metadata_context,
-                    parser,
-                    BlockMetadata::parse,
-                )
-                .block_start;
+                // Below an item of a description list, those empty lines may
+                // separate runs of metadata, all of which decorate the list.
+                let ext_context = if matches!(marker, ListItemMarker::DefinedTerm { .. })
+                    && !continuation_active
+                {
+                    MetadataContext::Block
+                } else {
+                    metadata_context
+                };
+
+                let ext_block_start = BlockMetadata::parse(next, ext_context, parser)
+                    .item
+                    .block_start
+                    .discard_empty_lines();
 
                 if let Some(ext_marker_mi) = ListItemMarker::parse(ext_block_start, parser) {
                     let new_item_marker = ext_marker_mi.item;
@@ -817,14 +839,10 @@ impl<'src> ListItem<'src> {
 
                     // As above, parse the metadata again now that it is kept.
                     let checkpoint = parser.look_ahead_checkpoint();
-                    let kept_metadata =
-                        BlockMetadata::parse_to_keep(next, metadata_context, parser).item;
-                    let ext_metadata = extend_metadata_past_empty_lines(
-                        &kept_metadata,
-                        metadata_context,
-                        parser,
-                        BlockMetadata::parse_to_keep,
-                    );
+                    let ext_metadata = BlockMetadata {
+                        block_start: ext_block_start,
+                        ..BlockMetadata::parse_to_keep(next, ext_context, parser).item
+                    };
 
                     let anchor_reftext = ext_metadata.resolve_anchor_reftext(parser);
 
@@ -1667,76 +1685,6 @@ fn blank_lines_end_item<'src>(
         && !(list_markers.len() == 1 && after_blanks.take_normalized_line().item.data() == "+")
         && (ListItemMarker::parse(after_blanks, parser).is_none()
             || starts_unnested_callout_list(after_blanks, list_markers, parser))
-}
-
-/// Extends `metadata` with any further metadata that follows it past empty
-/// lines, which can sit above a nested list. Where both supply a title, an
-/// anchor, or an attribute list, the one in `metadata` (the first) is used.
-///
-/// `parse` reads each further run of metadata: [`BlockMetadata::parse`] for a
-/// look-ahead, or [`BlockMetadata::parse_to_keep`] once the result is kept.
-fn extend_metadata_past_empty_lines<'src>(
-    metadata: &BlockMetadata<'src>,
-    metadata_context: MetadataContext,
-    parser: &mut Parser,
-    parse: fn(
-        Span<'src>,
-        MetadataContext,
-        &mut Parser,
-    ) -> MatchAndWarnings<'src, BlockMetadata<'src>>,
-) -> BlockMetadata<'src> {
-    let mut ext_block_start = metadata.block_start;
-    let mut ext_anchor = metadata.anchor;
-    let mut ext_anchor_reftext = metadata.anchor_reftext;
-    let mut ext_anchor_reftext_is_last = metadata.anchor_reftext_is_last;
-    let mut ext_attrlist = metadata.attrlist.clone();
-    let mut ext_title_source = metadata.title_source;
-    let mut ext_title = metadata.title.clone();
-
-    // Try to consume additional metadata past empty lines.
-    loop {
-        let gap = ext_block_start.discard_empty_lines();
-        if gap == ext_block_start {
-            break;
-        }
-
-        let more_maw = parse(gap, metadata_context, parser);
-        if more_maw.item.is_empty() {
-            ext_block_start = gap;
-            break;
-        }
-
-        // Merge additional metadata.
-        if ext_anchor.is_none() {
-            ext_anchor = more_maw.item.anchor;
-            ext_anchor_reftext = more_maw.item.anchor_reftext;
-            ext_anchor_reftext_is_last = more_maw.item.anchor_reftext_is_last;
-        }
-
-        if ext_attrlist.is_none() {
-            ext_attrlist = more_maw.item.attrlist;
-        }
-
-        if ext_title_source.is_none() {
-            ext_title_source = more_maw.item.title_source;
-            ext_title = more_maw.item.title;
-        }
-
-        ext_block_start = more_maw.item.block_start;
-    }
-
-    BlockMetadata {
-        title_source: ext_title_source,
-        title: ext_title,
-        anchor: ext_anchor,
-        anchor_reftext: ext_anchor_reftext,
-        anchor_reftext_is_last: ext_anchor_reftext_is_last,
-        attrlist: ext_attrlist,
-        source: metadata.source,
-        block_start: ext_block_start,
-        follows_marker: FollowsMarker::Nothing,
-        attribute_entries: vec![],
-    }
 }
 
 /// Returns `true` if `source` begins with a callout list item that does not

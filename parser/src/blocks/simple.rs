@@ -1247,6 +1247,20 @@ fn classify_line_below_description_text<'src>(
     }
 }
 
+/// Skips the block attribute lines and block anchors at the start of `source`,
+/// and any blank lines below each of them.
+pub(crate) fn skip_attribute_lines(source: Span<'_>) -> Span<'_> {
+    let mut cursor = source;
+
+    loop {
+        let line = cursor.take_normalized_line();
+        if !is_block_attribute_line(line.item.data()) {
+            return cursor;
+        }
+        cursor = line.after.discard_empty_lines();
+    }
+}
+
 /// Reports whether the blank lines and block attribute lines at the start of
 /// `source`, in a description-list item, lead to a list that is nested in the
 /// item. A callout list is nested only directly below a block attribute line.
@@ -1255,19 +1269,11 @@ fn leads_to_nested_list(
     parser: &Parser,
     parent_list_markers: &[ListItemMarker<'_>],
 ) -> bool {
-    let mut cursor = source.discard_empty_lines();
-    let mut below_attribute_line = false;
+    let first_line = source.discard_empty_lines();
+    let list_start = skip_attribute_lines(first_line);
+    let below_attribute_line = list_start.byte_offset() != first_line.byte_offset();
 
-    loop {
-        let line = cursor.take_normalized_line();
-        if !is_block_attribute_line(line.item.data()) {
-            break;
-        }
-        cursor = line.after.discard_empty_lines();
-        below_attribute_line = true;
-    }
-
-    ListItemMarker::parse(cursor, parser).is_some_and(|marker_mi| {
+    ListItemMarker::parse(list_start, parser).is_some_and(|marker_mi| {
         (below_attribute_line || !matches!(marker_mi.item, ListItemMarker::Callout(_)))
             && !parent_list_markers
                 .iter()
