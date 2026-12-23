@@ -26,11 +26,11 @@ use crate::{
         title_freeze::{FrozenTitles, TitleFreezeState},
     },
     parser::{
-        AllowableValue, AttrMap, AttributeValue, DatetimeContext, DefaultPathResolver,
-        DocinfoFileHandler, ExpansionCharge, HtmlInlineRenderer, ImageFileHandler,
-        IncludeFileHandler, InlineRenderer, IntrinsicAttributeOptions, ModificationContext,
-        PathResolver, ReferenceTime, RenderConfig, RenderContext, RenderSnapshot,
-        ResolvedAttributes, SafeMode, SourceLine, SourceMap, SvgFileHandler, XrefSignifier,
+        AttrMap, AttributeValue, DatetimeContext, DefaultPathResolver, DocinfoFileHandler,
+        ExpansionCharge, HtmlInlineRenderer, ImageFileHandler, IncludeFileHandler, InlineRenderer,
+        IntrinsicAttributeOptions, ModificationContext, PathResolver, ReferenceTime, RenderConfig,
+        RenderContext, RenderSnapshot, ResolvedAttributes, SafeMode, SourceLine, SourceMap,
+        SvgFileHandler, XrefSignifier,
         attribute_expansion::{AttributeExpansionBudget, DEFAULT_MAX_ATTRIBUTE_EXPANSION_SIZE},
         built_in_attrs::{
             built_in_attr, built_in_default_values, derived_backend_value,
@@ -2063,7 +2063,6 @@ impl Parser {
             self.attribute_values.insert(
                 partner.to_string(),
                 AttributeValue {
-                    allowable_value: AllowableValue::Any,
                     modification_context: partner_modification_context,
                     silent_when_locked,
                     value: InterpretedValue::Set,
@@ -2094,7 +2093,6 @@ impl Parser {
         self.attribute_values.insert(
             "doctype".to_string(),
             AttributeValue {
-                allowable_value: AllowableValue::Any,
                 modification_context: ModificationContext::ApiOrDocumentBody,
                 silent_when_locked: false,
                 value: InterpretedValue::Value(value.to_string()),
@@ -2184,7 +2182,6 @@ impl Parser {
         let name = alias_attr_name(name.to_lowercase());
         let value = unset_falls_back_to_intrinsic(&name, value);
         let attribute_value = AttributeValue {
-            allowable_value: AllowableValue::Any,
             modification_context,
             silent_when_locked,
             value: value.clone(),
@@ -3069,7 +3066,6 @@ impl Parser {
     /// [intrinsic attributes]: https://docs.asciidoctor.org/asciidoc/latest/attributes/document-attributes-ref/#intrinsic-attributes
     fn apply_safe_mode_attributes(&mut self) {
         let intrinsic = |value: InterpretedValue| AttributeValue {
-            allowable_value: AllowableValue::Any,
             modification_context: ModificationContext::ApiOnly,
             silent_when_locked: false,
             value,
@@ -3376,7 +3372,6 @@ impl Parser {
         }
 
         let attribute_value = AttributeValue {
-            allowable_value: AllowableValue::Any,
             modification_context: ModificationContext::Anywhere,
             silent_when_locked: false,
             value,
@@ -3546,7 +3541,6 @@ impl Parser {
         }
 
         let attribute_value = AttributeValue {
-            allowable_value: AllowableValue::Any,
             modification_context: ModificationContext::Anywhere,
             silent_when_locked: false,
             value: InterpretedValue::Value(value.as_ref().to_owned()),
@@ -3579,7 +3573,6 @@ impl Parser {
             self.attribute_values.insert(
                 "authorcount".to_owned(),
                 AttributeValue {
-                    allowable_value: AllowableValue::Any,
                     modification_context: ModificationContext::Anywhere,
                     silent_when_locked: false,
                     value,
@@ -3639,7 +3632,6 @@ impl Parser {
         self.attribute_values.insert(
             name.to_owned(),
             AttributeValue {
-                allowable_value: AllowableValue::Any,
                 modification_context,
                 silent_when_locked,
                 value,
@@ -3810,7 +3802,6 @@ impl Parser {
         }
 
         let attribute_value = AttributeValue {
-            allowable_value: AllowableValue::Any,
             modification_context: ModificationContext::Anywhere,
             silent_when_locked: false,
             value,
@@ -6178,7 +6169,7 @@ mod tests {
     mod derived_backend_family_attrs {
         use crate::{
             document::InterpretedValue,
-            parser::{AllowableValue, AttributeValue, ModificationContext, Parser},
+            parser::{AttributeValue, ModificationContext, Parser},
         };
 
         #[test]
@@ -6224,7 +6215,6 @@ mod tests {
             parser.attribute_values.insert(
                 "doctype".to_string(),
                 AttributeValue {
-                    allowable_value: AllowableValue::Any,
                     modification_context: ModificationContext::Anywhere,
                     silent_when_locked: false,
                     value: InterpretedValue::Unset,
