@@ -463,8 +463,8 @@ pub(crate) use macros::level_may_have_macros;
 use macros::{ComputedSpecials, apply_macros};
 pub(crate) use macros::{
     anchors::{
-        CatalogedAnchors, ResolvedAnchor, cataloged_anchors, leading_anchor, leading_source_anchor,
-        register_cataloged_anchors, resolve_cataloged_anchors,
+        CatalogedAnchors, ResolvedAnchor, cataloged_anchors, leading_source_anchor,
+        register_cataloged_anchors, resolve_cataloged_anchors, term_leading_anchor,
     },
     apply_asset_side_effects, apply_macro_side_effects,
 };

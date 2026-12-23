@@ -137,10 +137,8 @@ impl<'src> Attrlist<'src> {
         Attrlist {
             attributes,
             // The anchor takes the plain conversion rather than a restoring
-            // one. An anchor is only ever set for the `[…]`-delimited whole
-            // -bracket form, and no restoring caller can present one: each
-            // parses a macro's bracket capture, whose own pattern ends the
-            // match at the first `]`, so `[x]` never arrives here intact.
+            // one: each restoring caller parses a macro's bracket capture, and
+            // that never sets an anchor.
             anchor: self.anchor.map(CowStr::into_owned),
             source,
             source_text: Some(restore_into(
@@ -279,7 +277,12 @@ impl<'src> Attrlist<'src> {
         // where it did not.
         let substituted = source_cow.as_ref() != source.data();
 
-        if source_cow.starts_with('[') && source_cow.ends_with(']') {
+        // A macro's own brackets hold no anchor: `image::a.png[[x]]` has the
+        // positional attribute `[x]`.
+        if attrlist_context != AttrlistContext::Macro
+            && source_cow.starts_with('[')
+            && source_cow.ends_with(']')
+        {
             let anchor = source_cow[1..source_cow.len() - 1].to_owned();
 
             return MatchAndWarnings {
@@ -967,6 +970,37 @@ impl<'src> Attrlist<'src> {
     /// Return the block style name from shorthand syntax.
     pub fn block_style(&self) -> Option<&str> {
         self.nth_attribute(1).and_then(|a| a.block_style())
+    }
+
+    /// Returns the style that this list, placed above a block, records on it:
+    /// the [`block_style`](Self::block_style) or, if there is none, the value
+    /// of a named `style` attribute.
+    ///
+    /// A named style is only recorded. It never selects how the block is
+    /// parsed, so parsing decisions must use `block_style` alone. Asciidoctor
+    /// also overwrites it with a style of its own on many blocks (a delimited
+    /// block or an ordered list, for example), so only the blocks that keep it
+    /// may use this.
+    ///
+    /// A first positional attribute with no block style takes the place of a
+    /// named style if it is more than shorthand (`[a b,style=x]`).
+    pub(crate) fn recorded_style(&self) -> Option<&str> {
+        if let Some(first) = self.nth_attribute(1) {
+            let value = first.value();
+
+            // Merging attribute lines can leave an empty, unquoted value.
+            let is_shorthand = if value.is_empty() {
+                !first.value_is_quoted()
+            } else {
+                value.starts_with(['.', '#', '%'])
+            };
+
+            if !is_shorthand {
+                return first.block_style();
+            }
+        }
+
+        self.named_attribute("style").map(|attr| attr.value())
     }
 }
 
@@ -2548,6 +2582,93 @@ mod tests {
                 .count(),
             2
         );
+    }
+
+    /// Parses `source`, checks that its first block has the ID `id`, and
+    /// returns the location of each `MultipleShorthandIds` warning.
+    fn multiple_id_warnings(source: &str, id: Option<&str>) -> Vec<(usize, String)> {
+        let doc = Parser::default().parse(source);
+
+        assert_eq!(doc.child_blocks().next().unwrap().id(), id, "{source:?}");
+
+        doc.warnings()
+            .filter(|w| w.kind == WarningKind::MultipleShorthandIds)
+            .map(|w| (w.location.line(), w.location.data().to_owned()))
+            .collect()
+    }
+
+    #[test]
+    fn multiple_shorthand_ids_warn_and_keep_the_last() {
+        // Each expectation is what Asciidoctor 2.0.26 logs as "multiple ids
+        // detected in style attribute".
+        // See https://github.com/asciidoc-rs/asciidoc-parser/issues/1772.
+        for (source, id, expected) in [
+            ("[#a#b]\npara", "b", vec![(1, "#a#b")]),
+            // The same ID twice is still two IDs.
+            ("[#a#a]\npara", "a", vec![(1, "#a#a")]),
+            // One warning for each ID after the first.
+            ("[#a#b#c]\npara", "c", vec![(1, "#a#b#c"), (1, "#a#b#c")]),
+            // Other shorthand items do not separate the IDs.
+            ("[quote#a.r%o#b.s]\npara", "b", vec![(1, "quote#a.r%o#b.s")]),
+            ("[\"#a#b\"]\npara", "b", vec![(1, "\"#a#b\"")]),
+            // An empty name between two IDs is not an ID.
+            ("[#a##b]\npara", "b", vec![(1, "#a##b")]),
+            // Each line is judged alone.
+            ("[#a#b]\n[#c]\npara", "c", vec![(1, "#a#b")]),
+            ("[#a]\n[#b#c]\npara", "c", vec![(2, "#b#c")]),
+        ] {
+            let expected: Vec<(usize, String)> = expected
+                .into_iter()
+                .map(|(line, data)| (line, data.to_owned()))
+                .collect();
+
+            assert_eq!(
+                multiple_id_warnings(source, Some(id)),
+                expected,
+                "{source:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn single_shorthand_id_does_not_warn_of_multiple() {
+        // Asciidoctor 2.0.26 logs no "multiple ids" warning for any of these.
+        // See https://github.com/asciidoc-rs/asciidoc-parser/issues/1772.
+        for (source, id) in [
+            ("[#a.r%o]\npara", Some("a")),
+            // An empty name is reported as such, not as a second ID.
+            ("[#a#]\npara", Some("a")),
+            ("[##a]\npara", Some("a")),
+            // IDs on separate lines replace each other silently.
+            ("[#a]\n[#b]\npara", Some("b")),
+            ("[[a]]\n[#b]\npara", Some("b")),
+            // A first positional that contains a space is not shorthand.
+            ("[#a #b]\npara", None),
+            // Only the first positional is shorthand.
+            ("[quote,#a#b]\npara", None),
+            // Formatted text and macros do not use the block shorthand.
+            ("[#a#b]#text#", None),
+            ("[#a#b]*text*", None),
+            ("image:x.png[#a#b]", None),
+            ("image::x.png[#a#b]", None),
+        ] {
+            assert_eq!(multiple_id_warnings(source, id), vec![], "{source:?}");
+        }
+    }
+
+    #[test]
+    fn multiple_shorthand_ids_do_not_warn_in_an_inline_attrlist() {
+        // An inline list discards its warnings, so check the list itself.
+        let p = Parser::default();
+
+        let maw = crate::attributes::Attrlist::parse(
+            crate::Span::new("#a#b"),
+            &p,
+            AttrlistContext::Inline,
+        );
+
+        assert_eq!(maw.item.item.id(), Some("b"));
+        assert!(maw.warnings.is_empty());
     }
 
     #[test]

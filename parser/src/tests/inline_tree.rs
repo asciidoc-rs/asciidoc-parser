@@ -2047,10 +2047,9 @@ fn a_description_list_term_carries_an_inline_tree() {
 }
 
 #[test]
-fn a_term_registers_its_leading_anchor_from_the_tree() {
-    // The term's own rule — a leading `[[id]]` takes the **rest of the term**
-    // as its default reference text — now runs from the tree, between the
-    // build and the replay (see
+fn a_term_registers_its_leading_anchor() {
+    // The term's own rule: a leading `[[id]]` takes the **rest of the term**
+    // as its default reference text (see
     // `SubstitutionGroup::apply_to_description_list_term`). An explicit
     // `[[id,reftext]]` still wins over the default.
     let mut parser = Parser::default();
@@ -2068,19 +2067,62 @@ fn a_term_registers_its_leading_anchor_from_the_tree() {
 }
 
 #[test]
-fn a_terms_default_reftext_is_the_rendering_of_the_rest() {
-    // The one deliberate difference reading that rule off the tree makes. The
-    // regex it replaces ran *before* the macros step, so a term whose
-    // remainder held a macro registered the macro's **source** as the
-    // reference text; the fold of the same nodes gives the rendering, which is
-    // what every other reference text is.
-    let mut parser = Parser::default();
-    let doc = parser.parse("[[x]]image:a.png[]Term:: d");
+fn a_terms_default_reftext_is_the_rest_of_the_term_as_written() {
+    // Asciidoctor registers the source text after the anchor and applies only
+    // the reference-text substitutions (special characters, quotes and
+    // replacements) when a reference shows it. So formatting renders, and a
+    // macro or a passthrough stays as written, a second anchor included. Each
+    // expected value is Asciidoctor 2.0.26's link text for `<<t>>`. (Issue
+    // #1775, item 5.)
+    for (term, expected) in [
+        ("[[t]]Term [[w,MidTerm]] x", "Term [[w,MidTerm]] x"),
+        ("[[t]]Term anchor:w[M] x", "Term anchor:w[M] x"),
+        ("[[t]][[w]]", "[[w]]"),
+        (r"[[t]]Term \[[w]] x", r"Term \[[w]] x"),
+        ("[[t]]*b* & (C)", "<strong>b</strong> &amp; &#169;"),
+        ("[[t]]image:a.png[]Term", "image:a.png[]Term"),
+        ("[[t]]https://x.org[L] T", "https://x.org[L] T"),
+        ("[[t]]See <<b>>", "See &lt;&lt;b&gt;&gt;"),
+        ("[[t]]T footnote:[n] u", "T footnote:[n] u"),
+        ("[[t]]a +*x*+", "a +<strong>x</strong>+"),
+        ("[[t]]((Term)) x", "((Term)) x"),
+        // Attribute references are resolved, an anchor from one included.
+        ("[[t]]Term {a} z", "Term [[v]] z"),
+        // Only leading whitespace is stripped.
+        ("[[t]]  Term  ", "Term  "),
+        ("[[t]]", ""),
+        // A reference text of the anchor's own wins.
+        ("[[t,E]]Term [[w]] x", "E"),
+    ] {
+        let mut parser = Parser::default();
+        let doc = parser.parse(&format!(":a: [[v]]\n\n{term}:: d"));
 
+        assert_eq!(
+            doc.catalog().entry("t").unwrap().reftext.as_deref(),
+            Some(expected),
+            "for {term:?}"
+        );
+    }
+}
+
+#[test]
+fn a_terms_leading_anchor_is_read_from_its_source() {
+    // Asciidoctor matches the anchor in the term's source, so the quotes step
+    // breaking its markup up (`_a_` is emphasized) does not keep it from being
+    // registered. An anchor that comes to lead the term only once an attribute
+    // reference is resolved is not registered.
+    let mut parser = Parser::default();
+    let doc = parser.parse("[[_a_]]T:: d");
     assert_eq!(
-        doc.catalog().entry("x").unwrap().reftext.as_deref(),
-        Some(r#"<span class="image"><img src="a.png" alt="a"></span>Term"#)
+        doc.catalog().entry("_a_").unwrap().reftext.as_deref(),
+        Some("T")
     );
+
+    for source in ["Z::\n{empty}[[t]]T:: d", ":a: [[t]]\n\n{a}T:: d"] {
+        let mut parser = Parser::default();
+        let doc = parser.parse(source);
+        assert!(doc.catalog().entry("t").is_none(), "for {source:?}");
+    }
 }
 
 #[test]
@@ -2108,40 +2150,6 @@ fn a_term_performs_each_recognition_side_effect_exactly_once() {
         catalog.links.iter().map(|l| l.as_str()).collect::<Vec<_>>(),
         vec!["https://example.org"]
     );
-}
-
-#[test]
-fn a_terms_default_reftext_folds_before_nested_references_resolve() {
-    // A term's leading anchor is registered while the term is *parsed*, which
-    // is what lets a later cross-reference resolve it at all — and that is
-    // before any cross-reference *inside* the term has a destination. So a
-    // `<<b>>` in the term contributes its **unresolved fallback** to the
-    // catalogued reference text, and keeps it: the entry is never revisited.
-    //
-    // This is a limitation of registering at parse time, not of reading the
-    // reftext from the tree, and it holds whether the target is defined before
-    // or after the term.
-    for source in [
-        "[[a]]See <<b>>:: d\n\n[[b]]Target:: e\n\nRef: <<a>>.",
-        "[[b]]Target:: e\n\n[[a]]See <<b>>:: d\n\nRef: <<a>>.",
-    ] {
-        let mut parser = Parser::default();
-        let doc = parser.parse(source);
-
-        assert_eq!(
-            doc.catalog().entry("a").unwrap().reftext.as_deref(),
-            Some(r##"See <a href="#b">[b]</a>"##),
-            "the term's catalogued reftext regressed for {source:?}"
-        );
-
-        let rendered = collect_rendered(&doc);
-        assert!(
-            rendered
-                .iter()
-                .any(|s| s.contains(r##"<a href="#a">See [b]</a>"##)),
-            "the reference to the term regressed: {rendered:?}"
-        );
-    }
 }
 
 /// The inline tree of the first description-list term in `doc`.

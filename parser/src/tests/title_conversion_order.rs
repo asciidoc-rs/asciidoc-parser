@@ -196,6 +196,16 @@ fn a_toc_macro_converts_the_headings_where_it_stands() {
         "See (s:First T) and (u:Nested [t])."
     );
 
+    // `levels` may also be given above the macro, whose own wins.
+    assert_eq!(
+        after("[levels=1]\ntoc::[]"),
+        "See (s:First T) and (u:Nested [t])."
+    );
+    assert_eq!(
+        after("[levels=1]\ntoc::[levels=2]"),
+        "See (s:First T) and (u:Nested T)."
+    );
+
     // The reference comes first.
     assert_eq!(
         shown(&format!(

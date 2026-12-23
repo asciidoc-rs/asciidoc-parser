@@ -69,8 +69,8 @@ impl<'src> ListBlock<'src> {
     ) -> Option<MatchedItem<'src, Self>> {
         let source = metadata.block_start.discard_empty_lines();
 
-        // A list carries the `bibliography` style in two ways, which differ in
-        // scope (matching Asciidoctor):
+        // A list carries the `bibliography` style in three ways, which differ
+        // in scope (matching Asciidoctor):
         //
         // * An explicit `[bibliography]` attribute marks the list a
         //   bibliography regardless of its type (even an ordered list).
@@ -79,20 +79,29 @@ impl<'src> ListBlock<'src> {
         //   inherits the section style, so this is gated on
         //   `parent_list_markers` being empty; the list-type restriction is
         //   applied below, once the type is known.
+        // * A named `style=bibliography` marks a list of a type that keeps a
+        //   named style (see `ListType::keeps_named_style`).
         //
         // The section only propagates its style to a list that declares no
         // style of its own — Asciidoctor applies it with `!style && …`,
         // so a list with an explicit style (e.g. `[square]`) keeps that
         // style and is not treated as a bibliography.
-        let declared_style = metadata
-            .attrlist
-            .as_ref()
-            .and_then(|attrlist| attrlist.block_style());
+        let attrlist = metadata.attrlist.as_ref();
+        let declared_style = attrlist.and_then(Attrlist::block_style);
+
+        let named_style_bibliography =
+            attrlist.and_then(Attrlist::recorded_style) == Some("bibliography");
 
         let own_style_bibliography = declared_style == Some("bibliography");
         let section_propagated_bibliography = parent_list_markers.is_empty()
             && declared_style.is_none()
             && parser.parsing_bibliography_section_body;
+
+        let has_bibliography_style = |kind: ListType| {
+            own_style_bibliography
+                || (named_style_bibliography && kind.keeps_named_style())
+                || (section_propagated_bibliography && kind == ListType::Unordered)
+        };
 
         let mut items: Vec<Block<'src>> = vec![];
         let mut next_item_source = source;
@@ -231,19 +240,11 @@ impl<'src> ListBlock<'src> {
             }
 
             // The bibliography anchor (`[[[id]]]`) is recognized in the
-            // principal text of any item of an explicitly-styled
-            // bibliography list, or of an unordered-list item when
-            // the style is inherited from the section.
-            // Pass that context down so the item's inline substitution can
-            // detect it.
-            let item_is_bibliography = own_style_bibliography
-                || (section_propagated_bibliography
-                    && matches!(
-                        this_item_marker,
-                        ListItemMarker::Asterisks(_)
-                            | ListItemMarker::Hyphen(_)
-                            | ListItemMarker::Bullet(_)
-                    ));
+            // principal text of any item of a list with the `bibliography`
+            // style. Pass that context down so the item's inline substitution
+            // can detect it.
+            let item_is_bibliography =
+                has_bibliography_style(ListType::of_marker(&this_item_marker));
 
             // The metadata above was only a look-ahead. Now that it belongs to
             // this item, parse it again so that its title is substituted and
@@ -283,24 +284,7 @@ impl<'src> ListBlock<'src> {
         }
 
         let first_marker = first_marker?;
-        let kind = match first_marker {
-            ListItemMarker::Asterisks(_) => ListType::Unordered,
-            ListItemMarker::Hyphen(_) => ListType::Unordered,
-            ListItemMarker::Bullet(_) => ListType::Unordered,
-            ListItemMarker::Dots(_) => ListType::Ordered,
-            ListItemMarker::AlphaListCapital(_) => ListType::Ordered,
-            ListItemMarker::AlphaListLower(_) => ListType::Ordered,
-            ListItemMarker::RomanNumeralLower(_) => ListType::Ordered,
-            ListItemMarker::RomanNumeralUpper(_) => ListType::Ordered,
-            ListItemMarker::ArabicNumeral(_) => ListType::Ordered,
-            ListItemMarker::Callout(_) => ListType::Callout,
-
-            ListItemMarker::DefinedTerm {
-                term: _,
-                marker: _,
-                source: _,
-            } => ListType::Description,
-        };
+        let kind = ListType::of_marker(&first_marker);
 
         // A callout list annotates the callouts of a preceding verbatim block.
         // For each item (by position): an explicit `<N>` marker that doesn't
@@ -349,11 +333,7 @@ impl<'src> ListBlock<'src> {
                     .is_some_and(|li| li.checkbox().is_some())
             });
 
-        // An explicit `[bibliography]` style applies to any list type; the
-        // style inherited from a section applies only to unordered
-        // lists.
-        let is_bibliography = own_style_bibliography
-            || (section_propagated_bibliography && kind == ListType::Unordered);
+        let is_bibliography = has_bibliography_style(kind);
 
         // The items were pushed one at a time, so the vector can hold up to
         // twice as many as it does; give the slack back now that it is final.
@@ -403,11 +383,11 @@ impl<'src> ListBlock<'src> {
     /// Returns `true` if this list carries the `bibliography` style.
     ///
     /// A list is a bibliography list when it is an unordered list that is
-    /// either explicitly marked `[bibliography]` or appears as a top-level
-    /// list within a section that carries the `bibliography` style (the
-    /// section implicitly adds the style to each of its unordered lists).
-    /// Each item of such a list may begin with a bibliography anchor
-    /// (`[[[id]]]`).
+    /// either explicitly marked `[bibliography]` (or `[style=bibliography]`)
+    /// or appears as a top-level list within a section that carries the
+    /// `bibliography` style (the section implicitly adds the style to each of
+    /// its unordered lists). Each item of such a list may begin with a
+    /// bibliography anchor (`[[[id]]]`).
     pub fn is_bibliography(&self) -> bool {
         self.is_bibliography
     }
@@ -567,11 +547,17 @@ impl<'src> IsBlock<'src> for ListBlock<'src> {
         // to `bibliography` even though the author declared no style on
         // the list itself (see [`is_bibliography()`]). The explicit
         // `[bibliography]` case is already covered by the declared
-        // style.
+        // style. Failing both, it is a named `style=`, on a list type that
+        // keeps one.
         //
         // [`is_bibliography()`]: Self::is_bibliography
         self.declared_style()
             .or_else(|| self.is_bibliography.then_some("bibliography"))
+            .or_else(|| {
+                self.attrlist()
+                    .filter(|_| self.kind.keeps_named_style())
+                    .and_then(Attrlist::recorded_style)
+            })
     }
 }
 
@@ -621,6 +607,34 @@ pub enum ListType {
     /// block. Its items are marked with `<1>`, `<2>`, … (or `<.>` for automatic
     /// numbering).
     Callout,
+}
+
+impl ListType {
+    /// Returns the type of list that an item with this marker belongs to.
+    fn of_marker(marker: &ListItemMarker<'_>) -> Self {
+        match marker {
+            ListItemMarker::Asterisks(_)
+            | ListItemMarker::Hyphen(_)
+            | ListItemMarker::Bullet(_) => Self::Unordered,
+
+            ListItemMarker::Dots(_)
+            | ListItemMarker::AlphaListCapital(_)
+            | ListItemMarker::AlphaListLower(_)
+            | ListItemMarker::RomanNumeralLower(_)
+            | ListItemMarker::RomanNumeralUpper(_)
+            | ListItemMarker::ArabicNumeral(_) => Self::Ordered,
+
+            ListItemMarker::Callout(_) => Self::Callout,
+            ListItemMarker::DefinedTerm { .. } => Self::Description,
+        }
+    }
+
+    /// Returns `true` if a named `style=` attribute gives a list of this type
+    /// its style. Asciidoctor overwrites it on the other types with the
+    /// numbering style.
+    fn keeps_named_style(self) -> bool {
+        matches!(self, Self::Unordered | Self::Description)
+    }
 }
 
 impl std::fmt::Debug for ListType {

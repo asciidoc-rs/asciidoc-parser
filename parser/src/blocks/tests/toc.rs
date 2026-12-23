@@ -136,3 +136,181 @@ fn block_title_overrides_toc_title() {
 
     assert_eq!(toc.title(), Some("Contents"));
 }
+
+/// The macro's own attribute list and the one above the block act as one set
+/// of attributes. Every expected value here is what Asciidoctor 2.0.26 gives
+/// for the same source.
+mod merged_attrlists {
+    use pretty_assertions_sorted::assert_eq;
+
+    use crate::{
+        blocks::{Block, BlockSelector, FindBlocks, IsBlock},
+        tests::prelude::*,
+    };
+
+    #[track_caller]
+    fn check(source: &str, roles: &[&str], options: &[&str]) {
+        let doc = Parser::default().parse(source);
+        let block = doc
+            .child_blocks()
+            .find(|block| matches!(block, Block::Toc(_)))
+            .unwrap();
+
+        let Block::Toc(toc) = block else {
+            unreachable!()
+        };
+
+        // `Block` must agree with the TOC block it wraps.
+        assert_eq!(block.roles(), roles);
+        assert_eq!(toc.roles(), roles);
+        assert_eq!(block.options(), options);
+        assert_eq!(toc.options(), options);
+
+        for name in ["a", "b", "c", "o", "zed", ""] {
+            assert_eq!(block.has_option(name), options.contains(&name), "{name}");
+            assert_eq!(toc.has_option(name), options.contains(&name), "{name}");
+        }
+    }
+
+    #[track_caller]
+    fn check_id(source: &str, id: Option<&str>) {
+        let doc = Parser::default().parse(source);
+        let block = doc.child_blocks().next().unwrap();
+        assert!(matches!(block, Block::Toc(_)));
+        assert_eq!(block.id(), id, "{source}");
+    }
+
+    #[track_caller]
+    fn check_title(source: &str, title: Option<&str>) {
+        let doc = Parser::default().parse(source);
+        let block = doc.child_blocks().next().unwrap();
+        assert!(matches!(block, Block::Toc(_)));
+        assert_eq!(block.title(), title, "{source}");
+    }
+
+    #[test]
+    fn one_attrlist_only() {
+        check("toc::[]", &[], &[]);
+        check("toc::[role=r,opts=o]", &["r"], &["o"]);
+        check("toc::[role=\"r1 r2\"]", &["r1", "r2"], &[]);
+        check("[.a%o,role=b]\ntoc::[]", &["b", "a"], &["o"]);
+    }
+
+    #[test]
+    fn macro_role_replaces_every_role_above() {
+        check("[.q]\ntoc::[role=r]", &["r"], &[]);
+        check("[.a,role=b]\ntoc::[role=c]", &["c"], &[]);
+    }
+
+    #[test]
+    fn empty_macro_role_clears_the_roles_above() {
+        check("[.q]\ntoc::[role=]", &[], &[]);
+        check("[.q]\ntoc::[role=\"  \"]", &[], &[]);
+    }
+
+    #[test]
+    fn none_macro_value_leaves_the_attrlist_above() {
+        // An attribute whose value is `None` is skipped, not set.
+        check("[.q]\ntoc::[role=None]", &["q"], &[]);
+        check("[%a]\ntoc::[opts=None]", &[], &["a"]);
+        check_id("[id=above]\ntoc::[id=None]", Some("above"));
+        check_title(".Above\ntoc::[title=None]", Some("Above"));
+    }
+
+    #[test]
+    fn options_of_both_attrlists_apply() {
+        check("[%a]\ntoc::[opts=b]", &[], &["a", "b"]);
+        check("[%a]\ntoc::[options=\"b, c\"]", &[], &["a", "b", "c"]);
+        check("[%a]\ntoc::[opts=\"b,a\"]", &[], &["a", "b"]);
+        check("[%a]\ntoc::[opts=]", &[], &["a"]);
+    }
+
+    #[test]
+    fn no_shorthand_in_the_macro() {
+        check("toc::[.r#i%o]", &[], &[]);
+        check("[.q%a]\ntoc::[.r%o]", &["q"], &["a"]);
+        check_id("toc::[#i]", None);
+        check_id("[#above]\ntoc::[#i]", Some("above"));
+    }
+
+    #[test]
+    fn attribute_references_in_the_macro() {
+        check(
+            ":r: zed\n\n[.q]\ntoc::[role={r},opts={r}]",
+            &["zed"],
+            &["zed"],
+        );
+    }
+
+    #[test]
+    fn macro_id_wins_over_the_ones_above() {
+        check_id("toc::[id=mid]", Some("mid"));
+        check_id("[[above]]\ntoc::[id=mid]", Some("mid"));
+        check_id("[#above]\ntoc::[id=mid]", Some("mid"));
+        check_id("[id=above]\ntoc::[id=mid]", Some("mid"));
+        check_id("[[above]]\ntoc::[]", Some("above"));
+        check_id("[#above]\ntoc::[]", Some("above"));
+    }
+
+    #[test]
+    fn brackets_in_the_macro_are_no_anchor() {
+        check_id("toc::[[x]]", None);
+        check_id("[#above]\ntoc::[[x]]", Some("above"));
+        check_id("toc::[[x,id=y]]", Some("y]"));
+    }
+
+    #[test]
+    fn macro_title_wins_over_the_ones_above() {
+        check_title("toc::[title=T]", Some("T"));
+        check_title(".Above\ntoc::[title=T]", Some("T"));
+        check_title("[title=A2]\ntoc::[title=T]", Some("T"));
+        check_title("[title=A2]\ntoc::[]", Some("A2"));
+        check_title(".Above\ntoc::[title=]", Some(""));
+
+        // The title substitutions apply once, however the value is quoted.
+        let title = Some("<strong>b</strong> &lt;x&gt;");
+        check_title("toc::[title='*b* <x>']", title);
+        check_title("toc::[title=\"*b* <x>\"]", title);
+
+        // Only a `.Title` line has a title source.
+        let doc = Parser::default().parse(".Above\ntoc::[title=T]");
+        let block = doc.child_blocks().next().unwrap();
+        assert!(block.title_source().is_none());
+    }
+
+    #[test]
+    fn a_table_of_contents_has_no_caption() {
+        let doc = Parser::default().parse(".T\ntoc::[caption=C]");
+        let block = doc.child_blocks().next().unwrap();
+        assert!(block.caption().is_none());
+        assert!(block.number().is_none());
+    }
+
+    #[test]
+    fn text_of_a_reference_to_the_macro() {
+        for (source, text) in [
+            ("toc::[id=x,title=T]", "T"),
+            ("[[x,RA]]\ntoc::[]", "RA"),
+            ("[[x,RA]]\ntoc::[reftext=RM]", "RM"),
+            ("[reftext=RA]\n.T\ntoc::[id=x,reftext=RM]", "RM"),
+        ] {
+            let source = format!("{source}\n\n<<x>>");
+            let doc = Parser::default().parse(&source);
+            let block = doc.child_blocks().last().unwrap();
+            assert_eq!(
+                block.rendered_content(),
+                Some(format!("<a href=\"#x\">{text}</a>").as_str()),
+                "{source}"
+            );
+        }
+    }
+
+    #[test]
+    fn selector_matches_the_macro_role() {
+        let doc = Parser::default().parse("[.q]\ntoc::[role=r]");
+        let count = |role: &'static str| doc.find_blocks(&BlockSelector::new().role(role)).count();
+
+        assert_eq!(count("r"), 1);
+        assert_eq!(count("q"), 0);
+    }
+}
