@@ -1082,14 +1082,15 @@ impl AttributeIndex {
     /// goes on being the one that is found, as with
     /// [`Attrlist::named_attribute`].
     fn add(&mut self, attr: &ElementAttribute<'_>, slot: usize) {
+        // An attribute without a position always has a name.
+        let name = attr.name_str().unwrap_or_default();
+
         if let Some(position) = attr.positional_index() {
             self.positional.insert(position, slot);
-        } else if let Some(name) = attr.name_str() {
-            if name == "role" {
-                self.roles.push(slot);
-            } else {
-                self.named.entry(name.to_string()).or_insert(slot);
-            }
+        } else if name == "role" {
+            self.roles.push(slot);
+        } else {
+            self.named.entry(name.to_string()).or_insert(slot);
         }
     }
 
@@ -1098,7 +1099,7 @@ impl AttributeIndex {
     fn slot_of(&self, attr: &ElementAttribute<'_>) -> Option<usize> {
         match attr.positional_index() {
             Some(position) => self.positional.get(&position),
-            None => attr.name_str().and_then(|name| self.named.get(name)),
+            None => self.named.get(attr.name_str().unwrap_or_default()),
         }
         .copied()
     }
