@@ -264,22 +264,57 @@ impl Author {
     /// `raw` is the entry's raw (pre-substitution) value and `substituted` is
     /// its substituted value (the stored attribute value). When the entry is a
     /// whole-value `pass:[…]` macro its substituted value is the resolved
-    /// content, so that value is partitioned — with any generated markup
-    /// stripped — rather than the raw macro syntax (see
-    /// [`parse_substituted_names_only`]). Every other value is partitioned from
-    /// the raw value as before, so plain names, attribute references, and
-    /// inline emails are unaffected.
+    /// content, so that value is partitioned rather than the raw macro syntax,
+    /// as any other attribute value is (see [`parse_attribute_value`]).
     ///
-    /// [`parse_substituted_names_only`]: Self::parse_substituted_names_only
+    /// Every other value is partitioned from the raw value, so that an email in
+    /// it (`Jane Doe <jane@example.com>`) is recognized before its brackets are
+    /// escaped. The special characters in its name are then escaped as they are
+    /// in the attribute: `Tom & Jerry` has the name `Tom &amp; Jerry`, and the
+    /// raw name `Tom & Jerry`.
+    ///
+    /// [`parse_attribute_value`]: Self::parse_attribute_value
     pub(crate) fn parse_from_entry(
         raw: &str,
         substituted: Option<&str>,
         parser: &Parser,
     ) -> Option<Self> {
         if crate::document::is_attribute_entry_pass_macro(raw) {
-            substituted.and_then(Self::parse_substituted_names_only)
-        } else {
-            Self::parse(raw, parser, true)
+            return substituted.and_then(Self::parse_attribute_value);
+        }
+
+        let value = raw.trim();
+
+        if value.is_empty() || value.contains('{') || AUTHOR.is_match(value) {
+            return Self::parse(value, parser, true);
+        }
+
+        // The value is a name that does not match the author pattern and
+        // holds no attribute reference, the only case in which `parse` takes
+        // a names-only value as it stands.
+        let (name, email) = split_trailing_email(value);
+        let escape = |source: &str| apply_author_special_characters(source, parser);
+
+        Some(Self::from_parts(
+            partition_parts(&escape(name), email.map(escape)),
+            partition_parts(name, email.map(str::to_owned)),
+        ))
+    }
+
+    /// Combines the parts of an author's rendered value with those of its raw
+    /// value.
+    fn from_parts(rendered: NameParts, raw: NameParts) -> Self {
+        Self {
+            name: rendered.name,
+            firstname: rendered.firstname,
+            middlename: rendered.middlename,
+            lastname: rendered.lastname,
+            email: rendered.email,
+            raw_name: raw.name,
+            raw_firstname: raw.firstname,
+            raw_middlename: raw.middlename,
+            raw_lastname: raw.lastname,
+            raw_email: raw.email,
         }
     }
 
@@ -345,8 +380,10 @@ impl Author {
     }
 
     /// Parse the author that the value of the `author` attribute describes,
-    /// when no attribute entry in the header at hand supplied it: the API did,
-    /// or the document that an AsciiDoc table cell stands in.
+    /// when the value has been through whatever substitutions it gets: an
+    /// attribute entry gave it with a `pass:[…]` macro, or no entry in the
+    /// header at hand supplied it, but the API did, or the document that an
+    /// AsciiDoc table cell stands in.
     ///
     /// As in Asciidoctor's `process_authors`, the value is taken as it stands:
     /// no attribute reference in it is resolved, and an email in it is not
@@ -414,11 +451,14 @@ impl Author {
     /// separately.
     pub(crate) fn with_email(mut self, email: Option<String>) -> Self {
         if let Some(email) = email {
-            // The email arrives from a companion `email_N` attribute value,
-            // which carries no author-line special-characters
-            // escaping of its own, so the raw and rendered emails
-            // are the same.
-            self.raw_email = Some(email.clone());
+            // An email that differs from the author's own arrives from a
+            // companion `email_N` attribute value, which carries no
+            // author-line special-characters escaping of its own, so the raw
+            // and rendered emails are the same.
+            if self.email.as_ref() != Some(&email) {
+                self.raw_email = Some(email.clone());
+            }
+
             self.email = Some(email);
         }
 
@@ -675,29 +715,18 @@ fn partition_names_only(escaped_source: &str, raw_source: &str) -> Author {
     // is not recognized as an email delimiter; the raw value, whose bracket
     // is still literal, must follow that same decision rather than
     // splitting an email off on its own.
-    let escaped = partition_parts(escaped_source, EmailSplit::Detect);
+    let (name, email) = split_trailing_email(escaped_source);
 
-    let raw = partition_parts(
-        raw_source,
-        if escaped.email.is_some() {
-            EmailSplit::Detect
-        } else {
-            EmailSplit::Suppress
-        },
-    );
+    let (raw_name, raw_email) = if email.is_some() {
+        split_trailing_email(raw_source)
+    } else {
+        (raw_source, None)
+    };
 
-    Author {
-        name: escaped.name,
-        firstname: escaped.firstname,
-        middlename: escaped.middlename,
-        lastname: escaped.lastname,
-        email: escaped.email,
-        raw_name: raw.name,
-        raw_firstname: raw.firstname,
-        raw_middlename: raw.middlename,
-        raw_lastname: raw.lastname,
-        raw_email: raw.email,
-    }
+    Author::from_parts(
+        partition_parts(name, email.map(str::to_owned)),
+        partition_parts(raw_name, raw_email.map(str::to_owned)),
+    )
 }
 
 /// Partitions a names-only author value whose attribute references have been
@@ -721,35 +750,24 @@ struct NameParts {
     email: Option<String>,
 }
 
-/// Whether [`partition_parts`] may split a trailing `<email>` off its input.
-enum EmailSplit {
-    /// Split a trailing `<email>` off when one is present (the rendered value's
-    /// own decision).
-    Detect,
-
-    /// Never split an email off; the whole value is treated as the name. Used
-    /// for the raw value when the rendered value kept its bracket escaped, so
-    /// the two stay structurally aligned.
-    Suppress,
-}
-
-/// Partition a single names-only author value into its parts, following the
-/// rules described on [`partition_names_only`].
-fn partition_parts(source: &str, email_split: EmailSplit) -> NameParts {
+/// Splits a names-only author value into the name and the email in angle
+/// brackets that trails it, if there is one.
+fn split_trailing_email(source: &str) -> (&str, Option<&str>) {
     let source = source.trim();
 
-    let (name_source, email) = match email_split {
-        EmailSplit::Detect => match NAMES_ONLY_EMAIL.captures(source) {
-            Some(captures) => (
-                captures.get(1).map_or(source, |m| m.as_str()),
-                Some(captures[2].to_string()),
-            ),
-            None => (source, None),
-        },
+    match NAMES_ONLY_EMAIL.captures(source) {
+        Some(captures) => (
+            captures.get(1).map_or(source, |m| m.as_str()),
+            captures.get(2).map(|m| m.as_str()),
+        ),
+        None => (source, None),
+    }
+}
 
-        EmailSplit::Suppress => (source, None),
-    };
-
+/// Partition a single names-only author name into its parts, following the
+/// rules described on [`partition_names_only`]. `email` is the one that was
+/// split off the name.
+fn partition_parts(name_source: &str, email: Option<String>) -> NameParts {
     let mut segments = split_whitespace_max3(name_source);
 
     let firstname = replace_underscores_with_spaces(segments.remove(0));

@@ -257,29 +257,20 @@ impl<'src> Header<'src> {
                     // names no author.
                     author_entry = None;
 
-                    if let Some(raw_value) = attr.item.raw_value()
-                        && let Some(author) = Author::parse_from_entry(
-                            raw_value.data(),
-                            attr.item.value().as_str(),
-                            parser,
-                        )
+                    if let Some(raw) = attr.item.joined_raw_value()
+                        && let Some(author) =
+                            Author::parse_from_entry(&raw, attr.item.value().as_str(), parser)
                     {
                         // The reconstructed name replaces the stored `author`
-                        // value when the value was partitioned rather than
-                        // kept verbatim. This condenses repeated interior
+                        // value. This condenses repeated interior
                         // whitespace and turns the underscores that join a
-                        // compound name into spaces, matching Asciidoctor. A
-                        // resolved whole-value `pass:[…]` macro is
-                        // partitioned from its substituted value, so the
-                        // reconstructed name (the rendered markup with
-                        // name-joiner underscores turned to spaces) replaces
-                        // the stored value. Otherwise the value is replaced
-                        // only for a plain name; a value that carries an
-                        // inline email (`<…>`) keeps the substituted entry
-                        // value.
-                        let raw = raw_value.data();
-                        let rebuilds_value =
-                            is_attribute_entry_pass_macro(raw) || !raw.contains('<');
+                        // compound name into spaces, matching Asciidoctor. The
+                        // exception is a value that carries an inline email
+                        // (`<…>`), which stays in the attribute although it is
+                        // not part of the author's name.
+                        let rebuilds_value = is_attribute_entry_pass_macro(&raw)
+                            || !raw.contains('<')
+                            || author.email().is_none();
 
                         author_entry = Some(AuthorEntry {
                             author,
@@ -6685,6 +6676,91 @@ mod tests {
         // … and none of an author whose entry is unset again.
         let doc = Parser::default().parse("= {firstname}'s Guide\n:author: Jane Q Doe\n:!author:");
         assert_eq!(doc.header().title(), Some("{firstname}'s Guide"));
+    }
+
+    /// The `author`, `firstname`, `middlename`, `lastname`, `authorinitials`
+    /// and `authors` attributes, as a paragraph shows them.
+    fn author_attributes(source: &str) -> String {
+        const REFERENCES: &str = "{author} / {firstname} / {middlename} / {lastname} / \
+                                  {authorinitials} / {authors}";
+
+        let doc = Parser::default().parse(&format!("{source}\n\n{REFERENCES}"));
+        rendered_paragraphs(&doc).concat()
+    }
+
+    #[test]
+    fn special_characters_in_an_author_entry_stay_escaped() {
+        // The name rebuilt from the entry's value, and its parts, hold the
+        // special characters as the value does, escaped. Expected values are
+        // Asciidoctor 2.0.26's.
+        for (source, expected) in [
+            (
+                "= T\n:author: Tom & Jerry",
+                "Tom &amp; Jerry / Tom / &amp; / Jerry / T&J / Tom &amp; Jerry",
+            ),
+            (
+                "= T\nLine Author\n:author: Tom_&  Jerry",
+                "Tom &amp; Jerry / Tom &amp; / {middlename} / Jerry / TJ / Tom &amp; Jerry",
+            ),
+            (
+                ":author: A & B & C D",
+                "A &amp; B &amp; C D / A / &amp; / B &amp; C D / A&B / A &amp; B &amp; C D",
+            ),
+            (
+                "= T\n:author: A  <  B",
+                "A &lt; B / A / &lt; / B / A&B / A &lt; B",
+            ),
+            // A value continued over several lines is one value.
+            (
+                "= T\n:author: Tom & \\\n  Jerry",
+                "Tom &amp; Jerry / Tom / &amp; / Jerry / T&J / Tom &amp; Jerry",
+            ),
+            (
+                "= T\n:author: Jane \\\n  Doe",
+                "Jane Doe / Jane / {middlename} / Doe / JD / Jane Doe",
+            ),
+        ] {
+            assert_eq!(author_attributes(source), expected, "{source}");
+        }
+
+        // The author's raw values are not escaped.
+        let doc = Parser::default().parse("= T\n:author: Tom & Jerry R&D <t&j@x.y>");
+        let author = &doc.authors()[0];
+        assert_eq!(author.name(), "Tom &amp; Jerry R&amp;D");
+        assert_eq!(author.middlename(), Some("&amp;"));
+        assert_eq!(author.lastname(), Some("Jerry R&amp;D"));
+        assert_eq!(author.email(), Some("t&amp;j@x.y"));
+        assert_eq!(author.raw_name(), "Tom & Jerry R&D");
+        assert_eq!(author.raw_middlename(), Some("&"));
+        assert_eq!(author.raw_lastname(), Some("Jerry R&D"));
+        assert_eq!(author.raw_email(), Some("t&j@x.y"));
+    }
+
+    #[test]
+    fn repeated_spaces_in_a_pass_macro_author_entry_are_condensed() {
+        // Expected values are Asciidoctor 2.0.26's.
+        for (source, expected) in [
+            (
+                "= T\n:author: pass:[Jane   Q   Doe]",
+                "Jane Q Doe / Jane / Q / Doe / JQD / Jane Q Doe",
+            ),
+            (
+                "= T\nLine Author\n:author: pass:[Jane_X   Q   Doe]",
+                "Jane X Q Doe / Jane X / Q / Doe / JQD / Jane X Q Doe",
+            ),
+            (
+                ":author: pass:a[Jane   {empty}   Doe]",
+                "Jane Doe / Jane / {middlename} / Doe / JD / Jane Doe",
+            ),
+            // One whose substitutions gave it markup keeps them.
+            (
+                "= T\n:author: pass:q[Jane   *Q*   Doe]",
+                "Jane   <strong>Q</strong>   Doe / Jane / Q / Doe / JQD / \
+                 Jane   <strong>Q</strong>   Doe",
+            ),
+        ] {
+            assert_eq!(author_attributes(source), expected, "{source}");
+        }
     }
 
     #[test]
