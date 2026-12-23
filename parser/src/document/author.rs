@@ -232,14 +232,15 @@ impl Author {
                 ))
             }
         } else if names_only {
-            // Input comes from an attribute entry (e.g. `:author:`) and does
-            // not match the author pattern — typically a name with
-            // four or more parts or one containing punctuation such
-            // as a comma. Asciidoctor still partitions it by
-            // splitting on whitespace into at most three parts,
-            // assigning any trailing parts to `lastname`. This path applies no
-            // special-characters substitution, so the raw and rendered values
-            // are identical.
+            // Input is the value of an attribute (e.g. `author_1`) and does not
+            // match the author pattern — typically a name with four or more
+            // parts or one containing punctuation such as a comma. Asciidoctor
+            // still partitions it by splitting on whitespace into at most three
+            // parts, assigning any trailing parts to `lastname`. The value was
+            // substituted when it was assigned, so no special-characters
+            // substitution is applied here, and the raw and rendered values are
+            // identical. (The value of an `:author:` entry is not substituted
+            // yet; see `parse_from_entry`.)
             Some(partition_names_only(data, data))
         } else {
             // Input doesn't contain attributes and doesn't match the author
@@ -261,14 +262,18 @@ impl Author {
 
     /// Parse the single author described by an `:author:` attribute entry.
     ///
-    /// `raw` is the entry's raw (pre-substitution) value and `substituted` is
-    /// its substituted value (the stored attribute value). When the entry is a
-    /// whole-value `pass:[…]` macro its substituted value is the resolved
-    /// content, so that value is partitioned — with any generated markup
-    /// stripped — rather than the raw macro syntax (see
-    /// [`parse_substituted_names_only`]). Every other value is partitioned from
-    /// the raw value as before, so plain names, attribute references, and
-    /// inline emails are unaffected.
+    /// `raw` is the entry's value before substitution, with its line
+    /// continuations joined, and `substituted` is its substituted value (the
+    /// stored attribute value). When the entry is a whole-value `pass:[…]`
+    /// macro its substituted value is the resolved content, so that value is
+    /// partitioned — with any generated markup stripped — rather than the raw
+    /// macro syntax (see [`parse_substituted_names_only`]).
+    ///
+    /// Asciidoctor partitions the substituted value in every case. Here, any
+    /// other value is partitioned from the raw one, because an inline email
+    /// (which Asciidoctor does not recognize in an entry) can only be told from
+    /// the name while its brackets are unescaped. The header substitutions are
+    /// applied to the parts instead.
     ///
     /// [`parse_substituted_names_only`]: Self::parse_substituted_names_only
     pub(crate) fn parse_from_entry(
@@ -278,6 +283,10 @@ impl Author {
     ) -> Option<Self> {
         if crate::document::is_attribute_entry_pass_macro(raw) {
             substituted.and_then(Self::parse_substituted_names_only)
+        } else if !raw.contains('{') && !raw.trim().is_empty() {
+            // With no attribute reference to resolve, only the special
+            // characters are left to substitute.
+            Some(partition_literal_entry(raw, parser))
         } else {
             Self::parse(raw, parser, true)
         }
@@ -692,6 +701,30 @@ fn partition_names_only(escaped_source: &str, raw_source: &str) -> Author {
         middlename: escaped.middlename,
         lastname: escaped.lastname,
         email: escaped.email,
+        raw_name: raw.name,
+        raw_firstname: raw.firstname,
+        raw_middlename: raw.middlename,
+        raw_lastname: raw.lastname,
+        raw_email: raw.email,
+    }
+}
+
+/// Partitions the value of an `:author:` entry that contains no attribute
+/// reference, as written in the source. The name is split as described on
+/// [`partition_names_only`], and the special-characters substitution is applied
+/// to the rendered parts.
+fn partition_literal_entry(source: &str, parser: &Parser) -> Author {
+    let raw = partition_parts(source, EmailSplit::Detect);
+
+    let escape = |part: &str| apply_author_special_characters(part, parser);
+    let escape_opt = |part: &Option<String>| part.as_deref().map(escape);
+
+    Author {
+        name: escape(&raw.name),
+        firstname: escape(&raw.firstname),
+        middlename: escape_opt(&raw.middlename),
+        lastname: escape_opt(&raw.lastname),
+        email: escape_opt(&raw.email),
         raw_name: raw.name,
         raw_firstname: raw.firstname,
         raw_middlename: raw.middlename,

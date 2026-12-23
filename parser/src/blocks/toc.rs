@@ -245,6 +245,18 @@ impl<'src> IsBlock<'src> for TocBlock<'src> {
     fn attrlist(&self) -> Option<&Attrlist<'src>> {
         self.meta.attrlist()
     }
+
+    fn resolved_style<'a>(&'a self) -> Option<&'a str>
+    where
+        'src: 'a,
+    {
+        // The macro's attributes are merged into the block's last, so a
+        // `style=` in the brackets wins over even a positional style above.
+        self.macro_attrlist
+            .named_attribute("style")
+            .map(|attr| attr.value())
+            .or_else(|| self.attrlist().and_then(Attrlist::recorded_style))
+    }
 }
 
 impl<'src> HasSpan<'src> for TocBlock<'src> {

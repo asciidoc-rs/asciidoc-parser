@@ -239,6 +239,11 @@ fn triple_delimiters() {
         ("```", "```"),
     ]));
     assert_bounded(nest("***a** ", " b*"));
+
+    // One that closes inside a later span does the same.
+    assert_bounded(nest("*****", "*****"));
+    assert_bounded(nest("*a **b* ", " c**"));
+    assert_bounded(nest("*a **b* c *d** ", " e*"));
 }
 
 #[test]

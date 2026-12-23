@@ -906,10 +906,10 @@ fn plain_xref_text<'src>(
 ///
 /// `inner` is the shorthand's inner text (`INLINE_XREF` group 2) in
 /// match-string coordinates. It is split on the first `,` into an id and an
-/// optional reference text. The id is trimmed and the text has only its
-/// *leading* whitespace removed — matching Asciidoctor's
-/// `inner.partition(',')` with `link_text.lstrip`, which runs over the very
-/// same bytes.
+/// optional reference text. The text has only its *leading* whitespace removed
+/// — matching Asciidoctor's `inner.partition(',')` with `link_text.lstrip`,
+/// which runs over the very same bytes. The id is trimmed, which Asciidoctor
+/// does not do.
 ///
 /// The caller guarantees the **id half** (see [`shorthand_id_range`]) crosses
 /// no **opaque** piece (see [`range_has_no_opaque_piece`]), so the match string
@@ -996,8 +996,10 @@ fn build_xref_shorthand_node<'src>(
     };
 
     // The id's fully-resolved bytes — see
-    // [`restored_range`]. The `trim` is applied after, on the restored value,
-    // matching Asciidoctor's own trim of its `id`.
+    // [`restored_range`]. The `trim` is applied after, on the restored value.
+    // It is a deliberate difference: Asciidoctor strips only the text, so
+    // `<<s , t>>` links to `#s ` there, which no element has (see
+    // `space_around_a_shorthand_target_is_dropped` in `tests::xref`).
     let id_range = inner.start..inner.start + raw_id.len();
     let restored_id = restored_range(raw_id, id_range, nodes, pieces, parser);
 
