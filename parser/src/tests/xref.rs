@@ -2565,6 +2565,35 @@ mod xrefs_in_titles {
     }
 }
 
+/// Whitespace after a shorthand reference's target is dropped, so the reference
+/// links to its target. This is a deliberate difference (issue #1775, item 4):
+/// Asciidoctor 2.0.26 keeps it in the target, so that each of these references
+/// links to `#s ` (or `#My Title `), an ID that nothing can have.
+#[test]
+fn space_around_a_shorthand_target_is_dropped() {
+    let rendered = |reference: &str| {
+        let doc = Parser::default().parse(&format!("{reference}\n\n[#s]\n== My Title"));
+        assert_eq!(doc.warnings().count(), 0, "for {reference:?}");
+        first_paragraph(&doc).to_string()
+    };
+
+    for reference in ["<<s , t>>", "<<s  ,t>>", "<<s\n, t>>", "<<My Title , t>>"] {
+        assert_eq!(
+            rendered(reference),
+            r##"<a href="#s">t</a>"##,
+            "for {reference:?}"
+        );
+    }
+
+    for reference in ["<<s >>", "<<s ,>>", "<<My Title >>"] {
+        assert_eq!(
+            rendered(reference),
+            r##"<a href="#s">My Title</a>"##,
+            "for {reference:?}"
+        );
+    }
+}
+
 #[test]
 fn explicit_reftext_takes_the_reftext_substitutions() {
     // Asciidoctor's `apply_reftext_subs`: special characters, quotes and
