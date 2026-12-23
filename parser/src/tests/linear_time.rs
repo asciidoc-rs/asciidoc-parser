@@ -377,4 +377,56 @@ mod attribute_lists {
             });
         }
     }
+
+    /// Merging each line, or looking past what follows it, read the whole
+    /// shorthand of the first positional attribute again.
+    #[test]
+    fn many_lines_after_a_long_shorthand() {
+        /// The shorthand of `n` items, and the line that is repeated below it.
+        type Case = (&'static str, fn(usize) -> String, &'static str);
+
+        let long: fn(usize) -> String = |n| ".r%o".repeat(n);
+
+        let cases: [Case; 10] = [
+            ("a role", long, "[role=r]\n"),
+            ("an ID", long, "[id=r]\n"),
+            ("a role and an ID", long, "[role=r,id=r]\n"),
+            ("a removed role", long, "[role=]\n"),
+            ("a named attribute", long, "[a=x]\n"),
+            ("a role and a comment", long, "[role=r]\n// c\n"),
+            ("a comment", long, "[a=x]\n// c\n"),
+            ("an attribute entry", long, ":e: v\n"),
+            // None of these items names anything, so there is no first item to
+            // stop at.
+            (
+                "a comment, empty items",
+                |n| ".".repeat(4 * n),
+                "[a=x]\n// c\n",
+            ),
+            (
+                "a comment, a long style",
+                |n| "s".repeat(16 * n),
+                "[a=x]\n// c\n",
+            ),
+        ];
+
+        for (what, shorthand, line) in cases {
+            assert_roughly_linear(
+                &format!("a long shorthand above lines with {what}"),
+                SMALL_LINES,
+                |n| {
+                    let source = format!("[{}]\n{}para\n", shorthand(n), line.repeat(n));
+                    let (doc, elapsed) = timed_parse(&source);
+
+                    let block = doc.child_blocks().last().unwrap();
+                    assert!(
+                        block.attrlist().unwrap().nth_attribute(1).is_some(),
+                        "{what}"
+                    );
+
+                    elapsed
+                },
+            );
+        }
+    }
 }

@@ -1,4 +1,7 @@
-use std::collections::{HashMap, HashSet};
+use std::{
+    collections::{HashMap, HashSet},
+    ops::Range,
+};
 
 use crate::{
     HasSpan, Parser, Span,
@@ -1087,8 +1090,9 @@ pub(crate) struct BlockAttributeLines<'src> {
     /// merged, since most blocks have only one.
     index: Option<AttributeIndex>,
 
-    /// The slot in `attrlist` of the first positional attribute, if any.
-    first_positional_slot: Option<usize>,
+    /// Where the first positional attribute is in `attrlist`, if there is one,
+    /// and what is known about it.
+    stored_first_positional: Option<StoredFirstPositional>,
 
     /// The first positional attribute's shorthand, once a later line has
     /// changed it. While this is set, the first positional attribute in
@@ -1104,6 +1108,39 @@ pub(crate) struct BlockAttributeLines<'src> {
     /// replaces another, so they are held here rather than in `attrlist`,
     /// where a long run of them would have to be searched for every line.
     later_options: Vec<ElementAttribute<'src>>,
+}
+
+/// The first positional attribute as it is stored in the list that
+/// [`BlockAttributeLines`] merges into, before a later line changes its
+/// shorthand.
+///
+/// Its shorthand can be very long, so what the merge needs to know about it is
+/// kept here rather than read from the shorthand again for every line.
+struct StoredFirstPositional {
+    /// The attribute's index in the merged list's attributes.
+    slot: usize,
+
+    /// The byte range of the block style in the attribute's value.
+    block_style: Option<Range<usize>>,
+
+    /// Whether the attribute is known to have no role shorthand.
+    has_no_roles: bool,
+
+    /// Whether the attribute is known to have no ID shorthand.
+    has_no_id: bool,
+}
+
+impl StoredFirstPositional {
+    /// Describe `attr`, which is stored in `slot`. Its roles and ID are read
+    /// only once a line needs them.
+    fn new(attr: &ElementAttribute<'_>, slot: usize) -> Self {
+        Self {
+            slot,
+            block_style: attr.block_style_range(),
+            has_no_roles: false,
+            has_no_id: false,
+        }
+    }
 }
 
 /// Finds an attribute merged by [`BlockAttributeLines`] by its name or position
@@ -1185,15 +1222,17 @@ struct FoldedRoles {
 impl<'src> BlockAttributeLines<'src> {
     /// Start merging with the first block attribute line.
     pub(crate) fn new(first: Attrlist<'src>) -> Self {
-        let first_positional_slot = first
+        let stored_first_positional = first
             .attributes
             .iter()
-            .position(|attr| attr.positional_index() == Some(1));
+            .enumerate()
+            .find(|(_, attr)| attr.positional_index() == Some(1))
+            .map(|(slot, attr)| StoredFirstPositional::new(attr, slot));
 
         Self {
             attrlist: first,
             index: None,
-            first_positional_slot,
+            stored_first_positional,
             first_positional: None,
             folded_roles: None,
             later_options: vec![],
@@ -1206,17 +1245,29 @@ impl<'src> BlockAttributeLines<'src> {
     pub(crate) fn block_style(&self) -> Option<&str> {
         match &self.first_positional {
             Some(shorthand) => shorthand.block_style(),
-            None => self
-                .first_positional_slot
-                .and_then(|slot| self.attrlist.attributes.get(slot))
-                .and_then(|attr| attr.block_style()),
+            None => {
+                let stored = self.stored_first_positional.as_ref()?;
+                let range = stored.block_style.clone()?;
+
+                self.attrlist
+                    .attributes
+                    .get(stored.slot)
+                    .and_then(|attr| attr.value_str().get(range))
+            }
         }
     }
 
-    /// Return the first positional attribute of the lines so far, if any.
-    fn first_positional_mut(&mut self) -> Option<&mut ElementAttribute<'src>> {
-        self.first_positional_slot
-            .and_then(|slot| self.attrlist.attributes.get_mut(slot))
+    /// Return the first positional attribute of the lines so far, if any, and
+    /// what is known about it.
+    fn first_positional_mut(
+        &mut self,
+    ) -> Option<(&mut StoredFirstPositional, &mut ElementAttribute<'src>)> {
+        let stored = self.stored_first_positional.as_mut()?;
+
+        self.attrlist
+            .attributes
+            .get_mut(stored.slot)
+            .map(|attr| (stored, attr))
     }
 
     /// Merge a subsequent block attribute line into the lines so far.
@@ -1261,8 +1312,14 @@ impl<'src> BlockAttributeLines<'src> {
             // `role` attribute set below is the only remaining source of roles.
             if let Some(shorthand) = self.first_positional.as_mut() {
                 shorthand.clear_roles();
-            } else if let Some(existing) = self.first_positional_mut() {
+            } else if let Some((stored, existing)) = self.first_positional_mut()
+                && !stored.has_no_roles
+            {
                 *existing = existing.without_shorthand_roles();
+
+                // Removing the roles can move the block style.
+                stored.block_style = existing.block_style_range();
+                stored.has_no_roles = true;
             }
 
             Some(resolved)
@@ -1277,10 +1334,14 @@ impl<'src> BlockAttributeLines<'src> {
             && later.nth_attribute(1).and_then(|attr| attr.id()).is_none()
         {
             if self.first_positional.is_none()
-                && let Some(existing) = self.first_positional_mut()
-                && existing.id().is_some()
+                && let Some((stored, existing)) = self.first_positional_mut()
+                && !stored.has_no_id
             {
-                self.first_positional = Some(BlockStyleShorthand::of(existing));
+                if existing.id().is_some() {
+                    self.first_positional = Some(BlockStyleShorthand::of(existing));
+                } else {
+                    stored.has_no_id = true;
+                }
             }
 
             if let Some(shorthand) = self.first_positional.as_mut() {
@@ -1328,18 +1389,23 @@ impl<'src> BlockAttributeLines<'src> {
                 // roles flow solely through the formal `role` attribute.
                 if let Some(shorthand) = self.first_positional.as_mut() {
                     shorthand.merge(&attr, !fold_roles);
-                } else if let Some(existing) = self.first_positional_mut() {
+                } else if let Some((_, existing)) = self.first_positional_mut() {
                     let mut shorthand = BlockStyleShorthand::of(existing);
                     shorthand.merge(&attr, !fold_roles);
                     self.first_positional = Some(shorthand);
                 } else {
-                    self.first_positional_slot = Some(self.attrlist.attributes.len());
-
-                    self.attrlist.attributes.push(if fold_roles {
+                    let attr = if fold_roles {
                         attr.without_shorthand_roles()
                     } else {
                         attr
-                    });
+                    };
+
+                    self.stored_first_positional = Some(StoredFirstPositional::new(
+                        &attr,
+                        self.attrlist.attributes.len(),
+                    ));
+
+                    self.attrlist.attributes.push(attr);
                 }
             } else if let Some(existing) = index
                 .slot_of(&attr)
@@ -1430,7 +1496,7 @@ impl<'src> BlockAttributeLines<'src> {
     /// Return the merged attribute list.
     pub(crate) fn finish(mut self) -> Attrlist<'src> {
         if let Some(shorthand) = self.first_positional.take()
-            && let Some(existing) = self.first_positional_mut()
+            && let Some((_, existing)) = self.first_positional_mut()
         {
             *existing = shorthand.into_attribute(existing.positional_index());
         }
@@ -3173,6 +3239,78 @@ mod tests {
 
         lines.push(parse("comment"));
         assert_eq!(lines.block_style(), Some("comment"));
+
+        // Taking the roles out of the stored shorthand moves the style, here
+        // because the space ahead of it is dropped.
+        let mut lines = crate::attributes::BlockAttributeLines::new(parse("\tcomment.r%o"));
+        assert_eq!(lines.block_style(), Some("comment"));
+
+        lines.push(parse("role=s"));
+        assert_eq!(lines.block_style(), Some("comment"));
+        assert_eq!(lines.finish().block_style(), Some("comment"));
+    }
+
+    #[test]
+    fn block_attribute_lines_change_what_is_known_of_the_first_positional() {
+        // Each line below asks about the roles, the ID or the style of the
+        // first positional attribute before a later line provides one, or asks
+        // about them again after they have been removed.
+        for (source, style, id, roles, options) in [
+            // A positional attribute that arrives late.
+            (
+                "[role=a]\n[id=b]\n[s#c.d%e]",
+                Some("s"),
+                Some("c"),
+                vec!["a", "d"],
+                vec!["e"],
+            ),
+            (
+                "[role=a]\n[role=]\n[s#c.d%e]\n[id=f]\n[role=g]",
+                Some("s"),
+                Some("f"),
+                vec!["g"],
+                vec!["e"],
+            ),
+            // No roles or ID at first, then shorthand that adds them.
+            (
+                "[s%e]\n[role=a]\n[id=b]\n[#c.d]\n[role=g]",
+                Some("s"),
+                Some("c"),
+                vec!["g"],
+                vec!["e"],
+            ),
+            (
+                "[s%e]\n[id=b]\n[#c]\n[id=f]",
+                Some("s"),
+                Some("f"),
+                vec![],
+                vec!["e"],
+            ),
+            // Roles and an ID that are removed and then set again.
+            (
+                "[s#c.d%e]\n[role=a]\n[id=b]\n[role=g]\n[id=f]",
+                Some("s"),
+                Some("f"),
+                vec!["g"],
+                vec!["e"],
+            ),
+            (
+                "[s#c.d%e]\n[role=]\n[.h]\n[role=g]\n[.i]",
+                Some("s"),
+                Some("c"),
+                vec!["g", "i"],
+                vec!["e"],
+            ),
+        ] {
+            let doc = Parser::default().parse(&format!("{source}\npara\n"));
+            let block = doc.child_blocks().next().unwrap();
+            let attrlist = block.attrlist().unwrap();
+
+            assert_eq!(attrlist.block_style(), style, "{source:?}");
+            assert_eq!(block.id(), id, "{source:?}");
+            assert_eq!(block.roles(), roles, "{source:?}");
+            assert_eq!(block.options(), options, "{source:?}");
+        }
     }
 
     #[test]
