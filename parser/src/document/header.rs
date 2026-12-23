@@ -1,3 +1,5 @@
+use std::collections::HashMap;
+
 use crate::{
     HasSpan, Parser, Span,
     attributes::{Attrlist, AttrlistContext},
@@ -141,6 +143,7 @@ impl<'src> Header<'src> {
         let mut stored_doctitle_entries: Vec<usize> = vec![];
         let mut author_line: Option<AuthorLine<'src>> = None;
         let mut author_entry: Option<AuthorEntry> = None;
+        let mut entry_emails: HashMap<String, EntryEmail> = HashMap::new();
         let mut implicit_author: Option<String> = None;
         let mut implicit_authors: Option<String> = None;
         let mut implicit_authorinitials = InterpretedValue::Unset;
@@ -204,6 +207,7 @@ impl<'src> Header<'src> {
 
                 source = after;
             } else if line.starts_with(':')
+                && let raw_email = Attribute::unescaped_email(source, parser)
                 && let Some(attr) = Attribute::parse(source, parser)
             {
                 // The name the entry's attribute is stored under, which is how
@@ -299,6 +303,19 @@ impl<'src> Header<'src> {
                 }
 
                 let stored = parser.set_attribute_from_header(&attr.item, &mut warnings);
+
+                if stored && (stored_name == "email" || stored_name.starts_with("email_")) {
+                    match attr.item.value().as_str() {
+                        Some(value) => entry_emails.insert(
+                            stored_name.to_string(),
+                            EntryEmail {
+                                value: value.to_owned(),
+                                raw_value: raw_email.unwrap_or_else(|| value.to_owned()),
+                            },
+                        ),
+                        None => entry_emails.remove(&*stored_name),
+                    };
+                }
 
                 // A `:doctitle:` entry below the document title is a candidate
                 // to override the implicit section title
@@ -589,7 +606,7 @@ impl<'src> Header<'src> {
             }
         };
 
-        let authors = authors_from_attributes(&authors, author_value, parser);
+        let authors = authors_from_attributes(&authors, author_value, &entry_emails, parser);
 
         // Finalize the document (section) title, mirroring Asciidoctor's
         // `parse_document_header` doctitle handling. The `doctitle` attribute
@@ -1790,6 +1807,7 @@ impl AuthorEntry {
             value,
             name,
             raw_name,
+            gives_email: self.author.email().is_some() && !self.email_superseded,
         }
     }
 }
@@ -1800,6 +1818,22 @@ struct AuthorValue {
     value: String,
     name: String,
     raw_name: String,
+
+    /// Whether the value has an email in it that no `:email:` entry replaces.
+    gives_email: bool,
+}
+
+/// The email that an `:email:` or `:email_N:` entry gives, kept (by the name
+/// its attribute is stored under) because the stored attribute no longer has
+/// its unescaped form.
+struct EntryEmail {
+    /// The value the entry gives the attribute.
+    value: String,
+
+    /// The value before its special characters are escaped (see
+    /// [`Attribute::unescaped_email`]). For a `pass:[…]` macro, which has only
+    /// the substitutions it asks for, it is the value itself.
+    raw_value: String,
 }
 
 /// Assigns the attributes derived from the header's `:author:` entry — the
@@ -2028,7 +2062,7 @@ fn resolve_authors(
                     _ => {
                         any_override = true;
 
-                        if let Some(author) = Author::parse(&current, parser, true) {
+                        if let Some(author) = Author::parse_attribute_value(&current) {
                             reconciled.push(author);
                         }
                     }
@@ -2130,7 +2164,7 @@ fn resolve_authors(
     let authors = collect_indexed_authors(
         raw_names
             .iter()
-            .filter_map(|name| Author::parse(name, parser, true)),
+            .filter_map(|name| Author::parse_attribute_value(name)),
         parser,
     );
 
@@ -2153,11 +2187,14 @@ fn resolve_authors(
 fn authors_from_attributes(
     authors: &[Author],
     author_value: Option<AuthorValue>,
+    entry_emails: &HashMap<String, EntryEmail>,
     parser: &Parser,
 ) -> Vec<Author> {
     let Some(current) = attribute_text(parser, "author") else {
         return vec![];
     };
+
+    let author_entry_gives_email = author_value.as_ref().is_some_and(|entry| entry.gives_email);
 
     let entry = author_value.filter(|entry| entry.value == current);
 
@@ -2176,6 +2213,13 @@ fn authors_from_attributes(
                     _ => attribute_text(parser, name),
                 },
                 entry.map(|entry| entry.raw_name.clone()),
+                index == 0 && author_entry_gives_email,
+                |name, value| {
+                    entry_emails
+                        .get(name)
+                        .filter(|email| email.value == value)
+                        .map(|email| email.raw_value.clone())
+                },
             )
         })
         .collect()
@@ -2219,7 +2263,7 @@ fn authors_from_authors_attribute(value: &str, parser: &Parser) -> Option<Vec<Au
     let authors = collect_indexed_authors(
         split_author_entries(value)
             .into_iter()
-            .filter_map(|entry| Author::parse(entry, parser, true)),
+            .filter_map(Author::parse_attribute_value),
         parser,
     );
 
@@ -2302,8 +2346,9 @@ fn collect_indexed_authors(authors: impl Iterator<Item = Author>, parser: &Parse
 ///
 /// A semicolon separates authors only when it is immediately followed by a
 /// space or the end of the value, matching Asciidoctor's `AuthorDelimiterRx`
-/// (`/;(?: |$)/`). Blank entries are left in place; [`Author::parse`] trims
-/// each entry and discards the empty ones.
+/// (`/;(?: |$)/`). Blank entries are left in place;
+/// [`Author::parse_attribute_value`] trims each entry and discards the empty
+/// ones.
 fn split_author_entries(value: &str) -> Vec<&str> {
     let bytes = value.as_bytes();
     let mut entries: Vec<&str> = Vec::new();
@@ -4784,6 +4829,232 @@ mod tests {
         // The author line is not limited to addresses, as in Asciidoctor.
         let doc = Parser::default().parse("= T\nJane Doe <Acme Corp>");
         assert_eq!(doc.authors()[0].email(), Some("Acme Corp"));
+    }
+
+    #[test]
+    fn indexed_author_entries_keep_bracketed_text_and_strip_tags() {
+        // Unescaped brackets in an `author_N` or `authors` value (#1800). The
+        // expected values are Asciidoctor's, except where noted.
+        let parts = |entries: &str| {
+            body_text(&format!(
+                "= T\n:b: pass:[<b>Bo</b>]\n{entries}\n\n{{author}} / {{firstname}} / {{middlename}} / {{lastname}} / {{authorinitials}} / {{email}}"
+            ))
+        };
+
+        for name in ["author_1", "authors"] {
+            assert_eq!(
+                parts(&format!(":{name}: pass:[Jane <b>Doe</b>]")),
+                "Jane <b>Doe</b> / Jane / {middlename} / Doe / JD / {email}"
+            );
+            assert_eq!(
+                parts(&format!(":{name}: Jane Q {{b}}")),
+                "Jane Q <b>Bo</b> / Jane / Q / Bo / JQB / {email}"
+            );
+            assert_eq!(
+                parts(&format!(":{name}: pass:[<b>Ann_Marie</b> Doe]")),
+                "<b>Ann Marie</b> Doe / Ann Marie / {middlename} / Doe / AD / {email}"
+            );
+
+            // Asciidoctor has an empty last name here, and `Doe` as the middle
+            // one, because of the space that is left before the brackets. The
+            // crate reads the name as it does for an `author` entry.
+            for text in ["Acme Corp", "https://example.org", "jd@example.com"] {
+                assert_eq!(
+                    parts(&format!(":{name}: pass:[Jane Doe <{text}>]")),
+                    format!("Jane Doe <{text}> / Jane / {{middlename}} / Doe / JD / {{email}}")
+                );
+            }
+        }
+
+        assert_eq!(
+            parts(":author: pass:[Jane Doe <Acme Corp>]"),
+            parts(":author_1: pass:[Jane Doe <Acme Corp>]")
+        );
+
+        // Each entry of an `authors` value is read on its own, and so is an
+        // `author_N` entry below an author line.
+        let two = |header: &str| {
+            body_text(&format!(
+                "= T\n{header}\n\n{{authors}} / {{lastname}} / {{lastname_2}} / {{email_2}}"
+            ))
+        };
+
+        assert_eq!(
+            two(":authors: pass:[Jane <i>Doe</i>; Sam <b>Roe</b>]"),
+            "Jane <i>Doe</i>, Sam <b>Roe</b> / Doe / Roe / {email_2}"
+        );
+        assert_eq!(
+            two("Jane Doe; Sam Roe\n:author_2: pass:[Sam <b>Lee</b>]"),
+            "Jane Doe, Sam <b>Lee</b> / Doe / Lee / {email_2}"
+        );
+    }
+
+    #[test]
+    fn indexed_author_entries_never_take_an_email() {
+        // As in Asciidoctor, however the brackets get into the value. An email
+        // comes from the companion entry.
+        for entry in [
+            ":author_1: pass:[Jane <b>Doe</b> <jd@example.com>]",
+            ":authors: pass:[Jane <b>Doe</b> <jd@example.com>]",
+            ":full: pass:[Jane <b>Doe</b> <jd@example.com>]\n:author_1: {full}",
+        ] {
+            let doc = Parser::default().parse(&format!("= T\n{entry}"));
+            let author = &doc.authors()[0];
+            assert_eq!(author.name(), "Jane <b>Doe</b> <jd@example.com>");
+            assert_eq!(author.lastname(), Some("Doe"));
+            assert_eq!(author.email(), None);
+
+            let doc = Parser::default().parse(&format!("= T\n{entry}\n:email_1: j@example.org"));
+            assert_eq!(doc.authors()[0].email(), Some("j@example.org"));
+        }
+
+        let doc = Parser::default().parse("= T\n:author_1: Jane Doe <jd@example.com>");
+        let author = &doc.authors()[0];
+        assert_eq!(author.name(), "Jane Doe &lt;jd@example.com&gt;");
+        assert_eq!(author.lastname(), Some("&lt;jd@example.com&gt;"));
+        assert_eq!(author.email(), None);
+    }
+
+    #[test]
+    fn references_in_an_indexed_author_value_are_not_resolved_again() {
+        // The value has had its substitutions, so a reference that a `pass:`
+        // macro kept as written stays as written, as in Asciidoctor.
+        for name in ["author_1", "authors"] {
+            let doc = Parser::default().parse(&format!(
+                "= T\n:x: Doe\n:{name}: pass:[Jane {{x}} {{counter:n}}]\n\n{{counter:n}}"
+            ));
+
+            assert_eq!(doc.authors()[0].name(), "Jane {x} {counter:n}");
+            assert_eq!(doc.authors()[0].middlename(), Some("{x}"));
+            assert_eq!(rendered_paragraphs(&doc), ["1"]);
+        }
+    }
+
+    #[test]
+    fn raw_email_is_unescaped_for_an_attribute_entry() {
+        // #1801. `raw_email()` is this crate's own, so there is no Asciidoctor
+        // value to compare with; `email()` is what Asciidoctor has.
+        let emails = |header: &str, index: usize| {
+            let doc = Parser::default().parse(&format!("= T\n{header}"));
+            let author = &doc.authors()[index];
+            (
+                author.email().unwrap().to_owned(),
+                author.raw_email().unwrap().to_owned(),
+            )
+        };
+
+        let expected = (
+            "a&amp;b@example.com".to_owned(),
+            "a&b@example.com".to_owned(),
+        );
+
+        for (header, index) in [
+            ("Jane Doe <a&b@example.com>", 0),
+            (":author: Jane Doe <a&b@example.com>", 0),
+            (":author: Jane Doe\n:email: a&b@example.com", 0),
+            (":email: a&b@example.com\n:author: Jane Doe", 0),
+            (
+                ":author: Jane Doe <x@example.com>\n:email: a&b@example.com",
+                0,
+            ),
+            (":author_1: Jane Doe\n:email_1: a&b@example.com", 0),
+            (":authors: Jane Doe; Sam Roe\n:email_1: a&b@example.com", 0),
+            (":authors: Jane Doe; Sam Roe\n:email_2: a&b@example.com", 1),
+            // Below and above an author line, which has an email or not.
+            ("Jane Doe\n:email: a&b@example.com", 0),
+            ("Jane Doe <x@example.com>\n:email: a&b@example.com", 0),
+            (":email: a&b@example.com\nJane Doe <x@example.com>", 0),
+            ("Jane Doe; Sam Roe\n:email_2: a&b@example.com", 1),
+            // The last entry counts, and a reference has the value it had at
+            // the entry.
+            (
+                ":author: J\n:email: x&y@example.com\n:email: a&b@example.com",
+                0,
+            ),
+            (":x: b\n:author: J\n:email: a&{x}@example.com\n:x: c", 0),
+        ] {
+            assert_eq!(emails(header, index), expected, "{header:?}");
+        }
+
+        // The value of a `pass:` macro has only the substitutions it asks for.
+        assert_eq!(
+            emails(":author: J\n:email: pass:[a&b@example.com]", 0),
+            ("a&b@example.com".to_owned(), "a&b@example.com".to_owned())
+        );
+
+        // So has a value from the API.
+        let doc = Parser::default()
+            .with_intrinsic_attribute("email", "a&b@example.com", ModificationContext::ApiOnly)
+            .parse("= T\n:author: J\n:email: c&d@example.com");
+
+        assert_eq!(doc.authors()[0].raw_email(), Some("a&b@example.com"));
+    }
+
+    #[test]
+    fn finding_the_raw_email_leaves_the_parser_as_it_was() {
+        // The references in the entry are resolved twice, but a counter
+        // advances only once.
+        let doc = Parser::default()
+            .parse("= T\n:author: J\n:email: {counter:n}&b@example.com\n\n{counter:n}");
+
+        assert_eq!(doc.authors()[0].email(), Some("1&amp;b@example.com"));
+        assert_eq!(doc.authors()[0].raw_email(), Some("1&b@example.com"));
+        assert_eq!(rendered_paragraphs(&doc), ["2"]);
+
+        // The expansion budget is spent only once: 8 bytes are enough for the
+        // two references here.
+        let parse = |source: &str| {
+            let mut parser = Parser::default().with_intrinsic_attribute(
+                "max-attribute-expansion-size",
+                "8",
+                ModificationContext::ApiOnly,
+            );
+            let doc = parser.parse(source);
+            let author = doc.authors()[0].clone();
+            (
+                author.raw_email().unwrap().to_owned(),
+                rendered_paragraphs(&doc),
+                doc.warnings().count(),
+            )
+        };
+
+        assert_eq!(
+            parse("= T\n:x: abcd\n:author: J\n:email: {x}&@example.com\n\n{x}"),
+            ("abcd&@example.com".to_owned(), vec!["abcd".to_owned()], 0)
+        );
+
+        // A value that goes over the budget is still reported.
+        let (raw_email, _, warnings) =
+            parse("= T\n:x: abcdefghi\n:author: J\n:email: {x}&@example.com\n\nbody");
+        assert_eq!(raw_email, "{x}&@example.com");
+        assert_eq!(warnings, 1);
+    }
+
+    #[test]
+    fn raw_email_is_that_of_the_entry_that_gives_the_email() {
+        // Two sources can give the same email with a different raw form.
+        let raw_email = |header: &str| {
+            let doc = Parser::default().parse(&format!("= T\n{header}"));
+            assert_eq!(doc.authors()[0].email(), Some("a&amp;b@example.com"));
+            doc.authors()[0].raw_email().unwrap().to_owned()
+        };
+
+        for header in [
+            "Jane Doe <a&b@example.com>\n:email: pass:[a&amp;b@example.com]",
+            ":email: pass:[a&amp;b@example.com]\nJane Doe <a&b@example.com>",
+            ":author: Jane Doe <a&b@example.com>\n:email: pass:[a&amp;b@example.com]",
+        ] {
+            assert_eq!(raw_email(header), "a&amp;b@example.com", "{header:?}");
+        }
+
+        for header in [
+            // The email in an `:author:` entry replaces the one above it.
+            ":email: pass:[a&amp;b@example.com]\n:author: Jane Doe <a&b@example.com>",
+            // An entry that is unset again gives nothing.
+            ":email: pass:[a&amp;b@example.com]\n:!email:\nJane Doe <a&b@example.com>",
+        ] {
+            assert_eq!(raw_email(header), "a&b@example.com", "{header:?}");
+        }
     }
 
     #[test]

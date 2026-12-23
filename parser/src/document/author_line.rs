@@ -53,7 +53,7 @@ impl<'src> AuthorLine<'src> {
         parser: &mut Parser,
         keep: impl Fn(&str) -> bool,
     ) -> Self {
-        // An entry that is blank names no author (see `Author::parse`).
+        // An entry that is blank names no author.
         let raw_authors: Vec<Span<'src>> = split_authors(source)
             .into_iter()
             .filter(|raw_author| !raw_author.trim_surrounding_whitespace().is_empty())
@@ -64,9 +64,7 @@ impl<'src> AuthorLine<'src> {
 
         let mut authors: Vec<(Span<'src>, Author)> = raw_authors
             .into_iter()
-            .filter_map(|raw_author| {
-                Author::parse_from_line(raw_author, parser).map(|author| (raw_author, author))
-            })
+            .map(|raw_author| (raw_author, Author::parse_from_line(raw_author, parser)))
             .collect();
 
         // With more than one author, Asciidoctor compares each indexed
@@ -298,6 +296,39 @@ mod tests {
 
         // A plain line with no special characters is unchanged.
         assert_eq!(author_name("= T\n(C) Blogs\n\nbody\n"), "(C) Blogs");
+    }
+
+    #[test]
+    fn markup_from_a_reference_stays_out_of_the_name_parts() {
+        // With more than one author, Asciidoctor partitions an entry that has a
+        // reference in it as it does an attribute value. The expected values
+        // are Asciidoctor's, except that it has `Doe` as the middle name, and
+        // an empty last name, where text in brackets ends the value.
+        let author = |entry: &str| {
+            let doc = Parser::default().parse(&format!(
+                ":b: pass:[<b>Bo</b>]\n:org: pass:[Jane Doe <Acme Corp>]\n= T\n{entry}; Bob Roe"
+            ));
+
+            doc.authors().first().cloned().unwrap()
+        };
+
+        let a = author("Jane {b}");
+        assert_eq!(a.name(), "Jane <b>Bo</b>");
+        assert_eq!(a.lastname(), Some("Bo"));
+        assert_eq!(a.initials(), "JB");
+
+        let a = author("{org}");
+        assert_eq!(a.name(), "Jane Doe <Acme Corp>");
+        assert_eq!(a.lastname(), Some("Doe"));
+        assert_eq!(a.email(), None);
+
+        // The brackets written in the entry itself are escaped text.
+        let a = author("{b} <x>");
+        assert_eq!(a.name(), "<b>Bo</b> &lt;x&gt;");
+        assert_eq!(a.raw_name(), "<b>Bo</b> <x>");
+        assert_eq!(a.firstname(), "Bo");
+        assert_eq!(a.lastname(), Some("&lt;x&gt;"));
+        assert_eq!(a.raw_lastname(), Some("<x>"));
     }
 
     #[test]
