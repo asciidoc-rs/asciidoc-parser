@@ -875,6 +875,77 @@ mod lines_below_a_literal_paragraph {
     }
 }
 
+/// A list continuation that an attribute line separates from a nested list is
+/// text (issue #1773, item 8).
+mod continuation_below_a_nested_lists_metadata {
+    use super::check_with_ids;
+
+    #[test]
+    fn above_an_attribute_line() {
+        check_with_ids(
+            "- h\nt:: d\n[[p,Other]]\n+\n[[q,Q]]\n\n<<p>>\n",
+            "list(list_item(paragraph(h) list(list_item(paragraph(d))) paragraph#p(+) \
+             paragraph#q(<a href=\"#p\">Other</a>)))",
+        );
+    }
+
+    #[test]
+    fn above_text() {
+        check_with_ids(
+            "- h\nt:: d\n[[p]]\n+\npara\n",
+            "list(list_item(paragraph(h) list(list_item(paragraph(d))) paragraph#p(+\npara)))",
+        );
+    }
+
+    #[test]
+    fn directly_below_the_nested_list() {
+        check_with_ids(
+            "- h\nt:: d\n+\npara\n",
+            "list(list_item(paragraph(h) list(list_item(paragraph(d) paragraph(para)))))",
+        );
+    }
+
+    #[test]
+    fn below_another_block() {
+        check_with_ids(
+            "- h\n+\npara\n[.r]\n+\nmore\n",
+            "list(list_item(paragraph(h) paragraph(para) paragraph.r(more)))",
+        );
+    }
+
+    #[test]
+    fn at_the_end_of_the_item() {
+        // There is nothing to attach, and the continuation is dropped.
+        for source in ["- h\nt:: d\n[[p]]\n+\n", "- h\nt:: d\n[[p]]\n+\n\n"] {
+            check_with_ids(
+                source,
+                "list(list_item(paragraph(h) list(list_item(paragraph(d)))))",
+            );
+        }
+        for source in [
+            "- h\nt:: d\n[[p]]\n+\n- i\n",
+            "- h\nt:: d\n[[p]]\n+\n\n- i\n",
+        ] {
+            check_with_ids(
+                source,
+                "list(list_item(paragraph(h) list(list_item(paragraph(d)))) list_item(paragraph(i)))",
+            );
+        }
+        check_with_ids(
+            "- h\nt:: d\n[[p]]\n+\n\n\npara\n",
+            "list(list_item(paragraph(h) list(list_item(paragraph(d))))) paragraph(para)",
+        );
+    }
+
+    #[test]
+    fn above_a_blank_line_and_text() {
+        check_with_ids(
+            "- h\nt:: d\n[[p]]\n+\n\npara\n",
+            "list(list_item(paragraph(h) list(list_item(paragraph(d))) paragraph#p(+) paragraph(para)))",
+        );
+    }
+}
+
 /// Any number of blank lines may separate a list item, or its metadata, from a
 /// literal paragraph (issue #1773, item 9).
 mod literal_paragraph_below_blank_lines {

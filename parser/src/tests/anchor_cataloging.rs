@@ -1368,6 +1368,17 @@ mod block_anchor_line_in_an_unusual_place_in_a_list_item {
     }
 
     #[test]
+    fn above_a_list_continuation_below_a_nested_description_list() {
+        // The list continuation is a line of text, so the anchor above it
+        // decorates a paragraph made of that `+`.
+        assert_catalog(
+            "- h\nt:: d\n[[p,Other]]\n+\n[[q,Q]]\n\n<<p>>",
+            &["p", "q"],
+            &[],
+        );
+    }
+
+    #[test]
     fn two_blank_lines_above_a_literal_paragraph() {
         let doc = assert_catalog("* a\nb\n[[x]]\n\n\n  lit\n\n<<x>>", &["x"], &[]);
         assert_eq!(
@@ -1381,18 +1392,6 @@ mod block_anchor_line_in_an_unusual_place_in_a_list_item {
 /// the crate's own, not Asciidoctor's, so that a change to it shows.
 mod known_gap {
     use super::*;
-
-    #[test]
-    fn block_anchor_line_above_a_list_continuation_below_a_nested_description_list() {
-        // Asciidoctor keeps a list continuation in a nested list as a line of
-        // text, so the anchor above it decorates a paragraph made of that `+`:
-        // it catalogs `p` and `q`.
-        assert_catalog(
-            "- h\nt:: d\n[[p,Other]]\n+\n[[q,Q]]\n\n<<p>>",
-            &["q"],
-            &[unresolved("p")],
-        );
-    }
 
     #[test]
     fn attribute_line_two_blank_lines_below_a_term_with_no_text() {

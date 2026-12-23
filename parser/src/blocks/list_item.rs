@@ -881,6 +881,10 @@ impl<'src> ListItem<'src> {
             // decorate, as it does when one follows them; see below.
             let mut attaches_decorated_block = false;
 
+            // `true` if those lines decorate a paragraph that begins with a
+            // list continuation read as text; see below.
+            let mut decorates_continuation_text = false;
+
             if reads_attribute_lines {
                 // A delimited block that no continuation attaches ends the
                 // list, and every list it is nested in, so the lines above it
@@ -891,7 +895,23 @@ impl<'src> ListItem<'src> {
                     break;
                 }
 
-                if next_block_line.data() == "+" {
+                if next_block_line.data() == "+" && matches!(blocks.last(), Some(Block::List(_))) {
+                    // The attribute lines ended a description list nested in
+                    // this item. Asciidoctor leaves a list continuation below
+                    // a nested list for that list to read, so one that is
+                    // below the end of it is still a line of text here. It
+                    // attaches what follows it to this item all the same. As
+                    // the last line of the item, it is dropped.
+                    let below = metadata.item.block_start.take_normalized_line().after;
+
+                    if item_ends_below_continuation(below, &list_markers_including_peer, parser) {
+                        drop_metadata(next, metadata_context, parser, warnings);
+                        next = below;
+                        continue;
+                    }
+
+                    decorates_continuation_text = true;
+                } else if next_block_line.data() == "+" {
                     attaches_decorated_block = true;
                 } else if metadata_without_block {
                     // Past a blank line, Asciidoctor reads only an indented
@@ -1095,7 +1115,12 @@ impl<'src> ListItem<'src> {
                 }
             }
 
-            if is_document_attribute {
+            if decorates_continuation_text && next.byte_offset() == metadata.item.block_start.take_normalized_line().after.byte_offset() {
+                // The paragraph is the list continuation alone, which has yet
+                // to attach a block.
+                continuation_active = true;
+                next_block_must_be_indented = false;
+            } else if is_document_attribute {
                 // Document attributes and orphaned metadata are transparent to
                 // continuation logic. Keep continuation_active
                 // and next_block_must_be_indented unchanged.
@@ -1234,6 +1259,32 @@ fn literal_run_end<'src>(
     }
 
     cursor.byte_offset()
+}
+
+/// Reports whether an item ends at `source`, directly below a list continuation
+/// that it reads, so that no line of the item follows that continuation.
+fn item_ends_below_continuation<'src>(
+    source: Span<'src>,
+    list_markers: &[ListItemMarker<'src>],
+    parser: &Parser,
+) -> bool {
+    let below_blank_lines = source.discard_empty_lines();
+
+    if below_blank_lines.is_empty()
+        || ListItemMarker::parse(below_blank_lines, parser).is_some_and(|below| {
+            list_markers
+                .iter()
+                .any(|marker| marker.is_match_for(&below.item))
+        })
+    {
+        return true;
+    }
+
+    // The continuation survives a single blank line.
+    source
+        .take_empty_line()
+        .is_some_and(|blank| blank.after.take_empty_line().is_some())
+        && blank_lines_end_item(source, list_markers, parser)
 }
 
 /// Reports whether any line of `source` is a line comment.
