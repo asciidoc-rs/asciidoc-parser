@@ -180,7 +180,10 @@ fn xref_target_and_derived(
 /// for every other reference, which the catalog resolves.
 fn document_id_reference(id: &str, root: Span<'_>, parser: &Parser) -> Option<DerivedReference> {
     parser.document_reftext_has_changed(id).then(|| {
-        DerivedReference::new(format!("#{id}"), this_document_reference(root, parser).text)
+        let document = this_document_reference(root, parser);
+        let mut derived = DerivedReference::new(format!("#{id}"), document.text);
+        derived.shows_header_title = document.shows_header_title;
+        derived
     })
 }
 

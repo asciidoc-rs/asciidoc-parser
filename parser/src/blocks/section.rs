@@ -14,10 +14,10 @@ use crate::{
     content::{
         Content, SubstitutionGroup, apply_reftext_subs, inline_builder::fold_reference_text,
     },
-    document::{Attribute, InterpretedValue, RefType, title_freeze},
+    document::{Attribute, InterpretedValue, RefType, TocConfig, title_freeze},
     inlines::InlineNode,
     internal::debug::DebugSliceReference,
-    parser::XrefSignifier,
+    parser::{TitleTiming, XrefSignifier},
     span::MatchedItem,
     strings::CowStr,
     warnings::{Warning, WarningKind},
@@ -417,22 +417,43 @@ impl<'src> SectionBlock<'src> {
         // the body. See `SubstitutionGroup::apply_without_ids`. A trailing
         // anchor, taken out of `title_span` above, is the section's own id and
         // is registered below.
-        let mut section_title = Content::from_span(title_span);
-        SubstitutionGroup::Title.apply_without_ids(
-            &mut section_title,
-            parser,
-            metadata.attrlist.as_ref(),
-        );
+        //
+        // A heading whose ID is generated from it is converted here and now in
+        // Asciidoctor, where the header's `title` attribute is still set. So is
+        // one with an explicit ID and a `{` in it, which
+        // `Parser.initialize_section` converts to resolve its attribute
+        // references in place. One that a table of contents ahead of the body
+        // lists is converted before the body too, and any other with the body
+        // (see `TitleTiming`).
+        let will_auto_generate_id = sectids && attr_or_anchor_id.is_none() && embedded_id.is_none();
 
-        // Whether this section is about to auto-generate its own id: the one
+        let has_explicit_id = attr_or_anchor_id.is_some() || embedded_id.is_some();
+
+        let title_timing =
+            if will_auto_generate_id || (has_explicit_id && title_span.data().contains('{')) {
+                TitleTiming::Parse
+            } else if !discrete && TocConfig::from_parser(parser).lists_before_body(level) {
+                TitleTiming::TableOfContents
+            } else {
+                TitleTiming::Body
+            };
+
+        let mut section_title = Content::from_span(title_span);
+        parser.with_title_timing(title_timing, |parser| {
+            SubstitutionGroup::Title.apply_without_ids(
+                &mut section_title,
+                parser,
+                metadata.attrlist.as_ref(),
+            );
+        });
+
+        // Generating an ID (`will_auto_generate_id`, above) is the one
         // parse-time trigger for eagerly converting a title before the whole
         // document — and so the complete catalog — is available, mirroring
         // Asciidoctor's `generate_id` -> `Section#title` path. `manual_id`
         // (below) folds in the same two sources once more, for the branch
-        // that actually assigns the id; this is computed ahead of it because
-        // it also decides *how* `title_reftext` is computed next.
-        let will_auto_generate_id = sectids && attr_or_anchor_id.is_none() && embedded_id.is_none();
-
+        // that actually assigns the id.
+        //
         // A title with no embedded cross-reference folds exactly as before:
         // this pass and the ordinary per-content one already agree, since
         // there is nothing left for either to resolve. A title carrying one,
@@ -582,6 +603,27 @@ impl<'src> SectionBlock<'src> {
                 .flatten()
         };
 
+        // The outermost document's first section lends its title to a document
+        // that has none. A section starts before any section inside it, so the
+        // first to get here is a child of the document itself.
+        let is_first_section = !discrete
+            && parser.nested_document_depth == 0
+            && !parser.title_freeze_state().has_first_section();
+
+        if is_first_section {
+            let first_title = title_freeze::RecomputableTitle::new(&section_title, parser);
+
+            parser
+                .title_freeze_state_mut()
+                .set_first_section(title_freeze::FirstSection {
+                    id: effective_id.clone(),
+                    text: section_title.rendered_owned(),
+                    title: first_title,
+                    converted: converted_title.clone(),
+                    complete: false,
+                });
+        }
+
         // A section without an explicit reftext is a *recomputable*
         // cross-reference target: another (later) section's own
         // auto-generated id may still need to demand this one's reference
@@ -601,7 +643,14 @@ impl<'src> SectionBlock<'src> {
         // title as the reference text, and that title defers a
         // cross-reference — are what make a reference to `id` show the
         // heading as the post-parse pass resolves it, so they are recorded in
-        // the catalog too, keyed by the heading's source.
+        // the catalog too, keyed by the heading's source. That the heading was
+        // converted for its ID holds whatever its reference text is.
+        if converted_title.is_some()
+            && let Some(id) = effective_id.as_deref()
+        {
+            parser.set_ref_title_converted(id, title_span);
+        }
+
         if !has_explicit_reftext
             && let Some(id) = effective_id.as_deref()
             && section_title.deferred_parts().is_some()
@@ -609,7 +658,6 @@ impl<'src> SectionBlock<'src> {
             parser.set_ref_title_reftext(id, title_span);
 
             if let Some((resolution, freezable)) = converted_title {
-                parser.set_ref_title_converted(id);
                 title_freeze::register_converted_title(parser, id, resolution, freezable);
             } else {
                 title_freeze::register_recomputable_title(parser, id, &section_title);
@@ -733,6 +781,10 @@ impl<'src> SectionBlock<'src> {
                     ));
                 }
             }
+        }
+
+        if is_first_section {
+            parser.title_freeze_state_mut().complete_first_section();
         }
 
         // Restore "normal" top-level section type if exiting a level 1

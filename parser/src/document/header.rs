@@ -14,9 +14,7 @@ use crate::{
     },
     inlines::InlineNode,
     internal::{debug::DebugSliceReference, opaque_iter::opaque_slice_iter},
-    parser::{
-        DeferredWarning, InlineRenderer, ReferenceWarnings, drop_anchor_tags, remap_attr_name,
-    },
+    parser::{DeferredWarning, InlineRenderer, ReferenceWarnings, remap_attr_name},
     span::MatchedItem,
     strings::CowStr,
     warnings::{MatchAndWarnings, Warning, WarningKind},
@@ -724,7 +722,9 @@ impl<'src> Header<'src> {
         // an explicit `reftext` attribute, otherwise the document title. That
         // is the title itself, not the `title` attribute that overrides it in
         // `Document::doctitle()`: Asciidoctor has removed that attribute by
-        // the time it converts the reference. The header is parsed before the
+        // the time it converts the body. A reference where the attribute is set
+        // carries the text itself (see `Parser::document_reftext_has_changed`).
+        // The header is parsed before the
         // body, so this ID registers ahead of any body anchor; a later
         // duplicate is ignored here and reported by the body parse.
         //
@@ -741,7 +741,7 @@ impl<'src> Header<'src> {
                 InterpretedValue::Value(reftext) if !reftext.is_empty() => Some(
                     apply_reftext_subs(reftext, source.trim_trailing_whitespace(), parser),
                 ),
-                _ => title.clone().filter(|title| !title.is_empty()),
+                _ => title.clone(),
             };
 
             let _ = parser.register_ref(doc_id, reftext.as_deref(), RefType::Section);
@@ -751,8 +751,8 @@ impl<'src> Header<'src> {
         // A title that holds a cross-reference is rendered with the reference
         // unresolved until the whole document has been parsed; resolution
         // installs the resolved one (see `install_resolved_title`). What a
-        // reference to the document shows is recognized here, by the title it
-        // was given as parsed, so resolution can give it the resolved one.
+        // reference to the document is recognized by is recorded here, so
+        // resolution can give one that shows the title the resolved one.
         //
         // The title of an AsciiDoc table cell's nested document is not the
         // document's: a reference to the document as a whole names the
@@ -775,27 +775,21 @@ impl<'src> Header<'src> {
 
                 // A reference to the ID registered above shows the title
                 // unless a `reftext` takes its place; a `title` entry does not
-                // (see the registration). The text that `<<#>>` shows is the
-                // one `this_document_reference` builds.
+                // (see the registration). One to the document as a whole
+                // is marked when it does (see `this_document_reference`).
                 let reference = DocumentReference {
                     id: id.clone().filter(|_| outermost),
-                    self_reference_text: parser
-                        .reference_title()
-                        .filter(|_| outermost)
-                        .map(drop_anchor_tags),
+                    outermost,
                     header_sets_reftext: reftext,
+                    header_sets_title_attribute: !doctitle_follows_title,
                 };
 
                 // Only the outermost document's title is the one a reference
-                // to the document demands while the document is parsed. A
-                // `title` entry keeps the title from being demanded at all:
-                // until it converts the body, Asciidoctor shows the `title`
-                // attribute for a reference to the document, so the title
-                // is converted only once the catalog is complete.
-                if outermost
-                    && doctitle_follows_title
-                    && let Some(title) = RecomputableTitle::new(content, parser)
-                {
+                // to the document demands while the document is parsed. While
+                // the `title` attribute is set, a reference carries that for
+                // its text and does not demand the title, but an entry in the
+                // body can unset the attribute.
+                if outermost && let Some(title) = RecomputableTitle::new(content, parser) {
                     title_freeze::register_document_title(
                         parser,
                         RecomputableDocumentTitle {
@@ -5160,7 +5154,8 @@ mod tests {
                 "x{doctitle}x",
             ),
             (":title: Ti\n\npara\n\n:doctitle: B\n\nx{doctitle}x", "xBx"),
-            // The document has no title for a reference to it to show.
+            // The attribute is not the document's title in the body, so a
+            // reference to the document has none to show.
             (":title: Ti\n\n<<#>>", r##"<a href="#">[^top]</a>"##),
         ] {
             assert_eq!(last_paragraph(source), expected, "source: {source:?}");

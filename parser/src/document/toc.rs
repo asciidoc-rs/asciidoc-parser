@@ -276,6 +276,22 @@ pub(crate) struct TocConfig {
 }
 
 impl TocConfig {
+    /// Whether an automatically placed table of contents, which comes before
+    /// the body, lists a section at `level`. The first level of sections is
+    /// always listed.
+    pub(crate) fn lists_before_body(&self, level: usize) -> bool {
+        self.precedes_body() && level <= self.levels.max(1)
+    }
+
+    /// Whether the table of contents comes before the body, as it does for
+    /// every placement but `preamble` and `macro`.
+    pub(crate) fn precedes_body(&self) -> bool {
+        !matches!(
+            self.mode,
+            TocMode::Disabled | TocMode::Macro | TocMode::Preamble
+        )
+    }
+
     /// Resolves the full table-of-contents configuration from a parser's
     /// current attribute state.
     pub(crate) fn from_parser(parser: &Parser) -> Self {

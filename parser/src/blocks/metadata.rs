@@ -7,6 +7,7 @@ use crate::{
     content::{Content, SubstitutionGroup, substitute_attributes_in_reftext},
     document::Attribute,
     internal::chars::is_word_char,
+    parser::TitleTiming,
     span::MatchedItem,
     strings::CowStr,
     warnings::{MatchAndWarnings, Warning, WarningKind},
@@ -527,8 +528,22 @@ impl<'src> BlockMetadata<'src> {
             // unsubstituted (see `BlockMetadata::parse`).
             Some(span) if mode == Mode::LookAhead => Some(Content::from_span(*span)),
             Some(span) => {
+                // Asciidoctor converts the title of a block with an ID as it
+                // parses the block, if there is a `{` in it, to resolve its
+                // attribute references in place (`Parser.next_block`).
+                let has_id =
+                    anchor.is_some() || attrlist.as_ref().is_some_and(|list| list.id().is_some());
+
+                let timing = if has_id && span.data().contains('{') {
+                    TitleTiming::Parse
+                } else {
+                    TitleTiming::Body
+                };
+
                 let mut content = Content::from_span(*span);
-                SubstitutionGroup::Normal.apply_without_ids(&mut content, parser, None);
+                parser.with_title_timing(timing, |parser| {
+                    SubstitutionGroup::Normal.apply_without_ids(&mut content, parser, None);
+                });
                 Some(content)
             }
             None => attrlist.as_ref().and_then(Attrlist::title_attribute).map(
