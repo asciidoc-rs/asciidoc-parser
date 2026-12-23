@@ -1166,11 +1166,11 @@ enum LineBelowDescriptionText<'src> {
 /// item's text without it), above a term or item of an enclosing list, or above
 /// a blank line or a delimiter (either of which ends the item's text anyway).
 ///
-/// An attribute entry is read like a title. Above a block of its own, it is left
-/// for the list item to apply. Above anything else, it is skipped without being
-/// applied: Asciidoctor applies an entry again as it converts the block that the
-/// entry decorates, so one that decorates nothing, or a paragraph that is folded
-/// into the item's text, has no effect on converted text.
+/// An attribute entry is read like a title. Above a block of its own, it is
+/// left for the list item to apply. Above anything else, it is skipped without
+/// being applied: Asciidoctor applies an entry again as it converts the block
+/// that the entry decorates, so one that decorates nothing, or a paragraph that
+/// is folded into the item's text, has no effect on converted text.
 ///
 /// Other list types fold every such line into the item's text, in Asciidoctor
 /// as here.
@@ -1180,8 +1180,7 @@ fn classify_line_below_description_text<'src>(
     parent_list_markers: &[ListItemMarker<'_>],
 ) -> LineBelowDescriptionText<'src> {
     let mut after_titles = source;
-    let mut has_title = false;
-    let mut has_attribute_entry = false;
+    let mut decorates_block = false;
 
     // Skip the block titles and attribute entries, and any line comments among
     // or after them, as Asciidoctor's `parse_block_metadata_lines` does: a
@@ -1192,9 +1191,9 @@ fn classify_line_below_description_text<'src>(
         let line = line_mi.item.data();
 
         if block_title_text(line_mi.item).is_some() {
-            has_title = true;
+            decorates_block = true;
         } else if let Some(after_entry) = Attribute::skip_entry(after_titles) {
-            has_attribute_entry = true;
+            decorates_block = true;
             after_titles = after_entry;
             continue;
         } else if !is_comment_line(line) {
@@ -1206,21 +1205,15 @@ fn classify_line_below_description_text<'src>(
 
     let line = after_titles.take_normalized_line().item;
 
-    // Below an attribute entry, a block attribute line or a blank line matters
-    // only if it leads to a list nested in this item, which the entry decorates.
-    if has_attribute_entry && (line.is_empty() || is_block_attribute_line(line.data())) {
+    // Below a title or an attribute entry, a block attribute line or a blank
+    // line matters only if it leads to a list nested in this item, which they
+    // all decorate. Otherwise, it ends the item.
+    if decorates_block && (line.is_empty() || is_block_attribute_line(line.data())) {
         return if leads_to_nested_list(after_titles, parser, parent_list_markers) {
             LineBelowDescriptionText::StartsBlock
         } else {
             LineBelowDescriptionText::Text(after_titles)
         };
-    }
-
-    // A block attribute line below a title is more block metadata, which (like
-    // the title) is left for the list item to read with the block it
-    // decorates.
-    if has_title && is_block_attribute_line(line.data()) {
-        return LineBelowDescriptionText::StartsBlock;
     }
 
     if let Some(marker_mi) = ListItemMarker::parse(line, parser) {
@@ -1263,22 +1256,35 @@ pub(crate) fn skip_attribute_lines(source: Span<'_>) -> Span<'_> {
 
 /// Reports whether the blank lines and block attribute lines at the start of
 /// `source`, in a description-list item, lead to a list that is nested in the
-/// item. A callout list is nested only directly below a block attribute line.
-fn leads_to_nested_list(
+/// item. A callout list is not nested below a blank line.
+pub(crate) fn leads_to_nested_list(
     source: Span<'_>,
     parser: &Parser,
     parent_list_markers: &[ListItemMarker<'_>],
 ) -> bool {
-    let first_line = source.discard_empty_lines();
-    let list_start = skip_attribute_lines(first_line);
-    let below_attribute_line = list_start.byte_offset() != first_line.byte_offset();
+    let list_start = skip_attribute_lines(source.discard_empty_lines());
 
     ListItemMarker::parse(list_start, parser).is_some_and(|marker_mi| {
-        (below_attribute_line || !matches!(marker_mi.item, ListItemMarker::Callout(_)))
+        !(matches!(marker_mi.item, ListItemMarker::Callout(_))
+            && blank_line_directly_above(list_start, source).is_some())
             && !parent_list_markers
                 .iter()
                 .any(|marker| marker.is_match_for(&marker_mi.item))
     })
+}
+
+/// Returns the source from the line directly above `line`, if that line is
+/// blank and does not begin before `start`.
+pub(crate) fn blank_line_directly_above<'src>(
+    line: Span<'src>,
+    start: Span<'src>,
+) -> Option<Span<'src>> {
+    let lines_above = start.trim_remainder(line).data();
+    let lines_above = lines_above.strip_suffix('\n')?;
+    let line_start = lines_above.rfind('\n').map_or(0, |newline| newline + 1);
+
+    let blank_line = start.slice_from(line_start..);
+    blank_line.take_empty_line().map(|_| blank_line)
 }
 
 /// Reports whether the line at the start of `source`, directly below a

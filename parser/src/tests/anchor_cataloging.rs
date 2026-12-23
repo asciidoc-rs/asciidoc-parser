@@ -1386,23 +1386,16 @@ mod block_anchor_line_in_an_unusual_place_in_a_list_item {
             "list(list_item(paragraph paragraph#x)) paragraph"
         );
     }
-}
-
-/// Where this crate does not yet match Asciidoctor. The value pinned here is
-/// the crate's own, not Asciidoctor's, so that a change to it shows.
-mod known_gap {
-    use super::*;
 
     #[test]
-    fn attribute_line_two_blank_lines_below_a_term_with_no_text() {
-        // Asciidoctor takes the first line below two or more blank lines as
-        // the term's text, whatever it is, so the attribute line is the term's
-        // and decorates nothing: there is one list. (Below one blank line, it
-        // ends the list there too.)
-        let doc = assert_catalog("a::\n\n\n[#x]\nc:: d\n\n<<x>>", &["x"], &[]);
+    fn two_blank_lines_below_a_term_with_no_text() {
+        // The first line below two or more blank lines is the term's text,
+        // whatever it is, so the attribute line is the term's and decorates
+        // nothing. (Below one blank line, it ends the list.)
+        let doc = assert_catalog("a::\n\n\n[#x]\nc:: d\n\n<<x>>", &[], &[unresolved("x")]);
         assert_eq!(
             outline(&doc),
-            "list(list_item) list#x(list_item(paragraph)) paragraph"
+            "list(list_item list_item(paragraph)) paragraph"
         );
     }
 }

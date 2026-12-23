@@ -10,7 +10,8 @@ use crate::{
             AnchorReftext, BlockMetadata, FollowsMarker, MetadataContext, block_title_text,
         },
         simple::{
-            is_block_attribute_line, is_comment_line, is_section_header, is_styled_paragraph_style,
+            blank_line_directly_above, interrupts_paragraph, is_block_attribute_line,
+            is_comment_line, is_section_header, is_styled_paragraph_style, leads_to_nested_list,
             skip_attribute_lines, starts_block_below_description_text,
         },
     },
@@ -235,6 +236,10 @@ impl<'src> ListItem<'src> {
 
         let mut has_empty_principal_text = false;
 
+        // `true` if a block attribute line stands in for the text of a
+        // description list's term (see `below_attribute_line_read_as_text`).
+        let mut has_attribute_line_as_text = false;
+
         // `true` if a description-list item's own text ended at a line that
         // starts a block of its own; see below.
         let mut description_text_ends_at_block = false;
@@ -329,6 +334,47 @@ impl<'src> ListItem<'src> {
             {
                 // Delimited block breaks the list.
                 marker_mi.after
+            } else if parent_list_markers.is_empty()
+                && !skipped_comment_line
+                && let Some(below) =
+                    below_attribute_line_read_as_text(marker_mi.after, &marker, parser)
+            {
+                // The block attribute line is the term's own, and decorates
+                // the text below it, if there is any.
+                has_attribute_line_as_text = true;
+
+                let metadata = next_source.trim_remainder(below);
+                let metadata_maw =
+                    BlockMetadata::parse_to_keep(metadata, MetadataContext::ListItemText, parser);
+                warnings.extend(metadata_maw.warnings);
+
+                let text_metadata = BlockMetadata {
+                    source: below,
+                    block_start: below,
+                    follows_marker: FollowsMarker::Nothing,
+                    ..no_metadata
+                };
+
+                let below_line = below.take_normalized_line().item;
+
+                if below_line.data() != "+"
+                    && ListItemMarker::parse(below, parser).is_none()
+                    && !interrupts_paragraph(&below_line)
+                    && let Some(simple_block_mi) =
+                        SimpleBlock::parse_for_definition_list(&text_metadata, parser)
+                {
+                    let anchor_reftext = metadata_maw.item.resolve_anchor_reftext(parser);
+                    register_folded_text_id(
+                        &metadata_maw.item,
+                        anchor_reftext.as_ref(),
+                        parser,
+                        warnings,
+                    );
+                    blocks.push(Block::Simple(simple_block_mi.item));
+                    simple_block_mi.after
+                } else {
+                    below
+                }
             } else if is_block_attribute_line(next_line_mi.item.data()) {
                 // A block attribute line or block anchor breaks the list, as
                 // Asciidoctor's `BlockAttributeLineRx` decides. Any other
@@ -415,6 +461,13 @@ impl<'src> ListItem<'src> {
         // past.
         let mut directly_below_blank_line = false;
 
+        // `true` once this item holds a nested list, other than one whose first
+        // line is indented directly below a list continuation (which
+        // Asciidoctor's `read_lines_for_list_item` takes for a literal
+        // paragraph). It leaves any list continuation from there on for that
+        // list to read, so one that the list doesn't read is text.
+        let mut within_nested_list = false;
+
         loop {
             if next.is_empty() || std::mem::take(&mut ends_at_leading_metadata) {
                 break;
@@ -499,7 +552,11 @@ impl<'src> ListItem<'src> {
                 // kept in `blocks`, but it is content all the same. A
                 // continuation marker likewise keeps such metadata as part of
                 // this item.
-                if !continuation_active && (!blocks.is_empty() || has_empty_principal_text) {
+                if !continuation_active
+                    && (!blocks.is_empty()
+                        || has_empty_principal_text
+                        || has_attribute_line_as_text)
+                {
                     // A callout list is not one of the list types that nest
                     // after a blank line (Asciidoctor's
                     // `NESTABLE_LIST_CONTEXTS`), so one that begins below the
@@ -615,10 +672,43 @@ impl<'src> ListItem<'src> {
                 && next.byte_offset() >= literal_run_end_offset
                 && let Some(attribute_line) =
                     first_block_attribute_line(next, metadata.item.block_start)
-                && ListItemMarker::parse(skip_attribute_lines(attribute_line), parser).is_none()
             {
-                next = attribute_line;
-                break;
+                let below = skip_attribute_lines(attribute_line);
+
+                // An item of the outermost description list also reads for the
+                // text of a term nested in it, so it keeps the line if two or
+                // more blank lines separate it from such a term.
+                let is_nested_terms_text = parent_list_markers.is_empty()
+                    && blocks.last().is_some_and(ends_in_term_without_text)
+                    && blank_line_directly_above(attribute_line, source)
+                        .and_then(|blank_line| blank_line_directly_above(blank_line, source))
+                        .is_some();
+
+                if ListItemMarker::parse(below, parser).is_none() && !is_nested_terms_text {
+                    next = attribute_line;
+                    break;
+                }
+
+                // A callout list directly below a blank line ends this list and
+                // every list it is nested in (see
+                // `starts_unnested_callout_list`), so the attribute lines
+                // decorate nothing. If the outermost list is a description list
+                // too, though, a term with no text of its own reads on for
+                // some, and takes the callout list.
+                let reads_on_for_text = matches!(
+                    list_markers_including_peer.first(),
+                    Some(ListItemMarker::DefinedTerm { .. })
+                ) && blocks.is_empty()
+                    && !has_empty_principal_text;
+
+                if !reads_on_for_text
+                    && let Some(blank_line) = blank_line_directly_above(below, attribute_line)
+                    && starts_unnested_callout_list(below, &list_markers_including_peer, parser)
+                {
+                    drop_metadata(next, MetadataContext::Block, parser, warnings);
+                    next = blank_line;
+                    break;
+                }
             }
 
             if let Some(list_item_marker_mi) =
@@ -746,6 +836,9 @@ impl<'src> ListItem<'src> {
                 nested_list.register_id(anchor_reftext.as_ref(), parser, warnings);
                 blocks.push(nested_list);
 
+                within_nested_list |= !(continuation_active
+                    && nested_list_metadata.block_start.starts_with([' ', '\t']));
+
                 next = nested_list_mi.after;
                 continuation_active = false;
                 next_block_must_be_indented = true;
@@ -865,6 +958,7 @@ impl<'src> ListItem<'src> {
                     let nested_list = Block::List(nested_list_mi.item);
                     nested_list.register_id(anchor_reftext.as_ref(), parser, warnings);
                     blocks.push(nested_list);
+                    within_nested_list = true;
 
                     next = nested_list_mi.after;
                     continuation_active = false;
@@ -914,7 +1008,7 @@ impl<'src> ListItem<'src> {
                     break;
                 }
 
-                if next_block_line.data() == "+" && matches!(blocks.last(), Some(Block::List(_))) {
+                if next_block_line.data() == "+" && within_nested_list {
                     // The attribute lines ended a description list nested in
                     // this item. Asciidoctor leaves a list continuation below
                     // a nested list for that list to read, so one that is
@@ -1134,7 +1228,15 @@ impl<'src> ListItem<'src> {
                 }
             }
 
-            if decorates_continuation_text && next.byte_offset() == metadata.item.block_start.take_normalized_line().after.byte_offset() {
+            if decorates_continuation_text
+                && next.byte_offset()
+                    == metadata
+                        .item
+                        .block_start
+                        .take_normalized_line()
+                        .after
+                        .byte_offset()
+            {
                 // The paragraph is the list continuation alone, which has yet
                 // to attach a block.
                 continuation_active = true;
@@ -1610,6 +1712,69 @@ fn is_all_titles_and_attribute_entries(source: Span<'_>, end: Span<'_>) -> bool 
     true
 }
 
+/// Returns the source below a block attribute line or block anchor (and any
+/// comment lines directly below that) that two or
+/// more blank lines separate from the term of an outermost description list,
+/// which has no text of its own. `below_term` begins with the rest of the
+/// term's line.
+///
+/// Asciidoctor's `read_lines_for_list_item` takes the first line below those
+/// blank lines as the term's text, whatever it is, so such a line doesn't end
+/// the list as it otherwise would. Returns `None` if there is no such line, or
+/// if it decorates a block of its own, such as a nested list, which the rest of
+/// the item reads.
+fn below_attribute_line_read_as_text<'src>(
+    below_term: Span<'src>,
+    marker: &ListItemMarker<'src>,
+    parser: &mut Parser,
+) -> Option<Span<'src>> {
+    let blank_line = below_term.take_empty_line()?.after.take_empty_line()?;
+    blank_line.after.take_empty_line()?;
+
+    let source = blank_line.after.discard_empty_lines();
+    let attribute_line = source.take_normalized_line();
+
+    if !is_block_attribute_line(attribute_line.item.data())
+        || leads_to_nested_list(source, parser, std::slice::from_ref(marker))
+    {
+        return None;
+    }
+
+    let has_block_style =
+        BlockMetadata::parse(attribute_line.item, MetadataContext::ListItemText, parser)
+            .item
+            .attrlist
+            .and_then(|attrlist| attrlist.block_style().map(is_styled_paragraph_style))
+            .unwrap_or(false);
+
+    let mut below = attribute_line.after;
+    loop {
+        let line = below.take_normalized_line();
+        if !is_comment_line(line.item.data()) {
+            break;
+        }
+        below = line.after;
+    }
+
+    (!has_block_style).then_some(below)
+}
+
+/// Reports whether `block` is a list whose last item, or the last item of the
+/// last list nested in that, is a description list's term with nothing below
+/// it.
+fn ends_in_term_without_text(block: &Block<'_>) -> bool {
+    let Block::List(list) = block else {
+        return false;
+    };
+
+    let last_item = list.child_blocks().last().and_then(Block::as_list_item);
+
+    last_item.is_some_and(|item| match item.blocks.last() {
+        Some(last_block) => ends_in_term_without_text(last_block),
+        None => !item.has_empty_principal_text,
+    })
+}
+
 /// Reports whether `line` opens a delimited block (or a table).
 fn starts_delimited_block(line: &Span<'_>) -> bool {
     RawDelimitedBlock::is_valid_delimiter(line)
@@ -1718,8 +1883,11 @@ fn description_list_keeps_metadata<'src>(
 ) -> bool {
     matches!(marker, ListItemMarker::DefinedTerm { .. })
         && metadata.title_source.is_none()
-        && ListItemMarker::parse(metadata.block_start.discard_empty_lines(), parser)
-            .is_some_and(|new_item_marker| !marker.is_match_for(&new_item_marker.item))
+        && ListItemMarker::parse(
+            skip_attribute_lines(metadata.block_start.discard_empty_lines()),
+            parser,
+        )
+        .is_some_and(|new_item_marker| !marker.is_match_for(&new_item_marker.item))
 }
 
 impl<'src> IsBlockSealed<'src> for ListItem<'src> {}

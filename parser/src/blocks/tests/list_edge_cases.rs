@@ -938,6 +938,7 @@ mod title_below_a_blank_line_in_a_description_list {
 /// 5).
 mod callout_below_metadata_and_a_blank_line {
     use super::check_with_callout_warnings;
+    use crate::blocks::FindBlocks;
 
     #[test]
     fn in_a_callout_list_nested_in_an_item() {
@@ -976,6 +977,103 @@ mod callout_below_metadata_and_a_blank_line {
             "w:::\nterm::\n[.r1]\n\n<1> one\n[.r2]\na::\n",
             "list(list_item(list(list_item(list(list_item(paragraph(one))))) list(list_item())))",
         );
+    }
+
+    #[test]
+    fn in_a_description_list() {
+        // The metadata above the blank line decorates nothing.
+        for (source, expected) in [
+            (
+                "a:: A\n[.r]\n\n<1> one\n",
+                "list(list_item(paragraph(A))) list(list_item(paragraph(one)))",
+            ),
+            (
+                "w:::\nterm:: x\n[.r]\n\n<1> one\n",
+                "list(list_item(list(list_item(paragraph(x))))) list(list_item(paragraph(one)))",
+            ),
+        ] {
+            let doc = crate::Parser::default().parse(source);
+            assert_eq!(
+                super::outline_with_ids(doc.child_blocks()),
+                expected,
+                "input: {source:?}"
+            );
+        }
+    }
+}
+
+/// An attribute line two or more blank lines below a term with no text stands
+/// in for that text (issue #1773, item 6).
+mod attribute_line_two_blank_lines_below_a_term {
+    use super::check_with_ids;
+    use crate::blocks::FindBlocks;
+
+    #[test]
+    fn above_the_next_term() {
+        for source in [
+            "a::\n\n\n[.r]\nc:: d\n",
+            "a::\n\n\n[.r]\n\nc:: d\n",
+            "a::\n\n\n\n[[x]]\nc:: d\n",
+        ] {
+            check_with_ids(source, "list(list_item() list_item(paragraph(d)))");
+        }
+    }
+
+    #[test]
+    fn above_text() {
+        check_with_ids("a::\n\n\n[.r]\ntext\n", "list(list_item(paragraph(text)))");
+    }
+
+    #[test]
+    fn above_a_nested_list() {
+        check_with_ids(
+            "a::\n\n\n[.r]\n* n\n",
+            "list(list_item(list.r(list_item(paragraph(n)))))",
+        );
+    }
+
+    #[test]
+    fn above_a_titled_term() {
+        check_with_ids(
+            "a::\n\n\n[]\n\n.Title\nc:: d\n",
+            "list(list_item()) list[Title](list_item(paragraph(d)))",
+        );
+        check_with_ids(
+            "u::: v\na::\n\n\n\n[.r]\n.Title\nc:: d\n",
+            "list(list_item(paragraph(v) list(list_item()) list.r[Title](list_item(paragraph(d)))))",
+        );
+    }
+
+    #[test]
+    fn one_blank_line_below_the_term() {
+        check_with_ids(
+            "a::\n\n[.r]\nc:: d\n",
+            "list(list_item()) list.r(list_item(paragraph(d)))",
+        );
+    }
+
+    #[test]
+    fn above_a_comment() {
+        check_with_ids(
+            "a::\n\n\n[.r]\n// c\nc:: d\n",
+            "list(list_item() list_item(paragraph(d)))",
+        );
+    }
+
+    #[test]
+    fn above_a_callout_list() {
+        let doc = crate::Parser::default().parse("a::\n\n\n[.r]\n\n<1> x\n");
+        assert_eq!(
+            super::outline_with_ids(doc.child_blocks()),
+            "list(list_item()) list(list_item(paragraph(x)))"
+        );
+    }
+
+    #[test]
+    fn with_a_block_style() {
+        // Known gap: Asciidoctor keeps the quote block in the item. This crate
+        // ends the list there, as it does below a single blank line.
+        check_with_ids("a::\n\n\n[quote]\ntext\n", "list(list_item()) quote(text)");
     }
 }
 
@@ -1065,6 +1163,15 @@ mod continuation_below_a_nested_lists_metadata {
         check_with_ids(
             "- h\nt:: d\n+\npara\n",
             "list(list_item(paragraph(h) list(list_item(paragraph(d) paragraph(para)))))",
+        );
+    }
+
+    #[test]
+    fn below_a_list_that_starts_as_a_literal_paragraph() {
+        check_with_ids(
+            "- h\n** b\n+\n  k:: z\n[]\n+\nmore\n",
+            "list(list_item(paragraph(h) list(list_item(paragraph(b) \
+             list(list_item(paragraph(z))) paragraph(more)))))",
         );
     }
 
