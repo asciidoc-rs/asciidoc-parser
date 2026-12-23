@@ -1149,7 +1149,7 @@ enum LineBelowDescriptionText<'src> {
     StartsBlock,
 
     /// The item's text continues at the given span, which is past any block
-    /// title lines that had nothing to decorate.
+    /// title lines and attribute entries that had nothing to decorate.
     Text(Span<'src>),
 }
 
@@ -1166,6 +1166,12 @@ enum LineBelowDescriptionText<'src> {
 /// item's text without it), above a term or item of an enclosing list, or above
 /// a blank line or a delimiter (either of which ends the item's text anyway).
 ///
+/// An attribute entry is read like a title. Above a block of its own, it is left
+/// for the list item to apply. Above anything else, it is skipped without being
+/// applied: Asciidoctor applies an entry again as it converts the block that the
+/// entry decorates, so one that decorates nothing, or a paragraph that is folded
+/// into the item's text, has no effect on converted text.
+///
 /// Other list types fold every such line into the item's text, in Asciidoctor
 /// as here.
 fn classify_line_below_description_text<'src>(
@@ -1175,16 +1181,22 @@ fn classify_line_below_description_text<'src>(
 ) -> LineBelowDescriptionText<'src> {
     let mut after_titles = source;
     let mut has_title = false;
+    let mut has_attribute_entry = false;
 
-    // Skip the block titles, and any line comments among or after them, as
-    // Asciidoctor's `parse_block_metadata_lines` does: a comment between a
-    // title and the block it decorates does not detach the title.
+    // Skip the block titles and attribute entries, and any line comments among
+    // or after them, as Asciidoctor's `parse_block_metadata_lines` does: a
+    // comment between a title and the block it decorates does not detach the
+    // title.
     loop {
         let line_mi = after_titles.take_normalized_line();
         let line = line_mi.item.data();
 
         if block_title_text(line_mi.item).is_some() {
             has_title = true;
+        } else if let Some(after_entry) = Attribute::skip_entry(after_titles) {
+            has_attribute_entry = true;
+            after_titles = after_entry;
+            continue;
         } else if !is_comment_line(line) {
             break;
         }
@@ -1193,6 +1205,16 @@ fn classify_line_below_description_text<'src>(
     }
 
     let line = after_titles.take_normalized_line().item;
+
+    // Below an attribute entry, a block attribute line or a blank line matters
+    // only if it leads to a list nested in this item, which the entry decorates.
+    if has_attribute_entry && (line.is_empty() || is_block_attribute_line(line.data())) {
+        return if leads_to_nested_list(after_titles, parser, parent_list_markers) {
+            LineBelowDescriptionText::StartsBlock
+        } else {
+            LineBelowDescriptionText::Text(after_titles)
+        };
+    }
 
     // A block attribute line below a title is more block metadata, which (like
     // the title) is left for the list item to read with the block it
@@ -1223,6 +1245,34 @@ fn classify_line_below_description_text<'src>(
     } else {
         LineBelowDescriptionText::Text(after_titles)
     }
+}
+
+/// Reports whether the blank lines and block attribute lines at the start of
+/// `source`, in a description-list item, lead to a list that is nested in the
+/// item. A callout list is nested only directly below a block attribute line.
+fn leads_to_nested_list(
+    source: Span<'_>,
+    parser: &Parser,
+    parent_list_markers: &[ListItemMarker<'_>],
+) -> bool {
+    let mut cursor = source.discard_empty_lines();
+    let mut below_attribute_line = false;
+
+    loop {
+        let line = cursor.take_normalized_line();
+        if !is_block_attribute_line(line.item.data()) {
+            break;
+        }
+        cursor = line.after.discard_empty_lines();
+        below_attribute_line = true;
+    }
+
+    ListItemMarker::parse(cursor, parser).is_some_and(|marker_mi| {
+        (below_attribute_line || !matches!(marker_mi.item, ListItemMarker::Callout(_)))
+            && !parent_list_markers
+                .iter()
+                .any(|marker| marker.is_match_for(&marker_mi.item))
+    })
 }
 
 /// Reports whether the line at the start of `source`, directly below a

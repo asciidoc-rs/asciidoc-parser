@@ -816,6 +816,66 @@ mod indented_callout_marker {
     }
 }
 
+/// An attribute entry directly below description list text is not part of that
+/// text (issue #1773, item 1).
+mod attribute_entry_below_description_text {
+    use super::check;
+
+    #[test]
+    fn above_more_text() {
+        // The text below the entry folds into the item's own. Asciidoctor's
+        // output doesn't show the entry's value below the list either.
+        check(
+            "a:: A\n:x: y\nmore\n\n{x}\n",
+            "list(list_item(paragraph(A\nmore))) paragraph({x})",
+        );
+        check(
+            "a:: A\n:x: y\n:z: w\nmore\n",
+            "list(list_item(paragraph(A\nmore)))",
+        );
+        check(
+            "a:: A\n:x: y\n.T\nmore\n",
+            "list(list_item(paragraph(A\nmore)))",
+        );
+    }
+
+    #[test]
+    fn above_a_nested_list() {
+        // This entry takes effect.
+        check(
+            "a:: A\n:x: y\n* n\n\n{x}\n",
+            "list(list_item(paragraph(A) list(list_item(paragraph(n))))) paragraph(y)",
+        );
+    }
+
+    #[test]
+    fn above_the_next_term() {
+        check(
+            "a:: A\n:x: y\nb:: B\n",
+            "list(list_item(paragraph(A)) list_item(paragraph(B)))",
+        );
+    }
+
+    #[test]
+    fn above_a_blank_line() {
+        check(
+            "a:: A\n:x: y\n\n{x}\n",
+            "list(list_item(paragraph(A))) paragraph({x})",
+        );
+    }
+
+    #[test]
+    fn does_not_affect_later_attribute_lists() {
+        // Declined: Asciidoctor applies the entry while it parses and undoes it
+        // to convert, so the role here is `y` although `{x}` in text stays as
+        // it is. This crate has one value for both, and keeps the text right.
+        super::check_with_ids(
+            "a:: A\n:x: y\nmore\n\n[.{x}]\n{x}\n",
+            "list(list_item(paragraph(A\nmore))) paragraph.{x}({x})",
+        );
+    }
+}
+
 /// A list item holds every line from a literal paragraph to the next blank
 /// line (issue #1773, item 7).
 mod lines_below_a_literal_paragraph {
