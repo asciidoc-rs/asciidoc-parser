@@ -133,6 +133,11 @@ pub struct QuoteBlock<'src> {
     citetitle: Option<AttributionText<'src>>,
     source: Span<'src>,
     meta: CommonMetadata<'src>,
+
+    /// The substitution group applied to `content` when it was parsed, or
+    /// [`Normal`](SubstitutionGroup::Normal) if this block has no content of
+    /// its own (it contains other blocks).
+    substitution_group: SubstitutionGroup,
 }
 
 impl<'src> QuoteBlock<'src> {
@@ -274,7 +279,7 @@ impl<'src> QuoteBlock<'src> {
 
         let (attribution, citetitle) = extract_attribution(metadata.attrlist.as_ref());
 
-        let (content_model, content, blocks, mut warnings) = match kind {
+        let (content_model, content, substitution_group, blocks, mut warnings) = match kind {
             // A quote block contains other blocks.
             QuoteBlockType::Quote => {
                 // A `== …` line inside the quote block is literal content, not
@@ -290,6 +295,7 @@ impl<'src> QuoteBlock<'src> {
                 (
                     ContentModel::Compound,
                     None,
+                    SubstitutionGroup::Normal,
                     maw_blocks.item.item,
                     maw_blocks.warnings,
                 )
@@ -299,9 +305,15 @@ impl<'src> QuoteBlock<'src> {
             // included), with normal substitutions applied unless the block's
             // `subs` attribute says otherwise.
             QuoteBlockType::Verse => {
-                let content =
+                let (content, substitution_group) =
                     render_verbatim(inside_delimiters, metadata.attrlist.as_ref(), parser);
-                (ContentModel::Simple, Some(content), vec![], vec![])
+                (
+                    ContentModel::Simple,
+                    Some(content),
+                    substitution_group,
+                    vec![],
+                    vec![],
+                )
             }
         };
 
@@ -329,6 +341,7 @@ impl<'src> QuoteBlock<'src> {
                     citetitle,
                     source,
                     meta: CommonMetadata::from_metadata(metadata),
+                    substitution_group,
                 },
                 after,
             }),
@@ -370,6 +383,7 @@ impl<'src> QuoteBlock<'src> {
                     citetitle,
                     source,
                     meta: CommonMetadata::from_metadata(metadata),
+                    substitution_group: inner.item.substitution_group(),
                 },
                 after: inner.after,
             }),
@@ -419,9 +433,10 @@ impl<'src> QuoteBlock<'src> {
         // which substitutes it before the block's own `subs` are resolved.)
         let attrlist = metadata.attrlist.as_ref();
         let mut content = Content::from_filtered_lines(inner_span, &quoted_lines(inner));
-        SubstitutionGroup::Normal
+        let substitution_group = SubstitutionGroup::Normal
             .override_via_attrlist(attrlist, Some(parser))
-            .apply(&mut content, parser, attrlist);
+            .without_unused_callouts(&content.rendered);
+        substitution_group.apply(&mut content, parser, attrlist);
 
         // The attribution line provides the attribution and (optional)
         // citation.
@@ -445,6 +460,7 @@ impl<'src> QuoteBlock<'src> {
                     citetitle,
                     source,
                     meta: CommonMetadata::from_metadata(metadata),
+                    substitution_group,
                 },
                 after: discard_empty_lines_outside_list(after, parent_list_markers),
             }),
@@ -596,6 +612,7 @@ impl<'src> QuoteBlock<'src> {
                     citetitle,
                     source,
                     meta: CommonMetadata::from_metadata(metadata),
+                    substitution_group: SubstitutionGroup::Normal,
                 },
                 after: discard_empty_lines_outside_list(after, parent_list_markers),
             }),
@@ -787,7 +804,7 @@ pub(crate) fn is_quote_verse_delimiter(line: &Span<'_>) -> bool {
 /// Builds a verse block's verbatim content: the text between the delimiters
 /// with line breaks preserved and the block's substitutions applied — the
 /// normal group, adjusted by a `subs` attribute in `attrlist`, with the
-/// `hardbreaks` option honored.
+/// `hardbreaks` option honored. The group applied is returned with it.
 ///
 /// Line endings are normalized to LF, as Asciidoctor's reader does for every
 /// line it reads, so the content of a verse block read from a CRLF source
@@ -797,13 +814,14 @@ fn render_verbatim<'src>(
     inside: Span<'src>,
     attrlist: Option<&Attrlist<'src>>,
     parser: &Parser,
-) -> Content<'src> {
+) -> (Content<'src>, SubstitutionGroup) {
     let trimmed = inside.discard_empty_lines().trim_trailing_whitespace();
     let mut content = Content::from_filtered(trimmed, normalize_line_endings(trimmed.data()));
-    SubstitutionGroup::Normal
+    let substitution_group = SubstitutionGroup::Normal
         .override_via_attrlist(attrlist, Some(parser))
-        .apply_without_ids(&mut content, parser, attrlist);
-    content
+        .without_unused_callouts(&content.rendered);
+    substitution_group.apply_without_ids(&mut content, parser, attrlist);
+    (content, substitution_group)
 }
 
 /// Builds the content of a fragment of an attribution line (the attribution or
@@ -1089,6 +1107,13 @@ impl<'src> IsBlock<'src> for QuoteBlock<'src> {
 
     fn attrlist(&self) -> Option<&Attrlist<'src>> {
         self.meta.attrlist()
+    }
+
+    fn substitution_group(&self) -> SubstitutionGroup {
+        // The group actually applied to this block's own content, `subs`
+        // included. A quote that contains other blocks has no such content: as
+        // in Asciidoctor, its `subs` attribute has no effect on them.
+        self.substitution_group.clone()
     }
 }
 
@@ -2036,6 +2061,140 @@ mod tests {
                 Some(r#"Strong[Text("Abe")]"#),
                 Some(r#"Text("Address")"#),
             );
+        }
+    }
+
+    /// `substitution_group()` reports the group the block's own content got
+    /// (issue #1769).
+    mod substitution_group {
+        use pretty_assertions_sorted::assert_eq;
+
+        use crate::{content::SubstitutionStep, tests::prelude::*};
+
+        #[track_caller]
+        fn check(source: &str, context: &str, expected: SubstitutionGroup, rendered: Option<&str>) {
+            let doc = Parser::default().parse(source);
+            let block = doc.child_blocks().next().unwrap();
+
+            assert_eq!(block.resolved_context().as_ref(), context);
+            assert_eq!(block.substitution_group(), expected);
+            assert_eq!(block.rendered_content(), rendered);
+        }
+
+        fn quotes_only() -> SubstitutionGroup {
+            SubstitutionGroup::Custom(vec![SubstitutionStep::Quotes])
+        }
+
+        #[test]
+        fn styled_paragraph() {
+            check(
+                "[quote]\n*a* <b>",
+                "quote",
+                SubstitutionGroup::Normal,
+                Some("<strong>a</strong> &lt;b&gt;"),
+            );
+            check(
+                "[quote,subs=none]\n*a* <b>",
+                "quote",
+                SubstitutionGroup::None,
+                Some("*a* <b>"),
+            );
+            check(
+                "[verse,subs=none]\n*a* <b>",
+                "verse",
+                SubstitutionGroup::None,
+                Some("*a* <b>"),
+            );
+            check(
+                "[quote,subs=quotes]\n*a* <b>",
+                "quote",
+                quotes_only(),
+                Some("<strong>a</strong> <b>"),
+            );
+        }
+
+        #[test]
+        fn quoted_paragraph() {
+            check(
+                "\"*a* <b>\"\n-- me",
+                "quote",
+                SubstitutionGroup::Normal,
+                Some("<strong>a</strong> &lt;b&gt;"),
+            );
+            check(
+                "[subs=none]\n\"*a* <b>\"\n-- me",
+                "quote",
+                SubstitutionGroup::None,
+                Some("*a* <b>"),
+            );
+        }
+
+        #[test]
+        fn delimited_verse() {
+            check(
+                "[verse]\n____\n*a* <b>\n____",
+                "verse",
+                SubstitutionGroup::Normal,
+                Some("<strong>a</strong> &lt;b&gt;"),
+            );
+            check(
+                "[verse,subs=none]\n____\n*a* <b>\n____",
+                "verse",
+                SubstitutionGroup::None,
+                Some("*a* <b>"),
+            );
+            check(
+                "[verse,subs=quotes]\n--\n*a* <b>\n--",
+                "verse",
+                quotes_only(),
+                Some("<strong>a</strong> <b>"),
+            );
+        }
+
+        #[test]
+        fn callouts_step_with_no_callout_is_dropped() {
+            // Asciidoctor's parser drops it too (compare issue #1583).
+            check(
+                "[verse,subs=\"quotes,callouts\"]\n____\n*a* <b>\n____",
+                "verse",
+                quotes_only(),
+                Some("<strong>a</strong> <b>"),
+            );
+            check(
+                "[subs=\"quotes,callouts\"]\n\"*a* <b>\"\n-- me",
+                "quote",
+                quotes_only(),
+                Some("<strong>a</strong> <b>"),
+            );
+            check(
+                "[quote,subs=\"quotes,callouts\"]\n*a* <b>",
+                "quote",
+                quotes_only(),
+                Some("<strong>a</strong> <b>"),
+            );
+        }
+
+        #[test]
+        fn quote_that_contains_blocks_reports_normal() {
+            // `subs` has no effect on the blocks inside, which are converted
+            // normally, as in Asciidoctor.
+            for source in [
+                "[subs=none]\n____\n*a* <b>\n____",
+                "[quote,subs=none]\n____\n*a* <b>\n____",
+                "[quote,subs=none]\n--\n*a* <b>\n--",
+                "[subs=none]\n> *a* <b>",
+            ] {
+                check(source, "quote", SubstitutionGroup::Normal, None);
+
+                let doc = Parser::default().parse(source);
+                let quote = doc.child_blocks().next().unwrap();
+                let inner = quote.child_blocks().next().unwrap();
+                assert_eq!(inner.substitution_group(), SubstitutionGroup::Normal);
+                assert_eq!(
+                    inner.rendered_content(),
+                    Some("<strong>a</strong> &lt;b&gt;")
+                );
+            }
         }
     }
 }

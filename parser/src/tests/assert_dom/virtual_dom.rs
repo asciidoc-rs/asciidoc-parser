@@ -1542,10 +1542,10 @@ fn media_to_node<'a>(media: &'a MediaBlock<'a>) -> VirtualNode {
             }
 
             let mut rel: Vec<&str> = vec![];
-            if window == Some("_blank") || macro_attrlist.has_option("noopener") {
+            if window == Some("_blank") || media.has_option("noopener") {
                 rel.push("noopener");
             }
-            if macro_attrlist.has_option("nofollow") {
+            if media.has_option("nofollow") {
                 rel.push("nofollow");
             }
             if !rel.is_empty() {
@@ -1592,11 +1592,11 @@ fn media_to_node<'a>(media: &'a MediaBlock<'a>) -> VirtualNode {
 
         // `controls` is present by default, suppressed by the `nocontrols`
         // option.
-        if !macro_attrlist.has_option("nocontrols") {
+        if !media.has_option("nocontrols") {
             video = video.with_attribute("controls", "");
         }
         for opt in ["autoplay", "muted", "loop"] {
-            if macro_attrlist.has_option(opt) {
+            if media.has_option(opt) {
                 video = video.with_attribute(opt, "");
             }
         }
@@ -1610,16 +1610,14 @@ fn media_to_node<'a>(media: &'a MediaBlock<'a>) -> VirtualNode {
                 .with_child(video),
         );
     } else if media.kind() == MediaType::Audio {
-        let macro_attrlist = media.macro_attrlist();
-
         let mut audio =
             VirtualNode::new("audio").with_attribute("src", media_src_with_time_range(media));
 
-        if !macro_attrlist.has_option("nocontrols") {
+        if !media.has_option("nocontrols") {
             audio = audio.with_attribute("controls", "");
         }
         for opt in ["autoplay", "loop"] {
-            if macro_attrlist.has_option(opt) {
+            if media.has_option(opt) {
                 audio = audio.with_attribute(opt, "");
             }
         }
