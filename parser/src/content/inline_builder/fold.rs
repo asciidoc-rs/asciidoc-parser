@@ -105,7 +105,8 @@ pub(crate) enum Xrefs<'a> {
 /// # Only a top-level reference becomes a splice point
 ///
 /// This walks `nodes` at the **top level** only, exactly as
-/// `carried_title_template` (design's carried-title analog) does: a top-level
+/// [`demanded_title_template`](crate::content::demanded_title_template) does: a
+/// top-level
 /// [`Xref`](RefVariant::Xref) node contributes an
 /// [`Xref`](XrefTemplatePiece::Xref) piece and its own segment
 /// (via [`xref_segment_from_node`], the same reading every other segment

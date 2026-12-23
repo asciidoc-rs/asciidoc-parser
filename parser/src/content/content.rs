@@ -6,7 +6,7 @@
 use crate::{
     Parser, Span,
     content::Passthrough,
-    inlines::{InlineNode, Ref, RefVariant},
+    inlines::{InlineNode, Ref, RefVariant, owned_nodes},
     parser::{
         InlineRenderer, ReferenceResolver, ReferenceWarnings, RenderContext, RenderSnapshot,
         ResolutionContext, ResolvedReference, XrefRenderParams,
@@ -196,33 +196,6 @@ struct DeferredContent {
     /// [`block`](Self::block) and are installed into the tree's footnote
     /// subtrees instead.
     footnote: Vec<XrefSegment>,
-
-    /// The deferred template: the content's rendering as a list of
-    /// [`XrefTemplatePiece`]s — literal runs of already-rendered text,
-    /// interleaved with the positions of the cross-references to splice in
-    /// between them.
-    ///
-    /// This used to be one `String` in *escaped sentinel form*: a raw
-    /// `U+E000 <index> U+E001` marked each splice point, and every
-    /// document-derived byte was escaped so a typed copy of that sequence
-    /// could not forge one (see `escape_sentinels`, since retired). The
-    /// structure makes both halves of that machinery unnecessary — a splice
-    /// point is a [`Xref`](XrefTemplatePiece::Xref) variant rather than a
-    /// byte pattern, so nothing scans the literal text and nothing in it
-    /// needs escaping.
-    ///
-    /// The one content that *renders* from a template in production — a block
-    /// title carried across a section heading, which travels through
-    /// `Parser::pending_block_title` as an [`OwnedTitle`] because the parser it
-    /// rides on has no `'src` lifetime, and so arrives at the claiming block
-    /// with its inline nodes dropped — carries a template synthesized **from
-    /// its own tree** at the hop (see [`Content::to_owned_title`] and
-    /// [`carried_title_template`]). Its rendering cannot be a fold, so it
-    /// stays a splice — the document-order title pass renders it through
-    /// [`render_xref_template`].
-    ///
-    /// Empty for every production content but the carried title above.
-    template: Vec<XrefTemplatePiece>,
 }
 
 /// A read-only view of a [`Content`]'s deferred cross-references — the shape
@@ -234,10 +207,6 @@ pub(crate) struct DeferredParts<'a> {
 
     /// The cross-references this content's footnotes carry.
     pub(crate) footnote: &'a [XrefSegment],
-
-    /// The deferred template, for a content that renders from one — see
-    /// [`DeferredContent::template`].
-    pub(crate) template: &'a [XrefTemplatePiece],
 }
 
 /// A single deferred cross-reference.
@@ -279,11 +248,12 @@ pub(crate) struct XrefSegment {
     pub(crate) resolved: Option<crate::parser::ResolvedReference>,
 }
 
-/// One piece of a [`DeferredContent::template`]: a literal run of
-/// already-rendered text, or the position of a cross-reference to splice.
+/// One piece of a template, a text that is rendered once its inline tree is out
+/// of reach (see [`render_xref_template`]): a literal run of already-rendered
+/// text, or the position of a cross-reference to splice.
 ///
 /// This is the **out-of-band** replacement for the in-band placeholder
-/// sentinels (`U+E000 <index> U+E001`) the template used to be written in.
+/// sentinels (`U+E000 <index> U+E001`) a template used to be written in.
 /// In-band marks needed the escaping pass — `escape_sentinels`, since retired
 /// — to stay unforgeable — a document-typed copy of the byte sequence was
 /// otherwise byte-identical to a real placeholder. A splice point that is a
@@ -356,41 +326,6 @@ pub(crate) fn sanitize_title(source: &str) -> String {
     squeezed.trim().to_string()
 }
 
-/// A fully-owned snapshot of a rendered title, including any deferred
-/// cross-references it carries.
-///
-/// A block title stashed across a section heading (see
-/// `Parser::pending_block_title`) cannot keep its borrowed [`Content`] — the
-/// parser it rides on has no `'src` lifetime — so the title travels in this
-/// owned form and is rebuilt into a [`Content`] (via
-/// [`Content::from_owned_title`]) when the next block claims it. Carrying the
-/// deferred template and cross-references along means an embedded `<<id>>`
-/// still resolves once the catalog is complete.
-#[derive(Clone, Debug)]
-pub(crate) struct OwnedTitle {
-    /// The rendered title text (the unresolved-fallback rendering when
-    /// cross-references are present).
-    rendered: String,
-
-    /// The deferred cross-references, when the title carries any; `None` for
-    /// the (overwhelmingly common) cross-reference-free title.
-    ///
-    /// The inline **tree** they were read off does not travel with them — its
-    /// nodes borrow `'src` — so a carried title is the one content whose
-    /// rendering cannot be a fold, and the
-    /// [`template`](DeferredContent::template) is what it renders from
-    /// instead.
-    deferred: Option<DeferredContent>,
-
-    /// The render snapshot the title's own content carried, so the rebuilt
-    /// [`Content`] can still be folded later than its parse — see
-    /// [`Content::render_snapshot`]. Carried whether or not the title has
-    /// any deferred cross-references, since every substituted content retains
-    /// them, so the rebuilt [`Content`] holds the same snapshot the original
-    /// did.
-    render_snapshot: Option<Box<RenderSnapshot>>,
-}
-
 impl<'src> Content<'src> {
     /// Constructs a `Content` from a source `Span` and a potentially-filtered
     /// view of that source text.
@@ -441,66 +376,26 @@ impl<'src> Content<'src> {
         self.render_snapshot = Some(Box::new(snapshot));
     }
 
-    /// Returns a fully-owned snapshot of this content's rendered text and
-    /// deferred cross-references, for a title that must outlive its source
-    /// borrow (see [`OwnedTitle`]).
+    /// Rebuilds this content with no borrow left, so it can outlive the source
+    /// it was parsed from. It is relocated to `source`.
     ///
-    /// A title that defers a cross-reference and still holds its tree swaps its
-    /// deferred template — and the segment list the template's pieces point
-    /// into — for the **tree's own**, synthesized here by
-    /// [`carried_title_template`]. The snapshot travels across the
-    /// `'src`-erasing hop (`Parser::pending_block_title`) with its inline nodes
-    /// dropped, so the claiming block's title is the one content that renders
-    /// from a template rather than folding a tree — and that template is a
-    /// product of the tree, synthesized at this hop.
+    /// A block title above a section heading needs this: it titles the first
+    /// block below the heading, and travels there on the parser
+    /// (`Parser::pending_block_title`), which has no `'src` lifetime.
     ///
-    /// `parser` supplies the renderer; the fold runs under the title's own
-    /// retained render attributes, the same pairing [`refold`](Self::refold)
-    /// uses. A deferring content always retains them (every content that has
-    /// been through a substitution pass does — see
-    /// [`render_snapshot`](Self::render_snapshot)), so the binding below
-    /// always takes for a title with a tree; it is written as a binding rather
-    /// than an unwrap because the invariant lives in the substitution pass, not
-    /// in the field's type. The condition's other exit is real:
-    /// a title **re-stashed** past an empty section body arrives here with its
-    /// nodes already dropped and keeps the template the first hop synthesized.
-    pub(crate) fn to_owned_title(&self, parser: &Parser) -> OwnedTitle {
-        let deferred = self.deferred.as_ref().map(|d| {
-            let mut d = (**d).clone();
-
-            if !self.inlines.is_empty()
-                && let Some(snapshot) = self.render_snapshot.as_deref()
-            {
-                let context = snapshot.context();
-
-                let (template, block) =
-                    carried_title_template(&self.inlines, &*parser.renderer, &context);
-
-                d.template = template;
-                d.block = block;
-            }
-
-            d
-        });
-
-        OwnedTitle {
-            rendered: self.rendered.as_ref().to_string(),
-            deferred,
-            render_snapshot: self.render_snapshot.clone(),
-        }
-    }
-
-    /// Reconstitutes a [`Content`] from an [`OwnedTitle`] snapshot, anchored at
-    /// `span`. The deferred cross-references (when present) are restored, so
-    /// the document-order title pass can still resolve them.
-    pub(crate) fn from_owned_title(span: Span<'src>, title: OwnedTitle) -> Self {
-        Self {
-            original: span,
-            rendered: title.rendered.into(),
-            deferred: title.deferred.map(Box::new),
-            passthroughs: Vec::new(),
-            inlines: Vec::new(),
-            render_snapshot: title.render_snapshot,
+    /// Everything that a later rendering reads comes along: the inline tree,
+    /// the cross-references still to be resolved, and the render snapshot. So
+    /// the result renders, and resolves its references, like any other content.
+    /// Only the locations of its nodes are lost. Each is an empty span at the
+    /// start of `source`, since none of their text is there.
+    pub(crate) fn into_owned<'dst>(self, source: Span<'dst>) -> Content<'dst> {
+        Content {
+            original: source,
+            rendered: self.rendered.into_owned(),
+            deferred: self.deferred,
+            passthroughs: self.passthroughs,
+            inlines: owned_nodes(self.inlines, source.slice(0..0)),
+            render_snapshot: self.render_snapshot,
         }
     }
 
@@ -703,13 +598,9 @@ impl<'src> Content<'src> {
         self.inlines = inlines;
     }
 
-    /// Returns the deferred cross-reference template and segments, if this
-    /// content carries any.
+    /// Returns this content's deferred cross-references, if it carries any.
     ///
-    /// The template is the [`XrefTemplatePiece`] list — synthesized from the
-    /// tree by [`carried_title_template`] for the one production content that
-    /// renders from one; the segments are the
-    /// cross-references in splice order. Used by the document-order title
+    /// Used by the document-order title
     /// resolution pass, which re-renders a title's cross-references with
     /// cross-title (including circular) coordination that the per-content
     /// [`resolve_references`](Self::resolve_references) cannot provide.
@@ -717,7 +608,6 @@ impl<'src> Content<'src> {
         self.deferred.as_ref().map(|d| DeferredParts {
             block: &d.block,
             footnote: &d.footnote,
-            template: &d.template,
         })
     }
 
@@ -747,10 +637,7 @@ impl<'src> Content<'src> {
     ///
     /// The two lists come from [`block_tree_xref_segments`] and
     /// [`footnote_tree_xref_segments`], already partitioned the way resolution
-    /// keeps them apart. There is no template here: the one content that
-    /// renders from a template — the carried block title — has its own
-    /// synthesized at the hop (see [`carried_title_template`]), and no other
-    /// reader consults [`DeferredContent::template`] on a tree content.
+    /// keeps them apart.
     ///
     /// A tree holding no cross-reference installs nothing: such a content
     /// renders as the fold leaves it and resolution has nothing to do. The
@@ -784,11 +671,7 @@ impl<'src> Content<'src> {
         let block = block_tree_xref_segments(tree, renderer, context);
         let footnote = footnote_tree_xref_segments(tree, renderer, context);
 
-        self.deferred = Some(Box::new(DeferredContent {
-            block,
-            footnote,
-            template: Vec::new(),
-        }));
+        self.deferred = Some(Box::new(DeferredContent { block, footnote }));
     }
 
     /// Resolves any deferred cross-references using `resolver`, then rebuilds
@@ -851,13 +734,7 @@ impl<'src> Content<'src> {
         self.collect_own_folded_footnotes(renderer, warnings);
 
         // A deferring content is re-rendered by folding its tree; a content
-        // with nothing deferred keeps the rendering it has. The one content
-        // that renders from a *template* — a block title carried across a
-        // section heading, whose inline nodes cannot cross the `'src`-erasing
-        // hop — never reaches this per-content pass at all: titles are
-        // resolved by the document-order title pass
-        // (`title_refs::TitlePass`), which splices its
-        // template through `render_xref_template`.
+        // with nothing deferred keeps the rendering it has.
         //
         // A content with deferred cross-references always has its tree
         // installed and retains a render snapshot (every substituted content
@@ -895,9 +772,6 @@ impl<'src> Content<'src> {
     /// The caller gates this on the content **holding a tree**, which every
     /// production content with deferred state does — the deferred lists are
     /// read off that tree, the sole producer of a content's deferred state.
-    /// The one content that renders from a *template* instead — the carried
-    /// block title (see [`carried_title_template`]) — is resolved by the
-    /// document-order title pass, never here.
     /// Folds each footnote this content **defines** from its own subtree, and
     /// hands the results to `warnings` for the resolution pass to install into
     /// the catalog.
@@ -1082,14 +956,8 @@ impl<'src> Content<'src> {
     /// non-destructive, and re-resolvable: each call overwrites the tree's
     /// resolved state from `block_ordered` and `footnote_ordered`.
     ///
-    /// This method does not report which case applied: a caller that needs to
-    /// tell them apart — because it folds the tree in place of rebuilding
-    /// from the title template, rather than reading it after the fact (see
-    /// [`resolved_title_tree`]) — recomputes the same **block-level** count
-    /// comparison itself rather than being told the answer here.
-    ///
-    /// The **footnote** correlation's own skip cannot affect that decision
-    /// either way: a footnote's text is extracted out of this content, so it
+    /// The **footnote** correlation's own skip cannot affect the rendering: a
+    /// footnote's text is extracted out of this content, so it
     /// is not part of [`rendered`](Self::rendered) — a fold emits the
     /// footnote's *marker* and never descends into its subtree (see
     /// `fold_footnote`). A footnote-side skip therefore leaves the tree's own
@@ -1100,10 +968,6 @@ impl<'src> Content<'src> {
         block_ordered: &[Option<ResolvedReference>],
         footnote_ordered: &[Option<ResolvedReference>],
     ) {
-        if self.inlines.is_empty() {
-            return;
-        }
-
         // The correlation is positional, so it requires the tree to hold
         // exactly one node per segment. The single-pass builder leaves a
         // documented set of divergent forms unrecognized (e.g. a display text
@@ -1126,7 +990,7 @@ impl<'src> Content<'src> {
 }
 
 /// A copy of a **title's** tree with `block_ordered` installed into it, ready
-/// to fold, or `None` when that tree is not authoritative for the title.
+/// to fold.
 ///
 /// This is the tree [`Content::refold`] folds, for the one path that cannot use
 /// it. A title's rendering is computed by the document-order pass
@@ -1135,9 +999,7 @@ impl<'src> Content<'src> {
 /// cross-reference between two titles needs coordination the per-content pass
 /// cannot do — and that pass needs each title's rendering *while it runs*, as
 /// the link text another title's reference splices in. So the fold has to
-/// happen there, in place of the template render, rather than after it: taking
-/// both would render every deferred title twice through a host renderer that
-/// may be counting (see `Content::resolve_references`).
+/// happen there, rather than after it.
 ///
 /// Hence the copy. The pass holds no `&mut` to the blocks while it computes —
 /// it walks them again afterwards to install what it computed — so it folds a
@@ -1146,26 +1008,6 @@ impl<'src> Content<'src> {
 /// copy once for the title's rendering and, for a referenceable heading that
 /// holds a footnote, once more for the footnote-free text a reference to it
 /// shows.
-///
-/// `None` is the same carve-out
-/// [`mirror_tree_xref_resolution`](Content::mirror_tree_xref_resolution)
-/// skips its own block-level correlation for: a tree holding fewer
-/// block-level cross-references than were deferred does not describe this
-/// title, so folding it would drop the construct. The caller renders the
-/// template instead — the fallback for a title with no tree to fold at all (a
-/// block title carried across a section heading, whose inline nodes cannot
-/// cross the `'src`-erasing hop it travels on).
-///
-/// Folding renders the **whole** title, not just its cross-references — every
-/// styled span, image and special character in it — where the template render
-/// touches only the placeholders. Measured on a heading carrying all three,
-/// that is three more renderer callbacks per deferred title (13 → 16 for
-/// `== A *bold* image:x.png[X] a < b <<t>>`) — the cost of an authoritative
-/// fold, paid once per deferred title.
-///
-/// What this *does* avoid is rendering the same title twice within this pass:
-/// the fold replaces the template render rather than joining it — see the
-/// caller, and `the_title_pass_renders_each_title_once`.
 ///
 /// Only the **block-level** destinations are installed, and the mirror's
 /// footnote half has no counterpart here: a fold emits a footnote's *marker*
@@ -1176,17 +1018,13 @@ impl<'src> Content<'src> {
 pub(crate) fn resolved_title_tree<'src>(
     inlines: &[InlineNode<'src>],
     block_ordered: &[Option<ResolvedReference>],
-) -> Option<Vec<InlineNode<'src>>> {
-    if inlines.is_empty() || count_tree_xrefs(inlines) != block_ordered.len() {
-        return None;
-    }
-
+) -> Vec<InlineNode<'src>> {
     let mut tree = inlines.to_vec();
 
     let mut next = 0;
     assign_tree_xrefs(&mut tree, block_ordered, &mut next);
 
-    Some(tree)
+    tree
 }
 
 /// The resolved destinations of `xrefs`, in their own order — the shape
@@ -1453,62 +1291,15 @@ pub(super) fn xref_segment_from_node(
     }
 }
 
-/// Synthesizes the deferred template — and the segment list its
-/// [`Xref`](XrefTemplatePiece::Xref) pieces index into — that a **carried
-/// block title** takes across the `'src`-erasing hop (see
-/// [`Content::to_owned_title`]), from the title's own inline tree.
-///
-/// The construction is a walk over the tree's **top-level** nodes: a
-/// cross-reference node contributes an [`Xref`](XrefTemplatePiece::Xref) piece
-/// and its [`XrefSegment`] (via [`xref_segment_from_node`], the same reading
-/// every other segment derivation uses), and every other node contributes its
-/// own fold to a [`Literal`](XrefTemplatePiece::Literal) piece. The structure
-/// is what keeps the template's two populations apart — a splice point is a
-/// variant, not a byte pattern — where the string-form template this replaces
-/// had to write in-band `U+E000 <index> U+E001` sentinels and pass every
-/// document-derived byte through `escape_sentinels` (since retired) so a
-/// document-typed copy of that sequence (see the `sentinels` test module, issue
-/// #1235) could not forge a placeholder. Nothing here scans text, so nothing
-/// needs escaping.
-///
-/// The price of reading only the top level is a cross-reference **nested**
-/// inside another top-level construct (a styled span's children, a visible
-/// index term's shown text): its enclosing node folds as one literal, so the
-/// reference is baked into the template as its unresolved fallback rendering
-/// rather than spliced — and, having no segment, it is neither resolved nor
-/// reported by the title pass. The string pipeline's template did splice those
-/// (its placeholders sat inside the rendered markup). That narrowing is
-/// accepted for the same reason the carried title renders from a template at
-/// all — no tree survives the hop to do better — and it is measured at zero:
-/// no golden source carries a nested cross-reference in a carried block title.
-/// `a_reference_nested_in_a_span_of_a_carried_title_stays_its_fallback` pins
-/// the boundary.
-fn carried_title_template(
-    nodes: &[InlineNode<'_>],
-    renderer: &dyn InlineRenderer,
-    context: &RenderContext,
-) -> (Vec<XrefTemplatePiece>, Vec<XrefSegment>) {
-    let mut segments = Vec::new();
-
-    let template = splice_template(nodes, renderer, context, |node| match node {
-        InlineNode::Ref(reference) if reference.variant == RefVariant::Xref => {
-            segments.push(xref_segment_from_node(reference, renderer, context));
-            Some(segments.len() - 1)
-        }
-        _ => None,
-    });
-
-    (template, segments)
-}
-
 /// Synthesizes the template of a heading, or of the document title, that a
 /// later heading may demand while the document is parsed (see
 /// [`document::title_freeze`](crate::document::title_freeze)).
 ///
-/// The splice points are those of [`carried_title_template`], but each
-/// [`Xref`](XrefTemplatePiece::Xref) piece indexes into **every** block-level
-/// cross-reference of the title, nested ones included, in the order
-/// [`Content::deferred_parts`] lists them. A nested one has no piece: it is
+/// A cross-reference among the title's **top-level** nodes is a splice point:
+/// it becomes an [`Xref`](XrefTemplatePiece::Xref) piece. Each piece indexes
+/// into **every** block-level cross-reference of the title, nested ones
+/// included, in the order [`Content::deferred_parts`] lists them. A nested one
+/// has no piece: it is
 /// rendered into its enclosing literal with the destination its node holds in
 /// `nodes`.
 pub(crate) fn demanded_title_template(
@@ -1654,14 +1445,16 @@ fn assign_footnote_tree_xrefs(
 /// structured [`XrefTemplatePiece`] template, producing the final rendered
 /// text.
 ///
-/// This is the seam used by the document-order title resolution pass: it hands
-/// in a title's captured template together with a set of [`XrefSegment`]s whose
-/// [`resolved`](XrefSegment::resolved) fields it has filled in with cross-title
-/// (including circular) coordination, and receives the final rendered title.
+/// This serves the texts that are rendered when their inline tree is out of
+/// reach: a title that a later heading demands while the document is parsed
+/// (see [`demanded_title_template`]), and a footnote's (see
+/// [`FootnoteDeferred`]). Each hands in its captured template together with
+/// [`XrefSegment`]s whose [`resolved`](XrefSegment::resolved) fields it has
+/// filled in.
 ///
 /// A [`Literal`](XrefTemplatePiece::Literal) is emitted verbatim: the pieces
 /// carry already-rendered text in the document's own bytes (never in escaped
-/// sentinel form — see [`carried_title_template`]), so there is nothing to
+/// sentinel form), so there is nothing to
 /// scan for and nothing to decode. An [`Xref`](XrefTemplatePiece::Xref) piece
 /// whose index names no segment renders nothing; the synthesis assigns each
 /// index from the position in the very list it travels with, so no producer
@@ -2298,7 +2091,7 @@ mod tests {
 
         #[test]
         fn an_xref_piece_past_the_segment_list_renders_nothing() {
-            // Unreachable from `carried_title_template`, which assigns each
+            // Unreachable from `demanded_title_template`, which assigns each
             // index from its position in the very list it travels with; pinned
             // so the guard is a defined behavior rather than a dead branch.
             let template = [

@@ -1755,11 +1755,10 @@ mod xrefs_in_titles {
 
     #[test]
     fn two_references_in_a_carried_title_resolve_in_order() {
-        // The carried title's deferred template is synthesized from its own
-        // inline tree at the hop (see `Content::to_owned_title`), so the
-        // template's `Xref` pieces and the segment list are built in one walk
-        // and must line up: the first reference takes the first segment's
-        // destination, the second the second's.
+        // The carried title's inline tree and its list of deferred references
+        // travel together (see `Content::into_owned`) and must line up: the
+        // first reference takes the first one's destination, the second the
+        // second's.
         let doc = Parser::default()
             .parse(".See <<goal>> then <<par>>\n== Section\n\n[[par]]para\n\n[#goal]\n== Goal");
 
@@ -1776,13 +1775,10 @@ mod xrefs_in_titles {
     }
 
     #[test]
-    fn a_title_restashed_past_an_empty_section_keeps_its_template() {
+    fn a_title_restashed_past_an_empty_section_keeps_its_references() {
         // A carried title that finds its section empty is re-stashed by the
         // sibling section that follows, for that section's own first block. The
-        // re-stash runs `to_owned_title` on the *restored* content — inline
-        // nodes already dropped — so it must keep the template the first hop
-        // synthesized rather than synthesize from the empty tree, or the
-        // reference would be lost.
+        // second hop must keep what the first one did.
         let doc = Parser::default().parse(".See <<goal>>\n== Empty\n\n[#goal]\n== Goal\n\npara");
 
         let sections: Vec<_> = doc
@@ -1804,48 +1800,112 @@ mod xrefs_in_titles {
         assert_eq!(para.title(), Some(r##"See <a href="#goal">Goal</a>"##));
     }
 
+    /// The title of the first block with one, outside any section heading.
+    fn first_title(doc: &crate::Document) -> String {
+        doc.descendant_blocks()
+            .find_map(|block| block.title())
+            .expect("expected a titled block")
+            .to_owned()
+    }
+
+    /// A reference inside formatting in a carried title shows its target's
+    /// title (issue #1809). Every expected value is what Asciidoctor 2.0.26
+    /// gives.
     #[test]
-    fn a_reference_nested_in_a_span_of_a_carried_title_stays_its_fallback() {
-        // A documented boundary of the tree-synthesized carried-title template
-        // (see `carried_title_template`): the synthesis reads the tree's
-        // top-level nodes, so a cross-reference *nested* inside another
-        // construct — here a styled span — folds with its enclosing node into
-        // a literal piece rather than contributing a splice. It is baked as
-        // its unresolved fallback (the derived `#goal` destination with the
-        // bracketed text) instead of splicing the target's reference text, and
-        // — having no segment — an unresolvable one is not reported either.
-        //
-        // The string pipeline's template did splice these (its placeholders sat
-        // inside the rendered markup), so this narrows behavior for a shape no
-        // golden source exercises: nothing survives the `'src`-erasing hop to
-        // do better. If the synthesis ever learns nested placeholders, this
-        // fixture moves up to the resolved reading `See <strong>x
-        // <a href="#goal">Goal</a></strong> done`.
-        let doc = Parser::default()
-            .parse(".See *x <<goal>>* done\n== Section\n\npara\n\n[#goal]\n== Goal");
+    fn a_reference_nested_in_a_carried_title_resolves() {
+        for (title, expected) in [
+            (
+                "T *<<s1>>*",
+                r##"T <strong><a href="#s1">One</a></strong>"##,
+            ),
+            (
+                "T *a _<<late>>_* and <<s1>>",
+                r##"T <strong>a <em><a href="#late">Later <strong>x</strong></a></em></strong> and <a href="#s1">One</a>"##,
+            ),
+            (
+                "T [.r]#a <<s1,own>> b#",
+                r##"T <span class="r">a <a href="#s1">own</a> b</span>"##,
+            ),
+            (
+                "T ((a <<late>>))",
+                r##"T a <a href="#late">Later <strong>x</strong></a>"##,
+            ),
+            (
+                "T *<<nope>>*",
+                r##"T <strong><a href="#nope">[nope]</a></strong>"##,
+            ),
+        ] {
+            for below in [
+                "== Second\n\ntext",
+                "== Empty\n\n== Third\n\ntext",
+                "== Second\n\n=== Sub\n\n* item",
+            ] {
+                let source =
+                    format!("[#s1]\n== One\n\n.{title}\n{below}\n\n[#late]\n== Later *x*\n");
 
-        let section = crate::tests::prelude::first_section(&doc);
-        let para = section
-            .child_blocks()
-            .next()
-            .expect("expected the section's first child block");
+                assert_eq!(
+                    first_title(&Parser::default().parse(&source)),
+                    expected,
+                    "{source}"
+                );
+            }
+        }
+    }
 
-        assert_eq!(
-            para.title(),
-            Some(r##"See <strong>x <a href="#goal">[goal]</a></strong> done"##)
-        );
-
-        // The complement: an unresolvable nested target raises no warning,
-        // because the synthesis captured no segment for it.
+    #[test]
+    fn an_unresolvable_reference_nested_in_a_carried_title_is_reported() {
         let doc = Parser::default().parse(".See *x <<nowhere>>* done\n== Section\n\npara");
 
-        assert_eq!(doc.warnings().count(), 0);
+        assert_eq!(
+            doc.warnings().map(|w| w.to_string()).collect::<Vec<_>>(),
+            ["line 4, column 1: possible invalid reference: nowhere"]
+        );
+    }
+
+    #[test]
+    fn a_carried_title_keeps_its_inline_tree() {
+        let doc = Parser::default()
+            .parse(".See *<<goal>>* +++<b>+++ footnote:[n *<<goal>>*]\n[#goal]\n== Goal\n\npara");
+
+        let titled = doc
+            .descendant_blocks()
+            .find(|block| block.title().is_some())
+            .expect("expected a titled block");
+
+        let title = titled.title_content().expect("expected a title");
+
+        assert_eq!(
+            title.rendered(),
+            concat!(
+                r##"See <strong><a href="#goal">Goal</a></strong> <b> "##,
+                r##"<sup class="footnote">[<a id="_footnoteref_1" class="footnote" "##,
+                r##"href="#_footnotedef_1" title="View footnote.">1</a>]</sup>"##,
+            )
+        );
+
+        // A host's renderer has the tree to work from.
+        assert_eq!(
+            title.render_with(&crate::parser::HtmlInlineRenderer::new()),
+            title.rendered()
+        );
+        assert_eq!(title.passthroughs().len(), 1);
+
+        // The nodes' own text is out of reach, so none claims to be anywhere
+        // but where the title's block starts.
+        for node in title.inlines() {
+            let span = crate::HasSpan::span(node);
+            assert_eq!((span.data(), span.line()), ("", 5));
+        }
+
+        assert_eq!(
+            doc.catalog().footnotes()[0].text,
+            r##"n <strong><a href="#goal">Goal</a></strong>"##
+        );
     }
 
     #[test]
     fn a_reference_nested_in_a_span_of_a_footnote_stays_its_fallback() {
-        // The footnote analog of the carried-title boundary above (see
-        // `fold_deferring_xrefs`'s own docs): the deferring fold walks a
+        // See `fold_deferring_xrefs`'s own docs: the deferring fold walks a
         // footnote's own children at the top level only, so a
         // cross-reference *nested* inside another construct — here a styled
         // span — folds with its enclosing node into one literal template
@@ -1880,8 +1940,7 @@ mod xrefs_in_titles {
         // fresh from its own tree (`Content::collect_own_folded_footnotes`),
         // whose nested reference node was mirrored to its resolved
         // destination by the enclosing content's own resolution pass — so
-        // the nested reference *does* end up resolved in the end, unlike the
-        // carried-title case, which has no tree left to re-fold from at all.
+        // the nested reference *does* end up resolved in the end.
         let doc =
             Parser::default().parse("See footnote:[x *<<goal>>* done] here.\n\n[#goal]\n== Goal");
 
@@ -1893,14 +1952,11 @@ mod xrefs_in_titles {
 
     #[test]
     fn an_unresolvable_reference_nested_in_a_footnote_is_still_warned_about() {
-        // Unlike the carried title's own nested-reference narrowing above
-        // (which captures no segment at all for a nested reference, so an
-        // unresolvable one raises no warning), a footnote's nested reference
-        // keeps its segment: `FootnoteDeferred`'s own `xrefs` records every
-        // cross-reference the footnote's text carries, not only the ones its
-        // `template` can splice — see that type's own docs — so it is still
-        // resolved, and still warned about when unresolvable, exactly as a
-        // top-level one would be.
+        // A footnote's nested reference keeps its segment: `FootnoteDeferred`'s
+        // own `xrefs` records every cross-reference the footnote's text
+        // carries, not only the ones its `template` can splice — see that
+        // type's own docs — so it is still resolved, and still warned about
+        // when unresolvable, exactly as a top-level one would be.
         let doc = Parser::default().parse("See footnote:[x *<<nowhere>>* done] here.\n");
 
         assert_eq!(doc.warnings().count(), 1);

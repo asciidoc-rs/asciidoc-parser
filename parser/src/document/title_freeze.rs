@@ -118,9 +118,8 @@
 //! target's text wherever it is written (`== See *<<s1>>*` generates
 //! `_see_first`).
 //!
-//! A *demanded* title is converted later. [`Parser`] cannot itself be generic
-//! over the source lifetime (see [`OwnedTitle`](crate::content::OwnedTitle)'s
-//! own docs for why), so the per-id state this module retains
+//! A *demanded* title is converted later. [`Parser`] is not generic over the
+//! source lifetime, so the per-id state this module retains
 //! ([`RecomputableTitle`]) cannot hold a borrowed inline tree. It renders
 //! through [`render_xref_template`] instead, where only a **top-level**
 //! reference is a splice point: one **nested** inside another construct
@@ -209,22 +208,22 @@ impl RecomputableTitle {
         title
             .deferred_parts()
             .zip(title.render_snapshot())
-            .and_then(|(deferred, render_snapshot)| {
+            .map(|(deferred, render_snapshot)| {
                 let mut block = deferred.block.to_vec();
                 resolve_bracketed(&mut block, parser);
 
-                resolved_title_tree(title.inlines(), &resolved_destinations(&block)).map(|tree| {
-                    Self {
-                        template: demanded_title_template(
-                            &tree,
-                            &*parser.renderer,
-                            &render_snapshot.context(),
-                        ),
-                        block,
-                        footnote: deferred.footnote.to_vec(),
-                        render_snapshot: render_snapshot.clone(),
-                    }
-                })
+                let tree = resolved_title_tree(title.inlines(), &resolved_destinations(&block));
+
+                Self {
+                    template: demanded_title_template(
+                        &tree,
+                        &*parser.renderer,
+                        &render_snapshot.context(),
+                    ),
+                    block,
+                    footnote: deferred.footnote.to_vec(),
+                    render_snapshot: render_snapshot.clone(),
+                }
             })
     }
 
@@ -581,16 +580,16 @@ pub(crate) fn resolve_now(title: &Content<'_>, parser: &mut Parser) -> Option<(R
     let block_ordered = resolved_destinations(&block);
     let footnote_ordered = resolved_destinations(&footnote);
 
-    resolved_title_tree(title.inlines(), &block_ordered).map(|tree| {
-        (
-            Resolution {
-                rendered: fold_html(&tree, &*parser.renderer, &render_snapshot.context()),
-                block_ordered,
-                footnote_ordered,
-            },
-            freezable,
-        )
-    })
+    let tree = resolved_title_tree(title.inlines(), &block_ordered);
+
+    Some((
+        Resolution {
+            rendered: fold_html(&tree, &*parser.renderer, &render_snapshot.context()),
+            block_ordered,
+            footnote_ordered,
+        },
+        freezable,
+    ))
 }
 
 /// Demands `target_id`'s reference text against the catalog as it currently

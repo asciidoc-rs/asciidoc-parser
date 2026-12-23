@@ -95,9 +95,9 @@ use crate::{
     Span,
     blocks::{Block, IsBlock, SectionType, TableCellContent},
     content::{
-        Content, SELF_REFERENCE_FALLBACK_TEXT, XrefSegment, XrefTemplatePiece,
+        Content, SELF_REFERENCE_FALLBACK_TEXT, XrefSegment,
         inline_builder::{fold_html, fold_reference_text},
-        render_xref_template, resolved_destinations, resolved_title_tree,
+        resolved_destinations, resolved_title_tree,
     },
     document::{
         Catalog, Header,
@@ -279,11 +279,6 @@ struct TitleNode<'src> {
     /// The cross-references the title's footnotes carry.
     footnote: Vec<XrefSegment>,
 
-    /// The deferred template, which a title renders from when it cannot
-    /// fold: one whose nodes did not survive the `'src`-erasing hop a carried
-    /// block title travels on (see `carried_title_template`).
-    template: Vec<XrefTemplatePiece>,
-
     /// The ID under which other cross-references reach this title's reference
     /// text — present only when the title *is* the target's reference text, so
     /// a cross-reference to it should render this resolved title. For a
@@ -316,8 +311,7 @@ struct TitleNode<'src> {
     ///
     /// Always present: a content's deferred cross-references and its snapshot
     /// are both recorded by the one substitution pass that builds its tree, so
-    /// a title [`collect`] finds deferred parts on has a snapshot too. The
-    /// template path renders under it as well.
+    /// a title [`collect`] finds deferred parts on has a snapshot too.
     render_snapshot: RenderSnapshot,
 }
 
@@ -829,7 +823,6 @@ impl<'a> TitleNode<'a> {
         Some(Self {
             block: deferred.block.to_vec(),
             footnote: deferred.footnote.to_vec(),
-            template: deferred.template.to_vec(),
             map_id: None,
             reference_text_omits_footnotes: false,
             converted_at_parse: false,
@@ -1139,40 +1132,20 @@ impl<'a> Coordination<'a> {
         // destinations just resolved installed into it — the same answer
         // `Content::refold` gives a deferred paragraph, reached here rather
         // than after the pass because this string is also what a reference *to*
-        // this title splices in as its link text. Rendering the template as
-        // well, and keeping only one, would put every deferred title through a
-        // host renderer twice.
-        //
-        // The template is the fallback for a title with no tree to fold: a
-        // block title carried across a section heading, whose inline nodes
-        // cannot cross the `'src`-erasing hop it travels on. Every other title
-        // folds.
-        //
-        // Either way the rendering runs under the document state where the
-        // title was written.
+        // this title splices in as its link text. The fold runs under the
+        // document state where the title was written.
         //
         // A reference from the body to a heading shows it without its footnote
         // markers, so a referenceable heading that has one is folded a second
         // time, without them. Only then: a title without one reaches the
         // renderer once.
-        let snapshot = &node.render_snapshot;
-        let (rendered, reference_text) = match resolved_title_tree(&node.inlines, &block_ordered) {
-            Some(tree) => {
-                let context = snapshot.context();
-                let rendered = fold_html(&tree, *renderer, &context);
+        let tree = resolved_title_tree(&node.inlines, &block_ordered);
+        let context = node.render_snapshot.context();
+        let rendered = fold_html(&tree, *renderer, &context);
 
-                let reference_text = (node.reference_text_omits_footnotes
-                    && node.map_id.is_some()
-                    && has_footnote(&tree))
+        let reference_text =
+            (node.reference_text_omits_footnotes && node.map_id.is_some() && has_footnote(&tree))
                 .then(|| fold_reference_text(&tree, *renderer, &context));
-
-                (rendered, reference_text)
-            }
-            None => (
-                render_xref_template(&node.template, &block, *renderer, &snapshot.context()),
-                None,
-            ),
-        };
 
         if let Some(slot) = memo.get_mut(index) {
             *slot = Some(Computed {

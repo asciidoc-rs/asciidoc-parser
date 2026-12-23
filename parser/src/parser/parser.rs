@@ -19,7 +19,7 @@ use regex::Regex;
 use crate::{
     Document, HasSpan, Span,
     blocks::{SectionNumber, SectionType},
-    content::{OwnedContent, OwnedTitle, SubstitutionGroup, XrefSegment, XrefTemplatePiece},
+    content::{Content, OwnedContent, SubstitutionGroup, XrefSegment, XrefTemplatePiece},
     document::{
         Attribute, Catalog, CatalogCheckpoint, DuplicateIdError, FootnoteEntry, InterpretedValue,
         RefType, TakenFootnotes,
@@ -349,13 +349,14 @@ pub struct Parser {
     /// stashing section ends. A block with a title of its own wins over the
     /// carried title, which is then discarded.
     ///
-    /// The title is carried as an owned snapshot (this struct is lifetime-free
+    /// The title is carried as an owned copy (this struct is lifetime-free
     /// and cannot hold the `.Title` line's source span), so a block claiming a
     /// carried title has no `title_source` — the same shape as a title
-    /// supplied via a `title=` attribute. The snapshot keeps any deferred
-    /// cross-references, so an embedded `<<id>>` in a carried title still
-    /// resolves once the catalog is complete.
-    pub(crate) pending_block_title: Option<OwnedTitle>,
+    /// supplied via a `title=` attribute. The copy keeps the inline tree and
+    /// any deferred cross-references (see [`Content::into_owned`]), so an
+    /// embedded `<<id>>` in a carried title still resolves once the catalog is
+    /// complete.
+    pub(crate) pending_block_title: Option<Content<'static>>,
 
     /// Parse-time, demand-driven title cross-reference state — see
     /// `document::title_freeze` (issue #1110).
