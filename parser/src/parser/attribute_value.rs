@@ -11,9 +11,6 @@ use crate::document::InterpretedValue;
 /// [`Parser::with_intrinsic_attribute_bool()`]: crate::Parser::with_intrinsic_attribute_bool
 #[derive(Clone, Debug, Eq, Hash, PartialEq)]
 pub(crate) struct AttributeValue {
-    /// Allowable values for the attribute.
-    pub(crate) allowable_value: AllowableValue,
-
     /// Allowable contexts for modifying the attribute value.
     pub(crate) modification_context: ModificationContext,
 
@@ -33,17 +30,6 @@ pub(crate) struct AttributeValue {
 
     /// Current value of the attribute.
     pub(crate) value: InterpretedValue,
-}
-
-/// Allowable values for the attribute.
-#[derive(Clone, Debug, Eq, Hash, PartialEq)]
-pub(crate) enum AllowableValue {
-    /// Any value is accepted.
-    Any,
-
-    /// Indicates the attribute doesn't require an explicit value. The
-    /// attribute is simply turned on by being set.
-    Empty,
 }
 
 /// Allowable context(s) for modification of this attribute value.

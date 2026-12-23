@@ -9,3 +9,5 @@ CI's "Generate spec coverage" job runs it on every pull request and
 uploads the output to Codecov. The paths are hard-coded relative to this
 directory, so run it from here with `cargo run`; it prints the report to
 standard output. It is written for this repository only.
+
+[Codecov]: https://codecov.io
