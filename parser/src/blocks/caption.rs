@@ -134,7 +134,12 @@ pub(crate) fn assign_block_caption(
 ///   collapsible example whose caption is suppressed);
 /// * a document-wide `caption` attribute is present but empty (bare `:caption:`
 ///   or `:caption:` with an empty value); or
-/// * the context is not captionable, or its caption attribute is unset.
+/// * the context is not captionable, or its caption attribute is unset or
+///   empty.
+///
+/// An empty caption attribute (`:table-caption:`) is where this deliberately
+/// differs from Asciidoctor, which keeps the number and leaves a stray space in
+/// front of it (`" 1. "`).
 ///
 /// When a non-empty explicit `caption` override is supplied (from a
 /// `[caption=]` attribute) — or a non-empty document-wide `caption` attribute
@@ -198,8 +203,9 @@ pub(crate) fn assign_caption(
 
     // Otherwise build "<label> <n>. " from the context's caption attribute,
     // consuming the next value of that context's document-wide counter. When
-    // the caption attribute is unset (or empty), the block keeps its title
-    // but receives no caption and no number.
+    // the caption attribute is unset, the block keeps its title but receives
+    // no caption and no number. An empty one is deliberately read the same
+    // way (see this function's doc comment).
     match &*parser.attribute_value(attr_name) {
         InterpretedValue::Value(label) if !label.is_empty() => {
             // The caption number is the counter named `<context>-number`,
@@ -290,6 +296,41 @@ mod tests {
         assert_eq!(
             first_block_caption(":!example-caption:\n\n.Title\n====\nbody.\n===="),
             (None, None)
+        );
+    }
+
+    #[test]
+    fn an_empty_caption_attribute_is_deliberately_read_as_unset() {
+        // Asciidoctor gives ` 1. ` for the empty label, with a stray space, and
+        // no caption only for the unset one.
+        for (name, block) in [
+            ("example", "====\nbody.\n===="),
+            ("figure", "image::a.png[]"),
+            ("listing", "----\ncode\n----"),
+            ("table", "|===\n|a\n|==="),
+        ] {
+            for entry in [
+                format!(":{name}-caption:"),
+                format!(":{name}-caption: {{empty}}"),
+                format!(":{name}-caption!:"),
+            ] {
+                assert_eq!(
+                    first_block_caption(&format!("{entry}\n\n.Title\n{block}")),
+                    (None, None),
+                    "{entry}"
+                );
+            }
+        }
+
+        // The block takes no number, so a reference shows its title, and the
+        // next block with a label is the first.
+        assert_eq!(
+            rendered_paragraphs(&Parser::default().parse(concat!(
+                ":xrefstyle: full\n:figure-caption:\n\n",
+                "[#f]\n.Title\nimage::a.png[]\n\n",
+                "See <<f>>. {counter:figure-number}",
+            ))),
+            vec!["See <a href=\"#f\">Title</a>. 1".to_string()]
         );
     }
 
