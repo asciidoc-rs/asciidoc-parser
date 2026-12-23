@@ -2883,20 +2883,18 @@ mod tests {
 
         let doc = Parser::default().parse("[cols=\"1,2\",cols=3*]\n|===\n|a |b |c\n|===");
 
-        let Some(Block::Table(table)) = doc.child_blocks().next() else {
-            panic!("expected a table");
-        };
+        assert!(matches!(
+            doc.child_blocks().next(),
+            Some(Block::Table(table)) if table.columns().len() == 3
+        ));
 
-        assert_eq!(table.columns().len(), 3);
+        let doc = Parser::default().parse(
+            "[role=x,role=y,opts=muted]\nvideo::a.mp4[opts=autoplay,opts=loop,role=a,role=\"None\"]",
+        );
 
-        let doc = Parser::default().parse("video::a.mp4[opts=autoplay,opts=loop,role=a,role=b]");
-
-        let Some(Block::Media(media)) = doc.child_blocks().next() else {
-            panic!("expected a media block");
-        };
-
-        assert_eq!(media.macro_attrlist().options(), ["autoplay", "loop"]);
-        assert_eq!(media.macro_attrlist().roles(), ["b"]);
+        let media = doc.child_blocks().next().unwrap();
+        assert_eq!(media.options(), ["muted", "autoplay", "loop"]);
+        assert_eq!(media.roles(), ["None"]);
 
         let handler = InlineFileHandler::from_pairs([("a.txt", "one\ntwo\n")]);
 
