@@ -9,7 +9,7 @@ use super::{
     ComputedSpecials, INLINE_LINK_DIGRAMS, LINK_MACRO_DIGRAMS, LevelSniff, MacroMatch,
     MacroMatchKind,
     image::{Tokened, range_is_restorable, range_is_verbatim, restorable_body, tokened_bracket},
-    macro_text_children, rebuild_macro_level, restored_value_children,
+    macro_text_children, rebuild_macro_level, restored_value_children, unescape_brackets,
 };
 use crate::{
     Parser, Span,
@@ -1758,16 +1758,12 @@ pub(super) fn build_link_node<'src>(
         link_text = link_text.replace("\\]", "]");
 
         // An attribute list embedded in the text (`mailto:` subject/body via a
-        // comma, or `link:` roles/id/title via an `=`) is parsed by
-        // `InlineLinkMacroReplacer` from a newline-normalized *copy* of the
-        // (pre-`\]`-unescape) bracketed text; when that text has no embedded
-        // newline the copy is byte-identical to the bracket's own `'src`
-        // slice, so the node can carry the real `Attrlist<'src>` `render_link`
-        // needs (`Ref::attrs`'s own field docs). A text that *does* embed a
-        // newline still needs a synthesized copy the node cannot hold yet, so
-        // that one form remains deferred — as does one crossing a
-        // [`synthesized`](Piece::synthesized) run, whose match-string bytes
-        // have no `'src` slice at all.
+        // comma, or `link:` roles/id/title via an `=`) is parsed from a
+        // normalized *copy* of the bracketed text: a newline is a space, and
+        // `\]` is `]`. [`text_attrlist`] makes that copy from `raw_text`
+        // itself, since only the text as matched can be mapped back to the
+        // source; when the copy is byte-identical to the bracket's own `'src`
+        // slice, the node's `Attrlist<'src>` borrows from there.
         if is_mailto {
             if link_text.contains(',') {
                 // Reaching here means `link_text` is non-empty (the enclosing
@@ -2019,8 +2015,15 @@ struct TextAttrlist<'src> {
 
 /// Parses a link's bracketed **display text** as the [`Attrlist`]`<'src>` its
 /// node carries, mirroring Asciidoctor's own parse: a
-/// newline-normalized copy of the (pre-`\]`-unescape) bracketed text, joined
-/// with spaces so `link:x[Foo\nBar,role=hl]` reads as `Foo Bar`.
+/// newline-normalized copy of the bracketed text, joined
+/// with spaces so `link:x[Foo\nBar,role=hl]` reads as `Foo Bar`, in which each
+/// escaped closing bracket is the bracket itself, so `link:x[a\],title=b\]]`
+/// reads as `a]` titled `b]`.
+///
+/// `raw_text` is the text as matched, with its `\]` pairs still in it: its
+/// bytes line up with `text_range`, which is what ties the list to its source.
+/// The parsed list carries the bracket's whole source span, backslashes
+/// included.
 ///
 /// Which bytes that copy is taken from is the whole question. An
 /// [`Attrlist`]`<'src>` reads its own `Span<'src>`'s bytes **as content**, not
@@ -2120,6 +2123,22 @@ fn text_attrlist<'src>(
 
     if range_is_verbatim(pieces, &verbatim_range) && source.data() == normalized {
         // The author's own bytes, never tokened.
+        if normalized.contains("\\]") {
+            // An escaped bracket's backslash is in the source and not in the
+            // list's text, so this one list cannot borrow. Its values are
+            // still the source's own (logical) text, so `escaped` stays off.
+            let unescaped = unescape_brackets(normalized);
+            let (text, attrs) = extract_attributes_from_text(Span::new(&unescaped), parser, None);
+
+            return Some(TextAttrlist {
+                adopted: text != unescaped,
+                text,
+                attrs: attrs.into_owned(source),
+                escaped: false,
+                restores: vec![],
+            });
+        }
+
         let (text, attrs) = extract_attributes_from_text(source, parser, None);
 
         return Some(TextAttrlist {
@@ -2132,8 +2151,8 @@ fn text_attrlist<'src>(
     }
 
     // A tokened piece is atomic, so a range holding one never took the
-    // verbatim path above. Tokening leaves a range holding none byte-identical
-    // to `normalized`, so both paths below read the same string.
+    // verbatim path above. Both paths below read the same string, in which
+    // `\]` is already `]`.
     let (tokened, masked) = tokened_bracket(
         &normalized,
         &text_range,
@@ -2151,8 +2170,6 @@ fn text_attrlist<'src>(
     // reads, and the rendered markup may (`link:x[a *b, c* d,role=hl]`), so
     // the tree's own split is the one that stands — a documented divergence
     // from the markup-based reading.
-    let _carried: Vec<InlineNode<'src>> = masked.iter().map(|piece| piece.node.clone()).collect();
-
     if masked.is_empty() {
         return Some(TextAttrlist {
             adopted: text != tokened,
@@ -2190,7 +2207,7 @@ fn text_attrlist<'src>(
         .get(restores_start..)
         .unwrap_or_default()
         .iter()
-        .map(|piece| piece.node.clone())
+        .map(|piece| piece.node.clone().into_owned())
         .collect();
 
     Some(TextAttrlist {

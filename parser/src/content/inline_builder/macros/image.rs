@@ -6,7 +6,7 @@ use regex::Regex;
 
 use super::{
     IMAGE_DIGRAMS, LevelSniff, MacroMatch, MacroMatchKind, links::restore_masked_passthroughs,
-    rebuild_macro_level,
+    rebuild_macro_level, unescape_brackets, unescape_brackets_within,
 };
 use crate::{
     Parser, Span,
@@ -79,10 +79,6 @@ fn basename(path: &str) -> String {
         .and_then(|s| s.to_str())
         .unwrap_or_default()
         .to_string()
-}
-
-fn normalize_text_lf_escaped_bracket(text: &str) -> String {
-    text.replace("\n", " ").replace("\\]", "]")
 }
 
 /// Mirrors Asciidoctor's own guard: an image or icon macro needs its name
@@ -685,17 +681,15 @@ fn build_image_node<'src>(
     // carries a `size` rather than width/height, recomputed at fold time
     // from `attrs`.
     let (alt, width, height) = if is_icon {
-        let alt = attrlist.named_attribute("alt").map_or(default_alt, |a| {
-            normalize_text_lf_escaped_bracket(a.value())
-        });
+        let alt = attrlist
+            .named_attribute("alt")
+            .map_or(default_alt, |a| a.value().to_string());
 
         (Some(CowStr::from(alt)), None, None)
     } else {
         let alt = attrlist
             .named_or_positional_attribute("alt", 1)
-            .map_or(default_alt, |a| {
-                normalize_text_lf_escaped_bracket(a.value())
-            });
+            .map_or(default_alt, |a| a.value().to_string());
 
         let width = attrlist
             .named_or_positional_attribute("width", 2)
@@ -914,6 +908,11 @@ fn masked_default_alt(
 /// coarse source span, the same fallback the node's `location`
 /// takes.
 ///
+/// Asciidoctor normalizes the bracket before it parses the list: a line break
+/// becomes a space, and an escaped closing bracket (`\]`) becomes the bracket.
+/// Both reach every value (`image:x.png[a\],title=b\]]`), and neither is in the
+/// source's own bytes, so a bracket holding either takes the second path too.
+///
 /// An **empty** bracket carries no bytes either way and parses from a
 /// zero-length slice of the macro's own span.
 fn bracket_attrlist<'src>(
@@ -936,13 +935,19 @@ fn bracket_attrlist<'src>(
     // an escaped attribute reference (`\{name}`) is a verbatim run whose text
     // the attributes step has already unescaped (`{name}`), so only a slice
     // byte-identical to the match string may stand for it. Anything else takes
-    // the tokened path below, which parses the match string's own bytes.
-    if range_is_verbatim(pieces, &bracket_range) && bracket.data() == bracket_text {
+    // the tokened path below, which parses the match string's own bytes, as
+    // does a bracket the normalization changes.
+    let normalized = bracket_text.replace('\n', " ");
+
+    if range_is_verbatim(pieces, &bracket_range)
+        && bracket.data() == normalized
+        && !normalized.contains("\\]")
+    {
         return parse_attrlist(bracket, parser);
     }
 
     let (tokened, masked) = tokened_bracket(
-        bracket_text,
+        &normalized,
         &bracket_range,
         nodes,
         pieces,
@@ -970,8 +975,10 @@ fn bracket_attrlist<'src>(
 pub(in crate::content::inline_builder) struct MaskedPiece<'a, 'src> {
     /// The node the token stands for — a [`Raw`](InlineNode::Raw) passthrough
     /// or a [`Stem`](InlineNode::Stem) expression, and (under
-    /// [`Tokened::MaskedOrRendered`]) any other opaque piece.
-    pub(in crate::content::inline_builder) node: &'a InlineNode<'src>,
+    /// [`Tokened::MaskedOrRendered`]) any other opaque piece, the latter with
+    /// the escaped closing brackets inside it unescaped
+    /// ([`unescape_brackets_within`]).
+    pub(in crate::content::inline_builder) node: Cow<'a, InlineNode<'src>>,
 
     /// What the token restores to: exactly what the fold of
     /// [`node`](Self::node) emits (see [`restorable_body`]).
@@ -1022,6 +1029,11 @@ pub(in crate::content::inline_builder) enum Tokened {
 /// never reaches a restore, and every occurrence after it keeps its own
 /// place in the sequence, unaffected.
 ///
+/// The text comes back **unescaped**: each escaped closing bracket (`\]`) in it
+/// is the bracket itself ([`unescape_brackets`]), inside a rendered piece as
+/// well as beside it. A masked piece keeps its body as written, since
+/// Asciidoctor holds only a placeholder for it when it does the same.
+///
 /// Shared by the two families whose bracket comes back from a parse — the
 /// `image:`/`icon:` bracket here, and the link families' display-text list
 /// ([`text_attrlist`](super::links)) — so the two cannot disagree about what
@@ -1071,20 +1083,28 @@ pub(in crate::content::inline_builder) fn tokened_bracket<'a, 'src>(
             .flatten()
             .and_then(|node| {
                 if let Some(body) = restorable_body(node, renderer, &context) {
-                    return Some(MaskedPiece { node, body });
+                    return Some(MaskedPiece {
+                        node: Cow::Borrowed(node),
+                        body,
+                    });
                 }
 
                 if admits == Tokened::Masked || charref_entity(node).is_some() {
                     return None;
                 }
 
+                let mut node = node.clone();
+                unescape_brackets_within(&mut node);
+
+                let body = Cow::Owned(fold_html(
+                    std::slice::from_ref(&node),
+                    renderer,
+                    &parser.render_context(),
+                ));
+
                 Some(MaskedPiece {
-                    node,
-                    body: Cow::Owned(fold_html(
-                        std::slice::from_ref(node),
-                        renderer,
-                        &parser.render_context(),
-                    )),
+                    node: Cow::Owned(node),
+                    body,
                 })
             });
 
@@ -1111,13 +1131,10 @@ pub(in crate::content::inline_builder) fn tokened_bracket<'a, 'src>(
     // every consumer can unescape unconditionally without having to know
     // whether this bracket held anything to token.
     if masked_pieces.is_empty() {
-        return (
-            escape_masked_piece_bytes(bracket_text).into_owned(),
-            masked_pieces,
-        );
+        tokened = escape_masked_piece_bytes(bracket_text).into_owned();
     }
 
-    (tokened, masked_pieces)
+    (unescape_brackets(tokened), masked_pieces)
 }
 
 /// Parses one inline attribute list, discarding the warnings — the shared
