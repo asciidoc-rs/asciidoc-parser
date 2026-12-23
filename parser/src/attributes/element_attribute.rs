@@ -1,4 +1,4 @@
-use std::{borrow::Cow, sync::Arc};
+use std::{borrow::Cow, ops::Range, sync::Arc};
 
 use crate::{
     Parser, Span, attributes::AttrlistContext, content::OwnedContent, span::MatchedItem,
@@ -403,10 +403,27 @@ impl<'src> ElementAttribute<'src> {
     /// Same as [`block_style`](Self::block_style), but borrows for the duration
     /// of the call only.
     fn block_style_internal(&self) -> Option<&str> {
-        self.shorthand_items_internal()
-            .first()
-            .filter(|v| !v.chars().any(is_shorthand_delimiter))
-            .cloned()
+        self.block_style_range().map(|range| &self.value[range])
+    }
+
+    /// Return the byte range of the block style name in this attribute's
+    /// value.
+    ///
+    /// Every shorthand item but the first starts with a delimiter, so only the
+    /// first can be a block style and the others are not read.
+    pub(crate) fn block_style_range(&self) -> Option<Range<usize>> {
+        let start = *self.shorthand_item_indices.first()?;
+
+        let end = self
+            .shorthand_item_indices
+            .get(1)
+            .copied()
+            .unwrap_or(self.value.len());
+
+        let item = self.value[start..end].trim_end();
+
+        (!item.is_empty() && !item.contains(is_shorthand_delimiter))
+            .then(|| start..start + item.len())
     }
 
     /// Return the ID attribute from shorthand syntax.
