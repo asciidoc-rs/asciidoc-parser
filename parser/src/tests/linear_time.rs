@@ -309,7 +309,7 @@ mod attribute_lists {
         /// the block.
         type Count = fn(usize) -> usize;
 
-        let lines: [(Shape, Count); 6] = [
+        let lines: [(Shape, Count); 7] = [
             (("different names", |i| format!("[a{i}=x]\n")), |n| n),
             (("one name", |_| "[a=x]\n".to_owned()), |_| 1),
             (
@@ -328,6 +328,14 @@ mod attribute_lists {
             (
                 ("different names and an ID", |i| format!("[a{i}=x,id=i]\n")),
                 |n| n + 1,
+            ),
+            // Every other line clears the positional attribute that the line
+            // above it set.
+            (
+                ("different names and a blank position", |i| {
+                    format!("[,{},a{i}=x]\n", if i % 2 == 0 { "p" } else { "" })
+                }),
+                |n| n,
             ),
             // The comment is looked past only once the style of the lines so
             // far is known not to be `comment`.

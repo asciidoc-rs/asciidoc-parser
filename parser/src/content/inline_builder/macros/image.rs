@@ -663,6 +663,14 @@ fn build_image_node<'src>(
 
     let attrlist = bracket_attrlist(bracket_text, bracket_range, nodes, pieces, slicer, parser);
 
+    // Only an image's list has a position for the width and the height; an
+    // icon's has one for its size.
+    let attrlist = if is_icon {
+        attrlist
+    } else {
+        attrlist.with_resolved_dimensions()
+    };
+
     // The default alt text derives from the target's basename, with `_`/`-`
     // read as spaces, running over the *masked* bytes (the haystack holds the
     // passthrough or STEM placeholder there), with the masked bodies restored
@@ -1296,6 +1304,33 @@ mod tests {
         // macro (Asciidoctor's `InlineImageMacroRx` requires one), so the text
         // is left exactly as the author typed it. This used to panic: the
         // target capture group was optional but indexed unconditionally.
+        /// Every expected value is what Asciidoctor 2.0.26 gives.
+        #[test]
+        fn later_of_named_and_positional_dimensions_wins() {
+            for (list, attrs) in [
+                ("width=1,200", r#"alt="a" width="200""#),
+                ("A,200,width=1", r#"alt="A" width="1""#),
+                ("height=1,,300", r#"alt="a" height="300""#),
+                ("A,200,300,height=1", r#"alt="A" width="200" height="1""#),
+                ("height=2,width=1,300", r#"alt="a" width="1" height="300""#),
+                // The value of a passthrough is restored before it is copied.
+                ("width=1,+++200+++", r#"alt="a" width="200""#),
+                (
+                    "width=+++1+++,A,+++30+++,height=+++4+++",
+                    r#"alt="a" width="A" height="4""#,
+                ),
+            ] {
+                let doc = Parser::default().parse(&format!("x image:a.png[{list}] y"));
+                let block = doc.child_blocks().next().unwrap();
+
+                assert_eq!(
+                    block.rendered_content().unwrap(),
+                    format!(r#"x <span class="image"><img src="a.png" {attrs}></span> y"#),
+                    "{list}"
+                );
+            }
+        }
+
         #[test]
         fn image_macro_without_target_is_left_literal() {
             let content = apply_macros("image:[]");

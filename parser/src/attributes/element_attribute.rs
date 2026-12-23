@@ -619,6 +619,18 @@ impl<'src> ElementAttribute<'src> {
         }
     }
 
+    /// Return a named attribute `name` with this positional attribute's value.
+    /// Used where a macro's attribute list maps a position to a name (see
+    /// [`Attrlist::with_resolved_dimensions`](crate::attributes::Attrlist::with_resolved_dimensions)).
+    pub(crate) fn with_name(&self, name: &'static str) -> Self {
+        Self {
+            name: Some(CowStr::from(name)),
+            shorthand_item_indices: vec![],
+            positional_index: None,
+            ..self.clone()
+        }
+    }
+
     /// Synthesize a named `role` attribute whose value is the space-separated
     /// list of resolved roles. Used while merging block attribute lines to
     /// record the roles resolved under Asciidoctor's running model (a formal
