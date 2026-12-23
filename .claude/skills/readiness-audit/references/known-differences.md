@@ -62,6 +62,10 @@ use them.
 | `{title}` in a block attribute line (`[.{title}]`), below a `:title:` entry in the header, is not resolved | Asciidoctor reads such lines while parsing, when the header's `title` is still set, though the body's text no longer sees it. Left alone in issue 1768, which is about the document's title and not about references to the attribute. Headings and block titles converted during the parse do resolve it. |
 | Below `:toc: preamble` or `:toc: macro`, a heading with an explicit ID that shows the document's title (`[#a]`, `== S <<#>>`) takes the `title` attribute in effect at the heading; Asciidoctor takes the one in effect at the table of contents | Left alone in issue 1768: it needs a body `:title:` entry between the two. An automatically placed table of contents is handled. |
 | A named style on a later attribute line than the positional one, beside shorthand (`[quote]` above `[.r,style=x]`), is ignored: the block's style stays `quote`. Asciidoctor records `x`, though it still parses the block as a quote | An accident of how Asciidoctor merges the lines: it applies the positional style again only when a line has no first positional attribute, so `[style=x]` or one more line restores `quote`. Everywhere else a positional style wins. Matching it means keeping line order in the merged list, for a combination with no use. Test `positional_style_wins_across_lines` in `blocks/tests/named_style.rs`. |
+| An attribution or citation with an empty value (`[quote,""]`, `[quote,A,citetitle=]`) is treated as absent. Asciidoctor writes a dash with nothing after it, or an empty `<cite>` | An empty attribution line is never what an author means, and the `extract_attribution` doc comment in `blocks/quote.rs` records the crate's reading. An empty *positional* value does still replace a named one, as in Asciidoctor (issue 1799). Test `empty_positional_attribution_hides_the_named_one`. |
+| `attribution=` or `citetitle=` above a Markdown quote (`> x`) with no `--` line, or `citetitle=` above a quoted paragraph whose `-- Me` line gives no source, is ignored; Asciidoctor uses it | Known gap, not a ruling. Found while fixing issue 1799 and left alone there: it is about a named attribute with nothing positional beside it. |
+| A later attribute line whose first position is blank (`[verse]` above `[,A]`) keeps the style of the line above; Asciidoctor drops it, so a paragraph below is an ordinary one, and a `____` block is a quote | Left alone in issue 1799, which made a blank *later* position clear the value above it. The first position also carries the ID, roles and options, which Asciidoctor keeps, so losing only the style is an accident of how it stores the line. |
+| `MediaBlock::alt()` does not read a named `alt=` on the attribute line above an image (`[alt=X]` above `image::a.png[]`), which Asciidoctor uses | Known gap, not a ruling. Found while fixing issue 1799. asciidoc-html5 0.5.0 works out the alt text itself, and gets it right. |
 
 ## 3. Asciidoctor's own bugs and quirks
 
@@ -91,6 +95,7 @@ may be outside the session's reach, so list them in the report.
 
 - A custom style on an open block is not emitted as a class; `[stem]` over `--` loses its class.
 - `[options=…]` on the attribute line above `video::` or `audio::` is ignored.
+- So are `width=`, `height=` and `poster=` on the attribute line above `video::`.
 - Block images: `>` is escaped in `src`; `&` in a target becomes `&amp;amp;`; `//` in the `imagesdir`
   path is handled differently; a mid-document `:imagesdir:` applies its final value to earlier images.
 - Source blocks: `>` is escaped in the language class; `[,lang]` above a fenced block is honored where

@@ -2,7 +2,7 @@ use std::ops::{RangeFrom, RangeTo};
 
 use crate::{
     Parser, Span,
-    attributes::{Attrlist, AttrlistContext, BlockAttributeLines},
+    attributes::{Attrlist, BlockAttributeLines},
     blocks::{CompoundDelimitedBlock, ListItemMarker, RawDelimitedBlock},
     content::{Content, SubstitutionGroup, substitute_attributes_in_reftext},
     document::Attribute,
@@ -423,7 +423,11 @@ impl<'src> BlockMetadata<'src> {
             if let Some(MatchAndWarnings {
                 item:
                     MatchedItem {
-                        item: attrlist_item,
+                        item:
+                            AttrlistLine {
+                                attrlist: attrlist_item,
+                                blank_positions,
+                            },
                         after: new_block_start,
                     },
                 warnings: mut attrlist_warnings,
@@ -453,7 +457,10 @@ impl<'src> BlockMetadata<'src> {
                 }
 
                 match attrlist {
-                    Some(ref mut existing) => existing.push(attrlist_item),
+                    Some(ref mut existing) => {
+                        existing.clear_positions(&blank_positions);
+                        existing.push(attrlist_item);
+                    }
                     None => attrlist = Some(BlockAttributeLines::new(attrlist_item)),
                 }
 
@@ -958,10 +965,19 @@ pub(crate) fn is_block_attrlist_body(body: &str) -> bool {
         .is_none_or(|c| is_word_char(c) || matches!(c, '.' | '#' | '%' | '{' | ',' | '"' | '\''))
 }
 
+/// A block attribute line.
+struct AttrlistLine<'src> {
+    attrlist: Attrlist<'src>,
+
+    /// The positions that the line leaves blank (see
+    /// [`Attrlist::parse_block_line`]).
+    blank_positions: Vec<usize>,
+}
+
 fn parse_maybe_attrlist_line<'src>(
     source: Span<'src>,
     parser: &Parser,
-) -> Option<MatchAndWarnings<'src, MatchedItem<'src, Attrlist<'src>>>> {
+) -> Option<MatchAndWarnings<'src, MatchedItem<'src, AttrlistLine<'src>>>> {
     let first_char = source.chars().next()?;
     if first_char != '[' {
         return None;
@@ -988,17 +1004,24 @@ fn parse_maybe_attrlist_line<'src>(
         return None;
     }
 
-    let MatchAndWarnings {
-        item: MatchedItem {
-            item: attrlist,
-            after: _,
+    let (
+        MatchAndWarnings {
+            item:
+                MatchedItem {
+                    item: attrlist,
+                    after: _,
+                },
+            warnings,
         },
-        warnings,
-    } = Attrlist::parse(attrlist_src, parser, AttrlistContext::Block);
+        blank_positions,
+    ) = Attrlist::parse_block_line(attrlist_src, parser);
 
     Some(MatchAndWarnings {
         item: MatchedItem {
-            item: attrlist,
+            item: AttrlistLine {
+                attrlist,
+                blank_positions,
+            },
             after: block_start,
         },
         warnings,

@@ -217,7 +217,31 @@ impl<'src> Attrlist<'src> {
         parser: &Parser,
         attrlist_context: AttrlistContext,
     ) -> MatchAndWarnings<'src, MatchedItem<'src, Self>> {
-        Self::parse_impl(source, parser, attrlist_context, true)
+        Self::parse_impl(source, parser, attrlist_context, true, &mut vec![])
+    }
+
+    /// [`parse`](Self::parse) for a block attribute line, which also returns
+    /// the (1-based) positions that the line leaves blank: `[quote,,Source]`
+    /// leaves position 2 blank.
+    ///
+    /// [`BlockAttributeLines::clear_positions`] needs them. They are not kept
+    /// in the list itself because every block and many inline nodes hold one,
+    /// and nothing reads them once the lines above a block are merged.
+    pub(crate) fn parse_block_line(
+        source: Span<'src>,
+        parser: &Parser,
+    ) -> (MatchAndWarnings<'src, MatchedItem<'src, Self>>, Vec<usize>) {
+        let mut blank_positions = vec![];
+
+        let maw = Self::parse_impl(
+            source,
+            parser,
+            AttrlistContext::Block,
+            true,
+            &mut blank_positions,
+        );
+
+        (maw, blank_positions)
     }
 
     /// [`parse`](Self::parse) over text whose attribute references have
@@ -245,7 +269,7 @@ impl<'src> Attrlist<'src> {
         parser: &Parser,
         attrlist_context: AttrlistContext,
     ) -> MatchAndWarnings<'src, MatchedItem<'src, Self>> {
-        Self::parse_impl(source, parser, attrlist_context, false)
+        Self::parse_impl(source, parser, attrlist_context, false, &mut vec![])
     }
 
     fn parse_impl(
@@ -253,6 +277,7 @@ impl<'src> Attrlist<'src> {
         parser: &Parser,
         attrlist_context: AttrlistContext,
         substitute_attributes: bool,
+        blank_positions: &mut Vec<usize>,
     ) -> MatchAndWarnings<'src, MatchedItem<'src, Self>> {
         let mut attributes: Vec<ElementAttribute> = vec![];
         let mut parse_shorthand_items = attrlist_context != AttrlistContext::Macro;
@@ -342,17 +367,18 @@ impl<'src> Attrlist<'src> {
             // for each entry, to find a line and column that nothing here uses.
             let mut after = Span::new(source_cow.get(new_index..).unwrap_or_default());
 
+            // An empty, *unquoted* positional is a blank (`nil`) slot. An
+            // explicit empty *quoted* positional (`""` / `''`) carries a value.
+            let is_blank =
+                attr.name().is_none() && attr.value().is_empty() && !attr.value_is_quoted();
+
+            if is_blank {
+                blank_positions.push(entry_number);
+            }
+
             // A completely empty (or whitespace-only) attribute list: the first
-            // entry is an empty, *unquoted* positional with nothing after it.
-            // Yield no attributes. An explicit empty *quoted* positional
-            // (`""` / `''`) carries a value and is kept below, so it is
-            // excluded here by `!attr.value_is_quoted()`.
-            if attr.name().is_none()
-                && attr.value().is_empty()
-                && !attr.value_is_quoted()
-                && after.is_empty()
-                && attributes.is_empty()
-            {
+            // entry is blank, with nothing after it. Yield no attributes.
+            if is_blank && after.is_empty() && attributes.is_empty() {
                 break index;
             }
 
@@ -364,7 +390,7 @@ impl<'src> Attrlist<'src> {
                 if attr.value_is_quoted() || attr.value() != "None" {
                     attributes.push(attr);
                 }
-            } else if !attr.value().is_empty() || attr.value_is_quoted() {
+            } else if !is_blank {
                 // A positional attribute — including an explicit empty quoted
                 // value (`""` / `''`). Record its position so later positionals
                 // stay aligned across named and blank entries.
@@ -372,9 +398,9 @@ impl<'src> Attrlist<'src> {
                 attributes.push(attr);
             }
 
-            // Otherwise this is an empty, unquoted positional: a blank (`nil`)
-            // slot. It consumes `entry_number` (already incremented) but is not
-            // stored, so a later positional keeps its Asciidoctor position.
+            // Otherwise this is a blank slot. It consumes `entry_number`
+            // (already incremented) but is not stored as an attribute, so a
+            // later positional keeps its Asciidoctor position.
 
             after = after.take_whitespace().after;
 
@@ -389,6 +415,7 @@ impl<'src> Attrlist<'src> {
                         // here, advancing the position
                         // counter past it.
                         entry_number += 1;
+                        blank_positions.push(entry_number);
                         after = after.discard(1);
                         index = new_index + after.byte_offset();
                         continue;
@@ -525,6 +552,41 @@ impl<'src> Attrlist<'src> {
         self
     }
 
+    /// Return this image or video macro's attribute list with its `width` and
+    /// `height` resolved, where they are given both by name and by position (2
+    /// and 3).
+    ///
+    /// Asciidoctor stores a macro's positional value under its name as it
+    /// reaches it, so the later of the two entries takes effect. When that is
+    /// the positional one, as in `[width=1,200]`, this adds a named attribute
+    /// with its value to the end of the list. The width then reads back as
+    /// `200` by name, by position, or with
+    /// [`named_or_positional_attribute`](Self::named_or_positional_attribute),
+    /// so a reader never needs to know which was written last.
+    ///
+    /// The first position (an image's `alt`, a video's `poster`) needs no such
+    /// step: a named entry that competes with it can only come later.
+    pub(crate) fn with_resolved_dimensions(mut self) -> Self {
+        for (name, position) in [("width", 2), ("height", 3)] {
+            let is_named = |attr: &ElementAttribute<'_>| attr.name_str() == Some(name);
+
+            let last = self
+                .attributes
+                .iter()
+                .rfind(|attr| is_named(attr) || attr.positional_index() == Some(position));
+
+            if let Some(last) = last
+                && !is_named(last)
+                && self.attributes.iter().any(is_named)
+            {
+                let resolved = last.with_name(name);
+                self.attributes.push(resolved);
+            }
+        }
+
+        self
+    }
+
     /// Returns an iterator over the attributes contained within
     /// this attrlist.
     ///
@@ -534,6 +596,12 @@ impl<'src> Attrlist<'src> {
     /// that every `opts` and `options` entry counts (see
     /// [`options`](Self::options)). An entry whose value is an unquoted `None`
     /// is ignored, so it is not returned.
+    ///
+    /// The entries can be followed by named attributes that the parser worked
+    /// out from them, such as the `language` of a source block, or the `width`
+    /// of an image or video macro that sets it by position after setting it by
+    /// name (see
+    /// [`MediaBlock::macro_attrlist`](crate::blocks::MediaBlock::macro_attrlist)).
     pub fn attributes(&self) -> ElementAttributes<'_> {
         ElementAttributes::new(&self.attributes)
     }
@@ -1056,7 +1124,9 @@ fn is_options(attr: &ElementAttribute<'_>) -> bool {
 ///   `options` are the exception: every one of them is kept, since each adds to
 ///   the options. Those of the later lines come last in the merged list.
 /// * **Positional attributes** are matched by position. A later positional
-///   replaces the earlier one at the same position. The first positional
+///   replaces the earlier one at the same position, and a blank position on a
+///   later line clears it ([`clear_positions`](Self::clear_positions)), so
+///   `[quote,A]` / `[quote,,C]` leaves position 2 empty. The first positional
 ///   additionally carries the block style and shorthand items (`#id`, `.role`,
 ///   `%option`): the block style and ID are taken from the later line if it
 ///   specifies them, while roles and options accumulate.
@@ -1125,7 +1195,8 @@ struct AttributeIndex {
     /// one only when the first line repeats the name.
     roles: Vec<usize>,
 
-    /// The slots of the `role` attributes that have been removed.
+    /// The slots of the `role` and positional attributes that have been
+    /// removed.
     removed: HashSet<usize>,
 }
 
@@ -1217,6 +1288,24 @@ impl<'src> BlockAttributeLines<'src> {
     fn first_positional_mut(&mut self) -> Option<&mut ElementAttribute<'src>> {
         self.first_positional_slot
             .and_then(|slot| self.attrlist.attributes.get_mut(slot))
+    }
+
+    /// Clear the positional attributes at `positions`, the ones that a later
+    /// line leaves blank (see [`Attrlist::parse_block_line`]). To be called
+    /// before that line is [pushed](Self::push).
+    ///
+    /// The first position is left alone: it carries the block style and
+    /// shorthand, which are merged rather than replaced.
+    pub(crate) fn clear_positions(&mut self, positions: &[usize]) {
+        let index = self
+            .index
+            .get_or_insert_with(|| AttributeIndex::of(&self.attrlist.attributes));
+
+        for position in positions.iter().filter(|position| **position != 1) {
+            if let Some(slot) = index.positional.remove(position) {
+                index.removed.insert(slot);
+            }
+        }
     }
 
     /// Merge a subsequent block attribute line into the lines so far.
@@ -3332,6 +3421,61 @@ mod tests {
                 named("c", "3"),
             ]
         );
+    }
+
+    #[test]
+    fn blank_positions_of_a_block_line() {
+        let p = Parser::default();
+
+        for (source, expected) in [
+            ("", vec![1]),
+            ("quote", vec![]),
+            ("quote,", vec![2]),
+            ("quote,,C", vec![2]),
+            ("quote, , C,,,D", vec![2, 4, 5]),
+            (",", vec![1, 2]),
+            (",A", vec![1]),
+            // A named attribute, even one that is ignored, or an empty quoted
+            // value does not leave its position blank.
+            ("a=,b=None,\"\",''", vec![]),
+        ] {
+            let (_, blank) =
+                crate::attributes::Attrlist::parse_block_line(crate::Span::new(source), &p);
+
+            assert_eq!(blank, expected, "{source:?}");
+        }
+    }
+
+    #[test]
+    fn block_attribute_lines_clear_a_blank_position() {
+        let p = Parser::default();
+
+        let parse = |source: &'static str| {
+            let (maw, blank) =
+                crate::attributes::Attrlist::parse_block_line(crate::Span::new(source), &p);
+            (maw.item.item, blank)
+        };
+
+        let (first, _) = parse("quote.r,A,C,a=1");
+        let mut lines = crate::attributes::BlockAttributeLines::new(first);
+
+        let (later, blank) = parse(",,D");
+        lines.clear_positions(&blank);
+        lines.push(later);
+
+        // The position can be set again, and clearing an empty one does
+        // nothing.
+        let (later, blank) = parse(",B,,,");
+        lines.clear_positions(&blank);
+        lines.push(later);
+
+        let merged = lines.finish();
+        assert_eq!(merged.block_style(), Some("quote"));
+        assert_eq!(merged.roles(), vec!["r"]);
+        assert_eq!(merged.nth_attribute(2).unwrap().value(), "B");
+        assert!(merged.nth_attribute(3).is_none());
+        assert_eq!(merged.named_attribute("a").unwrap().value(), "1");
+        assert_eq!(merged.attributes().count(), 3);
     }
 
     #[test]

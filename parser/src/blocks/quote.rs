@@ -843,9 +843,13 @@ fn trim_span(span: Span<'_>) -> Span<'_> {
 
 /// Extracts the attribution and citation from a block's attribute list.
 ///
-/// The attribution is the `attribution` named attribute or the second
-/// positional attribute; the citation is the `citetitle` named attribute or the
-/// third positional attribute. An empty value is treated as absent.
+/// The attribution is the second positional attribute or, if there is none, the
+/// `attribution` named attribute; the citation is the third positional
+/// attribute or the `citetitle` named attribute. As in Asciidoctor, which maps
+/// the positions to the names once it has read every attribute line above the
+/// block, the positional value is the one in effect wherever each was written.
+/// An empty value is treated as absent, but still takes the place of a named
+/// one.
 ///
 /// The values are used as-is: an attribute list value already has its
 /// substitutions applied (e.g. a single-quoted value is rendered when the
@@ -861,7 +865,8 @@ fn extract_attribution<'src>(
 
     let text_of = |name: &str, index: usize| {
         let attribute = attrlist
-            .named_or_positional_attribute(name, index)
+            .nth_attribute(index)
+            .or_else(|| attrlist.named_attribute(name))
             .filter(|a| !a.value().is_empty())?;
 
         let content = match attribute.value_content() {
@@ -1250,6 +1255,60 @@ mod tests {
         assert_eq!(quote.attribution(), Some("Abraham Lincoln"));
         assert_eq!(quote.citetitle(), Some("Gettysburg Address"));
         assert_eq!(quote.declared_style(), Some("quote"));
+    }
+
+    /// Every expected value is what Asciidoctor 2.0.26 gives.
+    #[test]
+    fn positional_attribution_wins_over_named() {
+        for (attrlist, attribution, citetitle) in [
+            ("[STYLE,A,attribution=B]", Some("A"), None),
+            ("[STYLE,A,attribution=\"None\"]", Some("A"), None),
+            ("[STYLE,A,attribution=]", Some("A"), None),
+            ("[STYLE,A,C,citetitle=D]", Some("A"), Some("C")),
+            ("[STYLE,citetitle=D,C]", None, Some("C")),
+            // The names are used where the position is blank or named.
+            ("[STYLE,attribution=B,C]", Some("B"), Some("C")),
+            ("[STYLE,,attribution=B,citetitle=D]", Some("B"), Some("D")),
+            // The order of the lines makes no difference.
+            ("[STYLE,A]\n[attribution=B]", Some("A"), None),
+            ("[attribution=B]\n[STYLE,A]", Some("A"), None),
+            ("[STYLE,A,attribution=B]\n[STYLE]", Some("A"), None),
+            (
+                "[STYLE,A,C]\n[attribution=B,citetitle=D]",
+                Some("A"),
+                Some("C"),
+            ),
+            ("[STYLE,A]\n[attribution=B]\n[.r,E]", Some("E"), None),
+            // A position that a later line leaves blank is cleared, so the
+            // name is used.
+            (
+                "[STYLE,A,C,attribution=B]\n[STYLE,,D]",
+                Some("B"),
+                Some("D"),
+            ),
+            ("[STYLE,A,C]\n[STYLE,E,]", Some("E"), None),
+        ] {
+            for style in ["quote", "verse"] {
+                for body in ["____\nx\n____", "x"] {
+                    let input = format!("{attrlist}\n{body}").replace("STYLE", style);
+                    let doc = Parser::default().parse(&input);
+                    let block = doc.child_blocks().next().unwrap();
+                    let quote = as_quote(block);
+
+                    assert_eq!(quote.kind().as_str(), style, "{input}");
+                    assert_eq!(quote.attribution(), attribution, "{input}");
+                    assert_eq!(quote.citetitle(), citetitle, "{input}");
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn empty_positional_attribution_hides_the_named_one() {
+        // Asciidoctor also uses the empty value here, but shows a dash with
+        // nothing after it.
+        let block = parse_one("[quote,\"\",attribution=B]\n____\nx\n____");
+        assert!(as_quote(&block).attribution().is_none());
     }
 
     #[test]

@@ -194,6 +194,14 @@ impl<'src> MediaBlock<'src> {
         // Note that we already checked that this line ends with a close brace.
 
         let macro_attrlist = Attrlist::parse(attrlist, parser, AttrlistContext::Macro);
+        let warnings = macro_attrlist.warnings;
+        let macro_attrlist = macro_attrlist.item.item;
+
+        // As in Asciidoctor, an audio macro has no positional attributes.
+        let macro_attrlist = match kind {
+            MediaType::Image | MediaType::Video => macro_attrlist.with_resolved_dimensions(),
+            MediaType::Audio => macro_attrlist,
+        };
 
         let source: Span = metadata.source.trim_remainder(line.after);
         let source = source.slice(0..source.trim().len());
@@ -203,7 +211,7 @@ impl<'src> MediaBlock<'src> {
         // winning over a `.Title` line or a `title=` above it.
         let mut meta = CommonMetadata::from_metadata(metadata);
 
-        if let Some((value, value_is_substituted)) = macro_attrlist.item.item.title_attribute() {
+        if let Some((value, value_is_substituted)) = macro_attrlist.title_attribute() {
             meta = meta.with_title(title_from_attribute(
                 value,
                 value_is_substituted,
@@ -232,7 +240,7 @@ impl<'src> MediaBlock<'src> {
                     // auto-generated from its base name), so it is computed
                     // alongside it, in `resolve_target`.
                     alt: None,
-                    macro_attrlist: macro_attrlist.item.item,
+                    macro_attrlist,
                     source,
 
                     // The caption (and its number) is assigned later, in
@@ -246,7 +254,7 @@ impl<'src> MediaBlock<'src> {
 
                 after: line.after.discard_empty_lines(),
             }),
-            warnings: macro_attrlist.warnings,
+            warnings,
         }
     }
 
@@ -424,8 +432,17 @@ impl<'src> MediaBlock<'src> {
     /// **IMPORTANT:** This is the list of attributes _within_ the macro block
     /// definition itself.
     ///
+    /// When an image or video macro sets its `width` or `height` both by name
+    /// and by position, the later entry is in effect, as in Asciidoctor. If
+    /// that is the positional one, as in `video::a.mp4[width=1,200]`, its value
+    /// is also recorded here as a named attribute, after the entries that were
+    /// written. So [`named_or_positional_attribute`] returns the value in
+    /// effect either way.
+    ///
     /// See also [`attrlist()`] for attributes that can be defined before the
     /// macro invocation.
+    ///
+    /// [`named_or_positional_attribute`]: Attrlist::named_or_positional_attribute
     ///
     /// [`attrlist()`]: Self::attrlist()
     pub fn macro_attrlist(&self) -> &Attrlist<'src> {
@@ -1296,6 +1313,107 @@ mod tests {
     /// The macro's own attribute list and the one above the block act as one
     /// set of attributes (issue #1766). Every expected value here is what
     /// Asciidoctor 2.0.26 gives for the same source.
+    /// Every expected value is what Asciidoctor 2.0.26 gives.
+    mod dimensions {
+        #![allow(clippy::panic)]
+
+        use crate::{
+            Parser,
+            attributes::Attrlist,
+            blocks::{Block, FindBlocks},
+        };
+
+        /// Parses `input` and passes the macro's attribute list to `check`.
+        fn with_macro_attrlist(input: &str, check: impl FnOnce(&Attrlist<'_>)) {
+            let doc = Parser::default().parse(input);
+            match doc.child_blocks().next() {
+                Some(Block::Media(media)) => check(media.macro_attrlist()),
+                other => panic!("expected a media block, got {other:?}"),
+            }
+        }
+
+        #[test]
+        fn later_of_named_and_positional_wins() {
+            for (list, width, height) in [
+                ("width=1,200", Some("200"), None),
+                ("A,200,width=1", Some("1"), None),
+                ("height=1,,300", None, Some("300")),
+                ("A,200,300,height=1", Some("200"), Some("1")),
+                ("width=1,200,height=2", Some("200"), Some("2")),
+                ("height=2,width=1,300", Some("1"), Some("300")),
+                ("height=2,200,300", Some("200"), Some("300")),
+                ("width=1,200,width=3", Some("3"), None),
+                ("width=1,200,width=None", Some("200"), None),
+                ("width=1,None", Some("None"), None),
+                ("width=1,\"\"", Some(""), None),
+                ("width=1,", Some("1"), None),
+                ("width=1,'2,3'", Some("2,3"), None),
+                ("width=\"None\",200", Some("200"), None),
+            ] {
+                for target in ["image::a.png", "video::a.mp4"] {
+                    let input = format!("{target}[{list}]");
+
+                    with_macro_attrlist(&input, |attrlist| {
+                        let value = |name, position| {
+                            attrlist
+                                .named_or_positional_attribute(name, position)
+                                .map(|attr| attr.value())
+                        };
+
+                        assert_eq!(value("width", 2), width, "{input}");
+                        assert_eq!(value("height", 3), height, "{input}");
+                    });
+                }
+            }
+        }
+
+        #[test]
+        fn resolved_value_follows_the_entries_written() {
+            let entries = |input: &str| {
+                let mut entries = vec![];
+
+                with_macro_attrlist(input, |attrlist| {
+                    entries.extend(
+                        attrlist
+                            .attributes()
+                            .map(|attr| (attr.name().map(str::to_owned), attr.value().to_owned())),
+                    );
+                });
+
+                entries
+            };
+
+            let named = |name: &str, value: &str| (Some(name.to_owned()), value.to_owned());
+            let positional = |value: &str| (None, value.to_owned());
+
+            assert_eq!(
+                entries("image::a.png[width=1,200]"),
+                [
+                    named("width", "1"),
+                    positional("200"),
+                    named("width", "200")
+                ]
+            );
+
+            // Nothing is added when the named entry is the later one, or the
+            // only one, or when there is none.
+            assert_eq!(
+                entries("image::a.png[A,200,width=1]"),
+                [positional("A"), positional("200"), named("width", "1")]
+            );
+            assert_eq!(
+                entries("image::a.png[A,200]"),
+                [positional("A"), positional("200")]
+            );
+
+            // An audio macro has no positional attributes.
+            assert_eq!(
+                entries("audio::a.mp3[width=1,200]"),
+                [named("width", "1"), positional("200")]
+            );
+        }
+    }
+
     mod merged_attrlists {
         use pretty_assertions_sorted::assert_eq;
 
