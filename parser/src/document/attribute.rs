@@ -204,14 +204,6 @@ impl<'src> Attribute<'src> {
         self.value_source
     }
 
-    /// The attribute's raw value (if present) with its line continuations
-    /// joined: the text that [`value`](Self::value) is interpolated from.
-    pub(crate) fn joined_raw_value(&self) -> Option<Cow<'src, str>> {
-        self.value_source.map(|value| {
-            fold_continuation_value(value.data()).map_or(Cow::Borrowed(value.data()), Cow::Owned)
-        })
-    }
-
     /// Return the attribute's interpolated value.
     ///
     /// The one value that is not interpolated is a relative `leveloffset`

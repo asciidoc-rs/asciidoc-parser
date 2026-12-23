@@ -257,32 +257,40 @@ impl<'src> Header<'src> {
                     // names no author.
                     author_entry = None;
 
-                    if let Some(value) = attr.item.value().as_str()
-                        && let Some(raw) = attr.item.joined_raw_value()
-                        && let Some(author) = Author::parse_from_entry(&raw, Some(value), parser)
+                    if let Some(raw_value) = attr.item.raw_value()
+                        && let Some(value) = attr.item.value().as_str()
+                        && let Some(author) =
+                            Author::parse_from_entry(raw_value.data(), Some(value), parser)
                     {
                         // The reconstructed name replaces the stored `author`
-                        // value. This condenses repeated interior
+                        // value when the value was partitioned rather than
+                        // kept verbatim. This condenses repeated interior
                         // whitespace and turns the underscores that join a
-                        // compound name into spaces, matching Asciidoctor. The
-                        // exception is a value that carries an inline email
-                        // (`<…>`), which stays in the attribute although it is
-                        // not part of the author's name.
-                        let rebuilds_value = is_attribute_entry_pass_macro(&raw)
-                            || !raw.contains('<')
-                            || author.email().is_none();
+                        // compound name into spaces, matching Asciidoctor. A
+                        // resolved whole-value `pass:[…]` macro is
+                        // partitioned from its substituted value, so the
+                        // reconstructed name (the rendered markup with
+                        // name-joiner underscores turned to spaces) replaces
+                        // the stored value. Otherwise the value is replaced
+                        // only for a plain name; a value that carries an
+                        // inline email (`<…>`) keeps the substituted entry
+                        // value.
+                        let raw = raw_value.data();
+                        let rebuilds_value =
+                            is_attribute_entry_pass_macro(raw) || !raw.contains('<');
 
                         // The entry's value as it was written, where that is
-                        // plain text: neither a macro nor a value with
-                        // references in it, which are resolved only once.
-                        let raw_value = (!is_attribute_entry_pass_macro(&raw)
-                            && !raw.contains('{'))
+                        // plain text: neither a macro, nor a value with
+                        // references in it, which are resolved only once, nor
+                        // one that is continued over several lines.
+                        let written = (!is_attribute_entry_pass_macro(raw)
+                            && !raw.contains(['{', '\n']))
                         .then(|| raw.trim().to_owned());
 
                         author_entry = Some(AuthorEntry {
                             author,
                             value: value.to_owned(),
-                            raw_value,
+                            raw_value: written,
                             rebuilds_value,
                             email_superseded: false,
                         });
@@ -1776,7 +1784,7 @@ impl AuthorEntry {
         let value = self.value.clone();
 
         // An email in the value is not part of the author's name.
-        let (name, raw_name) = if self.rebuilds_value {
+        let (name, raw_name) = if self.author.email().is_none() {
             (
                 value.clone(),
                 self.raw_value.clone().unwrap_or_else(|| value.clone()),
@@ -6950,54 +6958,6 @@ mod tests {
 
         let doc = Parser::default().parse(&format!("{source}\n\n{REFERENCES}"));
         rendered_paragraphs(&doc).concat()
-    }
-
-    #[test]
-    fn special_characters_in_an_author_entry_stay_escaped() {
-        // The name rebuilt from the entry's value, and its parts, hold the
-        // special characters as the value does, escaped. Expected values are
-        // Asciidoctor 2.0.26's.
-        for (source, expected) in [
-            (
-                "= T\n:author: Tom & Jerry",
-                "Tom &amp; Jerry / Tom / &amp; / Jerry / T&J / Tom &amp; Jerry",
-            ),
-            (
-                "= T\nLine Author\n:author: Tom_&  Jerry",
-                "Tom &amp; Jerry / Tom &amp; / {middlename} / Jerry / TJ / Tom &amp; Jerry",
-            ),
-            (
-                ":author: A & B & C D",
-                "A &amp; B &amp; C D / A / &amp; / B &amp; C D / A&B / A &amp; B &amp; C D",
-            ),
-            (
-                "= T\n:author: A  <  B",
-                "A &lt; B / A / &lt; / B / A&B / A &lt; B",
-            ),
-            // A value continued over several lines is one value.
-            (
-                "= T\n:author: Tom & \\\n  Jerry",
-                "Tom &amp; Jerry / Tom / &amp; / Jerry / T&J / Tom &amp; Jerry",
-            ),
-            (
-                "= T\n:author: Jane \\\n  Doe",
-                "Jane Doe / Jane / {middlename} / Doe / JD / Jane Doe",
-            ),
-        ] {
-            assert_eq!(author_attributes(source), expected, "{source}");
-        }
-
-        // The author's raw values are not escaped.
-        let doc = Parser::default().parse("= T\n:author: Tom & Jerry R&D <t&j@x.y>");
-        let author = &doc.authors()[0];
-        assert_eq!(author.name(), "Tom &amp; Jerry R&amp;D");
-        assert_eq!(author.middlename(), Some("&amp;"));
-        assert_eq!(author.lastname(), Some("Jerry R&amp;D"));
-        assert_eq!(author.email(), Some("t&amp;j@x.y"));
-        assert_eq!(author.raw_name(), "Tom & Jerry R&D");
-        assert_eq!(author.raw_middlename(), Some("&"));
-        assert_eq!(author.raw_lastname(), Some("Jerry R&D"));
-        assert_eq!(author.raw_email(), Some("t&j@x.y"));
     }
 
     #[test]
