@@ -434,7 +434,9 @@ impl Document {
     ///
     /// Authors may be declared on the [author line] or via the `author` /
     /// `author_N` document attributes; this returns the resolved list
-    /// regardless of which mechanism was used. See [`Header::authors`].
+    /// regardless of which mechanism was used. The list agrees with the
+    /// attributes that describe the authors (`author`, `firstname`, …) as they
+    /// stand at the end of the header; see [`Header::authors`].
     ///
     /// [author line]: https://docs.asciidoctor.org/asciidoc/latest/document/author-line/
     pub fn authors(&self) -> &[Author] {

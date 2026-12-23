@@ -272,8 +272,17 @@ impl<'src> Header<'src> {
                             || !raw.contains('<')
                             || author.email().is_none();
 
+                        // The entry's value as it was written, where that is
+                        // plain text: neither a macro nor a value with
+                        // references in it, which are resolved only once.
+                        let raw_value = (!is_attribute_entry_pass_macro(&raw)
+                            && !raw.contains('{'))
+                        .then(|| raw.trim().to_owned());
+
                         author_entry = Some(AuthorEntry {
                             author,
+                            value: attr.item.value().as_str().map(str::to_owned),
+                            raw_value,
                             rebuilds_value,
                             email_superseded: false,
                         });
@@ -544,6 +553,8 @@ impl<'src> Header<'src> {
         // title such as `= {firstname}'s Guide` shows the author that an
         // `:author:` entry further down names, and `= By {author}` the name
         // that an `:author:` entry is rebuilt to here.
+        let author_value = author_entry.as_ref().and_then(AuthorEntry::as_written);
+
         let resolved_authors = resolve_authors(
             author_line.as_ref(),
             implicit_author,
@@ -574,6 +585,8 @@ impl<'src> Header<'src> {
                 authors
             }
         };
+
+        let authors = authors_from_attributes(&authors, author_value, parser);
 
         // Finalize the document (section) title, mirroring Asciidoctor's
         // `parse_document_header` doctitle handling. The `doctitle` attribute
@@ -1065,6 +1078,32 @@ impl<'src> Header<'src> {
     /// `author_N` (and companion `email_N`, …) document attributes; this
     /// returns the resolved list regardless of which mechanism was used. When
     /// the document has no author information, the slice is empty.
+    ///
+    /// The list agrees with the document attributes as they stand at the end of
+    /// the header, as it does in Asciidoctor: the first author's
+    /// [`name`](Author::name) is the value of the `author` attribute, its
+    /// [`firstname`](Author::firstname) that of `firstname`, and so on, and any
+    /// other author has the values of `author_N`, `firstname_N`, …. So an
+    /// attribute entry that changes one of these attributes shows here too, even
+    /// where it leaves the parts of a name out of step with the name. In
+    ///
+    /// ```asciidoc
+    /// = Title
+    /// :author: Entry Author
+    /// Line Q Author
+    /// ```
+    ///
+    /// the entry above the author line decides `author`, but the line decides
+    /// the name parts, and the author returned has the name `Entry Author` and
+    /// the first name `Line`. For the authors as the author line itself gives
+    /// them, use [`AuthorLine::authors`].
+    ///
+    /// There is one exception: the email in an entry such as `:author: Jane Doe
+    /// <jane@example.com>` is part of the `author` attribute, but not of the
+    /// author's name.
+    ///
+    /// Changes that the document body makes to these attributes are not
+    /// reflected.
     ///
     /// [author line]: https://docs.asciidoctor.org/asciidoc/latest/document/author-line/
     pub fn authors(&self) -> &[Author] {
@@ -1712,6 +1751,12 @@ enum HeaderPart {
 struct AuthorEntry {
     author: Author,
 
+    /// The value the entry gives the `author` attribute.
+    value: Option<String>,
+
+    /// The entry's value as it was written, if that is plain text.
+    raw_value: Option<String>,
+
     /// Whether the name rebuilt from the author's name parts replaces the
     /// entry's own value as the `author` attribute (see the header parse
     /// loop).
@@ -1721,6 +1766,42 @@ struct AuthorEntry {
     /// the `email` attribute from the email in the entry's own value (as in
     /// `:author: Jane Doe <jane@example.com>`).
     email_superseded: bool,
+}
+
+impl AuthorEntry {
+    /// The entry's value as it was written, for the case where it is still
+    /// what the `author` attribute holds when the header ends (see
+    /// [`authors_from_attributes`]).
+    fn as_written(&self) -> Option<AuthorValue> {
+        let value = self.value.clone()?;
+
+        // An email in the value is not part of the author's name.
+        let (name, raw_name) = if self.rebuilds_value {
+            (
+                value.clone(),
+                self.raw_value.clone().unwrap_or_else(|| value.clone()),
+            )
+        } else {
+            (
+                self.author.name().to_owned(),
+                self.author.raw_name().to_owned(),
+            )
+        };
+
+        Some(AuthorValue {
+            value,
+            name,
+            raw_name,
+        })
+    }
+}
+
+/// The value an `:author:` entry gives the `author` attribute, and the name it
+/// stands for.
+struct AuthorValue {
+    value: String,
+    name: String,
+    raw_name: String,
 }
 
 /// Assigns the attributes derived from the header's `:author:` entry — the
@@ -1756,6 +1837,7 @@ fn assign_author_entry(
         author,
         rebuilds_value,
         email_superseded,
+        ..
     } = author_entry;
 
     let keeps_authorinitials =
@@ -2006,6 +2088,8 @@ fn resolve_authors(
             author_entry.or_else(|| {
                 Author::parse_attribute_value(&current).map(|author| AuthorEntry {
                     author,
+                    value: None,
+                    raw_value: None,
                     rebuilds_value: true,
                     email_superseded: false,
                 })
@@ -2057,6 +2141,46 @@ fn resolve_authors(
     }
 
     ResolvedAuthors::Attributes(authors)
+}
+
+/// Returns the document's authors as its attributes describe them once the
+/// header has been read. `authors` are the ones [`resolve_authors`] settled
+/// on, which decide how many there are.
+///
+/// As in Asciidoctor, whose `Document#authors` reads the attributes, each
+/// author is what `{author}`, `{firstname}`, `{email}` and so on resolve to,
+/// and a document whose `author` attribute is unset has no authors. The one
+/// exception is an `:author:` entry with an email in its value (`author_value`
+/// has one): the email stays in the attribute, but is not part of the name.
+fn authors_from_attributes(
+    authors: &[Author],
+    author_value: Option<AuthorValue>,
+    parser: &Parser,
+) -> Vec<Author> {
+    let Some(current) = attribute_text(parser, "author") else {
+        return vec![];
+    };
+
+    let entry = author_value.filter(|entry| entry.value == current);
+
+    authors
+        .iter()
+        .enumerate()
+        .map(|(index, author)| {
+            let entry = entry
+                .as_ref()
+                .filter(|_| index == 0 && current != author.name());
+
+            author.from_attributes(
+                index,
+                |name| match entry {
+                    Some(entry) if name == "author" => Some(entry.name.clone()),
+                    _ => attribute_text(parser, name),
+                },
+                entry.map(|entry| entry.raw_name.clone()),
+            )
+        })
+        .collect()
 }
 
 /// The author list that the end of the header settles on, and where it came
@@ -6090,7 +6214,9 @@ mod tests {
 
         let authors = doc.header().authors();
         assert_eq!(authors.len(), 2);
-        assert_eq!(authors[0].name(), "Jane Q Doe");
+        // The first author's name is what `author` holds: nothing.
+        assert_eq!(authors[0].name(), "");
+        assert_eq!(authors[0].firstname(), "Jane");
         assert_eq!(authors[1].name(), "Sam Roe");
 
         // An entry *above* the line is not an override: the line leaves the
@@ -6358,6 +6484,136 @@ mod tests {
             ),
             ("T 2".to_string(), "T 1".to_string(), "[] / T 1".to_string())
         );
+    }
+
+    #[test]
+    fn authors_agree_with_the_author_attributes() {
+        // `Document::authors()` gives what the attributes hold when the header
+        // ends, as Asciidoctor's `Document#authors` does (issue #1770). Each
+        // author is name / firstname / middlename / lastname / initials /
+        // email, with a `-` for a part the author does not have, and is what
+        // Asciidoctor 2.0.26 returns, except that its `nil` for a missing first
+        // name or missing initials is an empty string here.
+        fn authors(source: &str) -> Vec<String> {
+            Parser::default()
+                .parse(&format!("{source}\n\nx"))
+                .authors()
+                .iter()
+                .map(|author| {
+                    [
+                        author.name(),
+                        author.firstname(),
+                        author.middlename().unwrap_or("-"),
+                        author.lastname().unwrap_or("-"),
+                        &author.initials(),
+                        author.email().unwrap_or("-"),
+                    ]
+                    .join(" / ")
+                })
+                .collect()
+        }
+
+        for (source, expected) in [
+            // An entry above the author line decides `author` alone.
+            (
+                "= T\n:author: Entry Author\nLine Q Writer <l@x.y>",
+                &["Entry Author / Line / Q / Writer / LQW / l@x.y"][..],
+            ),
+            (
+                ":author: Entry Author\n= T\nLine Writer; Sam Roe",
+                &[
+                    "Entry Author / Line / - / Writer / LW / -",
+                    "Sam Roe / Sam / - / Roe / SR / -",
+                ],
+            ),
+            // One below the line replaces its author, but a part that the new
+            // name does not have keeps the line's value.
+            (
+                "= T\nLine Q Writer <l@x.y>\n:author: Al Bo",
+                &["Al Bo / Al / Q / Bo / AB / l@x.y"],
+            ),
+            (
+                "= T\nLine Writer\n:author: Al Bo\n:email: a@b.c",
+                &["Al Bo / Al / - / Bo / AB / a@b.c"],
+            ),
+            // Entries for the parts of a name.
+            (
+                "= T\nLine Q Writer\n:firstname: F\n:middlename!:\n:lastname: L\n:email: e@x.y",
+                &["Line Q Writer / F / - / L / LQW / e@x.y"],
+            ),
+            (
+                "= T\nLine Writer <l@x.y>\n:authorinitials: XYZ\n:email!:",
+                &["Line Writer / Line / - / Writer / XYZ / -"],
+            ),
+            (
+                "= T\nLine Writer\n:firstname!:\n:authorinitials!:",
+                &["Line Writer /  / - / Writer /  / -"],
+            ),
+            (
+                "= T\nLine Writer; Sam Roe\n:lastname_2: Doe\n:email_2: s@x.y",
+                &[
+                    "Line Writer / Line / - / Writer / LW / -",
+                    "Sam Roe / Sam / - / Doe / SR / s@x.y",
+                ],
+            ),
+            // With no `author` there are no authors.
+            ("= T\nLine Writer; Sam Roe\n:author!:", &[]),
+        ] {
+            assert_eq!(authors(source), expected, "{source}");
+        }
+    }
+
+    #[test]
+    fn authors_keep_raw_values_that_the_attributes_did_not_replace() {
+        fn raw(source: &str) -> [String; 4] {
+            let doc = Parser::default().parse(source);
+            let author = &doc.authors()[0];
+
+            [
+                author.name().to_owned(),
+                author.raw_name().to_owned(),
+                author.raw_firstname().to_owned(),
+                author.raw_lastname().unwrap_or("-").to_owned(),
+            ]
+        }
+
+        for (source, expected) in [
+            // The entry's text, as it was written.
+            (
+                "= T\n:author: Tom &  Jerry\nLine Writer",
+                ["Tom &amp;  Jerry", "Tom &  Jerry", "Line", "Writer"],
+            ),
+            // One that references resolve in, or that is a macro, has no such
+            // text: it stands as the attribute holds it.
+            (
+                "= T\n:n: Tom\n:author: {n} & Jerry\nLine Writer",
+                ["Tom &amp; Jerry", "Tom &amp; Jerry", "Line", "Writer"],
+            ),
+            (
+                "= T\n:author: pass:[Tom & Jerry]\nLine Writer",
+                ["Tom & Jerry", "Tom & Jerry", "Line", "Writer"],
+            ),
+            // An email in the entry's value is not part of the name.
+            (
+                "= T\n:author: Jane Doe <j@x.y>\nLine Writer",
+                ["Jane Doe", "Jane Doe", "Line", "Writer"],
+            ),
+            // An entry for a name part has the value the attribute holds.
+            (
+                "= T\nLine Writer\n:lastname: R&D",
+                ["Line Writer", "Line Writer", "Line", "R&amp;D"],
+            ),
+        ] {
+            assert_eq!(raw(source), expected, "{source}");
+        }
+
+        // An entry whose value the API outranks is not consulted.
+        let doc = Parser::default()
+            .with_intrinsic_attribute("author", "Api Author", ModificationContext::ApiOnly)
+            .parse("= T\n:author: Tom & Jerry\nLine Writer");
+
+        assert_eq!(doc.authors()[0].name(), "Api Author");
+        assert_eq!(doc.authors()[0].raw_name(), "Api Author");
     }
 
     #[test]
