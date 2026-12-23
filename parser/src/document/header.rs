@@ -14,9 +14,7 @@ use crate::{
     },
     inlines::InlineNode,
     internal::{debug::DebugSliceReference, opaque_iter::opaque_slice_iter},
-    parser::{
-        DeferredWarning, InlineRenderer, ReferenceWarnings, drop_anchor_tags, remap_attr_name,
-    },
+    parser::{DeferredWarning, InlineRenderer, ReferenceWarnings, remap_attr_name},
     span::MatchedItem,
     strings::CowStr,
     warnings::{MatchAndWarnings, Warning, WarningKind},
@@ -756,8 +754,8 @@ impl<'src> Header<'src> {
         // A title that holds a cross-reference is rendered with the reference
         // unresolved until the whole document has been parsed; resolution
         // installs the resolved one (see `install_resolved_title`). What a
-        // reference to the document shows is recognized here, by the title it
-        // was given as parsed, so resolution can give it the resolved one.
+        // reference to the document is recognized by is recorded here, so
+        // resolution can give one that shows the title the resolved one.
         //
         // The title of an AsciiDoc table cell's nested document is not the
         // document's: a reference to the document as a whole names the
@@ -780,14 +778,11 @@ impl<'src> Header<'src> {
 
                 // A reference to the ID registered above shows the title
                 // unless a `reftext` takes its place; a `title` entry does not
-                // (see the registration). The text that `<<#>>` shows is the
-                // one `this_document_reference` builds.
+                // (see the registration). One to the document as a whole
+                // is marked when it does (see `this_document_reference`).
                 let reference = DocumentReference {
                     id: id.clone().filter(|_| outermost),
-                    self_reference_text: parser
-                        .reference_title()
-                        .filter(|_| outermost)
-                        .map(drop_anchor_tags),
+                    outermost,
                     header_sets_reftext: reftext,
                     header_sets_title_attribute: !doctitle_follows_title,
                 };

@@ -731,6 +731,62 @@ fn a_reference_by_the_document_id_shows_the_title_attribute() {
 }
 
 #[test]
+fn an_attribute_that_spells_the_title_as_parsed_is_not_the_title() {
+    // Until the document has been parsed, the title below reads `Doc [later]`,
+    // and a reference that shows it follows when it becomes `Doc Later`. A
+    // `title` or `reftext` of that same text is literal, and stays.
+    let literal = r##"<a href="#d">Doc [later]</a> <a href="#">Doc [later]</a>"##;
+    let title = r##"<a href="#d">Doc Later</a> <a href="#">Doc Later</a>"##;
+    let later = "later: Later";
+
+    for (source, expected) in [
+        (
+            "[#d]\n= Doc <<later>>\n\n:title: Doc [later]\n\n<<d>> <<#>>\n\n[#later]\n== Later",
+            vec![literal.to_string(), later.to_string()],
+        ),
+        (
+            "[#d]\n= Doc <<later>>\n\n:reftext: Doc [later]\n\n<<d>> <<#>>\n\n[#later]\n== Later",
+            vec![literal.to_string(), later.to_string()],
+        ),
+        (
+            "[#d]\n= Doc <<later>>\n:reftext: Doc [later]\n\n<<d>> <<#>>\n\n[#later]\n== Later",
+            vec![literal.to_string(), later.to_string()],
+        ),
+        // In headings, one with a generated ID and one without.
+        (
+            "[#d]\n= Doc <<later>>\n\n:title: Doc [later]\n\n== A <<d>> <<#>>\n\n[#b]\n== B <<d>> <<#>>\n\n[#later]\n== Later",
+            vec![
+                format!("_a_doc_later_doc_later: A {literal}"),
+                format!("b: B {literal}"),
+                later.to_string(),
+            ],
+        ),
+        (
+            "[#d]\n= Doc <<later>>\n\n:title: Doc [later]\n\n|===\na|<<d>> <<#>>\n|===\n\nx footnote:[<<d>> <<#>>]\n\n[#later]\n== Later",
+            vec![
+                literal.to_string(),
+                r##"x <sup class="footnote">[<a id="_footnoteref_1" class="footnote" href="#_footnotedef_1" title="View footnote.">1</a>]</sup>"##
+                    .to_string(),
+                later.to_string(),
+                literal.to_string(),
+            ],
+        ),
+        // Without the attribute, the title shows again. This is the text in
+        // standalone output, which converts the title before the body.
+        (
+            "[#d]\n= Doc <<later>>\n\n:title: Doc [later]\n\n<<d>> <<#>>\n\n:!title:\n\n<<d>> <<#>>\n\n[#later]\n== Later",
+            vec![literal.to_string(), title.to_string(), later.to_string()],
+        ),
+        (
+            "[#d]\n= Doc <<later>>\n:reftext: Doc [later]\n\n:!reftext:\n\n<<d>> <<#>>\n\n[#later]\n== Later",
+            vec![title.to_string(), later.to_string()],
+        ),
+    ] {
+        assert_eq!(outline(source), expected, "{source}");
+    }
+}
+
+#[test]
 fn a_table_cell_inherits_the_title_attribute() {
     // The nested document has no title line, so its `doctitle` comes from the
     // `title` attribute, which it inherits and cannot change. A cell nested in
@@ -1044,5 +1100,10 @@ fn a_derived_reference_shows_its_mark_only_where_it_is_set() {
     assert!(
         format!("{:?}", Parser::default().parse_deferred("<<#>>"))
             .contains(r##"text: "[^top]", shows_first_section: true }"##)
+    );
+
+    assert!(
+        format!("{:?}", Parser::default().parse_deferred("= T\n\n<<#>>"))
+            .contains(r##"text: "T", shows_header_title: true }"##)
     );
 }

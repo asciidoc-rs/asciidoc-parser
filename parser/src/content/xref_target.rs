@@ -250,9 +250,12 @@ pub(super) fn this_document_reference(root: Span<'_>, parser: &Parser) -> Derive
     // applied and which an entry in the body may change. Inside an AsciiDoc
     // table cell, the title is still that of the outermost document (see
     // `Parser::reference_title`).
-    let name = reftext
-        .or_else(|| parser.document_title_attribute())
-        .or_else(|| parser.reference_title().map(str::to_owned));
+    //
+    // A reference that shows that title is marked as such, since resolving the
+    // title's own cross-references changes the text to show.
+    let attribute = reftext.or_else(|| parser.document_title_attribute());
+    let shows_header_title = attribute.is_none() && parser.reference_title().is_some();
+    let name = attribute.or_else(|| parser.reference_title().map(str::to_owned));
 
     let first_section = parser.title_freeze_state().first_section_text();
     let shows_first_section =
@@ -274,6 +277,7 @@ pub(super) fn this_document_reference(root: Span<'_>, parser: &Parser) -> Derive
 
     let mut derived = DerivedReference::new("#".to_string(), text);
     derived.shows_first_section = shows_first_section;
+    derived.shows_header_title = shows_header_title;
     derived
 }
 

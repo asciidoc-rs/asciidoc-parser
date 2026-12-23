@@ -117,18 +117,17 @@ use crate::{
 ///
 /// A reference shows the title it was given while the document was parsed,
 /// which for such a title is the title as parsed, with its own
-/// cross-references unresolved. Recognizing one by that text is what lets
+/// cross-references unresolved. The parser marks one that does, which lets
 /// resolution give it the resolved title instead.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub(crate) struct DocumentReference {
     /// The document's ID. `None` for the nested document of an AsciiDoc table
-    /// cell, as is `self_reference_text`: a reference to the document names
-    /// the outermost one.
+    /// cell.
     pub(crate) id: Option<String>,
 
-    /// The text that a reference which shows the title was given for the title
-    /// as parsed: that title, with its anchors' tags dropped.
-    pub(crate) self_reference_text: Option<String>,
+    /// Whether this is the outermost document, which is the one that a
+    /// reference to the document names, even in an AsciiDoc table cell.
+    pub(crate) outermost: bool,
 
     /// Whether the header left the document with a `reftext`, which a
     /// reference shows in place of the title. An entry in the body may unset
@@ -160,8 +159,7 @@ impl DocumentReference {
     /// `reftext`). The reference is to the document as a whole, or to its ID
     /// where the body has changed the `reftext` that the header left.
     pub(crate) fn shows_title(&self, derived: &DerivedReference) -> bool {
-        (derived.href == "#" || self.is_id_href(&derived.href))
-            && self.self_reference_text.as_deref() == Some(derived.text.as_str())
+        derived.shows_header_title && self.outermost
     }
 
     /// Whether `derived`, met in the document title itself, is the
@@ -175,7 +173,7 @@ impl DocumentReference {
         derived.href == "#"
             && !self.header_sets_reftext
             && !self.header_sets_title_attribute
-            && self.self_reference_text.is_some()
+            && self.outermost
     }
 }
 

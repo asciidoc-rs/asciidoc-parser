@@ -222,16 +222,27 @@ pub struct DerivedReference {
     /// title of the document's first section, if it has one: it has no title
     /// of its own to show.
     pub(crate) shows_first_section: bool,
+
+    /// Whether [`text`](Self::text) is the document title from the header, as
+    /// parsed, and not a `reftext` or `title` attribute, which may well hold
+    /// the same text. Resolution may change that title, and a reference that
+    /// shows it follows.
+    pub(crate) shows_header_title: bool,
 }
 
 impl std::fmt::Debug for DerivedReference {
-    /// Shows the public fields, and the crate's own mark only where it is set.
+    /// Shows the public fields, and the crate's own marks only where they are
+    /// set.
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         let mut debug = f.debug_struct("DerivedReference");
         debug.field("href", &self.href).field("text", &self.text);
 
         if self.shows_first_section {
             debug.field("shows_first_section", &true);
+        }
+
+        if self.shows_header_title {
+            debug.field("shows_header_title", &true);
         }
 
         debug.finish()
@@ -251,6 +262,7 @@ impl DerivedReference {
             href,
             text,
             shows_first_section: false,
+            shows_header_title: false,
         }
     }
 }
