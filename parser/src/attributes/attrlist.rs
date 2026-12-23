@@ -195,7 +195,7 @@ impl<'src> Attrlist<'src> {
         let index = self
             .attributes
             .iter()
-            .position(|attr| attr.name() == Some(name))?;
+            .rposition(|attr| attr.name() == Some(name))?;
 
         Some(self.token_offset_before(index))
     }
@@ -352,10 +352,11 @@ impl<'src> Attrlist<'src> {
             }
 
             if attr.name().is_some() {
-                // A named attribute whose value is the literal `None` unsets
-                // the attribute (Asciidoctor semantics); it
-                // still consumes a position but is not stored.
-                if attr.value() != "None" {
+                // Asciidoctor skips a named attribute whose value is the
+                // unquoted literal `None`: it still consumes a position but is
+                // not stored, so an earlier value of the same name stands. A
+                // quoted `"None"` is an ordinary value.
+                if attr.value_is_quoted() || attr.value() != "None" {
                     attributes.push(attr);
                 }
             } else if !attr.value().is_empty() || attr.value_is_quoted() {
@@ -537,6 +538,13 @@ impl<'src> Attrlist<'src> {
 
     /// Returns an iterator over the attributes contained within
     /// this attrlist.
+    ///
+    /// When a name is repeated within one list, as in `[role=a,role=b]`, every
+    /// entry is returned, in the order written. The last one is in effect, and
+    /// is the one [`named_attribute`](Self::named_attribute) returns, except
+    /// that every `opts` and `options` entry counts (see
+    /// [`options`](Self::options)). An entry whose value is an unquoted `None`
+    /// is ignored, so it is not returned.
     pub fn attributes(&self) -> ElementAttributes<'_> {
         ElementAttributes::new(&self.attributes)
     }
@@ -560,13 +568,21 @@ impl<'src> Attrlist<'src> {
     pub(crate) fn title_attribute(&self) -> Option<(&str, bool)> {
         self.attributes
             .iter()
-            .find(|attr| attr.name_str() == Some("title"))
+            .rfind(|attr| attr.name_str() == Some("title"))
             .map(|attr| (attr.value_str(), attr.value_is_substituted()))
     }
 
-    /// Returns the first attribute with the given name.
+    /// Returns the attribute with the given name.
+    ///
+    /// If the name is repeated, the last one is returned, as in Asciidoctor:
+    /// for `[role=a,role=b]`, `role` is `b`. The earlier ones can be read with
+    /// [`attributes`](Self::attributes).
+    ///
+    /// To read the options, use [`options`](Self::options) or
+    /// [`has_option`](Self::has_option) instead: every `opts` and `options`
+    /// entry adds to them, not only the last.
     pub fn named_attribute(&self, name: &str) -> Option<&ElementAttribute<'src>> {
-        self.attributes.iter().find(|attr| {
+        self.attributes.iter().rfind(|attr| {
             if let Some(attr_name) = attr.name() {
                 attr_name == name
             } else {
@@ -594,12 +610,13 @@ impl<'src> Attrlist<'src> {
         }
     }
 
-    /// Returns the first attribute with the given name or (1-based) index.
+    /// Returns the attribute with the given name or (1-based) index.
     ///
     /// Some block and macro types provide implicit mappings between attribute
     /// names and positions to permit a shorthand syntax.
     ///
-    /// This method will search by name first, and fall back to positional
+    /// This method will search by name first (see
+    /// [`named_attribute`](Self::named_attribute)), and fall back to positional
     /// indexing if the name doesn't yield a match.
     pub fn named_or_positional_attribute(
         &self,
@@ -938,6 +955,10 @@ impl<'src> Attrlist<'src> {
     /// ****
     /// ```
     ///
+    /// If `opts` or `options` is repeated, or both are used, the options of
+    /// every one of them are returned: `[opts=option1,opts=option2]` has both
+    /// options.
+    ///
     /// [named attribute]: https://docs.asciidoctor.org/asciidoc/latest/attributes/positional-and-named-attributes/#named
     pub fn options(&self) -> Vec<&str> {
         let mut options = self
@@ -945,12 +966,8 @@ impl<'src> Attrlist<'src> {
             .map(|attr1| attr1.options())
             .unwrap_or_default();
 
-        if let Some(option_attr) = self.named_attribute("opts") {
-            options.append(&mut split_options(option_attr.value()));
-        }
-
-        if let Some(option_attr) = self.named_attribute("options") {
-            options.append(&mut split_options(option_attr.value()));
+        for option_attr in self.attributes.iter().filter(|attr| is_options(attr)) {
+            options.extend(split_options(option_attr.value()));
         }
 
         options
@@ -1024,12 +1041,17 @@ impl std::fmt::Debug for Attrlist<'_> {
 /// matching Asciidoctor: split on commas, trim surrounding whitespace from each
 /// token, and drop empty tokens. So `'opt1,,opt2 , opt3'` yields `opt1`,
 /// `opt2`, `opt3`.
-fn split_options(value: &str) -> Vec<&str> {
+fn split_options(value: &str) -> impl Iterator<Item = &str> {
     value
         .split(',')
         .map(str::trim)
         .filter(|opt| !opt.is_empty())
-        .collect()
+}
+
+/// Whether `attr` is a formal `opts` or `options` attribute. Unlike other named
+/// attributes, these add to each other rather than the last one taking effect.
+fn is_options(attr: &ElementAttribute<'_>) -> bool {
+    matches!(attr.name_str(), Some("opts" | "options"))
 }
 
 /// Merges the block attribute lines above a block into a single [`Attrlist`].
@@ -1041,7 +1063,9 @@ fn split_options(value: &str) -> Vec<&str> {
 /// line in using those semantics:
 ///
 /// * **Named attributes** accumulate; a later attribute with the same name
-///   replaces the earlier one (in place, preserving order).
+///   replaces the earlier one (in place, preserving order). `opts` and
+///   `options` are the exception: every one of them is kept, since each adds to
+///   the options. Those of the later lines come last in the merged list.
 /// * **Positional attributes** are matched by position. A later positional
 ///   replaces the earlier one at the same position. The first positional
 ///   additionally carries the block style and shorthand items (`#id`, `.role`,
@@ -1076,6 +1100,11 @@ pub(crate) struct BlockAttributeLines<'src> {
     /// the formal `role` attribute. While this is set, the `role` attribute in
     /// `attrlist` is a placeholder for it.
     folded_roles: Option<FoldedRoles>,
+
+    /// The `opts` and `options` attributes of the later lines. None of them
+    /// replaces another, so they are held here rather than in `attrlist`,
+    /// where a long run of them would have to be searched for every line.
+    later_options: Vec<ElementAttribute<'src>>,
 }
 
 /// The resolved role list held by [`BlockAttributeLines`].
@@ -1099,6 +1128,7 @@ impl<'src> BlockAttributeLines<'src> {
             attrlist: first,
             first_positional: None,
             folded_roles: None,
+            later_options: vec![],
         }
     }
 
@@ -1208,14 +1238,18 @@ impl<'src> BlockAttributeLines<'src> {
             // aligned across lines even when a later line interleaves named
             // attributes before a positional.
             match attr.positional_index() {
-                // Named: accumulate, with a later attribute replacing the
-                // earlier one of the same name in place.
+                // Every `opts` and `options` attribute adds to the options.
+                None if is_options(&attr) => self.later_options.push(attr),
+
+                // Other named attributes: accumulate, with a later attribute
+                // replacing the earlier one of the same name in place. If the
+                // earlier line repeats the name, its last one is in effect.
                 None => {
                     if let Some(existing) = self
                         .attrlist
                         .attributes
                         .iter_mut()
-                        .find(|a| a.name_str() == attr.name_str())
+                        .rfind(|a| a.name_str() == attr.name_str())
                     {
                         *existing = attr;
                     } else {
@@ -1272,7 +1306,7 @@ impl<'src> BlockAttributeLines<'src> {
                     .attrlist
                     .attributes
                     .iter_mut()
-                    .find(|a| a.name_str() == Some("role"))
+                    .rfind(|a| a.name_str() == Some("role"))
                 {
                     *existing = placeholder;
                 } else {
@@ -1332,7 +1366,10 @@ impl<'src> BlockAttributeLines<'src> {
             mut attrlist,
             first_positional,
             folded_roles,
+            later_options,
         } = self;
+
+        attrlist.attributes.extend(later_options);
 
         if let Some(shorthand) = first_positional
             && let Some(existing) = attrlist.nth_positional_mut(1)
@@ -1344,7 +1381,7 @@ impl<'src> BlockAttributeLines<'src> {
             && let Some(existing) = attrlist
                 .attributes
                 .iter_mut()
-                .find(|a| a.name_str() == Some("role"))
+                .rfind(|a| a.name_str() == Some("role"))
         {
             *existing = ElementAttribute::synthesized_role(roles.join(" "));
         }
@@ -2669,6 +2706,360 @@ mod tests {
 
         assert_eq!(maw.item.item.id(), Some("b"));
         assert!(maw.warnings.is_empty());
+    }
+
+    /// Parses `source`, which must give no warnings, in the given context.
+    fn parse_list(
+        source: &'static str,
+        context: AttrlistContext,
+    ) -> crate::attributes::Attrlist<'static> {
+        crate::attributes::Attrlist::parse(crate::Span::new(source), &Parser::default(), context)
+            .unwrap_if_no_warnings()
+            .item
+    }
+
+    /// The name and value of each named attribute in `attrlist`, in order.
+    fn named_values<'a>(attrlist: &'a crate::attributes::Attrlist<'_>) -> Vec<(&'a str, &'a str)> {
+        attrlist
+            .attributes()
+            .filter_map(|attr| Some((attr.name()?, attr.value())))
+            .collect()
+    }
+
+    const ALL_CONTEXTS: [AttrlistContext; 3] = [
+        AttrlistContext::Block,
+        AttrlistContext::Inline,
+        AttrlistContext::Macro,
+    ];
+
+    #[test]
+    fn last_value_of_a_repeated_name_is_in_effect() {
+        // Each expectation is what Asciidoctor 2.0.26's `AttributeList` gives.
+        for (source, name, expected) in [
+            ("role=a,role=b", "role", Some("b")),
+            ("role=a,x=1,role=\"b\",y=2", "role", Some("b")),
+            ("role=a,role=b,role=c", "role", Some("c")),
+            // An empty value is a value.
+            ("role=a,role=", "role", Some("")),
+            // An unquoted `None` is skipped, so the earlier value stands.
+            ("role=a,role=None", "role", Some("a")),
+            ("role=None,role=a", "role", Some("a")),
+            ("role=None", "role", None),
+            ("role = None ,x=1", "role", None),
+            // A quoted `None` is an ordinary value.
+            ("role=a,role=\"None\"", "role", Some("None")),
+            ("role=\"None\"", "role", Some("None")),
+            ("role='None'", "role", Some("None")),
+            ("id=a,id=b", "id", Some("b")),
+            ("id=\"None\"", "id", Some("None")),
+            ("title=a,title='None'", "title", Some("None")),
+            ("title=None", "title", None),
+            ("subs=quotes,subs=\"None\"", "subs", Some("None")),
+            ("cols=\"1,2\",cols=3*", "cols", Some("3*")),
+        ] {
+            for context in ALL_CONTEXTS {
+                let attrlist = parse_list(source, context);
+
+                assert_eq!(
+                    attrlist.named_attribute(name).map(|attr| attr.value()),
+                    expected,
+                    "{source:?} in {context:?}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn accessors_read_the_last_of_a_repeated_name() {
+        for context in ALL_CONTEXTS {
+            let attrlist = parse_list("role=a b,id=i,title=t,role=c d,id=j,title=u", context);
+
+            assert_eq!(attrlist.roles(), ["c", "d"]);
+            assert_eq!(attrlist.block_roles(), ["c", "d"]);
+            assert_eq!(attrlist.id(), Some("j"));
+            assert_eq!(attrlist.title_attribute(), Some(("u", false)));
+
+            assert_eq!(
+                attrlist
+                    .named_or_positional_attribute("title", 1)
+                    .map(|attr| attr.value()),
+                Some("u")
+            );
+        }
+    }
+
+    #[test]
+    fn attributes_returns_every_entry_of_a_repeated_name() {
+        for context in ALL_CONTEXTS {
+            let attrlist = parse_list("role=a,x=1,role=b,role=None", context);
+
+            assert_eq!(
+                named_values(&attrlist),
+                [("role", "a"), ("x", "1"), ("role", "b")]
+            );
+        }
+    }
+
+    #[test]
+    fn options_of_every_entry_apply() {
+        // Each expectation is what Asciidoctor 2.0.26's `AttributeList` gives.
+        for (source, expected) in [
+            ("opts=a,opts=b,options=c", vec!["a", "b", "c"]),
+            ("options=a,opts=\"b,c\"", vec!["a", "b", "c"]),
+            ("opts=a,opts=", vec!["a"]),
+            ("opts=a,opts=None", vec!["a"]),
+            ("opts=None", vec![]),
+            ("opts=\"None\"", vec!["None"]),
+            ("options=a,options='None'", vec!["a", "None"]),
+        ] {
+            for context in ALL_CONTEXTS {
+                let attrlist = parse_list(source, context);
+                assert_eq!(attrlist.options(), expected, "{source:?} in {context:?}");
+
+                for option in &expected {
+                    assert!(attrlist.has_option(option), "{source:?} in {context:?}");
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn restoring_a_repeated_name_uses_the_last_ones_own_body() {
+        use crate::attributes::element_attribute::MASKED_PIECE_PLACEHOLDER;
+
+        let source = format!("role={MASKED_PIECE_PLACEHOLDER},role={MASKED_PIECE_PLACEHOLDER}");
+
+        let attrlist = crate::attributes::Attrlist::parse(
+            crate::Span::new(&source),
+            &Parser::default(),
+            AttrlistContext::Macro,
+        )
+        .unwrap_if_no_warnings()
+        .item;
+
+        assert_eq!(attrlist.named_attribute_token_offset("role"), Some(1));
+
+        assert_eq!(
+            attrlist.roles_with_token_offset(),
+            [(MASKED_PIECE_PLACEHOLDER, 1)]
+        );
+
+        let restored = attrlist.into_owned_restoring(crate::Span::default(), &["a", "b"]);
+        assert_eq!(restored.roles(), ["b"]);
+    }
+
+    #[test]
+    fn repeated_names_across_block_attribute_lines() {
+        // Each expectation is what Asciidoctor 2.0.26 gives a block.
+        for (source, id, roles, options, title) in [
+            ("[role=a,role=b]\n[.c]", None, vec!["b", "c"], vec![], None),
+            (
+                "[.c]\n[role=a,role=b]\n[.d]",
+                None,
+                vec!["b", "d"],
+                vec![],
+                None,
+            ),
+            ("[role=a,role=b]\n[role=c]", None, vec!["c"], vec![], None),
+            ("[role=a,role=b]\n[role=]", None, vec![], vec![], None),
+            ("[role=a]\n[role=None]", None, vec!["a"], vec![], None),
+            (
+                "[role=a]\n[role=\"None\"]",
+                None,
+                vec!["None"],
+                vec![],
+                None,
+            ),
+            ("[id=a,id=b]\n[id=c]", Some("c"), vec![], vec![], None),
+            ("[id=a]\n[id=b,id=c]", Some("c"), vec![], vec![], None),
+            ("[id=a,id=b]\n[x=1]", Some("b"), vec![], vec![], None),
+            ("[title=a,title=b]", None, vec![], vec![], Some("b")),
+            (
+                "[title=a,title=b]\n[title=c]",
+                None,
+                vec![],
+                vec![],
+                Some("c"),
+            ),
+            (
+                "[title=a]\n[title=b,title=c]",
+                None,
+                vec![],
+                vec![],
+                Some("c"),
+            ),
+            (
+                "[opts=a]\n[opts=b]\n[options=c,opts=d]",
+                None,
+                vec![],
+                vec!["a", "b", "c", "d"],
+                None,
+            ),
+            (
+                "[%a]\n[opts=b]\n[opts=]",
+                None,
+                vec![],
+                vec!["a", "b"],
+                None,
+            ),
+        ] {
+            let doc = Parser::default().parse(&format!("{source}\n====\nx\n===="));
+            let block = doc.child_blocks().next().unwrap();
+
+            assert_eq!(block.id(), id, "{source:?}");
+            assert_eq!(block.roles(), roles, "{source:?}");
+            assert_eq!(block.options(), options, "{source:?}");
+            assert_eq!(block.title(), title, "{source:?}");
+        }
+    }
+
+    #[test]
+    fn merging_lines_replaces_the_last_of_a_repeated_name() {
+        let mut lines = crate::attributes::BlockAttributeLines::new(parse_list(
+            "x=1,opts=a,x=2,role=r,role=s",
+            AttrlistContext::Block,
+        ));
+
+        lines.push(parse_list("opts=b,x=3,role=t,y=4", AttrlistContext::Block));
+
+        let merged = lines.finish();
+
+        assert_eq!(
+            named_values(&merged),
+            [
+                ("x", "1"),
+                ("opts", "a"),
+                ("x", "3"),
+                ("role", "r"),
+                ("role", "t"),
+                ("y", "4"),
+                ("opts", "b"),
+            ]
+        );
+    }
+
+    #[test]
+    fn repeated_names_in_macros() {
+        // Each expectation is Asciidoctor 2.0.26's output.
+        for (source, expected) in [
+            (
+                "image:a.png[alt=x,alt=y,role=a,role=b,width=1,width=2]",
+                "<span class=\"image b\"><img src=\"a.png\" alt=\"y\" width=\"2\"></span>",
+            ),
+            (
+                "image:a.png[x,role=\"None\"]",
+                "<span class=\"image None\"><img src=\"a.png\" alt=\"x\"></span>",
+            ),
+            (
+                "image:a.png[x,role=None]",
+                "<span class=\"image\"><img src=\"a.png\" alt=\"x\"></span>",
+            ),
+            (
+                "link:u.html[t,role=a,role=b,id=i,id=j]",
+                "<a href=\"u.html\" id=\"j\" class=\"b\">t</a>",
+            ),
+            (
+                "link:u.html[t,window=w,opts=nofollow,opts=noopener]",
+                "<a href=\"u.html\" target=\"w\" rel=\"nofollow noopener\">t</a>",
+            ),
+            (
+                "link:u.html[t,role=+a+,role=+b+]",
+                "<a href=\"u.html\" class=\"b\">t</a>",
+            ),
+            (
+                "xref:foo[t,role=a,role='None']",
+                "<a href=\"#foo\" class=\"None\">t</a>",
+            ),
+        ] {
+            let doc = Parser::default().parse(source);
+
+            assert_eq!(
+                doc.child_blocks().next().unwrap().rendered_content(),
+                Some(expected),
+                "{source:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn repeated_names_on_blocks_and_includes() {
+        use crate::{
+            blocks::Block,
+            tests::{fixtures::inline_file_handler::InlineFileHandler, prelude::*},
+        };
+
+        // Each expectation is what Asciidoctor 2.0.26 gives.
+        for (source, expected) in [
+            ("[subs=none,subs=quotes]\n*a* <b>", "<strong>a</strong> <b>"),
+            ("[subs=quotes,subs=None]\n*a* <b>", "<strong>a</strong> <b>"),
+        ] {
+            let doc = Parser::default().parse(source);
+
+            assert_eq!(
+                doc.child_blocks().next().unwrap().rendered_content(),
+                Some(expected),
+                "{source:?}"
+            );
+        }
+
+        let doc = Parser::default().parse("[cols=\"1,2\",cols=3*]\n|===\n|a |b |c\n|===");
+
+        assert!(matches!(
+            doc.child_blocks().next(),
+            Some(Block::Table(table)) if table.columns().len() == 3
+        ));
+
+        let doc = Parser::default().parse(
+            "[role=x,role=y,opts=muted]\nvideo::a.mp4[opts=autoplay,opts=loop,role=a,role=\"None\"]",
+        );
+
+        let media = doc.child_blocks().next().unwrap();
+        assert_eq!(media.options(), ["muted", "autoplay", "loop"]);
+        assert_eq!(media.roles(), ["None"]);
+
+        let handler = InlineFileHandler::from_pairs([("a.txt", "one\ntwo\n")]);
+
+        let doc = Parser::default()
+            .with_safe_mode(crate::SafeMode::Safe)
+            .with_include_file_handler(handler)
+            .parse("include::a.txt[lines=1,lines=2]");
+
+        assert_eq!(
+            doc.child_blocks().next().unwrap().rendered_content(),
+            Some("two")
+        );
+    }
+
+    #[test]
+    fn repeated_names_before_formatted_text() {
+        // A documented divergence: Asciidoctor 2.0.26 takes the text before the
+        // first comma as the role, giving the classes `role=a`, `role="None"`
+        // and `role=None`. See `Attrlist::quoted_text_roles`. The crate reads a
+        // full attribute list, with the rules it has everywhere else.
+        for (source, expected) in [
+            ("[role=a,role=b]#x#", "<span class=\"b\">x</span>"),
+            ("[.a,role=b,role=c]#x#", "<span class=\"a c\">x</span>"),
+            ("[role=\"None\"]#x#", "<span class=\"None\">x</span>"),
+            ("[role=a,role=None]#x#", "<span class=\"a\">x</span>"),
+        ] {
+            let doc = Parser::default().parse(source);
+
+            assert_eq!(
+                doc.child_blocks().next().unwrap().rendered_content(),
+                Some(expected),
+                "{source:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn long_run_of_option_lines_is_linear() {
+        crate::tests::linear_time::assert_roughly_linear("option lines", 4_000, |n| {
+            let source = format!("{}para", "[opts=a]\n".repeat(n));
+            let (doc, elapsed) = crate::tests::linear_time::timed_parse(&source);
+            assert_eq!(doc.child_blocks().next().unwrap().options().len(), n);
+            elapsed
+        });
     }
 
     #[test]

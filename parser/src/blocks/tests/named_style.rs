@@ -170,6 +170,26 @@ fn values() {
 }
 
 #[test]
+fn repeated_and_quoted_none() {
+    for block in ["para", "* a"] {
+        let context = if block == "para" { "paragraph" } else { "list" };
+
+        for (list, style) in [
+            ("[style=x,style=y]", Some("y")),
+            ("[style=x,style=]", Some("")),
+            ("[style=x,style=None]", Some("x")),
+            ("[style=x,style=\"None\"]", Some("None")),
+            ("[style='None']", Some("None")),
+            ("[style=x]\n[style=y,style=z]", Some("z")),
+            ("[style=x,style=y]\n[style=z]", Some("z")),
+            ("[style=x,style=y]\n[.r]", Some("y")),
+        ] {
+            check(&format!("{list}\n{block}"), context, style);
+        }
+    }
+}
+
+#[test]
 fn across_attribute_lines() {
     check("[style=x]\n[style=y]\npara", "paragraph", Some("y"));
     check("[style=x]\n[style=]\npara", "paragraph", Some(""));
