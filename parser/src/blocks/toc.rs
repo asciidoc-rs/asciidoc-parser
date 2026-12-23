@@ -2,7 +2,8 @@ use crate::{
     HasSpan, Parser, Span,
     attributes::{Attrlist, AttrlistContext},
     blocks::{
-        ChildBlocks, CommonMetadata, ContentModel, IsBlock, IsBlockSealed, metadata::BlockMetadata,
+        ChildBlocks, CommonMetadata, ContentModel, IsBlock, IsBlockSealed, macro_attrlist,
+        metadata::{BlockMetadata, title_from_attribute},
     },
     content::Content,
     span::MatchedItem,
@@ -14,9 +15,10 @@ use crate::{
 /// where a table of contents should be rendered when `toc-placement` is set to
 /// `macro`.
 ///
-/// The macro carries no target; its optional attribute list can override the
-/// per-macro settings Asciidoctor honors on the generated TOC (`id`, `levels`,
-/// and `role`), while a block title above the macro overrides `toc-title`.
+/// The macro carries no target. Its optional attribute list can override the
+/// settings Asciidoctor honors on the generated TOC: `id`, `levels`, `role` and
+/// `title` (which overrides `toc-title`). Each can also be given above the
+/// macro, as for any block; one inside the macro's brackets wins.
 #[derive(Clone, Eq, Hash, PartialEq)]
 pub struct TocBlock<'src> {
     macro_attrlist: Attrlist<'src>,
@@ -115,12 +117,26 @@ impl<'src> TocBlock<'src> {
         let source: Span = metadata.source.trim_remainder(line.after);
         let source = source.slice(0..source.trim().len());
 
+        // As in Asciidoctor, which merges the macro's attributes into the
+        // block's, a `title=` inside the macro's brackets titles the block,
+        // winning over a `.Title` line or a `title=` above it.
+        let mut meta = CommonMetadata::from_metadata(metadata);
+
+        if let Some((value, value_is_substituted)) = macro_attrlist.item.item.title_attribute() {
+            meta = meta.with_title(title_from_attribute(
+                value,
+                value_is_substituted,
+                line.item,
+                parser,
+            ));
+        }
+
         MatchAndWarnings {
             item: Some(MatchedItem {
                 item: Self {
                     macro_attrlist: macro_attrlist.item.item,
                     source,
-                    meta: CommonMetadata::from_metadata(metadata),
+                    meta,
                 },
 
                 after: line.after.discard_empty_lines(),
@@ -133,12 +149,20 @@ impl<'src> TocBlock<'src> {
     ///
     /// **IMPORTANT:** This is the list of attributes _within_ the macro block
     /// definition itself (e.g. `toc::[levels=2]`), which Asciidoctor uses to
-    /// override the per-macro TOC settings (`id`, `levels`, and `role`).
+    /// override the per-macro TOC settings (`id`, `levels`, `role` and
+    /// `title`). [`id()`], [`roles()`], [`options()`], [`has_option()`] and
+    /// [`title()`] already take it into account; `levels` has to be read from
+    /// here and, failing that, from [`attrlist()`].
     ///
     /// See also [`attrlist()`] for attributes that can be defined before the
     /// macro invocation.
     ///
     /// [`attrlist()`]: Self::attrlist()
+    /// [`has_option()`]: Self::has_option()
+    /// [`id()`]: Self::id()
+    /// [`options()`]: Self::options()
+    /// [`roles()`]: Self::roles()
+    /// [`title()`]: Self::title()
     pub fn macro_attrlist(&self) -> &Attrlist<'src> {
         &self.macro_attrlist
     }
@@ -181,15 +205,33 @@ impl<'src> IsBlock<'src> for TocBlock<'src> {
     where
         'src: 'a,
     {
-        // In addition to a block anchor (`[[id]]`/`[#id]`) or the block
-        // attribute list above the macro, a TOC block may carry its ID as a
-        // named `id=` attribute _inside_ the macro attribute list (e.g.
-        // `toc::[id=contents]`), which the trait default does not consider.
-        // Fall back to that last, so the block-level forms win.
-        self.anchor()
-            .map(|a| a.data())
+        // A named `id=` inside the macro's brackets wins over a block anchor or
+        // the attribute list above the macro, as in Asciidoctor, which merges
+        // the macro's attributes into the block's last. Nothing else in the
+        // brackets gives an ID: neither `#id` nor `[id]` is read as one there.
+        self.macro_attrlist
+            .named_attribute("id")
+            .map(|attr| attr.value())
+            .or_else(|| self.anchor().map(|a| a.data()))
             .or_else(|| self.attrlist().and_then(|attrlist| attrlist.id()))
-            .or_else(|| self.macro_attrlist.id())
+    }
+
+    fn roles<'a>(&'a self) -> Vec<&'a str>
+    where
+        'src: 'a,
+    {
+        macro_attrlist::merged_roles(self.attrlist(), &self.macro_attrlist)
+    }
+
+    fn options<'a>(&'a self) -> Vec<&'a str>
+    where
+        'src: 'a,
+    {
+        macro_attrlist::merged_options(self.attrlist(), &self.macro_attrlist)
+    }
+
+    fn has_option(&self, name: &str) -> bool {
+        macro_attrlist::merged_has_option(self.attrlist(), &self.macro_attrlist, name)
     }
 
     fn anchor(&self) -> Option<Span<'src>> {

@@ -2,7 +2,7 @@ use crate::{
     HasSpan, Parser, Span,
     attributes::{Attrlist, AttrlistContext},
     blocks::{
-        ChildBlocks, CommonMetadata, ContentModel, IsBlock, IsBlockSealed, caption,
+        ChildBlocks, CommonMetadata, ContentModel, IsBlock, IsBlockSealed, caption, macro_attrlist,
         metadata::{BlockMetadata, title_from_attribute},
     },
     content::{
@@ -499,41 +499,18 @@ impl<'src> IsBlock<'src> for MediaBlock<'src> {
     where
         'src: 'a,
     {
-        // Asciidoctor merges the macro's attributes into the block's last, so a
-        // `role=` inside the macro (even an empty one) replaces every role from
-        // the attribute list above it, shorthand roles included.
-        if self.macro_attrlist.named_attribute("role").is_some() {
-            self.macro_attrlist.block_roles()
-        } else {
-            self.attrlist()
-                .map(Attrlist::block_roles)
-                .unwrap_or_default()
-        }
+        macro_attrlist::merged_roles(self.attrlist(), &self.macro_attrlist)
     }
 
     fn options<'a>(&'a self) -> Vec<&'a str>
     where
         'src: 'a,
     {
-        // Unlike a role, each option is an attribute of its own in Asciidoctor
-        // (`loop-option`), so the options of the two lists accumulate. One that
-        // both lists name is reported once.
-        let mut options = self.attrlist().map(Attrlist::options).unwrap_or_default();
-
-        for option in self.macro_attrlist.options() {
-            if !options.contains(&option) {
-                options.push(option);
-            }
-        }
-
-        options
+        macro_attrlist::merged_options(self.attrlist(), &self.macro_attrlist)
     }
 
     fn has_option(&self, name: &str) -> bool {
-        self.macro_attrlist.has_option(name)
-            || self
-                .attrlist()
-                .is_some_and(|attrlist| attrlist.has_option(name))
+        macro_attrlist::merged_has_option(self.attrlist(), &self.macro_attrlist, name)
     }
 
     fn anchor(&self) -> Option<Span<'src>> {
