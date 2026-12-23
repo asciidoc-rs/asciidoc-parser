@@ -727,7 +727,9 @@ impl<'src> Header<'src> {
         // an explicit `reftext` attribute, otherwise the document title. That
         // is the title itself, not the `title` attribute that overrides it in
         // `Document::doctitle()`: Asciidoctor has removed that attribute by
-        // the time it converts the reference. The header is parsed before the
+        // the time it converts the body. A reference where the attribute is set
+        // carries the text itself (see `Parser::document_reftext_has_changed`).
+        // The header is parsed before the
         // body, so this ID registers ahead of any body anchor; a later
         // duplicate is ignored here and reported by the body parse.
         //
@@ -744,7 +746,7 @@ impl<'src> Header<'src> {
                 InterpretedValue::Value(reftext) if !reftext.is_empty() => Some(
                     apply_reftext_subs(reftext, source.trim_trailing_whitespace(), parser),
                 ),
-                _ => title.clone().filter(|title| !title.is_empty()),
+                _ => title.clone(),
             };
 
             let _ = parser.register_ref(doc_id, reftext.as_deref(), RefType::Section);
@@ -787,16 +789,15 @@ impl<'src> Header<'src> {
                         .filter(|_| outermost)
                         .map(drop_anchor_tags),
                     header_sets_reftext: reftext,
+                    header_sets_title_attribute: !doctitle_follows_title,
                 };
 
                 // Only the outermost document's title is the one a reference
-                // to the document demands while the document is parsed. A
-                // `title` entry keeps the title from being demanded at all:
-                // until it converts the body, Asciidoctor shows the `title`
-                // attribute for a reference to the document, so the title
-                // is converted only once the catalog is complete.
+                // to the document demands while the document is parsed. While
+                // the `title` attribute is set, a reference carries that for
+                // its text and does not demand the title, but an entry in the
+                // body can unset the attribute.
                 if outermost
-                    && doctitle_follows_title
                     && let Some((deferred, snapshot)) = content
                         .to_owned_title(parser)
                         .deferred_parts()
@@ -4941,7 +4942,8 @@ mod tests {
                 "x{doctitle}x",
             ),
             (":title: Ti\n\npara\n\n:doctitle: B\n\nx{doctitle}x", "xBx"),
-            // The document has no title for a reference to it to show.
+            // The attribute is not the document's title in the body, so a
+            // reference to the document has none to show.
             (":title: Ti\n\n<<#>>", r##"<a href="#">[^top]</a>"##),
         ] {
             assert_eq!(last_paragraph(source), expected, "source: {source:?}");

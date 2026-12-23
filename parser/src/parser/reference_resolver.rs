@@ -186,16 +186,16 @@ impl ResolvedReference {
 /// when it does not.
 ///
 /// [inter-document cross reference]: https://docs.asciidoctor.org/asciidoc/latest/macros/inter-document-xref/
-#[derive(Clone, Debug, Eq, Hash, PartialEq)]
+#[derive(Clone, Eq, Hash, PartialEq)]
 #[non_exhaustive]
 pub struct DerivedReference {
     /// The hyperlink destination: the rewritten output path plus the target's
     /// fragment, if it had one (e.g. `tigers.html#about`), or `#` for a
     /// reference to the current document.
     ///
-    /// It is `#` and the current document's ID for a reference to that ID
-    /// below an attribute entry that changes the document's `reftext`. The
-    /// catalog holds the text that the document's header gave it, so such a
+    /// It is `#` and the current document's ID for a reference to that ID where
+    /// the document's `reftext` or `title` attribute gives it other text than
+    /// its header did. The catalog holds the text from the header, so such a
     /// reference carries the one in effect where it is written.
     pub href: String,
 
@@ -205,12 +205,37 @@ pub struct DerivedReference {
     /// For another document this is its output path (e.g. `tigers.html`),
     /// since that document's reference text is not available to a
     /// single-document parse. For the current document it is the document's
-    /// `reftext` or, failing that, its title.
+    /// `reftext` or, failing that, its title: the `title` attribute while that
+    /// is set, and otherwise the title from the header.
+    ///
+    /// A document with no title at all is named by the title of its first
+    /// section, which is generally not known where the reference is parsed. The
+    /// text is then `[^top]`, and the parser shows the section's title instead
+    /// when it resolves the reference, unless the resolver claims it.
     ///
     /// Either way this is rendered markup, ready to place inside the link: a
     /// title keeps its formatting, with only its anchors dropped (their text
     /// stays), since one link cannot hold another.
     pub text: String,
+
+    /// Whether this is a reference to the current document that shows the
+    /// title of the document's first section, if it has one: it has no title
+    /// of its own to show.
+    pub(crate) shows_first_section: bool,
+}
+
+impl std::fmt::Debug for DerivedReference {
+    /// Shows the public fields, and the crate's own mark only where it is set.
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        let mut debug = f.debug_struct("DerivedReference");
+        debug.field("href", &self.href).field("text", &self.text);
+
+        if self.shows_first_section {
+            debug.field("shows_first_section", &true);
+        }
+
+        debug.finish()
+    }
 }
 
 impl DerivedReference {
@@ -222,7 +247,11 @@ impl DerivedReference {
     /// `#[non_exhaustive]`.
     #[must_use]
     pub fn new(href: String, text: String) -> Self {
-        Self { href, text }
+        Self {
+            href,
+            text,
+            shows_first_section: false,
+        }
     }
 }
 

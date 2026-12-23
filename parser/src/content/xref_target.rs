@@ -18,7 +18,7 @@ use crate::{
     Parser, Span,
     content::apply_reftext_subs_reporting,
     document::InterpretedValue,
-    parser::{DerivedReference, drop_anchor_tags},
+    parser::{DerivedReference, TitleTiming, drop_anchor_tags},
 };
 
 /// The file extensions an AsciiDoc processor recognizes as AsciiDoc source.
@@ -157,7 +157,7 @@ fn has_extension(path: &str) -> bool {
 
 /// The link text used for a reference to the current document that supplied
 /// none and names no element within it, when the document has neither a
-/// `reftext` nor a title to name it by.
+/// `reftext` nor a title to name it by, and no section to lend it one.
 pub(crate) const SELF_REFERENCE_FALLBACK_TEXT: &str = "[^top]";
 
 /// Builds the destination of a cross reference whose target names another
@@ -204,12 +204,20 @@ pub(super) fn other_document_reference(
         None => path.clone(),
     };
 
-    DerivedReference { href, text: path }
+    DerivedReference::new(href, path)
 }
 
 /// Builds the destination of a cross reference to the current document as a
 /// whole: the top of this document, named by the document's `reftext` or, if it
 /// has none, its title.
+///
+/// As in Asciidoctor's `Document#doctitle`, that is the `title` attribute while
+/// it is set, then the title in the header, then the title of the first
+/// section. An empty one of the first two still counts. The first section is
+/// generally not known yet, so the reference is marked for the resolution pass
+/// to give it that title (see `TitlePass` in `document::title_refs`). A heading
+/// whose ID is generated from it is converted here and now, though: it can only
+/// show a section that has been parsed in full, and keeps `[^top]` otherwise.
 ///
 /// Every way of writing such a reference lands here — `<<#>>`, `xref:#[]`, and
 /// an inter-document target that turns out to name this document (or a file
@@ -236,12 +244,19 @@ pub(super) fn this_document_reference(root: Span<'_>, parser: &Parser) -> Derive
         })
     });
 
-    // The title is the document's fully substituted title, as its header
-    // left it, and not the `doctitle` attribute, which holds the title with
-    // only the header substitutions applied and which an entry in the body
-    // may change. Inside an AsciiDoc table cell, the title is still that of
-    // the outermost document (see `Parser::reference_title`).
-    let title = parser.reference_title().filter(|title| !title.is_empty());
+    // Without a `title` attribute, the title is the document's fully
+    // substituted title, as its header left it, and not the `doctitle`
+    // attribute, which holds the title with only the header substitutions
+    // applied and which an entry in the body may change. Inside an AsciiDoc
+    // table cell, the title is still that of the outermost document (see
+    // `Parser::reference_title`).
+    let name = reftext
+        .or_else(|| parser.document_title_attribute())
+        .or_else(|| parser.reference_title().map(str::to_owned));
+
+    let first_section = parser.title_freeze_state().first_section_text();
+    let shows_first_section =
+        name.is_none() && (first_section.is_some() || parser.title_timing() != TitleTiming::Parse);
 
     // The title carries real rendered markup, which is kept. An anchor is the
     // exception — a link, a live one from an autolinked bare URL, or a
@@ -251,16 +266,15 @@ pub(super) fn this_document_reference(root: Span<'_>, parser: &Parser) -> Derive
     // `render_xref` applies to a resolved reference's text). This is not the
     // tag-stripping `sanitize_title` performs, which Asciidoctor reserves for
     // contexts that take no markup at all, such as the HTML `<title>`.
-    let text = reftext
+    let text = name
         .as_deref()
-        .or(title)
+        .or_else(|| first_section.filter(|_| parser.title_timing() == TitleTiming::Parse))
         .map(drop_anchor_tags)
         .unwrap_or_else(|| SELF_REFERENCE_FALLBACK_TEXT.to_string());
 
-    DerivedReference {
-        href: "#".to_string(),
-        text,
-    }
+    let mut derived = DerivedReference::new("#".to_string(), text);
+    derived.shows_first_section = shows_first_section;
+    derived
 }
 
 #[cfg(test)]
@@ -458,12 +472,9 @@ mod tests {
             r#"A  <strong>bold</strong> link &amp; <span class="image"><img src="a.png" alt="a"></span>"#
         );
 
-        // An empty title names nothing.
+        // An empty title is a title all the same.
         parser.set_document_title(Some(""));
-        assert_eq!(
-            this_document_reference(Span::new(""), &parser).text,
-            "[^top]"
-        );
+        assert_eq!(this_document_reference(Span::new(""), &parser).text, "");
     }
 
     /// A parser whose document has the title `rendered`: the title as the

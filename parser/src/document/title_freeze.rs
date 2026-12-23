@@ -97,10 +97,14 @@
 //! A reference to the document — to its ID, or to the document as a whole
 //! (`<<#>>`) — whose text is the document title demands that title the same
 //! way, and an id-generating section heading that holds one freezes it.
-//! (Unless a `title` entry overrides the title: while the document is parsed,
-//! Asciidoctor shows the `title` attribute for such a reference instead, so
-//! the title itself is never demanded.) Every reference in it shows its target
-//! in brackets, as in any demanded title. See [`demand_document_title`].
+//! (Not while the `title` attribute is set: Asciidoctor shows the attribute for
+//! such a reference instead, so the title itself is not demanded.) Every
+//! reference in it shows its target in brackets, as in any demanded title. See
+//! [`demand_document_title`].
+//!
+//! In a document without a title, the title of its first section takes that
+//! place, once the section has been parsed in full: only then has Asciidoctor
+//! added it to the document. See [`demand_first_section`].
 //!
 //! A document title that is not frozen (one holding a cross-document
 //! reference) keeps every heading that shows it from being frozen too, as a
@@ -228,6 +232,23 @@ impl FrozenTitles {
     }
 }
 
+/// The first section of the document, whose title is what a reference to a
+/// document without a title of its own shows.
+#[derive(Clone, Debug)]
+pub(crate) struct FirstSection {
+    /// The section's ID, unless another element has it.
+    pub(crate) id: Option<String>,
+
+    /// The heading as rendered when it was parsed.
+    pub(crate) text: String,
+
+    /// The heading's deferred cross-references, when it has any.
+    pub(crate) title: Option<RecomputableTitle>,
+
+    /// Whether the section has been parsed in full.
+    pub(crate) complete: bool,
+}
+
 /// Parse-time demand-driven title state, threaded on the [`Parser`] for the
 /// life of one parse. See the module docs.
 #[derive(Clone, Debug, Default)]
@@ -247,6 +268,10 @@ pub(crate) struct TitleFreezeState {
     /// potential demand target like each entry of `recomputable`.
     document: Option<RecomputableDocumentTitle>,
 
+    /// The first section of the outermost document, once its heading has been
+    /// parsed.
+    first_section: Option<FirstSection>,
+
     /// The frozen resolution for an id that was demanded during parsing, and
     /// for the document title if it was. Once set, never overwritten — that
     /// permanence is the freeze.
@@ -257,6 +282,32 @@ impl TitleFreezeState {
     /// Returns the frozen resolution for `id`, if it has one.
     pub(crate) fn frozen_resolution(&self, id: &str) -> Option<&Resolution> {
         self.frozen.resolution(id)
+    }
+
+    /// Whether the heading of the document's first section has been parsed.
+    pub(crate) fn has_first_section(&self) -> bool {
+        self.first_section.is_some()
+    }
+
+    /// Records the document's first section, as its heading is parsed.
+    pub(crate) fn set_first_section(&mut self, section: FirstSection) {
+        self.first_section = Some(section);
+    }
+
+    /// Records that the document's first section has been parsed in full.
+    pub(crate) fn complete_first_section(&mut self) {
+        self.first_section
+            .iter_mut()
+            .for_each(|section| section.complete = true);
+    }
+
+    /// The title of the document's first section as it was rendered when it
+    /// was parsed, once that section has been parsed in full.
+    pub(crate) fn first_section_text(&self) -> Option<&str> {
+        self.first_section
+            .as_ref()
+            .filter(|section| section.complete)
+            .map(|section| section.text.as_str())
     }
 
     /// Hands over the titles frozen during this parse, leaving none behind.
@@ -439,6 +490,21 @@ pub(crate) fn resolve_now(node: &RecomputableTitle, parser: &mut Parser) -> (Res
             }
         }
 
+        // One that shows the title of the first section demands that title.
+        if resolved.is_none()
+            && !has_explicit_text
+            && xref
+                .derived
+                .as_ref()
+                .is_some_and(|derived| derived.shows_first_section)
+            && let Some(title) = demand_first_section(parser)
+        {
+            resolved = Some(ResolvedReference::new(
+                "#".to_owned(),
+                Some(drop_anchor_tags(&title)),
+            ));
+        }
+
         xref.resolved = resolved;
     }
 
@@ -539,6 +605,35 @@ fn demand_document_title(
     }
 
     (rendered, freezable)
+}
+
+/// Demands the title of the document's first section, for a reference to a
+/// document without a title of its own, and returns its rendering. It is frozen
+/// as any heading that is demanded by its ID is (see [`demand`]).
+///
+/// Returns `None` when the title holds no cross-reference: the text that the
+/// reference was given when it was parsed is final. The heading that shows the
+/// title is never freezable itself, because a reference to the document as a
+/// whole has a destination of its own (see [`resolve_now`]).
+fn demand_first_section(parser: &mut Parser) -> Option<String> {
+    let (id, title) = parser
+        .title_freeze_state()
+        .first_section
+        .as_ref()
+        .and_then(|section| {
+            let title = section.title.clone();
+            title.map(|title| (section.id.clone(), title))
+        })?;
+
+    let demanded = id.and_then(|id| demand(&id, parser));
+
+    Some(match demanded {
+        Some((rendered, _)) => rendered,
+
+        // The heading has no ID to demand it by, or its ID has other reference
+        // text. It stays open.
+        None => resolve_demanded(&title, parser).0.rendered,
+    })
 }
 
 /// Resolves a demanded title against the catalog as it currently stands.

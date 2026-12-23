@@ -696,6 +696,56 @@ pub struct Parser {
     /// another one, which a reference to the outermost document does not show.
     /// See [`document_reftext`](Self::document_reftext).
     enclosing_reftext: Option<String>,
+
+    /// What the document being parsed, or the nested document of the AsciiDoc
+    /// table cell being parsed, knows about its `title` attribute besides the
+    /// value the attribute table holds. See [`TitleAttribute`].
+    title_attribute: TitleAttribute,
+
+    /// The outermost document's `title` attribute where the AsciiDoc table cell
+    /// being parsed stands, as text converted with the body sees it. See
+    /// [`document_title_attribute`](Self::document_title_attribute).
+    enclosing_title: Option<String>,
+
+    /// The same, as text converted during the parse sees it.
+    enclosing_parse_title: Option<String>,
+
+    /// When the text being substituted is converted. See [`TitleTiming`].
+    title_timing: TitleTiming,
+}
+
+/// What is known about the `title` attribute of the document being parsed,
+/// besides its value in the attribute table.
+///
+/// The table holds what text converted with the body sees: Asciidoctor deletes
+/// the attribute just before it converts the body (`Document#content`), and
+/// then sets it again wherever the body has an entry for it. While Asciidoctor
+/// *parses* the body, the value from the header is still in place. A few things
+/// are worked out then, and this is what they need.
+#[derive(Clone, Debug, Default)]
+pub(crate) struct TitleAttribute {
+    /// The attribute as the header left it, unless it was unset.
+    header: Option<AttributeValue>,
+
+    /// Whether an entry in the body has set or unset the attribute since, so
+    /// that the attribute table is right for the parse as well.
+    changed_in_body: bool,
+}
+
+/// When Asciidoctor converts a piece of text, which decides the `title`
+/// attribute that the text sees (see [`TitleAttribute`]).
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub(crate) enum TitleTiming {
+    /// With the body, after the header's value has been deleted.
+    #[default]
+    Body,
+
+    /// While the document is parsed: a heading whose ID is generated from it.
+    Parse,
+
+    /// After the parse and before the body: a heading that an automatically
+    /// placed table of contents lists. The attribute is as the header left it.
+    TableOfContents,
 }
 
 // `Parser` is `Send` (see "Threads" in its docs). Pinned at compile time so a
@@ -843,6 +893,10 @@ impl Default for Parser {
             document_title: None,
             document_id: None,
             enclosing_reftext: None,
+            title_attribute: TitleAttribute::default(),
+            enclosing_title: None,
+            enclosing_parse_title: None,
+            title_timing: TitleTiming::default(),
         }
     }
 }
@@ -1016,6 +1070,10 @@ impl Parser {
         self.document_title = None;
         self.document_id = None;
         self.enclosing_reftext = None;
+        self.title_attribute = TitleAttribute::default();
+        self.enclosing_title = None;
+        self.enclosing_parse_title = None;
+        self.title_timing = TitleTiming::default();
 
         // Strip a leading UTF-8 byte-order mark (U+FEFF), which is valid but
         // non-content in a UTF-8 document. Left in place it becomes the first
@@ -3420,9 +3478,11 @@ impl Parser {
         }
     }
 
-    /// The title a cross reference to the document as a whole shows: the
-    /// document's title, fully substituted, as its header left it. `None`
-    /// when the document has no title.
+    /// The title a cross reference to the document as a whole shows, unless the
+    /// `title` attribute is set (see
+    /// [`document_title_attribute`](Self::document_title_attribute)): the
+    /// document's title, fully substituted, as its header left it. It can be
+    /// empty (`= {empty}`). `None` when the document has no title.
     ///
     /// This is not the `doctitle` attribute, which holds the title with only
     /// the header substitutions applied, and which an attribute entry in the
@@ -3451,6 +3511,114 @@ impl Parser {
             .map(str::to_owned)
     }
 
+    /// The outermost document's `title` attribute, if the text being
+    /// substituted sees it set (see [`TitleTiming`]). While it is set, even to
+    /// an empty value, it is the document's title for a reference to the
+    /// document, ahead of the title in the header: Asciidoctor's
+    /// `Document#doctitle` reads it first.
+    pub(crate) fn document_title_attribute(&self) -> Option<String> {
+        if self.nested_document_depth > 0 {
+            return match self.title_timing {
+                TitleTiming::Parse => self.enclosing_parse_title.clone(),
+                TitleTiming::Body | TitleTiming::TableOfContents => self.enclosing_title.clone(),
+            };
+        }
+
+        self.set_value("title")
+    }
+
+    /// The text of the attribute `name`, which is empty for one set to no
+    /// value. `None` when it is unset.
+    fn set_value(&self, name: &str) -> Option<String> {
+        let value = self.attribute_value(name);
+
+        (*value != InterpretedValue::Unset).then(|| value.as_str().unwrap_or_default().to_owned())
+    }
+
+    /// When the text being substituted is converted.
+    pub(crate) fn title_timing(&self) -> TitleTiming {
+        self.title_timing
+    }
+
+    /// Runs `convert`, which substitutes a text that Asciidoctor converts at
+    /// `timing`, with the `title` attribute as such a text sees it.
+    pub(crate) fn with_title_timing<R>(
+        &mut self,
+        timing: TitleTiming,
+        convert: impl FnOnce(&mut Self) -> R,
+    ) -> R {
+        let title = match timing {
+            TitleTiming::Body => None,
+            TitleTiming::Parse if self.title_attribute.changed_in_body => None,
+            TitleTiming::Parse | TitleTiming::TableOfContents => {
+                Some(self.title_attribute.header.clone())
+            }
+        };
+
+        let saved = title.map(|title| self.replace_title_attribute(title));
+        let saved_timing = std::mem::replace(&mut self.title_timing, timing);
+        let converted = convert(self);
+
+        self.title_timing = saved_timing;
+        if let Some(saved) = saved {
+            self.replace_title_attribute(saved);
+        }
+
+        converted
+    }
+
+    /// Puts `title` in the attribute table as the `title` attribute, and
+    /// returns what was there.
+    fn replace_title_attribute(&mut self, title: Option<AttributeValue>) -> Option<AttributeValue> {
+        let previous = self.attribute_values.get("title").cloned();
+
+        match title {
+            Some(title) => {
+                self.attribute_values.insert("title".to_owned(), title);
+            }
+            None if previous.is_some() => {
+                self.attribute_values.remove("title");
+            }
+            None => {}
+        }
+
+        previous
+    }
+
+    /// Gives the AsciiDoc table cell about to be parsed the `title` attribute
+    /// of the enclosing document, which is still set where Asciidoctor parses
+    /// the cell even when the body no longer sees it (see [`TitleAttribute`]).
+    /// The cell may not change an attribute it inherits, so this one is locked.
+    ///
+    /// Returns the enclosing document's state, for the caller to hand to
+    /// [`leave_title_attribute`](Self::leave_title_attribute) when the cell
+    /// ends. The caller restores the attribute itself and its lock, along with
+    /// the rest of the enclosing document's.
+    pub(crate) fn inherit_title_attribute(&mut self) -> TitleAttribute {
+        if self.nested_document_depth == 0 {
+            self.enclosing_title = self.set_value("title");
+            self.enclosing_parse_title =
+                self.with_title_timing(TitleTiming::Parse, |parser| parser.set_value("title"));
+        }
+
+        let enclosing = std::mem::take(&mut self.title_attribute);
+
+        if !enclosing.changed_in_body
+            && let Some(title) = enclosing.header.clone()
+        {
+            self.replace_title_attribute(Some(title));
+            self.locked_attribute_names.insert("title".into());
+        }
+
+        enclosing
+    }
+
+    /// Called as an AsciiDoc table cell ends, with what
+    /// [`inherit_title_attribute`](Self::inherit_title_attribute) returned.
+    pub(crate) fn leave_title_attribute(&mut self, enclosing: TitleAttribute) {
+        self.title_attribute = enclosing;
+    }
+
     /// Called as an AsciiDoc table cell's nested document begins, before the
     /// cell changes any attribute, to keep the outermost document's `reftext`
     /// for [`document_reftext`](Self::document_reftext) to give out. A cell
@@ -3471,18 +3639,26 @@ impl Parser {
         }
     }
 
-    /// Whether `target` is the outermost document's ID and an attribute entry
-    /// in the body has changed that document's `reftext` since its header.
+    /// Whether `target` is the outermost document's ID, and a reference to it
+    /// written here shows other text than the catalog holds.
     ///
-    /// The catalog holds the reference text as the header left it, but
-    /// Asciidoctor reads the attribute each time it converts a reference
-    /// (`Document#xreftext`), so a reference written here shows the value in
-    /// effect here.
+    /// The catalog holds the reference text that the header gave the document:
+    /// its `reftext` or, failing that, its title. Asciidoctor reads the
+    /// attributes each time it converts a reference (`Document#xreftext`), so
+    /// an entry in the body that changes the `reftext` changes what is shown
+    /// below it, and so does the `title` attribute wherever it is set.
     pub(crate) fn document_reftext_has_changed(&self, target: &str) -> bool {
         self.document_id
             .as_ref()
             .is_some_and(|(id, header_reftext)| {
-                id == target && *header_reftext != self.document_reftext()
+                if id != target {
+                    return false;
+                }
+
+                let reftext = self.document_reftext();
+
+                *header_reftext != reftext
+                    || (reftext.is_none() && self.document_title_attribute().is_some())
             })
     }
 
@@ -3826,6 +4002,10 @@ impl Parser {
         // to the cell.
         let refresh_sectnumlevels = attr_name == "sectnumlevels";
 
+        if attr_name == "title" {
+            self.title_attribute.changed_in_body = true;
+        }
+
         // An explicit assignment supersedes (and resets) any counter of the
         // same name. This is what lets `:!name:` reset a counter.
         self.reset_counter(&attr_name);
@@ -3872,7 +4052,19 @@ impl Parser {
     /// unresolved unless the body assigns `title` itself. An API-locked
     /// `title` is deleted all the same, but stays locked: its entry becomes an
     /// unset tombstone with the same modification context.
+    ///
+    /// The value is kept for what Asciidoctor works out while it parses the
+    /// body (see [`TitleAttribute`]).
     pub(crate) fn remove_title_attribute(&mut self) {
+        self.title_attribute = TitleAttribute {
+            header: self
+                .attribute_values
+                .get("title")
+                .filter(|title| title.value != InterpretedValue::Unset)
+                .cloned(),
+            changed_in_body: false,
+        };
+
         let Some(entry) = self.attribute_values.get_mut("title") else {
             return;
         };
