@@ -123,7 +123,7 @@ impl<'src> AuthorLine<'src> {
         // `process_authors` does. Setting them here, during header parsing,
         // keeps `{author}`, `{authors}`, etc. available to later header lines.
         if !authors.is_empty() {
-            set_author_metadata_with(&authors, |name, value| {
+            set_author_metadata_with(&authors, |name, value, _raw| {
                 if !keep(&name) {
                     parser.set_attribute_by_value_from_header(name, value);
                 }

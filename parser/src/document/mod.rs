@@ -10,6 +10,7 @@ pub use attribute_inlines::AttributeInlines;
 mod author;
 pub use author::Author;
 pub(crate) use author::{
+    AuthorAttributeText, is_author_attribute, mark_special_characters,
     resolve_attribute_references, set_author_metadata, set_author_metadata_with,
 };
 

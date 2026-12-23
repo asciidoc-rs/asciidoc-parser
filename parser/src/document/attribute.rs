@@ -10,7 +10,7 @@ use crate::{
     attributes::Attrlist,
     blocks::{ContentModel, IsBlock, IsBlockSealed},
     content::{Content, OwnedContent, SubstitutionGroup},
-    document::resolve_attribute_references,
+    document::{is_author_attribute, mark_special_characters, resolve_attribute_references},
     parser::{preprocessor::ruby_to_i, remap_attr_name},
     span::MatchedItem,
     strings::CowStr,
@@ -195,19 +195,21 @@ impl<'src> Attribute<'src> {
         AttributeEntrySyntax::parse(source).map(|entry| entry.after)
     }
 
-    /// If `source` begins with an `:email:` or `:email_N:` entry with a value
-    /// other than a `pass:[…]` macro, returns that value with its references
-    /// resolved, but without its special characters escaped.
+    /// If `source` begins with an entry for one of the author attributes (see
+    /// [`is_author_attribute`]) with a value other than a `pass:[…]` macro,
+    /// returns that value with its references resolved, but with each special
+    /// character of its own marked instead of escaped (see
+    /// [`mark_special_characters`]).
     ///
     /// This is for a caller that is about to [`parse`](Self::parse) the entry,
     /// which has the same references to resolve. So what resolving them changes
-    /// in the parser (a counter, the expansion budget, a warning) is undone.
-    pub(crate) fn unescaped_email(source: Span<'_>, parser: &Parser) -> Option<String> {
+    /// in the parser (a counter, the expansion budget, a warning) is undone,
+    /// and both see the same value of a counter.
+    pub(crate) fn marked_author_value(source: Span<'_>, parser: &Parser) -> Option<String> {
         let entry = AttributeEntrySyntax::parse(source)?;
         let value = entry.value_source?;
 
-        let name = remap_attr_name(entry.name.data());
-        if name != "email" && !name.starts_with("email_") {
+        if !is_author_attribute(&remap_attr_name(entry.name.data())) {
             return None;
         }
 
@@ -219,10 +221,10 @@ impl<'src> Attribute<'src> {
         }
 
         let checkpoint = parser.look_ahead_checkpoint();
-        let resolved = resolve_attribute_references(value, parser);
+        let marked = resolve_attribute_references(&mark_special_characters(value), parser);
         parser.roll_back_look_ahead(checkpoint);
 
-        Some(resolved)
+        Some(marked)
     }
 
     /// Return a [`Span`] describing the attribute name.
