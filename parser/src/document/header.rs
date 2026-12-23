@@ -3,7 +3,7 @@ use crate::{
     attributes::{Attrlist, AttrlistContext},
     blocks::metadata::{block_title_text, is_block_attrlist_body},
     content::{
-        Content, SubstitutionGroup, apply_reftext_subs, inline_builder, sanitize_title,
+        Content, SubstitutionGroup, SubstitutionStep, apply_reftext_subs, inline_builder, sanitize_title,
         substitute_attributes_in_reftext,
     },
     document::{
@@ -386,7 +386,23 @@ impl<'src> Header<'src> {
                     // header substitutions applied, as Asciidoctor stores it
                     // (`{doctitle}` keeps `*bold*` as typed); the section
                     // title is the fully substituted one.
-                    let doctitle_attr = doctitle_attribute_value(title_span, parser);
+                    //
+                    // As in Asciidoctor, the attribute already holds the
+                    // title line's text, with its references as they are
+                    // written, when those references are resolved. So one to
+                    // `{doctitle}` resolves to that text: `= T {doctitle}`
+                    // gives `T T {doctitle}`.
+                    if title_span.contains('{') {
+                        let as_written = doctitle_attribute_value(
+                            title_span,
+                            &SubstitutionGroup::Custom(vec![SubstitutionStep::SpecialCharacters]),
+                            parser,
+                        );
+                        parser.assign_doctitle(InterpretedValue::Value(as_written));
+                    }
+
+                    let doctitle_attr =
+                        doctitle_attribute_value(title_span, &SubstitutionGroup::Header, parser);
 
                     // The section title is not built here, but once the
                     // header has been read (see "Finalize the document
@@ -2168,7 +2184,10 @@ struct BuiltTitle<'src> {
 /// the title's source with only the header substitutions (special characters
 /// and attribute references) applied, mirroring Asciidoctor's
 /// `parse_document_header`, which stores `sub_attributes(sub_specialchars(…))`
-/// rather than the converted title.
+/// rather than the converted title. `group` is the header group for that
+/// value. The caller also asks for the text with the special characters
+/// replaced alone, which is what the attribute holds while the references are
+/// resolved.
 ///
 /// This build's diagnostics are discarded: Asciidoctor substitutes these
 /// attribute references with `attribute-missing` forced to `skip`, so it never
@@ -2176,12 +2195,16 @@ struct BuiltTitle<'src> {
 /// any missing reference on its own. (`drop` and `drop-line` are not forced to
 /// `skip` here, so under those modes a missing reference is dropped from this
 /// value too.)
-fn doctitle_attribute_value(location: Span<'_>, parser: &Parser) -> String {
+fn doctitle_attribute_value(
+    location: Span<'_>,
+    group: &SubstitutionGroup,
+    parser: &Parser,
+) -> String {
     let warnings_before_build = parser.substitution_warnings_len();
     let diagnostics_before_build = parser.builder_diagnostics_len();
 
     let tree = inline_builder::build_for_group(
-        &SubstitutionGroup::Header,
+        group,
         CowStr::from(location.data()),
         location,
         parser,
@@ -4152,11 +4175,6 @@ mod tests {
         // Asciidoctor puts back a `doctitle` that an entry below the title
         // line empties before it substitutes the title, so the entry makes no
         // difference to a title that references `{doctitle}`.
-        //
-        // Only that is compared, since the title itself is not Asciidoctor's
-        // (`T T T {doctitle}`): Asciidoctor resolves the reference once more
-        // in the `doctitle` attribute, which it assigns before substituting
-        // attribute references in it.
         let title = |source: &str| {
             Parser::default()
                 .parse(source)
@@ -4165,14 +4183,58 @@ mod tests {
                 .map(str::to_owned)
         };
 
-        let stands = title("= T {doctitle}\n\nbody");
+        for source in [
+            "= T {doctitle}\n\nbody",
+            "= T {doctitle}\n:doctitle:\n\nbody",
+            "= T {doctitle}\n:doctitle!:\n\nbody",
+        ] {
+            assert_eq!(title(source).as_deref(), Some("T T T {doctitle}"), "{source}");
+        }
+    }
 
-        for entry in [":doctitle:", ":doctitle!:"] {
+    #[test]
+    fn a_reference_to_doctitle_in_the_title_line_resolves_to_the_line_as_written() {
+        // Asciidoctor assigns the title line's text to `doctitle` before it
+        // resolves the attribute references in that text. (The title itself is
+        // substituted later, when `doctitle` has its final value.) Expected
+        // values are Asciidoctor 2.0.26's.
+        for (source, doctitle, title) in [
+            ("= T {doctitle}", "T T {doctitle}", "T T T {doctitle}"),
+            ("= {doctitle}", "{doctitle}", "{doctitle}"),
+            (
+                "= T & {doctitle}",
+                "T &amp; T &amp; {doctitle}",
+                "T &amp; T &amp; T &amp; {doctitle}",
+            ),
+            (
+                "= *b* {doctitle}",
+                "*b* *b* {doctitle}",
+                "<strong>b</strong> *b* *b* {doctitle}",
+            ),
+            (
+                ":y: 1\n= T {y} {doctitle}",
+                "T 1 T {y} {doctitle}",
+                "T 1 T 1 T {y} {doctitle}",
+            ),
+            // The counter in the text as written does not advance.
+            (
+                "= T {doctitle} {counter:n}",
+                "T T {doctitle} {counter:n} 1",
+                "T T T {doctitle} {counter:n} 1 2",
+            ),
+            // An empty `doctitle` above the line does not stand.
+            (":doctitle:\n= T {doctitle}", "T T {doctitle}", "T T T {doctitle}"),
+            // One with a value does, and the line is not read.
+            (":doctitle: D\n= T {doctitle}", "D", "D"),
+        ] {
+            let doc = Parser::default().parse(source);
+
             assert_eq!(
-                title(&format!("= T {{doctitle}}\n{entry}\n\nbody")),
-                stands,
-                "{entry}"
+                doc.attribute_value("doctitle"),
+                InterpretedValue::Value(doctitle),
+                "{source}"
             );
+            assert_eq!(doc.header().title(), Some(title), "{source}");
         }
     }
 
