@@ -1456,13 +1456,14 @@ fn resolved_metadata_line_block_style_is_discrete(
 ///
 /// This captures the purely syntactic acceptance rules shared by the lookahead
 /// ([`LeadingRun::scan`]) and the folding step ([`parse_document_metadata`]):
-/// the line must be bracket-delimited and its contents must not be empty. Both
-/// a block attribute list (`[#id]`, `[reftext=…]`, …) and a `[[id]]` /
-/// `[[id,reftext]]` block anchor are accepted, the anchor only when its ID is a
-/// valid XML name (as the block parser requires of any block anchor, and
-/// Asciidoctor's `BlockAnchorRx` of a block anchor above the document title).
-/// An empty `[[]]` anchor is not accepted, nor `[[1a]]`, nor a line whose
-/// contents cannot start an attribute list, such as `[ x]` or `[-x]`.
+/// the line must be bracket-delimited. Both a block attribute list (`[#id]`,
+/// `[reftext=…]`, …) and a `[[id]]` / `[[id,reftext]]` block anchor are
+/// accepted, the anchor only when its ID is a valid XML name (as the block
+/// parser requires of any block anchor, and Asciidoctor's `BlockAnchorRx` of a
+/// block anchor above the document title). The empty forms, `[]` and `[[]]`,
+/// are accepted too, as they are by Asciidoctor's `BlockAttributeListRx` and
+/// `BlockAnchorRx`. Neither `[[1a]]` is, nor a line whose contents cannot start
+/// an attribute list, such as `[ x]` or `[-x]`.
 pub(crate) fn is_document_metadata_line(line: Span<'_>) -> bool {
     if !(line.starts_with('[') && line.ends_with(']')) {
         return false;
@@ -1470,20 +1471,18 @@ pub(crate) fn is_document_metadata_line(line: Span<'_>) -> bool {
 
     let inner = line.slice(1..line.len() - 1);
 
-    if inner.is_empty() {
-        return false;
-    }
-
     // A `[[anchor]]` block anchor is document metadata when it names a valid
-    // anchor; the empty `[[]]` form is not (`inner` would be the two-character
-    // `[]`). Any other line that starts with `[[`, such as an inline anchor at
-    // the start of paragraph text (`[[id]]text[x]`), is not metadata at all:
-    // `[` cannot start an attribute list.
+    // anchor or nothing at all (`[[]]`). Any other line that starts with `[[`,
+    // such as an inline anchor at the start of paragraph text
+    // (`[[id]]text[x]`), is not metadata at all: `[` cannot start an attribute
+    // list.
     if inner.starts_with('[') {
-        return inner.ends_with(']')
-            && split_block_anchor(inner.slice(1..inner.len() - 1))
-                .0
-                .is_xml_name();
+        if !inner.ends_with(']') {
+            return false;
+        }
+
+        let anchor = inner.slice(1..inner.len() - 1);
+        return anchor.is_empty() || split_block_anchor(anchor).0.is_xml_name();
     }
 
     is_block_attrlist_body(inner.data())
@@ -1491,7 +1490,8 @@ pub(crate) fn is_document_metadata_line(line: Span<'_>) -> bool {
 
 /// Splits the text of a `[[id]]` / `[[id,reftext]]` block anchor, the text
 /// *between* its inner brackets, into the ID and the reftext, at the first
-/// comma.
+/// comma. Whitespace around the reftext is not part of it, as in the block
+/// parser.
 ///
 /// A comma in the final position leaves the whole span — trailing comma
 /// included — as the ID, which then fails XML-name validation, matching the
@@ -1500,7 +1500,12 @@ fn split_block_anchor(anchor: Span<'_>) -> (Span<'_>, Option<Span<'_>>) {
     match anchor.position(|c| c == ',') {
         Some(comma) if comma < anchor.len() - 1 => (
             anchor.slice(0..comma),
-            Some(anchor.slice(comma + 1..anchor.len())),
+            Some(
+                anchor
+                    .slice(comma + 1..anchor.len())
+                    .discard_whitespace()
+                    .trim_trailing_whitespace(),
+            ),
         ),
         _ => (anchor, None),
     }
@@ -1515,6 +1520,11 @@ fn split_block_anchor(anchor: Span<'_>) -> (Span<'_>, Option<Span<'_>>) {
 #[derive(Default)]
 struct DocumentMetadata {
     id: Option<String>,
+
+    /// Whether the line is an empty block anchor (`[[]]`), which takes away
+    /// the ID that a line above it gave.
+    clears_id: bool,
+
     separator: Option<String>,
     reftext: Option<String>,
     roles: Vec<String>,
@@ -1535,7 +1545,7 @@ impl DocumentMetadata {
     /// later line's `id`, `separator` and `reftext` replace those above it.
     /// Its roles add to theirs (see #821).
     fn absorb(&mut self, later: Self) {
-        if later.id.is_some() {
+        if later.id.is_some() || later.clears_id {
             self.id = later.id;
         }
         if later.separator.is_some() {
@@ -1570,8 +1580,20 @@ fn parse_document_metadata<'src>(
     // A `[[id]]` / `[[id,reftext]]` block anchor still has its inner brackets
     // (`is_document_metadata_line` has checked the closing one, and the ID).
     if inner.starts_with('[') {
-        let metadata = parse_document_metadata_anchor(inner.slice(1..inner.len() - 1), parser);
-        return (metadata, vec![]);
+        let anchor = inner.slice(1..inner.len() - 1);
+
+        // An empty one names nothing, which the block parser warns about too.
+        // In Asciidoctor it sets the `id` to nil.
+        if anchor.is_empty() {
+            let metadata = DocumentMetadata {
+                clears_id: true,
+                ..DocumentMetadata::default()
+            };
+            let warning = Warning::new(anchor, WarningKind::EmptyBlockAnchorName);
+            return (metadata, vec![warning]);
+        }
+
+        return (parse_document_metadata_anchor(anchor, parser), vec![]);
     }
 
     let MatchAndWarnings {
@@ -1584,6 +1606,7 @@ fn parse_document_metadata<'src>(
 
     let metadata = DocumentMetadata {
         id: attrlist.id().map(str::to_string),
+        clears_id: false,
         separator: attrlist
             .named_attribute("separator")
             .map(|attr| attr.value().to_string()),
@@ -1613,6 +1636,7 @@ fn parse_document_metadata_anchor(anchor: Span<'_>, parser: &Parser) -> Document
 
     DocumentMetadata {
         id: Some(id.data().to_string()),
+        clears_id: false,
         separator: None,
         reftext: reftext
             .map(|reftext| substitute_attributes_in_reftext(reftext, parser).to_string()),
@@ -7731,6 +7755,67 @@ mod tests {
         }
 
         #[test]
+        fn empty_attribute_list_or_anchor_above_title() {
+            // Asciidoctor's patterns for a block attribute list and a block
+            // anchor both accept the empty form, so the title below is the
+            // document's.
+            for (source, warnings) in [
+                ("[]\n= T\n\nbody <<#>>", vec![]),
+                ("[]\n\n// c\n= T\n\nbody <<#>>", vec![]),
+                (
+                    "[[]]\n= T\n\nbody <<#>>",
+                    vec![&WarningKind::EmptyBlockAnchorName],
+                ),
+                (
+                    "[]\n[[]]\n:x: 1\n= T\n\nbody <<#>>",
+                    vec![&WarningKind::EmptyBlockAnchorName],
+                ),
+            ] {
+                let doc = Parser::default().parse(source);
+
+                assert_eq!(doc.header().title(), Some("T"), "{source}");
+                assert_eq!(doc.id(), None, "{source}");
+                assert_eq!(
+                    rendered_paragraphs(&doc),
+                    [r##"body <a href="#">T</a>"##],
+                    "{source}"
+                );
+                assert_eq!(warning_kinds(&doc), warnings, "{source}");
+            }
+
+            // A header read this way is one for a conditional as well.
+            let doc = Parser::default().parse("[]\n= T\nJane Doe\n\nifdef::author[yes]");
+            assert_eq!(rendered_paragraphs(&doc), ["yes"]);
+
+            // Without a title below, the lines are left to the block parser.
+            let doc = Parser::default().parse("[]\npara");
+            assert_eq!(doc.header().title(), None);
+            assert_eq!(rendered_paragraphs(&doc), ["para"]);
+        }
+
+        #[test]
+        fn empty_lines_combine_with_the_run_above_title() {
+            // An empty attribute list changes nothing. An empty anchor takes
+            // away the ID from a line above it, but not its reftext, and gives
+            // way to an ID below it or in the title.
+            for (source, id, reftext) in [
+                ("[#a]\n[]\n= T", Some("a"), InterpretedValue::Unset),
+                ("[#a]\n[[]]\n= T", None, InterpretedValue::Unset),
+                ("[[]]\n[#a]\n= T", Some("a"), InterpretedValue::Unset),
+                ("[#a]\n[[]]\n= T [[z]]", Some("z"), InterpretedValue::Unset),
+                ("[[a,Ref]]\n[[]]\n= T", None, InterpretedValue::Value("Ref")),
+                // The space after the comma is not part of the reftext.
+                ("[[a, Ref]]\n= T", Some("a"), InterpretedValue::Value("Ref")),
+            ] {
+                let doc = Parser::default().parse(source);
+
+                assert_eq!(doc.header().title(), Some("T"), "{source}");
+                assert_eq!(doc.id(), id, "{source}");
+                assert_eq!(doc.attribute_value("reftext"), reftext, "{source}");
+            }
+        }
+
+        #[test]
         fn blank_line_between_metadata_and_title() {
             let doc = Parser::default().parse("[.role]\n\n= T\n\nbody");
             let header = doc.header();
@@ -8180,15 +8265,9 @@ mod tests {
     fn bracketed_line_that_is_not_a_separator_attribute_list() {
         // A `[...]` line above the title that isn't a well-formed block
         // attribute list carrying `separator` is not consumed as a separator.
-        // An empty block anchor (`[[]]`) and a leading-space form are
-        // both rejected, so the line terminates the header exactly as
-        // any other unrecognized line would.
-        let doc = Parser::default().parse("[[]]\n= Some Title: Subtitle");
-        let header = doc.header();
-
-        assert_eq!(header.title(), None);
-        assert_eq!(header.subtitle(), None);
-
+        // A leading-space form is rejected, so the line terminates the header
+        // exactly as any other unrecognized line would. (The empty forms, `[]`
+        // and `[[]]`, are well-formed: see `metadata_run_above_title`.)
         let doc = Parser::default().parse("[ separator=::]\n= Main Title:: Subtitle");
         let header = doc.header();
 
