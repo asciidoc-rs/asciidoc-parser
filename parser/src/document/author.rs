@@ -509,8 +509,11 @@ impl Author {
 
         let (name, own_raw_name) = read("author", Some(&self.name), Some(&self.raw_name));
 
-        let (firstname, raw_firstname) =
-            read("firstname", Some(&self.firstname), Some(&self.raw_firstname));
+        let (firstname, raw_firstname) = read(
+            "firstname",
+            Some(&self.firstname),
+            Some(&self.raw_firstname),
+        );
 
         let (middlename, raw_middlename) =
             read("middlename", self.middlename(), self.raw_middlename());

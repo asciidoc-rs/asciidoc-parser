@@ -34,8 +34,8 @@ use crate::{
         attribute_expansion::{AttributeExpansionBudget, DEFAULT_MAX_ATTRIBUTE_EXPANSION_SIZE},
         built_in_attrs::{
             built_in_attr, built_in_default_values, derived_backend_value,
-            inactive_safe_mode_flag_lock, is_derived_backend_value,
-            max_attribute_value_size_default, synthesized_attr, unset_falls_back_to_intrinsic,
+            inactive_safe_mode_flag_lock, is_character_replacement, is_derived_backend_value,
+            max_attribute_value_size_default, synthesized_attr, unset_reads_as_intrinsic,
             user_home_default,
         },
         is_datetime_attribute,
@@ -1463,7 +1463,7 @@ impl Parser {
     /// [unset]: https://docs.asciidoctor.org/asciidoc/latest/attributes/unset-attributes/
     pub(crate) fn effective_attribute(&self, name: &str) -> Option<&AttributeValue> {
         if let Some(av) = self.attribute_values.get(name) {
-            return Some(av);
+            return Some(unset_reads_as_intrinsic(name, av));
         }
 
         // `max-attribute-value-size` carries its `4096` default under every
@@ -1501,7 +1501,11 @@ impl Parser {
     /// `effective_attribute` so the attribute readers continue to see the
     /// inactive flags as absent.
     fn effective_attribute_for_write(&self, name: &str) -> Option<&AttributeValue> {
-        self.effective_attribute(name)
+        // An unset character replacement attribute reads as its built-in value,
+        // but it is the entry that unset it that carries any lock.
+        self.attribute_values
+            .get(name)
+            .or_else(|| self.effective_attribute(name))
             .or_else(|| inactive_safe_mode_flag_lock(name, &self.attribute_values))
     }
 
@@ -1532,6 +1536,10 @@ impl Parser {
     /// parser's configuration; for a parsed document's attributes use
     /// [`Document::is_attribute_set()`](Document::is_attribute_set).
     ///
+    /// A character replacement attribute (`sp`, `nbsp`, `amp`, …) always has a
+    /// value, and so is always set here. In a document, `ifdef::sp[]` finds
+    /// one only where the document or the API assigned it.
+    ///
     /// [document attribute]: https://docs.asciidoctor.org/asciidoc/latest/attributes/document-attributes/
     /// [unset]: https://docs.asciidoctor.org/asciidoc/latest/attributes/unset-attributes/
     pub fn is_attribute_set(&self, name: &str) -> bool {
@@ -1550,6 +1558,26 @@ impl Parser {
         self.effective_attribute(name)
             .map(|a| a.value != InterpretedValue::Unset)
             .unwrap_or_else(|| self.resolve_datetime_attribute(name).is_some())
+    }
+
+    /// Returns `true` if the attribute `name` is defined as far as a
+    /// conditional directive (`ifdef`, `ifndef`) is concerned.
+    ///
+    /// This is [`is_attribute_set`](Self::is_attribute_set), except for a
+    /// character replacement attribute (`sp`, `nbsp`, `amp`, …), which is
+    /// defined only where the document or the API set it. As in Asciidoctor,
+    /// one that nothing set has a value for a reference to it, but is not a
+    /// document attribute.
+    pub(crate) fn is_attribute_defined(&self, name: &str) -> bool {
+        if is_character_replacement(name) {
+            self.counter_values.borrow().contains_key(name)
+                || self
+                    .attribute_values
+                    .get(name)
+                    .is_some_and(|stored| stored.value != InterpretedValue::Unset)
+        } else {
+            self.is_attribute_set(name)
+        }
     }
 
     /// Returns the current `leveloffset` document attribute as a signed
@@ -2182,7 +2210,6 @@ impl Parser {
         } = options;
 
         let name = alias_attr_name(name.to_lowercase());
-        let value = unset_falls_back_to_intrinsic(&name, value);
         let attribute_value = AttributeValue {
             allowable_value: AllowableValue::Any,
             modification_context,
@@ -3336,7 +3363,7 @@ impl Parser {
             return false;
         }
 
-        let mut value = unset_falls_back_to_intrinsic(&attr_name, attr.value().clone());
+        let mut value = attr.value().clone();
 
         if let InterpretedValue::Set = value
             && let Some(default_value) = self.default_attribute_values.get(&attr_name)
@@ -3776,7 +3803,7 @@ impl Parser {
             return false;
         }
 
-        let mut value = unset_falls_back_to_intrinsic(&attr_name, attr.value().clone());
+        let mut value = attr.value().clone();
 
         // A relative `leveloffset` (`+N` / `-N`) accumulates on top of the
         // offset already in effect; resolve it to an absolute value so the
@@ -4056,14 +4083,19 @@ impl Parser {
         // The value to advance from: the private running state first (only
         // populated when it is in use), otherwise the current readable value of
         // the attribute (which, for an unlocked counter, already reflects the
-        // overlay).
+        // overlay). A character replacement attribute that nothing defined has
+        // no value to advance from, though a reference to it does.
         let current = if use_private_state {
             self.locked_counter_values.borrow().get(name).cloned()
         } else {
             None
         }
         .or_else(|| match &*self.attribute_value(name) {
-            InterpretedValue::Value(current) if !current.is_empty() => Some(current.clone()),
+            InterpretedValue::Value(current)
+                if !current.is_empty() && self.is_attribute_defined(name) =>
+            {
+                Some(current.clone())
+            }
             _ => None,
         });
 
@@ -5193,7 +5225,7 @@ mod tests {
 
         assert_eq!(rendered_paragraphs(&doc), ["a b", "c d"]);
 
-        let parser = Parser::default().with_intrinsic_attribute_bool(
+        let mut parser = Parser::default().with_intrinsic_attribute_bool(
             "nbsp",
             false,
             ModificationContext::ApiOnly,
@@ -5202,6 +5234,86 @@ mod tests {
             parser.attribute_value("nbsp"),
             InterpretedValue::Value("&#160;")
         );
+
+        // An unset through the API locks the attribute as any other does.
+        let doc = parser.parse(":nbsp: N\n\na{nbsp}b");
+        assert_eq!(rendered_paragraphs(&doc), ["a&#160;b"]);
+        assert_eq!(
+            doc.warnings().next().unwrap().kind,
+            WarningKind::AttributeValueIsLocked {
+                name: "nbsp".to_owned()
+            }
+        );
+    }
+
+    #[test]
+    fn character_replacement_attribute_is_not_defined_in_a_conditional() {
+        // Asciidoctor keeps these apart from the document's attributes, so a
+        // conditional finds one only where something set it (issue #1774, item
+        // 8). Expected values are Asciidoctor 2.0.26's.
+        for (above, name, defined) in [
+            ("", "sp", false),
+            ("", "nbsp", false),
+            ("", "AMP", false),
+            (":!sp:", "sp", false),
+            (":sp: X\n:sp!:", "sp", false),
+            (":sp: X", "sp", true),
+            (":sp:", "sp", true),
+            // Even where the value is the one it has anyway.
+            (":blank: {empty}", "blank", true),
+            (":x: {counter:sp}", "sp", true),
+            (":x: 1", "sp,x", true),
+            (":x: 1", "sp+x", false),
+        ] {
+            let source = format!("{above}\n\nifdef::{name}[]\nyes\nendif::[]\nifndef::{name}[no]");
+            let doc = Parser::default().parse(&source);
+
+            assert_eq!(
+                rendered_paragraphs(&doc).last().map(String::as_str),
+                Some(if defined { "yes" } else { "no" }),
+                "{source}"
+            );
+        }
+
+        // So an AsciiDoc table cell does not inherit one, and may define its
+        // own unless the document around it did.
+        for (above, expected) in [("", "aXb"), (":sp: Y", "aYb"), (":sp!:", "aXb")] {
+            let source = format!("{above}\n\n[cols=1a]\n|===\n|:sp: X\n\na{{sp}}b\n|===");
+            let doc = Parser::default().parse(&source);
+            assert!(format!("{doc:?}").contains(expected), "{source}");
+        }
+
+        // Nor is there a value for a counter of that name to go on from.
+        let doc = Parser::default().parse("{counter:sp} {counter:sp}\n\n:gt: 4\n\n{counter:gt}");
+        assert_eq!(rendered_paragraphs(&doc), ["1 2", "5"]);
+
+        // One set through the API is defined; one unset through it is not.
+        for (value, expected) in [(Some("&#160;"), "yes"), (None, "no")] {
+            let parser = Parser::default();
+            let mut parser = match value {
+                Some(value) => {
+                    parser.with_intrinsic_attribute("nbsp", value, ModificationContext::Anywhere)
+                }
+                None => parser.with_intrinsic_attribute_bool(
+                    "nbsp",
+                    false,
+                    ModificationContext::Anywhere,
+                ),
+            };
+
+            let doc = parser.parse("ifdef::nbsp[yes]\nifndef::nbsp[no]");
+            assert_eq!(rendered_paragraphs(&doc), [expected]);
+        }
+
+        // API callers read them as before.
+        let mut parser = Parser::default();
+        assert!(parser.is_attribute_set("sp"));
+        assert!(parser.has_attribute("sp"));
+
+        let doc = parser.parse(":sp: X\n:sp!:\n\nx");
+        assert!(doc.is_attribute_set("sp"));
+        assert!(doc.has_attribute("sp"));
+        assert_eq!(doc.attribute_value("sp"), InterpretedValue::Value(" "));
     }
 
     #[test]

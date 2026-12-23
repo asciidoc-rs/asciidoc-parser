@@ -3,8 +3,8 @@ use crate::{
     attributes::{Attrlist, AttrlistContext},
     blocks::metadata::{block_title_text, is_block_attrlist_body},
     content::{
-        Content, SubstitutionGroup, SubstitutionStep, apply_reftext_subs, inline_builder, sanitize_title,
-        substitute_attributes_in_reftext,
+        Content, SubstitutionGroup, SubstitutionStep, apply_reftext_subs, inline_builder,
+        sanitize_title, substitute_attributes_in_reftext,
     },
     document::{
         Attribute, Author, AuthorLine, InterpretedValue, RefType, RevisionLine,
@@ -1084,8 +1084,8 @@ impl<'src> Header<'src> {
     /// [`name`](Author::name) is the value of the `author` attribute, its
     /// [`firstname`](Author::firstname) that of `firstname`, and so on, and any
     /// other author has the values of `author_N`, `firstname_N`, …. So an
-    /// attribute entry that changes one of these attributes shows here too, even
-    /// where it leaves the parts of a name out of step with the name. In
+    /// attribute entry that changes one of these attributes shows here too,
+    /// even where it leaves the parts of a name out of step with the name. In
     ///
     /// ```asciidoc
     /// = Title
@@ -4348,7 +4348,11 @@ mod tests {
             "= T {doctitle}\n:doctitle:\n\nbody",
             "= T {doctitle}\n:doctitle!:\n\nbody",
         ] {
-            assert_eq!(title(source).as_deref(), Some("T T T {doctitle}"), "{source}");
+            assert_eq!(
+                title(source).as_deref(),
+                Some("T T T {doctitle}"),
+                "{source}"
+            );
         }
     }
 
@@ -4383,7 +4387,11 @@ mod tests {
                 "T T T {doctitle} {counter:n} 1 2",
             ),
             // An empty `doctitle` above the line does not stand.
-            (":doctitle:\n= T {doctitle}", "T T {doctitle}", "T T T {doctitle}"),
+            (
+                ":doctitle:\n= T {doctitle}",
+                "T T {doctitle}",
+                "T T T {doctitle}",
+            ),
             // One with a value does, and the line is not read.
             (":doctitle: D\n= T {doctitle}", "D", "D"),
         ] {

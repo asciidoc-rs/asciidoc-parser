@@ -12,7 +12,7 @@ pub(crate) use attribute_value::{AllowableValue, AttributeValue};
 pub use attribute_value::{IntrinsicAttributeOptions, ModificationContext};
 
 mod built_in_attrs;
-pub(crate) use built_in_attrs::{built_in_attr, built_in_attrs_iter};
+pub(crate) use built_in_attrs::{built_in_attr, built_in_attrs_iter, is_character_replacement};
 
 mod docinfo_file_handler;
 pub use docinfo_file_handler::{DocinfoContext, DocinfoFileHandler};

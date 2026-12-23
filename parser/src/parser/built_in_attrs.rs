@@ -410,7 +410,8 @@ pub(super) fn built_in_default_values() -> Arc<HashMap<String, String>> {
 /// As in Asciidoctor, a document may redefine any of them, and one that is
 /// unset still resolves to its value here: Asciidoctor falls back to
 /// `INTRINSIC_ATTRIBUTES` for a reference to a name the document does not
-/// define (see [`unset_falls_back_to_intrinsic`]).
+/// define (see [`unset_reads_as_intrinsic`]). Nor are they defined as far as a
+/// conditional directive is concerned (see [`is_character_replacement`]).
 const CHARACTER_REPLACEMENT_ATTRS: &[(&str, &str)] = &[
     // `blank` is an alias for `empty` for those who find this terminology
     // clearer.
@@ -448,31 +449,32 @@ const CHARACTER_REPLACEMENT_ATTRS: &[(&str, &str)] = &[
     ("pp", "&#43;&#43;"),
 ];
 
-/// Returns the built-in value of the character replacement attribute `name`
-/// (`sp`, `nbsp`, `gt`, ...), or `None` when `name` is not one.
-fn character_replacement_value(name: &str) -> Option<&'static str> {
+/// Returns `true` if `name` is one of the character replacement attributes
+/// (`sp`, `nbsp`, `gt`, ...).
+///
+/// A document or the API can define one, but until then it only has a value to
+/// give a reference: `ifdef::sp[]` finds no attribute of that name.
+pub(crate) fn is_character_replacement(name: &str) -> bool {
     CHARACTER_REPLACEMENT_ATTRS
         .iter()
-        .find(|(attr, _)| *attr == name)
-        .map(|(_, value)| *value)
+        .any(|(attr, _)| *attr == name)
 }
 
-/// Returns the value to store when `name` is assigned `value`.
+/// Returns what a reference to the attribute `name` reads, given the value
+/// `stored` for it.
 ///
-/// Unsetting a character replacement attribute stores its built-in value
-/// instead: Asciidoctor resolves a reference to an attribute the document does
-/// not define from its `INTRINSIC_ATTRIBUTES` table, so `{sp}` still reads as
-/// a space after `:!sp:`. Every other assignment is stored as given.
-pub(crate) fn unset_falls_back_to_intrinsic(
+/// For a character replacement attribute that has been unset, that is its
+/// built-in value: Asciidoctor resolves a reference to an attribute the
+/// document does not define from its `INTRINSIC_ATTRIBUTES` table, so `{sp}`
+/// still reads as a space after `:!sp:`. In every other case it is `stored`.
+pub(crate) fn unset_reads_as_intrinsic<'a>(
     name: &str,
-    value: InterpretedValue,
-) -> InterpretedValue {
-    match value {
-        InterpretedValue::Unset => character_replacement_value(name)
-            .map_or(InterpretedValue::Unset, |v| {
-                InterpretedValue::Value(v.into())
-            }),
-        value => value,
+    stored: &'a AttributeValue,
+) -> &'a AttributeValue {
+    if stored.value == InterpretedValue::Unset && is_character_replacement(name) {
+        built_in_attr(name).unwrap_or(stored)
+    } else {
+        stored
     }
 }
 
