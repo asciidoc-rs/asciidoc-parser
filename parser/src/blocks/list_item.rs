@@ -473,6 +473,10 @@ impl<'src> ListItem<'src> {
         // reads all of them into this item; see `literal_run_end`.
         let mut literal_run_end_offset = 0;
 
+        // The same, if a blank line rather than a list continuation is above
+        // that paragraph.
+        let mut blank_offset_literal_run_end = 0;
+
         // `true` if the previous line was a blank line that this item reads
         // past.
         let mut directly_below_blank_line = false;
@@ -615,15 +619,24 @@ impl<'src> ListItem<'src> {
                     next = after_blanks;
                     next_block_must_be_indented = true;
                     continue;
-                } else if let Some(new_item_marker) = ListItemMarker::parse(after_blanks, parser)
-                    && !marker.is_match_for(&new_item_marker.item)
-                    && !parent_list_markers
+                }
+
+                let continues_item = match ListItemMarker::parse(after_blanks, parser) {
+                    // A marker that isn't used by any list in the hierarchy yet
+                    // starts a list that is nested in this item (matching
+                    // Asciidoctor).
+                    Some(new_item_marker) => !list_markers_including_peer
                         .iter()
-                        .any(|parent| parent.is_match_for(&new_item_marker.item))
-                {
-                    // The blank lines are followed by a marker that isn't used
-                    // by any list in the hierarchy yet, so it starts a list
-                    // that is nested in this item (matching Asciidoctor).
+                        .any(|marker| marker.is_match_for(&new_item_marker.item)),
+
+                    // An indented line starts a literal paragraph, which
+                    // belongs to the innermost item above it: Asciidoctor's
+                    // `read_lines_for_list_item` reads it into each enclosing
+                    // item, and then into this one (issue #1806).
+                    None => after_blanks.starts_with([' ', '\t']),
+                };
+
+                if continues_item {
                     next = after_blanks;
                     next_block_must_be_indented = true;
                     continue;
@@ -642,16 +655,22 @@ impl<'src> ListItem<'src> {
                     next = next.discard_empty_lines();
                     next_block_must_be_indented = true;
                     continue;
-                } else if blocks.len() > 1 {
+                } else if blocks.len() > 1
+                    && !(next.byte_offset() == blank_offset_literal_run_end
+                        && after_blanks.take_normalized_line().item.data() == "+")
+                {
                     // Item already has content beyond principal text (e.g.,
                     // continuation-attached blocks or nested lists). Consume
                     // all blank lines at this level.
-                    next = next.discard_empty_lines();
+                    next = after_blanks;
                     break;
                 } else {
-                    // Item has only principal text. Consume one blank line
-                    // per level to support ancestor list continuation, where
-                    // each blank line signals moving up one nesting level.
+                    // Item has only principal text, or a list continuation
+                    // follows a literal paragraph offset by blank lines (which
+                    // goes where it would without that paragraph). Consume one
+                    // blank line per level to support ancestor list
+                    // continuation, where each blank line signals moving up
+                    // one nesting level.
                     next = next_line_mi.after;
                     break;
                 }
@@ -1144,6 +1163,10 @@ impl<'src> ListItem<'src> {
             {
                 literal_run_end_offset =
                     literal_run_end(metadata.item.block_start, &marker, parser);
+
+                if below_blank_line {
+                    blank_offset_literal_run_end = literal_run_end_offset;
+                }
             }
 
             // A list item does not terminate if subsequent blocks are indented
