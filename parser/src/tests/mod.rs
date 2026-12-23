@@ -15,6 +15,7 @@ mod crlf_line_endings;
 mod document_reftext;
 mod document_title;
 mod dyn_is_block;
+mod escaped_bracket;
 pub(crate) mod fixtures;
 mod hash;
 mod inline_anchor_catalog;

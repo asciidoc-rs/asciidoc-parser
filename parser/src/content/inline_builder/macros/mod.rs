@@ -985,6 +985,10 @@ pub(super) fn macro_text_children<'src>(
 /// borrowing `'src` where a rebuilt value would have had to own its
 /// bytes.
 ///
+/// A **rendered** construct in the range is one placeholder in `raw_text`, so a
+/// pair *inside* it (`link:x[*a\]b*]`) is not among those the scan finds;
+/// [`unescape_brackets_within`] drops its backslash from the emitted node.
+///
 /// Shared with the footnote family — whose content is *always* structured
 /// children, so it has no one-`Text` fast path to take the unescape through —
 /// so the two cannot drift on it.
@@ -998,6 +1002,7 @@ pub(in crate::content::inline_builder) fn emit_range_unescaping_brackets<'src>(
     slicer: &mut LevelSlicer<'src>,
     out: &mut Vec<InlineNode<'src>>,
 ) {
+    let first_emitted = out.len();
     let mut cursor = range.start;
 
     for (offset, _) in raw_text.match_indices("\\]") {
@@ -1007,6 +1012,111 @@ pub(in crate::content::inline_builder) fn emit_range_unescaping_brackets<'src>(
     }
 
     slicer.emit_range(nodes, pieces, cursor..range.end, out);
+
+    for node in out.iter_mut().skip(first_emitted) {
+        unescape_brackets_within(node);
+    }
+}
+
+/// Drops the backslash of each escaped closing bracket (`\]`) in the text a
+/// rendered construct **encloses**, for a construct standing inside a macro's
+/// own brackets.
+///
+/// Asciidoctor replaces `\]` with `]` in the whole bracketed text, and by then
+/// that text holds the *rendered* markup of any formatting in it, so the
+/// replacement reaches the formatted text too (`link:x[*a\]b*]` shows
+/// `<strong>a]b</strong>`). Here the construct is a node, so the replacement
+/// goes to its children.
+///
+/// What it leaves alone is what Asciidoctor's own text holds only a
+/// placeholder for: a passthrough or a STEM expression, whether it is a leaf
+/// or the span an attribute list on a passthrough makes
+/// ([`Styled::passthrough`](crate::inlines::Styled)).
+///
+/// `node` itself being a [`Text`](InlineNode::Text) changes nothing: a run
+/// directly in the bracket has had its pairs replaced by the caller, and a
+/// second replacement would take a backslash the author kept (`\\]`).
+pub(in crate::content::inline_builder) fn unescape_brackets_within(node: &mut InlineNode<'_>) {
+    let Some(children) = enclosed_children(node) else {
+        return;
+    };
+
+    // Walked from the end, because a pair can be astride two adjacent runs (an
+    // expanded attribute value ending in the backslash), and what decides
+    // whether a run's last backslash goes is the run after it.
+    let mut before_bracket = false;
+
+    for child in children.iter_mut().rev() {
+        let InlineNode::Text { value, .. } = child else {
+            unescape_brackets_within(child);
+            before_bracket = false;
+            continue;
+        };
+
+        let opens_with_bracket = value.starts_with(']');
+
+        if before_bracket && let Some(kept) = value.strip_suffix('\\') {
+            *value = CowStr::from(kept.to_string());
+        }
+
+        if value.contains("\\]") {
+            *value = CowStr::from(value.replace("\\]", "]"));
+        }
+
+        before_bracket = opens_with_bracket;
+    }
+}
+
+/// Replaces each line break in the text a rendered construct encloses with a
+/// space, for a construct standing in a macro text that is read as an attribute
+/// list.
+///
+/// Asciidoctor joins the lines of such a text before it parses the list, when
+/// the construct is already markup in it, so `image:x.png[*a\nb*]` has the alt
+/// text `<strong>a b</strong>`. A text that is *not* read as a list keeps its
+/// line breaks, which is why this is apart from [`unescape_brackets_within`];
+/// it leaves the same placeholders alone.
+pub(in crate::content::inline_builder) fn join_lines_within(node: &mut InlineNode<'_>) {
+    for child in enclosed_children(node).into_iter().flatten() {
+        match child {
+            InlineNode::Text { value, .. } if value.contains('\n') => {
+                *value = CowStr::from(value.replace('\n', " "));
+            }
+
+            other => join_lines_within(other),
+        }
+    }
+}
+
+/// The text a rendered construct encloses, as nodes, or `None` for one that
+/// encloses none or that Asciidoctor's own text holds only a placeholder for
+/// (see [`unescape_brackets_within`]).
+fn enclosed_children<'a, 'src>(
+    node: &'a mut InlineNode<'src>,
+) -> Option<&'a mut Vec<InlineNode<'src>>> {
+    match node {
+        InlineNode::Styled(styled) if styled.passthrough.is_none() => Some(&mut styled.children),
+        InlineNode::Ref(reference) => Some(&mut reference.children),
+        InlineNode::IndexTerm(term) => Some(&mut term.children),
+        _ => None,
+    }
+}
+
+/// Replaces each escaped closing bracket (`\]`) in a macro's bracketed text
+/// with the bracket, as Asciidoctor does **before** it parses that text as an
+/// attribute list — so the replacement reaches the positional and the named
+/// values alike, quoted or not.
+///
+/// It must run on the whole text rather than on each piece of it, because a
+/// pair can be astride two pieces (see [`emit_range_unescaping_brackets`]), and
+/// only once the text is no longer addressed by match-string offsets, since it
+/// shortens the text.
+pub(super) fn unescape_brackets(text: String) -> String {
+    if text.contains("\\]") {
+        text.replace("\\]", "]")
+    } else {
+        text
+    }
 }
 
 /// Rewrites the **opaque** pieces inside one computed text's own match-string
@@ -1031,6 +1141,9 @@ pub(in crate::content::inline_builder) fn emit_range_unescaping_brackets<'src>(
 /// value's own bytes might. Which node an occurrence stands for is recovered
 /// by *position*, exactly as for [`tokened_bracket`](image::tokened_bracket):
 /// the Nth occurrence, scanned left to right, is `carried[N]`.
+///
+/// The text comes back with each escaped closing bracket (`\]`) replaced by the
+/// bracket, exactly as [`tokened_bracket`](image::tokened_bracket)'s does.
 ///
 /// [`Attrlist::parse`]: crate::attributes::Attrlist::parse
 pub(super) fn tokened_text<'src>(
@@ -1070,8 +1183,12 @@ pub(super) fn tokened_text<'src>(
 
         match opaque {
             Some(node) => {
+                let mut node = node.clone();
+                unescape_brackets_within(&mut node);
+                join_lines_within(&mut node);
+
                 tokened.push_str(MASKED_PIECE_PLACEHOLDER);
-                carried.push(node.clone());
+                carried.push(node);
             }
 
             // A piece that keeps its own bytes has them **escaped** on the way
@@ -1090,10 +1207,10 @@ pub(super) fn tokened_text<'src>(
     // the piece-by-piece copy above — but still escaped, so every consumer can
     // unescape unconditionally.
     if carried.is_empty() {
-        return (escape_masked_piece_bytes(text).into_owned(), carried);
+        tokened = escape_masked_piece_bytes(text).into_owned();
     }
 
-    (tokened, carried)
+    (unescape_brackets(tokened), carried)
 }
 
 /// Rebuilds a computed value a family reads as a **string** — an `xref`'s
@@ -1116,6 +1233,9 @@ pub(super) fn tokened_text<'src>(
 ///   asked for, and the delimiters have no business in a class name;
 /// - every other node contributes its **source span**, so `role=*hl*` yields
 ///   `*hl*` rather than the `<strong>hl</strong>` the Quotes step made of it.
+///   An escaped closing bracket in it (`role=*h\]l*`) is still the enclosing
+///   macro's syntax, so its backslash goes, as it does everywhere else in the
+///   brackets.
 ///
 /// Attribute references and special characters are untouched by either rule —
 /// they are resolved before this value is read (`role={rolename}` still
@@ -1160,7 +1280,7 @@ pub(super) fn untranslated_value(text: &str, carried: &[InlineNode<'_>]) -> Stri
 
         match node {
             InlineNode::Raw { value, .. } => out.push_str(value.as_ref()),
-            other => out.push_str(other.span().data()),
+            other => out.push_str(&other.span().data().replace("\\]", "]")),
         }
 
         rest = rest

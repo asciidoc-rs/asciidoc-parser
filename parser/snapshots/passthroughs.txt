@@ -327,7 +327,7 @@
 "link:https://example.org[T,title=++a++,role=++b++]"	"<a href=\"https://example.org\" class=\"b\" title=\"a\">T</a>"
 "link:https://example.org[T,title=stem:[x]]"	"<a href=\"https://example.org\" title=\"\\$x\\$\">T</a>"
 "link:https://example.org[T,window=++_blank++]"	"<a href=\"https://example.org\" target=\"_blank\">T</a>"
-"link:https://example.org[T\\]x ++a++,role=hl]"	"<a href=\"https://example.org\" class=\"hl\">T\\]x a</a>"
+"link:https://example.org[T\\]x ++a++,role=hl]"	"<a href=\"https://example.org\" class=\"hl\">T]x a</a>"
 "link:https://example.org[Text ++<b>x</b>++,role=hl]"	"<a href=\"https://example.org\" class=\"hl\">Text &lt;b&gt;x&lt;/b&gt;</a>"
 "link:https://example.org[a &amp; ++b++,role=hl]"	"<a href=\"https://example.org\" class=\"hl\">a &amp; b</a>"
 "link:https://example.org[a ++&++ b,role=hl]"	"<a href=\"https://example.org\" class=\"hl\">a &amp; b</a>"
