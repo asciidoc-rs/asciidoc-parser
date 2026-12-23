@@ -243,9 +243,9 @@ impl<'src> Header<'src> {
                 // rendered markup is stripped before
                 // partitioning so it does not leak into
                 // `firstname`/`middlename`/`lastname`, while the `author` value
-                // keeps the rendered markup. Any other value is partitioned
-                // from its raw form, and the substitutions are applied to the
-                // parts (see `Author::parse_from_entry`).
+                // keeps the rendered markup. The same goes for markup that
+                // comes from an attribute reference (see
+                // `Author::parse_from_entry`).
                 //
                 // An entry in the header of an AsciiDoc table cell that the
                 // cell's lock on an inherited `author` is about to reject (see
@@ -4492,6 +4492,126 @@ mod tests {
             doc.attribute_value("author"),
             InterpretedValue::Value("Jane &amp; Co &lt;jane@example.com&gt;")
         );
+    }
+
+    #[test]
+    fn author_entry_takes_only_an_address_as_its_email() {
+        // Text in brackets that is no email address is part of the name
+        // (#1781). The expected values are Asciidoctor's.
+        let parts = |entry: &str| {
+            body_text(&format!(
+                "= T\n:org: Acme\n:author: {entry}\n\n{{author}} / {{firstname}} / {{middlename}} / {{lastname}} / {{email}}"
+            ))
+        };
+
+        assert_eq!(
+            parts("Jane Doe <Acme Corp>"),
+            "Jane Doe &lt;Acme Corp&gt; / Jane / Doe / &lt;Acme Corp&gt; / {email}"
+        );
+        assert_eq!(
+            parts("Jane Q Public Doe <Acme Corp>"),
+            "Jane Q Public Doe &lt;Acme Corp&gt; / Jane / Q / Public Doe &lt;Acme Corp&gt; / {email}"
+        );
+        assert_eq!(
+            parts("Jane <{org}>"),
+            "Jane &lt;Acme&gt; / Jane / {middlename} / &lt;Acme&gt; / {email}"
+        );
+
+        for text in [
+            "https://example.org",
+            "https://example.org/@jane",
+            "mailto:jd@example.com",
+            "@jane",
+            "jane@",
+            "@jane@example.org",
+            "a b@example.org",
+            "{nope}",
+        ] {
+            let doc = Parser::default().parse(&format!("= T\n:author: Jane Doe <{text}>"));
+            let author = &doc.authors()[0];
+            assert_eq!(author.raw_name(), format!("Jane Doe <{text}>"));
+            assert_eq!(author.name(), format!("Jane Doe &lt;{text}&gt;"));
+            assert_eq!(author.email(), None);
+        }
+
+        // An address is still taken, whatever the length of the name.
+        for name in ["Jane", "Jane Q Doe", "Jane Q Public Doe"] {
+            let doc = Parser::default().parse(&format!("= T\n:author: {name} <a&b@example.com>"));
+            let author = &doc.authors()[0];
+            assert_eq!(author.name(), name);
+            assert_eq!(author.email(), Some("a&amp;b@example.com"));
+        }
+
+        // The author line is not limited to addresses, as in Asciidoctor.
+        let doc = Parser::default().parse("= T\nJane Doe <Acme Corp>");
+        assert_eq!(doc.authors()[0].email(), Some("Acme Corp"));
+    }
+
+    #[test]
+    fn author_entry_name_parts_leave_out_tags_from_a_reference() {
+        // The value of a reference to a `pass:` attribute is inserted as it is.
+        // Its tags stay in `author`, and are stripped from the name parts. The
+        // expected values are Asciidoctor's.
+        let parts = |entry: &str| {
+            body_text(&format!(
+                "= T\n:b: pass:[<b>Bo</b>]\n:link: pass:[<a href=\"u\">Li Nk</a>]\n:author: {entry}\n\n{{author}} / {{firstname}} / {{middlename}} / {{lastname}} / {{authorinitials}}"
+            ))
+        };
+
+        assert_eq!(
+            parts("{b}"),
+            "<b>Bo</b> / Bo / {middlename} / {lastname} / B"
+        );
+        assert_eq!(
+            parts("Jane {b}"),
+            "Jane <b>Bo</b> / Jane / {middlename} / Bo / JB"
+        );
+        assert_eq!(
+            parts("Jane Q {b} Doe"),
+            "Jane Q <b>Bo</b> Doe / Jane / Q / Bo Doe / JQB"
+        );
+        assert_eq!(
+            parts("{link} Doe"),
+            "<a href=\"u\">Li Nk</a> Doe / Li / Nk / Doe / LND"
+        );
+
+        // Only the reference's tags are stripped. Those written in the entry
+        // are text, and stay escaped.
+        assert_eq!(
+            parts("{b} <script>x</script>"),
+            "<b>Bo</b> &lt;script&gt;x&lt;/script&gt; / Bo / {middlename} / &lt;script&gt;x&lt;/script&gt; / B&"
+        );
+        assert_eq!(
+            parts("{b} & <i>x</i> Roe"),
+            "<b>Bo</b> &amp; &lt;i&gt;x&lt;/i&gt; Roe / Bo / &amp; / &lt;i&gt;x&lt;/i&gt; Roe / B&&"
+        );
+
+        let doc =
+            Parser::default().parse("= T\n:b: pass:[<b>Bo</b>]\n:author: {b} & <i>x</i> <b@e.org>");
+        let author = &doc.authors()[0];
+        assert_eq!(author.name(), "<b>Bo</b> &amp; &lt;i&gt;x&lt;/i&gt;");
+        assert_eq!(author.raw_name(), "<b>Bo</b> & <i>x</i>");
+        assert_eq!(author.raw_firstname(), "Bo");
+        assert_eq!(author.raw_middlename(), Some("&"));
+        assert_eq!(author.raw_lastname(), Some("<i>x</i>"));
+        assert_eq!(author.email(), Some("b@e.org"));
+    }
+
+    #[test]
+    fn author_entry_cannot_smuggle_markup_through_a_placeholder() {
+        // `partition_entry` stands in noncharacters for special characters. One
+        // that the document contains comes out escaped, not as markup.
+        let doc = Parser::default().parse("= T\n:author: Jane \u{fdd0}b\u{fdd1}\u{fdd2}");
+        let author = &doc.authors()[0];
+        assert_eq!(author.name(), "Jane &lt;b&gt;&amp;");
+        assert_eq!(author.lastname(), Some("&lt;b&gt;&amp;"));
+    }
+
+    #[test]
+    fn author_entry_with_an_unresolved_reference_warns_once() {
+        let doc =
+            Parser::default().parse("= T\n:attribute-missing: warn\n:author: Jane {nope} <Acme>");
+        assert_eq!(doc.warnings().count(), 1);
     }
 
     #[test]
