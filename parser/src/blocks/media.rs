@@ -1379,6 +1379,11 @@ mod tests {
                 ("[One]\n[,]", "", "a b"),
                 ("[One]\n[]", "", "One"),
                 ("[One]\n[{empty}]", "", "One"),
+                // An entry with the value `None` is ignored but still counts
+                // as an entry.
+                ("[One]\n[,width=None]", "", "a b"),
+                ("[One]\n[{empty},alt=None]", "", "a b"),
+                ("[One]\n[width=None]", "", "One"),
             ]);
         }
 

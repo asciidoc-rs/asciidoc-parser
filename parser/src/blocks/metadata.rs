@@ -473,11 +473,9 @@ impl<'src> BlockMetadata<'src> {
                     if let Some(text) = attr.without_shorthand() {
                         first_positional = Some(text);
                     }
-                } else if blank_positions.contains(&1)
-                    && (blank_positions.len() > 1 || attrlist_item.attributes().next().is_some())
-                {
-                    // A blank first entry clears it, unless the line has no
-                    // entries at all (`[]`).
+                } else if blank_positions.contains(&1) {
+                    // A blank first entry clears it. A line with no entries at
+                    // all (`[]`) has no blank one.
                     first_positional = None;
                 }
 
