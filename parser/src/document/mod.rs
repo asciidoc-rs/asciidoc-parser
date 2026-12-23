@@ -9,7 +9,9 @@ pub use attribute_inlines::AttributeInlines;
 
 mod author;
 pub use author::Author;
-pub(crate) use author::{set_author_metadata, set_author_metadata_with};
+pub(crate) use author::{
+    resolve_attribute_references, set_author_metadata, set_author_metadata_with,
+};
 
 mod author_line;
 pub use author_line::{AuthorLine, Authors};
