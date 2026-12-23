@@ -5791,6 +5791,61 @@ mod tests {
             };
             assert_eq!(paragraph.content().rendered(), "Letter C.");
         }
+
+        // A section is numbered before its body is parsed, so an entry in the
+        // body affects only what follows it. This is a deliberate difference
+        // (issue #1775, item 1): Asciidoctor 2.0.26 numbers a section after
+        // parsing its body, so the entry reaches back to the section it is
+        // written in, and is used up there.
+        #[test]
+        fn entry_in_an_appendix_letters_the_next_one() {
+            // Asciidoctor: `Appendix D`, `D.1`, `Appendix E`.
+            for input in [
+                ":sectnums:\n\n[appendix]\n== One\n:appendix-number: C\n\n=== Sub\n\n[appendix]\n== Two\n",
+                ":sectnums:\n\n[appendix]\n== One\n\n=== Sub\n\n:appendix-number: C\n\n[appendix]\n== Two\n",
+            ] {
+                let doc = Parser::default().parse(input);
+                let sections = all_sections(&doc);
+
+                let caps: Vec<Option<&str>> = sections.iter().map(|s| s.caption()).collect();
+                assert_eq!(caps, vec![Some("Appendix A: "), None, Some("Appendix D: ")]);
+
+                let nums: Vec<Option<String>> = sections
+                    .iter()
+                    .map(|s| s.section_number().map(|n| n.to_string()))
+                    .collect();
+                assert_eq!(
+                    nums,
+                    vec![
+                        Some("A".to_owned()),
+                        Some("A.1".to_owned()),
+                        Some("D".to_owned())
+                    ]
+                );
+            }
+
+            // The `appendix-caption` label is read at the same point.
+            // Asciidoctor: `App A: `, `App B: `.
+            let doc = Parser::default().parse(
+                "[appendix]\n== One\n:appendix-caption: App\n\ntext\n\n[appendix]\n== Two\n",
+            );
+            let caps: Vec<Option<&str>> = all_sections(&doc).iter().map(|s| s.caption()).collect();
+            assert_eq!(caps, vec![Some("Appendix A: "), Some("App B: ")]);
+        }
+
+        #[test]
+        fn chapter_number_entry_in_a_chapter_numbers_the_next_one() {
+            // Asciidoctor: `6`, `7`.
+            let doc = Parser::default().parse(
+                "= Book\n:doctype: book\n:sectnums:\n\n== One\n:chapter-number: 5\n\ntext\n\n== Two\n",
+            );
+
+            let nums: Vec<Option<String>> = all_sections(&doc)
+                .iter()
+                .map(|s| s.section_number().map(|n| n.to_string()))
+                .collect();
+            assert_eq!(nums, vec![Some("1".to_owned()), Some("6".to_owned())]);
+        }
     }
 
     mod discrete_headings {
