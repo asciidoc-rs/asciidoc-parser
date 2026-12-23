@@ -62,6 +62,8 @@ pub use list_item::ListItem;
 mod list_item_marker;
 pub use list_item_marker::ListItemMarker;
 
+pub(crate) mod macro_attrlist;
+
 mod media;
 pub use media::{MediaBlock, MediaType};
 

@@ -653,6 +653,10 @@ impl<'a> TitlePass<'a> {
                     let levels = toc
                         .macro_attrlist()
                         .named_attribute("levels")
+                        .or_else(|| {
+                            toc.attrlist()
+                                .and_then(|attrlist| attrlist.named_attribute("levels"))
+                        })
                         .map_or(scope.toc.levels, |levels| levels_from_value(levels.value()));
 
                     self.convert_outline(scope.blocks, levels);
