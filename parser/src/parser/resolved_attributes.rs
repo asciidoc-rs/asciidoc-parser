@@ -9,8 +9,8 @@ use crate::{
     SafeMode,
     document::{InterpretedValue, TocMode},
     parser::{
-        AllowableValue, AttrMap, AttributeValue, DatetimeContext, DatetimeInputs,
-        ModificationContext, ReferenceTime,
+        AttrMap, AttributeValue, DatetimeContext, DatetimeInputs, ModificationContext,
+        ReferenceTime,
         built_in_attrs::{
             built_in_attr, derived_backend_value, max_attribute_value_size_default,
             synthesized_attr, user_home_default,
@@ -211,7 +211,6 @@ impl ResolvedAttributes {
         }
 
         let derived = |value: &str| AttributeValue {
-            allowable_value: AllowableValue::Any,
             modification_context: ModificationContext::ApiOnly,
             silent_when_locked: false,
             value: InterpretedValue::Value(value.to_string()),
@@ -513,14 +512,11 @@ mod tests {
     use crate::{
         SafeMode,
         document::InterpretedValue,
-        parser::{
-            AllowableValue, AttrMap, AttributeValue, ModificationContext, ResolvedAttributes,
-        },
+        parser::{AttrMap, AttributeValue, ModificationContext, ResolvedAttributes},
     };
 
     fn attr(value: InterpretedValue) -> AttributeValue {
         AttributeValue {
-            allowable_value: AllowableValue::Any,
             modification_context: ModificationContext::Anywhere,
             silent_when_locked: false,
             value,
@@ -794,9 +790,7 @@ mod tests {
         use crate::{
             SafeMode,
             document::InterpretedValue,
-            parser::{
-                AllowableValue, AttrMap, AttributeValue, ModificationContext, ResolvedAttributes,
-            },
+            parser::{AttrMap, AttributeValue, ModificationContext, ResolvedAttributes},
         };
 
         fn attrs(entries: &[(&str, InterpretedValue)]) -> ResolvedAttributes {
@@ -805,7 +799,6 @@ mod tests {
                 attribute_values.insert(
                     name.to_string(),
                     AttributeValue {
-                        allowable_value: AllowableValue::Any,
                         modification_context: ModificationContext::Anywhere,
                         silent_when_locked: false,
                         value: value.clone(),
