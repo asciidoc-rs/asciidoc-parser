@@ -216,8 +216,14 @@ mod attribute_lists {
         ("positional", |_| "x".to_owned()),
     ];
 
-    /// Large enough that the quadratic parse is far over the noise floor.
-    const SMALL: usize = 8_000;
+    /// The entries in the small input. The time for one entry rises between
+    /// 8,000 and 16,000 entries and then stays level, so a smaller size makes a
+    /// linear parse look super-linear.
+    const SMALL: usize = 16_000;
+
+    /// The lines in the small input: large enough that the quadratic parse is
+    /// far over the noise floor.
+    const SMALL_LINES: usize = 8_000;
 
     fn list(entries: usize, entry: impl Fn(usize) -> String) -> String {
         (0..entries).map(entry).collect::<Vec<_>>().join(",")
@@ -258,7 +264,10 @@ mod attribute_lists {
     #[test]
     fn inline_macro() {
         check_list("an inline image", "Click image:a.png[", "] here.\n");
-        check_list("a link", "See link:https://example.com[", "] here.\n");
+
+        // A link reads its bracket as an attribute list only if there is an `=`
+        // in it, so the list starts with a named attribute.
+        check_list("a link", "See link:https://example.com[b=x,", "] here.\n");
     }
 
     #[test]
@@ -331,7 +340,7 @@ mod attribute_lists {
         ];
 
         for ((what, line), expected) in lines {
-            assert_roughly_linear(&format!("attribute lines with {what}"), SMALL, |n| {
+            assert_roughly_linear(&format!("attribute lines with {what}"), SMALL_LINES, |n| {
                 let mut source: String = (0..n).map(line).collect();
                 source.push_str("para\n");
 
