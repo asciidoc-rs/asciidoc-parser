@@ -1037,11 +1037,8 @@ pub(in crate::content::inline_builder) fn emit_range_unescaping_brackets<'src>(
 /// directly in the bracket has had its pairs replaced by the caller, and a
 /// second replacement would take a backslash the author kept (`\\]`).
 pub(in crate::content::inline_builder) fn unescape_brackets_within(node: &mut InlineNode<'_>) {
-    let children = match node {
-        InlineNode::Styled(styled) if styled.passthrough.is_none() => &mut styled.children,
-        InlineNode::Ref(reference) => &mut reference.children,
-        InlineNode::IndexTerm(term) => &mut term.children,
-        _ => return,
+    let Some(children) = enclosed_children(node) else {
+        return;
     };
 
     // Walked from the end, because a pair can be astride two adjacent runs (an
@@ -1067,6 +1064,41 @@ pub(in crate::content::inline_builder) fn unescape_brackets_within(node: &mut In
         }
 
         before_bracket = opens_with_bracket;
+    }
+}
+
+/// Replaces each line break in the text a rendered construct encloses with a
+/// space, for a construct standing in a macro text that is read as an attribute
+/// list.
+///
+/// Asciidoctor joins the lines of such a text before it parses the list, when
+/// the construct is already markup in it, so `image:x.png[*a\nb*]` has the alt
+/// text `<strong>a b</strong>`. A text that is *not* read as a list keeps its
+/// line breaks, which is why this is apart from [`unescape_brackets_within`];
+/// it leaves the same placeholders alone.
+pub(in crate::content::inline_builder) fn join_lines_within(node: &mut InlineNode<'_>) {
+    for child in enclosed_children(node).into_iter().flatten() {
+        match child {
+            InlineNode::Text { value, .. } if value.contains('\n') => {
+                *value = CowStr::from(value.replace('\n', " "));
+            }
+
+            other => join_lines_within(other),
+        }
+    }
+}
+
+/// The text a rendered construct encloses, as nodes, or `None` for one that
+/// encloses none or that Asciidoctor's own text holds only a placeholder for
+/// (see [`unescape_brackets_within`]).
+fn enclosed_children<'a, 'src>(
+    node: &'a mut InlineNode<'src>,
+) -> Option<&'a mut Vec<InlineNode<'src>>> {
+    match node {
+        InlineNode::Styled(styled) if styled.passthrough.is_none() => Some(&mut styled.children),
+        InlineNode::Ref(reference) => Some(&mut reference.children),
+        InlineNode::IndexTerm(term) => Some(&mut term.children),
+        _ => None,
     }
 }
 
@@ -1153,6 +1185,7 @@ pub(super) fn tokened_text<'src>(
             Some(node) => {
                 let mut node = node.clone();
                 unescape_brackets_within(&mut node);
+                join_lines_within(&mut node);
 
                 tokened.push_str(MASKED_PIECE_PLACEHOLDER);
                 carried.push(node);

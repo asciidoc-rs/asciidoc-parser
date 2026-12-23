@@ -5,8 +5,9 @@ use std::{borrow::Cow, path::Path, sync::LazyLock};
 use regex::Regex;
 
 use super::{
-    IMAGE_DIGRAMS, LevelSniff, MacroMatch, MacroMatchKind, links::restore_masked_passthroughs,
-    rebuild_macro_level, unescape_brackets, unescape_brackets_within,
+    IMAGE_DIGRAMS, LevelSniff, MacroMatch, MacroMatchKind, join_lines_within,
+    links::restore_masked_passthroughs, rebuild_macro_level, unescape_brackets,
+    unescape_brackets_within,
 };
 use crate::{
     Parser, Span,
@@ -977,7 +978,8 @@ pub(in crate::content::inline_builder) struct MaskedPiece<'a, 'src> {
     /// or a [`Stem`](InlineNode::Stem) expression, and (under
     /// [`Tokened::MaskedOrRendered`]) any other opaque piece, the latter with
     /// the escaped closing brackets inside it unescaped
-    /// ([`unescape_brackets_within`]).
+    /// ([`unescape_brackets_within`]) and its lines joined
+    /// ([`join_lines_within`]).
     pub(in crate::content::inline_builder) node: Cow<'a, InlineNode<'src>>,
 
     /// What the token restores to: exactly what the fold of
@@ -1095,6 +1097,7 @@ pub(in crate::content::inline_builder) fn tokened_bracket<'a, 'src>(
 
                 let mut node = node.clone();
                 unescape_brackets_within(&mut node);
+                join_lines_within(&mut node);
 
                 let body = Cow::Owned(fold_html(
                     std::slice::from_ref(&node),

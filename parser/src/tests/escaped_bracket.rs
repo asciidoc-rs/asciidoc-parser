@@ -123,6 +123,32 @@ fn is_replaced_beside_a_line_break() {
 }
 
 #[test]
+fn a_line_break_inside_formatted_text_is_a_space_in_an_attribute_list() {
+    // Asciidoctor joins the lines when the formatting is markup too, but a
+    // passthrough is still a placeholder then and keeps its own.
+    assert_rendered(&[
+        (
+            "image:a.png[*b\nc*,title=_d\ne_]",
+            r#"<span class="image"><img src="a.png" alt="<strong>b c</strong>" title="<em>d e</em>"></span>"#,
+        ),
+        (
+            "image:a.png[*+b\nc+ d\ne*]",
+            "<span class=\"image\"><img src=\"a.png\" alt=\"<strong>b\nc d e</strong>\"></span>",
+        ),
+        (
+            "link:a[*b\nc*,title=_d\ne_]",
+            r#"<a href="a" title="<em>d e</em>"><strong>b c</strong></a>"#,
+        ),
+        (
+            "xref:s[*b `c\nd`*,role=r]",
+            r##"<a href="#s" class="r"><strong>b <code>c d</code></strong></a>"##,
+        ),
+        // Without a list, the text keeps its lines.
+        ("link:a[*b\nc*]", "<a href=\"a\"><strong>b\nc</strong></a>"),
+    ]);
+}
+
+#[test]
 fn is_replaced_inside_formatted_text() {
     // Asciidoctor replaces `\]` once the formatting is markup, so it reaches
     // the formatted text as well.
