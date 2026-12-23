@@ -204,6 +204,13 @@ impl<'src> IsBlock<'src> for Break<'src> {
     fn attrlist(&self) -> Option<&Attrlist<'src>> {
         self.meta.attrlist()
     }
+
+    fn resolved_style<'a>(&'a self) -> Option<&'a str>
+    where
+        'src: 'a,
+    {
+        self.attrlist().and_then(Attrlist::recorded_style)
+    }
 }
 
 impl<'src> HasSpan<'src> for Break<'src> {

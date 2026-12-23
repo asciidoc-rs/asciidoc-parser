@@ -293,6 +293,13 @@ fn a_first_section_that_holds_a_reference_is_shown_as_converted() {
             ][..],
         ),
         (
+            "[#a,reftext=R]\n== First xref:other.adoc[]\n\n== Second <<#>>",
+            &[
+                r#"a: First <a href="other.html">other.html</a>"#,
+                r##"_second_first_other_html: Second <a href="#">First other.html</a>"##,
+            ][..],
+        ),
+        (
             "[#a,reftext=R]\n== First <<z>>\n\n== Second <<#>>\n\nx <<#>>\n\n[#z]\n== Z",
             &[
                 r##"a: First <a href="#z">[z]</a>"##,

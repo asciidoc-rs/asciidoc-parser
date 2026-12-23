@@ -16,6 +16,7 @@ mod line_after_attached_block;
 mod list_edge_cases;
 mod look_ahead_side_effects;
 mod media;
+mod named_style;
 mod raw_delimited;
 mod section;
 mod simple;

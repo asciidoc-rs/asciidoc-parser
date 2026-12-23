@@ -11,6 +11,16 @@ on:
     branches:
       - main
 
+# A new push to a pull request cancels the run for its previous commit, so that
+# outdated runs don't hold runners. The group uses the pull request's number, not
+# its branch name, because pull requests from different forks can have the same
+# branch name. Every other run (a push to `main` or a manual run) gets a group of
+# its own from its run ID: in a shared group, GitHub would cancel a pending run
+# when a newer one arrived, even with `cancel-in-progress: false`.
+concurrency:
+  group: ci-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: true
+
 # Trust for pull requests from forks is enforced by GitHub, not by this
 # workflow: the repository's "Approval for running fork pull request workflows
 # from contributors" Actions setting holds those runs until a maintainer

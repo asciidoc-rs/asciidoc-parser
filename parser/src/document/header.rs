@@ -241,9 +241,9 @@ impl<'src> Header<'src> {
                 // rendered markup is stripped before
                 // partitioning so it does not leak into
                 // `firstname`/`middlename`/`lastname`, while the `author` value
-                // keeps the rendered markup. A value that produced no markup
-                // keeps the original raw-value partitioning, so every other
-                // form is unchanged.
+                // keeps the rendered markup. Any other value is partitioned
+                // from its raw form, and the substitutions are applied to the
+                // parts (see `Author::parse_from_entry`).
                 //
                 // An entry in the header of an AsciiDoc table cell that the
                 // cell's lock on an inherited `author` is about to reject (see
@@ -255,12 +255,9 @@ impl<'src> Header<'src> {
                     // names no author.
                     author_entry = None;
 
-                    if let Some(raw_value) = attr.item.raw_value()
-                        && let Some(author) = Author::parse_from_entry(
-                            raw_value.data(),
-                            attr.item.value().as_str(),
-                            parser,
-                        )
+                    if let Some(raw) = attr.item.joined_raw_value()
+                        && let Some(author) =
+                            Author::parse_from_entry(&raw, attr.item.value().as_str(), parser)
                     {
                         // The reconstructed name replaces the stored `author`
                         // value when the value was partitioned rather than
@@ -271,13 +268,13 @@ impl<'src> Header<'src> {
                         // partitioned from its substituted value, so the
                         // reconstructed name (the rendered markup with
                         // name-joiner underscores turned to spaces) replaces
-                        // the stored value. Otherwise the value is replaced
-                        // only for a plain name; a value that carries an
-                        // inline email (`<…>`) keeps the substituted entry
-                        // value.
-                        let raw = raw_value.data();
-                        let rebuilds_value =
-                            is_attribute_entry_pass_macro(raw) || !raw.contains('<');
+                        // the stored value. The exception is a value that
+                        // carries an inline email (`<…>`): the rebuilt name
+                        // would lack it, so such a value keeps the substituted
+                        // entry value.
+                        let rebuilds_value = is_attribute_entry_pass_macro(&raw)
+                            || !raw.contains('<')
+                            || author.email().is_none();
 
                         author_entry = Some(AuthorEntry {
                             author,
@@ -4411,6 +4408,116 @@ mod tests {
             .and_then(|b| b.rendered_content())
             .unwrap_or_default()
             .to_string()
+    }
+
+    #[test]
+    fn author_entry_name_parts_are_substituted() {
+        // Asciidoctor partitions the substituted value of an `author` entry, so
+        // the special characters are escaped in `author` (#1774, item 5) and in
+        // each name part (#1782). The expected values are Asciidoctor's.
+        let parts = |entry: &str| {
+            body_text(&format!(
+                "= T\n:author: {entry}\n\n{{author}} / {{firstname}} / {{middlename}} / {{lastname}}"
+            ))
+        };
+
+        assert_eq!(
+            parts("Tom & Jerry"),
+            "Tom &amp; Jerry / Tom / &amp; / Jerry"
+        );
+
+        assert_eq!(
+            parts("Foo <script>x</script>"),
+            "Foo &lt;script&gt;x&lt;/script&gt; / Foo / {middlename} / &lt;script&gt;x&lt;/script&gt;"
+        );
+
+        assert_eq!(
+            parts("<i>A</i> <b>B</b> C & D"),
+            "&lt;i&gt;A&lt;/i&gt; &lt;b&gt;B&lt;/b&gt; C &amp; D / &lt;i&gt;A&lt;/i&gt; / &lt;b&gt;B&lt;/b&gt; / C &amp; D"
+        );
+
+        // A value that contains a `<` is rebuilt from its parts like any other.
+        assert_eq!(
+            parts("Ann_Marie <b>x_y</b>"),
+            "Ann Marie &lt;b&gt;x y&lt;/b&gt; / Ann Marie / {middlename} / &lt;b&gt;x y&lt;/b&gt;"
+        );
+
+        // An entity in the source is not escaped twice.
+        assert_eq!(parts("A &amp; B"), "A &amp; B / A / &amp; / B");
+        assert_eq!(
+            parts("A &#167; & B"),
+            "A &#167; &amp; B / A / &#167; / &amp; B"
+        );
+
+        // A macro that makes up the whole value still yields live markup.
+        assert_eq!(parts("pass:[<b>A</b> & B]"), "<b>A</b> & B / A / & / B");
+    }
+
+    #[test]
+    fn author_entry_name_has_rendered_and_raw_values() {
+        let doc = Parser::default().parse("= T\n:author: Q & <b>R</b>");
+        let author = &doc.authors()[0];
+
+        assert_eq!(author.name(), "Q &amp; &lt;b&gt;R&lt;/b&gt;");
+        assert_eq!(author.firstname(), "Q");
+        assert_eq!(author.middlename(), Some("&amp;"));
+        assert_eq!(author.lastname(), Some("&lt;b&gt;R&lt;/b&gt;"));
+        assert_eq!(author.initials(), "Q&&");
+
+        assert_eq!(author.raw_name(), "Q & <b>R</b>");
+        assert_eq!(author.raw_firstname(), "Q");
+        assert_eq!(author.raw_middlename(), Some("&"));
+        assert_eq!(author.raw_lastname(), Some("<b>R</b>"));
+    }
+
+    #[test]
+    fn author_entry_with_special_characters_keeps_its_inline_email() {
+        // Taking an email from an `author` entry is this crate's own (see
+        // `email_in_author_entry_follows_the_entry`). The `author` attribute
+        // keeps the whole value.
+        let doc = Parser::default().parse("= T\n:author: Jane & Co <jane@example.com>");
+        let author = &doc.authors()[0];
+
+        assert_eq!(author.name(), "Jane &amp; Co");
+        assert_eq!(author.raw_name(), "Jane & Co");
+        assert_eq!(author.email(), Some("jane@example.com"));
+
+        assert_eq!(
+            doc.attribute_value("author"),
+            InterpretedValue::Value("Jane &amp; Co &lt;jane@example.com&gt;")
+        );
+    }
+
+    #[test]
+    fn author_entry_joins_continued_lines() {
+        // The lines of a continued value are joined before it is partitioned,
+        // so the continuation marker is no part of the name (#1783).
+        let parts = |entry: &str| {
+            body_text(&format!(
+                "= T\n{entry}\n\n{{author}} / {{firstname}} / {{middlename}} / {{lastname}}"
+            ))
+        };
+
+        assert_eq!(
+            parts(":author: Jane \\\nDoe"),
+            "Jane Doe / Jane / {middlename} / Doe"
+        );
+        assert_eq!(
+            parts(":author: Jane Q \\\nPublic Doe"),
+            "Jane Q Public Doe / Jane / Q / Public Doe"
+        );
+        assert_eq!(
+            parts(":author: Tom + \\\nJerry"),
+            "Tom + Jerry / Tom / + / Jerry"
+        );
+        assert_eq!(
+            parts(":org: Acme\n:author: {org} \\\nTeam"),
+            "Acme Team / Acme / {middlename} / Team"
+        );
+
+        let doc = Parser::default().parse("= T\n:author: Tom & \\\nJerry");
+        assert_eq!(doc.authors()[0].name(), "Tom &amp; Jerry");
+        assert_eq!(doc.authors()[0].raw_name(), "Tom & Jerry");
     }
 
     #[test]

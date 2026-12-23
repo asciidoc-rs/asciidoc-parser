@@ -137,10 +137,8 @@ impl<'src> Attrlist<'src> {
         Attrlist {
             attributes,
             // The anchor takes the plain conversion rather than a restoring
-            // one. An anchor is only ever set for the `[…]`-delimited whole
-            // -bracket form, and no restoring caller can present one: each
-            // parses a macro's bracket capture, whose own pattern ends the
-            // match at the first `]`, so `[x]` never arrives here intact.
+            // one: each restoring caller parses a macro's bracket capture, and
+            // that never sets an anchor.
             anchor: self.anchor.map(CowStr::into_owned),
             source,
             source_text: Some(restore_into(
@@ -279,7 +277,12 @@ impl<'src> Attrlist<'src> {
         // where it did not.
         let substituted = source_cow.as_ref() != source.data();
 
-        if source_cow.starts_with('[') && source_cow.ends_with(']') {
+        // A macro's own brackets hold no anchor: `image::a.png[[x]]` has the
+        // positional attribute `[x]`.
+        if attrlist_context != AttrlistContext::Macro
+            && source_cow.starts_with('[')
+            && source_cow.ends_with(']')
+        {
             let anchor = source_cow[1..source_cow.len() - 1].to_owned();
 
             return MatchAndWarnings {
@@ -967,6 +970,37 @@ impl<'src> Attrlist<'src> {
     /// Return the block style name from shorthand syntax.
     pub fn block_style(&self) -> Option<&str> {
         self.nth_attribute(1).and_then(|a| a.block_style())
+    }
+
+    /// Returns the style that this list, placed above a block, records on it:
+    /// the [`block_style`](Self::block_style) or, if there is none, the value
+    /// of a named `style` attribute.
+    ///
+    /// A named style is only recorded. It never selects how the block is
+    /// parsed, so parsing decisions must use `block_style` alone. Asciidoctor
+    /// also overwrites it with a style of its own on many blocks (a delimited
+    /// block or an ordered list, for example), so only the blocks that keep it
+    /// may use this.
+    ///
+    /// A first positional attribute with no block style takes the place of a
+    /// named style if it is more than shorthand (`[a b,style=x]`).
+    pub(crate) fn recorded_style(&self) -> Option<&str> {
+        if let Some(first) = self.nth_attribute(1) {
+            let value = first.value();
+
+            // Merging attribute lines can leave an empty, unquoted value.
+            let is_shorthand = if value.is_empty() {
+                !first.value_is_quoted()
+            } else {
+                value.starts_with(['.', '#', '%'])
+            };
+
+            if !is_shorthand {
+                return first.block_style();
+            }
+        }
+
+        self.named_attribute("style").map(|attr| attr.value())
     }
 }
 
