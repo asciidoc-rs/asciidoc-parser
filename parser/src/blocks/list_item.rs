@@ -240,6 +240,11 @@ impl<'src> ListItem<'src> {
         // description list's term (see `below_attribute_line_read_as_text`).
         let mut has_attribute_line_as_text = false;
 
+        // `true` until the first block below a term with no text is read, if
+        // that block is a nested list that a block attribute line standing in
+        // for the text decorates past a comment line.
+        let mut attribute_line_decorates_nested_list = false;
+
         // `true` if a description-list item's own text ended at a line that
         // starts a block of its own; see below.
         let mut description_text_ends_at_block = false;
@@ -339,41 +344,52 @@ impl<'src> ListItem<'src> {
                 && let Some(below) =
                     below_attribute_line_read_as_text(marker_mi.after, &marker, parser)
             {
-                // The block attribute line is the term's own, and decorates
-                // the text below it, if there is any.
-                has_attribute_line_as_text = true;
-
-                let metadata = next_source.trim_remainder(below);
-                let metadata_maw =
-                    BlockMetadata::parse_to_keep(metadata, MetadataContext::ListItemText, parser);
-                warnings.extend(metadata_maw.warnings);
-
-                let text_metadata = BlockMetadata {
-                    source: below,
-                    block_start: below,
-                    follows_marker: FollowsMarker::Nothing,
-                    ..no_metadata
-                };
-
-                let below_line = below.take_normalized_line().item;
-
-                if below_line.data() != "+"
-                    && ListItemMarker::parse(below, parser).is_none()
-                    && !interrupts_paragraph(&below_line)
-                    && let Some(simple_block_mi) =
-                        SimpleBlock::parse_for_definition_list(&text_metadata, parser)
-                {
-                    let anchor_reftext = metadata_maw.item.resolve_anchor_reftext(parser);
-                    register_folded_text_id(
-                        &metadata_maw.item,
-                        anchor_reftext.as_ref(),
-                        parser,
-                        warnings,
-                    );
-                    blocks.push(Block::Simple(simple_block_mi.item));
-                    simple_block_mi.after
+                if leads_to_nested_list(below, parser, std::slice::from_ref(&marker)) {
+                    // The comment lines below the block attribute line don't
+                    // come between it and the nested list that it decorates, so
+                    // the rest of the item reads both.
+                    attribute_line_decorates_nested_list = true;
+                    next_source
                 } else {
-                    below
+                    // The block attribute line is the term's own, and decorates
+                    // the text below it, if there is any.
+                    has_attribute_line_as_text = true;
+
+                    let metadata = next_source.trim_remainder(below);
+                    let metadata_maw = BlockMetadata::parse_to_keep(
+                        metadata,
+                        MetadataContext::ListItemText,
+                        parser,
+                    );
+                    warnings.extend(metadata_maw.warnings);
+
+                    let text_metadata = BlockMetadata {
+                        source: below,
+                        block_start: below,
+                        follows_marker: FollowsMarker::Nothing,
+                        ..no_metadata
+                    };
+
+                    let below_line = below.take_normalized_line().item;
+
+                    if below_line.data() != "+"
+                        && ListItemMarker::parse(below, parser).is_none()
+                        && !interrupts_paragraph(&below_line)
+                        && let Some(simple_block_mi) =
+                            SimpleBlock::parse_for_definition_list(&text_metadata, parser)
+                    {
+                        let anchor_reftext = metadata_maw.item.resolve_anchor_reftext(parser);
+                        register_folded_text_id(
+                            &metadata_maw.item,
+                            anchor_reftext.as_ref(),
+                            parser,
+                            warnings,
+                        );
+                        blocks.push(Block::Simple(simple_block_mi.item));
+                        simple_block_mi.after
+                    } else {
+                        below
+                    }
                 }
             } else if is_block_attribute_line(next_line_mi.item.data()) {
                 // A block attribute line or block anchor breaks the list, as
@@ -667,7 +683,8 @@ impl<'src> ListItem<'src> {
             // block anchor that no list continuation attaches back to the lines
             // around the list, unless only more of them and blank lines
             // separate it from a list item.
-            if matches!(marker, ListItemMarker::DefinedTerm { .. })
+            if !std::mem::take(&mut attribute_line_decorates_nested_list)
+                && matches!(marker, ListItemMarker::DefinedTerm { .. })
                 && !continuation_active
                 && next.byte_offset() >= literal_run_end_offset
                 && let Some(attribute_line) =
@@ -1417,11 +1434,12 @@ fn has_comment_line(source: Span<'_>) -> bool {
 /// line that begins before the offset `end`.
 fn closes_before(source: Span<'_>, end: usize) -> bool {
     let opening = source.take_normalized_line();
+    let closing_delimiter = RawDelimitedBlock::closing_delimiter(opening.item);
     let mut cursor = opening.after;
 
     while cursor.byte_offset() < end {
         let line = cursor.take_normalized_line();
-        if line.item.data() == opening.item.data() {
+        if line.item.data() == closing_delimiter {
             return true;
         }
         cursor = line.after;

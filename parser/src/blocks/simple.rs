@@ -1293,7 +1293,7 @@ pub(crate) fn blank_lines_directly_above<'src>(
         let line_start = lines_above.rfind('\n').map_or(0, |newline| newline + 1);
         let (rest, blank_line) = above.split_at(line_start);
 
-        let is_blank = blank_line.trim_matches([' ', '\t', '\n']).is_empty();
+        let is_blank = blank_line.trim_matches([' ', '\t', '\r', '\n']).is_empty();
         is_blank.then(|| {
             above = rest;
             len - line_start

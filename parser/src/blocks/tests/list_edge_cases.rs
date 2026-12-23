@@ -1000,6 +1000,15 @@ mod callout_below_metadata_and_a_blank_line {
             );
         }
     }
+
+    #[test]
+    fn with_crlf_line_endings() {
+        let doc = crate::Parser::default().parse("a:: A\r\n[.r]\r\n\r\n<1> one\r\n");
+        assert_eq!(
+            super::outline_with_ids(doc.child_blocks()),
+            "list(list_item(paragraph(A))) list(list_item(paragraph(one)))"
+        );
+    }
 }
 
 /// An attribute line two or more blank lines below a term with no text stands
@@ -1075,6 +1084,32 @@ mod attribute_line_two_blank_lines_below_a_term {
         // ends the list there, as it does below a single blank line.
         check_with_ids("a::\n\n\n[quote]\ntext\n", "list(list_item()) quote(text)");
     }
+
+    #[test]
+    fn above_a_comment_and_a_nested_list() {
+        for source in [
+            "a::\n\n\n[[n]]\n// c\n* child\n\n<<n>>\n",
+            "a::\n\n\n[[n]]\n// c\n\n* child\n\n<<n>>\n",
+        ] {
+            check_with_ids(
+                source,
+                "list(list_item(list#n(list_item(paragraph(child))))) paragraph(<a href=\"#n\">[n]</a>)",
+            );
+        }
+        check_with_ids(
+            "a::\n\n\n[.r]\n// c\n[.s]\n* n\n",
+            "list(list_item(list.r.s(list_item(paragraph(n)))))",
+        );
+    }
+
+    #[test]
+    fn above_a_comment_and_a_nested_list_directly_below_text() {
+        // Without the blank lines, the comment ends the list.
+        check_with_ids(
+            "a:: A\n[[n]]\n// c\n* child\n",
+            "list(list_item(paragraph(A))) list#n(list_item(paragraph(child)))",
+        );
+    }
 }
 
 /// A list item holds every line from a literal paragraph to the next blank
@@ -1133,6 +1168,16 @@ mod lines_below_a_literal_paragraph {
             "- h\n\n  lit\n====\ne\n====\n- i\n",
             "list(list_item(paragraph(h) literal(lit) example(paragraph(e))) list_item(paragraph(i)))",
         );
+    }
+
+    #[test]
+    fn fenced_code_block() {
+        for fence in ["```", "```ruby"] {
+            check_with_ids(
+                &format!("- h\n+\n  lit\n{fence}\nx\n```\n"),
+                "list(list_item(paragraph(h) literal(lit) listing(x)))",
+            );
+        }
     }
 }
 
