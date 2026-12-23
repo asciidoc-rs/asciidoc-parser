@@ -224,6 +224,7 @@ impl<'src> AdmonitionBlock<'src> {
             anchor_reftext: None,
             anchor_reftext_is_last: false,
             attrlist: metadata.attrlist.clone(),
+            first_positional: None,
             source: content_start,
             block_start: content_start,
             follows_marker: FollowsMarker::AdmonitionLabel,

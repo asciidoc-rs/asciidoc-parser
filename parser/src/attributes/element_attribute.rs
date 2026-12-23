@@ -406,6 +406,26 @@ impl<'src> ElementAttribute<'src> {
         self.block_style_range().map(|range| &self.value[range])
     }
 
+    /// Return the value of this first-position attribute of a block attribute
+    /// line without its shorthand items (`#id`, `.role` and `%option`), or
+    /// `None` if it holds nothing else.
+    ///
+    /// Unlike [`block_style`](Self::block_style), this includes a value that
+    /// cannot be a block style: one with a space in it, which holds no
+    /// shorthand and is returned whole, or an empty quoted one.
+    pub(crate) fn without_shorthand(&self) -> Option<CowStr<'src>> {
+        if self.shorthand_item_indices.is_empty() {
+            return Some(self.value.clone());
+        }
+
+        let range = self.block_style_range()?;
+
+        Some(match self.value.as_borrowed() {
+            Some(value) => CowStr::from(&value[range]),
+            None => CowStr::from(self.value[range].to_string()),
+        })
+    }
+
     /// Return the byte range of the block style name in this attribute's
     /// value.
     ///

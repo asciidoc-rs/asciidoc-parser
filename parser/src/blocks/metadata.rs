@@ -74,6 +74,16 @@ pub(crate) struct BlockMetadata<'src> {
     /// The block's attribute list, if any.
     pub(crate) attrlist: Option<Attrlist<'src>>,
 
+    /// The first positional attribute in effect after the block's attribute
+    /// lines, without any shorthand it holds: the value that Asciidoctor keeps
+    /// at `attributes[1]`. It is the alt text of an image that has no `alt`.
+    ///
+    /// The merged [`attrlist`](Self::attrlist) does not say. It keeps a block
+    /// style that a later line blanks out (`[Alt]` above `[,200]`), and drops
+    /// a text with a space in it, which is no block style, when it merges that
+    /// text with another line's.
+    pub(crate) first_positional: Option<CowStr<'src>>,
+
     /// The source span as understood when the block metadata was first
     /// encountered. Does not necessarily end at the end of the block.
     pub(crate) source: Span<'src>,
@@ -271,6 +281,7 @@ impl<'src> BlockMetadata<'src> {
         let mut reftext: Option<Span<'src>> = None;
         let mut reftext_is_last = false;
         let mut attrlist: Option<BlockAttributeLines<'src>> = None;
+        let mut first_positional: Option<CowStr<'src>> = None;
         let mut attribute_entries: Vec<Attribute<'src>> = vec![];
         let mut block_start = source;
 
@@ -456,6 +467,20 @@ impl<'src> BlockMetadata<'src> {
                     reftext_is_last = false;
                 }
 
+                if let Some(attr) = attrlist_item.nth_attribute(1) {
+                    // An attribute with nothing but shorthand (`[#id]`) leaves
+                    // the one above it in effect.
+                    if let Some(text) = attr.without_shorthand() {
+                        first_positional = Some(text);
+                    }
+                } else if blank_positions.contains(&1)
+                    && (blank_positions.len() > 1 || attrlist_item.attributes().next().is_some())
+                {
+                    // A blank first entry clears it, unless the line has no
+                    // entries at all (`[]`).
+                    first_positional = None;
+                }
+
                 match attrlist {
                     Some(ref mut existing) => {
                         existing.clear_positions(&blank_positions);
@@ -573,6 +598,7 @@ impl<'src> BlockMetadata<'src> {
                 anchor_reftext: reftext,
                 anchor_reftext_is_last: reftext_is_last,
                 attrlist,
+                first_positional,
                 source,
                 block_start,
                 follows_marker: FollowsMarker::Nothing,
