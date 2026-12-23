@@ -939,8 +939,11 @@ impl<'src> SectionBlock<'src> {
 /// The prefix combines the `appendix-caption` label (which defaults to
 /// "`Appendix`"), the appendix letter (A, B, ...), and a separator. When
 /// `appendix-caption` is set, the prefix is `"<label> <letter>: "`; when it is
-/// unset (or empty), the label is dropped, leaving `"<letter>. "`. This mirrors
-/// Ruby Asciidoctor.
+/// unset, the label is dropped, leaving `"<letter>. "`. This mirrors Ruby
+/// Asciidoctor.
+///
+/// An empty label is deliberately read as an unset one. Asciidoctor keeps the
+/// rest of the prefix, which leaves a stray space in front of it (`" A: "`).
 fn appendix_caption(parser: &Parser, number: &SectionNumber) -> String {
     let letter = number.to_string();
     match &*parser.attribute_value("appendix-caption") {
@@ -5883,6 +5886,23 @@ mod tests {
             );
             let caps: Vec<Option<&str>> = all_sections(&doc).iter().map(|s| s.caption()).collect();
             assert_eq!(caps, vec![Some("Appendix A: "), Some("App B: ")]);
+        }
+
+        #[test]
+        fn an_empty_appendix_caption_is_deliberately_read_as_unset() {
+            // Asciidoctor gives ` A: ` for the empty label, with a stray space,
+            // and `A. ` only for the unset one.
+            for entry in [
+                ":appendix-caption:",
+                ":appendix-caption: {empty}",
+                ":appendix-caption!:",
+            ] {
+                let doc = Parser::default().parse(&format!("{entry}\n\n[appendix]\n== One\n"));
+
+                let caps: Vec<Option<&str>> =
+                    all_sections(&doc).iter().map(|s| s.caption()).collect();
+                assert_eq!(caps, vec![Some("A. ")], "{entry}");
+            }
         }
 
         #[test]
