@@ -7235,6 +7235,43 @@ mod tests {
     }
 
     #[test]
+    fn an_author_entry_that_is_only_spaces_is_deliberately_not_an_author() {
+        // Asciidoctor counts an entry whose value resolves to spaces as an
+        // author with an empty name, so that `{authorcount}` is `1`. This crate
+        // does not keep an unnamed author (issue #1774, item 7; see also the
+        // test above).
+        for (entry, author) in [
+            (":author: {empty} {empty}", " "),
+            (":author: {sp}", " "),
+            (":author: pass:[ ]", " "),
+            (":authors: {empty} {empty}", "{author}"),
+            (":author_1: {empty} {empty}", "{author}"),
+        ] {
+            let source = format!("= T\n{entry}\n\nx{{author}}x {{firstname}} {{authorcount}}");
+            let doc = Parser::default().parse(&source);
+
+            assert!(doc.authors().is_empty(), "{entry}");
+            assert_eq!(
+                rendered_paragraphs(&doc).concat(),
+                format!("x{author}x {{firstname}} 0"),
+                "{entry}"
+            );
+        }
+
+        // Below an author line, the line's author stands, though as ever the
+        // entry decides `author`.
+        let doc = Parser::default().parse("= T\nLine Author\n:author: {sp}\n\n{lastname}");
+        assert_eq!(doc.authors().len(), 1);
+        assert_eq!(doc.authors()[0].name(), " ");
+        assert_eq!(doc.authors()[0].lastname(), Some("Author"));
+
+        // A space at the end of the name gives no empty last name either.
+        let doc = Parser::default().parse("= T\n:author: Jane {empty}\n\n{lastname}");
+        assert_eq!(doc.authors()[0].name(), "Jane");
+        assert_eq!(doc.authors()[0].lastname(), None);
+    }
+
+    #[test]
     fn authors_attribute_splits_into_indexed_authors() {
         // A semicolon-separated `:authors:` entry populates the author list and
         // the derived per-author attributes.
