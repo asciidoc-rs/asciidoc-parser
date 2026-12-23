@@ -71,7 +71,7 @@ pub(crate) mod parse_utils;
 mod preamble;
 pub use preamble::Preamble;
 
-mod quote;
+pub(crate) mod quote;
 pub use quote::{QuoteBlock, QuoteBlockType};
 
 mod raw_delimited;

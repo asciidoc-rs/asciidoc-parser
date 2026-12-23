@@ -1437,6 +1437,14 @@ pub(crate) fn title_marker(line: Span<'_>) -> Option<(char, usize)> {
 /// are resolved (on a scratch parser, so that no `{counter:…}` advances). A
 /// block style is the first positional attribute's leading shorthand token.
 pub(crate) fn metadata_line_block_style_is_discrete(line: Span<'_>) -> Option<bool> {
+    metadata_line_block_style(line).map(|style| style == "discrete" || style == "float")
+}
+
+/// Returns the block style that a bracket-delimited document-metadata `line`
+/// specifies, read structurally as
+/// [`metadata_line_block_style_is_discrete`] describes, or `None` if it
+/// specifies none.
+pub(crate) fn metadata_line_block_style(line: Span<'_>) -> Option<&str> {
     // Drop the enclosing square brackets (the caller has confirmed they are
     // present via [`is_document_metadata_line`]).
     let inner = line.slice(1..line.len() - 1).data();
@@ -1461,8 +1469,7 @@ pub(crate) fn metadata_line_block_style_is_discrete(line: Span<'_>) -> Option<bo
         return None;
     }
 
-    let token = &inner[..token_len];
-    Some(token == "discrete" || token == "float")
+    inner.get(..token_len)
 }
 
 /// Classifies the block style of a document-metadata `line` as
