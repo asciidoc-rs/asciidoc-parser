@@ -1487,6 +1487,43 @@ impl<'src> IsBlock<'src> for Block<'src> {
         }
     }
 
+    // A `MediaBlock` is the only variant that overrides the trait defaults of
+    // `roles`, `options` and `has_option`: it also reads the attribute list
+    // inside its macro's brackets. Every other variant takes them from the
+    // block attribute list alone.
+
+    fn roles<'a>(&'a self) -> Vec<&'a str>
+    where
+        'src: 'a,
+    {
+        match self {
+            Self::Media(b) => b.roles(),
+            _ => self
+                .attrlist()
+                .map(Attrlist::block_roles)
+                .unwrap_or_default(),
+        }
+    }
+
+    fn options<'a>(&'a self) -> Vec<&'a str>
+    where
+        'src: 'a,
+    {
+        match self {
+            Self::Media(b) => b.options(),
+            _ => self.attrlist().map(Attrlist::options).unwrap_or_default(),
+        }
+    }
+
+    fn has_option(&self, name: &str) -> bool {
+        match self {
+            Self::Media(b) => b.has_option(name),
+            _ => self
+                .attrlist()
+                .is_some_and(|attrlist| attrlist.has_option(name)),
+        }
+    }
+
     fn anchor(&self) -> Option<Span<'src>> {
         match self {
             Self::Simple(b) => b.anchor(),
