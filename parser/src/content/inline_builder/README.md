@@ -98,10 +98,9 @@ guarantee it:
 2. **Each sub and family matches once per level and never re-scans a node it created.**
    `apply_quote_sub` and `apply_macro_families` descend into the spans *earlier* subs or families
    produced, then match at the current level. A span created at that level is not revisited by
-   the sub that made it. The one match that reaches back down a level, a constrained span opening
-   inside an earlier same-tag span and closing after it (`***x***`, see
-   `quotes::reopening_matches`), is made at most once per span, and it moves nodes only one level
-   in.
+   the sub that made it. The one match that crosses levels, a constrained span that opens or
+   closes inside an earlier span with the same tags (`***x***`, `*a **b* c**`, see
+   `quotes::crossing`), is matched over both levels at once, and it moves nodes only one level in.
 3. **A nested build is never spliced back into the tree.** A passthrough body built under its own
    substitution group is folded to a string and kept as one opaque `Raw` leaf. An attribute
    value is substituted once, where it is defined, and referenced as text.
