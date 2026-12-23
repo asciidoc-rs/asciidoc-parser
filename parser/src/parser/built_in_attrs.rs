@@ -8,7 +8,7 @@ use ahash::{HashMap, HashMapExt};
 use crate::{
     ASCIIDOCTOR_VERSION,
     document::InterpretedValue,
-    parser::{AllowableValue, AttrMap, AttributeValue, ModificationContext, SafeMode},
+    parser::{AttrMap, AttributeValue, ModificationContext, SafeMode},
 };
 
 /// The built-in default value of the `iconsdir` attribute, used when neither
@@ -55,7 +55,6 @@ static BUILT_IN_ATTRS: LazyLock<HashMap<String, AttributeValue>> =
 /// [`ApiOnly`]: ModificationContext::ApiOnly
 /// [`silent_when_locked`]: AttributeValue::silent_when_locked
 static DERIVED_FAMILY_FLAG: LazyLock<AttributeValue> = LazyLock::new(|| AttributeValue {
-    allowable_value: AllowableValue::Any,
     modification_context: ModificationContext::ApiOnly,
     silent_when_locked: true,
     value: InterpretedValue::Value(String::new()),
@@ -71,7 +70,6 @@ static DERIVED_FAMILY_FLAG: LazyLock<AttributeValue> = LazyLock::new(|| Attribut
 /// document assignment to it is silently ignored rather than shadowing the
 /// intrinsic value.
 static SAFE_MODE_ACTIVE_FLAG: LazyLock<AttributeValue> = LazyLock::new(|| AttributeValue {
-    allowable_value: AllowableValue::Any,
     modification_context: ModificationContext::ApiOnly,
     silent_when_locked: true,
     value: InterpretedValue::Set,
@@ -87,7 +85,6 @@ static SAFE_MODE_ACTIVE_FLAG: LazyLock<AttributeValue> = LazyLock::new(|| Attrib
 /// as `ifdef::safe-mode-unsafe[]` would report a mode that is not in effect.
 /// See [`inactive_safe_mode_flag_lock`].
 static SAFE_MODE_INACTIVE_FLAG: LazyLock<AttributeValue> = LazyLock::new(|| AttributeValue {
-    allowable_value: AllowableValue::Any,
     modification_context: ModificationContext::ApiOnly,
     silent_when_locked: false,
     value: InterpretedValue::Unset,
@@ -99,7 +96,6 @@ static SAFE_MODE_INACTIVE_FLAG: LazyLock<AttributeValue> = LazyLock::new(|| Attr
 /// (locked) in every mode.
 static MAX_ATTRIBUTE_VALUE_SIZE_CAPPED_DEFAULT: LazyLock<AttributeValue> =
     LazyLock::new(|| AttributeValue {
-        allowable_value: AllowableValue::Any,
         modification_context: ModificationContext::ApiOnly,
         silent_when_locked: false,
         value: InterpretedValue::Value("4096".to_owned()),
@@ -111,7 +107,6 @@ static MAX_ATTRIBUTE_VALUE_SIZE_CAPPED_DEFAULT: LazyLock<AttributeValue> =
 /// no default value.
 static MAX_ATTRIBUTE_VALUE_SIZE_UNSAFE_DEFAULT: LazyLock<AttributeValue> =
     LazyLock::new(|| AttributeValue {
-        allowable_value: AllowableValue::Any,
         modification_context: ModificationContext::ApiOnly,
         silent_when_locked: false,
         value: InterpretedValue::Unset,
@@ -150,7 +145,6 @@ pub(crate) fn max_attribute_value_size_default(safe: SafeMode) -> &'static Attri
 /// running. Like Ruby Asciidoctor it is API/CLI-only (`ApiOnly`), so a document
 /// assignment to it is rejected (locked) in every mode.
 static USER_HOME_MASKED: LazyLock<AttributeValue> = LazyLock::new(|| AttributeValue {
-    allowable_value: AllowableValue::Any,
     modification_context: ModificationContext::ApiOnly,
     silent_when_locked: false,
     value: InterpretedValue::Value(".".to_owned()),
@@ -162,7 +156,6 @@ static USER_HOME_MASKED: LazyLock<AttributeValue> = LazyLock::new(|| AttributeVa
 /// constant (`Dir.home rescue (ENV['HOME'] || Dir.pwd)`), which is likewise
 /// captured a single time. See [`resolve_user_home`] for the fallback chain.
 static USER_HOME_RESOLVED: LazyLock<AttributeValue> = LazyLock::new(|| AttributeValue {
-    allowable_value: AllowableValue::Any,
     modification_context: ModificationContext::ApiOnly,
     silent_when_locked: false,
     value: InterpretedValue::Value(resolve_user_home()),
@@ -489,7 +482,6 @@ fn build_built_in_attrs() -> HashMap<String, AttributeValue> {
         attrs.insert(
             (*name).to_owned(),
             AttributeValue {
-                allowable_value: AllowableValue::Any,
                 modification_context: ModificationContext::Anywhere,
                 silent_when_locked: false,
                 value: InterpretedValue::Value((*value).into()),
@@ -514,9 +506,8 @@ fn build_built_in_attrs() -> HashMap<String, AttributeValue> {
     use InterpretedValue::{Set, Unset, Value};
     use ModificationContext::{Anywhere, ApiOnly, ApiOrHeader};
 
-    // Holds a fixed value (`allowable_value` is `Any`).
-    let any = |ctx, value| AttributeValue {
-        allowable_value: AllowableValue::Any,
+    // Starts out in the given state: set, unset, or holding a value.
+    let attr = |ctx, value| AttributeValue {
         modification_context: ctx,
         silent_when_locked: false,
         value,
@@ -527,18 +518,9 @@ fn build_built_in_attrs() -> HashMap<String, AttributeValue> {
     // the attribute with an empty value overrides it with an empty value,
     // rather than re-applying the default.
     let set = |ctx, default: &str| AttributeValue {
-        allowable_value: AllowableValue::Any,
         modification_context: ctx,
         silent_when_locked: false,
         value: Value(default.to_owned()),
-    };
-
-    // Set by default to an empty value (a boolean-style switch).
-    let empty = |ctx, value| AttributeValue {
-        allowable_value: AllowableValue::Empty,
-        modification_context: ctx,
-        silent_when_locked: false,
-        value,
     };
 
     // ### Compliance attributes
@@ -582,9 +564,9 @@ fn build_built_in_attrs() -> HashMap<String, AttributeValue> {
     //
     // `toc-placement`, on the other hand, *is* set by default to `auto`, as in
     // Asciidoctor's `DEFAULT_ATTRIBUTES`.
-    attrs.insert("sectids".to_owned(), empty(Anywhere, Set));
-    attrs.insert("sectnums".to_owned(), empty(Anywhere, Unset));
-    attrs.insert("toc".to_owned(), any(ApiOrHeader, Unset));
+    attrs.insert("sectids".to_owned(), attr(Anywhere, Set));
+    attrs.insert("sectnums".to_owned(), attr(Anywhere, Unset));
+    attrs.insert("toc".to_owned(), attr(ApiOrHeader, Unset));
     attrs.insert("toc-placement".to_owned(), set(ApiOrHeader, "auto"));
 
     // ### Author attributes
@@ -608,21 +590,21 @@ fn build_built_in_attrs() -> HashMap<String, AttributeValue> {
     // the `*-doctype-{doctype}` flags — is synthesized on the fly from this
     // value (see [`synthesized_attr`] and [`derived_backend_value`]), so it
     // is never materialized or kept in sync when `backend` changes.
-    attrs.insert("backend".to_owned(), any(Anywhere, Value("html5".into())));
+    attrs.insert("backend".to_owned(), attr(Anywhere, Value("html5".into())));
 
     // The document type defaults to `article` and may be set in the header or
     // via the API. The derived `*-doctype-{doctype}` flags (see
     // [`synthesized_attr`]) track this value automatically.
     attrs.insert(
         "doctype".to_owned(),
-        any(ApiOrHeader, Value("article".into())),
+        attr(ApiOrHeader, Value("article".into())),
     );
 
     // The file extension of the output file (always begins with a period),
     // defaulting to `.html`. Docinfo file names are built from this suffix.
     attrs.insert(
         "outfilesuffix".to_owned(),
-        any(ApiOrHeader, Value(".html".into())),
+        attr(ApiOrHeader, Value(".html".into())),
     );
 
     // `relfilesuffix` — the path suffix added to relative (inter-document)
@@ -631,14 +613,14 @@ fn build_built_in_attrs() -> HashMap<String, AttributeValue> {
     // to the current `outfilesuffix` where an xref path is built (see
     // `content::xref_target`), since the two diverge for non-HTML backends
     // (e.g. `.xml` for DocBook).
-    attrs.insert("webfonts".to_owned(), empty(ApiOrHeader, Set));
+    attrs.insert("webfonts".to_owned(), attr(ApiOrHeader, Set));
 
     // The HTML syntax the output uses. Asciidoctor sets it to `html` for an
     // `html` backend (`xml` for `xhtml`), the only family this crate renders.
     attrs.insert("htmlsyntax".to_owned(), set(Anywhere, "html"));
 
     // ### Image and icon attributes
-    attrs.insert("iconfont-remote".to_owned(), empty(ApiOrHeader, Set));
+    attrs.insert("iconfont-remote".to_owned(), attr(ApiOrHeader, Set));
 
     // The default is `{imagesdir}/icons`; when `imagesdir` is unset or empty
     // this resolves to `./images/icons`. The `imagesdir`-relative derivation
@@ -652,12 +634,12 @@ fn build_built_in_attrs() -> HashMap<String, AttributeValue> {
     attrs.insert("iconsdir".to_owned(), set(Anywhere, DEFAULT_ICONSDIR));
 
     // ### Source highlighting and formatting attributes
-    attrs.insert("prewrap".to_owned(), empty(Anywhere, Set));
+    attrs.insert("prewrap".to_owned(), attr(Anywhere, Set));
 
     // ### HTML styling attributes
-    attrs.insert("copycss".to_owned(), any(ApiOrHeader, Set));
+    attrs.insert("copycss".to_owned(), attr(ApiOrHeader, Set));
     attrs.insert("stylesdir".to_owned(), set(ApiOrHeader, "."));
-    attrs.insert("stylesheet".to_owned(), any(ApiOrHeader, Set));
+    attrs.insert("stylesheet".to_owned(), attr(ApiOrHeader, Set));
 
     // ### Security attributes
     //
@@ -667,7 +649,7 @@ fn build_built_in_attrs() -> HashMap<String, AttributeValue> {
     // document must not be able to grant itself permission to make the
     // processor fetch remote content, so an attribute entry for it is rejected
     // with an `AttributeValueIsLocked` warning in every safe mode.
-    attrs.insert("allow-uri-read".to_owned(), any(ApiOnly, Unset));
+    attrs.insert("allow-uri-read".to_owned(), attr(ApiOnly, Unset));
     attrs.insert("max-include-depth".to_owned(), set(ApiOnly, "64"));
 
     // The total include budget for one document: how many include directives
@@ -751,7 +733,7 @@ fn build_built_in_attrs() -> HashMap<String, AttributeValue> {
     // only for Asciidoctor (and its compatible implementations, such as this
     // crate). Like its companions above it is locked against document
     // assignment (`ApiOnly`).
-    attrs.insert("asciidoctor".to_owned(), empty(ApiOnly, Set));
+    attrs.insert("asciidoctor".to_owned(), attr(ApiOnly, Set));
 
     // ### Safe-mode intrinsic attributes
     //
@@ -764,11 +746,11 @@ fn build_built_in_attrs() -> HashMap<String, AttributeValue> {
     // absent.
     attrs.insert(
         "safe-mode-level".to_owned(),
-        any(ApiOnly, Value("20".into())),
+        attr(ApiOnly, Value("20".into())),
     );
     attrs.insert(
         "safe-mode-name".to_owned(),
-        any(ApiOnly, Value("secure".into())),
+        attr(ApiOnly, Value("secure".into())),
     );
 
     // NOTE: The derived backend-family flags (`backend-{backend}`,
