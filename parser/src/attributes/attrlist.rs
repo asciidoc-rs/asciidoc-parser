@@ -225,7 +225,7 @@ impl<'src> Attrlist<'src> {
 
     /// [`parse`](Self::parse) for a block attribute line, which also returns
     /// the (1-based) positions that the line leaves blank: `[quote,,Source]`
-    /// leaves position 2 blank.
+    /// leaves position 2 blank. A list with no entries (`[]`) leaves none.
     ///
     /// [`BlockAttributeLines::clear_positions`] needs them. They are not kept
     /// in the list itself because every block and many inline nodes hold one,
@@ -375,12 +375,14 @@ impl<'src> Attrlist<'src> {
             let is_blank =
                 attr.name().is_none() && attr.value().is_empty() && !attr.value_is_quoted();
 
-            if is_blank {
+            // A completely empty (or whitespace-only) attribute list has no
+            // entries, so it has no blank one either.
+            if is_blank && (entry_number > 1 || !after.is_empty()) {
                 blank_positions.push(entry_number);
             }
 
-            // A completely empty (or whitespace-only) attribute list: the first
-            // entry is blank, with nothing after it. Yield no attributes.
+            // Nothing but blank entries, with nothing after this one. Yield no
+            // attributes.
             if is_blank && after.is_empty() && attributes.is_empty() {
                 break index;
             }
@@ -3566,13 +3568,15 @@ mod tests {
         let p = Parser::default();
 
         for (source, expected) in [
-            ("", vec![1]),
+            // A list with no entries has no blank one.
+            ("", vec![]),
             ("quote", vec![]),
             ("quote,", vec![2]),
             ("quote,,C", vec![2]),
             ("quote, , C,,,D", vec![2, 4, 5]),
             (",", vec![1, 2]),
             (",A", vec![1]),
+            (",b=None", vec![1]),
             // A named attribute, even one that is ignored, or an empty quoted
             // value does not leave its position blank.
             ("a=,b=None,\"\",''", vec![]),

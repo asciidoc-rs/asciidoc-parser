@@ -163,6 +163,7 @@ impl<'src> ListBlock<'src> {
                         anchor_reftext: None,
                         anchor_reftext_is_last: false,
                         attrlist: None,
+                        first_positional: None,
                         source: next_item_source,
                         block_start: next_item_source,
                         follows_marker: FollowsMarker::Nothing,

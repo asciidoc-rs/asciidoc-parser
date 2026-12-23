@@ -124,6 +124,7 @@ impl<'src> ListItem<'src> {
             anchor_reftext: None,
             anchor_reftext_is_last: false,
             attrlist: None,
+            first_positional: None,
             source: principal_start,
             block_start: principal_start,
             follows_marker: FollowsMarker::ListMarker {
@@ -405,6 +406,7 @@ impl<'src> ListItem<'src> {
                     anchor_reftext: None,
                     anchor_reftext_is_last: false,
                     attrlist: None,
+                    first_positional: None,
                     source: next_source,
                     block_start: next_source,
                     follows_marker: FollowsMarker::Nothing,

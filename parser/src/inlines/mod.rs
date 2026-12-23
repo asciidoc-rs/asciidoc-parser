@@ -44,6 +44,9 @@ pub use index_term::IndexTerm;
 mod inline_node;
 pub use inline_node::{InlineNode, PassthroughOrigin, RawForm, RawOrigin};
 
+mod into_owned;
+pub(crate) use into_owned::owned_nodes;
+
 mod ref_node;
 pub use ref_node::{LinkForm, Ref, RefVariant};
 

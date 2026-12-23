@@ -20,7 +20,12 @@ pub struct MediaBlock<'src> {
     target: Span<'src>,
     resolved_target: CowStr<'src>,
     imagesdir: Option<String>,
+
+    /// The alt text of an image. Until [`resolve_target`](Self::resolve_target)
+    /// resolves it, this is the first positional attribute above the macro (see
+    /// [`BlockMetadata::first_positional`]), which it may come from.
     alt: Option<String>,
+
     macro_attrlist: Attrlist<'src>,
     source: Span<'src>,
     meta: CommonMetadata<'src>,
@@ -238,8 +243,13 @@ impl<'src> MediaBlock<'src> {
 
                     // The alt text depends on the resolved target (an alt
                     // auto-generated from its base name), so it is computed
-                    // alongside it, in `resolve_target`.
-                    alt: None,
+                    // alongside it, in `resolve_target`, from this and the
+                    // attribute lists.
+                    alt: metadata
+                        .first_positional
+                        .as_ref()
+                        .filter(|_| kind == MediaType::Image)
+                        .map(|text| text.to_string()),
                     macro_attrlist,
                     source,
 
@@ -337,11 +347,18 @@ impl<'src> MediaBlock<'src> {
 
     /// Return the image's alt text, as Asciidoctor's `Block#alt` reads it.
     ///
-    /// The alt text is the macro's `alt` attribute (named or first
-    /// positional), else a positional alt on the block attribute list above
-    /// the macro, else one auto-generated from the base name of the
-    /// [resolved target](Self::resolved_target) (extension dropped, `-` and
-    /// `_` turned into spaces).
+    /// The alt text is the first of these that is given:
+    ///
+    /// 1. the macro's `alt` attribute, named or else first positional;
+    /// 2. an `alt` attribute named on an attribute line above the macro;
+    /// 3. the first positional attribute of the lines above, without any
+    ///    shorthand in it (`[Tiger#id]` gives `Tiger`);
+    /// 4. one auto-generated from the base name of the [resolved
+    ///    target](Self::resolved_target) (extension dropped, `-` and `_` turned
+    ///    into spaces).
+    ///
+    /// An empty alt text counts as given, so `image::rule.png[alt=""]` has the
+    /// alt text `""`, which marks a decorative image in HTML.
     ///
     /// The specialcharacters substitution is applied to it, and so is the
     /// replacements substitution, except to an auto-generated alt. So
@@ -361,14 +378,13 @@ impl<'src> MediaBlock<'src> {
             .macro_attrlist
             .named_or_positional_attribute("alt", 1)
             .map(|attr| attr.value())
-            .filter(|alt| !alt.is_empty())
             .or_else(|| {
                 self.meta
                     .attrlist()
-                    .and_then(|attrlist| attrlist.nth_attribute(1))
+                    .and_then(|attrlist| attrlist.named_attribute("alt"))
                     .map(|attr| attr.value())
-                    .filter(|alt| !alt.is_empty())
-            });
+            })
+            .or(self.alt.as_deref());
 
         if let Some(alt) = explicit_alt {
             let subs = SubstitutionGroup::Custom(vec![
@@ -1237,7 +1253,10 @@ mod tests {
         /// Parses `input` and returns the alt text of its first (media) block.
         fn alt_of(input: &str) -> Option<String> {
             let doc = Parser::default().parse(input);
-            match doc.child_blocks().next() {
+            match doc
+                .child_blocks()
+                .find(|block| !matches!(block, Block::DocumentAttribute(_)))
+            {
                 Some(Block::Media(media)) => media.alt().map(str::to_owned),
                 other => panic!("expected a media block, got {other:?}"),
             }
@@ -1276,16 +1295,96 @@ mod tests {
             );
         }
 
+        /// Checks the alt text of an image with each list of attribute lines
+        /// above it, and each attribute list in the macro. Every expected value
+        /// is what Asciidoctor 2.0.26 gives.
+        #[track_caller]
+        fn check(cases: &[(&str, &str, &str)]) {
+            for (above, in_macro, expected) in cases {
+                let source = format!("{above}\nimage::a-b.png[{in_macro}]");
+                assert_eq!(alt_of(&source).as_deref(), Some(*expected), "{source}");
+            }
+        }
+
         #[test]
-        fn empty_macro_alt_falls_back_to_block_attrlist() {
-            assert_eq!(
-                alt_of("[Block alt]\nimage::tiger.png[alt=\"\"]").as_deref(),
-                Some("Block alt")
-            );
-            assert_eq!(
-                alt_of("[Block alt]\nimage::tiger.png[,200]").as_deref(),
-                Some("Block alt")
-            );
+        fn blank_macro_alt_falls_back_to_attribute_lines() {
+            check(&[
+                ("[Above]", ",200", "Above"),
+                ("[Above]", "alt=None", "Above"),
+                ("[Above]", "{empty}", "Above"),
+                ("[alt=X]", ",200", "X"),
+            ]);
+        }
+
+        #[test]
+        fn empty_alt_is_an_alt() {
+            check(&[
+                ("[Above]", "alt=\"\"", ""),
+                ("[Above]", "alt=", ""),
+                ("[Above]", "\"\"", ""),
+                ("[alt=X]", "alt=\"\"", ""),
+                ("[alt=\"\"]", "", ""),
+                ("[Above,alt=]", "", ""),
+                ("[\"\"]", "", ""),
+            ]);
+
+            assert_eq!(alt_of("image::a.png[alt=\"\"]").as_deref(), Some(""));
+        }
+
+        #[test]
+        fn named_alt_in_attribute_lines() {
+            check(&[
+                ("[alt=X]", "", "X"),
+                ("[alt=a & (C)]", "", "a &amp; &#169;"),
+                ("[alt=X]", "Macro", "Macro"),
+                ("[alt=X]", "alt=Macro", "Macro"),
+                // Above the macro, a name wins over a position in any order.
+                ("[Above,alt=X]", "", "X"),
+                ("[alt=X,Above]", "", "X"),
+                ("[alt=X]\n[Above]", "", "X"),
+                ("[Above]\n[alt=X]", "", "X"),
+                ("[alt=X]\n[alt=Y]", "", "Y"),
+                ("[alt=X]\n[alt=None]", "", "X"),
+                // In the macro, they are both `alt`, so the later one wins.
+                ("[Above]", "Macro,alt=X", "X"),
+            ]);
+        }
+
+        #[test]
+        fn positional_alt_and_shorthand_in_attribute_lines() {
+            check(&[
+                ("[#x]\n[Above]", "", "Above"),
+                ("[Above]\n[#x]", "", "Above"),
+                ("[Above#x.r%o]", "", "Above"),
+                ("[.r]\n[Above.s]\n[%o]", "", "Above"),
+                ("[#x]", "", "a b"),
+                ("[.r]", ",200", "a b"),
+                // A text with a space in it holds no shorthand.
+                ("[Two words]\n[#x]", "", "Two words"),
+                ("[#x]\n[Two words]", "", "Two words"),
+                ("[Two words#x]", "", "Two words#x"),
+                ("[\"Quoted, text\"]\n[.r]", "", "Quoted, text"),
+                (":t: Text\n\n[{t}#x]\n[.r]", "", "Text"),
+            ]);
+        }
+
+        #[test]
+        fn last_positional_alt_in_attribute_lines_wins() {
+            check(&[
+                ("[One]\n[Two]", "", "Two"),
+                ("[One]\n[role=r]", "", "One"),
+                // A blank first entry clears the one above. A line with no
+                // entries does not.
+                ("[One]\n[,200]", "", "a b"),
+                ("[One]\n[,]", "", "a b"),
+                ("[One]\n[]", "", "One"),
+                ("[One]\n[{empty}]", "", "One"),
+                // An entry with the value `None` is ignored but still counts
+                // as an entry.
+                ("[One]\n[,width=None]", "", "a b"),
+                ("[One]\n[{empty},alt=None]", "", "a b"),
+                ("[One]\n[width=None]", "", "One"),
+            ]);
         }
 
         #[test]

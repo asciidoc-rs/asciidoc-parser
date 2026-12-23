@@ -552,12 +552,11 @@ pub enum CharacterReplacementType {
 /// [`render_link`](InlineRenderer::render_link),
 /// [`render_xref`](InlineRenderer::render_xref) cannot take that node: a
 /// cross-reference is also rendered *after* the tree it came from is gone — one
-/// inside a footnote's text, or in a block title carried across a section
-/// heading, is rendered again from a recorded copy once the document's
-/// references are resolved. This struct is what both paths can build, so it is
-/// what the method takes. It is `non_exhaustive`, so the parser can hand a
-/// renderer more about the reference later without changing the method's
-/// signature.
+/// inside a footnote's text is rendered again from a recorded copy once the
+/// document's references are resolved. This struct is what both paths can
+/// build, so it is what the method takes. It is `non_exhaustive`, so the parser
+/// can hand a renderer more about the reference later without changing the
+/// method's signature.
 #[derive(Clone, Debug)]
 #[non_exhaustive]
 pub struct XrefRenderParams<'a> {

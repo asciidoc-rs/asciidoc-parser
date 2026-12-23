@@ -9,9 +9,8 @@
 //! document can type them, so the pipeline escaped them out of the document's
 //! own text before substituting and restored them on the way out. The
 //! single-pass builder needs none of that — it recognizes constructs by range
-//! over the source, and a carried title's deferred template (the splice that
-//! outlives the parse) is a structured piece list rather than a marked
-//! string — so these tests now pin the simpler invariant that a typed
+//! over the source, and nothing it leaves for later is a marked string — so
+//! these tests now pin the simpler invariant that a typed
 //! sentinel is ordinary content. The last in-band form, a footnote's
 //! deferred template, has retired too (see `FootnoteDeferred::render`):
 //! it is now a structured piece list rather than escaped sentinel text.
@@ -641,13 +640,9 @@ fn a_typed_placeholder_inside_a_passthrough_cannot_forge_a_cross_reference() {
 
 #[test]
 fn a_typed_placeholder_in_a_carried_title_cannot_forge_a_cross_reference() {
-    // A block title carried across a section heading is the one content that
-    // renders from a deferred template in production, synthesized from the
-    // title's inline tree (`carried_title_template`). The template is a
-    // structured piece list — a splice point is a variant, not a byte pattern
-    // — so the typed sequence here is just bytes inside a literal piece:
-    // nothing scans it, and no escaping is needed to keep it apart from the
-    // real cross-reference spliced beside it.
+    // A block title carried across a section heading is rendered again, from an
+    // owned copy of its inline tree, once its cross-reference resolves. The
+    // typed sequence is just text in that tree: nothing scans it.
     let doc = Parser::default().parse(concat!(
         "[[a]]anchor\n",
         "\n",

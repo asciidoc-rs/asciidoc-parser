@@ -424,10 +424,9 @@ fn a_footnotes_cross_reference_renders_under_the_state_where_it_was_written() {
 
 #[test]
 fn a_carried_titles_cross_reference_renders_under_the_state_where_it_was_written() {
-    // A block title carried across a section heading loses its inline tree on
-    // the way, so it is rendered from its saved template when references are
-    // resolved — after the parse has reached `:marker: two`. The template must
-    // still render under the attributes in effect where the title was written.
+    // A block title carried across a section heading is rendered again when
+    // references are resolved — after the parse has reached `:marker: two`. It
+    // must still render under the attributes in effect where it was written.
     let doc = Parser::default()
         .with_inline_renderer(MarkerXrefs)
         .parse(concat!(
