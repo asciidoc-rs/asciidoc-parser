@@ -1129,7 +1129,7 @@ fn starts_new_block(
 
 /// Reports whether `line` is shaped like one of the block macros this parser
 /// recognizes.
-fn is_block_macro_line(line: Span<'_>) -> bool {
+pub(crate) fn is_block_macro_line(line: Span<'_>) -> bool {
     line.ends_with(']')
         && ["image::", "video::", "audio::", "toc::"]
             .iter()

@@ -83,7 +83,7 @@ pub(crate) use section::{
     match_embedded_section_anchor, root_section_sequence_warnings, strip_symmetric_title_close,
 };
 
-mod simple;
+pub(crate) mod simple;
 pub use simple::{SimpleBlock, SimpleBlockStyle};
 
 mod table;
