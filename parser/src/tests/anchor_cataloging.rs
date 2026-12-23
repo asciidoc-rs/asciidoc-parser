@@ -1356,6 +1356,18 @@ mod block_anchor_line_in_an_unusual_place_in_a_list_item {
     use super::*;
 
     #[test]
+    fn in_a_literal_paragraphs_lines() {
+        // Every line from an attached literal paragraph to the next blank line
+        // is the item's, so the example block (and the attribute list above
+        // it) is too.
+        assert_catalog(
+            "- h\n+\n[[q,Q]]\n  lit\ny z\n[#s]\n====\ne\n====\n\n<<s>>",
+            &["q", "s"],
+            &[],
+        );
+    }
+
+    #[test]
     fn two_blank_lines_above_a_literal_paragraph() {
         let doc = assert_catalog("* a\nb\n[[x]]\n\n\n  lit\n\n<<x>>", &["x"], &[]);
         assert_eq!(
@@ -1369,19 +1381,6 @@ mod block_anchor_line_in_an_unusual_place_in_a_list_item {
 /// the crate's own, not Asciidoctor's, so that a change to it shows.
 mod known_gap {
     use super::*;
-
-    #[test]
-    fn block_anchor_line_in_a_literal_paragraphs_lines() {
-        // Asciidoctor reads every line from an attached literal paragraph to
-        // the next blank line into the item, so the example block (and the
-        // attribute list above it) is the item's too. It catalogs `q` and `s`.
-        // This crate ends the list at the example block, and drops `[#s]`.
-        assert_catalog(
-            "- h\n+\n[[q,Q]]\n  lit\ny z\n[#s]\n====\ne\n====\n\n<<s>>",
-            &["q"],
-            &[unresolved("s")],
-        );
-    }
 
     #[test]
     fn block_anchor_line_above_a_list_continuation_below_a_nested_description_list() {

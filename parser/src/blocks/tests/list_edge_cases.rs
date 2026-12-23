@@ -816,6 +816,65 @@ mod indented_callout_marker {
     }
 }
 
+/// A list item holds every line from a literal paragraph to the next blank
+/// line (issue #1773, item 7).
+mod lines_below_a_literal_paragraph {
+    use super::check_with_ids;
+
+    #[test]
+    fn delimited_block() {
+        check_with_ids(
+            "- h\n+\n[[q,Q]]\n  lit\ny z\n[#s]\n====\ne\n====\n\nout\n",
+            "list(list_item(paragraph(h) literal#q(  lit\ny z) example#s(paragraph(e)))) paragraph(out)",
+        );
+        check_with_ids(
+            "- h\n\n  lit\n====\ne\n====\n",
+            "list(list_item(paragraph(h) literal(lit) example(paragraph(e))))",
+        );
+    }
+
+    #[test]
+    fn paragraph() {
+        check_with_ids(
+            "- h\n+\n  lit\n[#s]\npara\n\nout\n",
+            "list(list_item(paragraph(h) literal(lit) paragraph#s(para))) paragraph(out)",
+        );
+    }
+
+    #[test]
+    fn nested_list() {
+        check_with_ids(
+            "- h\n+\n  lit\n[#s]\n* n\n",
+            "list(list_item(paragraph(h) literal(lit) list#s(list_item(paragraph(n)))))",
+        );
+    }
+
+    #[test]
+    fn delimited_block_with_a_blank_line_inside() {
+        // Declined: Asciidoctor ends the item at that blank line, which cuts
+        // the block in two and opens a second, empty one at the closing
+        // delimiter. This crate keeps the block whole, below the list.
+        check_with_ids(
+            "- h\n+\n  lit\n====\ne\n\nf\n====\n",
+            "list(list_item(paragraph(h) literal(lit))) example(paragraph(e) paragraph(f))",
+        );
+    }
+
+    #[test]
+    fn next_item_of_the_same_list() {
+        // Declined: Asciidoctor nests the next item in this one, as a list of
+        // its own. This crate keeps the two items side by side.
+        check_with_ids(
+            "- h\n+\n  lit\n[#s]\n- i\n",
+            "list(list_item(paragraph(h) literal(lit)) list_item(paragraph(i)))",
+        );
+        check_with_ids(
+            "- h\n\n  lit\n====\ne\n====\n- i\n",
+            "list(list_item(paragraph(h) literal(lit) example(paragraph(e))) list_item(paragraph(i)))",
+        );
+    }
+}
+
 /// Any number of blank lines may separate a list item, or its metadata, from a
 /// literal paragraph (issue #1773, item 9).
 mod literal_paragraph_below_blank_lines {

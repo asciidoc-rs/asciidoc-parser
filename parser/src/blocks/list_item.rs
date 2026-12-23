@@ -406,6 +406,15 @@ impl<'src> ListItem<'src> {
         // lines below it, rather than ending the list there.
         let mut keeps_blank_separated_metadata = false;
 
+        // Where the run of lines that begins with the last literal paragraph
+        // read below a list continuation or a blank line ends. Asciidoctor
+        // reads all of them into this item; see `literal_run_end`.
+        let mut literal_run_end_offset = 0;
+
+        // `true` if the previous line was a blank line that this item reads
+        // past.
+        let mut directly_below_blank_line = false;
+
         loop {
             if next.is_empty() || std::mem::take(&mut ends_at_leading_metadata) {
                 break;
@@ -424,7 +433,11 @@ impl<'src> ListItem<'src> {
             let below_block = directly_below_block;
             directly_below_block = false;
 
-            let after_attached_block = directly_below_attached_block;
+            let below_blank_line = directly_below_blank_line;
+            directly_below_blank_line = false;
+
+            let after_attached_block =
+                directly_below_attached_block || next.byte_offset() < literal_run_end_offset;
             directly_below_attached_block = false;
 
             let metadata_context = if std::mem::take(&mut reads_leading_metadata) {
@@ -521,6 +534,8 @@ impl<'src> ListItem<'src> {
                         break;
                     }
                 }
+
+                directly_below_blank_line = true;
 
                 if parent_list_markers.is_empty() {
                     next = after_blanks;
@@ -846,12 +861,19 @@ impl<'src> ListItem<'src> {
                 || CompoundDelimitedBlock::is_valid_delimiter(&next_block_line)
                 || TableBlock::is_table_delimiter(&next_block_line);
 
+            // `true` if this line is one that the item reads along with the
+            // literal paragraph above it (see `literal_run_end`), so that a
+            // delimited block here is attached as that paragraph is.
+            let in_literal_run = next.byte_offset() < literal_run_end_offset
+                && (!starts_delimited_block
+                    || closes_before(metadata.item.block_start, literal_run_end_offset));
+
             // A block attribute line or block anchor that no list continuation
             // attaches, read here as one of this item's own lines (see
             // `keeps_attribute_lines`). No blank line separates it from the
             // item's content above it: a blank line followed by block metadata
             // has already ended the list.
-            let reads_attribute_lines = keeps_attribute_lines
+            let reads_attribute_lines = (keeps_attribute_lines || in_literal_run)
                 && !continuation_active
                 && (metadata.item.attrlist.is_some() || metadata.item.anchor.is_some());
 
@@ -863,7 +885,7 @@ impl<'src> ListItem<'src> {
                 // A delimited block that no continuation attaches ends the
                 // list, and every list it is nested in, so the lines above it
                 // decorate nothing.
-                if starts_delimited_block {
+                if starts_delimited_block && !in_literal_run {
                     drop_metadata(next, metadata_context, parser, warnings);
                     next = metadata.item.block_start;
                     break;
@@ -909,7 +931,7 @@ impl<'src> ListItem<'src> {
             }
 
             // A delimited block without a continuation marker breaks the list.
-            if !continuation_active && starts_delimited_block {
+            if !continuation_active && starts_delimited_block && !in_literal_run {
                 break;
             }
 
@@ -958,6 +980,20 @@ impl<'src> ListItem<'src> {
                 directly_below_block = true;
                 directly_below_attached_block = keeps_reading;
                 continue;
+            }
+
+            if (below_blank_line
+                || attaches_decorated_block
+                || (continuation_active
+                    && !has_comment_line(next.trim_remainder(metadata.item.block_start))))
+                && metadata
+                    .item
+                    .block_start
+                    .discard_empty_lines()
+                    .starts_with([' ', '\t'])
+            {
+                literal_run_end_offset =
+                    literal_run_end(metadata.item.block_start, &marker, parser);
             }
 
             // A list item does not terminate if subsequent blocks are indented
@@ -1168,6 +1204,58 @@ fn ends_directly_above(block: &Block<'_>, after: Span<'_>) -> bool {
     let last_line = span.line() + span.data().matches('\n').count();
 
     after.line() <= last_line + 1
+}
+
+/// Returns the offset at which the run of lines that begins with the literal
+/// paragraph at `source` (below any blank lines) ends: at a blank line, a list
+/// continuation, or, in an item of a description list, a sibling of the item
+/// (whose marker is `marker`).
+///
+/// Asciidoctor's `read_lines_for_list_item` reads such a paragraph, below a
+/// list continuation or a blank line, along with every line directly below it,
+/// whatever that line is. So a delimited block there, which would otherwise end
+/// the list, belongs to the item.
+fn literal_run_end<'src>(
+    source: Span<'src>,
+    marker: &ListItemMarker<'src>,
+    parser: &Parser,
+) -> usize {
+    let mut cursor = source.discard_empty_lines();
+
+    while let Some(line) = cursor.take_non_empty_line() {
+        if line.item.data() == "+"
+            || (matches!(marker, ListItemMarker::DefinedTerm { .. })
+                && ListItemMarker::parse(line.item, parser)
+                    .is_some_and(|line_marker| marker.is_match_for(&line_marker.item)))
+        {
+            break;
+        }
+        cursor = line.after;
+    }
+
+    cursor.byte_offset()
+}
+
+/// Reports whether any line of `source` is a line comment.
+fn has_comment_line(source: Span<'_>) -> bool {
+    source.data().lines().any(is_comment_line)
+}
+
+/// Reports whether the delimited block that opens at `source` is closed by a
+/// line that begins before the offset `end`.
+fn closes_before(source: Span<'_>, end: usize) -> bool {
+    let opening = source.take_normalized_line();
+    let mut cursor = opening.after;
+
+    while cursor.byte_offset() < end {
+        let line = cursor.take_normalized_line();
+        if line.item.data() == opening.item.data() {
+            return true;
+        }
+        cursor = line.after;
+    }
+
+    false
 }
 
 /// Drops the block metadata at the start of `source`, which this item reads as
