@@ -1247,3 +1247,66 @@ mod literal_paragraph_below_blank_lines {
         );
     }
 }
+
+/// The rules above look ahead of the line they are at, which must not make the
+/// parse slower than linear (issue #1773).
+mod parse_in_roughly_linear_time_issue_1773 {
+    use crate::{
+        blocks::FindBlocks,
+        tests::linear_time::{assert_roughly_linear, timed_parse},
+    };
+
+    #[track_caller]
+    fn check(what: &str, small: usize, source: impl Fn(usize) -> String) {
+        assert_roughly_linear(what, small, |n| {
+            let (doc, elapsed) = timed_parse(&source(n));
+            assert!(doc.child_blocks().next().is_some());
+            elapsed
+        });
+    }
+
+    #[test]
+    fn lines_below_a_literal_paragraph() {
+        check("blocks below a literal paragraph", 2_000, |n| {
+            format!("- h\n+\n  lit\n{}", "[.r]\n====\ne\n====\n".repeat(n))
+        });
+        check("unclosed blocks below literal paragraphs", 2_000, |n| {
+            format!("- h\n{}", "+\n  lit\n====\ne\n\n".repeat(n))
+        });
+    }
+
+    #[test]
+    fn attribute_lines() {
+        for (what, line) in [
+            ("attribute lines", "[.r]\n"),
+            ("attribute lines and blank lines", "[.r]\n\n"),
+            ("attribute entries", ":x: y\n"),
+            ("title lines", ".T\n"),
+        ] {
+            for start in ["a:: A\n", "a::\n", "a::\n\n\n", "* a\n", "- h\nt:: d\n"] {
+                check(what, 2_000, |n| format!("{start}{}c:: d\n", line.repeat(n)));
+            }
+        }
+    }
+
+    #[test]
+    fn items_with_attribute_lines() {
+        for item in [
+            "a:: A\n:x: y\nmore\n",
+            "a::\n\n\n[.r]\n",
+            "a::\n[.r]\n\n[.s]\n* n\n",
+            "a:: A\n* n\n[.r]\n+\n",
+            "* a\n[.r]\n\n\n  lit\n\n",
+            "* a\n<1> b\n[.r]\n\n",
+        ] {
+            check(item, 1_500, |n| item.repeat(n));
+        }
+    }
+
+    #[test]
+    fn nested_terms_with_attribute_lines() {
+        check("nested terms with attribute lines", 4_000, |n| {
+            format!("u::: v\n{}", "a::\n\n\n[.r]\n".repeat(n))
+        });
+    }
+}

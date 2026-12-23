@@ -10,9 +10,9 @@ use crate::{
             AnchorReftext, BlockMetadata, FollowsMarker, MetadataContext, block_title_text,
         },
         simple::{
-            blank_line_directly_above, interrupts_paragraph, is_block_attribute_line,
-            is_comment_line, is_section_header, is_styled_paragraph_style, leads_to_nested_list,
-            skip_attribute_lines, starts_block_below_description_text,
+            blank_line_directly_above, blank_lines_directly_above, interrupts_paragraph,
+            is_block_attribute_line, is_comment_line, is_section_header, is_styled_paragraph_style,
+            leads_to_nested_list, skip_attribute_lines, starts_block_below_description_text,
         },
     },
     content::{Content, apply_reftext_subs},
@@ -680,8 +680,8 @@ impl<'src> ListItem<'src> {
                 // more blank lines separate it from such a term.
                 let is_nested_terms_text = parent_list_markers.is_empty()
                     && blocks.last().is_some_and(ends_in_term_without_text)
-                    && blank_line_directly_above(attribute_line, source)
-                        .and_then(|blank_line| blank_line_directly_above(blank_line, source))
+                    && blank_lines_directly_above(attribute_line, source)
+                        .nth(1)
                         .is_some();
 
                 if ListItemMarker::parse(below, parser).is_none() && !is_nested_terms_text {

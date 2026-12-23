@@ -1266,10 +1266,38 @@ pub(crate) fn leads_to_nested_list(
 
     ListItemMarker::parse(list_start, parser).is_some_and(|marker_mi| {
         !(matches!(marker_mi.item, ListItemMarker::Callout(_))
-            && blank_line_directly_above(list_start, source).is_some())
+            && blank_lines_directly_above(list_start, source)
+                .next()
+                .is_some())
             && !parent_list_markers
                 .iter()
                 .any(|marker| marker.is_match_for(&marker_mi.item))
+    })
+}
+
+/// Iterates over the blank lines directly above `line`, from the lowest one up,
+/// that do not begin before `start`. Each item is the length of that line and
+/// those below it, up to `line`.
+///
+/// This reads only those lines (and the one above them), however far away
+/// `start` is.
+pub(crate) fn blank_lines_directly_above<'src>(
+    line: Span<'src>,
+    start: Span<'src>,
+) -> impl Iterator<Item = usize> + 'src {
+    let mut above = start.trim_remainder(line).data();
+    let len = above.len();
+
+    std::iter::from_fn(move || {
+        let lines_above = above.strip_suffix('\n')?;
+        let line_start = lines_above.rfind('\n').map_or(0, |newline| newline + 1);
+        let (rest, blank_line) = above.split_at(line_start);
+
+        let is_blank = blank_line.trim_matches([' ', '\t', '\n']).is_empty();
+        is_blank.then(|| {
+            above = rest;
+            len - line_start
+        })
     })
 }
 
@@ -1279,12 +1307,8 @@ pub(crate) fn blank_line_directly_above<'src>(
     line: Span<'src>,
     start: Span<'src>,
 ) -> Option<Span<'src>> {
-    let lines_above = start.trim_remainder(line).data();
-    let lines_above = lines_above.strip_suffix('\n')?;
-    let line_start = lines_above.rfind('\n').map_or(0, |newline| newline + 1);
-
-    let blank_line = start.slice_from(line_start..);
-    blank_line.take_empty_line().map(|_| blank_line)
+    let len = blank_lines_directly_above(line, start).next()?;
+    Some(start.slice_from(line.byte_offset() - start.byte_offset() - len..))
 }
 
 /// Reports whether the line at the start of `source`, directly below a
