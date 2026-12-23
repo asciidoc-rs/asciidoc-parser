@@ -296,25 +296,41 @@ mod attribute_lists {
     /// Merging each line searched all of the attributes merged before it.
     #[test]
     fn many_block_attribute_lines() {
-        let lines: [Shape; 6] = [
-            ("different names", |i| format!("[a{i}=x]\n")),
-            ("one name", |_| "[a=x]\n".to_owned()),
-            ("different names and a role", |i| {
-                format!("[a{i}=x,role=r]\n")
-            }),
+        /// The number of attributes that `n` lines, an even number, leave on
+        /// the block.
+        type Count = fn(usize) -> usize;
+
+        let lines: [(Shape, Count); 6] = [
+            (("different names", |i| format!("[a{i}=x]\n")), |n| n),
+            (("one name", |_| "[a=x]\n".to_owned()), |_| 1),
+            (
+                ("different names and a role", |i| {
+                    format!("[a{i}=x,role=r]\n")
+                }),
+                |n| n + 1,
+            ),
             // Every other line removes the role that the line above it set.
-            ("different names and a removed role", |i| {
-                format!("[a{i}=x,role={}]\n", if i % 2 == 0 { "r" } else { "" })
-            }),
-            ("different names and an ID", |i| format!("[a{i}=x,id=i]\n")),
+            (
+                ("different names and a removed role", |i| {
+                    format!("[a{i}=x,role={}]\n", if i % 2 == 0 { "r" } else { "" })
+                }),
+                |n| n,
+            ),
+            (
+                ("different names and an ID", |i| format!("[a{i}=x,id=i]\n")),
+                |n| n + 1,
+            ),
             // The comment is looked past only once the style of the lines so
             // far is known not to be `comment`.
-            ("different names between comments", |i| {
-                format!("[a{i}=x]\n// c\n")
-            }),
+            (
+                ("different names between comments", |i| {
+                    format!("[a{i}=x]\n// c\n")
+                }),
+                |n| n,
+            ),
         ];
 
-        for (what, line) in lines {
+        for ((what, line), expected) in lines {
             assert_roughly_linear(&format!("attribute lines with {what}"), SMALL, |n| {
                 let mut source: String = (0..n).map(line).collect();
                 source.push_str("para\n");
@@ -323,7 +339,7 @@ mod attribute_lists {
 
                 let block = doc.child_blocks().next().unwrap();
                 let count = block.attrlist().unwrap().attributes().count();
-                assert!(count == 1 || count >= n);
+                assert_eq!(count, expected(n), "{what}");
 
                 elapsed
             });
