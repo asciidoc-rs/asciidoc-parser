@@ -49,6 +49,27 @@ pub(crate) fn fold_html(
         context,
         Footnotes::Marked,
         &mut Xrefs::Rendered,
+        false,
+        &mut out,
+    );
+    out
+}
+
+/// [`fold_html`] for the display text of a [`Ref`], where a cross-reference
+/// shows its text alone (see [`fold_xref`]).
+pub(crate) fn fold_link_text(
+    nodes: &[InlineNode<'_>],
+    renderer: &dyn InlineRenderer,
+    context: &RenderContext,
+) -> String {
+    let mut out = String::new();
+    fold_into_html(
+        nodes,
+        renderer,
+        context,
+        Footnotes::Marked,
+        &mut Xrefs::Rendered,
+        true,
         &mut out,
     );
     out
@@ -225,6 +246,7 @@ pub(crate) fn fold_deferring_xrefs(
             context,
             Footnotes::Marked,
             &mut Xrefs::Deferred(&mut segments),
+            false,
             &mut literal,
         );
 
@@ -278,6 +300,7 @@ pub(crate) fn fold_reference_text(
         context,
         Footnotes::Stripped,
         &mut Xrefs::Rendered,
+        false,
         &mut out,
     );
     out
@@ -293,12 +316,16 @@ pub(crate) fn fold_reference_text(
 /// the node alone, and a custom backend may make any other one so. `footnotes`
 /// is threaded through because a heading's own reference text omits its
 /// footnote markers wherever they sit — see [`fold_reference_text`].
+/// `in_link` says whether `nodes` are, at any depth, the text of a [`Ref`]: a
+/// cross-reference there is rendered without a link of its own (see
+/// [`fold_xref`]).
 fn fold_into_html(
     nodes: &[InlineNode<'_>],
     renderer: &dyn InlineRenderer,
     context: &RenderContext,
     footnotes: Footnotes,
     xrefs: &mut Xrefs<'_>,
+    in_link: bool,
     out: &mut String,
 ) {
     for node in nodes {
@@ -384,16 +411,18 @@ fn fold_into_html(
                 }
 
                 RefVariant::Xref => {
-                    fold_xref(reference, renderer, context, footnotes, xrefs, out);
+                    fold_xref(reference, renderer, context, footnotes, xrefs, in_link, out);
                 }
             },
 
             InlineNode::Anchor(anchor) => {
-                fold_anchor(anchor, renderer, context, footnotes, out);
+                fold_anchor(anchor, renderer, context, footnotes, in_link, out);
             }
 
             InlineNode::IndexTerm(index_term) => {
-                fold_index_term(index_term, renderer, context, footnotes, xrefs, out);
+                fold_index_term(
+                    index_term, renderer, context, footnotes, xrefs, in_link, out,
+                );
             }
 
             InlineNode::Footnote(footnote) => {
@@ -429,6 +458,7 @@ fn fold_into_html(
                     context,
                     footnotes,
                     xrefs,
+                    in_link,
                     &mut body,
                 );
 
@@ -558,6 +588,7 @@ fn fold_link(
         context,
         footnotes,
         xrefs,
+        true,
         &mut link_text,
     );
 
@@ -579,12 +610,18 @@ fn fold_link(
 /// a whole. The `xrefstyle` is taken straight off the node, which carries the
 /// **effective** style resolved at build time (see the `Ref::xrefstyle` field
 /// docs), so this fold consults no document state for it.
+///
+/// A reference that stands in the text of a link goes through
+/// `render_xref_in_link` instead, since one link cannot hold another. That it
+/// stands there is a fact about the tree around the node, so the node does not
+/// repeat it: `in_link` carries it down from the enclosing [`Ref`].
 fn fold_xref(
     reference: &Ref<'_>,
     renderer: &dyn InlineRenderer,
     context: &RenderContext,
     footnotes: Footnotes,
     xrefs: &mut Xrefs<'_>,
+    in_link: bool,
     out: &mut String,
 ) {
     // A deferring fold additionally captures this reference's segment before
@@ -599,7 +636,7 @@ fn fold_xref(
     // segment, not over a tree mid-fold.
     if let Xrefs::Deferred(segments) = xrefs {
         let segment = xref_segment_from_node(reference, renderer, context);
-        render_xref_segment(&segment, renderer, context, out);
+        render_xref_segment(&segment, in_link, renderer, context, out);
         segments.push(segment);
         return;
     }
@@ -611,6 +648,7 @@ fn fold_xref(
         context,
         footnotes,
         xrefs,
+        true,
         &mut provided,
     );
 
@@ -643,7 +681,11 @@ fn fold_xref(
         resolved: reference.resolved.as_ref(),
     };
 
-    renderer.render_xref(&params, context, out);
+    if in_link {
+        renderer.render_xref_in_link(&params, context, out);
+    } else {
+        renderer.render_xref(&params, context, out);
+    }
 }
 
 /// Folds an [`Anchor`](InlineNode::Anchor) through `render_anchor`. The
@@ -674,6 +716,7 @@ fn fold_anchor(
     renderer: &dyn InlineRenderer,
     context: &RenderContext,
     footnotes: Footnotes,
+    in_link: bool,
     out: &mut String,
 ) {
     let reftext = if anchor.is_bibliography {
@@ -695,6 +738,7 @@ fn fold_anchor(
                 context,
                 footnotes,
                 &mut Xrefs::Rendered,
+                in_link,
                 &mut s,
             );
 
@@ -735,6 +779,7 @@ fn fold_index_term(
     context: &RenderContext,
     footnotes: Footnotes,
     xrefs: &mut Xrefs<'_>,
+    in_link: bool,
     out: &mut String,
 ) {
     let mut folded_children = String::new();
@@ -749,6 +794,7 @@ fn fold_index_term(
                 context,
                 footnotes,
                 xrefs,
+                in_link,
                 &mut folded_children,
             );
             Some(folded_children.as_str())

@@ -377,6 +377,26 @@ pub trait InlineRenderer: Debug + Send + Sync {
         DEFAULT_HTML_RENDERER.render_xref(params, context, dest);
     }
 
+    /// Renders a cross-reference that stands in the text of a link, or of
+    /// another cross-reference: `https://example.org[see <<install>>]`.
+    ///
+    /// One HTML link cannot hold another, so the renderer should write only the
+    /// text that [`render_xref`](Self::render_xref) would link. The default
+    /// does that, in HTML, so a renderer that overrides `render_xref` alone
+    /// writes no nested link. Override both if you change the text of a
+    /// reference, or write another format.
+    ///
+    /// `params` is what `render_xref` would get. The window and the roles in it
+    /// belong to a link that is not written.
+    fn render_xref_in_link(
+        &self,
+        params: &XrefRenderParams,
+        context: &RenderContext,
+        dest: &mut String,
+    ) {
+        DEFAULT_HTML_RENDERER.render_xref_in_link(params, context, dest);
+    }
+
     /// Renders a [callout] number that annotates a line in a verbatim block.
     ///
     /// The renderer should write an appropriate rendering of the callout's
@@ -1322,74 +1342,36 @@ impl InlineRenderer for HtmlInlineRenderer {
 
         let constraint_attrs = xref_constraint_attrs(params.window);
 
-        // Each `href` below is escaped for the `"` delimiter before it is
-        // interpolated into the attribute. The destinations are already
+        // The `href` is escaped for the `"` delimiter before it is interpolated
+        // into the attribute. The destinations are already
         // special-character-escaped (`< > &`) upstream, but a stray `"` in a
         // crafted or unresolved target would otherwise break out of the `href`
         // attribute (see the `class`/roles escaping above).
-        match (params.resolved, params.derived) {
-            (Some(resolved), _) => {
-                // Explicit link text always wins; otherwise use the target's
-                // reference text, optionally reformatted by the `xrefstyle`.
-                // Empty explicit text (`<<id,>>`) is treated as absent,
-                // matching Asciidoctor's fallback to the
-                // target's reference text.
-                let text = match params.provided_text {
-                    Some(provided) if !provided.is_empty() => provided.to_string(),
-                    _ => {
-                        // The target's reference text becomes this reference's
-                        // link text. When that reftext is itself a title
-                        // containing a cross-reference (or an inline link), it
-                        // carries a nested `<a>…</a>`; an anchor cannot legally
-                        // nest inside another, so the inner anchor tags are
-                        // dropped (keeping their text), mirroring Asciidoctor's
-                        // `DropAnchorRx`. The bracketed fallback (`[id]`) has
-                        // no anchors, so stripping only
-                        // applies to a resolved
-                        // reftext.
-                        let base = resolved
-                            .text
-                            .as_deref()
-                            .map(drop_anchor_tags)
-                            .unwrap_or_else(|| format!("[{target}]", target = params.target));
-                        apply_xrefstyle(params.xrefstyle, resolved.signifier.as_ref(), base)
-                    }
-                };
-
-                dest.push_str(&format!(
-                    r#"<a href="{href}"{class}{constraint_attrs}>{text}</a>"#,
-                    href = encode_attribute_value(resolved.href.clone())
-                ));
-            }
+        let href = match (params.resolved, params.derived) {
+            (Some(resolved), _) => encode_attribute_value(resolved.href.clone()),
 
             // A target that named a document, which no resolver claimed: use
             // the destination derived from the target itself.
-            (None, Some(derived)) => {
-                let text = params
-                    .provided_text
-                    .map(str::to_string)
-                    .unwrap_or_else(|| derived.text.clone());
+            (None, Some(derived)) => encode_attribute_value(derived.href.clone()),
 
-                dest.push_str(&format!(
-                    r#"<a href="{href}"{class}{constraint_attrs}>{text}</a>"#,
-                    href = encode_attribute_value(derived.href.clone())
-                ));
-            }
+            // Unresolved: link to the raw target, mirroring Asciidoctor's
+            // behavior for a missing reference.
+            (None, None) => format!("#{}", encode_attribute_value(params.target.to_owned())),
+        };
 
-            (None, None) => {
-                // Unresolved: link to the raw target and show bracketed text,
-                // mirroring Asciidoctor's behavior for a missing reference.
-                let text = params
-                    .provided_text
-                    .map(str::to_string)
-                    .unwrap_or_else(|| format!("[{target}]", target = params.target));
+        dest.push_str(&format!(
+            r#"<a href="{href}"{class}{constraint_attrs}>{text}</a>"#,
+            text = xref_text(params)
+        ));
+    }
 
-                dest.push_str(&format!(
-                    r##"<a href="#{target}"{class}{constraint_attrs}>{text}</a>"##,
-                    target = encode_attribute_value(params.target.to_owned())
-                ));
-            }
-        }
+    fn render_xref_in_link(
+        &self,
+        params: &XrefRenderParams,
+        _context: &RenderContext,
+        dest: &mut String,
+    ) {
+        dest.push_str(&xref_text(params));
     }
 
     fn render_callout(&self, callout: &Callout<'_>, context: &RenderContext, dest: &mut String) {
@@ -2186,6 +2168,45 @@ pub(crate) fn drop_anchor_tags(text: &str) -> String {
         LazyLock::new(|| Regex::new(r"<(?:a\b[^>]*|/a)>").unwrap());
 
     DROP_ANCHOR_RX.replace_all(text, "").into_owned()
+}
+
+/// The text that a cross-reference shows.
+fn xref_text(params: &XrefRenderParams<'_>) -> String {
+    match (params.resolved, params.derived) {
+        (Some(resolved), _) => {
+            // Explicit link text always wins; otherwise use the target's
+            // reference text, optionally reformatted by the `xrefstyle`. Empty
+            // explicit text (`<<id,>>`) is treated as absent, matching
+            // Asciidoctor's fallback to the target's reference text.
+            match params.provided_text {
+                Some(provided) if !provided.is_empty() => provided.to_string(),
+                _ => {
+                    // The target's reference text becomes this reference's link
+                    // text. When that reftext is itself a title containing a
+                    // cross-reference (or an inline link), it carries a nested
+                    // `<a>…</a>`; an anchor cannot legally nest inside another,
+                    // so the inner anchor tags are dropped (keeping their
+                    // text), mirroring Asciidoctor's `DropAnchorRx`. The
+                    // bracketed fallback (`[id]`) has no anchors, so stripping
+                    // only applies to a resolved reftext.
+                    let base = resolved
+                        .text
+                        .as_deref()
+                        .map(drop_anchor_tags)
+                        .unwrap_or_else(|| format!("[{target}]", target = params.target));
+                    apply_xrefstyle(params.xrefstyle, resolved.signifier.as_ref(), base)
+                }
+            }
+        }
+
+        (None, Some(derived)) => params.provided_text.unwrap_or(&derived.text).to_string(),
+
+        // Unresolved: bracketed text, mirroring Asciidoctor's behavior for a
+        // missing reference.
+        (None, None) => params
+            .provided_text
+            .map_or_else(|| format!("[{}]", params.target), str::to_string),
+    }
 }
 
 /// Builds the display text for a resolved cross-reference under the selected

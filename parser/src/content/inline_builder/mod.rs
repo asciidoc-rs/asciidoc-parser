@@ -456,7 +456,7 @@ use attribute_refs::{SplicedSpecials, apply_attribute_references};
 use callouts::apply_callouts;
 pub(crate) use callouts::{apply_callout_side_effects, source_has_callouts};
 use char_replacements::apply_character_replacements;
-pub(crate) use fold::{fold_deferring_xrefs, fold_html, fold_reference_text};
+pub(crate) use fold::{fold_deferring_xrefs, fold_html, fold_link_text, fold_reference_text};
 use footnotes::apply_footnotes;
 #[cfg(test)]
 pub(crate) use macros::level_may_have_macros;

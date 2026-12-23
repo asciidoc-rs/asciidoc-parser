@@ -1273,8 +1273,9 @@ pub(super) fn xref_segment_from_node(
     renderer: &dyn InlineRenderer,
     context: &RenderContext,
 ) -> XrefSegment {
-    let provided_text = (!reference.children.is_empty())
-        .then(|| crate::content::inline_builder::fold_html(&reference.children, renderer, context));
+    let provided_text = (!reference.children.is_empty()).then(|| {
+        crate::content::inline_builder::fold_link_text(&reference.children, renderer, context)
+    });
 
     XrefSegment {
         target: reference.target.to_string(),
@@ -1478,7 +1479,7 @@ pub(crate) fn render_xref_template(
 
             XrefTemplatePiece::Xref(index) => {
                 if let Some(xref) = xrefs.get(*index) {
-                    render_xref_segment(xref, renderer, context, &mut out);
+                    render_xref_segment(xref, false, renderer, context, &mut out);
                 }
             }
         }
@@ -1496,28 +1497,32 @@ pub(crate) fn render_xref_template(
 /// `pub(super)` rather than private: [`fold_deferring_xrefs`]'s own deferred
 /// fold renders a **nested** cross-reference's unresolved fallback in place
 /// through this same function, so a footnote's baked-literal reading and
-/// [`render_xref_template`]'s spliced one can never drift apart.
+/// [`render_xref_template`]'s spliced one can never drift apart. `in_link` is
+/// whether such a nested one stands in the text of a link.
 ///
 /// [`fold_deferring_xrefs`]: crate::content::inline_builder::fold_deferring_xrefs
 pub(super) fn render_xref_segment(
     xref: &XrefSegment,
+    in_link: bool,
     renderer: &dyn InlineRenderer,
     context: &RenderContext,
     out: &mut String,
 ) {
-    renderer.render_xref(
-        &XrefRenderParams {
-            target: &xref.target,
-            provided_text: xref.provided_text.as_deref(),
-            window: xref.window.as_deref(),
-            roles: &xref.roles,
-            xrefstyle: xref.xrefstyle,
-            derived: xref.derived.as_ref(),
-            resolved: xref.resolved.as_ref(),
-        },
-        context,
-        out,
-    );
+    let params = XrefRenderParams {
+        target: &xref.target,
+        provided_text: xref.provided_text.as_deref(),
+        window: xref.window.as_deref(),
+        roles: &xref.roles,
+        xrefstyle: xref.xrefstyle,
+        derived: xref.derived.as_ref(),
+        resolved: xref.resolved.as_ref(),
+    };
+
+    if in_link {
+        renderer.render_xref_in_link(&params, context, out);
+    } else {
+        renderer.render_xref(&params, context, out);
+    }
 }
 
 /// The deferred cross-references carried by a footnote's text.

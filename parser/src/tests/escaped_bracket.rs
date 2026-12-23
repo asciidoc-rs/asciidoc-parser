@@ -232,7 +232,7 @@ fn is_replaced_inside_formatted_text_without_an_attribute_list() {
     assert_rendered(&[
         (
             r"link:a[*((b\]c)) <<s,d\]e>>*]",
-            r##"<a href="a"><strong>b]c <a href="#s">d]e</a></strong></a>"##,
+            r#"<a href="a"><strong>b]c d]e</strong></a>"#,
         ),
         (
             r"https://example.org[*a\]b*]",
