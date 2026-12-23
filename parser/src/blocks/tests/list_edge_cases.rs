@@ -5,7 +5,8 @@
 //! description-list item's own text (issues #1652 and #1659), an attribute
 //! entry between two continuations (issue #1652), a term that ends in a
 //! colon (issue #1652), block metadata that a blank line separates from what
-//! follows it, and a batch of smaller differences (issue #1773).
+//! follows it, a batch of smaller differences (issue #1773), and an indented
+//! paragraph below a nested item (issue #1806).
 //!
 //! The expected results match the output of Asciidoctor 2.0.26.
 
@@ -1353,5 +1354,185 @@ mod parse_in_roughly_linear_time_issue_1773 {
         check("nested terms with attribute lines", 4_000, |n| {
             format!("u::: v\n{}", "a::\n\n\n[.r]\n".repeat(n))
         });
+    }
+}
+
+/// An indented paragraph below a blank line belongs to the innermost item above
+/// it, however deeply that item is nested (issue #1806).
+mod literal_paragraph_below_a_nested_item {
+    use super::{check, check_with_callout_warnings};
+    use crate::{
+        blocks::FindBlocks,
+        tests::linear_time::{assert_roughly_linear, timed_parse},
+    };
+
+    #[test]
+    fn unordered_and_ordered_lists() {
+        check(
+            "* a\n** b\n\n  lit\n",
+            "list(list_item(paragraph(a) list(list_item(paragraph(b) literal(lit)))))",
+        );
+        check(
+            "* a\n** b\n*** c\n\n  lit\n",
+            "list(list_item(paragraph(a) list(list_item(paragraph(b) list(list_item(paragraph(c) literal(lit)))))))",
+        );
+        check(
+            ". a\n.. b\n... c\n\n  lit\n",
+            "list(list_item(paragraph(a) list(list_item(paragraph(b) list(list_item(paragraph(c) literal(lit)))))))",
+        );
+    }
+
+    #[test]
+    fn description_lists() {
+        check(
+            "a:: A\n* b\n\n  lit\n",
+            "list(list_item(paragraph(A) list(list_item(paragraph(b) literal(lit)))))",
+        );
+        check(
+            "* a\nb:: B\n\n  lit\n",
+            "list(list_item(paragraph(a) list(list_item(paragraph(B) literal(lit)))))",
+        );
+        check(
+            "a:: A\nb::: B\nc:::: C\n\n  lit\n",
+            "list(list_item(paragraph(A) list(list_item(paragraph(B) list(list_item(paragraph(C) literal(lit)))))))",
+        );
+
+        // A term with no text of its own takes the paragraph as its text.
+        check(
+            "a::\nb:::\n\n  lit\n",
+            "list(list_item(list(list_item(paragraph(lit)))))",
+        );
+
+        // The next term of the outer list ends the paragraph.
+        check(
+            "a:: A\n* b\n\n  lit\nc:: C\n",
+            "list(list_item(paragraph(A) list(list_item(paragraph(b) literal(lit)))) list_item(paragraph(C)))",
+        );
+    }
+
+    #[test]
+    fn callout_lists() {
+        check_with_callout_warnings(
+            "* a\n<1> b\n\n  lit\n",
+            "list(list_item(paragraph(a) list(list_item(paragraph(b) literal(lit)))))",
+        );
+        check_with_callout_warnings(
+            "<1> a\n* b\n\n  lit\n",
+            "list(list_item(paragraph(a) list(list_item(paragraph(b) literal(lit)))))",
+        );
+    }
+
+    #[test]
+    fn tab_below_several_blank_lines() {
+        check(
+            "* a\n** b\n\n\n\n\tlit\n",
+            "list(list_item(paragraph(a) list(list_item(paragraph(b) literal(lit)))))",
+        );
+    }
+
+    #[test]
+    fn below_other_blocks_of_the_item() {
+        check(
+            "* a\n** b\n+\npara\n\n  lit\n",
+            "list(list_item(paragraph(a) list(list_item(paragraph(b) paragraph(para) literal(lit)))))",
+        );
+        check(
+            "* a\n** b\n\n  one\n\n  two\n\nout\n",
+            "list(list_item(paragraph(a) list(list_item(paragraph(b) literal(one) literal(two))))) paragraph(out)",
+        );
+    }
+
+    #[test]
+    fn above_later_items() {
+        check(
+            "* a\n** b\n\n  lit\n\n\n** c\n* d\n",
+            "list(list_item(paragraph(a) list(list_item(paragraph(b) literal(lit)) list_item(paragraph(c)))) list_item(paragraph(d)))",
+        );
+        check(
+            "* a\n** b\n*** c\n\n  lit\n\n** d\n",
+            "list(list_item(paragraph(a) list(list_item(paragraph(b) list(list_item(paragraph(c) literal(lit)))) list_item(paragraph(d)))))",
+        );
+    }
+
+    #[test]
+    fn an_indented_marker_is_still_an_item() {
+        check(
+            "* a\n** b\n\n  ** c\n",
+            "list(list_item(paragraph(a) list(list_item(paragraph(b)) list_item(paragraph(c)))))",
+        );
+        check(
+            "* a\n** b\n\n  - c\n",
+            "list(list_item(paragraph(a) list(list_item(paragraph(b) list(list_item(paragraph(c)))))))",
+        );
+    }
+
+    #[test]
+    fn above_a_list_continuation() {
+        // Each blank line above the `+` moves it up one level, as it does
+        // without the literal paragraph.
+        check(
+            "* a\n** b\n\n  lit\n\n+\npara\n",
+            "list(list_item(paragraph(a) list(list_item(paragraph(b) literal(lit))) paragraph(para)))",
+        );
+        check(
+            "* a\n** b\n*** c\n\n  lit\n\n\n+\npara\n",
+            "list(list_item(paragraph(a) list(list_item(paragraph(b) list(list_item(paragraph(c) literal(lit))))) paragraph(para)))",
+        );
+
+        // Deliberate divergence: Asciidoctor attaches this one to the outermost
+        // item, however many blank lines there are.
+        check(
+            "* a\n** b\n*** c\n\n  lit\n\n+\npara\n",
+            "list(list_item(paragraph(a) list(list_item(paragraph(b) list(list_item(paragraph(c) literal(lit))) paragraph(para)))))",
+        );
+
+        // Deliberate divergence: the `+` goes up a level whatever it attaches.
+        // Asciidoctor gives an indented paragraph to the innermost item.
+        check(
+            "* a\n** b\n\n+\n  lit\n",
+            "list(list_item(paragraph(a) list(list_item(paragraph(b))) literal(lit)))",
+        );
+    }
+
+    #[test]
+    fn parses_in_roughly_linear_time() {
+        for (what, start, repeated, end) in [
+            (
+                "literal paragraphs",
+                "* a\n** b\n*** c\n\n",
+                "  lit\n\n",
+                "",
+            ),
+            (
+                "lines of a literal paragraph",
+                "* a\n** b\n*** c\n\n",
+                "  lit\n",
+                "",
+            ),
+            (
+                "blank lines above a literal paragraph",
+                "* a\n** b\n*** c\n",
+                "\n",
+                "  lit\n",
+            ),
+            (
+                "blank lines below a literal paragraph",
+                "* a\n** b\n*** c\n\n  lit\n",
+                "\n",
+                "+\npara\n",
+            ),
+            (
+                "nested items with literal paragraphs",
+                "",
+                "* a\n** b\n*** c\n\n  lit\n\n\n",
+                "",
+            ),
+        ] {
+            assert_roughly_linear(what, 2_000, |n| {
+                let (doc, elapsed) = timed_parse(&format!("{start}{}{end}", repeated.repeat(n)));
+                assert_eq!(doc.child_blocks().count(), 1);
+                elapsed
+            });
+        }
     }
 }
