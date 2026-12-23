@@ -495,6 +495,47 @@ impl<'src> IsBlock<'src> for MediaBlock<'src> {
             .or_else(|| self.attrlist().and_then(|attrlist| attrlist.id()))
     }
 
+    fn roles<'a>(&'a self) -> Vec<&'a str>
+    where
+        'src: 'a,
+    {
+        // Asciidoctor merges the macro's attributes into the block's last, so a
+        // `role=` inside the macro (even an empty one) replaces every role from
+        // the attribute list above it, shorthand roles included.
+        if self.macro_attrlist.named_attribute("role").is_some() {
+            self.macro_attrlist.block_roles()
+        } else {
+            self.attrlist()
+                .map(Attrlist::block_roles)
+                .unwrap_or_default()
+        }
+    }
+
+    fn options<'a>(&'a self) -> Vec<&'a str>
+    where
+        'src: 'a,
+    {
+        // Unlike a role, each option is an attribute of its own in Asciidoctor
+        // (`loop-option`), so the options of the two lists accumulate. One that
+        // both lists name is reported once.
+        let mut options = self.attrlist().map(Attrlist::options).unwrap_or_default();
+
+        for option in self.macro_attrlist.options() {
+            if !options.contains(&option) {
+                options.push(option);
+            }
+        }
+
+        options
+    }
+
+    fn has_option(&self, name: &str) -> bool {
+        self.macro_attrlist.has_option(name)
+            || self
+                .attrlist()
+                .is_some_and(|attrlist| attrlist.has_option(name))
+    }
+
     fn anchor(&self) -> Option<Span<'src>> {
         self.meta.anchor()
     }
@@ -1272,6 +1313,161 @@ mod tests {
         #[test]
         fn video_has_no_alt() {
             assert_eq!(alt_of("video::movie.mp4[A movie]"), None);
+        }
+    }
+
+    /// The macro's own attribute list and the one above the block act as one
+    /// set of attributes (issue #1766). Every expected value here is what
+    /// Asciidoctor 2.0.26 gives for the same source.
+    mod merged_attrlists {
+        use pretty_assertions_sorted::assert_eq;
+
+        use crate::{
+            blocks::{Block, FindBlocks, IsBlock},
+            tests::prelude::*,
+        };
+
+        #[track_caller]
+        fn check(source: &str, roles: &[&str], options: &[&str]) {
+            let doc = Parser::default().parse(source);
+            let block = doc
+                .child_blocks()
+                .find(|block| matches!(block, Block::Media(_)))
+                .unwrap();
+
+            let Block::Media(media) = block else {
+                unreachable!()
+            };
+
+            // `Block` must agree with the media block it wraps.
+            assert_eq!(block.roles(), roles);
+            assert_eq!(media.roles(), roles);
+            assert_eq!(block.options(), options);
+            assert_eq!(media.options(), options);
+
+            for name in [
+                "autoplay",
+                "interactive",
+                "loop",
+                "muted",
+                "nocontrols",
+                "zed",
+                "",
+            ] {
+                assert_eq!(block.has_option(name), options.contains(&name), "{name}");
+                assert_eq!(media.has_option(name), options.contains(&name), "{name}");
+            }
+        }
+
+        #[test]
+        fn image_macro_attrlist() {
+            let source = "image::a.png[role=\"r1 r2\",id=mid,title=T,opts=interactive]";
+            check(source, &["r1", "r2"], &["interactive"]);
+
+            let doc = Parser::default().parse(source);
+            let block = doc.child_blocks().next().unwrap();
+            assert_eq!(block.id(), Some("mid"));
+            assert_eq!(block.title(), Some("T"));
+        }
+
+        #[test]
+        fn video_and_audio_macro_attrlist() {
+            check("video::a.mp4[role=r]", &["r"], &[]);
+            check("audio::a.mp3[role=r,opts=loop]", &["r"], &["loop"]);
+        }
+
+        #[test]
+        fn neither_attrlist() {
+            check("image::a.png[]", &[], &[]);
+        }
+
+        #[test]
+        fn block_attrlist_only() {
+            check("[role=q]\nimage::b.png[]", &["q"], &[]);
+            check("[.q%autoplay]\nvideo::b.mp4[]", &["q"], &["autoplay"]);
+        }
+
+        #[test]
+        fn macro_role_replaces_every_role_above() {
+            check("[.q]\nvideo::a.mp4[role=r]", &["r"], &[]);
+            check("[.a,role=b]\nimage::b.png[role=c]", &["c"], &[]);
+        }
+
+        #[test]
+        fn empty_macro_role_clears_the_roles_above() {
+            check("[.q]\nimage::b.png[role=]", &[], &[]);
+            check("[.q]\nimage::b.png[role=\"\"]", &[], &[]);
+            check("[.q]\nimage::b.png[role=\"  \"]", &[], &[]);
+        }
+
+        #[test]
+        fn none_macro_value_leaves_the_attrlist_above() {
+            // An attribute whose value is `None` is skipped, not set.
+            check("[.q]\nimage::b.png[role=None]", &["q"], &[]);
+            check("[%autoplay]\nvideo::b.mp4[opts=None]", &[], &["autoplay"]);
+        }
+
+        #[test]
+        fn options_of_both_attrlists_apply() {
+            check(
+                "[%autoplay]\nvideo::b.mp4[opts=loop]",
+                &[],
+                &["autoplay", "loop"],
+            );
+            check(
+                "[%autoplay]\nvideo::b.mp4[options=\"loop, nocontrols\"]",
+                &[],
+                &["autoplay", "loop", "nocontrols"],
+            );
+        }
+
+        #[test]
+        fn option_in_both_attrlists_is_reported_once() {
+            check("[%loop]\nvideo::b.mp4[opts=loop]", &[], &["loop"]);
+            check(
+                "[%autoplay]\nvideo::b.mp4[opts=\"loop,autoplay,muted\"]",
+                &[],
+                &["autoplay", "loop", "muted"],
+            );
+        }
+
+        #[test]
+        fn empty_macro_options_keep_the_options_above() {
+            check("[%autoplay]\nvideo::b.mp4[opts=]", &[], &["autoplay"]);
+            check("[%autoplay]\nvideo::b.mp4[opts=\"\"]", &[], &["autoplay"]);
+        }
+
+        #[test]
+        fn no_shorthand_in_the_macro() {
+            // The macro's first positional attribute is the alt text or the
+            // poster, so it is not read as shorthand.
+            check("video::a.mp4[.r%loop]", &[], &[]);
+            check(
+                "[.q%autoplay]\nvideo::a.mp4[.r%loop]",
+                &["q"],
+                &["autoplay"],
+            );
+        }
+
+        #[test]
+        fn attribute_references_in_the_macro() {
+            check(
+                ":r: zed\n\n[.q]\nimage::a.png[role={r},opts={r}]",
+                &["zed"],
+                &["zed"],
+            );
+        }
+
+        #[test]
+        fn selector_matches_the_macro_role() {
+            use crate::blocks::BlockSelector;
+
+            let doc = Parser::default().parse("[.q]\nimage::a.png[role=r]");
+            let count =
+                |role: &'static str| doc.find_blocks(&BlockSelector::new().role(role)).count();
+
+            assert_eq!(count("r"), 1);
+            assert_eq!(count("q"), 0);
         }
     }
 
