@@ -224,12 +224,14 @@ impl RecomputableTitle {
             })
     }
 
-    /// Whether the cross-reference at `index` in `block` is one of the
-    /// template's splice points, rather than nested in one of its literals.
-    fn is_spliced(&self, index: usize) -> bool {
-        self.template
-            .iter()
-            .any(|piece| matches!(piece, XrefTemplatePiece::Xref(spliced) if *spliced == index))
+    /// The indices into `block` of the cross-references that are the template's
+    /// splice points, in ascending order. Every other one is nested in one of
+    /// its literals.
+    fn spliced(&self) -> impl Iterator<Item = usize> + '_ {
+        self.template.iter().filter_map(|piece| match piece {
+            XrefTemplatePiece::Xref(index) => Some(*index),
+            XrefTemplatePiece::Literal(_) => None,
+        })
     }
 }
 
@@ -611,6 +613,9 @@ fn resolve_demanded(title: &RecomputableTitle, parser: &Parser) -> (Resolution, 
     resolve_bracketed(&mut block, parser);
     resolve_bracketed(&mut footnote, parser);
 
+    // Both lists are in document order, so one walk of each pairs them up.
+    let mut spliced = title.spliced().peekable();
+
     let freezable = block
         .iter()
         .chain(footnote.iter())
@@ -620,7 +625,8 @@ fn resolve_demanded(title: &RecomputableTitle, parser: &Parser) -> (Resolution, 
             .zip(&title.block)
             .enumerate()
             .all(|(index, (now, rendered))| {
-                title.is_spliced(index) || destination_id(now) == destination_id(rendered)
+                spliced.next_if_eq(&index).is_some()
+                    || destination_id(now) == destination_id(rendered)
             });
 
     let rendered = render_xref_template(
