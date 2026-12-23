@@ -257,9 +257,9 @@ impl<'src> Header<'src> {
                     // names no author.
                     author_entry = None;
 
-                    if let Some(raw) = attr.item.joined_raw_value()
-                        && let Some(author) =
-                            Author::parse_from_entry(&raw, attr.item.value().as_str(), parser)
+                    if let Some(value) = attr.item.value().as_str()
+                        && let Some(raw) = attr.item.joined_raw_value()
+                        && let Some(author) = Author::parse_from_entry(&raw, Some(value), parser)
                     {
                         // The reconstructed name replaces the stored `author`
                         // value. This condenses repeated interior
@@ -281,7 +281,7 @@ impl<'src> Header<'src> {
 
                         author_entry = Some(AuthorEntry {
                             author,
-                            value: attr.item.value().as_str().map(str::to_owned),
+                            value: value.to_owned(),
                             raw_value,
                             rebuilds_value,
                             email_superseded: false,
@@ -553,7 +553,7 @@ impl<'src> Header<'src> {
         // title such as `= {firstname}'s Guide` shows the author that an
         // `:author:` entry further down names, and `= By {author}` the name
         // that an `:author:` entry is rebuilt to here.
-        let author_value = author_entry.as_ref().and_then(AuthorEntry::as_written);
+        let author_value = author_entry.as_ref().map(AuthorEntry::as_written);
 
         let resolved_authors = resolve_authors(
             author_line.as_ref(),
@@ -1752,7 +1752,7 @@ struct AuthorEntry {
     author: Author,
 
     /// The value the entry gives the `author` attribute.
-    value: Option<String>,
+    value: String,
 
     /// The entry's value as it was written, if that is plain text.
     raw_value: Option<String>,
@@ -1772,8 +1772,8 @@ impl AuthorEntry {
     /// The entry's value as it was written, for the case where it is still
     /// what the `author` attribute holds when the header ends (see
     /// [`authors_from_attributes`]).
-    fn as_written(&self) -> Option<AuthorValue> {
-        let value = self.value.clone()?;
+    fn as_written(&self) -> AuthorValue {
+        let value = self.value.clone();
 
         // An email in the value is not part of the author's name.
         let (name, raw_name) = if self.rebuilds_value {
@@ -1788,11 +1788,11 @@ impl AuthorEntry {
             )
         };
 
-        Some(AuthorValue {
+        AuthorValue {
             value,
             name,
             raw_name,
-        })
+        }
     }
 }
 
@@ -2088,7 +2088,7 @@ fn resolve_authors(
             author_entry.or_else(|| {
                 Author::parse_attribute_value(&current).map(|author| AuthorEntry {
                     author,
-                    value: None,
+                    value: current.clone(),
                     raw_value: None,
                     rebuilds_value: true,
                     email_superseded: false,
