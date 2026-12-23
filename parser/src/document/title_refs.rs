@@ -516,7 +516,12 @@ impl<'a> TitlePass<'a> {
         //
         // Only the node that owns an ID has it as its `map_id` (see `collect`):
         // a later section that repeats the ID was rejected as a duplicate, and
-        // its title is its own.
+        // its title is its own. The first section's title may be demanded
+        // without its ID, by a reference to a document that has no title.
+        let first_index = first_section_title
+            .and_then(|title| title_index.get(&TitleKey::of(title)))
+            .copied();
+
         let memo: Vec<Option<Computed>> = nodes
             .iter()
             .enumerate()
@@ -527,6 +532,11 @@ impl<'a> TitlePass<'a> {
                     node.map_id
                         .as_deref()
                         .and_then(|id| frozen_titles.resolution(id))
+                        .or_else(|| {
+                            frozen_titles
+                                .first_section()
+                                .filter(|_| first_index == Some(index))
+                        })
                 };
 
                 frozen.map(|resolution| Computed {
@@ -549,9 +559,7 @@ impl<'a> TitlePass<'a> {
 
         let first_section = first_section_title.map(|title| FirstSection {
             title,
-            node: title_index
-                .get(&TitleKey::of(title))
-                .and_then(|&index| Some(index).zip(nodes.get(index))),
+            node: first_index.and_then(|index| Some(index).zip(nodes.get(index))),
         });
 
         let mut pass = TitlePass {
@@ -929,16 +937,18 @@ fn collect<'a>(
             let title = section.section_title_content();
 
             if let Some(node) = TitleNode::new(title) {
-                let map_id = section
-                    .reference_id()
-                    .filter(|id| catalog.is_title_reftext(id, title.original()));
+                let id = section.reference_id();
+
+                let converted_at_parse = id
+                    .as_deref()
+                    .is_some_and(|id| catalog.is_title_converted(id, title.original()));
+
+                let map_id = id.filter(|id| catalog.is_title_reftext(id, title.original()));
 
                 title_index.insert(TitleKey::of(title), nodes.len());
 
                 nodes.push(TitleNode {
-                    converted_at_parse: map_id
-                        .as_deref()
-                        .is_some_and(|id| catalog.is_title_converted(id)),
+                    converted_at_parse,
                     map_id,
                     reference_text_omits_footnotes: true,
                     ..node

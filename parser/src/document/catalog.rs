@@ -1,4 +1,4 @@
-use std::collections::{BTreeMap, HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap};
 
 use crate::{
     Span,
@@ -111,10 +111,12 @@ pub struct Catalog {
     /// takes no part in equality.
     title_reftexts: HashMap<String, usize>,
 
-    /// The IDs among [`title_reftexts`](Self::title_reftexts) that were
-    /// generated from the title, which Asciidoctor converts then and there.
-    /// Bookkeeping for the same pass.
-    converted_titles: HashSet<String>,
+    /// For each ID that was generated from its element's title, which
+    /// Asciidoctor converts then and there, the byte offset of that title's
+    /// source. Only a title that defers a cross-reference is recorded, but it
+    /// is whether or not an explicit reftext shadows it. Bookkeeping for the
+    /// same pass.
+    converted_titles: HashMap<String, usize>,
 }
 
 impl PartialEq for Catalog {
@@ -149,7 +151,7 @@ impl Catalog {
             unique_id_next_suffix: HashMap::new(),
             registered_ids: Vec::new(),
             title_reftexts: HashMap::new(),
-            converted_titles: HashSet::new(),
+            converted_titles: HashMap::new(),
         }
     }
 
@@ -348,16 +350,17 @@ impl Catalog {
         self.title_reftexts.get(id) == Some(&title.byte_offset())
     }
 
-    /// Records that the title `id` stands for was converted while the document
-    /// was parsed, to generate `id` from it.
-    pub(crate) fn set_title_converted(&mut self, id: &str) {
-        self.converted_titles.insert(id.to_string());
+    /// Records that the title whose source is `title` was converted while the
+    /// document was parsed, to generate `id` from it.
+    pub(crate) fn set_title_converted(&mut self, id: &str, title: Span<'_>) {
+        self.converted_titles
+            .insert(id.to_string(), title.byte_offset());
     }
 
-    /// Whether the title `id` stands for was converted while the document was
-    /// parsed, to generate `id` from it.
-    pub(crate) fn is_title_converted(&self, id: &str) -> bool {
-        self.converted_titles.contains(id)
+    /// Whether the title whose source is `title` was converted while the
+    /// document was parsed, to generate `id` from it.
+    pub(crate) fn is_title_converted(&self, id: &str, title: Span<'_>) -> bool {
+        self.converted_titles.get(id) == Some(&title.byte_offset())
     }
 
     /// Returns an iterator over all registered reference IDs, sorted by ID.

@@ -2550,6 +2550,93 @@ mod tests {
         );
     }
 
+    /// Parses `source`, checks that its first block has the ID `id`, and
+    /// returns the location of each `MultipleShorthandIds` warning.
+    fn multiple_id_warnings(source: &str, id: Option<&str>) -> Vec<(usize, String)> {
+        let doc = Parser::default().parse(source);
+
+        assert_eq!(doc.child_blocks().next().unwrap().id(), id, "{source:?}");
+
+        doc.warnings()
+            .filter(|w| w.kind == WarningKind::MultipleShorthandIds)
+            .map(|w| (w.location.line(), w.location.data().to_owned()))
+            .collect()
+    }
+
+    #[test]
+    fn multiple_shorthand_ids_warn_and_keep_the_last() {
+        // Each expectation is what Asciidoctor 2.0.26 logs as "multiple ids
+        // detected in style attribute".
+        // See https://github.com/asciidoc-rs/asciidoc-parser/issues/1772.
+        for (source, id, expected) in [
+            ("[#a#b]\npara", "b", vec![(1, "#a#b")]),
+            // The same ID twice is still two IDs.
+            ("[#a#a]\npara", "a", vec![(1, "#a#a")]),
+            // One warning for each ID after the first.
+            ("[#a#b#c]\npara", "c", vec![(1, "#a#b#c"), (1, "#a#b#c")]),
+            // Other shorthand items do not separate the IDs.
+            ("[quote#a.r%o#b.s]\npara", "b", vec![(1, "quote#a.r%o#b.s")]),
+            ("[\"#a#b\"]\npara", "b", vec![(1, "\"#a#b\"")]),
+            // An empty name between two IDs is not an ID.
+            ("[#a##b]\npara", "b", vec![(1, "#a##b")]),
+            // Each line is judged alone.
+            ("[#a#b]\n[#c]\npara", "c", vec![(1, "#a#b")]),
+            ("[#a]\n[#b#c]\npara", "c", vec![(2, "#b#c")]),
+        ] {
+            let expected: Vec<(usize, String)> = expected
+                .into_iter()
+                .map(|(line, data)| (line, data.to_owned()))
+                .collect();
+
+            assert_eq!(
+                multiple_id_warnings(source, Some(id)),
+                expected,
+                "{source:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn single_shorthand_id_does_not_warn_of_multiple() {
+        // Asciidoctor 2.0.26 logs no "multiple ids" warning for any of these.
+        // See https://github.com/asciidoc-rs/asciidoc-parser/issues/1772.
+        for (source, id) in [
+            ("[#a.r%o]\npara", Some("a")),
+            // An empty name is reported as such, not as a second ID.
+            ("[#a#]\npara", Some("a")),
+            ("[##a]\npara", Some("a")),
+            // IDs on separate lines replace each other silently.
+            ("[#a]\n[#b]\npara", Some("b")),
+            ("[[a]]\n[#b]\npara", Some("b")),
+            // A first positional that contains a space is not shorthand.
+            ("[#a #b]\npara", None),
+            // Only the first positional is shorthand.
+            ("[quote,#a#b]\npara", None),
+            // Formatted text and macros do not use the block shorthand.
+            ("[#a#b]#text#", None),
+            ("[#a#b]*text*", None),
+            ("image:x.png[#a#b]", None),
+            ("image::x.png[#a#b]", None),
+        ] {
+            assert_eq!(multiple_id_warnings(source, id), vec![], "{source:?}");
+        }
+    }
+
+    #[test]
+    fn multiple_shorthand_ids_do_not_warn_in_an_inline_attrlist() {
+        // An inline list discards its warnings, so check the list itself.
+        let p = Parser::default();
+
+        let maw = crate::attributes::Attrlist::parse(
+            crate::Span::new("#a#b"),
+            &p,
+            AttrlistContext::Inline,
+        );
+
+        assert_eq!(maw.item.item.id(), Some("b"));
+        assert!(maw.warnings.is_empty());
+    }
+
     #[test]
     fn block_attribute_lines_block_style_before_finish() {
         let p = Parser::default();

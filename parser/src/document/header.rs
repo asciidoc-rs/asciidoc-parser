@@ -792,21 +792,11 @@ impl<'src> Header<'src> {
                 // the `title` attribute is set, a reference carries that for
                 // its text and does not demand the title, but an entry in the
                 // body can unset the attribute.
-                if outermost
-                    && let Some((deferred, snapshot)) = content
-                        .to_owned_title(parser)
-                        .deferred_parts()
-                        .zip(content.render_snapshot())
-                {
+                if outermost && let Some(title) = RecomputableTitle::new(content, parser) {
                     title_freeze::register_document_title(
                         parser,
                         RecomputableDocumentTitle {
-                            title: RecomputableTitle {
-                                block: deferred.block.to_vec(),
-                                footnote: deferred.footnote.to_vec(),
-                                template: deferred.template.to_vec(),
-                                render_snapshot: snapshot.clone(),
-                            },
+                            title,
                             reference: reference.clone(),
                         },
                     );

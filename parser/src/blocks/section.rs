@@ -376,7 +376,7 @@ impl<'src> SectionBlock<'src> {
         } else if let Some(number) = reference_number {
             let refsig = parser.attribute_value(&format!("{sectname}-refsig"));
             Some(XrefSignifier {
-                label: join_signifier(refsig.as_str(), &number),
+                label: join_signifier(&refsig, &number),
                 emphasize,
             })
         } else {
@@ -447,36 +447,6 @@ impl<'src> SectionBlock<'src> {
             );
         });
 
-        // A fully-owned snapshot of the title's own deferred cross-references,
-        // registered below (once the section's final id is known) as a
-        // potential target for a *later* section's own demand — see
-        // `document::title_freeze` (issue #1110). `None` for the
-        // overwhelmingly common title with no embedded cross-reference at
-        // all, which this whole mechanism has nothing to do for.
-        //
-        // Built via `to_owned_title` rather than reading `section_title`'s
-        // own [`deferred_parts`](Content::deferred_parts) directly: that
-        // template is empty for any content but a *carried* title (an
-        // ordinary section heading always still has its tree to fold, so it
-        // never needs one) — `to_owned_title` is what synthesizes one from
-        // the tree, which the snapshot needs since it cannot keep the tree
-        // itself (see `title_freeze`'s own docs).
-        //
-        // The title's render snapshot travels with it, so the demand renders
-        // the title under the document state where it was written. A title
-        // with deferred parts always has one: both are recorded by the one
-        // substitution pass that builds its tree.
-        let recomputable_title = section_title
-            .to_owned_title(parser)
-            .deferred_parts()
-            .zip(section_title.render_snapshot())
-            .map(|(deferred, snapshot)| title_freeze::RecomputableTitle {
-                block: deferred.block.to_vec(),
-                footnote: deferred.footnote.to_vec(),
-                template: deferred.template.to_vec(),
-                render_snapshot: snapshot.clone(),
-            });
-
         // Generating an ID (`will_auto_generate_id`, above) is the one
         // parse-time trigger for eagerly converting a title before the whole
         // document — and so the complete catalog — is available, mirroring
@@ -498,21 +468,16 @@ impl<'src> SectionBlock<'src> {
         // section. Every other title (an explicit id, or `sectids` disabled)
         // keeps the plain unresolved-fallback fold: nothing forces its
         // conversion this early either way.
-        let (title_reftext, converted_title) = match will_auto_generate_id
-            .then_some(recomputable_title.as_ref())
-            .flatten()
-        {
-            Some(node) => {
-                let (resolution, freezable) = title_freeze::resolve_now(node, parser);
-                (resolution.rendered.clone(), Some((resolution, freezable)))
-            }
-            None => (
-                fold_reference_text(
-                    section_title.inlines(),
-                    &*parser.renderer,
-                    &parser.render_context(),
-                ),
-                None,
+        let converted_title = will_auto_generate_id
+            .then(|| title_freeze::resolve_now(&section_title, parser))
+            .flatten();
+
+        let title_reftext = match &converted_title {
+            Some((resolution, _)) => resolution.rendered.clone(),
+            None => fold_reference_text(
+                section_title.inlines(),
+                &*parser.renderer,
+                &parser.render_context(),
             ),
         };
 
@@ -646,12 +611,15 @@ impl<'src> SectionBlock<'src> {
             && !parser.title_freeze_state().has_first_section();
 
         if is_first_section {
+            let first_title = title_freeze::RecomputableTitle::new(&section_title, parser);
+
             parser
                 .title_freeze_state_mut()
                 .set_first_section(title_freeze::FirstSection {
                     id: effective_id.clone(),
                     text: section_title.rendered_owned(),
-                    title: recomputable_title.clone(),
+                    title: first_title,
+                    converted: converted_title.clone(),
                     complete: false,
                 });
         }
@@ -664,29 +632,35 @@ impl<'src> SectionBlock<'src> {
         // against whatever earlier titles *this* section's own title
         // references) or, lacking any demand at all, once the whole
         // document's catalog is known, in the ordinary document-order pass
-        // (`document::title_refs`). Either way that needs this section's own
-        // deferred cross-references on hand, so register them under the id
-        // just determined — this section's own eager conversion above never
-        // freezes *itself* (see `title_freeze`'s own docs), so this always
-        // runs regardless of `will_auto_generate_id`. That eager conversion,
-        // when there was one, is what a later demand gets. See
+        // (`document::title_refs`). A later demand gets this section's own
+        // eager conversion above, when there was one (which never freezes
+        // *itself*; see `title_freeze`'s own docs), and otherwise needs its
+        // deferred cross-references on hand, so one or the other is
+        // registered under the id just determined. See
         // `document::title_freeze` (issue #1110).
         //
         // The same three facts — this section won `id`, nothing shadows its
         // title as the reference text, and that title defers a
         // cross-reference — are what make a reference to `id` show the
         // heading as the post-parse pass resolves it, so they are recorded in
-        // the catalog too, keyed by the heading's source.
+        // the catalog too, keyed by the heading's source. That the heading was
+        // converted for its ID holds whatever its reference text is.
+        if converted_title.is_some()
+            && let Some(id) = effective_id.as_deref()
+        {
+            parser.set_ref_title_converted(id, title_span);
+        }
+
         if !has_explicit_reftext
             && let Some(id) = effective_id.as_deref()
-            && let Some(recomputable_title) = recomputable_title
+            && section_title.deferred_parts().is_some()
         {
             parser.set_ref_title_reftext(id, title_span);
-            title_freeze::register_recomputable_title(parser, id, recomputable_title);
 
             if let Some((resolution, freezable)) = converted_title {
-                parser.set_ref_title_converted(id);
                 title_freeze::register_converted_title(parser, id, resolution, freezable);
+            } else {
+                title_freeze::register_recomputable_title(parser, id, &section_title);
             }
         }
 
@@ -977,13 +951,16 @@ fn appendix_caption(parser: &Parser, number: &SectionNumber) -> String {
 
 /// Combines a reference signifier with a reference number for the
 /// `full`/`short` xrefstyle label. When the signifier is set the label is
-/// `"<signifier> <number>"` (e.g. `"Section 2.3"`); when it is unset (or empty)
-/// — as after `:!section-refsig:` — the signifier is dropped and only the
-/// number remains.
-fn join_signifier(signifier: Option<&str>, number: &str) -> String {
-    match signifier {
-        Some(signifier) if !signifier.is_empty() => format!("{signifier} {number}"),
-        _ => number.to_string(),
+/// `"<signifier> <number>"` (e.g. `"Section 2.3"`); when it is unset — as after
+/// `:!section-refsig:` — the signifier is dropped and only the number remains.
+///
+/// A signifier that is set but empty (`:section-refsig:`) is still set, so the
+/// label keeps the separating space (`" 2.3"`), as in Asciidoctor.
+fn join_signifier(signifier: &InterpretedValue, number: &str) -> String {
+    if signifier.is_set() {
+        format!("{} {number}", signifier.as_str().unwrap_or_default())
+    } else {
+        number.to_string()
     }
 }
 
@@ -5865,6 +5842,61 @@ mod tests {
                 panic!("expected a simple block");
             };
             assert_eq!(paragraph.content().rendered(), "Letter C.");
+        }
+
+        // A section is numbered before its body is parsed, so an entry in the
+        // body affects only what follows it. This is a deliberate difference
+        // (issue #1775, item 1): Asciidoctor 2.0.26 numbers a section after
+        // parsing its body, so the entry reaches back to the section it is
+        // written in, and is used up there.
+        #[test]
+        fn entry_in_an_appendix_letters_the_next_one() {
+            // Asciidoctor: `Appendix D`, `D.1`, `Appendix E`.
+            for input in [
+                ":sectnums:\n\n[appendix]\n== One\n:appendix-number: C\n\n=== Sub\n\n[appendix]\n== Two\n",
+                ":sectnums:\n\n[appendix]\n== One\n\n=== Sub\n\n:appendix-number: C\n\n[appendix]\n== Two\n",
+            ] {
+                let doc = Parser::default().parse(input);
+                let sections = all_sections(&doc);
+
+                let caps: Vec<Option<&str>> = sections.iter().map(|s| s.caption()).collect();
+                assert_eq!(caps, vec![Some("Appendix A: "), None, Some("Appendix D: ")]);
+
+                let nums: Vec<Option<String>> = sections
+                    .iter()
+                    .map(|s| s.section_number().map(|n| n.to_string()))
+                    .collect();
+                assert_eq!(
+                    nums,
+                    vec![
+                        Some("A".to_owned()),
+                        Some("A.1".to_owned()),
+                        Some("D".to_owned())
+                    ]
+                );
+            }
+
+            // The `appendix-caption` label is read at the same point.
+            // Asciidoctor: `App A: `, `App B: `.
+            let doc = Parser::default().parse(
+                "[appendix]\n== One\n:appendix-caption: App\n\ntext\n\n[appendix]\n== Two\n",
+            );
+            let caps: Vec<Option<&str>> = all_sections(&doc).iter().map(|s| s.caption()).collect();
+            assert_eq!(caps, vec![Some("Appendix A: "), Some("App B: ")]);
+        }
+
+        #[test]
+        fn chapter_number_entry_in_a_chapter_numbers_the_next_one() {
+            // Asciidoctor: `6`, `7`.
+            let doc = Parser::default().parse(
+                "= Book\n:doctype: book\n:sectnums:\n\n== One\n:chapter-number: 5\n\ntext\n\n== Two\n",
+            );
+
+            let nums: Vec<Option<String>> = all_sections(&doc)
+                .iter()
+                .map(|s| s.section_number().map(|n| n.to_string()))
+                .collect();
+            assert_eq!(nums, vec![Some("1".to_owned()), Some("6".to_owned())]);
         }
     }
 

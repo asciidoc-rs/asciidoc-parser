@@ -2299,8 +2299,8 @@ impl Parser {
 
     /// Records that `id` was generated from the title it stands for; see
     /// [`Catalog::set_title_converted`].
-    pub(crate) fn set_ref_title_converted(&self, id: &str) {
-        self.catalog.borrow_mut().set_title_converted(id);
+    pub(crate) fn set_ref_title_converted(&self, id: &str, title: Span<'_>) {
+        self.catalog.borrow_mut().set_title_converted(id, title);
     }
 
     /// Overwrites an already-registered element's reference text — see

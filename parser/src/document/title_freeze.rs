@@ -111,28 +111,39 @@
 //! section target that is not frozen does: a later sweep with a host's
 //! resolver can change the title, and the heading must change with it.
 //!
-//! # Only a top-level splice, like a carried block title
+//! # A demanded title renders from a template
 //!
-//! [`Parser`] cannot itself be generic over the source lifetime (see
-//! [`OwnedTitle`](crate::content::OwnedTitle)'s own docs for why), so the
-//! per-id state this module retains ([`RecomputableTitle`]) cannot hold a
-//! borrowed inline tree. It renders through
-//! [`render_xref_template`] instead —
-//! the same *template* rendering a block title carried across a section
-//! heading falls back to — which means a cross-reference **nested** inside
-//! another construct (`*<<tgt>>*`) keeps whatever fallback text it had at the
-//! title's own substitution time even after this module resolves it: only a
-//! **top-level** reference's rendering reflects the demand-time resolution.
-//! This is the same narrowing `fold_deferring_xrefs` documents for a carried
-//! title, accepted here for the same reason: the alternative is retaining a
-//! borrowed tree on the parser, which the crate's public API is not prepared
-//! to pay for.
+//! The *id-generating* section's title is converted while its inline tree is
+//! at hand, so [`resolve_now`] folds that tree, and a cross-reference shows its
+//! target's text wherever it is written (`== See *<<s1>>*` generates
+//! `_see_first`).
+//!
+//! A *demanded* title is converted later. [`Parser`] cannot itself be generic
+//! over the source lifetime (see [`OwnedTitle`](crate::content::OwnedTitle)'s
+//! own docs for why), so the per-id state this module retains
+//! ([`RecomputableTitle`]) cannot hold a borrowed inline tree. It renders
+//! through [`render_xref_template`] instead, where only a **top-level**
+//! reference is a splice point: one **nested** inside another construct
+//! (`*<<tgt>>*`) is part of its enclosing literal, rendered when the title was
+//! registered.
+//!
+//! That is no loss for most references. Every reference in a demanded title
+//! shows its target in brackets, so the nested one is rendered that way, and
+//! only its destination could change by the time of the demand. It does so
+//! when a natural reference (`*<<Section Title>>*`) names a title parsed in
+//! between. Such a title is not frozen, so that the post-parse pass, which has
+//! the tree, gives its heading the right destination (see
+//! [`resolve_demanded`]).
 
 use std::collections::HashMap;
 
 use crate::{
     Parser,
-    content::{XrefSegment, XrefTemplatePiece, render_xref_template, resolved_destinations},
+    content::{
+        Content, XrefSegment, XrefTemplatePiece, demanded_title_template,
+        inline_builder::fold_html, render_xref_template, resolved_destinations,
+        resolved_title_tree,
+    },
     document::title_refs::{DocumentReference, resolved_while_resolving_xref},
     parser::{
         CatalogResolver, ReferenceResolver, RenderSnapshot, ResolutionContext, ResolvedReference,
@@ -164,30 +175,68 @@ pub(crate) struct Resolution {
 }
 
 /// A fully-owned (`'static`-shaped) snapshot of a section heading's own
-/// deferred cross-references — everything [`resolve_now`] needs to resolve
-/// and fold it again later, without the borrowed inline tree
+/// deferred cross-references — everything [`resolve_demanded`] needs to resolve
+/// and render it later, without the borrowed inline tree
 /// [`Content::deferred_parts`](crate::content::Content::deferred_parts)
 /// itself cannot outlive.
 ///
-/// Registered under the section's id as soon as it is known (whether or not
-/// this section itself ever triggers eager conversion), so a *later*
-/// section's own demand can still reach it.
+/// Registered under the section's id as soon as it is known, so a *later*
+/// section's own demand can still reach it, unless the section's title was
+/// converted to generate that id (see [`register_converted_title`]).
 #[derive(Clone, Debug)]
 pub(crate) struct RecomputableTitle {
-    /// The title's block-level cross-references, in document order.
-    pub(crate) block: Vec<XrefSegment>,
+    /// The title's block-level cross-references, in document order, each with
+    /// the destination it had when the title was registered, which a nested
+    /// one is rendered with in `template`.
+    block: Vec<XrefSegment>,
 
     /// The cross-references the title's footnotes carry.
-    pub(crate) footnote: Vec<XrefSegment>,
+    footnote: Vec<XrefSegment>,
 
-    /// The deferred template this title renders from — see the module docs'
-    /// "Only a top-level splice" section.
-    pub(crate) template: Vec<XrefTemplatePiece>,
+    /// The template this title renders from — see the module docs' "A demanded
+    /// title renders from a template" section.
+    template: Vec<XrefTemplatePiece>,
 
     /// The document state where the title was written, which its
     /// cross-references are rendered under when it is computed — later in the
     /// parse, once a section's demand reaches it.
-    pub(crate) render_snapshot: RenderSnapshot,
+    render_snapshot: RenderSnapshot,
+}
+
+impl RecomputableTitle {
+    /// The snapshot of `title`, or `None` when it holds no cross-reference.
+    pub(crate) fn new(title: &Content<'_>, parser: &Parser) -> Option<Self> {
+        title
+            .deferred_parts()
+            .zip(title.render_snapshot())
+            .and_then(|(deferred, render_snapshot)| {
+                let mut block = deferred.block.to_vec();
+                resolve_bracketed(&mut block, parser);
+
+                resolved_title_tree(title.inlines(), &resolved_destinations(&block)).map(|tree| {
+                    Self {
+                        template: demanded_title_template(
+                            &tree,
+                            &*parser.renderer,
+                            &render_snapshot.context(),
+                        ),
+                        block,
+                        footnote: deferred.footnote.to_vec(),
+                        render_snapshot: render_snapshot.clone(),
+                    }
+                })
+            })
+    }
+
+    /// The indices into `block` of the cross-references that are the template's
+    /// splice points, in ascending order. Every other one is nested in one of
+    /// its literals.
+    fn spliced(&self) -> impl Iterator<Item = usize> + '_ {
+        self.template.iter().filter_map(|piece| match piece {
+            XrefTemplatePiece::Xref(index) => Some(*index),
+            XrefTemplatePiece::Literal(_) => None,
+        })
+    }
 }
 
 /// The document title's own deferred cross-references, retained for a demand
@@ -217,6 +266,11 @@ pub(crate) struct RecomputableDocumentTitle {
 pub(crate) struct FrozenTitles {
     sections: HashMap<String, Resolution>,
     document: Option<Resolution>,
+
+    /// The first section's heading, where a reference to a document without a
+    /// title demanded it and it is not in `sections`: it has no ID, or its ID
+    /// has other reference text.
+    first_section: Option<Resolution>,
 }
 
 impl FrozenTitles {
@@ -229,6 +283,12 @@ impl FrozenTitles {
     /// Returns the frozen resolution of the document title, if it has one.
     pub(crate) fn document(&self) -> Option<&Resolution> {
         self.document.as_ref()
+    }
+
+    /// Returns the frozen resolution of the first section's heading, if a
+    /// reference to the document demanded it and its ID could not.
+    pub(crate) fn first_section(&self) -> Option<&Resolution> {
+        self.first_section.as_ref()
     }
 }
 
@@ -245,6 +305,10 @@ pub(crate) struct FirstSection {
     /// The heading's deferred cross-references, when it has any.
     pub(crate) title: Option<RecomputableTitle>,
 
+    /// The heading as converted to generate the section's ID, when it was and
+    /// it holds a cross-reference, and whether that is safe to freeze.
+    pub(crate) converted: Option<(Resolution, bool)>,
+
     /// Whether the section has been parsed in full.
     pub(crate) complete: bool,
 }
@@ -253,9 +317,9 @@ pub(crate) struct FirstSection {
 /// life of one parse. See the module docs.
 #[derive(Clone, Debug, Default)]
 pub(crate) struct TitleFreezeState {
-    /// Every non-explicit-reftext section's own deferred title parts, keyed
-    /// by its registered id — a potential demand *target*, whether or not
-    /// anything ever actually demands it.
+    /// The deferred title parts of every section without an explicit reftext
+    /// or an entry in `converted`, keyed by its registered id — a potential
+    /// demand *target*, whether or not anything ever actually demands it.
     recomputable: HashMap<String, RecomputableTitle>,
 
     /// The resolution an id-generating section's own title was given, keyed
@@ -326,7 +390,7 @@ impl TitleFreezeState {
 
 /// Registers `id`'s own deferred title parts as a potential demand target —
 /// called once the section's final id is known, for every section without an
-/// explicit reftext.
+/// explicit reftext whose title was not converted to generate that id.
 ///
 /// Unconditional: nothing can have frozen `id` yet. Freezing only ever
 /// reaches an id [`demand`] finds already registered here, and `id` itself
@@ -337,18 +401,20 @@ impl TitleFreezeState {
 /// the first place. There is consequently no window in which some other,
 /// still-parsing section could demand `id` before this call installs its
 /// snapshot.
-pub(crate) fn register_recomputable_title(parser: &mut Parser, id: &str, title: RecomputableTitle) {
+pub(crate) fn register_recomputable_title(parser: &mut Parser, id: &str, title: &Content<'_>) {
+    let title = RecomputableTitle::new(title, parser);
+
     parser
         .title_freeze_state_mut()
         .recomputable
-        .insert(id.to_string(), title);
+        .extend(title.map(|title| (id.to_string(), title)));
 }
 
 /// Records the resolution [`resolve_now`] gave an id-generating section's own
 /// title, under the id it generated, for a later [`demand`] of that id: the
 /// section's title was converted while its id was built, and Asciidoctor
-/// caches that conversion. Called with [`register_recomputable_title`], for a
-/// section without an explicit reftext.
+/// caches that conversion. Called in place of [`register_recomputable_title`],
+/// for a section without an explicit reftext.
 pub(crate) fn register_converted_title(
     parser: &mut Parser,
     id: &str,
@@ -368,8 +434,10 @@ pub(crate) fn register_document_title(parser: &mut Parser, title: RecomputableDo
     parser.title_freeze_state_mut().document = Some(title);
 }
 
-/// Resolves and folds `node` right now, against the catalog as it currently
+/// Resolves and folds `title` right now, against the catalog as it currently
 /// stands, [`demand`]-ing (and freezing) any earlier title it depends on.
+/// Returns `None` when the title holds no cross-reference to resolve.
+///
 /// Called for the *id-generating* section's own title — the computation that
 /// decides its id string — never installed as that section's own frozen
 /// resolution (see the module docs' "It is the target, never the demander"
@@ -390,7 +458,7 @@ pub(crate) fn register_document_title(parser: &mut Parser, title: RecomputableDo
 ///
 /// The second element of the returned pair says whether this resolution is
 /// safe to [`freeze`](demand): `false` when any segment reached — directly on
-/// `node`, or through a [`demand`]ed target or the document title — carries
+/// `title`, or through a [`demand`]ed target or the document title — carries
 /// its own
 /// [`DerivedReference`](crate::parser::DerivedReference) (a cross-document-
 /// shaped target, e.g. `xref:other.adoc#topic[]`). A parse only ever consults
@@ -402,9 +470,11 @@ pub(crate) fn register_document_title(parser: &mut Parser, title: RecomputableDo
 /// walk simply cannot find yet (same-document-shaped, not `derived`, just not
 /// registered) does *not* taint freezability — that is the ordinary, correct
 /// case issue #1110 exists for, and Asciidoctor freezes it too.
-pub(crate) fn resolve_now(node: &RecomputableTitle, parser: &mut Parser) -> (Resolution, bool) {
-    let mut block = node.block.clone();
-    let mut footnote = node.footnote.clone();
+pub(crate) fn resolve_now(title: &Content<'_>, parser: &mut Parser) -> Option<(Resolution, bool)> {
+    let (deferred, render_snapshot) = title.deferred_parts().zip(title.render_snapshot())?;
+
+    let mut block = deferred.block.to_vec();
+    let mut footnote = deferred.footnote.to_vec();
     let mut freezable = true;
 
     for xref in block.iter_mut().chain(footnote.iter_mut()) {
@@ -510,21 +580,17 @@ pub(crate) fn resolve_now(node: &RecomputableTitle, parser: &mut Parser) -> (Res
 
     let block_ordered = resolved_destinations(&block);
     let footnote_ordered = resolved_destinations(&footnote);
-    let rendered = render_xref_template(
-        &node.template,
-        &block,
-        &*parser.renderer,
-        &node.render_snapshot.context(),
-    );
 
-    (
-        Resolution {
-            rendered,
-            block_ordered,
-            footnote_ordered,
-        },
-        freezable,
-    )
+    resolved_title_tree(title.inlines(), &block_ordered).map(|tree| {
+        (
+            Resolution {
+                rendered: fold_html(&tree, &*parser.renderer, &render_snapshot.context()),
+                block_ordered,
+                footnote_ordered,
+            },
+            freezable,
+        )
+    })
 }
 
 /// Demands `target_id`'s reference text against the catalog as it currently
@@ -609,31 +675,41 @@ fn demand_document_title(
 
 /// Demands the title of the document's first section, for a reference to a
 /// document without a title of its own, and returns its rendering. It is frozen
-/// as any heading that is demanded by its ID is (see [`demand`]).
+/// as any heading that is demanded by its ID is (see [`demand`]), even where
+/// its ID cannot demand it.
 ///
 /// Returns `None` when the title holds no cross-reference: the text that the
 /// reference was given when it was parsed is final. The heading that shows the
 /// title is never freezable itself, because a reference to the document as a
 /// whole has a destination of its own (see [`resolve_now`]).
 fn demand_first_section(parser: &mut Parser) -> Option<String> {
-    let (id, title) = parser
+    if let Some(resolution) = parser.title_freeze_state().frozen.first_section() {
+        return Some(resolution.rendered.clone());
+    }
+
+    let (id, title, converted) = parser
         .title_freeze_state()
         .first_section
         .as_ref()
         .and_then(|section| {
             let title = section.title.clone();
-            title.map(|title| (section.id.clone(), title))
+            title.map(|title| (section.id.clone(), title, section.converted.clone()))
         })?;
 
-    let demanded = id.and_then(|id| demand(&id, parser));
+    if let Some((rendered, _)) = id.and_then(|id| demand(&id, parser)) {
+        return Some(rendered);
+    }
 
-    Some(match demanded {
-        Some((rendered, _)) => rendered,
+    // The heading has no ID to demand it by, or its ID has other reference
+    // text.
+    let (resolution, freezable) = converted.unwrap_or_else(|| resolve_demanded(&title, parser));
+    let rendered = resolution.rendered.clone();
 
-        // The heading has no ID to demand it by, or its ID has other reference
-        // text. It stays open.
-        None => resolve_demanded(&title, parser).0.rendered,
-    })
+    if freezable {
+        parser.title_freeze_state_mut().frozen.first_section = Some(resolution);
+    }
+
+    Some(rendered)
 }
 
 /// Resolves a demanded title against the catalog as it currently stands.
@@ -647,30 +723,31 @@ fn demand_first_section(parser: &mut Parser) -> Option<String> {
 /// The second element of the returned pair says whether the resolution is
 /// safe to freeze: `false` for a title holding a reference with a destination
 /// of its own (a cross-document one, or one to the document as a whole), for
-/// the reason [`resolve_now`] gives.
+/// the reason [`resolve_now`] gives, and for one holding a nested reference
+/// whose destination has changed since the template was rendered (see the
+/// module docs).
 fn resolve_demanded(title: &RecomputableTitle, parser: &Parser) -> (Resolution, bool) {
     let mut block = title.block.clone();
     let mut footnote = title.footnote.clone();
 
+    resolve_bracketed(&mut block, parser);
+    resolve_bracketed(&mut footnote, parser);
+
+    // Both lists are in document order, so one walk of each pairs them up.
+    let mut spliced = title.spliced().peekable();
+
     let freezable = block
         .iter()
         .chain(footnote.iter())
-        .all(|xref| xref.derived.is_none());
-
-    {
-        let catalog = parser.catalog();
-        let resolver = CatalogResolver::new(&catalog);
-
-        for xref in block.iter_mut().chain(footnote.iter_mut()) {
-            let resolved = resolver.resolve(&ResolutionContext {
-                target: &xref.target,
-                provided_text: xref.provided_text.as_deref(),
-                derived: xref.derived.as_ref(),
+        .all(|xref| xref.derived.is_none())
+        && block
+            .iter()
+            .zip(&title.block)
+            .enumerate()
+            .all(|(index, (now, rendered))| {
+                spliced.next_if_eq(&index).is_some()
+                    || destination_id(now) == destination_id(rendered)
             });
-
-            xref.resolved = resolved_while_resolving_xref(xref, resolved, &catalog);
-        }
-    }
 
     let rendered = render_xref_template(
         &title.template,
@@ -687,4 +764,32 @@ fn resolve_demanded(title: &RecomputableTitle, parser: &Parser) -> (Resolution, 
         },
         freezable,
     )
+}
+
+/// Resolves `xrefs` against the catalog as it currently stands, each to its
+/// destination and with its target shown in brackets (see
+/// [`resolved_while_resolving_xref`]).
+fn resolve_bracketed(xrefs: &mut [XrefSegment], parser: &Parser) {
+    let catalog = parser.catalog();
+    let resolver = CatalogResolver::new(&catalog);
+
+    for xref in xrefs {
+        let resolved = resolver.resolve(&ResolutionContext {
+            target: &xref.target,
+            provided_text: xref.provided_text.as_deref(),
+            derived: xref.derived.as_ref(),
+        });
+
+        xref.resolved = resolved_while_resolving_xref(xref, resolved, &catalog);
+    }
+}
+
+/// The ID that a cross-reference without a destination of its own links to: the
+/// one it resolved to, or its target as written while that is not known.
+fn destination_id(xref: &XrefSegment) -> &str {
+    xref.resolved
+        .as_ref()
+        .map_or(xref.target.as_str(), |resolved| {
+            resolved.href.trim_start_matches('#')
+        })
 }

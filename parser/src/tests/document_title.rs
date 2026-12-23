@@ -330,6 +330,64 @@ fn a_first_section_that_holds_a_reference_is_shown_as_converted() {
 }
 
 #[test]
+fn a_first_section_converted_for_its_id_is_shown_as_converted_then() {
+    // The first section's title is converted to generate its ID, whether or
+    // not a `reftext` gives a reference to that ID other text.
+    let block = "[[b]]\n.Block\npara\n\n";
+    let with_block = |lines: &[&str]| {
+        let mut all = vec!["Block".to_string(), "para".to_string()];
+        all.extend(lines.iter().map(|line| line.to_string()));
+        all
+    };
+
+    for (source, expected) in [
+        (
+            format!("{block}[reftext=R]\n== First <<b>>\n\n== Then <<#>>\n\ny <<#>>"),
+            with_block(&[
+                r##"_first_block: First <a href="#b">Block</a>"##,
+                r##"_then_first_block: Then <a href="#">First Block</a>"##,
+                r##"y <a href="#">First Block</a>"##,
+            ]),
+        ),
+        (
+            format!("y <<#>>\n\n{block}[reftext=R]\n== First <<b>>"),
+            [r##"y <a href="#">First Block</a>"##.to_string()]
+                .into_iter()
+                .chain(with_block(&[
+                    r##"_first_block: First <a href="#b">Block</a>"##,
+                ]))
+                .collect(),
+        ),
+        // An explicit ID that repeats the generated one is another heading's.
+        (
+            format!(
+                "{block}== First <<b>>\n\n[#_first_block,reftext=Q]\n== Dup <<b>>\n\nz <<_first_block>> <<#>>"
+            ),
+            with_block(&[
+                r##"_first_block: First <a href="#b">Block</a>"##,
+                r##"_first_block: Dup <a href="#b">Block</a>"##,
+                r##"z <a href="#_first_block">First Block</a> <a href="#">First Block</a>"##,
+            ]),
+        ),
+        // A target parsed later was in brackets then, and stays so once a
+        // heading's ID needs the title.
+        (
+            "[reftext=R]\n== First <<z>>\n\n[#z]\n== Zero\n\n== Then <<#>>\n\n== More <<#>>\n\ny <<#>>"
+                .to_string(),
+            vec![
+                r##"_first_z: First <a href="#z">[z]</a>"##.to_string(),
+                "z: Zero".to_string(),
+                r##"_then_first_z: Then <a href="#">First [z]</a>"##.to_string(),
+                r##"_more_first_z: More <a href="#">First [z]</a>"##.to_string(),
+                r##"y <a href="#">First [z]</a>"##.to_string(),
+            ],
+        ),
+    ] {
+        assert_eq!(outline(&source), expected, "{source}");
+    }
+}
+
+#[test]
 fn a_generated_id_sees_only_a_first_section_that_is_complete() {
     // A heading whose ID is generated is converted while the document is
     // parsed. The first section joins the document only when all of it has been

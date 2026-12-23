@@ -1363,7 +1363,7 @@ fn a_duplicate_id_warns_once_through_a_real_parse() {
 
 #[test]
 fn a_description_list_term_registers_its_leading_anchor() {
-    // A term's leading anchor is registered from the term's own tree, by
+    // A term's leading anchor is registered from the term's source, by
     // `SubstitutionGroup::apply_to_description_list_term`, rather than by the
     // general replay. Skipping that rule would drop this registration silently.
     let mut parser = Parser::default();
