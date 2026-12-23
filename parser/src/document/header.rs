@@ -10,8 +10,7 @@ use crate::{
     },
     document::{
         Attribute, Author, AuthorLine, InterpretedValue, RefType, RevisionLine,
-        is_attribute_entry_pass_macro, resolve_attribute_references, set_author_metadata,
-        set_author_metadata_with,
+        is_attribute_entry_pass_macro, set_author_metadata, set_author_metadata_with,
         title_freeze::{self, RecomputableDocumentTitle, RecomputableTitle, Resolution},
         title_refs::DocumentReference,
     },
@@ -208,6 +207,7 @@ impl<'src> Header<'src> {
 
                 source = after;
             } else if line.starts_with(':')
+                && let raw_email = Attribute::unescaped_email(source, parser)
                 && let Some(attr) = Attribute::parse(source, parser)
             {
                 // The name the entry's attribute is stored under, which is how
@@ -302,13 +302,19 @@ impl<'src> Header<'src> {
                     entry.email_superseded = true;
                 }
 
-                // Read before the entry is stored, so that a reference in it
-                // resolves as it did for the entry's value.
-                let entry_email = EntryEmail::from_entry(&stored_name, &attr.item, parser);
                 let stored = parser.set_attribute_from_header(&attr.item, &mut warnings);
 
-                if stored && let Some(entry_email) = entry_email {
-                    entry_emails.insert(stored_name.to_string(), entry_email);
+                if stored && (stored_name == "email" || stored_name.starts_with("email_")) {
+                    match attr.item.value().as_str() {
+                        Some(value) => entry_emails.insert(
+                            stored_name.to_string(),
+                            EntryEmail {
+                                value: value.to_owned(),
+                                raw_value: raw_email.unwrap_or_else(|| value.to_owned()),
+                            },
+                        ),
+                        None => entry_emails.remove(&*stored_name),
+                    };
                 }
 
                 // A `:doctitle:` entry below the document title is a candidate
@@ -1801,6 +1807,7 @@ impl AuthorEntry {
             value,
             name,
             raw_name,
+            gives_email: self.author.email().is_some() && !self.email_superseded,
         }
     }
 }
@@ -1811,6 +1818,9 @@ struct AuthorValue {
     value: String,
     name: String,
     raw_name: String,
+
+    /// Whether the value has an email in it that no `:email:` entry replaces.
+    gives_email: bool,
 }
 
 /// The email that an `:email:` or `:email_N:` entry gives, kept (by the name
@@ -1820,38 +1830,10 @@ struct EntryEmail {
     /// The value the entry gives the attribute.
     value: String,
 
-    /// The value before its special characters are escaped.
+    /// The value before its special characters are escaped (see
+    /// [`Attribute::unescaped_email`]). For a `pass:[…]` macro, which has only
+    /// the substitutions it asks for, it is the value itself.
     raw_value: String,
-}
-
-impl EntryEmail {
-    /// Returns the email that `entry`, whose attribute is stored under `name`,
-    /// gives, or `None` when it is an entry for something else, or gives none.
-    fn from_entry(name: &str, entry: &Attribute<'_>, parser: &Parser) -> Option<Self> {
-        if name != "email" && !name.starts_with("email_") {
-            return None;
-        }
-
-        let (written, value) = entry.joined_raw_value().zip(entry.value().as_str())?;
-
-        // A value with nothing to escape is its own raw form. So is that of a
-        // `pass:[…]` macro, which has only the substitutions it asks for. The
-        // references in any other value are resolved once more here, which is
-        // out of the question for a counter: it would advance again.
-        let raw_value = if !written.contains(['<', '>', '&'])
-            || written.contains("{counter")
-            || is_attribute_entry_pass_macro(&written)
-        {
-            value.to_owned()
-        } else {
-            resolve_attribute_references(&written, parser)
-        };
-
-        Some(Self {
-            value: value.to_owned(),
-            raw_value,
-        })
-    }
 }
 
 /// Assigns the attributes derived from the header's `:author:` entry — the
@@ -2212,6 +2194,8 @@ fn authors_from_attributes(
         return vec![];
     };
 
+    let author_entry_gives_email = author_value.as_ref().is_some_and(|entry| entry.gives_email);
+
     let entry = author_value.filter(|entry| entry.value == current);
 
     authors
@@ -2229,6 +2213,7 @@ fn authors_from_attributes(
                     _ => attribute_text(parser, name),
                 },
                 entry.map(|entry| entry.raw_name.clone()),
+                index == 0 && author_entry_gives_email,
                 |name, value| {
                     entry_emails
                         .get(name)
@@ -5006,15 +4991,70 @@ mod tests {
     }
 
     #[test]
-    fn a_counter_in_an_email_entry_advances_once() {
-        // Finding the raw email must not resolve the counter a second time, so
-        // such an entry's email is returned as it is stored.
+    fn finding_the_raw_email_leaves_the_parser_as_it_was() {
+        // The references in the entry are resolved twice, but a counter
+        // advances only once.
         let doc = Parser::default()
             .parse("= T\n:author: J\n:email: {counter:n}&b@example.com\n\n{counter:n}");
 
         assert_eq!(doc.authors()[0].email(), Some("1&amp;b@example.com"));
-        assert_eq!(doc.authors()[0].raw_email(), Some("1&amp;b@example.com"));
+        assert_eq!(doc.authors()[0].raw_email(), Some("1&b@example.com"));
         assert_eq!(rendered_paragraphs(&doc), ["2"]);
+
+        // The expansion budget is spent only once: 8 bytes are enough for the
+        // two references here.
+        let parse = |source: &str| {
+            let mut parser = Parser::default().with_intrinsic_attribute(
+                "max-attribute-expansion-size",
+                "8",
+                ModificationContext::ApiOnly,
+            );
+            let doc = parser.parse(source);
+            let author = doc.authors()[0].clone();
+            (
+                author.raw_email().unwrap().to_owned(),
+                rendered_paragraphs(&doc),
+                doc.warnings().count(),
+            )
+        };
+
+        assert_eq!(
+            parse("= T\n:x: abcd\n:author: J\n:email: {x}&@example.com\n\n{x}"),
+            ("abcd&@example.com".to_owned(), vec!["abcd".to_owned()], 0)
+        );
+
+        // A value that goes over the budget is still reported.
+        let (raw_email, _, warnings) =
+            parse("= T\n:x: abcdefghi\n:author: J\n:email: {x}&@example.com\n\nbody");
+        assert_eq!(raw_email, "{x}&@example.com");
+        assert_eq!(warnings, 1);
+    }
+
+    #[test]
+    fn raw_email_is_that_of_the_entry_that_gives_the_email() {
+        // Two sources can give the same email with a different raw form.
+        let raw_email = |header: &str| {
+            let doc = Parser::default().parse(&format!("= T\n{header}"));
+            assert_eq!(doc.authors()[0].email(), Some("a&amp;b@example.com"));
+            doc.authors()[0].raw_email().unwrap().to_owned()
+        };
+
+        for header in [
+            "Jane Doe <a&b@example.com>\n:email: pass:[a&amp;b@example.com]",
+            ":email: pass:[a&amp;b@example.com]\nJane Doe <a&b@example.com>",
+            ":author: Jane Doe <a&b@example.com>\n:email: pass:[a&amp;b@example.com]",
+        ] {
+            assert_eq!(raw_email(header), "a&amp;b@example.com", "{header:?}");
+        }
+
+        for header in [
+            // The email in an `:author:` entry replaces the one above it.
+            ":email: pass:[a&amp;b@example.com]\n:author: Jane Doe <a&b@example.com>",
+            // An entry that is unset again gives nothing.
+            ":email: pass:[a&amp;b@example.com]\n:!email:\nJane Doe <a&b@example.com>",
+        ] {
+            assert_eq!(raw_email(header), "a&b@example.com", "{header:?}");
+        }
     }
 
     #[test]

@@ -381,7 +381,8 @@ impl Author {
     /// `raw_name` is the unescaped form of the `author` attribute, where it is
     /// known and is not this author's own. `entry_raw_email` gives the
     /// unescaped form of the email in the attribute with the given name, if an
-    /// attribute entry gave the attribute that email.
+    /// attribute entry gave the attribute that email. It is preferred to this
+    /// author's own raw email, unless `own_email_is_latest`.
     ///
     /// Where an attribute holds just what this author does, the author's raw
     /// value stands. Any other value is that of an attribute entry, which has
@@ -391,6 +392,7 @@ impl Author {
         index: usize,
         attribute: impl Fn(&str) -> Option<String>,
         raw_name: Option<String>,
+        own_email_is_latest: bool,
         entry_raw_email: impl Fn(&str, &str) -> Option<String>,
     ) -> Self {
         let read = |name: &str, rendered: Option<&str>, raw: Option<&str>| {
@@ -421,21 +423,33 @@ impl Author {
             read("middlename", self.middlename(), self.raw_middlename());
 
         let (lastname, raw_lastname) = read("lastname", self.lastname(), self.raw_lastname());
-        let (email, raw_email) = read("email", self.email(), self.raw_email());
+        let (email, _) = read("email", None, None);
         let (initials, _) = read("authorinitials", None, None);
 
-        // The first author's email can also come from `email_1`.
-        let raw_email = if email == self.email && self.raw_email.is_some() {
-            raw_email
-        } else {
-            email.as_deref().map(|email| {
-                (index == 0)
-                    .then(|| entry_raw_email("email", email))
-                    .flatten()
-                    .or_else(|| entry_raw_email(&format!("email_{}", index + 1), email))
-                    .unwrap_or_else(|| email.to_owned())
-            })
-        };
+        // The entry that gave the attribute knows best, unless the author's own
+        // email has replaced its value. The first author's email can also come
+        // from `email_1`.
+        let raw_email = email.as_ref().map(|email| {
+            let own = self
+                .raw_email
+                .clone()
+                .filter(|_| self.email() == Some(email));
+
+            let entry = if index == 0 {
+                entry_raw_email("email", email)
+            } else {
+                entry_raw_email(&format!("email_{}", index + 1), email)
+            };
+
+            let raw = if own_email_is_latest {
+                own.or(entry)
+            } else {
+                entry.or(own)
+            };
+
+            raw.or_else(|| entry_raw_email("email_1", email).filter(|_| index == 0))
+                .unwrap_or_else(|| email.clone())
+        });
 
         let mut author = Self {
             name: name.unwrap_or_default(),

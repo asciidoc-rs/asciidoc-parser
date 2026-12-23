@@ -10,6 +10,7 @@ use crate::{
     attributes::Attrlist,
     blocks::{ContentModel, IsBlock, IsBlockSealed},
     content::{Content, OwnedContent, SubstitutionGroup},
+    document::resolve_attribute_references,
     parser::{preprocessor::ruby_to_i, remap_attr_name},
     span::MatchedItem,
     strings::CowStr,
@@ -192,6 +193,36 @@ impl<'src> Attribute<'src> {
     /// [`is_entry`](Self::is_entry), this is safe for a look-ahead.
     pub(crate) fn skip_entry(source: Span<'_>) -> Option<Span<'_>> {
         AttributeEntrySyntax::parse(source).map(|entry| entry.after)
+    }
+
+    /// If `source` begins with an `:email:` or `:email_N:` entry with a value
+    /// other than a `pass:[…]` macro, returns that value with its references
+    /// resolved, but without its special characters escaped.
+    ///
+    /// This is for a caller that is about to [`parse`](Self::parse) the entry,
+    /// which has the same references to resolve. So what resolving them changes
+    /// in the parser (a counter, the expansion budget, a warning) is undone.
+    pub(crate) fn unescaped_email(source: Span<'_>, parser: &Parser) -> Option<String> {
+        let entry = AttributeEntrySyntax::parse(source)?;
+        let value = entry.value_source?;
+
+        let name = remap_attr_name(entry.name.data());
+        if name != "email" && !name.starts_with("email_") {
+            return None;
+        }
+
+        let folded = fold_continuation_value(value.data());
+        let value = folded.as_deref().unwrap_or(value.data());
+
+        if is_attribute_entry_pass_macro(value) {
+            return None;
+        }
+
+        let checkpoint = parser.look_ahead_checkpoint();
+        let resolved = resolve_attribute_references(value, parser);
+        parser.roll_back_look_ahead(checkpoint);
+
+        Some(resolved)
     }
 
     /// Return a [`Span`] describing the attribute name.
