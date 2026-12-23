@@ -487,3 +487,121 @@ mod references_in_link_text {
         }
     }
 }
+
+/// Many constructs that each have a line and a column to find. Each was once
+/// counted from the start of the text that holds it.
+///
+/// The padding makes that text long, so that counting takes most of the time
+/// and few constructs are needed to see it grow.
+mod many_positions {
+    use super::{assert_roughly_linear, timed_parse};
+    use crate::blocks::FindBlocks;
+
+    const SMALL: usize = 1_000;
+
+    fn check(before: &str, unit: &str, after: &str) {
+        let padding = "lorem ipsum ".repeat(25);
+
+        assert_roughly_linear(&format!("{before:?} and many {unit:?}"), SMALL, |n| {
+            let repeated = unit.replace("PAD", &padding).repeat(n);
+            let (doc, elapsed) = timed_parse(&format!("{before}{repeated}{after}\n"));
+            assert!(doc.child_blocks().count() > 0);
+            elapsed
+        });
+    }
+
+    #[test]
+    fn macros_in_spans() {
+        for unit in [
+            "*image:a[b]* PAD",
+            "*link:a[b]* PAD",
+            "*link:a[xref:x[b]* PAD",
+            "_icon:a[b]_ PAD",
+            "#footnote:[b]# PAD",
+            "*[[a]]b* PAD",
+            "*((b))* PAD",
+            "*https://a.b* PAD",
+            "*x a@b.cd* PAD",
+            "*_`image:a[b]`_* PAD",
+            "*image:a[b]* PAD\n",
+        ] {
+            check("", unit, "");
+        }
+
+        check(":experimental:\n\n", "*kbd:[b]* PAD", "");
+        check(":experimental:\n\n", "*menu:F[S]* PAD", "");
+    }
+
+    #[test]
+    fn other_substitutions_in_spans() {
+        for unit in ["*_b_* PAD", "*b (C)* PAD", "*{empty}b* PAD", "*b +\nc* PAD"] {
+            check("", unit, "");
+        }
+
+        // A diagnostic for each.
+        check(":attribute-missing: warn\n\n", "*{nope}* PAD", "");
+    }
+
+    #[test]
+    fn spans_in_other_places() {
+        let unit = "*image:a[b]* PAD";
+
+        for (before, after) in [
+            ("== ", ""),
+            (".", "\npara"),
+            ("* ", ""),
+            ("", ":: b"),
+            ("|===\n|", "\n|==="),
+            ("|===\na|", "\n|==="),
+            ("footnote:[", "]"),
+        ] {
+            check(before, unit, after);
+        }
+    }
+
+    #[test]
+    fn table_cells() {
+        check("|===\n", "|PAD\n", "|===");
+        check("|===\n", "|PAD\n// c\n", "|===");
+        check(",===\n", "PAD,b\n", ",===");
+        check(":===\n", "PAD:b\n", ":===");
+    }
+}
+
+/// Lists and texts that were once searched from their start for each of many
+/// matches.
+mod many_matches {
+    use super::{assert_roughly_linear, timed_parse};
+    use crate::blocks::FindBlocks;
+
+    const SMALL: usize = 8_000;
+
+    fn check(small: usize, (before, unit, after): (&str, &str, &str)) {
+        assert_roughly_linear(&format!("{before:?} and many {unit:?}"), small, |n| {
+            let (doc, elapsed) = timed_parse(&format!("{before}{}{after}\n", unit.repeat(n)));
+            assert_eq!(doc.child_blocks().count(), 1);
+            elapsed
+        });
+    }
+
+    #[test]
+    fn spans_in_url_text() {
+        check(SMALL, ("", "https://a.b[*c*] ", ""));
+    }
+
+    /// An attribute reference in a term is expanded before its spans are
+    /// found, so each node of the term has all of it as its source.
+    #[test]
+    fn expanded_term() {
+        check(3 * SMALL, ("{empty}", "*b* ", ":: c"));
+    }
+
+    #[test]
+    fn missing_attributes_that_drop_lines() {
+        for mode in ["drop", "drop-line"] {
+            let before = format!(":attribute-missing: {mode}\n\nkept\n");
+            check(SMALL, (&before, "{nope} x\n", ""));
+            check(SMALL, (&before, "*{nope}* x\n", ""));
+        }
+    }
+}

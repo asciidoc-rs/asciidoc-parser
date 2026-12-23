@@ -389,7 +389,7 @@ pub(super) fn anchor_macros_level<'src>(
         return nodes;
     }
 
-    let matches = find_anchor_matches(&nodes, s, pieces, &mut LevelSlicer::new(root));
+    let matches = find_anchor_matches(&nodes, s, pieces, &mut LevelSlicer::new(root, &nodes));
 
     if matches.is_empty() {
         return nodes;

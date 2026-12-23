@@ -4,9 +4,7 @@ use std::collections::{HashMap, HashSet};
 
 use super::{
     passthrough_step::is_special,
-    quotes::{
-        LevelSlicer, Piece, build_match_string, single_text_value, source_slice, source_slices,
-    },
+    quotes::{LevelSlicer, Piece, build_match_string, single_text_value, source_slice},
     special_chars::Masked,
 };
 use crate::{
@@ -914,7 +912,7 @@ fn attribute_references_level<'src>(
     // they are — so this level's piece layout is the same before and after it.
     let span_drop_offsets: Vec<usize> = pieces
         .iter()
-        .filter(|piece| span_drops.contains(&piece.node_index))
+        .filter(|piece| span_drops.binary_search(&piece.node_index).is_ok())
         .map(|piece| piece.s_start)
         .collect();
 
@@ -936,10 +934,13 @@ fn attribute_references_level<'src>(
         // ever scanned by its own level's call — which is what keeps this from
         // double-counting. `styled_drop_indices`' separate pre-scan reads
         // `find_attribute_matches` too and deliberately reports nothing.
-        let (ranges, names): (Vec<_>, Vec<_>) =
-            scan.missing.into_iter().map(|m| (m.full, m.name)).unzip();
+        let mut slicer = LevelSlicer::new(root, &nodes);
 
-        diagnostics.extend(source_slices(&pieces, ranges, root).into_iter().zip(names));
+        diagnostics.extend(
+            scan.missing
+                .into_iter()
+                .map(|m| (slicer.source_slice(&pieces, m.full), m.name)),
+        );
 
         let mut matches = scan.matches;
 
@@ -974,7 +975,7 @@ fn attribute_references_level<'src>(
         &nodes,
         &pieces,
         &matches,
-        &mut LevelSlicer::new(root),
+        &mut LevelSlicer::new(root, &nodes),
         parser,
         order,
         &lines,
@@ -1137,8 +1138,8 @@ fn line_is_dropped(
     let has_missing = matches_in(matches, range)
         .any(|m| matches!(m.kind, AttributeMatchKind::DropMissing))
         || span_drops
-            .iter()
-            .any(|start| *start >= range.start && *start < range.end);
+            .get(span_drops.partition_point(|start| *start < range.start))
+            .is_some_and(|start| *start < range.end);
 
     if !has_missing {
         return false;
@@ -1218,13 +1219,20 @@ fn line_replacement(s: &str, range: &std::ops::Range<usize>, matches: &[Attribut
 /// The matches falling wholly inside `range`. A match never straddles a line
 /// break (an [`ATTRIBUTE_REFERENCE`] cannot contain one), so every match is
 /// either wholly inside a line or wholly outside it.
+///
+/// The matches are in order and do not overlap, so a binary search finds the
+/// first one. A walk over all of them for each line is quadratic in a content
+/// of many lines that each hold a reference.
 fn matches_in<'m>(
     matches: &'m [AttributeMatch],
     range: &'m std::ops::Range<usize>,
 ) -> impl Iterator<Item = &'m AttributeMatch> {
+    let first = matches.partition_point(|m| m.full.start < range.start);
+
     matches
         .iter()
-        .filter(move |m| m.full.start >= range.start && m.full.end <= range.end)
+        .skip(first)
+        .take_while(|m| m.full.end <= range.end)
 }
 
 /// One reference to a **missing** attribute, as this level's match string

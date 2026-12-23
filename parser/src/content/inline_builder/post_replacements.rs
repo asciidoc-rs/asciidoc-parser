@@ -161,7 +161,13 @@ fn apply_level<'src>(
         return nodes;
     }
 
-    emit_breaks(&nodes, &pieces, &s, &breaks, &mut LevelSlicer::new(root))
+    emit_breaks(
+        &nodes,
+        &pieces,
+        &s,
+        &breaks,
+        &mut LevelSlicer::new(root, &nodes),
+    )
 }
 
 /// The `hardbreaks` form of the post-replacement substitution: every line
@@ -192,7 +198,13 @@ fn apply_hardbreaks<'src>(nodes: Vec<InlineNode<'src>>, root: Span<'src>) -> Vec
         })
         .collect();
 
-    emit_breaks(&nodes, &pieces, &s, &breaks, &mut LevelSlicer::new(root))
+    emit_breaks(
+        &nodes,
+        &pieces,
+        &s,
+        &breaks,
+        &mut LevelSlicer::new(root, &nodes),
+    )
 }
 
 /// Shared tail of both post-replacement forms: replaces each `breaks` range

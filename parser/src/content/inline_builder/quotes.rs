@@ -2547,6 +2547,13 @@ fn rebuild_level<'src>(
     // The level is taken by value: the caller replaces it with the rebuilt
     // vector, so each node re-emitted whole is **moved** out rather than
     // deep-cloned and then dropped with the old vector (see [`NodeSupply`]).
+    //
+    // The matches ascend, and each one's construct (and the attribute list
+    // inside it) starts at or after the previous match's end, so their source
+    // spans ascend too: slicing them all through one forward-moving cursor
+    // over `root` scans it once, where slicing each from `root` itself
+    // rescanned its whole prefix per match (issue #1462).
+    let mut root = level_cursor(root, &nodes);
     let mut supply = TakenNodes::new(nodes);
 
     // Sized for the usual shape of a rebuild: every piece re-emitted about
@@ -2556,13 +2563,6 @@ fn rebuild_level<'src>(
     // the one-at-a-time growth of the common case.
     let mut out = Vec::with_capacity(pieces.len() + 2 * matches.len());
     let mut cursor = 0usize;
-
-    // The matches ascend, and each one's construct (and the attribute list
-    // inside it) starts at or after the previous match's end, so their source
-    // spans ascend too: slicing them all through one forward-moving cursor
-    // over `root` scans it once, where slicing each from `root` itself
-    // rescanned its whole prefix per match (issue #1462).
-    let mut root = SpanCursor::new(root);
 
     for m in matches {
         match &m.kind {
@@ -2906,6 +2906,21 @@ impl<'src> NodeSupply<'src> for CursoredNodes<'_, '_, 'src> {
     }
 }
 
+/// A [`SpanCursor`] over `root` for one pass over the level that holds
+/// `nodes`, positioned where the first of them starts.
+///
+/// Each span and each link has a level of its own, and each pass makes a new
+/// cursor for each level. One that started at the start of `root` would scan
+/// all the content before its level to find the first line and column, which is
+/// quadratic in a paragraph of many spans. The level's first node already
+/// holds that position.
+pub(super) fn level_cursor<'src>(root: Span<'src>, nodes: &[InlineNode<'src>]) -> SpanCursor<'src> {
+    nodes.first().map_or_else(
+        || SpanCursor::new(root),
+        |first| SpanCursor::starting_at(root, first.span()),
+    )
+}
+
 /// Forward-moving slicers for one level's pass over its matches: a
 /// [`SpanCursor`] over `root` for [`source_slice`] and a [`TextCursor`] for
 /// [`emit_range`] and [`text_slice`].
@@ -2918,16 +2933,19 @@ impl<'src> NodeSupply<'src> for CursoredNodes<'_, '_, 'src> {
 /// that goes back is still answered exactly, merely without the saving (see
 /// [`SpanCursor`]), so a pass need only *mostly* ascend; and since a
 /// recursion into a nested level runs its own pass, it takes a fresh
-/// `LevelSlicer` over [`root`](Self::root) rather than this one.
+/// `LevelSlicer` over [`root`](Self::root) rather than this one, which starts
+/// where that level does (see [`level_cursor`]).
 pub(super) struct LevelSlicer<'src> {
     root: SpanCursor<'src>,
     text: TextCursor<'src>,
 }
 
 impl<'src> LevelSlicer<'src> {
-    pub(super) fn new(root: Span<'src>) -> Self {
+    /// The slicer for one pass over the level that holds `nodes`. An empty
+    /// `nodes` gives one that starts at `root`'s own start.
+    pub(super) fn new(root: Span<'src>, nodes: &[InlineNode<'src>]) -> Self {
         Self {
-            root: SpanCursor::new(root),
+            root: level_cursor(root, nodes),
             text: TextCursor::default(),
         }
     }
@@ -3284,27 +3302,6 @@ pub(super) fn source_slice_at<'src>(
 
     let base = root.base().byte_offset();
     root.slice(source.start.saturating_sub(base)..source.end.saturating_sub(base))
-}
-
-/// Maps each of `ranges` back to its source [`Span`] as [`source_slice`]
-/// does, slicing them from `root` in one batch so that many ranges cost one
-/// scan of `root` rather than one each.
-pub(super) fn source_slices<'src>(
-    pieces: &[Piece],
-    ranges: impl IntoIterator<Item = std::ops::Range<usize>>,
-    root: Span<'src>,
-) -> Vec<Span<'src>> {
-    let base = root.byte_offset();
-
-    let src_ranges: Vec<_> = ranges
-        .into_iter()
-        .map(|range| {
-            let source = s_range_to_src(pieces, range);
-            source.start.saturating_sub(base)..source.end.saturating_sub(base)
-        })
-        .collect();
-
-    root.slice_many(&src_ranges)
 }
 
 /// Maps a match-string `range` back to an absolute source range: its start

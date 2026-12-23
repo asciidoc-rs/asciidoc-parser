@@ -68,7 +68,7 @@ pub(super) struct Line {
 /// down as a piece: a run whose only line is empty would have none, since an
 /// empty line has no piece of its own.
 pub(super) fn line_up(text: &str, source: &str) -> Option<Vec<Line>> {
-    if text.is_empty() {
+    if text.is_empty() || !may_start_with_first_line(text, source) {
         return None;
     }
 
@@ -156,6 +156,24 @@ fn indent_before(source_line: &str, text_line: &str) -> Option<usize> {
         .bytes()
         .all(|byte| byte == b' ' || byte == b'\t')
         .then_some(indent.len())
+}
+
+/// Whether the first line of `source` could be the first line of `text` behind
+/// indent: `false` only where [`line_up`] would find that it is not.
+///
+/// This reads no more of `source` than its indent and the length of that line
+/// of `text`, where finding the end of the first line of `source` can take a
+/// scan of all of it. Every node of a value that an attribute reference
+/// expanded can have the source of that whole value as its location, and a scan
+/// of it for each of them is quadratic.
+fn may_start_with_first_line(text: &str, source: &str) -> bool {
+    let blanks = [' ', '\t'];
+    let line = text.split('\n').next().unwrap_or_default();
+
+    source
+        .trim_start_matches(blanks)
+        .strip_prefix(line.trim_start_matches(blanks))
+        .is_some_and(|rest| rest.is_empty() || rest.starts_with(['\n', '\r']))
 }
 
 /// Whether `source_line` could be a line that a content reads past without

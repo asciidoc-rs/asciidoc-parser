@@ -225,8 +225,13 @@ fn apply_pass_macro_level<'src>(
         return nodes;
     }
 
-    let matches =
-        find_passthrough_matches(&s, &nodes, &pieces, &mut LevelSlicer::new(root), parser);
+    let matches = find_passthrough_matches(
+        &s,
+        &nodes,
+        &pieces,
+        &mut LevelSlicer::new(root, &nodes),
+        parser,
+    );
 
     if matches.is_empty() {
         return nodes;
@@ -265,8 +270,13 @@ fn apply_bare_attrlisted_pass_level<'src>(
         return nodes;
     }
 
-    let matches =
-        find_bare_attrlisted_matches(&s, &nodes, &pieces, &mut LevelSlicer::new(root), parser);
+    let matches = find_bare_attrlisted_matches(
+        &s,
+        &nodes,
+        &pieces,
+        &mut LevelSlicer::new(root, &nodes),
+        parser,
+    );
 
     if matches.is_empty() {
         return nodes;

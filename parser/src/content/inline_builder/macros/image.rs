@@ -146,7 +146,7 @@ fn find_image_matches<'src>(
     let mut matches = Vec::new();
 
     // The matches ascend, so one forward-moving slicer serves them all.
-    let mut slicer = LevelSlicer::new(root);
+    let mut slicer = LevelSlicer::new(root, nodes);
 
     for caps in INLINE_IMAGE_MACRO.captures_iter(s) {
         // `unwrap` on group 0 is safe: a capture always has an overall match.

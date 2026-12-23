@@ -141,7 +141,7 @@ pub(super) fn apply_footnotes<'src>(
         &pieces,
         &s,
         matches,
-        &mut LevelSlicer::new(root),
+        &mut LevelSlicer::new(root, &nodes),
         parser,
     )
 }
@@ -1140,7 +1140,7 @@ mod tests {
             &[],
             std::slice::from_ref(&piece),
             0..1,
-            &mut LevelSlicer::new(root),
+            &mut LevelSlicer::new(root, &[]),
             &Parser::default(),
             &mut out,
         );
@@ -1182,7 +1182,7 @@ mod tests {
             std::slice::from_ref(&node),
             std::slice::from_ref(&piece),
             0..5,
-            &mut LevelSlicer::new(location),
+            &mut LevelSlicer::new(location, &[]),
             &Parser::default(),
             &mut out,
         );

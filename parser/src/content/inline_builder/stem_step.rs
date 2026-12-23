@@ -158,7 +158,13 @@ pub(super) fn apply_stem<'src>(
         return nodes;
     }
 
-    let matches = find_stem_matches(&s, &nodes, &pieces, &mut LevelSlicer::new(root), parser);
+    let matches = find_stem_matches(
+        &s,
+        &nodes,
+        &pieces,
+        &mut LevelSlicer::new(root, &nodes),
+        parser,
+    );
 
     if matches.is_empty() {
         return nodes;

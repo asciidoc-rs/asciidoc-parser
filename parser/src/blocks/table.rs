@@ -1,4 +1,4 @@
-use std::{borrow::Cow, collections::VecDeque, ops::Range, sync::Arc};
+use std::{borrow::Cow, cell::Cell, collections::VecDeque, ops::Range, sync::Arc};
 
 use self_cell::self_cell;
 
@@ -28,7 +28,7 @@ use crate::{
         built_in_attr, built_in_attrs_iter, is_character_replacement,
         preprocessor::preprocess_with_initial_file_name,
     },
-    span::MatchedItem,
+    span::{MatchedItem, SpanCursor},
     strings::CowStr,
     warnings::{MatchAndWarnings, Warning, WarningKind},
 };
@@ -1166,10 +1166,12 @@ fn finalize_columns(
 /// [`as_str`]: Self::as_str
 /// [`span`]: Self::span
 struct TableText<'src> {
-    /// The region between the opening and closing delimiters.
-    span: Span<'src>,
+    /// Slices the region between the opening and closing delimiters. The cells
+    /// are asked for in order, so one cursor that moves forward finds all of
+    /// their lines and columns in one scan of the region.
+    region: Cell<SpanCursor<'src>>,
 
-    /// The text of `span` without its line comments. Borrowed from `span`
+    /// The text of the region without its line comments. Borrowed from it
     /// when there are none.
     text: Cow<'src, str>,
 
@@ -1206,7 +1208,7 @@ impl<'src> TableText<'src> {
         };
 
         Self {
-            span,
+            region: Cell::new(SpanCursor::new(span)),
             text,
             removed,
         }
@@ -1242,7 +1244,11 @@ impl<'src> TableText<'src> {
     fn span(&self, range: Range<usize>) -> Span<'src> {
         let start = range.start + self.removed_before(range.start, true);
         let end = (range.end + self.removed_before(range.end, false)).max(start);
-        self.span.slice(start..end)
+
+        let mut region = self.region.get();
+        let span = region.slice(start..end);
+        self.region.set(region);
+        span
     }
 
     /// Returns the document span of `range` together with the text of the
