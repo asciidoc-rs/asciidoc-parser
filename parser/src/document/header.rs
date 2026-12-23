@@ -9,8 +9,9 @@ use crate::{
         sanitize_title, substitute_attributes_in_reftext,
     },
     document::{
-        Attribute, Author, AuthorLine, InterpretedValue, RefType, RevisionLine,
-        is_attribute_entry_pass_macro, set_author_metadata, set_author_metadata_with,
+        Attribute, Author, AuthorAttributeText, AuthorLine, InterpretedValue, RefType,
+        RevisionLine, is_attribute_entry_pass_macro, is_author_attribute, set_author_metadata,
+        set_author_metadata_with,
         title_freeze::{self, RecomputableDocumentTitle, RecomputableTitle, Resolution},
         title_refs::DocumentReference,
     },
@@ -143,10 +144,15 @@ impl<'src> Header<'src> {
         let mut stored_doctitle_entries: Vec<usize> = vec![];
         let mut author_line: Option<AuthorLine<'src>> = None;
         let mut author_entry: Option<AuthorEntry> = None;
-        let mut entry_emails: HashMap<String, EntryEmail> = HashMap::new();
-        let mut implicit_author: Option<String> = None;
-        let mut implicit_authors: Option<String> = None;
-        let mut implicit_authorinitials = InterpretedValue::Unset;
+        // What the last header line to assign each author attribute gave it, by
+        // the name the attribute is stored under.
+        let mut author_texts: HashMap<String, AuthorAttributeText> = HashMap::new();
+        let mut implicit = ImplicitAuthorValues {
+            author: None,
+            authors: None,
+            authorinitials: InterpretedValue::Unset,
+        };
+
         let mut revision_line: Option<RevisionLine<'src>> = None;
         let mut comments: Vec<Span<'src>> = vec![];
         let mut warnings: Vec<Warning<'src>> = vec![];
@@ -207,7 +213,7 @@ impl<'src> Header<'src> {
 
                 source = after;
             } else if line.starts_with(':')
-                && let raw_email = Attribute::unescaped_email(source, parser)
+                && let marked = Attribute::marked_author_value(source, parser)
                 && let Some(attr) = Attribute::parse(source, parser)
             {
                 // The name the entry's attribute is stored under, which is how
@@ -216,6 +222,16 @@ impl<'src> Header<'src> {
                 // recognized by it, as in Asciidoctor, which acts on the
                 // stored attributes alone.
                 let stored_name = remap_attr_name(attr.item.name().data());
+
+                // What an entry for an author attribute says, in a form that
+                // still tells an escaped character from an `&amp;` written as
+                // such, which the stored attribute does not.
+                let author_text = attr
+                    .item
+                    .value()
+                    .as_str()
+                    .filter(|_| is_author_attribute(&stored_name))
+                    .map(|value| AuthorAttributeText::new(value, marked, parser));
 
                 // An `:author:` entry names the document's one author. The
                 // author is parsed here, but nothing is derived from it yet:
@@ -260,8 +276,8 @@ impl<'src> Header<'src> {
                     author_entry = None;
 
                     if let Some(raw) = attr.item.joined_raw_value()
-                        && let Some(value) = attr.item.value().as_str()
-                        && let Some(author) = Author::parse_from_entry(&raw, Some(value), parser)
+                        && let Some(text) = &author_text
+                        && let Some(author) = Author::parse_from_entry(&raw, text, parser)
                     {
                         // The reconstructed name replaces the stored `author`
                         // value when the value was partitioned rather than
@@ -280,16 +296,9 @@ impl<'src> Header<'src> {
                             || !raw.contains('<')
                             || author.email().is_none();
 
-                        // The entry's value as it was written, where that is
-                        // plain text: neither a macro, nor a value with
-                        // references in it, which are resolved only once.
-                        let written = (!is_attribute_entry_pass_macro(&raw) && !raw.contains('{'))
-                            .then(|| raw.trim().to_owned());
-
                         author_entry = Some(AuthorEntry {
                             author,
-                            value: value.to_owned(),
-                            raw_value: written,
+                            value: text.value().to_owned(),
                             rebuilds_value,
                             email_superseded: false,
                         });
@@ -304,16 +313,13 @@ impl<'src> Header<'src> {
 
                 let stored = parser.set_attribute_from_header(&attr.item, &mut warnings);
 
-                if stored && (stored_name == "email" || stored_name.starts_with("email_")) {
-                    match attr.item.value().as_str() {
-                        Some(value) => entry_emails.insert(
-                            stored_name.to_string(),
-                            EntryEmail {
-                                value: value.to_owned(),
-                                raw_value: raw_email.unwrap_or_else(|| value.to_owned()),
-                            },
-                        ),
-                        None => entry_emails.remove(&*stored_name),
+                if stored {
+                    // The attribute may hold less than the entry says (see
+                    // `max-attribute-value-size`).
+                    match author_text.zip(attribute_string(parser, &stored_name)) {
+                        Some((text, value)) => author_texts
+                            .insert(stored_name.to_string(), text.cut_to(value.len(), parser)),
+                        None => author_texts.remove(&*stored_name),
                     };
                 }
 
@@ -485,13 +491,29 @@ impl<'src> Header<'src> {
                 // An attribute that a header entry above has already assigned
                 // (and not unset again) is not reassigned from the author
                 // line, as in Asciidoctor (`unless doc_attrs.key? key`).
-                author_line = Some(AuthorLine::parse_keeping(line, parser, |name| {
+                let parsed = AuthorLine::parse_keeping(line, parser, |name| {
                     assigned_by_entry(&attributes, name)
-                }));
+                });
 
-                implicit_author = attribute_text(parser, "author");
-                implicit_authors = attribute_text(parser, "authors");
-                implicit_authorinitials = parser.attribute_value("authorinitials").into_owned();
+                let line_authors: Vec<Author> = parsed.authors().cloned().collect();
+
+                if !line_authors.is_empty() {
+                    set_author_metadata_with(&line_authors, |name, value, raw| {
+                        if !assigned_by_entry(&attributes, &name) {
+                            let text = AuthorAttributeText::from_author_line(value, raw);
+                            author_texts.insert(name, text);
+                        }
+                    });
+                }
+
+                author_line = Some(parsed);
+
+                implicit = ImplicitAuthorValues {
+                    author: attribute_text(parser, "author"),
+                    authors: attribute_text(parser, "authors"),
+                    authorinitials: parser.attribute_value("authorinitials").into_owned(),
+                };
+
                 source = line_mi.after;
             } else if title.is_some()
                 && author_line.is_some()
@@ -573,15 +595,14 @@ impl<'src> Header<'src> {
         // title such as `= {firstname}'s Guide` shows the author that an
         // `:author:` entry further down names, and `= By {author}` the name
         // that an `:author:` entry is rebuilt to here.
-        let author_value = author_entry.as_ref().map(AuthorEntry::as_written);
+        let author_value = author_entry.as_ref().and_then(AuthorEntry::with_email);
 
         let resolved_authors = resolve_authors(
             author_line.as_ref(),
-            implicit_author,
-            implicit_authors,
-            &implicit_authorinitials,
+            &implicit,
             author_entry,
             title_line,
+            &author_texts,
             parser,
         );
 
@@ -598,15 +619,12 @@ impl<'src> Header<'src> {
         // entry below the line may have changed it (`:authorcount: 5` stays
         // `5`, and `:authorcount!:` leaves it unset): Asciidoctor assigns it
         // again only when an entry below the line replaces the authors.
-        let authors = match resolved_authors {
-            ResolvedAuthors::AuthorLine(authors) => authors,
-            ResolvedAuthors::Attributes(authors) => {
-                parser.assign_authorcount(authors.len());
-                authors
-            }
-        };
+        if let ResolvedAuthors::Attributes(authors) = &resolved_authors {
+            parser.assign_authorcount(authors.len());
+        }
 
-        let authors = authors_from_attributes(&authors, author_value, &entry_emails, parser);
+        let authors =
+            authors_from_attributes(resolved_authors, author_value, &author_texts, parser);
 
         // Finalize the document (section) title, mirroring Asciidoctor's
         // `parse_document_header` doctitle handling. The `doctitle` attribute
@@ -1760,6 +1778,15 @@ enum HeaderPart {
     Lines,
 }
 
+/// What some of the author attributes held just after the author line, which
+/// tells whether an entry below the line changed one. All are unset when there
+/// is no such line.
+struct ImplicitAuthorValues {
+    author: Option<String>,
+    authors: Option<String>,
+    authorinitials: InterpretedValue,
+}
+
 /// The author named by the latest `:author:` entry in the header, held until
 /// the end of the header shows whether that entry names the document's author
 /// (see [`resolve_authors`]).
@@ -1768,9 +1795,6 @@ struct AuthorEntry {
 
     /// The value the entry gives the `author` attribute.
     value: String,
-
-    /// The entry's value as it was written, if that is plain text.
-    raw_value: Option<String>,
 
     /// Whether the name rebuilt from the author's name parts replaces the
     /// entry's own value as the `author` attribute (see the header parse
@@ -1784,56 +1808,28 @@ struct AuthorEntry {
 }
 
 impl AuthorEntry {
-    /// The entry's value as it was written, for the case where it is still
-    /// what the `author` attribute holds when the header ends (see
+    /// The entry's value, if there is an email in it, for the case where it is
+    /// still what the `author` attribute holds when the header ends (see
     /// [`authors_from_attributes`]).
-    fn as_written(&self) -> AuthorValue {
-        let value = self.value.clone();
-
-        // An email in the value is not part of the author's name.
-        let (name, raw_name) = if self.author.email().is_none() {
-            (
-                value.clone(),
-                self.raw_value.clone().unwrap_or_else(|| value.clone()),
-            )
-        } else {
-            (
-                self.author.name().to_owned(),
-                self.author.raw_name().to_owned(),
-            )
-        };
-
-        AuthorValue {
-            value,
-            name,
-            raw_name,
-            gives_email: self.author.email().is_some() && !self.email_superseded,
-        }
+    fn with_email(&self) -> Option<AuthorValue> {
+        self.author.email().map(|_| AuthorValue {
+            value: self.value.clone(),
+            name: self.author.name().to_owned(),
+            raw_name: self.author.raw_name().to_owned(),
+            gives_email: !self.email_superseded,
+        })
     }
 }
 
-/// The value an `:author:` entry gives the `author` attribute, and the name it
-/// stands for.
+/// A value with an email in it that an `:author:` entry gives the `author`
+/// attribute, and the name in it.
 struct AuthorValue {
     value: String,
     name: String,
     raw_name: String,
 
-    /// Whether the value has an email in it that no `:email:` entry replaces.
+    /// Whether no `:email:` entry replaces the email.
     gives_email: bool,
-}
-
-/// The email that an `:email:` or `:email_N:` entry gives, kept (by the name
-/// its attribute is stored under) because the stored attribute no longer has
-/// its unescaped form.
-struct EntryEmail {
-    /// The value the entry gives the attribute.
-    value: String,
-
-    /// The value before its special characters are escaped (see
-    /// [`Attribute::unescaped_email`]). For a `pass:[…]` macro, which has only
-    /// the substitutions it asks for, it is the value itself.
-    raw_value: String,
 }
 
 /// Assigns the attributes derived from the header's `:author:` entry — the
@@ -1875,7 +1871,7 @@ fn assign_author_entry(
     let keeps_authorinitials =
         *parser.attribute_value("authorinitials") != *implicit_authorinitials;
 
-    set_author_metadata_with(std::slice::from_ref(&author), |name, value| {
+    set_author_metadata_with(std::slice::from_ref(&author), |name, value, _raw| {
         let keeps_value = match name.as_str() {
             "author" => !rebuilds_value,
             "authorinitials" => keeps_authorinitials,
@@ -1897,7 +1893,7 @@ fn assign_author_entry(
 /// already populated the `author_N` attributes), except that an explicit
 /// `:author:` or `:authors:` entry below it, which leaves the attribute
 /// holding something other than it held just after the line
-/// (`implicit_author`, `implicit_authors`), takes its place. Otherwise the
+/// (see [`ImplicitAuthorValues`]), takes its place. Otherwise the
 /// list is reconstructed from document attributes. Either way this mirrors
 /// Asciidoctor's `parse_header_metadata` reconciliation, which consults the
 /// first of these that is set and stops there:
@@ -1934,30 +1930,40 @@ fn assign_author_entry(
 /// entry, if that entry names one (see the header parse loop); it is reused
 /// rather than re-parsing the HTML-encoded stored value.
 ///
-/// `implicit_authorinitials` is what the `authorinitials` attribute held just
-/// after the author line (unset when there is no such line), which decides
-/// whether an `:author:` entry assigns its own initials (see
-/// [`assign_author_entry`]).
+/// The `authorinitials` of `implicit` decide whether an `:author:` entry
+/// assigns its own initials (see [`assign_author_entry`]).
 ///
 /// `title_line` is what became of the document's title line, if it has one.
+///
+/// `author_texts` holds what the last header line to assign each author
+/// attribute gave it, by the name of the attribute.
 ///
 /// The result says where the list came from, which decides whether the end of
 /// the header assigns `authorcount` (see [`Header::parse`]).
 fn resolve_authors(
     author_line: Option<&AuthorLine>,
-    implicit_author: Option<String>,
-    implicit_authors: Option<String>,
-    implicit_authorinitials: &InterpretedValue,
+    implicit: &ImplicitAuthorValues,
     author_entry: Option<AuthorEntry>,
     title_line: TitleLine,
+    author_texts: &HashMap<String, AuthorAttributeText>,
     parser: &mut Parser,
 ) -> ResolvedAuthors {
+    // The value of the attribute with the given name, with its raw form if a
+    // header line gave it that value.
+    let author_text_of = |name: &str, value: String| {
+        author_texts
+            .get(name)
+            .filter(|text| text.value() == value)
+            .cloned()
+            .unwrap_or_else(|| AuthorAttributeText::from(value))
+    };
+
     if let Some(author_line) = author_line {
         let line_authors: Vec<Author> = author_line.authors().cloned().collect();
 
         // An `:author:` entry *below* the author line overrides it: the
         // `author` attribute no longer holds the value it had just after the
-        // line (`implicit_author`), so, as in Asciidoctor, the entry describes
+        // line (`implicit.author`), so, as in Asciidoctor, the entry describes
         // the document's one author: its name parts replace the line's,
         // `author` takes the rebuilt name, and `authors` follows it too. An
         // entry *above* the line leaves `author` unchanged by the line, so it
@@ -1971,14 +1977,14 @@ fn resolve_authors(
         // name (`{empty}; Jane Doe`): in Asciidoctor that empty name is what
         // the line gave `author`, so such an entry changes nothing.
         if let Some(current) = attribute_text(parser, "author")
-            && Some(&current) != implicit_author.as_ref()
+            && Some(&current) != implicit.author.as_ref()
             && !(current.is_empty() && author_line.starts_with_an_unnamed_author())
         {
             return match author_entry {
                 Some(author_entry) if !current.trim().is_empty() => {
                     ResolvedAuthors::Attributes(vec![assign_author_entry(
                         author_entry,
-                        implicit_authorinitials,
+                        &implicit.authorinitials,
                         parser,
                     )])
                 }
@@ -1989,7 +1995,7 @@ fn resolve_authors(
         // Reconcile an explicit `:authors:` entry *below* the author line
         // against that line, mirroring Asciidoctor's `parse_header_metadata`.
         // When the `authors` attribute no longer holds the value it had just
-        // after the line (`implicit_authors`), the entry *replaces* the
+        // after the line (`implicit.authors`), the entry *replaces* the
         // implicit list — re-splitting on `;`, updating `authorcount`, and
         // repopulating the derived `author_N` (and per-author name-part)
         // attributes. An unchanged value leaves the implicit list untouched;
@@ -2002,9 +2008,11 @@ fn resolve_authors(
         // author: the line's authors then stand, and the indexed entries are
         // not consulted.
         if let Some(authors_value) = attribute_text(parser, "authors")
-            && Some(&authors_value) != implicit_authors.as_ref()
+            && Some(&authors_value) != implicit.authors.as_ref()
         {
-            let Some(authors) = authors_from_authors_attribute(&authors_value, parser) else {
+            let authors_text = author_text_of("authors", authors_value);
+
+            let Some(authors) = authors_from_authors_attribute(&authors_text, parser) else {
                 return ResolvedAuthors::AuthorLine(line_authors);
             };
 
@@ -2044,7 +2052,13 @@ fn resolve_authors(
             let mut any_override = false;
             let mut index = 1;
 
-            while let Some(current) = attribute_string(parser, &format!("author_{index}")) {
+            loop {
+                let name = format!("author_{index}");
+
+                let Some(current) = attribute_string(parser, &name) else {
+                    break;
+                };
+
                 match line_authors.get(index - 1) {
                     // The position is unchanged from the implicit line: reuse
                     // the already-parsed author so its name partition is
@@ -2062,7 +2076,9 @@ fn resolve_authors(
                     _ => {
                         any_override = true;
 
-                        if let Some(author) = Author::parse_attribute_value(&current) {
+                        let text = author_text_of(&name, current);
+
+                        if let Some(author) = Author::parse_attribute_text(&text) {
                             reconciled.push(author);
                         }
                     }
@@ -2118,10 +2134,11 @@ fn resolve_authors(
             // A value that no entry in this header supplied is partitioned as
             // it stands.
             author_entry.or_else(|| {
-                Author::parse_attribute_value(&current).map(|author| AuthorEntry {
+                let text = AuthorAttributeText::from(current);
+
+                Author::parse_attribute_text(&text).map(|author| AuthorEntry {
                     author,
-                    value: current.clone(),
-                    raw_value: None,
+                    value: text.value().to_owned(),
                     rebuilds_value: true,
                     email_superseded: false,
                 })
@@ -2130,7 +2147,7 @@ fn resolve_authors(
 
         return ResolvedAuthors::Attributes(
             author_entry
-                .map(|entry| assign_author_entry(entry, implicit_authorinitials, parser))
+                .map(|entry| assign_author_entry(entry, &implicit.authorinitials, parser))
                 .into_iter()
                 .collect(),
         );
@@ -2140,7 +2157,9 @@ fn resolve_authors(
     // per entry (Asciidoctor's `process_authors` with `multiple` set). It
     // outranks the `author_N` attributes even when it names no author.
     if let Some(authors_value) = attribute_text(parser, "authors") {
-        let Some(authors) = authors_from_authors_attribute(&authors_value, parser) else {
+        let authors_text = author_text_of("authors", authors_value);
+
+        let Some(authors) = authors_from_authors_attribute(&authors_text, parser) else {
             return ResolvedAuthors::Attributes(vec![]);
         };
 
@@ -2153,18 +2172,15 @@ fn resolve_authors(
     }
 
     // Otherwise, walk the indexed `author_N` attributes until one is missing.
-    let mut raw_names = vec![];
-    let mut index = 1;
-
-    while let Some(name) = attribute_string(parser, &format!("author_{index}")) {
-        raw_names.push(name);
-        index += 1;
-    }
+    let texts: Vec<AuthorAttributeText> = (1..)
+        .map_while(|index| {
+            let name = format!("author_{index}");
+            attribute_string(parser, &name).map(|value| author_text_of(&name, value))
+        })
+        .collect();
 
     let authors = collect_indexed_authors(
-        raw_names
-            .iter()
-            .filter_map(|name| Author::parse_attribute_value(name)),
+        texts.iter().filter_map(Author::parse_attribute_text),
         parser,
     );
 
@@ -2176,7 +2192,7 @@ fn resolve_authors(
 }
 
 /// Returns the document's authors as its attributes describe them once the
-/// header has been read. `authors` are the ones [`resolve_authors`] settled
+/// header has been read. `resolved` are the ones [`resolve_authors`] settled
 /// on, which decide how many there are.
 ///
 /// As in Asciidoctor, whose `Document#authors` reads the attributes, each
@@ -2184,12 +2200,23 @@ fn resolve_authors(
 /// and a document whose `author` attribute is unset has no authors. The one
 /// exception is an `:author:` entry with an email in its value (`author_value`
 /// has one): the email stays in the attribute, but is not part of the name.
+///
+/// `author_texts` gives the raw form of a value that a header line assigned.
 fn authors_from_attributes(
-    authors: &[Author],
+    resolved: ResolvedAuthors,
     author_value: Option<AuthorValue>,
-    entry_emails: &HashMap<String, EntryEmail>,
+    author_texts: &HashMap<String, AuthorAttributeText>,
     parser: &Parser,
 ) -> Vec<Author> {
+    // Authors taken from the attributes assigned their name parts at the end of
+    // the header, below every entry. Where an author line's authors stand, the
+    // line has left what an entry above it assigned, so any entry that gave an
+    // attribute the value it holds did so last.
+    let (authors, names_are_latest) = match resolved {
+        ResolvedAuthors::AuthorLine(authors) => (authors, false),
+        ResolvedAuthors::Attributes(authors) => (authors, true),
+    };
+
     let Some(current) = attribute_text(parser, "author") else {
         return vec![];
     };
@@ -2212,13 +2239,14 @@ fn authors_from_attributes(
                     Some(entry) if name == "author" => Some(entry.name.clone()),
                     _ => attribute_text(parser, name),
                 },
-                entry.map(|entry| entry.raw_name.clone()),
+                names_are_latest,
                 index == 0 && author_entry_gives_email,
-                |name, value| {
-                    entry_emails
+                |name, value| match entry {
+                    Some(entry) if name == "author" => Some(entry.raw_name.clone()),
+                    _ => author_texts
                         .get(name)
-                        .filter(|email| email.value == value)
-                        .map(|email| email.raw_value.clone())
+                        .filter(|text| text.value() == value)
+                        .map(AuthorAttributeText::raw_value),
                 },
             )
         })
@@ -2259,11 +2287,14 @@ enum TitleLine {
 /// set) and attaching each author's companion `email_N`. Returns `None` when
 /// the value yields no authors (so the caller can fall through to its next
 /// resolution step).
-fn authors_from_authors_attribute(value: &str, parser: &Parser) -> Option<Vec<Author>> {
+fn authors_from_authors_attribute(
+    text: &AuthorAttributeText,
+    parser: &Parser,
+) -> Option<Vec<Author>> {
     let authors = collect_indexed_authors(
-        split_author_entries(value)
-            .into_iter()
-            .filter_map(Author::parse_attribute_value),
+        text.split_authors(parser)
+            .iter()
+            .filter_map(Author::parse_attribute_text),
         parser,
     );
 
@@ -2340,38 +2371,6 @@ fn collect_indexed_authors(authors: impl Iterator<Item = Author>, parser: &Parse
             author.with_email(attribute_string(parser, &format!("email_{}", idx + 1)))
         })
         .collect()
-}
-
-/// Splits an `authors` attribute value into raw author entries.
-///
-/// A semicolon separates authors only when it is immediately followed by a
-/// space or the end of the value, matching Asciidoctor's `AuthorDelimiterRx`
-/// (`/;(?: |$)/`). Blank entries are left in place;
-/// [`Author::parse_attribute_value`] trims each entry and discards the empty
-/// ones.
-fn split_author_entries(value: &str) -> Vec<&str> {
-    let bytes = value.as_bytes();
-    let mut entries: Vec<&str> = Vec::new();
-    let mut start = 0;
-
-    for (index, c) in value.char_indices() {
-        if c != ';' {
-            continue;
-        }
-
-        let is_separator = match bytes.get(index + 1) {
-            Some(next) => *next == b' ',
-            None => true,
-        };
-
-        if is_separator {
-            entries.push(&value[start..index]);
-            start = index + 1;
-        }
-    }
-
-    entries.push(&value[start..]);
-    entries
 }
 
 /// The result of building the document title's [`Content`] via
@@ -5058,6 +5057,211 @@ mod tests {
     }
 
     #[test]
+    fn a_counter_in_an_author_entry_advances_once() {
+        // #1811. The expected values are Asciidoctor's.
+        let body = "{author} / {firstname} / {lastname} / {authors} / {n} / {counter:n}";
+
+        for (header, expected) in [
+            (
+                "= T\n:author: Jane {counter:n}",
+                "Jane 1 / Jane / 1 / Jane 1 / 1 / 2",
+            ),
+            (
+                "= T\n:author: {counter:n}_Ann & Co",
+                "1 Ann &amp; Co / 1 Ann / Co / 1 Ann &amp; Co / 1 / 2",
+            ),
+            // The entry that counts is replaced further down.
+            (
+                "= T\n:author: Jane {counter:n}\n:author: Joe {counter:n:7}",
+                "Joe 2 / Joe / 2 / Joe 2 / 2 / 3",
+            ),
+            // The entry overrides an author line.
+            (
+                "= T\nBob Roe\n:author: Jane {counter:n:a}",
+                "Jane a / Jane / a / Jane a / a / b",
+            ),
+            (
+                "= T\n:authors: Jane {counter:n}; Joe {counter:n}",
+                "Jane 1 / Jane / 1 / Jane 1, Joe 2 / 2 / 3",
+            ),
+        ] {
+            assert_eq!(
+                body_text(&format!("{header}\n\n{body}")),
+                expected,
+                "{header:?}"
+            );
+        }
+
+        // A counter that counts on from a special character counts from its
+        // escaped form.
+        let doc = Parser::default().parse("= T\n:author: {counter:n:<}{counter:n}");
+        assert_eq!(doc.authors()[0].name(), "&lt;&lu;");
+        assert_eq!(doc.authors()[0].raw_name(), "&lt;&lu;");
+        assert_eq!(doc.attribute_value("author").as_str(), Some("&lt;&lu;"));
+    }
+
+    #[test]
+    fn an_author_entry_spends_the_expansion_budget_once() {
+        // #1811. The entry and the paragraph splice in four bytes each.
+        let parse = |limit: &str| {
+            let mut parser = Parser::default().with_intrinsic_attribute(
+                "max-attribute-expansion-size",
+                limit,
+                ModificationContext::ApiOnly,
+            );
+
+            let doc = parser.parse("= T\n:x: abcd\n:author: {x} & Co\n\n{x}");
+
+            (
+                doc.authors()[0].name().to_owned(),
+                rendered_paragraphs(&doc),
+                doc.warnings().count(),
+            )
+        };
+
+        assert_eq!(
+            parse("8"),
+            ("abcd &amp; Co".to_owned(), vec!["abcd".to_owned()], 0)
+        );
+
+        assert_eq!(
+            parse("7"),
+            ("abcd &amp; Co".to_owned(), vec!["{x}".to_owned()], 1)
+        );
+
+        assert_eq!(
+            parse("3"),
+            ("{x} &amp; Co".to_owned(), vec!["{x}".to_owned()], 1)
+        );
+    }
+
+    #[test]
+    fn raw_name_is_unescaped_for_an_attribute_entry() {
+        // #1813. The raw accessors are this crate's own, so there is no
+        // Asciidoctor output to compare them with.
+        let raw = |source: &str| -> Vec<String> {
+            Parser::default()
+                .parse(source)
+                .authors()
+                .iter()
+                .map(|author| {
+                    format!(
+                        "{} / {} / {} / {}",
+                        author.raw_name(),
+                        author.raw_firstname(),
+                        author.raw_middlename().unwrap_or("-"),
+                        author.raw_lastname().unwrap_or("-"),
+                    )
+                })
+                .collect()
+        };
+
+        for (source, expected) in [
+            (
+                "= T\n:author_1: Tom & Jerry\n:author_2: A&B <x>",
+                &["Tom & Jerry / Tom / & / Jerry", "A&B <x> / A&B / - / <x>"][..],
+            ),
+            // The text of a reference stands as the attribute holds it, and its
+            // tags stay out of the name parts.
+            (
+                "= T\n:b: pass:[<b>Bo</b>]\n:c: C & D\n:author_1: {b} & {c}",
+                &["<b>Bo</b> & C &amp; D / Bo / & / C &amp; D"],
+            ),
+            (
+                "= T\n:author_1: AsciiDoc&#174; R&D",
+                &["AsciiDoc&#174; R&D / AsciiDoc&#174; / - / R&D"],
+            ),
+            // An `&amp;` that is written as such is not unescaped.
+            ("= T\n:author_1: A&amp;B", &["A&amp;B / A&amp;B / - / -"]),
+            // Nor is one that a macro leaves.
+            (
+                "= T\n:author_1: pass:c[A&B]",
+                &["A&amp;B / A&amp;B / - / -"],
+            ),
+            // An `authors` value is split after it is escaped, as in
+            // Asciidoctor.
+            (
+                "= T\n:authors: A&B C; <x> D <y>; E",
+                &[
+                    "A&B C / A&B / - / C",
+                    "<x> / <x> / - / -",
+                    "D <y> / D / - / <y>",
+                    "E / E / - / -",
+                ],
+            ),
+            (
+                "= T\n:authors: Tom & Jerry",
+                &["Tom & / Tom / - / &", "Jerry / Jerry / - / -"],
+            ),
+            // Below an author line.
+            (
+                "= T\nJane Doe; Bob Roe\n:author_2: C & D",
+                &["Jane Doe / Jane / - / Doe", "C & D / C / & / D"],
+            ),
+            (
+                "= T\nJane Doe\n:authors: A&B; C&D",
+                &["A&B / A&B / - / Doe", "C&D / C&D / - / -"],
+            ),
+            // The name parts of an author line, and those it does not have.
+            (
+                "= T\nJane Doe\n:firstname: A&B\n:middlename: <M>\n:lastname: C & D",
+                &["Jane Doe / A&B / <M> / C & D"],
+            ),
+            (
+                ":firstname: A&B\n= T\nJane Doe",
+                &["Jane Doe / A&B / - / Doe"],
+            ),
+            (
+                "= T\nJane Doe; Bob\n:lastname_2: R&D",
+                &["Jane Doe / Jane / - / Doe", "Bob / Bob / - / R&D"],
+            ),
+            (
+                "= T\n:author: Jane Doe\n:middlename: A&B",
+                &["Jane Doe / Jane / A&B / Doe"],
+            ),
+            // A part of the author line that outlives its author.
+            ("= T\nA & B; Bob\n:author: C&D", &["C&D / C&D / & / B"]),
+            // The latest of two sources that give the same value.
+            (
+                "= T\nJane &Co; Bob\n:lastname: pass:[&amp;Co]",
+                &["Jane &Co / Jane / - / &amp;Co", "Bob / Bob / - / -"],
+            ),
+            (
+                "= T\n:lastname: pass:[&amp;Co]\n:author: Jane &Co",
+                &["Jane &Co / Jane / - / &Co"],
+            ),
+            (
+                ":firstname: A&B\n:firstname!:\n= T\nJane Doe",
+                &["Jane Doe / Jane / - / Doe"],
+            ),
+        ] {
+            assert_eq!(raw(source), expected, "{source:?}");
+        }
+    }
+
+    #[test]
+    fn raw_name_of_a_value_that_is_cut_off() {
+        // The attribute holds only the first bytes of `Tom &amp; Jerry &amp;
+        // Co`.
+        for (limit, name, raw_name) in [
+            ("11", "Tom &amp; J", "Tom & J"),
+            ("7", "Tom &am", "Tom &"),
+            ("40", "Tom &amp; Jerry &amp; Co", "Tom & Jerry & Co"),
+        ] {
+            let doc = Parser::default()
+                .with_intrinsic_attribute(
+                    "max-attribute-value-size",
+                    limit,
+                    ModificationContext::ApiOnly,
+                )
+                .parse("= T\n:author_1: Tom & Jerry & Co");
+
+            assert_eq!(doc.authors()[0].name(), name);
+            assert_eq!(doc.authors()[0].raw_name(), raw_name);
+        }
+    }
+
+    #[test]
     fn author_entry_name_parts_leave_out_tags_from_a_reference() {
         // The value of a reference to a `pass:` attribute is inserted as it is.
         // Its tags stay in `author`, and are stripped from the name parts. The
@@ -5115,6 +5319,9 @@ mod tests {
         let author = &doc.authors()[0];
         assert_eq!(author.name(), "Jane &lt;b&gt;&amp;");
         assert_eq!(author.lastname(), Some("&lt;b&gt;&amp;"));
+
+        let doc = Parser::default().parse("= T\n:author: Jane \u{fdd3}lt;");
+        assert_eq!(doc.authors()[0].name(), "Jane &amp;lt;");
     }
 
     #[test]
@@ -7091,12 +7298,11 @@ mod tests {
                 "= T\n:author: Tom &  Jerry\nLine Writer",
                 ["Tom &amp;  Jerry", "Tom &  Jerry", "Line", "Writer"],
             ),
-            // One that references resolve in, or that is a macro, has no such
-            // text: it stands as the attribute holds it.
             (
                 "= T\n:n: Tom\n:author: {n} & Jerry\nLine Writer",
-                ["Tom &amp; Jerry", "Tom &amp; Jerry", "Line", "Writer"],
+                ["Tom &amp; Jerry", "Tom & Jerry", "Line", "Writer"],
             ),
+            // A macro stands as its own substitutions leave it.
             (
                 "= T\n:author: pass:[Tom & Jerry]\nLine Writer",
                 ["Tom & Jerry", "Tom & Jerry", "Line", "Writer"],
@@ -7106,10 +7312,10 @@ mod tests {
                 "= T\n:author: Jane Doe <j@x.y>\nLine Writer",
                 ["Jane Doe", "Jane Doe", "Line", "Writer"],
             ),
-            // An entry for a name part has the value the attribute holds.
+            // So does an entry for a name part.
             (
                 "= T\nLine Writer\n:lastname: R&D",
-                ["Line Writer", "Line Writer", "Line", "R&amp;D"],
+                ["Line Writer", "Line Writer", "Line", "R&D"],
             ),
         ] {
             assert_eq!(raw(source), expected, "{source}");

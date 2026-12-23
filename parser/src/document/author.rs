@@ -1,4 +1,7 @@
-use std::sync::LazyLock;
+use std::{
+    iter::{once, repeat},
+    sync::LazyLock,
+};
 
 use regex::Regex;
 
@@ -205,24 +208,23 @@ impl Author {
     /// Parse the single author described by an `:author:` attribute entry.
     ///
     /// `raw` is the entry's value before substitution, with its line
-    /// continuations joined, and `substituted` is its substituted value (the
-    /// stored attribute value). When the entry is a whole-value `pass:[…]`
-    /// macro its substituted value is the resolved content, so that value is
-    /// partitioned rather than the raw macro syntax, as any other attribute
-    /// value is (see [`parse_attribute_value`]).
+    /// continuations joined, and `text` is the value the entry gives the
+    /// attribute. When the entry is a whole-value `pass:[…]` macro, `text` is
+    /// the resolved content, which is partitioned as any other attribute value
+    /// is (see [`parse_attribute_text`]).
     ///
     /// Any other value goes through [`partition_entry`].
     ///
-    /// [`parse_attribute_value`]: Self::parse_attribute_value
+    /// [`parse_attribute_text`]: Self::parse_attribute_text
     pub(crate) fn parse_from_entry(
         raw: &str,
-        substituted: Option<&str>,
+        text: &AuthorAttributeText,
         parser: &Parser,
     ) -> Option<Self> {
         if crate::document::is_attribute_entry_pass_macro(raw) {
-            substituted.and_then(Self::parse_attribute_value)
+            Self::parse_attribute_text(text)
         } else {
-            partition_entry(raw, parser)
+            partition_entry(text.marked.as_deref().unwrap_or(&text.value), parser)
         }
     }
 
@@ -297,8 +299,30 @@ impl Author {
     /// whatever substitutions it gets, is taken as it stands: no attribute
     /// reference in it is resolved, and an email in it is not split off.
     ///
+    /// The raw parts are those of the value's marked form, which splits in the
+    /// same places.
+    ///
     /// [`parse_from_entry`]: Self::parse_from_entry
-    pub(crate) fn parse_attribute_value(value: &str) -> Option<Self> {
+    pub(crate) fn parse_attribute_text(text: &AuthorAttributeText) -> Option<Self> {
+        let author = Self::parse_attribute_value(&text.value)?;
+
+        let Some(marked) = &text.marked else {
+            return Some(author);
+        };
+
+        Self::parse_attribute_value(marked).map(|marked| Self {
+            raw_name: unmark(&marked.name),
+            raw_firstname: unmark(&marked.firstname),
+            raw_middlename: marked.middlename.as_deref().map(unmark),
+            raw_lastname: marked.lastname.as_deref().map(unmark),
+            ..author
+        })
+    }
+
+    /// Partitions `value` by the rules of
+    /// [`parse_attribute_text`](Self::parse_attribute_text). The raw parts are
+    /// the same as the rendered ones.
+    fn parse_attribute_value(value: &str) -> Option<Self> {
         if value.contains('<') {
             Self::parse_substituted_names_only(value)
         } else {
@@ -378,40 +402,53 @@ impl Author {
     /// companions.
     ///
     /// `attribute` gives the text of an attribute, or `None` when it is unset.
-    /// `raw_name` is the unescaped form of the `author` attribute, where it is
-    /// known and is not this author's own. `entry_raw_email` gives the
-    /// unescaped form of the email in the attribute with the given name, if an
-    /// attribute entry gave the attribute that email. It is preferred to this
-    /// author's own raw email, unless `own_email_is_latest`.
     ///
-    /// Where an attribute holds just what this author does, the author's raw
-    /// value stands. Any other value is that of an attribute entry, which has
-    /// no raw form of its own here, except for an email.
+    /// `header_raw` gives the unescaped form of a value, if an attribute entry
+    /// or the author line gave the attribute with the given name that value.
+    /// Where an attribute holds just what this author does, the author's own
+    /// raw value is as good. The one that gave the attribute its value last is
+    /// preferred: this author's own if `own_name_is_latest`
+    /// (`own_email_is_latest` for the email). A value that comes from neither
+    /// (one from the API, say) has no other form.
     pub(crate) fn read_from_attributes(
         &self,
         index: usize,
         attribute: impl Fn(&str) -> Option<String>,
-        raw_name: Option<String>,
+        own_name_is_latest: bool,
         own_email_is_latest: bool,
-        entry_raw_email: impl Fn(&str, &str) -> Option<String>,
+        header_raw: impl Fn(&str, &str) -> Option<String>,
     ) -> Self {
-        let read = |name: &str, rendered: Option<&str>, raw: Option<&str>| {
-            let value = if index == 0 {
-                attribute(name)
+        let key = |name: &str| {
+            if index == 0 {
+                name.to_owned()
             } else {
-                attribute(&format!("{name}_{}", index + 1))
-            };
+                format!("{name}_{}", index + 1)
+            }
+        };
 
-            let raw = if value.as_deref() == rendered {
-                raw.map(str::to_owned)
+        let raw_form = |key: &str, value: &str, own: Option<String>, own_is_latest: bool| {
+            let header = header_raw(key, value);
+
+            if own_is_latest {
+                own.or(header)
             } else {
-                value.clone()
-            };
+                header.or(own)
+            }
+        };
+
+        let read = |name: &str, rendered: Option<&str>, raw: Option<&str>| {
+            let key = key(name);
+            let value = attribute(&key);
+
+            let raw = value.as_ref().map(|value| {
+                let own = raw.filter(|_| rendered == Some(value)).map(str::to_owned);
+                raw_form(&key, value, own, own_name_is_latest).unwrap_or_else(|| value.clone())
+            });
 
             (value, raw)
         };
 
-        let (name, own_raw_name) = read("author", Some(&self.name), Some(&self.raw_name));
+        let (name, raw_name) = read("author", Some(&self.name), Some(&self.raw_name));
 
         let (firstname, raw_firstname) = read(
             "firstname",
@@ -426,28 +463,15 @@ impl Author {
         let (email, _) = read("email", None, None);
         let (initials, _) = read("authorinitials", None, None);
 
-        // The entry that gave the attribute knows best, unless the author's own
-        // email has replaced its value. The first author's email can also come
-        // from `email_1`.
+        // The first author's email can also come from `email_1`.
         let raw_email = email.as_ref().map(|email| {
             let own = self
                 .raw_email
                 .clone()
                 .filter(|_| self.email() == Some(email));
 
-            let entry = if index == 0 {
-                entry_raw_email("email", email)
-            } else {
-                entry_raw_email(&format!("email_{}", index + 1), email)
-            };
-
-            let raw = if own_email_is_latest {
-                own.or(entry)
-            } else {
-                entry.or(own)
-            };
-
-            raw.or_else(|| entry_raw_email("email_1", email).filter(|_| index == 0))
+            raw_form(&key("email"), email, own, own_email_is_latest)
+                .or_else(|| header_raw("email_1", email).filter(|_| index == 0))
                 .unwrap_or_else(|| email.clone())
         });
 
@@ -457,7 +481,7 @@ impl Author {
             middlename,
             lastname,
             email,
-            raw_name: raw_name.or(own_raw_name).unwrap_or_default(),
+            raw_name: raw_name.unwrap_or_default(),
             raw_firstname: raw_firstname.unwrap_or_default(),
             raw_middlename,
             raw_lastname,
@@ -520,6 +544,13 @@ impl Author {
     /// literal `<`, `>`, or `&` written on the author line left unescaped,
     /// mirroring Asciidoctor's internal `metadata` hash. Use it when the value
     /// will be HTML-escaped downstream, so the escaping happens exactly once.
+    ///
+    /// The same holds for a name that an attribute entry gives (`:author:`,
+    /// `:author_N:` or `:authors:`), and for a name part that one gives
+    /// (`:firstname:`, `:middlename:`, `:lastname:` or their `_N` forms). An
+    /// entry whose whole value is a `pass:[…]` macro chooses its own
+    /// substitutions, so its value is returned as they leave it. So is a value
+    /// that was set through the API.
     pub fn raw_name(&self) -> &str {
         &self.raw_name
     }
@@ -604,14 +635,17 @@ impl Author {
 /// `author` branch of `parse_header_metadata`, not the `authors`/indexed
 /// branches.
 pub(crate) fn set_author_metadata(parser: &mut Parser, authors: &[Author]) {
-    set_author_metadata_with(authors, |name, value| {
+    set_author_metadata_with(authors, |name, value, _raw| {
         parser.assign_past_lock(&name, InterpretedValue::Value(value.to_owned()));
     });
 }
 
-/// Like [`set_author_metadata`], but hands each attribute's name and value to
-/// `set`, which decides whether and how to assign it.
-pub(crate) fn set_author_metadata_with(authors: &[Author], mut set: impl FnMut(String, &str)) {
+/// Like [`set_author_metadata`], but hands each attribute's name, value and raw
+/// value to `set`, which decides whether and how to assign it.
+pub(crate) fn set_author_metadata_with(
+    authors: &[Author],
+    mut set: impl FnMut(String, &str, &str),
+) {
     for (idx, author) in authors.iter().enumerate() {
         set_author_keys(
             &mut set,
@@ -633,33 +667,41 @@ pub(crate) fn set_author_metadata_with(authors: &[Author], mut set: impl FnMut(S
         .collect::<Vec<_>>()
         .join(", ");
 
-    set("authors".to_owned(), &joined);
+    // Nothing reads the raw form of the list.
+    set("authors".to_owned(), &joined, &joined);
 }
 
 /// Sets the author attributes for a single author through `set`, either as the
 /// unsuffixed keys (`index` is `None`) or the `_N` companions (`index` is
 /// `Some(n)`).
-fn set_author_keys(set: &mut impl FnMut(String, &str), author: &Author, index: Option<usize>) {
+fn set_author_keys(
+    set: &mut impl FnMut(String, &str, &str),
+    author: &Author,
+    index: Option<usize>,
+) {
     let key = |name: &str| match index {
         None => name.to_string(),
         Some(n) => format!("{name}_{n}"),
     };
 
-    set(key("author"), author.name());
-    set(key("firstname"), author.firstname());
+    set(key("author"), author.name(), author.raw_name());
+    set(key("firstname"), author.firstname(), author.raw_firstname());
 
     if let Some(middlename) = author.middlename() {
-        set(key("middlename"), middlename);
+        let raw = author.raw_middlename().unwrap_or(middlename);
+        set(key("middlename"), middlename, raw);
     }
 
     if let Some(lastname) = author.lastname() {
-        set(key("lastname"), lastname);
+        let raw = author.raw_lastname().unwrap_or(lastname);
+        set(key("lastname"), lastname, raw);
     }
 
-    set(key("authorinitials"), &author.initials());
+    let initials = author.initials();
+    set(key("authorinitials"), &initials, &initials);
 
     if let Some(email) = author.email() {
-        set(key("email"), email);
+        set(key("email"), email, author.raw_email().unwrap_or(email));
     }
 }
 
@@ -736,14 +778,14 @@ fn partition_names_only(escaped_source: &str, raw_source: &str) -> Author {
     }
 }
 
-/// Partitions the value of an `:author:` entry, given as written in the source,
-/// or returns `None` when it names no author.
+/// Partitions the value of an `:author:` entry, whose own special characters
+/// are represented by placeholders (see [`mark_special_characters`]) and whose
+/// references are resolved, or returns `None` when it names no author.
 ///
 /// Unlike Asciidoctor, an email address in angle brackets at the end of the
 /// value becomes the author's email. Any other text in brackets is part of the
 /// name.
-fn partition_entry(source: &str, parser: &Parser) -> Option<Author> {
-    let marked = resolve_attribute_references(&mark_special_characters(source), parser);
+fn partition_entry(marked: &str, parser: &Parser) -> Option<Author> {
     let marked = marked.trim();
 
     let Some(captures) = ENTRY_EMAIL.captures(marked) else {
@@ -793,7 +835,7 @@ fn partition_marked(marked: &str, parser: &Parser) -> Option<Author> {
 fn unmark(text: &str) -> String {
     text.replace(MARKED_LT, "<")
         .replace(MARKED_GT, ">")
-        .replace(MARKED_AMP, "&")
+        .replace([MARKED_AMP, MARKED_REFERENCE], "&")
 }
 
 /// Replaces each placeholder in `text` with the escaped form of the character
@@ -804,25 +846,202 @@ fn escape_marked(text: &str, parser: &Parser) -> String {
     text.replace(MARKED_LT, &lt)
         .replace(MARKED_GT, &gt)
         .replace(MARKED_AMP, &amp)
+        .replace(&format!("{MARKED_REFERENCE}#"), "&#")
+        .replace(MARKED_REFERENCE, &amp)
 }
 
-/// The placeholders that stand for a `<`, `>` or `&` written in an `:author:`
+/// The value that an attribute entry, or the author line, gives one of the
+/// author attributes (see [`is_author_attribute`]), with what is needed to tell
+/// its raw form, which the attribute itself does not keep.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub(crate) struct AuthorAttributeText {
+    /// The value given to the attribute.
+    value: String,
+
+    /// The value with each special character that is written in the entry
+    /// represented by its placeholder (see [`mark_special_characters`]).
+    ///
+    /// `None` where the value is its own raw form: for a `pass:[…]` macro,
+    /// which has only the substitutions it asks for, or an attribute that no
+    /// entry set.
+    marked: Option<String>,
+}
+
+impl AuthorAttributeText {
+    /// Pairs the `value` of an entry with its `marked` form, if it has one (see
+    /// [`Attribute::marked_author_value`]).
+    ///
+    /// The two come from resolving the same references twice, so the marked
+    /// form is only kept if it stands for `value`. One that does not is rare: a
+    /// counter that counts on from a special character is a case.
+    ///
+    /// [`Attribute::marked_author_value`]: crate::document::Attribute::marked_author_value
+    pub(crate) fn new(value: &str, marked: Option<String>, parser: &Parser) -> Self {
+        Self {
+            value: value.to_owned(),
+            marked: marked.filter(|marked| attribute_value_of_marked(marked, parser).0 == value),
+        }
+    }
+
+    /// Pairs the `value` that the author line gives an attribute with its raw
+    /// form. The name parts have been split by then, so nothing splits this
+    /// text again, and the raw form needs no placeholders.
+    pub(crate) fn from_author_line(value: &str, raw: &str) -> Self {
+        Self {
+            value: value.to_owned(),
+            marked: Some(raw.to_owned()),
+        }
+    }
+
+    /// The value given to the attribute.
+    pub(crate) fn value(&self) -> &str {
+        &self.value
+    }
+
+    /// The value before its special characters are escaped.
+    pub(crate) fn raw_value(&self) -> String {
+        self.marked
+            .as_deref()
+            .map_or_else(|| self.value.clone(), unmark)
+    }
+
+    /// Returns this text as the attribute holds it, which is cut to `len` bytes
+    /// if it exceeds the `max-attribute-value-size`.
+    pub(crate) fn cut_to(self, len: usize, parser: &Parser) -> Self {
+        if len < self.value.len() {
+            self.slices(&[(0, len)], parser).remove(0)
+        } else {
+            self
+        }
+    }
+
+    /// Splits the value of an `authors` attribute into its entries.
+    ///
+    /// As in Asciidoctor, the escaped value is what is split, so the semicolon
+    /// of an `&amp;` that a space follows separates two authors (`Tom & Jerry`
+    /// is `Tom &amp` and `Jerry`). The raw form of the first is `Tom &`.
+    ///
+    /// A semicolon separates authors only when it is immediately followed by a
+    /// space or the end of the value, matching Asciidoctor's
+    /// `AuthorDelimiterRx` (`/;(?: |$)/`). Blank entries are left in place;
+    /// [`Author::parse_attribute_text`] trims each entry and discards the empty
+    /// ones.
+    pub(crate) fn split_authors(&self, parser: &Parser) -> Vec<Self> {
+        let bytes = self.value.as_bytes();
+        let mut ranges = vec![];
+        let mut start = 0;
+
+        for (index, _) in self.value.match_indices(';') {
+            if matches!(bytes.get(index + 1), None | Some(b' ')) {
+                ranges.push((start, index));
+                start = index + 1;
+            }
+        }
+
+        ranges.push((start, self.value.len()));
+        self.slices(&ranges, parser)
+    }
+
+    /// Returns the parts of this text at the given `ranges` of its value, each
+    /// with its start and its end.
+    fn slices(&self, ranges: &[(usize, usize)], parser: &Parser) -> Vec<Self> {
+        let marked = self.marked.as_deref().map(|marked| {
+            let (_, offsets) = attribute_value_of_marked(marked, parser);
+            (marked, offsets)
+        });
+
+        ranges
+            .iter()
+            .map(|&(start, end)| Self {
+                value: self.value[start..end].to_owned(),
+                marked: marked.as_ref().map(|(marked, offsets)| {
+                    let offset = |index| offsets.get(index).copied().unwrap_or(marked.len());
+                    marked[offset(start)..offset(end)].to_owned()
+                }),
+            })
+            .collect()
+    }
+}
+
+/// An attribute's value that nothing in the header gave it.
+impl From<String> for AuthorAttributeText {
+    fn from(value: String) -> Self {
+        Self {
+            value,
+            marked: None,
+        }
+    }
+}
+
+/// Returns the attribute value that the text `marked` stands for: unlike an
+/// author's name (see [`escape_marked`]), it has every special character
+/// escaped, that of a character reference included.
+///
+/// For each byte of the value, and for its end, the second item gives the
+/// position in `marked` that the byte comes from. Within an escaped character,
+/// that is the position after its placeholder.
+fn attribute_value_of_marked(marked: &str, parser: &Parser) -> (String, Vec<usize>) {
+    let [lt, gt, amp] = ["<", ">", "&"].map(|c| escape_special_characters(c, parser));
+    let mut value = String::with_capacity(marked.len());
+    let mut offsets = Vec::with_capacity(marked.len() + 1);
+
+    for (offset, c) in marked.char_indices() {
+        match c {
+            MARKED_LT => value.push_str(&lt),
+            MARKED_GT => value.push_str(&gt),
+            MARKED_AMP | MARKED_REFERENCE => value.push_str(&amp),
+            _ => value.push(c),
+        }
+
+        let added = value.len() - offsets.len();
+        offsets.extend(
+            once(offset)
+                .chain(repeat(offset + c.len_utf8()))
+                .take(added),
+        );
+    }
+
+    offsets.push(marked.len());
+    (value, offsets)
+}
+
+/// Whether `name`, the name an attribute is stored under, is that of an
+/// attribute that describes an author: `author`, `authors`, `firstname`,
+/// `middlename`, `lastname` or `email`, or a companion such as `author_2`.
+pub(crate) fn is_author_attribute(name: &str) -> bool {
+    let base = name
+        .rsplit_once('_')
+        .filter(|(_, index)| index.bytes().all(|b| b.is_ascii_digit()))
+        .map_or(name, |(base, _)| base);
+
+    matches!(
+        base,
+        "author" | "authors" | "firstname" | "middlename" | "lastname" | "email"
+    )
+}
+
+/// The placeholders that stand for a `<`, `>` or `&` written in an attribute
 /// entry or on the author line (see [`partition_marked`]). They are Unicode
 /// noncharacters, which are reserved for internal use. One that does occur in a
 /// document is treated as the character it stands for, so it is escaped as
 /// well.
+///
+/// The `&` of a numeric character reference has its own placeholder: it is
+/// escaped in the value of an attribute, but not in an author's name.
 const MARKED_LT: char = '\u{fdd0}';
 const MARKED_GT: char = '\u{fdd1}';
 const MARKED_AMP: char = '\u{fdd2}';
+const MARKED_REFERENCE: char = '\u{fdd3}';
 
-/// Replaces each special character that [`apply_author_special_characters`]
-/// would escape in `source` with its placeholder.
-fn mark_special_characters(source: &str) -> String {
-    map_outside_character_references(source, |text| {
-        text.replace('<', MARKED_LT.encode_utf8(&mut [0; 4]))
-            .replace('>', MARKED_GT.encode_utf8(&mut [0; 4]))
-            .replace('&', MARKED_AMP.encode_utf8(&mut [0; 4]))
-    })
+/// Replaces each special character in `source` with its placeholder.
+pub(crate) fn mark_special_characters(source: &str) -> String {
+    NUMERIC_CHARACTER_REFERENCE
+        .replace_all(source, |captures: &regex::Captures<'_>| {
+            captures[0].replacen('&', MARKED_REFERENCE.encode_utf8(&mut [0; 4]), 1)
+        })
+        .replace('<', MARKED_LT.encode_utf8(&mut [0; 4]))
+        .replace('>', MARKED_GT.encode_utf8(&mut [0; 4]))
+        .replace('&', MARKED_AMP.encode_utf8(&mut [0; 4]))
 }
 
 /// The four partitioned strings produced from a single names-only author value.
@@ -1450,7 +1669,8 @@ mod tests {
             let parser = Parser::default();
             let author = Author::parse_from_entry(
                 "pass:n[https://example.org/x[Ze *team*]]",
-                Some("<a href=\"https://example.org/x\">Ze <strong>team</strong></a>"),
+                &String::from("<a href=\"https://example.org/x\">Ze <strong>team</strong></a>")
+                    .into(),
                 &parser,
             )
             .unwrap();
@@ -1464,9 +1684,12 @@ mod tests {
             // A pass macro whose result has no markup must still be partitioned
             // from the substituted value, never the raw `pass:…[…]` syntax.
             let parser = Parser::default();
-            let author =
-                Author::parse_from_entry("pass:n[Doc Writer]", Some("Doc Writer"), &parser)
-                    .unwrap();
+            let author = Author::parse_from_entry(
+                "pass:n[Doc Writer]",
+                &String::from("Doc Writer").into(),
+                &parser,
+            )
+            .unwrap();
 
             assert_eq!(author.name(), "Doc Writer");
             assert_eq!(author.firstname(), "Doc");
@@ -1476,10 +1699,11 @@ mod tests {
         #[test]
         fn non_pass_value_uses_raw_partitioning() {
             // A value that is not a whole-value pass macro is partitioned from
-            // the raw value as before (the substituted value is not consulted).
+            // its text, in which special characters are still marked.
             let parser = Parser::default();
             let author =
-                Author::parse_from_entry("Doc Writer", Some("Doc Writer"), &parser).unwrap();
+                Author::parse_from_entry("Doc Writer", &String::from("Doc Writer").into(), &parser)
+                    .unwrap();
 
             assert_eq!(author.firstname(), "Doc");
             assert_eq!(author.lastname(), Some("Writer"));
@@ -1489,7 +1713,9 @@ mod tests {
         fn empty_pass_macro_yields_no_author() {
             // `pass:[]` resolves to an empty value, which describes no author.
             let parser = Parser::default();
-            assert!(Author::parse_from_entry("pass:[]", Some(""), &parser).is_none());
+            assert!(
+                Author::parse_from_entry("pass:[]", &String::from("").into(), &parser).is_none()
+            );
         }
 
         #[test]
@@ -1498,10 +1724,15 @@ mod tests {
             // expanded there is no name left to partition, so the value
             // describes no author, as an empty one does.
             let parser = Parser::default();
-            assert!(Author::parse_from_entry("{empty}", Some(""), &parser).is_none());
+            assert!(
+                Author::parse_from_entry("{empty}", &String::from("").into(), &parser).is_none()
+            );
 
             // The same holds when the value is more than the one reference.
-            assert!(Author::parse_from_entry("{empty} {empty}", Some(" "), &parser).is_none());
+            assert!(
+                Author::parse_from_entry("{empty} {empty}", &String::from(" ").into(), &parser)
+                    .is_none()
+            );
         }
     }
 
