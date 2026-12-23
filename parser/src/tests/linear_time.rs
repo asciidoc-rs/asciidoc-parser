@@ -196,3 +196,160 @@ mod tests {
         assert_roughly_linear("quadratic", 10, |n| NOISE_FLOOR * (n * n) as u32 / 100);
     }
 }
+
+/// An attribute list, or a run of block attribute lines, must take roughly
+/// linear time however many attributes it has (issues #1778 and #1779).
+mod attribute_lists {
+    use std::fmt::Write;
+
+    use super::{assert_roughly_linear, timed_parse};
+    use crate::blocks::{Block, FindBlocks, IsBlock};
+
+    /// What a shape is called, and the text of its entry or line number `i`.
+    type Shape = (&'static str, fn(usize) -> String);
+
+    /// The entries of one list. Finding each entry by its offset from the start
+    /// of the list made all of these quadratic, whatever the names.
+    const ENTRIES: [Shape; 3] = [
+        ("different names", |i| format!("a{i}=x")),
+        ("one name", |_| "a=x".to_owned()),
+        ("positional", |_| "x".to_owned()),
+    ];
+
+    /// Large enough that the quadratic parse is far over the noise floor.
+    const SMALL: usize = 8_000;
+
+    fn list(entries: usize, entry: impl Fn(usize) -> String) -> String {
+        (0..entries).map(entry).collect::<Vec<_>>().join(",")
+    }
+
+    /// Checks one list of each kind of entry, between `before` and `after`.
+    fn check_list(place: &str, before: &str, after: &str) {
+        for (what, entry) in ENTRIES {
+            assert_roughly_linear(&format!("{place}, {what}"), SMALL, |n| {
+                let source = format!("{before}{}{after}", list(n, entry));
+                let (doc, elapsed) = timed_parse(&source);
+                assert_eq!(doc.child_blocks().count(), 1);
+                elapsed
+            });
+        }
+    }
+
+    #[test]
+    fn block_attribute_line() {
+        for (what, entry) in ENTRIES {
+            assert_roughly_linear(&format!("a block attribute line, {what}"), SMALL, |n| {
+                let source = format!("[{}]\npara\n", list(n, entry));
+                let (doc, elapsed) = timed_parse(&source);
+
+                let block = doc.child_blocks().next().unwrap();
+                assert_eq!(block.attrlist().unwrap().attributes().count(), n);
+
+                elapsed
+            });
+        }
+    }
+
+    #[test]
+    fn block_macro() {
+        check_list("a block macro", "image::a.png[", "]\n");
+    }
+
+    #[test]
+    fn inline_macro() {
+        check_list("an inline image", "Click image:a.png[", "] here.\n");
+        check_list("a link", "See link:https://example.com[", "] here.\n");
+    }
+
+    #[test]
+    fn formatted_text() {
+        check_list("formatted text", "[", "]#text#\n");
+    }
+
+    /// Attribute references are substituted before the list is split, so the
+    /// parser reads a copy of the list and not the source.
+    #[test]
+    fn substituted_references() {
+        for (before, after) in [("[", "]\npara\n"), ("image::a.png[", "]\n")] {
+            assert_roughly_linear(&format!("references in {before:?}"), SMALL, |n| {
+                let source = format!(
+                    ":v: x\n\n{before}{}{after}",
+                    list(n, |i| format!("a{i}={{v}}"))
+                );
+                let (doc, elapsed) = timed_parse(&source);
+
+                let block = doc.child_blocks().last().unwrap();
+
+                let attrlist = match block {
+                    Block::Media(media) => media.macro_attrlist(),
+                    _ => block.attrlist().unwrap(),
+                };
+
+                assert_eq!(attrlist.attributes().count(), n);
+                assert_eq!(attrlist.named_attribute("a1").unwrap().value(), "x");
+
+                elapsed
+            });
+        }
+    }
+
+    /// Merging each line searched all of the attributes merged before it.
+    #[test]
+    fn many_block_attribute_lines() {
+        let lines: [Shape; 6] = [
+            ("different names", |i| format!("[a{i}=x]\n")),
+            ("one name", |_| "[a=x]\n".to_owned()),
+            ("different names and a role", |i| {
+                format!("[a{i}=x,role=r]\n")
+            }),
+            // Every other line removes the role that the line above it set.
+            ("different names and a removed role", |i| {
+                format!("[a{i}=x,role={}]\n", if i % 2 == 0 { "r" } else { "" })
+            }),
+            ("different names and an ID", |i| format!("[a{i}=x,id=i]\n")),
+            // The comment is looked past only once the style of the lines so
+            // far is known not to be `comment`.
+            ("different names between comments", |i| {
+                format!("[a{i}=x]\n// c\n")
+            }),
+        ];
+
+        for (what, line) in lines {
+            assert_roughly_linear(&format!("attribute lines with {what}"), SMALL, |n| {
+                let mut source: String = (0..n).map(line).collect();
+                source.push_str("para\n");
+
+                let (doc, elapsed) = timed_parse(&source);
+
+                let block = doc.child_blocks().next().unwrap();
+                let count = block.attrlist().unwrap().attributes().count();
+                assert!(count == 1 || count >= n);
+
+                elapsed
+            });
+        }
+    }
+
+    /// The same search made two long lines quadratic in their length.
+    #[test]
+    fn two_long_block_attribute_lines() {
+        for (what, entry) in ENTRIES {
+            assert_roughly_linear(&format!("two attribute lines, {what}"), SMALL, |n| {
+                let mut source = String::new();
+
+                for _ in 0..2 {
+                    writeln!(source, "[{}]", list(n, entry)).unwrap();
+                }
+
+                source.push_str("para\n");
+
+                let (doc, elapsed) = timed_parse(&source);
+
+                let block = doc.child_blocks().next().unwrap();
+                assert_eq!(block.attrlist().unwrap().attributes().count(), n);
+
+                elapsed
+            });
+        }
+    }
+}

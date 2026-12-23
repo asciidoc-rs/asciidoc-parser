@@ -1,3 +1,5 @@
+use std::collections::{HashMap, HashSet};
+
 use crate::{
     HasSpan, Parser, Span,
     attributes::{
@@ -332,7 +334,10 @@ impl<'src> Attrlist<'src> {
             // option (the processor ignores it).
             parse_shorthand_items = false;
 
-            let mut after = Span::new(source_cow.as_ref()).discard(new_index);
+            // This span's offsets are relative to `new_index`. Reaching it with
+            // `Span::discard` instead would scan the whole list before it, once
+            // for each entry, to find a line and column that nothing here uses.
+            let mut after = Span::new(source_cow.get(new_index..).unwrap_or_default());
 
             // A completely empty (or whitespace-only) attribute list: the first
             // entry is an empty, *unquoted* positional with nothing after it.
@@ -381,14 +386,14 @@ impl<'src> Attrlist<'src> {
                         // counter past it.
                         entry_number += 1;
                         after = after.discard(1);
-                        index = after.byte_offset();
+                        index = new_index + after.byte_offset();
                         continue;
                     }
 
-                    index = after.byte_offset();
+                    index = new_index + after.byte_offset();
                 }
                 None => {
-                    break after.byte_offset();
+                    break new_index + after.byte_offset();
                 }
             }
         };
@@ -514,22 +519,6 @@ impl<'src> Attrlist<'src> {
         self.attributes
             .push(ElementAttribute::synthesized_named("linenums", linenums));
         self
-    }
-
-    /// Return a mutable reference to the positional attribute at (1-based)
-    /// Asciidoctor position `n` — the position recorded on each attribute, not
-    /// its ordinal among stored positionals (the two differ once named entries
-    /// or blank slots consume positions). See
-    /// [`nth_attribute`](Self::nth_attribute).
-    ///
-    /// `n` must be 1 or greater; the only caller is [`BlockAttributeLines`],
-    /// which always passes a positive position.
-    fn nth_positional_mut(&mut self, n: usize) -> Option<&mut ElementAttribute<'src>> {
-        debug_assert!(n >= 1, "nth_positional_mut requires a 1-based position");
-
-        self.attributes
-            .iter_mut()
-            .find(|attr| attr.positional_index() == Some(n))
     }
 
     /// Returns an iterator over the attributes contained within
@@ -1030,8 +1019,18 @@ fn split_options(value: &str) -> Vec<&str> {
 /// single value. Encoding them again for every line would make a long run of
 /// lines cost quadratic time, so their parts are held apart while lines are
 /// pushed and encoded once, by [`finish`](Self::finish).
+///
+/// For the same reason, the attributes merged so far are found through an
+/// [`AttributeIndex`] rather than by searching them again for every line.
 pub(crate) struct BlockAttributeLines<'src> {
     attrlist: Attrlist<'src>,
+
+    /// Where each attribute is in `attrlist`. Built when a second line is
+    /// merged, since most blocks have only one.
+    index: Option<AttributeIndex>,
+
+    /// The slot in `attrlist` of the first positional attribute, if any.
+    first_positional_slot: Option<usize>,
 
     /// The first positional attribute's shorthand, once a later line has
     /// changed it. While this is set, the first positional attribute in
@@ -1042,6 +1041,67 @@ pub(crate) struct BlockAttributeLines<'src> {
     /// the formal `role` attribute. While this is set, the `role` attribute in
     /// `attrlist` is a placeholder for it.
     folded_roles: Option<FoldedRoles>,
+}
+
+/// Finds an attribute merged by [`BlockAttributeLines`] by its name or position
+/// in constant time. A *slot* is an index into the merged list's attributes.
+///
+/// Slots stay valid while lines are merged: an attribute is replaced in place
+/// or added at the end, and one that is removed keeps its slot until
+/// [`BlockAttributeLines::finish`].
+#[derive(Default)]
+struct AttributeIndex {
+    /// The slot of the first attribute with each name, other than `role`.
+    named: HashMap<String, usize>,
+
+    /// The slot of the attribute at each (1-based) Asciidoctor position. See
+    /// [`Attrlist::nth_attribute`].
+    positional: HashMap<usize, usize>,
+
+    /// The slots of the `role` attributes, in order. There can be more than
+    /// one only when the first line repeats the name.
+    roles: Vec<usize>,
+
+    /// The slots of the `role` attributes that have been removed.
+    removed: HashSet<usize>,
+}
+
+impl AttributeIndex {
+    /// Index the attributes of the first line.
+    fn of(attributes: &[ElementAttribute<'_>]) -> Self {
+        let mut index = Self::default();
+
+        for (slot, attr) in attributes.iter().enumerate() {
+            index.add(attr, slot);
+        }
+
+        index
+    }
+
+    /// Record that `attr` is in `slot`. An earlier attribute of the same name
+    /// goes on being the one that is found, as with
+    /// [`Attrlist::named_attribute`].
+    fn add(&mut self, attr: &ElementAttribute<'_>, slot: usize) {
+        if let Some(position) = attr.positional_index() {
+            self.positional.insert(position, slot);
+        } else if let Some(name) = attr.name_str() {
+            if name == "role" {
+                self.roles.push(slot);
+            } else {
+                self.named.entry(name.to_string()).or_insert(slot);
+            }
+        }
+    }
+
+    /// Return the slot of the attribute that `attr`, from a later line,
+    /// replaces: the one with the same position or name.
+    fn slot_of(&self, attr: &ElementAttribute<'_>) -> Option<usize> {
+        match attr.positional_index() {
+            Some(position) => self.positional.get(&position),
+            None => attr.name_str().and_then(|name| self.named.get(name)),
+        }
+        .copied()
+    }
 }
 
 /// The resolved role list held by [`BlockAttributeLines`].
@@ -1061,8 +1121,15 @@ struct FoldedRoles {
 impl<'src> BlockAttributeLines<'src> {
     /// Start merging with the first block attribute line.
     pub(crate) fn new(first: Attrlist<'src>) -> Self {
+        let first_positional_slot = first
+            .attributes
+            .iter()
+            .position(|attr| attr.positional_index() == Some(1));
+
         Self {
             attrlist: first,
+            index: None,
+            first_positional_slot,
             first_positional: None,
             folded_roles: None,
         }
@@ -1074,18 +1141,31 @@ impl<'src> BlockAttributeLines<'src> {
     pub(crate) fn block_style(&self) -> Option<&str> {
         match &self.first_positional {
             Some(shorthand) => shorthand.block_style(),
-            None => self.attrlist.block_style(),
+            None => self
+                .first_positional_slot
+                .and_then(|slot| self.attrlist.attributes.get(slot))
+                .and_then(|attr| attr.block_style()),
         }
+    }
+
+    /// Return the first positional attribute of the lines so far, if any.
+    fn first_positional_mut(&mut self) -> Option<&mut ElementAttribute<'src>> {
+        self.first_positional_slot
+            .and_then(|slot| self.attrlist.attributes.get_mut(slot))
     }
 
     /// Merge a subsequent block attribute line into the lines so far.
     pub(crate) fn push(&mut self, later: Attrlist<'src>) {
+        let mut index = self
+            .index
+            .take()
+            .unwrap_or_else(|| AttributeIndex::of(&self.attrlist.attributes));
+
         // Roles only need the running-model treatment once a formal `role=`
         // entry appears (on this line or an earlier, already-folded one).
         // Otherwise shorthand roles accumulate through the ordinary first-
         // positional merge below, unchanged.
-        let fold_roles = self.attrlist.named_attribute("role").is_some()
-            || later.named_attribute("role").is_some();
+        let fold_roles = !index.roles.is_empty() || later.named_attribute("role").is_some();
 
         let resolved_roles: Option<FoldedRoles> = if fold_roles {
             // A formal `role=` on the later line replaces the running list;
@@ -1116,7 +1196,7 @@ impl<'src> BlockAttributeLines<'src> {
             // `role` attribute set below is the only remaining source of roles.
             if let Some(shorthand) = self.first_positional.as_mut() {
                 shorthand.clear_roles();
-            } else if let Some(existing) = self.attrlist.nth_positional_mut(1) {
+            } else if let Some(existing) = self.first_positional_mut() {
                 *existing = existing.without_shorthand_roles();
             }
 
@@ -1132,7 +1212,7 @@ impl<'src> BlockAttributeLines<'src> {
             && later.nth_attribute(1).and_then(|attr| attr.id()).is_none()
         {
             if self.first_positional.is_none()
-                && let Some(existing) = self.attrlist.nth_positional_mut(1)
+                && let Some(existing) = self.first_positional_mut()
                 && existing.id().is_some()
             {
                 self.first_positional = Some(BlockStyleShorthand::of(existing));
@@ -1173,51 +1253,37 @@ impl<'src> BlockAttributeLines<'src> {
             // which includes named entries and blank slots — so positions stay
             // aligned across lines even when a later line interleaves named
             // attributes before a positional.
-            match attr.positional_index() {
-                // Named: accumulate, with a later attribute replacing the
-                // earlier one of the same name in place.
-                None => {
-                    if let Some(existing) = self
-                        .attrlist
-                        .attributes
-                        .iter_mut()
-                        .find(|a| a.name_str() == attr.name_str())
-                    {
-                        *existing = attr;
-                    } else {
-                        self.attrlist.attributes.push(attr);
-                    }
-                }
-
+            if attr.positional_index() == Some(1) {
                 // The first positional additionally carries the block style and
                 // shorthand items (`#id`, `.role`, `%option`), which are
                 // merged. While folding roles, its role shorthand is dropped so
                 // roles flow solely through the formal `role` attribute.
-                Some(1) => {
-                    if let Some(shorthand) = self.first_positional.as_mut() {
-                        shorthand.merge(&attr, !fold_roles);
-                    } else if let Some(existing) = self.attrlist.nth_positional_mut(1) {
-                        let mut shorthand = BlockStyleShorthand::of(existing);
-                        shorthand.merge(&attr, !fold_roles);
-                        self.first_positional = Some(shorthand);
-                    } else if fold_roles {
-                        self.attrlist
-                            .attributes
-                            .push(attr.without_shorthand_roles());
-                    } else {
-                        self.attrlist.attributes.push(attr);
-                    }
-                }
+                if let Some(shorthand) = self.first_positional.as_mut() {
+                    shorthand.merge(&attr, !fold_roles);
+                } else if let Some(existing) = self.first_positional_mut() {
+                    let mut shorthand = BlockStyleShorthand::of(existing);
+                    shorthand.merge(&attr, !fold_roles);
+                    self.first_positional = Some(shorthand);
+                } else {
+                    self.first_positional_slot = Some(self.attrlist.attributes.len());
 
-                // A later positional replaces the earlier one at the same
-                // position, otherwise it extends the list.
-                Some(position) => {
-                    if let Some(existing) = self.attrlist.nth_positional_mut(position) {
-                        *existing = attr;
+                    self.attrlist.attributes.push(if fold_roles {
+                        attr.without_shorthand_roles()
                     } else {
-                        self.attrlist.attributes.push(attr);
-                    }
+                        attr
+                    });
                 }
+            } else if let Some(existing) = index
+                .slot_of(&attr)
+                .and_then(|slot| self.attrlist.attributes.get_mut(slot))
+            {
+                // Any other attribute replaces the earlier one of the same name
+                // or at the same position, in place.
+                *existing = attr;
+            } else {
+                // Otherwise it extends the list.
+                index.add(&attr, self.attrlist.attributes.len());
+                self.attrlist.attributes.push(attr);
             }
         }
 
@@ -1225,29 +1291,29 @@ impl<'src> BlockAttributeLines<'src> {
         // list removes any existing `role` attribute.
         if let Some(resolved) = resolved_roles {
             if resolved.roles.is_empty() {
-                self.attrlist
-                    .attributes
-                    .retain(|a| a.name_str() != Some("role"));
-
+                // `finish` takes the attributes out of the list.
+                index.removed.extend(index.roles.drain(..));
                 self.folded_roles = None;
             } else {
                 // `finish` fills in the value.
                 let placeholder = ElementAttribute::synthesized_role(String::new());
 
-                if let Some(existing) = self
-                    .attrlist
-                    .attributes
-                    .iter_mut()
-                    .find(|a| a.name_str() == Some("role"))
+                if let Some(existing) = index
+                    .roles
+                    .first()
+                    .and_then(|slot| self.attrlist.attributes.get_mut(*slot))
                 {
                     *existing = placeholder;
                 } else {
+                    index.add(&placeholder, self.attrlist.attributes.len());
                     self.attrlist.attributes.push(placeholder);
                 }
 
                 self.folded_roles = Some(resolved);
             }
         }
+
+        self.index = Some(index);
     }
 
     /// Take the roles accumulated so far, in resolved order, as a later line
@@ -1293,26 +1359,41 @@ impl<'src> BlockAttributeLines<'src> {
     }
 
     /// Return the merged attribute list.
-    pub(crate) fn finish(self) -> Attrlist<'src> {
-        let Self {
-            mut attrlist,
-            first_positional,
-            folded_roles,
-        } = self;
-
-        if let Some(shorthand) = first_positional
-            && let Some(existing) = attrlist.nth_positional_mut(1)
+    pub(crate) fn finish(mut self) -> Attrlist<'src> {
+        if let Some(shorthand) = self.first_positional.take()
+            && let Some(existing) = self.first_positional_mut()
         {
             *existing = shorthand.into_attribute(existing.positional_index());
         }
 
-        if let Some(FoldedRoles { roles, .. }) = folded_roles
-            && let Some(existing) = attrlist
-                .attributes
-                .iter_mut()
-                .find(|a| a.name_str() == Some("role"))
+        let Self {
+            mut attrlist,
+            index,
+            folded_roles,
+            ..
+        } = self;
+
+        // Without an index, there was only one line, so nothing was merged.
+        let Some(AttributeIndex { roles, removed, .. }) = index else {
+            return attrlist;
+        };
+
+        if let Some(folded) = folded_roles
+            && let Some(existing) = roles
+                .first()
+                .and_then(|slot| attrlist.attributes.get_mut(*slot))
         {
-            *existing = ElementAttribute::synthesized_role(roles.join(" "));
+            *existing = ElementAttribute::synthesized_role(folded.roles.join(" "));
+        }
+
+        if !removed.is_empty() {
+            let mut slot = 0;
+
+            attrlist.attributes.retain(|_| {
+                let keep = !removed.contains(&slot);
+                slot += 1;
+                keep
+            });
         }
 
         attrlist
@@ -2668,6 +2749,109 @@ mod tests {
         assert_eq!(first.nth_attribute(2).unwrap().value(), "Author2");
         assert_eq!(first.nth_attribute(3).unwrap().value(), "Extra");
         assert_eq!(first.named_attribute("width").unwrap().value(), "300");
+    }
+
+    /// Merges block attribute lines, returning the name and value of each
+    /// attribute in the result.
+    fn merge_lines(sources: &[&'static str]) -> Vec<(Option<String>, String)> {
+        let p = Parser::default();
+
+        let mut attrlists = sources.iter().map(|source| {
+            crate::attributes::Attrlist::parse(crate::Span::new(source), &p, AttrlistContext::Block)
+                .unwrap_if_no_warnings()
+                .item
+        });
+
+        let mut lines = crate::attributes::BlockAttributeLines::new(attrlists.next().unwrap());
+
+        for later in attrlists {
+            lines.push(later);
+        }
+
+        lines
+            .finish()
+            .attributes()
+            .map(|attr| {
+                (
+                    attr.name().map(str::to_string),
+                    attr.value_str().to_string(),
+                )
+            })
+            .collect()
+    }
+
+    fn named(name: &str, value: &str) -> (Option<String>, String) {
+        (Some(name.to_string()), value.to_string())
+    }
+
+    #[test]
+    fn block_attribute_lines_replace_the_first_of_a_repeated_name() {
+        assert_eq!(
+            merge_lines(&["a=1,b=2,a=3", "a=4,c=5", "c=6"]),
+            vec![
+                named("a", "4"),
+                named("b", "2"),
+                named("a", "3"),
+                named("c", "6"),
+            ]
+        );
+    }
+
+    #[test]
+    fn block_attribute_lines_remove_every_role_attribute() {
+        // An empty `role=` removes the role attributes of the lines above it,
+        // and the attributes around them keep their order.
+        assert_eq!(
+            merge_lines(&["a=1,role=x,b=2,role=y", "role=,c=3", "b=4"]),
+            vec![named("a", "1"), named("b", "4"), named("c", "3")]
+        );
+    }
+
+    #[test]
+    fn block_attribute_lines_add_a_role_after_removing_one() {
+        // A role set after that is a new attribute, so it goes at the end.
+        assert_eq!(
+            merge_lines(&["role=x,a=1", "role=", "b=2", "role=y", "c=3,role=z"]),
+            vec![
+                named("a", "1"),
+                named("b", "2"),
+                named("role", "z"),
+                named("c", "3"),
+            ]
+        );
+    }
+
+    #[test]
+    fn entries_after_multibyte_text_and_line_breaks() {
+        // Each entry is found by its byte offset in the list, both when the
+        // list is read straight from the source and when an attribute
+        // reference has been replaced in it.
+        let p = Parser::default().with_intrinsic_attribute(
+            "v",
+            "é",
+            crate::parser::ModificationContext::Anywhere,
+        );
+
+        for source in [
+            "é=ü,\n b=\"é, ü\" , é,,c=é",
+            "é=ü,\n b=\"{v}, ü\" , {v},,c={v}",
+        ] {
+            let maw = crate::attributes::Attrlist::parse(
+                crate::Span::new(source),
+                &p,
+                AttrlistContext::Block,
+            );
+
+            let attrlist = maw.item.item;
+            assert_eq!(attrlist.named_attribute("é").unwrap().value(), "ü");
+            assert_eq!(attrlist.named_attribute("b").unwrap().value(), "é, ü");
+            assert_eq!(attrlist.nth_attribute(3).unwrap().value(), "é");
+            assert_eq!(attrlist.named_attribute("c").unwrap().value(), "é");
+            assert_eq!(attrlist.attributes().count(), 4);
+
+            let kinds: Vec<_> = maw.warnings.iter().map(|w| w.kind.clone()).collect();
+            assert_eq!(kinds, vec![WarningKind::EmptyAttributeValue]);
+        }
     }
 
     #[test]
