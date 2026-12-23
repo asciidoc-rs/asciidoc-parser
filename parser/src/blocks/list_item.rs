@@ -571,14 +571,11 @@ impl<'src> ListItem<'src> {
                 // empty description-list term — not a real blank line — still
                 // lets that term's own metadata-prefixed nested list attach.
                 // Principal text that renders empty (e.g. `{empty}`) is not
-                // kept in `blocks`, but it is content all the same. A
-                // continuation marker likewise keeps such metadata as part of
-                // this item.
-                if !continuation_active
-                    && (!blocks.is_empty()
-                        || has_empty_principal_text
-                        || has_attribute_line_as_text)
-                {
+                // kept in `blocks`, but it is content all the same.
+                //
+                // A list continuation makes no difference: one that is still
+                // active here is above two or more blank lines, which end it.
+                if !blocks.is_empty() || has_empty_principal_text || has_attribute_line_as_text {
                     // A callout list is not one of the list types that nest
                     // after a blank line (Asciidoctor's
                     // `NESTABLE_LIST_CONTEXTS`), so one that begins below the
@@ -601,8 +598,16 @@ impl<'src> ListItem<'src> {
                         // which keeps attribute and anchor lines (but not a
                         // title) when they lead into a list that is not one of
                         // its own siblings. That list then becomes a new block
-                        // in this item, after any list nested above it.
+                        // in this item, after any list nested above it. Two or
+                        // more blank lines end the list all the same, unless
+                        // the line above them is a term that has yet to find
+                        // its text.
+                        let is_single_blank_line =
+                            next_line_mi.after.byte_offset() == after_blanks.byte_offset();
+
                         if parent_list_markers.is_empty()
+                            && (is_single_blank_line
+                                || ends_in_term_line(source.trim_remainder(next), parser))
                             && description_list_keeps_metadata(&marker, &following_metadata, parser)
                         {
                             next = after_blanks;
@@ -657,23 +662,24 @@ impl<'src> ListItem<'src> {
                     next = next.discard_empty_lines();
                     next_block_must_be_indented = true;
                     continue;
-                } else if blocks.len() > 1
-                    && !(next.byte_offset() == blank_offset_literal_run_end
-                        && after_blanks.take_normalized_line().item.data() == "+")
+                } else if after_blanks.take_normalized_line().item.data() == "+"
+                    && (blocks.len() <= 1 || next.byte_offset() == blank_offset_literal_run_end)
                 {
-                    // Item already has content beyond principal text (e.g.,
-                    // continuation-attached blocks or nested lists). Consume
-                    // all blank lines at this level.
-                    next = after_blanks;
+                    // A list continuation follows the blank lines, and this
+                    // item has only principal text or ends in a literal
+                    // paragraph offset by blank lines (below which the
+                    // continuation goes where it would without that paragraph).
+                    // Consume one blank line per level to support ancestor list
+                    // continuation, where each blank line signals moving up one
+                    // nesting level.
+                    next = next_line_mi.after;
                     break;
                 } else {
-                    // Item has only principal text, or a list continuation
-                    // follows a literal paragraph offset by blank lines (which
-                    // goes where it would without that paragraph). Consume one
-                    // blank line per level to support ancestor list
-                    // continuation, where each blank line signals moving up
-                    // one nesting level.
-                    next = next_line_mi.after;
+                    // The number of blank lines matters only above a list
+                    // continuation. Consume all of them, so that a later item
+                    // of this list, or of one that contains it, continues that
+                    // list (issue #1819).
+                    next = after_blanks;
                     break;
                 }
             }
@@ -1815,6 +1821,20 @@ fn ends_in_term_without_text(block: &Block<'_>) -> bool {
     last_item.is_some_and(|item| match item.blocks.last() {
         Some(last_block) => ends_in_term_without_text(last_block),
         None => !item.has_empty_principal_text,
+    })
+}
+
+/// Reports whether the last line of `source` reads as a description list's term
+/// with no text after it.
+///
+/// Asciidoctor's `read_lines_for_list_item` looks at each line on its own, so
+/// this is so even if the line is part of a paragraph.
+fn ends_in_term_line(source: Span<'_>, parser: &Parser) -> bool {
+    let last_line = source.data().lines().next_back().unwrap_or_default();
+
+    ListItemMarker::parse(Span::new(last_line), parser).is_some_and(|marker| {
+        matches!(marker.item, ListItemMarker::DefinedTerm { .. })
+            && marker.after.data().trim().is_empty()
     })
 }
 

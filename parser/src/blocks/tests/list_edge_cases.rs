@@ -5,8 +5,9 @@
 //! description-list item's own text (issues #1652 and #1659), an attribute
 //! entry between two continuations (issue #1652), a term that ends in a
 //! colon (issue #1652), block metadata that a blank line separates from what
-//! follows it, a batch of smaller differences (issue #1773), and an indented
-//! paragraph below a nested item (issue #1806).
+//! follows it, a batch of smaller differences (issue #1773), an indented
+//! paragraph below a nested item (issue #1806), and blank lines between the
+//! items of a nested list (issue #1819).
 //!
 //! The expected results match the output of Asciidoctor 2.0.26.
 
@@ -1526,6 +1527,315 @@ mod literal_paragraph_below_a_nested_item {
                 "",
                 "* a\n** b\n*** c\n\n  lit\n\n\n",
                 "",
+            ),
+        ] {
+            assert_roughly_linear(what, 2_000, |n| {
+                let (doc, elapsed) = timed_parse(&format!("{start}{}{end}", repeated.repeat(n)));
+                assert_eq!(doc.child_blocks().count(), 1);
+                elapsed
+            });
+        }
+    }
+}
+
+/// Any number of blank lines between two items of a nested list keeps them in
+/// one list (issue #1819).
+mod blank_lines_between_nested_items {
+    use super::{check, check_with_callout_warnings, outline};
+    use crate::{
+        Parser,
+        blocks::{Block, FindBlocks, TableCellContent},
+        tests::linear_time::{assert_roughly_linear, timed_parse},
+    };
+
+    #[test]
+    fn unordered_and_ordered_lists() {
+        check(
+            "* a\n** b\n\n\n** c\n",
+            "list(list_item(paragraph(a) list(list_item(paragraph(b)) list_item(paragraph(c)))))",
+        );
+        check(
+            "* a\n** b\n\n\n\n\n\n** c\n\n\n** d\n",
+            "list(list_item(paragraph(a) list(list_item(paragraph(b)) list_item(paragraph(c)) list_item(paragraph(d)))))",
+        );
+        check(
+            ". a\n.. b\n\n\n.. c\n",
+            "list(list_item(paragraph(a) list(list_item(paragraph(b)) list_item(paragraph(c)))))",
+        );
+        check(
+            "- a\n. b\n\n\n. c\n",
+            "list(list_item(paragraph(a) list(list_item(paragraph(b)) list_item(paragraph(c)))))",
+        );
+        check(
+            "* a\n** b\n*** c\n\n\n*** d\n\n\n\n*** e\n",
+            "list(list_item(paragraph(a) list(list_item(paragraph(b) list(list_item(paragraph(c)) list_item(paragraph(d)) list_item(paragraph(e)))))))",
+        );
+        check(
+            ". a\n.. b\n... c\n.... d\n\n\n.... e\n",
+            "list(list_item(paragraph(a) list(list_item(paragraph(b) list(list_item(paragraph(c) list(list_item(paragraph(d)) list_item(paragraph(e)))))))))",
+        );
+    }
+
+    #[test]
+    fn description_lists() {
+        check(
+            "a::\n* b\n\n\n* c\n",
+            "list(list_item(list(list_item(paragraph(b)) list_item(paragraph(c)))))",
+        );
+        check(
+            "a:: A\nc::: C\n\n\nd::: D\n",
+            "list(list_item(paragraph(A) list(list_item(paragraph(C)) list_item(paragraph(D)))))",
+        );
+        check(
+            "a:: A\nb::: B\nc:::: C\n\n\nd:::: D\n",
+            "list(list_item(paragraph(A) list(list_item(paragraph(B) list(list_item(paragraph(C)) list_item(paragraph(D)))))))",
+        );
+        check(
+            "* a\nb:: B\n\n\nc:: C\n",
+            "list(list_item(paragraph(a) list(list_item(paragraph(B)) list_item(paragraph(C)))))",
+        );
+        check(
+            "a::\nb:::\n\n\nc::: C\n",
+            "list(list_item(list(list_item() list_item(paragraph(C)))))",
+        );
+    }
+
+    #[test]
+    fn callout_lists() {
+        check_with_callout_warnings(
+            "* a\n<.> b\n\n\n<.> c\n",
+            "list(list_item(paragraph(a) list(list_item(paragraph(b))))) list(list_item(paragraph(c)))",
+        );
+        check_with_callout_warnings(
+            "<1> a\n* b\n\n\n* c\n\n\n<2> d\n",
+            "list(list_item(paragraph(a) list(list_item(paragraph(b)) list_item(paragraph(c)))) list_item(paragraph(d)))",
+        );
+        check_with_callout_warnings(
+            "* a\n<.> b\n+\n\n\n<.> c\n",
+            "list(list_item(paragraph(a) list(list_item(paragraph(b))))) list(list_item(paragraph(c)))",
+        );
+    }
+
+    #[test]
+    fn above_an_item_of_an_outer_list() {
+        check(
+            "* a\n** b\n*** c\n\n\n** d\n\n\n* e\n",
+            "list(list_item(paragraph(a) list(list_item(paragraph(b) list(list_item(paragraph(c)))) list_item(paragraph(d)))) list_item(paragraph(e)))",
+        );
+        check(
+            "* a\n** b\n*** c\n\n\n\n* d\n",
+            "list(list_item(paragraph(a) list(list_item(paragraph(b) list(list_item(paragraph(c)))))) list_item(paragraph(d)))",
+        );
+        check(
+            "a:: A\n* b\n. c\n\n\n* d\n\n\ne:: E\n",
+            "list(list_item(paragraph(A) list(list_item(paragraph(b) list(list_item(paragraph(c)))) list_item(paragraph(d)))) list_item(paragraph(E)))",
+        );
+    }
+
+    #[test]
+    fn above_an_item_of_another_kind() {
+        check(
+            "* a\n** b\n\n\n. c\n\n\n. d\n\n\n** e\n",
+            "list(list_item(paragraph(a) list(list_item(paragraph(b) list(list_item(paragraph(c)) list_item(paragraph(d)))) list_item(paragraph(e)))))",
+        );
+    }
+
+    #[test]
+    fn below_lines_of_the_item() {
+        check(
+            "* a\n** b\n// c\n\n\n** d\n",
+            "list(list_item(paragraph(a) list(list_item(paragraph(b)) list_item(paragraph(d)))))",
+        );
+        check(
+            "* a\n** b\n:k: v\n\n\n** c\n",
+            "list(list_item(paragraph(a) list(list_item(paragraph(b\n:k: v)) list_item(paragraph(c)))))",
+        );
+        check(
+            "* a\n** b\n.T\n\n\n** c\n",
+            "list(list_item(paragraph(a) list(list_item(paragraph(b\n.T)) list_item(paragraph(c)))))",
+        );
+        check(
+            "* a\n** b\n[.r]\n\n\n** c\n",
+            "list(list_item(paragraph(a) list(list_item(paragraph(b)) list_item(paragraph(c)))))",
+        );
+        check(
+            "* a\n** b\n[[x]]\n\n\n** c\n",
+            "list(list_item(paragraph(a) list(list_item(paragraph(b)) list_item(paragraph(c)))))",
+        );
+        check(
+            "* a\n** b\n+\npara\n\n\n** c\n",
+            "list(list_item(paragraph(a) list(list_item(paragraph(b) paragraph(para)) list_item(paragraph(c)))))",
+        );
+        check(
+            "* a\n** b\n+\n----\nx\n\n\ny\n----\n\n\n** c\n",
+            "list(list_item(paragraph(a) list(list_item(paragraph(b) listing(x\n\n\ny)) list_item(paragraph(c)))))",
+        );
+        check(
+            "* a\n** b\n+\n\n\n** c\n",
+            "list(list_item(paragraph(a) list(list_item(paragraph(b)) list_item(paragraph(c)))))",
+        );
+    }
+
+    #[test]
+    fn metadata_above_the_next_item_ends_the_list() {
+        // Below a blank line, any other line than an item, a `+`, or an
+        // indented one ends the list, and so do two or more of them above an
+        // attribute line in an outermost description list, which keeps it below
+        // one.
+        check(
+            "* a\n** b\n\n\n[.r]\n** c\n",
+            "list(list_item(paragraph(a) list(list_item(paragraph(b))))) list(list_item(paragraph(c)))",
+        );
+        check(
+            "* a\n** b\n\n\n[[x]]\n** c\n",
+            "list(list_item(paragraph(a) list(list_item(paragraph(b))))) list(list_item(paragraph(c)))",
+        );
+        check(
+            "* a\n** b\n\n\n.T\n** c\n",
+            "list(list_item(paragraph(a) list(list_item(paragraph(b))))) list[T](list_item(paragraph(c)))",
+        );
+        check(
+            "* a\n** b\n\n\n:k: v\n** c\n",
+            "list(list_item(paragraph(a) list(list_item(paragraph(b))))) attribute() list(list_item(paragraph(c)))",
+        );
+        check(
+            "* a\n** b\n\n\n// c\n** d\n",
+            "list(list_item(paragraph(a) list(list_item(paragraph(b))))) list(list_item(paragraph(d)))",
+        );
+        check(
+            "a:: A\n* b\n\n[.r]\n* c\n",
+            "list(list_item(paragraph(A) list(list_item(paragraph(b))) list(list_item(paragraph(c)))))",
+        );
+        check(
+            "a:: A\n* b\n\n\n[.r]\n* c\n",
+            "list(list_item(paragraph(A) list(list_item(paragraph(b))))) list(list_item(paragraph(c)))",
+        );
+        check(
+            "a:: A\n\n\n[.r]\n* c\n",
+            "list(list_item(paragraph(A))) list(list_item(paragraph(c)))",
+        );
+        check(
+            "a::\nb:::\n\n\n[.r]\nc::: C\n",
+            "list(list_item(list(list_item()) list(list_item(paragraph(C)))))",
+        );
+        check(
+            "a::\n+\npara\nb:::\n\n\n[.r]\nc::: C\n",
+            "list(list_item(paragraph(para\nb:::) list(list_item(paragraph(C)))))",
+        );
+    }
+
+    #[test]
+    fn metadata_below_an_ended_continuation() {
+        // The second blank line ends the continuation.
+        check(
+            "* a\n** b\n+\n\n\n[.r]\npara\n",
+            "list(list_item(paragraph(a) list(list_item(paragraph(b))))) paragraph(para)",
+        );
+        check(
+            "* a\n** b\n+\n\n\n[.r]\n** c\n",
+            "list(list_item(paragraph(a) list(list_item(paragraph(b))))) list(list_item(paragraph(c)))",
+        );
+        check(
+            "* a\n+\npara\n+\n\n\n[.r]\n* b\n",
+            "list(list_item(paragraph(a) paragraph(para))) list(list_item(paragraph(b)))",
+        );
+    }
+
+    #[test]
+    fn inside_other_blocks() {
+        check(
+            "====\n* a\n** b\n\n\n** c\n====\n",
+            "example(list(list_item(paragraph(a) list(list_item(paragraph(b)) list_item(paragraph(c))))))",
+        );
+
+        let doc = Parser::default().parse("|===\na|\n* a\n** b\n\n\n** c\n|===\n");
+
+        let Some(Block::Table(table)) = doc.child_blocks().next() else {
+            panic!("expected a table");
+        };
+
+        let TableCellContent::AsciiDoc(cell) = table.body_rows()[0].cells()[0].content() else {
+            panic!("expected an AsciiDoc cell");
+        };
+
+        assert_eq!(
+            outline(cell.blocks().iter()),
+            "list(list_item(paragraph(a) list(list_item(paragraph(b)) list_item(paragraph(c)))))"
+        );
+    }
+
+    #[test]
+    fn with_crlf_line_endings() {
+        check(
+            "* a\r\n** b\r\n\r\n\r\n** c\r\n",
+            "list(list_item(paragraph(a) list(list_item(paragraph(b)) list_item(paragraph(c)))))",
+        );
+        check(
+            "a:: A\r\n* b\r\n\r\n\r\n[.r]\r\n* c\r\n",
+            "list(list_item(paragraph(A) list(list_item(paragraph(b))))) list(list_item(paragraph(c)))",
+        );
+    }
+
+    #[test]
+    fn above_a_list_continuation() {
+        // Deliberate divergence: each blank line above the `+` moves it up one
+        // level, whatever it attaches. Asciidoctor attaches the paragraph to
+        // the outermost item in both, and continues the list of `b` in the
+        // last.
+        check(
+            "* a\n** b\n*** c\n\n+\npara\n",
+            "list(list_item(paragraph(a) list(list_item(paragraph(b) list(list_item(paragraph(c))) paragraph(para)))))",
+        );
+        check(
+            "* a\n** b\n*** c\n\n\n+\npara\n",
+            "list(list_item(paragraph(a) list(list_item(paragraph(b) list(list_item(paragraph(c))))) paragraph(para)))",
+        );
+        check(
+            "* a\n** b\n\n+\n** c\n",
+            "list(list_item(paragraph(a) list(list_item(paragraph(b))) list(list_item(paragraph(c)))))",
+        );
+    }
+
+    #[test]
+    fn checklists_and_explicit_numbers() {
+        // An item left out of its list would restart the numbering, or keep the
+        // list from being a checklist.
+        let doc = Parser::default().parse("* a\n** [x] b\n\n\n** c\n\n\n** [ ] d\n");
+
+        let lists: Vec<_> = doc
+            .descendant_blocks()
+            .filter_map(|block| match block {
+                Block::List(list) => Some((list.is_checklist(), list.child_blocks().count())),
+                _ => None,
+            })
+            .collect();
+
+        assert_eq!(lists, [(false, 1), (true, 3)]);
+
+        // Without a warning about a number out of sequence.
+        check(
+            "* a\n3. b\n\n\n4. c\n\n\n\n5. d\n",
+            "list(list_item(paragraph(a) list(list_item(paragraph(b)) list_item(paragraph(c)) list_item(paragraph(d)))))",
+        );
+    }
+
+    #[test]
+    fn parses_in_roughly_linear_time() {
+        for (what, start, repeated, end) in [
+            ("blank lines", "* a\n** b\n*** c\n", "\n", "*** d\n"),
+            (
+                "attribute lines below terms with no text",
+                "a:: A\n",
+                "b:::\n\n\n[.r]\n",
+                "c::: C\n",
+            ),
+            ("items", "* a\n** b\n", "*** c\n\n\n", ""),
+            ("nested lists", "* a\n", "** b\n*** c\n**** d\n\n\n", ""),
+            (
+                "attribute lines in a description list",
+                "a:: A\n",
+                "* b\n\n[.r]\n",
+                "* c\n",
             ),
         ] {
             assert_roughly_linear(what, 2_000, |n| {
