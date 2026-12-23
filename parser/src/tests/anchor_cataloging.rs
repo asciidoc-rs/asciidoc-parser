@@ -1350,6 +1350,21 @@ mod attribute_line_above_a_later_description_list_term {
     }
 }
 
+/// Block attribute lines and block anchors around literal paragraphs, blank
+/// lines and list continuations in a list item (issue #1773).
+mod block_anchor_line_in_an_unusual_place_in_a_list_item {
+    use super::*;
+
+    #[test]
+    fn two_blank_lines_above_a_literal_paragraph() {
+        let doc = assert_catalog("* a\nb\n[[x]]\n\n\n  lit\n\n<<x>>", &["x"], &[]);
+        assert_eq!(
+            outline(&doc),
+            "list(list_item(paragraph paragraph#x)) paragraph"
+        );
+    }
+}
+
 /// Where this crate does not yet match Asciidoctor. The value pinned here is
 /// the crate's own, not Asciidoctor's, so that a change to it shows.
 mod known_gap {
@@ -1377,19 +1392,6 @@ mod known_gap {
             "- h\nt:: d\n[[p,Other]]\n+\n[[q,Q]]\n\n<<p>>",
             &["q"],
             &[unresolved("p")],
-        );
-    }
-
-    #[test]
-    fn block_anchor_line_two_blank_lines_above_a_literal_paragraph() {
-        // Asciidoctor reads the literal paragraph into the item, below any
-        // number of blank lines: `list(list_item(paragraph paragraph#x))
-        // paragraph`. This crate leaves it below the list, though the anchor
-        // decorates it there too, so `x` is cataloged all the same.
-        let doc = assert_catalog("* a\nb\n[[x]]\n\n\n  lit\n\n<<x>>", &["x"], &[]);
-        assert_eq!(
-            outline(&doc),
-            "list(list_item(paragraph)) paragraph#x paragraph"
         );
     }
 

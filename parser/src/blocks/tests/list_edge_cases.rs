@@ -815,3 +815,35 @@ mod indented_callout_marker {
         );
     }
 }
+
+/// Any number of blank lines may separate a list item, or its metadata, from a
+/// literal paragraph (issue #1773, item 9).
+mod literal_paragraph_below_blank_lines {
+    use super::{check, check_with_ids};
+    use crate::blocks::FindBlocks;
+
+    #[test]
+    fn below_metadata() {
+        check_with_ids(
+            "* a\nb\n[[x]]\n\n\n  lit\n\nout\n",
+            "list(list_item(paragraph(a\nb) literal#x(lit))) paragraph(out)",
+        );
+    }
+
+    #[test]
+    fn without_metadata() {
+        check(
+            "* a\n\n\n  lit\n",
+            "list(list_item(paragraph(a) literal(lit)))",
+        );
+    }
+
+    #[test]
+    fn a_paragraph_that_is_not_indented_ends_the_list() {
+        let doc = crate::Parser::default().parse("* a\n[[x]]\n\n\npara\n");
+        assert_eq!(
+            super::outline_with_ids(doc.child_blocks()),
+            "list(list_item(paragraph(a))) paragraph(para)"
+        );
+    }
+}

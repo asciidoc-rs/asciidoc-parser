@@ -891,19 +891,7 @@ impl<'src> ListItem<'src> {
 
                     // The block read there is the one that the attribute lines
                     // decorate, and reading the lines as attached finds it
-                    // below a single blank line. Two or more are still left to
-                    // the lines around the list, as before, so the attribute
-                    // lines go with that block (but the block is not read into
-                    // this item, as Asciidoctor reads it).
-                    if metadata
-                        .item
-                        .block_start
-                        .take_empty_line()
-                        .is_some_and(|blank| blank.after.take_empty_line().is_some())
-                    {
-                        break;
-                    }
-
+                    // below any number of blank lines.
                     attaches_decorated_block = true;
                 }
             }
