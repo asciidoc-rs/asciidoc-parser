@@ -18,6 +18,10 @@ use crate::{
     strings::CowStr,
 };
 
+mod crossing;
+
+use crossing::{match_across_hosts, may_host_crossing};
+
 /// One quoted-text recognition rule: a [`StyleVariant`]/[`SpanForm`] pairing
 /// and the pattern that recognizes it.
 ///
@@ -34,30 +38,31 @@ pub(crate) struct QuoteSub {
     pub(crate) variant: StyleVariant,
     pub(crate) form: SpanForm,
     pub(crate) pattern: regex_automata::meta::Regex,
-    /// Read only by the differential pin in this module's own tests; the
-    /// production matcher is [`pattern`](Self::pattern).
-    #[cfg_attr(not(test), allow(dead_code))]
+    /// The text of [`pattern`](Self::pattern).
     pub(crate) source: &'static str,
 }
 
-/// Builds one [`QuoteSub`], compiling `source` with the same
-/// `dot_matches_new_line` semantics `RegexBuilder` gave every quote pattern.
-/// (The superscript and subscript patterns were built without the flag, but
-/// neither contains a `.` metacharacter, so the flag is inert for them and
-/// one shared configuration serves all twelve.)
+/// Builds one [`QuoteSub`].
 fn quote_sub(variant: StyleVariant, form: SpanForm, source: &'static str) -> QuoteSub {
-    #[allow(clippy::unwrap_used)]
-    let pattern = regex_automata::meta::Regex::builder()
-        .syntax(regex_automata::util::syntax::Config::new().dot_matches_new_line(true))
-        .build(source)
-        .unwrap();
-
     QuoteSub {
         variant,
         form,
-        pattern,
+        pattern: quote_pattern(source),
         source,
     }
+}
+
+/// Compiles `source` with the same `dot_matches_new_line` semantics
+/// `RegexBuilder` gave every quote pattern. (The superscript and subscript
+/// patterns were built without the flag, but neither contains a `.`
+/// metacharacter, so the flag is inert for them and one shared configuration
+/// serves all twelve.)
+fn quote_pattern(source: &str) -> regex_automata::meta::Regex {
+    #[allow(clippy::unwrap_used)]
+    regex_automata::meta::Regex::builder()
+        .syntax(regex_automata::util::syntax::Config::new().dot_matches_new_line(true))
+        .build(source)
+        .unwrap()
 }
 
 /// The ordered quoted-text recognition rules. The order is significant: it
@@ -950,6 +955,29 @@ fn apply_quote_sub<'src>(
     ctx: LevelContext,
     level: &mut Option<LevelStrings>,
 ) -> bool {
+    let changed = apply_quote_sub_in_spans(sub, nodes, root, parser, ctx);
+
+    if changed {
+        *level = None;
+    }
+
+    changed | match_level(sub, nodes, root, parser, ctx, level)
+}
+
+/// The descent half of [`apply_quote_sub`]: applies `sub` to the children of
+/// every span at this level, and leaves the level itself alone. Returns
+/// whether anything changed.
+///
+/// A span that [`may_host_crossing`] is descended *through* but not matched
+/// in: its children are matched together with the level that holds it
+/// ([`match_across_hosts`]).
+fn apply_quote_sub_in_spans<'src>(
+    sub: &QuoteSub,
+    nodes: &mut [InlineNode<'src>],
+    root: Span<'src>,
+    parser: &Parser,
+    ctx: LevelContext,
+) -> bool {
     // Recurse into the spans produced by earlier subs *before* matching at this
     // level. A span this sub itself creates below is therefore never revisited
     // by the same sub (a sub runs once per level). A level
@@ -981,27 +1009,23 @@ fn apply_quote_sub<'src>(
         let contexts = LevelContext::child_contexts(nodes, ctx, Masked::UNKNOWN);
 
         for (node, inner) in nodes.iter_mut().zip(contexts) {
+            let hosting = may_host_crossing(node, sub);
+
             if let InlineNode::Styled(styled) = node
                 && sub_may_change_span(styled, sub)
             {
-                let mut child_level = None;
-                changed |= apply_quote_sub(
-                    sub,
-                    &mut styled.children,
-                    root,
-                    parser,
-                    inner,
-                    &mut child_level,
-                );
+                let children = &mut styled.children;
+
+                changed |= if hosting {
+                    apply_quote_sub_in_spans(sub, children, root, parser, inner)
+                } else {
+                    apply_quote_sub(sub, children, root, parser, inner, &mut None)
+                };
             }
         }
     }
 
-    if changed {
-        *level = None;
-    }
-
-    changed | match_level(sub, nodes, root, parser, ctx, level)
+    changed
 }
 
 /// Reports whether [`apply_quote_sub`] descending into `styled` with `sub`
@@ -1126,6 +1150,16 @@ fn match_level<'src>(
     ctx: LevelContext,
     level: &mut Option<LevelStrings>,
 ) -> bool {
+    if nodes.iter().any(|node| may_host_crossing(node, sub)) {
+        let changed = match_across_hosts(sub, nodes, root, parser, ctx);
+
+        if changed {
+            *level = None;
+        }
+
+        return changed;
+    }
+
     // Cheap pre-filter, taken *before* the match string is materialized: if
     // this sub's own marker character(s) (see `sub_markers`) are not present
     // anywhere at this level, `sub` cannot possibly match, so skip the build
@@ -1146,300 +1180,20 @@ fn match_level<'src>(
     // level's own coordinates (see [`LevelContext`]).
     let (haystack, prefix) = ctx.haystack(s);
 
-    let accept = |m: QuoteMatch| {
-        let m = m.unshift(prefix, s.len());
-        attrlist_is_readable(nodes, pieces, &m).then_some(m)
-    };
+    let matches: Vec<QuoteMatch> = find_matches(sub, &haystack)
+        .into_iter()
+        .map(|m| m.unshift(prefix, s.len()))
+        .filter(|m| attrlist_is_readable(nodes, pieces, m))
+        .collect();
 
-    // The hosts' rebuilt children, for the matches that open inside one of
-    // this level's spans ([`reopening_matches`]).
-    let mut reopened = Vec::new();
-
-    let matches: Vec<QuoteMatch> = if nodes.iter().any(|node| may_host_reopening(node, sub)) {
-        reopening_matches(
-            sub,
-            nodes,
-            pieces,
-            (&haystack, prefix),
-            (&mut MatchScan::new(sub, &haystack), &accept),
-            parser,
-            &mut reopened,
-        )
-    } else {
-        find_matches(sub, &haystack)
-            .into_iter()
-            .filter_map(accept)
-            .collect()
-    };
-
-    if matches.is_empty() && reopened.is_empty() {
+    if matches.is_empty() {
         return false;
     }
 
-    for (index, children) in reopened {
-        if let Some(InlineNode::Styled(host)) = nodes.get_mut(index) {
-            host.children = children;
-        }
-    }
-
-    if !matches.is_empty() {
-        *nodes = rebuild_level(std::mem::take(nodes), pieces, s, &matches, root, parser);
-    }
-
+    *nodes = rebuild_level(std::mem::take(nodes), pieces, s, &matches, root, parser);
     *level = None;
 
     true
-}
-
-/// Reports whether `node` is a span a match of `sub` could open inside and
-/// close after, at the level holding it ([`reopening_matches`]) — a cheap,
-/// necessary condition only.
-///
-/// The span must render the same closing markup as the span `sub` builds,
-/// which only its own variant can (an attributed `mark` becomes an unquoted
-/// `<span>`, so either may host a `mark`); it must render markup at all; it
-/// must not be the extraction pass's passthrough wrapper, whose body is a
-/// placeholder; and one of its own text children must hold `sub`'s opening
-/// delimiter.
-fn may_host_reopening(node: &InlineNode<'_>, sub: &QuoteSub) -> bool {
-    let InlineNode::Styled(host) = node else {
-        return false;
-    };
-
-    let variant_fits = host.variant == sub.variant
-        || (sub.variant == StyleVariant::Mark && host.variant == StyleVariant::Unquoted);
-
-    let delim = candidate_needle(sub.variant, sub.form);
-
-    variant_fits
-        && host.passthrough.is_none()
-        && styled_boundaries(host).is_some()
-        && host.children.iter().any(|child| {
-            matches!(child, InlineNode::Text { value, .. }
-                    if memchr::memmem::find(value.as_bytes(), delim).is_some())
-        })
-}
-
-/// Merges into `scan`'s matches at this level the ones that open **inside** a
-/// span at this level and close **after** it, as Asciidoctor's own pass over
-/// the rendered string makes them (#1669, item 4).
-///
-/// Asciidoctor runs each quote pattern over the text earlier patterns have
-/// already rewritten. In `***x***`, the unconstrained `**…**` gives
-/// `<strong>*x</strong>*`, and the constrained `*…*` then matches
-/// `*x</strong>*`: its boundary class accepts the `>` ending `<strong>`, and
-/// its lazy body runs on through `</strong>` to the last `*`. That match opens
-/// inside the first span and closes in the level around it, so a pass that
-/// matches one level at a time, with the span as one placeholder, never sees
-/// it.
-///
-/// The text Asciidoctor gives is `<strong>` `<strong>` `x` `</strong>`
-/// `</strong>` — and, in general, the host's opening markup, the host's
-/// children before the new opening delimiter, the new span's opening markup,
-/// the host's remaining children, the **host's** closing markup, this level's
-/// nodes up to the closing delimiter, and the **new span's** closing markup.
-/// That is a well-nested tree exactly when the two closing markups are the
-/// same: then the first closes the new span, the second closes the host, and
-/// the tree is the host, extended over this level's nodes up to the closing
-/// delimiter, holding the new span over its own children after the opening
-/// one. So that is what this builds, and only then: where the two differ
-/// (`**_a** b_` gives `<strong><em>a</strong> b</em>`), Asciidoctor's markup
-/// is mis-nested, no tree can hold it, and the match is not made — the same
-/// boundary `crossed_delimiters_are_a_documented_divergence` draws. An escaped
-/// match (`**\*x***`) wraps nothing and only drops its backslash, so it needs
-/// no such check.
-///
-/// The new span's location runs from its opening delimiter to the end of the
-/// host's own children, and the host's grows to the end of the closing
-/// delimiter, so every node stays inside its parent and beside its siblings;
-/// the host's own closing delimiter, between the two, belongs to neither.
-///
-/// Matches are merged in Asciidoctor's left-to-right order. A span that an
-/// ordinary match at this level already covers hosts nothing. A reopening
-/// match takes precedence over an ordinary one that starts after the host
-/// (it starts earlier, inside the host), and the scan then resumes where it
-/// ends, as `gsub` does: in `***a** *b* c` it closes on the `*` ending `*b`.
-///
-/// The host's children are rebuilt here, into `reopened`; the caller installs
-/// them before the level's own rebuild extends the host.
-fn reopening_matches<'src>(
-    sub: &QuoteSub,
-    nodes: &[InlineNode<'src>],
-    pieces: &[Piece],
-    (haystack, prefix): (&str, usize),
-    (scan, accept): (
-        &mut MatchScan<'_>,
-        &dyn Fn(QuoteMatch) -> Option<QuoteMatch>,
-    ),
-    parser: &Parser,
-    reopened: &mut Vec<(usize, Vec<InlineNode<'src>>)>,
-) -> Vec<QuoteMatch> {
-    let close = closing_needle(sub.variant, sub.form);
-
-    let mut out = Vec::new();
-    let mut next = scan.find_map(accept);
-
-    // Nothing at this level before `resume` can start a match.
-    let mut resume = 0usize;
-
-    // The last closing-delimiter search: where it started, and what it found.
-    let mut closer_cache: Option<(usize, usize)> = None;
-
-    for piece in pieces {
-        let Some(node @ InlineNode::Styled(host)) = nodes.get(piece.node_index) else {
-            continue;
-        };
-
-        let (start, end) = (piece.s_start, piece.s_start + piece.s_len);
-
-        if start < resume || !may_host_reopening(node, sub) {
-            continue;
-        }
-
-        // Every ordinary match ending before the host comes first.
-        while let Some(m) = next.take_if(|m| m.full.end <= start) {
-            out.push(m);
-            next = scan.find_map(accept);
-        }
-
-        // An ordinary match covering the host starts before it, so it wins.
-        // What counts is where its construct starts, not its kept boundary
-        // character: in `***a***b*`, the ordinary `*b*` keeps the host's own
-        // placeholder as its boundary, but its delimiter follows the host, so
-        // the opener inside the host comes first, as it does in Asciidoctor's
-        // left-to-right pass (`<strong><strong>a</strong>*b</strong>`).
-        if next.as_ref().is_some_and(|m| m.construct_start() < end) {
-            continue;
-        }
-
-        let Some((child, (child_s, child_pieces))) = match_opening_in(sub, host) else {
-            continue;
-        };
-
-        // The closing delimiter is the first one after the host the pattern
-        // can close on: once the lazy body has run past the host's own end,
-        // nothing but [`next_closer`]'s conditions can stop it. With none
-        // left, no later host can close either.
-        //
-        // Whether a position can close depends on that position alone, and
-        // hosts are visited left to right, so the last search's answer still
-        // holds for any later host that ends at or before it. Reusing it keeps
-        // a run of hosts that all fail below (`[.r]###a## ` repeated, then
-        // `z#`) from searching the same stretch once per host.
-        let min = prefix + end;
-
-        let closer = match closer_cache {
-            Some((from, found)) if from <= min && found >= min => found,
-            _ => {
-                let Some(found) = next_closer(sub, haystack, close, min) else {
-                    break;
-                };
-
-                closer_cache = Some((min, found));
-                found
-            }
-        };
-
-        let closer = closer - prefix;
-        let closed = closer + close.len();
-
-        // The delimiter is always this level's own text: the haystack is the
-        // match string with a context character in front of it only, and no
-        // atomic piece (an entity) holds a closing delimiter the pattern
-        // accepts — the one delimiter an entity can hold is the `#` of `&#…;`,
-        // which a word character follows, so no constrained match ends on it.
-
-        let escaped = matches!(child.kind, QuoteMatchKind::Unescape);
-
-        // Sliced from the host's own location rather than the content's
-        // root, which every child lies inside: a rebuild slices through a
-        // cursor that starts at its root, so rooting each host's rebuild at
-        // the content's start would rescan the whole prefix per host.
-        let children = rebuild_level(
-            host.children.clone(),
-            &child_pieces,
-            &child_s,
-            std::slice::from_ref(&child),
-            host.location,
-            parser,
-        );
-
-        if !escaped {
-            // The rebuild's last node is the new span: its match runs to the
-            // end of the host's children.
-            let same_markup = matches!(
-                children.last(),
-                Some(InlineNode::Styled(new))
-                    if probe_styled_boundaries_markup(new).1
-                        == probe_styled_boundaries_markup(host).1
-            );
-
-            if !same_markup {
-                continue;
-            }
-
-            out.push(QuoteMatch {
-                full: start..closed,
-                kind: QuoteMatchKind::Reopen {
-                    host: piece.node_index,
-                    body: end..closer,
-                },
-            });
-        }
-
-        reopened.push((piece.node_index, children));
-        resume = closed;
-
-        // An ordinary match the reopening one overlaps is not made, and the
-        // scan resumes past it, as `gsub` does.
-        if next.as_ref().is_some_and(|m| m.full.start < closed) {
-            scan.restart_at(prefix + closed);
-            next = scan.find_map(accept);
-        }
-    }
-
-    out.extend(next);
-    out.extend(scan.filter_map(accept));
-
-    out
-}
-
-/// The first match of `sub` that opens among `host`'s own children and runs
-/// past their end, in the coordinates of the children's match string (which
-/// is returned with its pieces), and clipped to it — so that rebuilding the
-/// children over it wraps everything from the opening delimiter on.
-///
-/// The children are matched as [`match_level`] matches them, inside the
-/// host's own boundary characters, followed by a stand-in for a closing
-/// delimiter beyond the host: a placeholder (non-space, like the host's own
-/// closing markup) and the closing delimiter, then a space. A match reaching
-/// it is one whose lazy body ran past the host's children without closing,
-/// which is exactly a match the caller can close at its own level.
-fn match_opening_in(
-    sub: &QuoteSub,
-    host: &Styled<'_>,
-) -> Option<(QuoteMatch, (String, Vec<Piece>))> {
-    let (before, _) = styled_boundaries(host)?;
-    let (s, pieces) = build_match_string(&host.children, Masked::UNKNOWN);
-
-    // Every needle is ASCII, so the conversion cannot fail.
-    let close = std::str::from_utf8(closing_needle(sub.variant, sub.form)).unwrap_or_default();
-
-    let prefix = before.len_utf8();
-    let past = prefix + s.len();
-
-    let mut hay = String::with_capacity(past + close.len() + 2);
-    hay.push(before);
-    hay.push_str(&s);
-    hay.push(SPAN_PLACEHOLDER);
-    hay.push_str(close);
-    hay.push(' ');
-
-    let m = MatchScan::new(sub, &hay)
-        .find(|m| m.full.start < past && m.full.end > past)?
-        .unshift(prefix, s.len());
-
-    attrlist_is_readable(&host.children, &pieces, &m).then_some((m, (s, pieces)))
 }
 
 /// Reports whether a match's attribute list, if it has one, is readable from
@@ -2061,19 +1815,6 @@ pub(crate) struct QuoteMatch {
 }
 
 impl QuoteMatch {
-    /// Where the construct itself starts: past the kept boundary character an
-    /// ordinary match begins with, which belongs to the text before it.
-    fn construct_start(&self) -> usize {
-        match &self.kind {
-            QuoteMatchKind::Wrap {
-                keep_literal: None,
-                construct,
-                ..
-            } => construct.start,
-            _ => self.full.start,
-        }
-    }
-
     /// Maps every range in this match out of the
     /// [`haystack`](LevelContext::haystack) it was found in and back into the
     /// level's own match string (see [`LevelContext::unshift`]).
@@ -2084,10 +1825,7 @@ impl QuoteMatch {
             full: map(self.full),
 
             kind: match self.kind {
-                // A reopening match is built in the level's own coordinates
-                // ([`reopening_matches`]), never found in a haystack, so it has
-                // nothing to map and passes through with the escape.
-                kind @ (QuoteMatchKind::Unescape | QuoteMatchKind::Reopen { .. }) => kind,
+                QuoteMatchKind::Unescape => QuoteMatchKind::Unescape,
 
                 QuoteMatchKind::Wrap {
                     keep_literal,
@@ -2139,193 +1877,145 @@ pub(crate) enum QuoteMatchKind {
         variant: StyleVariant,
         form: SpanForm,
     },
+}
 
-    /// A match that opened *inside* the level's span at node index `host`
-    /// and closes at this level (see [`reopening_matches`]): `full` runs from
-    /// the host's own placeholder to the end of the closing delimiter. The
-    /// host's children already hold the new span; the host itself is
-    /// extended over `body`, the level's own nodes between the host and the
-    /// closing delimiter, which is dropped.
-    Reopen {
-        host: usize,
-        body: std::ops::Range<usize>,
-    },
+impl QuoteMatchKind {
+    /// The same construct closing on the delimiter at `end`, which is
+    /// `close_len` long.
+    fn closing_at(mut self, end: usize, close_len: usize) -> Self {
+        if let Self::Wrap {
+            body, construct, ..
+        } = &mut self
+        {
+            body.end = end;
+            construct.end = end + close_len;
+        }
+
+        self
+    }
 }
 
 /// Drives `sub` over the match string `haystack`, left to right, returning
 /// every match its pattern makes there.
 pub(crate) fn find_matches(sub: &QuoteSub, haystack: &str) -> Vec<QuoteMatch> {
-    MatchScan::new(sub, haystack).collect()
-}
+    let mut matches = Vec::new();
 
-/// [`find_matches`] as an iterator: the same left-to-right candidate scan,
-/// yielding one match at a time so that a caller can also
-/// [`restart_at`](Self::restart_at) a later position — which
-/// [`reopening_matches`] does when a match it builds across a span's own end
-/// consumes text this scan had already matched in.
-struct MatchScan<'a> {
-    sub: &'a QuoteSub,
-    haystack: &'a str,
-    close: &'static [u8],
+    let delim = candidate_needle(sub.variant, sub.form);
+    let close = closing_needle(sub.variant, sub.form);
 
-    /// One searcher for the whole scan rather than one per hop:
-    /// `memmem::find` builds a fresh searcher on every call, which over a
-    /// long run of candidates costs as much as the searches themselves.
-    delim_finder: memchr::memmem::Finder<'static>,
+    let bytes = haystack.as_bytes();
+    let mut at = 0usize;
 
-    /// Where the next match may start: no match starts before it.
-    at: usize,
+    // The last position known to hold a closing delimiter a match could
+    // end on ([`next_closer`]). Candidates are visited in ascending
+    // order, so the closer search only ever moves forward, and the whole
+    // scan costs one pass over the haystack however many candidates
+    // consult it.
+    let mut closer: Option<usize> = None;
 
-    /// The last position known to hold a closing delimiter a match could
-    /// end on ([`next_closer`]). Candidates are visited in ascending
-    /// order, so the closer search only ever moves forward, and the whole
-    /// scan costs one pass over the haystack however many candidates
-    /// consult it.
-    closer: Option<usize>,
+    // The bracket positions [`candidate_starts`] reads, maintained
+    // incrementally for the same reason.
+    let mut brackets = BracketTracker::default();
 
-    /// The bracket positions [`candidate_starts`] reads, maintained
-    /// incrementally for the same reason.
-    brackets: BracketTracker,
-}
+    // The candidate scan. Every match of a quote pattern contains its
+    // whole opening delimiter — so instead of handing the whole haystack
+    // to an unanchored search that spends most of its time sweeping text
+    // between constructs, hop between occurrences of that delimiter with
+    // `memmem` and run the pattern **anchored** at each position a match
+    // containing that occurrence could start at ([`candidate_starts`]).
+    // An anchored attempt either matches exactly there or fails within a
+    // few bytes; the gaps are never swept by the regex engine at all.
+    //
+    // Left-to-right order is preserved: candidates are visited in
+    // position order, each candidate's possible starts are tried in
+    // ascending order, and `candidate_starts` enumerates every start a
+    // match could structurally have — including one whose attribute list
+    // *contains* this candidate's bytes, which is the one way a match can
+    // begin well before the delimiter that anchors it.
+    // One searcher for the whole scan rather than one per hop:
+    // `memmem::find` builds a fresh searcher on every call, which over a
+    // long run of candidates costs as much as the searches themselves.
+    let delim_finder = memchr::memmem::Finder::new(delim);
 
-impl<'a> MatchScan<'a> {
-    fn new(sub: &'a QuoteSub, haystack: &'a str) -> Self {
-        Self {
-            sub,
-            haystack,
-            close: closing_needle(sub.variant, sub.form),
-            delim_finder: memchr::memmem::Finder::new(candidate_needle(sub.variant, sub.form)),
-            at: 0,
-            closer: None,
-            brackets: BracketTracker::default(),
-        }
-    }
-
-    /// Resumes the scan at `at`, as if every match it found so far had ended
-    /// there: nothing starts before `at` from here on, which is what
-    /// Asciidoctor's own `gsub` does after a replacement.
-    ///
-    /// `at` may lie *behind* where the scan had got to. The bracket tracker
-    /// starts over from `at` with no brackets known, which is exact rather
-    /// than a loss: a bracket before `at` only ever yields a start before
-    /// `at` ([`candidate_starts`]), and such a start is skipped anyway.
-    fn restart_at(&mut self, at: usize) {
-        self.at = at;
-        self.closer = None;
-        self.brackets = BracketTracker {
-            pos: at,
-            ..BracketTracker::default()
+    'candidates: while at < haystack.len() {
+        let Some(found) = delim_finder.find(bytes.get(at..).unwrap_or_default()) else {
+            break;
         };
-    }
-}
 
-impl Iterator for MatchScan<'_> {
-    type Item = QuoteMatch;
+        let d = at + found;
 
-    fn next(&mut self) -> Option<QuoteMatch> {
-        let sub = self.sub;
-        let haystack = self.haystack;
-        let bytes = haystack.as_bytes();
-        let delim_len = self.delim_finder.needle().len();
+        // Every match reachable from this candidate opens at `d` or
+        // later and has a non-empty body, so it closes on a delimiter at
+        // or beyond `min`. With no such delimiter left, neither this
+        // candidate nor any later one can match — and without this
+        // check each of them would hand the engine an attempt that
+        // sweeps the lazy body to the end of the haystack before
+        // failing, which is quadratic over a run of unclosed openers
+        // (`*a *a *a …`).
+        let min = d + delim.len() + 1;
 
-        // The candidate scan. Every match of a quote pattern contains its
-        // whole opening delimiter — so instead of handing the whole haystack
-        // to an unanchored search that spends most of its time sweeping text
-        // between constructs, hop between occurrences of that delimiter with
-        // `memmem` and run the pattern **anchored** at each position a match
-        // containing that occurrence could start at ([`candidate_starts`]).
-        // An anchored attempt either matches exactly there or fails within a
-        // few bytes; the gaps are never swept by the regex engine at all.
-        //
-        // Left-to-right order is preserved: candidates are visited in
-        // position order, each candidate's possible starts are tried in
-        // ascending order, and `candidate_starts` enumerates every start a
-        // match could structurally have — including one whose attribute list
-        // *contains* this candidate's bytes, which is the one way a match can
-        // begin well before the delimiter that anchors it.
-        while self.at < haystack.len() {
-            let found = self
-                .delim_finder
-                .find(bytes.get(self.at..).unwrap_or_default())?;
+        if closer.is_none_or(|c| c < min) {
+            closer = next_closer(sub, haystack, close, min);
 
-            let d = self.at + found;
-
-            // Every match reachable from this candidate opens at `d` or
-            // later and has a non-empty body, so it closes on a delimiter at
-            // or beyond `min`. With no such delimiter left, neither this
-            // candidate nor any later one can match — and without this
-            // check each of them would hand the engine an attempt that
-            // sweeps the lazy body to the end of the haystack before
-            // failing, which is quadratic over a run of unclosed openers
-            // (`*a *a *a …`).
-            let min = d + delim_len + 1;
-
-            if self.closer.is_none_or(|c| c < min) {
-                self.closer = next_closer(sub, haystack, self.close, min);
-
-                if self.closer.is_none() {
-                    // Nothing can match from here on; park the scan at the
-                    // end so a further call answers at once.
-                    self.at = haystack.len();
-                    return None;
-                }
+            if closer.is_none() {
+                break;
             }
-
-            let mut starts = [0usize; 6];
-            let count = candidate_starts(haystack, d, &mut starts, &mut self.brackets);
-
-            for &start in starts.get(..count).unwrap_or_default() {
-                if start < self.at {
-                    continue;
-                }
-
-                let input = regex_automata::Input::new(haystack)
-                    .anchored(regex_automata::Anchored::Yes)
-                    .range(start..);
-
-                // Bounds only: the groups are derived from the span below,
-                // so the capture-resolving engine never runs on the hot path.
-                let Some(found) = sub.pattern.search(&input) else {
-                    continue;
-                };
-
-                // A character the pattern consumed only to inspect it (the
-                // stand-in for a look-ahead) is not part of the match.
-                let mut whole = found.range();
-                whole.end -=
-                    trailing_context_len(sub, haystack.get(whole.clone()).unwrap_or_default());
-
-                // The span's own decomposition, with the capture engine as
-                // the cold fallback for a span it cannot decompose; a match
-                // neither can read (possible only for a synthetic pattern
-                // whose body group can sit out a match — no shared quote
-                // pattern's can) is skipped rather than mis-shaped.
-                let Some(groups) = derive_groups(sub, haystack, whole.clone())
-                    .or_else(|| derive_via_captures(sub, haystack, start))
-                else {
-                    continue;
-                };
-
-                // Every accepted match extends past `d` (its own delimiter
-                // sits at or beyond it), so the cursor always advances; `max`
-                // spells the guarantee out rather than trusting it.
-                self.at = whole.end.max(self.at + 1);
-
-                return Some(QuoteMatch {
-                    full: whole.clone(),
-                    kind: classify_match(sub, haystack, &whole, &groups)
-                        .unwrap_or(QuoteMatchKind::Unescape),
-                });
-            }
-
-            // No match can start at any position this candidate allows; move
-            // to the next occurrence of the delimiter (which may overlap this
-            // one from `d + 1` on — `***` holds two occurrences of `**`).
-            self.at = d + 1;
         }
 
-        None
+        let mut starts = [0usize; 6];
+        let count = candidate_starts(haystack, d, &mut starts, &mut brackets);
+
+        for &start in starts.get(..count).unwrap_or_default() {
+            if start < at {
+                continue;
+            }
+
+            let input = regex_automata::Input::new(haystack)
+                .anchored(regex_automata::Anchored::Yes)
+                .range(start..);
+
+            // Bounds only: the groups are derived from the span below,
+            // so the capture-resolving engine never runs on the hot path.
+            let Some(found) = sub.pattern.search(&input) else {
+                continue;
+            };
+
+            // A character the pattern consumed only to inspect it (the
+            // stand-in for a look-ahead) is not part of the match.
+            let mut whole = found.range();
+            whole.end -= trailing_context_len(sub, haystack.get(whole.clone()).unwrap_or_default());
+
+            // The span's own decomposition, with the capture engine as
+            // the cold fallback for a span it cannot decompose; a match
+            // neither can read (possible only for a synthetic pattern
+            // whose body group can sit out a match — no shared quote
+            // pattern's can) is skipped rather than mis-shaped.
+            let Some(groups) = derive_groups(sub, haystack, whole.clone())
+                .or_else(|| derive_via_captures(sub, haystack, start))
+            else {
+                continue;
+            };
+
+            matches.push(QuoteMatch {
+                full: whole.clone(),
+                kind: classify_match(sub, haystack, &whole, &groups)
+                    .unwrap_or(QuoteMatchKind::Unescape),
+            });
+
+            // Every accepted match extends past `d` (its own delimiter
+            // sits at or beyond it), so the cursor always advances; `max`
+            // spells the guarantee out rather than trusting it.
+            at = whole.end.max(at + 1);
+            continue 'candidates;
+        }
+
+        // No match can start at any position this candidate allows; move
+        // to the next occurrence of the delimiter (which may overlap this
+        // one from `d + 1` on — `***` holds two occurrences of `**`).
+        at = d + 1;
     }
+
+    matches
 }
 
 /// How many bytes at the end of `matched` (a match of `sub`'s pattern) are
@@ -2917,35 +2607,17 @@ fn rebuild_level<'src>(
 
                 let location = source_slice_at(pieces, construct.clone(), &mut root);
 
-                let (id, roles, attrs) = match attrlist {
-                    Some(range) => quote_attributes(s, range.clone(), pieces, &mut root, parser),
-
-                    None => (None, Vec::new(), Attrlist::empty(location.slice(0..0))),
-                };
-
-                out.push(InlineNode::Styled(Box::new(Styled {
-                    variant: *variant,
-                    form: *form,
-                    id,
-                    roles,
-                    attrs,
-                    children,
-                    passthrough: None,
+                let mut span = new_span(
+                    (*variant, *form),
                     location,
-                })));
-            }
+                    (s, pieces),
+                    attrlist.clone(),
+                    &mut root,
+                    parser,
+                );
 
-            QuoteMatchKind::Reopen { host, body } => {
-                emit_range_from(&mut supply, pieces, cursor..m.full.start, &mut out);
-
-                // The host is the opaque piece `full` starts on, so the gap
-                // just emitted stopped short of it and it is still in the
-                // supply; it moves into its own extended self.
-                if let Some(InlineNode::Styled(mut styled)) = supply.whole(*host) {
-                    emit_range_from(&mut supply, pieces, body.clone(), &mut styled.children);
-                    styled.location = source_slice_at(pieces, m.full.clone(), &mut root);
-                    out.push(InlineNode::Styled(styled));
-                }
+                span.children = children;
+                out.push(InlineNode::Styled(Box::new(span)));
             }
         }
 
@@ -2958,6 +2630,34 @@ fn rebuild_level<'src>(
     }
 
     out
+}
+
+/// The span that a match builds, without its children: `attrlist` is the
+/// match's own range of the match string `s`, whose pieces are `pieces`, and
+/// `root` slices the content it maps back to.
+fn new_span<'src>(
+    (variant, form): (StyleVariant, SpanForm),
+    location: Span<'src>,
+    (s, pieces): (&str, &[Piece]),
+    attrlist: Option<Range<usize>>,
+    root: &mut SpanCursor<'src>,
+    parser: &Parser,
+) -> Styled<'src> {
+    let (id, roles, attrs) = match attrlist {
+        Some(range) => quote_attributes(s, range, pieces, root, parser),
+        None => (None, Vec::new(), Attrlist::empty(location.slice(0..0))),
+    };
+
+    Styled {
+        variant,
+        form,
+        id,
+        roles,
+        attrs,
+        children: Vec::new(),
+        passthrough: None,
+        location,
+    }
 }
 
 /// Parses an **attributed quote's** attribute list out of the level's own
@@ -3853,6 +3553,8 @@ mod tests {
     #![allow(clippy::indexing_slicing)]
     #![allow(clippy::panic)]
     #![allow(clippy::unwrap_used)]
+
+    use std::ops::Range;
 
     use super::{
         super::test_support::{
@@ -7266,11 +6968,11 @@ mod tests {
 
     #[test]
     fn a_reopening_span_with_a_different_closing_tag_is_a_documented_divergence() {
-        // Where the span opening inside the first one closes with a different
-        // tag, Asciidoctor 2.0.26's markup is mis-nested and no tree can hold
-        // it, so the match is not made and the inner delimiters stay literal:
-        // the same boundary `crossed_delimiters_are_a_documented_divergence`
-        // draws. Each pair is Asciidoctor's rendering and the builder's.
+        // Where a match would open or close inside a span with a different tag,
+        // Asciidoctor 2.0.26's markup is mis-nested and no tree can hold it, so
+        // the match is not made and the inner delimiters stay literal: the same
+        // boundary `crossed_delimiters_are_a_documented_divergence` draws. Each
+        // pair is Asciidoctor's rendering and the builder's.
         for (source, asciidoctor, ours) in [
             (
                 "**_a** b_",
@@ -7287,6 +6989,41 @@ mod tests {
                 "<mark><span class=\"r\">x</mark></span>",
                 "<mark>[.r]#x</mark>#",
             ),
+            (
+                "[.r]#a ##b# c## d#",
+                "<span class=\"r\">a <mark>b</span> c</mark> d#",
+                "<span class=\"r\">a <mark>b# c</mark> d</span>",
+            ),
+            (
+                "[.r]#a ##b# c##",
+                "<span class=\"r\">a <mark>b</span> c</mark>",
+                "[.r]#a <mark>b# c</mark>",
+            ),
+            (
+                "#a [.r]##b# c## d#",
+                "<mark>a <span class=\"r\">b</mark> c</span> d#",
+                "<mark>a <span class=\"r\">b# c</span> d</mark>",
+            ),
+            (
+                "#a [.r]##b# c##",
+                "<mark>a <span class=\"r\">b</mark> c</span>",
+                "#a <span class=\"r\">b# c</span>",
+            ),
+            (
+                "[.r]##a #b## c [.s]##d# e##",
+                "<span class=\"r\">a <mark>b</span> c <span class=\"s\">d</mark> e</span>",
+                "<span class=\"r\">a #b</span> c <span class=\"s\">d# e</span>",
+            ),
+            (
+                "*x _y* z_",
+                "<strong>x <em>y</strong> z</em>",
+                "<strong>x _y</strong> z_",
+            ),
+            (
+                "*a __b* c__",
+                "<strong>a <em>b</strong> c</em>",
+                "<strong>a __b</strong> c__",
+            ),
         ] {
             let folded = fold_html(&build_src(Span::new(source)), &HtmlInlineRenderer::new());
 
@@ -7296,31 +7033,280 @@ mod tests {
     }
 
     #[test]
-    fn a_span_reopened_across_a_sibling_or_from_before_it_is_a_documented_divergence() {
-        // Two neighbours of the reopening shape that stay as they were. A
-        // match closing *inside* a later span (`*****x*****`, whose two empty
-        // unconstrained spans hide the closing `*`), and the mirror image, a
-        // match opening before a span and closing inside it (`*a **b* c**`),
-        // are both well-nested in Asciidoctor 2.0.26's output too, but the
-        // builder matches a level with each span as one placeholder and never
-        // finds them. Each pair is Asciidoctor's rendering and the builder's.
-        for (source, asciidoctor, ours) in [
+    fn a_constrained_span_closes_inside_a_later_same_tag_span_issue_1771() {
+        // A constrained match can also close inside an unconstrained span that
+        // starts after it opened: from the level around that span
+        // (`*a **b* c**`), or from inside an earlier one (`*****x*****`). The
+        // span it closes in then ends there, and that span's own closing tag
+        // ends the new one. Each expectation is Asciidoctor 2.0.26's own
+        // rendering.
+        for (source, expected) in [
             (
                 "*****x*****",
                 "<strong><strong></strong>x<strong></strong></strong>",
-                "<strong>*</strong>x<strong>*</strong>",
+            ),
+            ("_____x_____", "<em><em></em>x<em></em></em>"),
+            ("`````x`````", "<code><code></code>x<code></code></code>"),
+            ("#####x#####", "<mark><mark></mark>x<mark></mark></mark>"),
+            ("*a **b* c**", "<strong>a <strong>b</strong> c</strong>"),
+            ("_a __b_ c__", "<em>a <em>b</em> c</em>"),
+            ("`a ``b` c``", "<code>a <code>b</code> c</code>"),
+            ("#a ##b# c##", "<mark>a <mark>b</mark> c</mark>"),
+            (
+                "**a *b** c **d* e**",
+                "<strong>a <strong>b</strong> c <strong>d</strong> e</strong>",
             ),
             (
-                "*a **b* c**",
-                "<strong>a <strong>b</strong> c</strong>",
-                "*a <strong>b* c</strong>",
+                "*a **b* c *d** e*",
+                "<strong>a <strong>b</strong> c <strong>d</strong> e</strong>",
             ),
-            ("_a __b_ c__", "<em>a <em>b</em> c</em>", "_a <em>b_ c</em>"),
+            (
+                "*a **b* c *d** e **f* g**",
+                "<strong>a <strong>b</strong> c <strong>d</strong> e <strong>f</strong> g</strong>",
+            ),
+            (
+                "*a **b *c* d** e*",
+                "<strong>a <strong>b *c</strong> d</strong> e*",
+            ),
+            (
+                "*a **b *c** d*",
+                "<strong>a <strong>b *c</strong> d</strong>",
+            ),
+            (
+                "*a **b* c** d*",
+                "<strong>a <strong>b</strong> c</strong> d*",
+            ),
+            (
+                "x *a **b* c** y",
+                "x <strong>a <strong>b</strong> c</strong> y",
+            ),
+            (
+                "*a **b*c d** e*",
+                "<strong>a <strong>b*c d</strong> e</strong>",
+            ),
+            ("*a **b*", "<strong>a **b</strong>"),
+            ("*a* **b* c**", "<strong>a</strong> <strong>b* c</strong>"),
+            (
+                "**\\*a** **b* c**",
+                "<strong>*a</strong> <strong>b* c</strong>",
+            ),
+            ("\\*a **b* c**", "*a <strong>b* c</strong>"),
+            (
+                "\\[.r]*a **b* c**",
+                "[.r]<strong>a <strong>b</strong> c</strong>",
+            ),
+            (
+                "[.r]*a **b* c**",
+                "<strong class=\"r\">a <strong>b</strong> c</strong>",
+            ),
+            (
+                "*a [.r]**b* c**",
+                "<strong>a <strong class=\"r\">b</strong> c</strong>",
+            ),
+            (
+                "[#i.r]*a [.s]**b* c**",
+                "<strong id=\"i\" class=\"r\">a <strong class=\"s\">b</strong> c</strong>",
+            ),
+            (
+                "[.r]_a [.s]__b_ c__",
+                "<em class=\"r\">a <em class=\"s\">b</em> c</em>",
+            ),
+            (
+                "[.r]`a [.s]``b` c``",
+                "<code class=\"r\">a <code class=\"s\">b</code> c</code>",
+            ),
+            (
+                "[.r]#a [.s]##b# c##",
+                "<span class=\"r\">a <span class=\"s\">b</span> c</span>",
+            ),
+            (
+                "[.r]**a *b** c [.s]**d* e**",
+                "<strong class=\"r\">a <strong>b</strong> c <strong class=\"s\">d</strong> e</strong>",
+            ),
+            (
+                "[.r]**a [.t]*b** c [.s]**d* e**",
+                "<strong class=\"r\">a <strong class=\"t\">b</strong> c <strong class=\"s\">d</strong> e</strong>",
+            ),
+            (
+                "[.r]##a [.t]#b## c [.s]##d# e##",
+                "<span class=\"r\">a <span class=\"t\">b</span> c <span class=\"s\">d</span> e</span>",
+            ),
+            (
+                "**a [.t]*b** c **d* e**",
+                "<strong>a <strong class=\"t\">b</strong> c <strong>d</strong> e</strong>",
+            ),
+            (
+                "*a **b* c [.r]*d** e*",
+                "<strong>a <strong>b</strong> c <strong class=\"r\">d</strong> e</strong>",
+            ),
+            ("*a\n**b* c**", "<strong>a\n<strong>b</strong> c</strong>"),
+            (
+                "*a __b__ **c* d**",
+                "<strong>a <em>b</em> <strong>c</strong> d</strong>",
+            ),
+            (
+                "*a **_b_* c**",
+                "<strong>a <strong><em>b</em></strong> c</strong>",
+            ),
+            ("_*a **b* c**_", "<em>*a <strong>b* c</strong></em>"),
+            (
+                "\"`*a **b* c**`\"",
+                "&#8220;<strong>a <strong>b</strong> c</strong>&#8221;",
+            ),
+            ("[#i]#a ## b #c ## d", "[#i]#a <mark> b #c </mark> d"),
+        ] {
+            let nodes = build_src(Span::new(source));
+
+            assert_eq!(
+                fold_html(&nodes, &HtmlInlineRenderer::new()),
+                expected,
+                "{source:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn an_attribute_list_holding_part_of_a_same_tag_span_is_a_documented_divergence() {
+        // Asciidoctor reads the first span's tags as part of the attribute
+        // list. As with any other opaque piece there (see
+        // `an_attribute_list_crossing_an_opaque_piece_is_a_documented_divergence`),
+        // the list is left as text, and what follows it is not made a span if
+        // the list holds the whole first span.
+        for (source, ours) in [
+            (
+                "[a **b *c* d** e]*x* *y*",
+                "[a <strong>b <strong>c</strong> d</strong> e]*x* <strong>y</strong>",
+            ),
+            (
+                "[a **b]*c* d**",
+                "[a <strong>b]<strong>c</strong> d</strong>",
+            ),
         ] {
             let folded = fold_html(&build_src(Span::new(source)), &HtmlInlineRenderer::new());
-
-            assert_ne!(folded, asciidoctor, "{source:?}");
             assert_eq!(folded, ours, "{source:?}");
+        }
+    }
+
+    #[test]
+    fn a_span_without_tags_does_not_close_inside_a_later_span() {
+        // An attribute list that gives neither a role nor an id leaves the
+        // `mark` rule's span without tags, so it cannot trade closing tags
+        // with a `<mark>`: it closes after that span or not at all.
+        for (source, ours) in [
+            ("[,x=1]#a ##b# c## d#", "a <mark>b# c</mark> d"),
+            ("[,x=1]#a ##b# c##", "[,x=1]#a <mark>b# c</mark>"),
+        ] {
+            let folded = fold_html(&build_src(Span::new(source)), &HtmlInlineRenderer::new());
+            assert_eq!(folded, ours, "{source:?}");
+        }
+    }
+
+    #[test]
+    fn a_span_closing_inside_a_later_one_has_honest_locations() {
+        fn outline(nodes: &[InlineNode<'_>], depth: usize, out: &mut Vec<String>) {
+            for node in nodes {
+                let span = node.span();
+                let (line, col) = (span.line(), span.col());
+
+                out.push(format!("{depth} {line}:{col} {}", span.data()));
+
+                if let InlineNode::Styled(styled) = node {
+                    outline(&styled.children, depth + 1, out);
+                }
+            }
+        }
+
+        // The outermost span covers everything up to the delimiter that ends
+        // it. A span inside it that another span's delimiter ends covers its
+        // own opening delimiter and its children.
+        for (source, expected) in [
+            (
+                "x *a\n[.s]**b* c** y",
+                &[
+                    "0 1:1 x ",
+                    "0 1:3 *a\n[.s]**b* c**",
+                    "1 1:4 a\n",
+                    "1 2:1 [.s]**b",
+                    "2 2:7 b",
+                    "1 2:9  c",
+                    "0 2:13  y",
+                ][..],
+            ),
+            (
+                "*****x*****",
+                &["0 1:1 *****x*****", "1 1:3 *", "1 1:6 x", "1 1:7 **"][..],
+            ),
+            (
+                "*a **b* c [.r]*d** e*",
+                &[
+                    "0 1:1 *a **b* c [.r]*d** e*",
+                    "1 1:2 a ",
+                    "1 1:4 **b",
+                    "2 1:6 b",
+                    "1 1:8  c ",
+                    "1 1:11 [.r]*d",
+                    "2 1:16 d",
+                    "1 1:19  e",
+                ][..],
+            ),
+            // The outer `<mark>` cannot close in the `<span>`, so nothing here
+            // crosses and every span keeps both of its delimiters.
+            (
+                "#a [.r]##b #c# d## e#",
+                &[
+                    "0 1:1 #a [.r]##b #c# d## e#",
+                    "1 1:2 a ",
+                    "1 1:4 [.r]##b #c# d##",
+                    "2 1:10 b ",
+                    "2 1:12 #c#",
+                    "3 1:13 c",
+                    "2 1:15  d",
+                    "1 1:19  e",
+                ][..],
+            ),
+        ] {
+            let root = Span::new(source);
+            let nodes = build_src(root);
+            let mut actual = vec![];
+            outline(&nodes, 0, &mut actual);
+            assert_eq!(actual, expected, "{source:?}");
+            super::super::test_support::assert_locations_slice_directly(&nodes, root, source);
+        }
+    }
+
+    #[test]
+    fn crossing_spans_keep_every_node_inside_its_parent() {
+        // Every short run of these pieces, most of which cross some spans:
+        // each node lies inside its parent and after its previous sibling.
+        fn assert_nested(nodes: &[InlineNode<'_>], parent: Range<usize>, source: &str) {
+            let mut at = parent.start;
+
+            for node in nodes {
+                let start = node.span().byte_offset();
+                let end = start + node.span().data().len();
+
+                assert!(at <= start && end <= parent.end, "{node:?} in {source:?}");
+                at = end;
+
+                if let InlineNode::Styled(styled) = node {
+                    assert_nested(&styled.children, start..end, source);
+                }
+            }
+        }
+
+        let pieces = ["#", "##", "[.r]#", "[.r]##", "a", " "];
+
+        for index in 0..pieces.len().pow(6) {
+            let mut rest = index;
+            let mut source = String::new();
+
+            for _ in 0..6 {
+                source.push_str(pieces[rest % pieces.len()]);
+                rest /= pieces.len();
+            }
+
+            let nodes = build_through_quotes(Span::new(&source));
+            assert_nested(&nodes, 0..source.len(), &source);
         }
     }
 
@@ -7337,7 +7323,19 @@ mod tests {
             tests::linear_time::{assert_roughly_linear, timed_parse},
         };
 
-        for unit in ["***a** b* ", "***a** ", "**\\* a** ", "***a** *b* "] {
+        // The rest close inside a later host: from outside it, from inside an
+        // earlier one, or again and again along a run of hosts.
+        for unit in [
+            "***a** b* ",
+            "***a** ",
+            "**\\* a** ",
+            "***a** *b* ",
+            "*a **b* c** ",
+            "*****x***** ",
+            "*a **b* c *d** e* ",
+            "**a *b** **c* d** ",
+            "[**a *b** ]*x* ",
+        ] {
             assert_roughly_linear(&format!("repeated {unit:?}"), 5_000, |units| {
                 let (doc, time) = timed_parse(&unit.repeat(units));
 
@@ -7350,6 +7348,30 @@ mod tests {
                 // Kept on one line: see
                 // `many_closed_quoted_spans_parse_in_roughly_linear_time`.
                 assert!(html.matches("<strong>").count() >= units, "{unit:?}");
+
+                time
+            });
+        }
+
+        // Openers that pass over every later host, because each one's closing
+        // delimiter is inside a `<span>` that a `<mark>` cannot close in, and
+        // then find nothing or one distant closer. One opener that closes past
+        // all of them leaves each to be matched on its own.
+        for (unit, tail) in [
+            ("#a [.r]##b# c## ", ""),
+            ("#a [.r]##b# c## ", "z#"),
+            ("[.r]##b #c# d## ", "z#"),
+        ] {
+            assert_roughly_linear(&format!("passed-over hosts {unit:?}"), 5_000, |units| {
+                let (doc, time) = timed_parse(&format!("#a {}{tail}", unit.repeat(units)));
+
+                let html = doc
+                    .child_blocks()
+                    .next()
+                    .and_then(|block| block.rendered_content())
+                    .unwrap_or_default();
+
+                assert!(html.matches(r#"<span class="r">"#).count() >= units);
 
                 time
             });
