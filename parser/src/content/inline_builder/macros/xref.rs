@@ -443,6 +443,7 @@ impl<'src> XrefPass<'src, '_> {
                         && !link.roles.iter().any(|role| role.as_ref() == "bare") =>
                 {
                     let mut text_nodes = std::mem::take(&mut link.children);
+                    let mut link = link.clone();
 
                     if self.specials == ComputedSpecials::Escaped {
                         text_nodes = split_shorthand_specials(text_nodes);
@@ -511,20 +512,20 @@ impl<'src> XrefPass<'src, '_> {
                     let mut children = self.finish(text_nodes, text, text_end, depth + 1);
                     children.append(&mut appended);
 
-                    if let Some(InlineNode::Ref(link)) = nodes.get_mut(piece.node_index) {
-                        link.children = children;
+                    link.children = children;
 
-                        if let Some((location, range)) = link_range {
-                            link.location = location;
+                    if let Some((location, range)) = link_range {
+                        link.location = location;
 
-                            extended.push(MacroMatch {
-                                full: range.clone(),
-                                kind: MacroMatchKind::Node {
-                                    consumed: range,
-                                    node: Box::new(InlineNode::Ref(link.clone())),
-                                },
-                            });
-                        }
+                        extended.push(MacroMatch {
+                            full: range.clone(),
+                            kind: MacroMatchKind::Node {
+                                consumed: range,
+                                node: Box::new(InlineNode::Ref(link)),
+                            },
+                        });
+                    } else if let Some(node) = nodes.get_mut(piece.node_index) {
+                        *node = InlineNode::Ref(link);
                     }
                 }
 
