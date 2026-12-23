@@ -154,6 +154,15 @@ impl<'src> ElementAttribute<'src> {
         }
     }
 
+    /// Parses the entry of the attribute list `source_text` that starts at byte
+    /// `start_index`, returning it with the byte offset just past it and the
+    /// kinds of any warnings.
+    ///
+    /// The caller parses a list by calling this once for each entry, so this
+    /// must not scan the text before `start_index`: doing so would make a long
+    /// list cost quadratic time. That is why it slices the text directly
+    /// rather than with [`Span::discard`], which reads everything it skips to
+    /// find the line and column. Nothing here needs either.
     pub(crate) fn parse(
         source_text: &CowStr<'src>,
         start_index: usize,
@@ -164,8 +173,9 @@ impl<'src> ElementAttribute<'src> {
         let mut warnings: Vec<WarningKind> = vec![];
 
         let (name, value, shorthand_item_indices, value_is_quoted, value_content, offset) = {
-            let mut source = Span::new(source_text.as_ref());
-            source = source.discard(start_index);
+            // Offsets in this span (and those split from it) are relative to
+            // `start_index`.
+            let mut source = Span::new(source_text.get(start_index..).unwrap_or_default());
 
             // Skip any leading, non-semantic whitespace before this entry
             // (Asciidoctor's `skip_blank`). Name detection has to run first, so
@@ -229,7 +239,7 @@ impl<'src> ElementAttribute<'src> {
             };
 
             let after = value.after;
-            let mut value = cowstr_from_source_and_span(source_text, &value.item);
+            let mut value = cowstr_from_source_and_span(source_text, start_index, &value.item);
             let mut value_content: Option<Arc<OwnedContent>> = None;
 
             if value_is_quoted && let Some(first) = first_char {
@@ -264,7 +274,8 @@ impl<'src> ElementAttribute<'src> {
                 vec![]
             };
 
-            let name = name.map(|name| cowstr_from_source_and_span(source_text, &name));
+            let name =
+                name.map(|name| cowstr_from_source_and_span(source_text, start_index, &name));
 
             (
                 name,
@@ -272,7 +283,7 @@ impl<'src> ElementAttribute<'src> {
                 shorthand_item_indices,
                 value_is_quoted,
                 value_content,
-                after.byte_offset(),
+                start_index + after.byte_offset(),
             )
         };
 
@@ -1257,13 +1268,17 @@ fn restore_tokens(
 #[derive(Clone, Debug)]
 pub(crate) struct ParseShorthand(pub bool);
 
-fn cowstr_from_source_and_span<'src>(source: &CowStr<'src>, span: &Span<'_>) -> CowStr<'src> {
+/// Returns the text of `span`, whose offset is relative to byte `base` of
+/// `source`, borrowing it from `source` when `source` is itself borrowed.
+fn cowstr_from_source_and_span<'src>(
+    source: &CowStr<'src>,
+    base: usize,
+    span: &Span<'_>,
+) -> CowStr<'src> {
     if let Some(source) = source.as_borrowed() {
-        let borrowed: Span<'src> = Span::new(source)
-            .discard(span.byte_offset())
-            .slice_to(..span.len());
+        let start = base + span.byte_offset();
 
-        CowStr::from(borrowed.data())
+        CowStr::from(source.get(start..start + span.len()).unwrap_or_default())
     } else {
         CowStr::from(span.data().to_string())
     }
