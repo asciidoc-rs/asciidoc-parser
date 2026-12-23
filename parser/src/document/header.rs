@@ -3,8 +3,8 @@ use crate::{
     attributes::{Attrlist, AttrlistContext},
     blocks::metadata::{block_title_text, is_block_attrlist_body},
     content::{
-        Content, SubstitutionGroup, apply_reftext_subs, inline_builder, sanitize_title,
-        substitute_attributes_in_reftext,
+        Content, SubstitutionGroup, SubstitutionStep, apply_reftext_subs, inline_builder,
+        sanitize_title, substitute_attributes_in_reftext,
     },
     document::{
         Attribute, Author, AuthorLine, InterpretedValue, RefType, RevisionLine,
@@ -256,8 +256,8 @@ impl<'src> Header<'src> {
                     author_entry = None;
 
                     if let Some(raw) = attr.item.joined_raw_value()
-                        && let Some(author) =
-                            Author::parse_from_entry(&raw, attr.item.value().as_str(), parser)
+                        && let Some(value) = attr.item.value().as_str()
+                        && let Some(author) = Author::parse_from_entry(&raw, Some(value), parser)
                     {
                         // The reconstructed name replaces the stored `author`
                         // value when the value was partitioned rather than
@@ -276,8 +276,16 @@ impl<'src> Header<'src> {
                             || !raw.contains('<')
                             || author.email().is_none();
 
+                        // The entry's value as it was written, where that is
+                        // plain text: neither a macro, nor a value with
+                        // references in it, which are resolved only once.
+                        let written = (!is_attribute_entry_pass_macro(&raw) && !raw.contains('{'))
+                            .then(|| raw.trim().to_owned());
+
                         author_entry = Some(AuthorEntry {
                             author,
+                            value: value.to_owned(),
+                            raw_value: written,
                             rebuilds_value,
                             email_superseded: false,
                         });
@@ -381,7 +389,23 @@ impl<'src> Header<'src> {
                     // header substitutions applied, as Asciidoctor stores it
                     // (`{doctitle}` keeps `*bold*` as typed); the section
                     // title is the fully substituted one.
-                    let doctitle_attr = doctitle_attribute_value(title_span, parser);
+                    //
+                    // As in Asciidoctor, the attribute already holds the
+                    // title line's text, with its references as they are
+                    // written, when those references are resolved. So one to
+                    // `{doctitle}` resolves to that text: `= T {doctitle}`
+                    // gives `T T {doctitle}`.
+                    if title_span.contains('{') {
+                        let as_written = doctitle_attribute_value(
+                            title_span,
+                            &SubstitutionGroup::Custom(vec![SubstitutionStep::SpecialCharacters]),
+                            parser,
+                        );
+                        parser.assign_doctitle(InterpretedValue::Value(as_written));
+                    }
+
+                    let doctitle_attr =
+                        doctitle_attribute_value(title_span, &SubstitutionGroup::Header, parser);
 
                     // The section title is not built here, but once the
                     // header has been read (see "Finalize the document
@@ -429,7 +453,7 @@ impl<'src> Header<'src> {
                 if let Some(reftext) = metadata.reftext {
                     parser.assign_title_metadata("reftext", reftext);
                 }
-                if !metadata.roles.is_empty() {
+                if metadata.replaces_roles || !metadata.roles.is_empty() {
                     // Fold the role(s) into the `role` document attribute
                     // (space-joined, as Asciidoctor stores
                     // `attributes['role']`) and also retain them on the header
@@ -532,6 +556,8 @@ impl<'src> Header<'src> {
         // title such as `= {firstname}'s Guide` shows the author that an
         // `:author:` entry further down names, and `= By {author}` the name
         // that an `:author:` entry is rebuilt to here.
+        let author_value = author_entry.as_ref().map(AuthorEntry::as_written);
+
         let resolved_authors = resolve_authors(
             author_line.as_ref(),
             implicit_author,
@@ -562,6 +588,8 @@ impl<'src> Header<'src> {
                 authors
             }
         };
+
+        let authors = authors_from_attributes(&authors, author_value, parser);
 
         // Finalize the document (section) title, mirroring Asciidoctor's
         // `parse_document_header` doctitle handling. The `doctitle` attribute
@@ -1009,7 +1037,9 @@ impl<'src> Header<'src> {
     ///
     /// Roles are set with a block attribute line directly above the document
     /// title, using either the shorthand (`[.role]`) or longhand (`[role=…]`)
-    /// syntax; multiple roles combine. The same role(s) are also folded into
+    /// syntax. Shorthand roles combine, on one line or over several, and a
+    /// longhand `role=` replaces the roles from the lines above it, as they do
+    /// for a block. The same role(s) are also folded into
     /// the `role` document attribute (space-joined), so the block accessor and
     /// the document attribute agree. Returns an empty vector when no role was
     /// given.
@@ -1039,6 +1069,32 @@ impl<'src> Header<'src> {
     /// `author_N` (and companion `email_N`, …) document attributes; this
     /// returns the resolved list regardless of which mechanism was used. When
     /// the document has no author information, the slice is empty.
+    ///
+    /// The list agrees with the document attributes as they stand at the end of
+    /// the header, as it does in Asciidoctor: the first author's
+    /// [`name`](Author::name) is the value of the `author` attribute, its
+    /// [`firstname`](Author::firstname) that of `firstname`, and so on, and any
+    /// other author has the values of `author_N`, `firstname_N`, …. So an
+    /// attribute entry that changes one of these attributes shows here too,
+    /// even where it leaves the parts of a name out of step with the name. In
+    ///
+    /// ```asciidoc
+    /// = Title
+    /// :author: Entry Author
+    /// Line Q Author
+    /// ```
+    ///
+    /// the entry above the author line decides `author`, but the line decides
+    /// the name parts, and the author returned has the name `Entry Author` and
+    /// the first name `Line`. For the authors as the author line itself gives
+    /// them, use [`AuthorLine::authors`].
+    ///
+    /// There is one exception: the email in an entry such as `:author: Jane Doe
+    /// <jane@example.com>` is part of the `author` attribute, but not of the
+    /// author's name.
+    ///
+    /// Changes that the document body makes to these attributes are not
+    /// reflected.
     ///
     /// [author line]: https://docs.asciidoctor.org/asciidoc/latest/document/author-line/
     pub fn authors(&self) -> &[Author] {
@@ -1364,6 +1420,14 @@ pub(crate) fn title_marker(line: Span<'_>) -> Option<(char, usize)> {
 /// are resolved (on a scratch parser, so that no `{counter:…}` advances). A
 /// block style is the first positional attribute's leading shorthand token.
 pub(crate) fn metadata_line_block_style_is_discrete(line: Span<'_>) -> Option<bool> {
+    metadata_line_block_style(line).map(|style| style == "discrete" || style == "float")
+}
+
+/// Returns the block style that a bracket-delimited document-metadata `line`
+/// specifies, read structurally as
+/// [`metadata_line_block_style_is_discrete`] describes, or `None` if it
+/// specifies none.
+pub(crate) fn metadata_line_block_style(line: Span<'_>) -> Option<&str> {
     // Drop the enclosing square brackets (the caller has confirmed they are
     // present via [`is_document_metadata_line`]).
     let inner = line.slice(1..line.len() - 1).data();
@@ -1388,8 +1452,7 @@ pub(crate) fn metadata_line_block_style_is_discrete(line: Span<'_>) -> Option<bo
         return None;
     }
 
-    let token = &inner[..token_len];
-    Some(token == "discrete" || token == "float")
+    inner.get(..token_len)
 }
 
 /// Classifies the block style of a document-metadata `line` as
@@ -1423,13 +1486,14 @@ fn resolved_metadata_line_block_style_is_discrete(
 ///
 /// This captures the purely syntactic acceptance rules shared by the lookahead
 /// ([`LeadingRun::scan`]) and the folding step ([`parse_document_metadata`]):
-/// the line must be bracket-delimited and its contents must not be empty. Both
-/// a block attribute list (`[#id]`, `[reftext=…]`, …) and a `[[id]]` /
-/// `[[id,reftext]]` block anchor are accepted, the anchor only when its ID is a
-/// valid XML name (as the block parser requires of any block anchor, and
-/// Asciidoctor's `BlockAnchorRx` of a block anchor above the document title).
-/// An empty `[[]]` anchor is not accepted, nor `[[1a]]`, nor a line whose
-/// contents cannot start an attribute list, such as `[ x]` or `[-x]`.
+/// the line must be bracket-delimited. Both a block attribute list (`[#id]`,
+/// `[reftext=…]`, …) and a `[[id]]` / `[[id,reftext]]` block anchor are
+/// accepted, the anchor only when its ID is a valid XML name (as the block
+/// parser requires of any block anchor, and Asciidoctor's `BlockAnchorRx` of a
+/// block anchor above the document title). The empty forms, `[]` and `[[]]`,
+/// are accepted too, as they are by Asciidoctor's `BlockAttributeListRx` and
+/// `BlockAnchorRx`. Neither `[[1a]]` is, nor a line whose contents cannot start
+/// an attribute list, such as `[ x]` or `[-x]`.
 pub(crate) fn is_document_metadata_line(line: Span<'_>) -> bool {
     if !(line.starts_with('[') && line.ends_with(']')) {
         return false;
@@ -1437,20 +1501,18 @@ pub(crate) fn is_document_metadata_line(line: Span<'_>) -> bool {
 
     let inner = line.slice(1..line.len() - 1);
 
-    if inner.is_empty() {
-        return false;
-    }
-
     // A `[[anchor]]` block anchor is document metadata when it names a valid
-    // anchor; the empty `[[]]` form is not (`inner` would be the two-character
-    // `[]`). Any other line that starts with `[[`, such as an inline anchor at
-    // the start of paragraph text (`[[id]]text[x]`), is not metadata at all:
-    // `[` cannot start an attribute list.
+    // anchor or nothing at all (`[[]]`). Any other line that starts with `[[`,
+    // such as an inline anchor at the start of paragraph text
+    // (`[[id]]text[x]`), is not metadata at all: `[` cannot start an attribute
+    // list.
     if inner.starts_with('[') {
-        return inner.ends_with(']')
-            && split_block_anchor(inner.slice(1..inner.len() - 1))
-                .0
-                .is_xml_name();
+        if !inner.ends_with(']') {
+            return false;
+        }
+
+        let anchor = inner.slice(1..inner.len() - 1);
+        return anchor.is_empty() || split_block_anchor(anchor).0.is_xml_name();
     }
 
     is_block_attrlist_body(inner.data())
@@ -1458,7 +1520,8 @@ pub(crate) fn is_document_metadata_line(line: Span<'_>) -> bool {
 
 /// Splits the text of a `[[id]]` / `[[id,reftext]]` block anchor, the text
 /// *between* its inner brackets, into the ID and the reftext, at the first
-/// comma.
+/// comma. Whitespace around the reftext is not part of it, as in the block
+/// parser.
 ///
 /// A comma in the final position leaves the whole span — trailing comma
 /// included — as the ID, which then fails XML-name validation, matching the
@@ -1467,7 +1530,12 @@ fn split_block_anchor(anchor: Span<'_>) -> (Span<'_>, Option<Span<'_>>) {
     match anchor.position(|c| c == ',') {
         Some(comma) if comma < anchor.len() - 1 => (
             anchor.slice(0..comma),
-            Some(anchor.slice(comma + 1..anchor.len())),
+            Some(
+                anchor
+                    .slice(comma + 1..anchor.len())
+                    .discard_whitespace()
+                    .trim_trailing_whitespace(),
+            ),
         ),
         _ => (anchor, None),
     }
@@ -1482,9 +1550,22 @@ fn split_block_anchor(anchor: Span<'_>) -> (Span<'_>, Option<Span<'_>>) {
 #[derive(Default)]
 struct DocumentMetadata {
     id: Option<String>,
+
+    /// Whether the line is an empty block anchor (`[[]]`), which takes away
+    /// the ID that a line above it gave.
+    clears_id: bool,
+
     separator: Option<String>,
     reftext: Option<String>,
+
+    /// The roles, in the order Asciidoctor gives them (see
+    /// [`Attrlist::block_roles`]).
     roles: Vec<String>,
+
+    /// Whether a formal `role=` attribute is among the sources of
+    /// [`roles`](Self::roles): one replaces the roles from the lines above it,
+    /// with none at all if it is empty.
+    replaces_roles: bool,
 
     /// Whether the line's block style is `discrete` or `float`, `None` when it
     /// has none (as [`metadata_line_block_style_is_discrete`] reports it, but
@@ -1500,9 +1581,10 @@ impl DocumentMetadata {
     /// Adds the metadata of a later line of the run to this. As in the
     /// attributes that Asciidoctor's `parse_block_metadata_lines` collects, the
     /// later line's `id`, `separator` and `reftext` replace those above it.
-    /// Its roles add to theirs (see #821).
+    /// So does its formal `role=` attribute, while its shorthand roles
+    /// (`[.role]`) add to those above it (see #821), as they do for a block.
     fn absorb(&mut self, later: Self) {
-        if later.id.is_some() {
+        if later.id.is_some() || later.clears_id {
             self.id = later.id;
         }
         if later.separator.is_some() {
@@ -1510,6 +1592,10 @@ impl DocumentMetadata {
         }
         if later.reftext.is_some() {
             self.reftext = later.reftext;
+        }
+        if later.replaces_roles {
+            self.roles.clear();
+            self.replaces_roles = true;
         }
         self.roles.extend(later.roles);
     }
@@ -1537,8 +1623,20 @@ fn parse_document_metadata<'src>(
     // A `[[id]]` / `[[id,reftext]]` block anchor still has its inner brackets
     // (`is_document_metadata_line` has checked the closing one, and the ID).
     if inner.starts_with('[') {
-        let metadata = parse_document_metadata_anchor(inner.slice(1..inner.len() - 1), parser);
-        return (metadata, vec![]);
+        let anchor = inner.slice(1..inner.len() - 1);
+
+        // An empty one names nothing, which the block parser warns about too.
+        // In Asciidoctor it sets the `id` to nil.
+        if anchor.is_empty() {
+            let metadata = DocumentMetadata {
+                clears_id: true,
+                ..DocumentMetadata::default()
+            };
+            let warning = Warning::new(anchor, WarningKind::EmptyBlockAnchorName);
+            return (metadata, vec![warning]);
+        }
+
+        return (parse_document_metadata_anchor(anchor, parser), vec![]);
     }
 
     let MatchAndWarnings {
@@ -1551,13 +1649,19 @@ fn parse_document_metadata<'src>(
 
     let metadata = DocumentMetadata {
         id: attrlist.id().map(str::to_string),
+        clears_id: false,
         separator: attrlist
             .named_attribute("separator")
             .map(|attr| attr.value().to_string()),
         reftext: attrlist
             .named_attribute("reftext")
             .map(|attr| attr.value().to_string()),
-        roles: attrlist.roles().iter().map(|r| r.to_string()).collect(),
+        roles: attrlist
+            .block_roles()
+            .iter()
+            .map(|r| r.to_string())
+            .collect(),
+        replaces_roles: attrlist.named_attribute("role").is_some(),
         block_style_is_discrete: attrlist
             .block_style()
             .map(|style| style == "discrete" || style == "float"),
@@ -1580,10 +1684,12 @@ fn parse_document_metadata_anchor(anchor: Span<'_>, parser: &Parser) -> Document
 
     DocumentMetadata {
         id: Some(id.data().to_string()),
+        clears_id: false,
         separator: None,
         reftext: reftext
             .map(|reftext| substitute_attributes_in_reftext(reftext, parser).to_string()),
         roles: vec![],
+        replaces_roles: false,
         block_style_is_discrete: None,
     }
 }
@@ -1643,6 +1749,12 @@ enum HeaderPart {
 struct AuthorEntry {
     author: Author,
 
+    /// The value the entry gives the `author` attribute.
+    value: String,
+
+    /// The entry's value as it was written, if that is plain text.
+    raw_value: Option<String>,
+
     /// Whether the name rebuilt from the author's name parts replaces the
     /// entry's own value as the `author` attribute (see the header parse
     /// loop).
@@ -1652,6 +1764,42 @@ struct AuthorEntry {
     /// the `email` attribute from the email in the entry's own value (as in
     /// `:author: Jane Doe <jane@example.com>`).
     email_superseded: bool,
+}
+
+impl AuthorEntry {
+    /// The entry's value as it was written, for the case where it is still
+    /// what the `author` attribute holds when the header ends (see
+    /// [`authors_from_attributes`]).
+    fn as_written(&self) -> AuthorValue {
+        let value = self.value.clone();
+
+        // An email in the value is not part of the author's name.
+        let (name, raw_name) = if self.author.email().is_none() {
+            (
+                value.clone(),
+                self.raw_value.clone().unwrap_or_else(|| value.clone()),
+            )
+        } else {
+            (
+                self.author.name().to_owned(),
+                self.author.raw_name().to_owned(),
+            )
+        };
+
+        AuthorValue {
+            value,
+            name,
+            raw_name,
+        }
+    }
+}
+
+/// The value an `:author:` entry gives the `author` attribute, and the name it
+/// stands for.
+struct AuthorValue {
+    value: String,
+    name: String,
+    raw_name: String,
 }
 
 /// Assigns the attributes derived from the header's `:author:` entry — the
@@ -1687,6 +1835,7 @@ fn assign_author_entry(
         author,
         rebuilds_value,
         email_superseded,
+        ..
     } = author_entry;
 
     let keeps_authorinitials =
@@ -1937,6 +2086,8 @@ fn resolve_authors(
             author_entry.or_else(|| {
                 Author::parse_attribute_value(&current).map(|author| AuthorEntry {
                     author,
+                    value: current.clone(),
+                    raw_value: None,
                     rebuilds_value: true,
                     email_superseded: false,
                 })
@@ -1988,6 +2139,46 @@ fn resolve_authors(
     }
 
     ResolvedAuthors::Attributes(authors)
+}
+
+/// Returns the document's authors as its attributes describe them once the
+/// header has been read. `authors` are the ones [`resolve_authors`] settled
+/// on, which decide how many there are.
+///
+/// As in Asciidoctor, whose `Document#authors` reads the attributes, each
+/// author is what `{author}`, `{firstname}`, `{email}` and so on resolve to,
+/// and a document whose `author` attribute is unset has no authors. The one
+/// exception is an `:author:` entry with an email in its value (`author_value`
+/// has one): the email stays in the attribute, but is not part of the name.
+fn authors_from_attributes(
+    authors: &[Author],
+    author_value: Option<AuthorValue>,
+    parser: &Parser,
+) -> Vec<Author> {
+    let Some(current) = attribute_text(parser, "author") else {
+        return vec![];
+    };
+
+    let entry = author_value.filter(|entry| entry.value == current);
+
+    authors
+        .iter()
+        .enumerate()
+        .map(|(index, author)| {
+            let entry = entry
+                .as_ref()
+                .filter(|_| index == 0 && current != author.name());
+
+            author.read_from_attributes(
+                index,
+                |name| match entry {
+                    Some(entry) if name == "author" => Some(entry.name.clone()),
+                    _ => attribute_text(parser, name),
+                },
+                entry.map(|entry| entry.raw_name.clone()),
+            )
+        })
+        .collect()
 }
 
 /// The author list that the end of the header settles on, and where it came
@@ -2151,7 +2342,10 @@ struct BuiltTitle<'src> {
 /// the title's source with only the header substitutions (special characters
 /// and attribute references) applied, mirroring Asciidoctor's
 /// `parse_document_header`, which stores `sub_attributes(sub_specialchars(…))`
-/// rather than the converted title.
+/// rather than the converted title. `group` is the header group for that
+/// value. The caller also asks for the text with the special characters
+/// replaced alone, which is what the attribute holds while the references are
+/// resolved.
 ///
 /// This build's diagnostics are discarded: Asciidoctor substitutes these
 /// attribute references with `attribute-missing` forced to `skip`, so it never
@@ -2159,12 +2353,16 @@ struct BuiltTitle<'src> {
 /// any missing reference on its own. (`drop` and `drop-line` are not forced to
 /// `skip` here, so under those modes a missing reference is dropped from this
 /// value too.)
-fn doctitle_attribute_value(location: Span<'_>, parser: &Parser) -> String {
+fn doctitle_attribute_value(
+    location: Span<'_>,
+    group: &SubstitutionGroup,
+    parser: &Parser,
+) -> String {
     let warnings_before_build = parser.substitution_warnings_len();
     let diagnostics_before_build = parser.builder_diagnostics_len();
 
     let tree = inline_builder::build_for_group(
-        &SubstitutionGroup::Header,
+        group,
         CowStr::from(location.data()),
         location,
         parser,
@@ -4135,11 +4333,6 @@ mod tests {
         // Asciidoctor puts back a `doctitle` that an entry below the title
         // line empties before it substitutes the title, so the entry makes no
         // difference to a title that references `{doctitle}`.
-        //
-        // Only that is compared, since the title itself is not Asciidoctor's
-        // (`T T T {doctitle}`): Asciidoctor resolves the reference once more
-        // in the `doctitle` attribute, which it assigns before substituting
-        // attribute references in it.
         let title = |source: &str| {
             Parser::default()
                 .parse(source)
@@ -4148,14 +4341,66 @@ mod tests {
                 .map(str::to_owned)
         };
 
-        let stands = title("= T {doctitle}\n\nbody");
-
-        for entry in [":doctitle:", ":doctitle!:"] {
+        for source in [
+            "= T {doctitle}\n\nbody",
+            "= T {doctitle}\n:doctitle:\n\nbody",
+            "= T {doctitle}\n:doctitle!:\n\nbody",
+        ] {
             assert_eq!(
-                title(&format!("= T {{doctitle}}\n{entry}\n\nbody")),
-                stands,
-                "{entry}"
+                title(source).as_deref(),
+                Some("T T T {doctitle}"),
+                "{source}"
             );
+        }
+    }
+
+    #[test]
+    fn a_reference_to_doctitle_in_the_title_line_resolves_to_the_line_as_written() {
+        // Asciidoctor assigns the title line's text to `doctitle` before it
+        // resolves the attribute references in that text. (The title itself is
+        // substituted later, when `doctitle` has its final value.) Expected
+        // values are Asciidoctor 2.0.26's.
+        for (source, doctitle, title) in [
+            ("= T {doctitle}", "T T {doctitle}", "T T T {doctitle}"),
+            ("= {doctitle}", "{doctitle}", "{doctitle}"),
+            (
+                "= T & {doctitle}",
+                "T &amp; T &amp; {doctitle}",
+                "T &amp; T &amp; T &amp; {doctitle}",
+            ),
+            (
+                "= *b* {doctitle}",
+                "*b* *b* {doctitle}",
+                "<strong>b</strong> *b* *b* {doctitle}",
+            ),
+            (
+                ":y: 1\n= T {y} {doctitle}",
+                "T 1 T {y} {doctitle}",
+                "T 1 T 1 T {y} {doctitle}",
+            ),
+            // The counter in the text as written does not advance.
+            (
+                "= T {doctitle} {counter:n}",
+                "T T {doctitle} {counter:n} 1",
+                "T T T {doctitle} {counter:n} 1 2",
+            ),
+            // An empty `doctitle` above the line does not stand.
+            (
+                ":doctitle:\n= T {doctitle}",
+                "T T {doctitle}",
+                "T T T {doctitle}",
+            ),
+            // One with a value does, and the line is not read.
+            (":doctitle: D\n= T {doctitle}", "D", "D"),
+        ] {
+            let doc = Parser::default().parse(source);
+
+            assert_eq!(
+                doc.attribute_value("doctitle"),
+                InterpretedValue::Value(doctitle),
+                "{source}"
+            );
+            assert_eq!(doc.header().title(), Some(title), "{source}");
         }
     }
 
@@ -6206,7 +6451,9 @@ mod tests {
 
         let authors = doc.header().authors();
         assert_eq!(authors.len(), 2);
-        assert_eq!(authors[0].name(), "Jane Q Doe");
+        // The first author's name is what `author` holds: nothing.
+        assert_eq!(authors[0].name(), "");
+        assert_eq!(authors[0].firstname(), "Jane");
         assert_eq!(authors[1].name(), "Sam Roe");
 
         // An entry *above* the line is not an override: the line leaves the
@@ -6474,6 +6721,136 @@ mod tests {
             ),
             ("T 2".to_string(), "T 1".to_string(), "[] / T 1".to_string())
         );
+    }
+
+    #[test]
+    fn authors_agree_with_the_author_attributes() {
+        // `Document::authors()` gives what the attributes hold when the header
+        // ends, as Asciidoctor's `Document#authors` does (issue #1770). Each
+        // author is name / firstname / middlename / lastname / initials /
+        // email, with a `-` for a part the author does not have, and is what
+        // Asciidoctor 2.0.26 returns, except that its `nil` for a missing first
+        // name or missing initials is an empty string here.
+        fn authors(source: &str) -> Vec<String> {
+            Parser::default()
+                .parse(&format!("{source}\n\nx"))
+                .authors()
+                .iter()
+                .map(|author| {
+                    [
+                        author.name(),
+                        author.firstname(),
+                        author.middlename().unwrap_or("-"),
+                        author.lastname().unwrap_or("-"),
+                        &author.initials(),
+                        author.email().unwrap_or("-"),
+                    ]
+                    .join(" / ")
+                })
+                .collect()
+        }
+
+        for (source, expected) in [
+            // An entry above the author line decides `author` alone.
+            (
+                "= T\n:author: Entry Author\nLine Q Writer <l@x.y>",
+                &["Entry Author / Line / Q / Writer / LQW / l@x.y"][..],
+            ),
+            (
+                ":author: Entry Author\n= T\nLine Writer; Sam Roe",
+                &[
+                    "Entry Author / Line / - / Writer / LW / -",
+                    "Sam Roe / Sam / - / Roe / SR / -",
+                ],
+            ),
+            // One below the line replaces its author, but a part that the new
+            // name does not have keeps the line's value.
+            (
+                "= T\nLine Q Writer <l@x.y>\n:author: Al Bo",
+                &["Al Bo / Al / Q / Bo / AB / l@x.y"],
+            ),
+            (
+                "= T\nLine Writer\n:author: Al Bo\n:email: a@b.c",
+                &["Al Bo / Al / - / Bo / AB / a@b.c"],
+            ),
+            // Entries for the parts of a name.
+            (
+                "= T\nLine Q Writer\n:firstname: F\n:middlename!:\n:lastname: L\n:email: e@x.y",
+                &["Line Q Writer / F / - / L / LQW / e@x.y"],
+            ),
+            (
+                "= T\nLine Writer <l@x.y>\n:authorinitials: XYZ\n:email!:",
+                &["Line Writer / Line / - / Writer / XYZ / -"],
+            ),
+            (
+                "= T\nLine Writer\n:firstname!:\n:authorinitials!:",
+                &["Line Writer /  / - / Writer /  / -"],
+            ),
+            (
+                "= T\nLine Writer; Sam Roe\n:lastname_2: Doe\n:email_2: s@x.y",
+                &[
+                    "Line Writer / Line / - / Writer / LW / -",
+                    "Sam Roe / Sam / - / Doe / SR / s@x.y",
+                ],
+            ),
+            // With no `author` there are no authors.
+            ("= T\nLine Writer; Sam Roe\n:author!:", &[]),
+        ] {
+            assert_eq!(authors(source), expected, "{source}");
+        }
+    }
+
+    #[test]
+    fn authors_keep_raw_values_that_the_attributes_did_not_replace() {
+        fn raw(source: &str) -> [String; 4] {
+            let doc = Parser::default().parse(source);
+            let author = &doc.authors()[0];
+
+            [
+                author.name().to_owned(),
+                author.raw_name().to_owned(),
+                author.raw_firstname().to_owned(),
+                author.raw_lastname().unwrap_or("-").to_owned(),
+            ]
+        }
+
+        for (source, expected) in [
+            // The entry's text, as it was written.
+            (
+                "= T\n:author: Tom &  Jerry\nLine Writer",
+                ["Tom &amp;  Jerry", "Tom &  Jerry", "Line", "Writer"],
+            ),
+            // One that references resolve in, or that is a macro, has no such
+            // text: it stands as the attribute holds it.
+            (
+                "= T\n:n: Tom\n:author: {n} & Jerry\nLine Writer",
+                ["Tom &amp; Jerry", "Tom &amp; Jerry", "Line", "Writer"],
+            ),
+            (
+                "= T\n:author: pass:[Tom & Jerry]\nLine Writer",
+                ["Tom & Jerry", "Tom & Jerry", "Line", "Writer"],
+            ),
+            // An email in the entry's value is not part of the name.
+            (
+                "= T\n:author: Jane Doe <j@x.y>\nLine Writer",
+                ["Jane Doe", "Jane Doe", "Line", "Writer"],
+            ),
+            // An entry for a name part has the value the attribute holds.
+            (
+                "= T\nLine Writer\n:lastname: R&D",
+                ["Line Writer", "Line Writer", "Line", "R&amp;D"],
+            ),
+        ] {
+            assert_eq!(raw(source), expected, "{source}");
+        }
+
+        // An entry whose value the API outranks is not consulted.
+        let doc = Parser::default()
+            .with_intrinsic_attribute("author", "Api Author", ModificationContext::ApiOnly)
+            .parse("= T\n:author: Tom & Jerry\nLine Writer");
+
+        assert_eq!(doc.authors()[0].name(), "Api Author");
+        assert_eq!(doc.authors()[0].raw_name(), "Api Author");
     }
 
     #[test]
@@ -6794,6 +7171,43 @@ mod tests {
         assert_eq!(doc.header().title(), Some("{firstname}'s Guide"));
     }
 
+    /// The `author`, `firstname`, `middlename`, `lastname`, `authorinitials`
+    /// and `authors` attributes, as a paragraph shows them.
+    fn author_attributes(source: &str) -> String {
+        const REFERENCES: &str = "{author} / {firstname} / {middlename} / {lastname} / \
+                                  {authorinitials} / {authors}";
+
+        let doc = Parser::default().parse(&format!("{source}\n\n{REFERENCES}"));
+        rendered_paragraphs(&doc).concat()
+    }
+
+    #[test]
+    fn repeated_spaces_in_a_pass_macro_author_entry_are_condensed() {
+        // Expected values are Asciidoctor 2.0.26's.
+        for (source, expected) in [
+            (
+                "= T\n:author: pass:[Jane   Q   Doe]",
+                "Jane Q Doe / Jane / Q / Doe / JQD / Jane Q Doe",
+            ),
+            (
+                "= T\nLine Author\n:author: pass:[Jane_X   Q   Doe]",
+                "Jane X Q Doe / Jane X / Q / Doe / JQD / Jane X Q Doe",
+            ),
+            (
+                ":author: pass:a[Jane   {empty}   Doe]",
+                "Jane Doe / Jane / {middlename} / Doe / JD / Jane Doe",
+            ),
+            // One whose substitutions gave it markup keeps them.
+            (
+                "= T\n:author: pass:q[Jane   *Q*   Doe]",
+                "Jane   <strong>Q</strong>   Doe / Jane / Q / Doe / JQD / \
+                 Jane   <strong>Q</strong>   Doe",
+            ),
+        ] {
+            assert_eq!(author_attributes(source), expected, "{source}");
+        }
+    }
+
     #[test]
     fn email_in_author_entry_follows_the_entry() {
         // The email in the value of an `author` entry is assigned with the
@@ -7007,6 +7421,43 @@ mod tests {
             doc.attribute_value("authorinitials"),
             InterpretedValue::Unset
         );
+    }
+
+    #[test]
+    fn an_author_entry_that_is_only_spaces_is_deliberately_not_an_author() {
+        // Asciidoctor counts an entry whose value resolves to spaces as an
+        // author with an empty name, so that `{authorcount}` is `1`. This crate
+        // does not keep an unnamed author (issue #1774, item 7; see also the
+        // test above).
+        for (entry, author) in [
+            (":author: {empty} {empty}", " "),
+            (":author: {sp}", " "),
+            (":author: pass:[ ]", " "),
+            (":authors: {empty} {empty}", "{author}"),
+            (":author_1: {empty} {empty}", "{author}"),
+        ] {
+            let source = format!("= T\n{entry}\n\nx{{author}}x {{firstname}} {{authorcount}}");
+            let doc = Parser::default().parse(&source);
+
+            assert!(doc.authors().is_empty(), "{entry}");
+            assert_eq!(
+                rendered_paragraphs(&doc).concat(),
+                format!("x{author}x {{firstname}} 0"),
+                "{entry}"
+            );
+        }
+
+        // Below an author line, the line's author stands, though as ever the
+        // entry decides `author`.
+        let doc = Parser::default().parse("= T\nLine Author\n:author: {sp}\n\n{lastname}");
+        assert_eq!(doc.authors().len(), 1);
+        assert_eq!(doc.authors()[0].name(), " ");
+        assert_eq!(doc.authors()[0].lastname(), Some("Author"));
+
+        // A space at the end of the name gives no empty last name either.
+        let doc = Parser::default().parse("= T\n:author: Jane {empty}\n\n{lastname}");
+        assert_eq!(doc.authors()[0].name(), "Jane");
+        assert_eq!(doc.authors()[0].lastname(), None);
     }
 
     #[test]
@@ -7699,6 +8150,35 @@ mod tests {
     }
 
     #[test]
+    fn a_named_role_above_the_title_replaces_the_roles_above_it() {
+        // Expected values are Asciidoctor 2.0.26's `role` attribute.
+        for (source, role, roles) in [
+            ("[.a]\n[role=b]\n= T", "b", vec!["b"]),
+            ("[role=b]\n[.a]\n= T", "b a", vec!["b", "a"]),
+            ("[role=b]\n[role=c]\n= T", "c", vec!["c"]),
+            ("[.a.b]\n[role=c]\n\n[.d]\n= T", "c d", vec!["c", "d"]),
+            ("[.a]\n[role=\"b c\"]\n= T", "b c", vec!["b", "c"]),
+            // Within one line, the shorthand roles follow the named one.
+            ("[.a,role=b]\n= T", "b a", vec!["b", "a"]),
+            ("[.a]\n[.b,role=c]\n= T", "c b", vec!["c", "b"]),
+            // An empty one leaves no role.
+            ("[.a]\n[role=]\n= T", "", vec![]),
+            ("[role=]\n= T", "", vec![]),
+        ] {
+            let doc = Parser::default().parse(source);
+
+            assert_eq!(doc.header().title(), Some("T"), "{source}");
+            assert_eq!(
+                doc.attribute_value("role"),
+                InterpretedValue::Value(role),
+                "{source}"
+            );
+            assert_eq!(doc.header().roles(), roles, "{source}");
+            assert_eq!(doc.roles(), roles, "{source}");
+        }
+    }
+
+    #[test]
     fn stacked_block_attributes_require_a_following_title() {
         // Stacked block attribute lines are only folded when a document title
         // eventually follows. Without one, the run is left for the block parser
@@ -7880,6 +8360,67 @@ mod tests {
 
         fn warning_kinds(doc: &crate::Document) -> Vec<&WarningKind> {
             doc.warnings().map(|warning| &warning.kind).collect()
+        }
+
+        #[test]
+        fn empty_attribute_list_or_anchor_above_title() {
+            // Asciidoctor's patterns for a block attribute list and a block
+            // anchor both accept the empty form, so the title below is the
+            // document's.
+            for (source, warnings) in [
+                ("[]\n= T\n\nbody <<#>>", vec![]),
+                ("[]\n\n// c\n= T\n\nbody <<#>>", vec![]),
+                (
+                    "[[]]\n= T\n\nbody <<#>>",
+                    vec![&WarningKind::EmptyBlockAnchorName],
+                ),
+                (
+                    "[]\n[[]]\n:x: 1\n= T\n\nbody <<#>>",
+                    vec![&WarningKind::EmptyBlockAnchorName],
+                ),
+            ] {
+                let doc = Parser::default().parse(source);
+
+                assert_eq!(doc.header().title(), Some("T"), "{source}");
+                assert_eq!(doc.id(), None, "{source}");
+                assert_eq!(
+                    rendered_paragraphs(&doc),
+                    [r##"body <a href="#">T</a>"##],
+                    "{source}"
+                );
+                assert_eq!(warning_kinds(&doc), warnings, "{source}");
+            }
+
+            // A header read this way is one for a conditional as well.
+            let doc = Parser::default().parse("[]\n= T\nJane Doe\n\nifdef::author[yes]");
+            assert_eq!(rendered_paragraphs(&doc), ["yes"]);
+
+            // Without a title below, the lines are left to the block parser.
+            let doc = Parser::default().parse("[]\npara");
+            assert_eq!(doc.header().title(), None);
+            assert_eq!(rendered_paragraphs(&doc), ["para"]);
+        }
+
+        #[test]
+        fn empty_lines_combine_with_the_run_above_title() {
+            // An empty attribute list changes nothing. An empty anchor takes
+            // away the ID from a line above it, but not its reftext, and gives
+            // way to an ID below it or in the title.
+            for (source, id, reftext) in [
+                ("[#a]\n[]\n= T", Some("a"), InterpretedValue::Unset),
+                ("[#a]\n[[]]\n= T", None, InterpretedValue::Unset),
+                ("[[]]\n[#a]\n= T", Some("a"), InterpretedValue::Unset),
+                ("[#a]\n[[]]\n= T [[z]]", Some("z"), InterpretedValue::Unset),
+                ("[[a,Ref]]\n[[]]\n= T", None, InterpretedValue::Value("Ref")),
+                // The space after the comma is not part of the reftext.
+                ("[[a, Ref]]\n= T", Some("a"), InterpretedValue::Value("Ref")),
+            ] {
+                let doc = Parser::default().parse(source);
+
+                assert_eq!(doc.header().title(), Some("T"), "{source}");
+                assert_eq!(doc.id(), id, "{source}");
+                assert_eq!(doc.attribute_value("reftext"), reftext, "{source}");
+            }
         }
 
         #[test]
@@ -8332,15 +8873,9 @@ mod tests {
     fn bracketed_line_that_is_not_a_separator_attribute_list() {
         // A `[...]` line above the title that isn't a well-formed block
         // attribute list carrying `separator` is not consumed as a separator.
-        // An empty block anchor (`[[]]`) and a leading-space form are
-        // both rejected, so the line terminates the header exactly as
-        // any other unrecognized line would.
-        let doc = Parser::default().parse("[[]]\n= Some Title: Subtitle");
-        let header = doc.header();
-
-        assert_eq!(header.title(), None);
-        assert_eq!(header.subtitle(), None);
-
+        // A leading-space form is rejected, so the line terminates the header
+        // exactly as any other unrecognized line would. (The empty forms, `[]`
+        // and `[[]]`, are well-formed: see `metadata_run_above_title`.)
         let doc = Parser::default().parse("[ separator=::]\n= Main Title:: Subtitle");
         let header = doc.header();
 

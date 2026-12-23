@@ -61,6 +61,9 @@ pub struct Author {
     raw_middlename: Option<String>,
     raw_lastname: Option<String>,
     raw_email: Option<String>,
+
+    // The author's initials, where they are not the ones the name parts give.
+    explicit_initials: Option<String>,
 }
 
 impl Author {
@@ -172,6 +175,7 @@ impl Author {
                 raw_middlename,
                 raw_lastname,
                 raw_email,
+                explicit_initials: None,
             })
         } else if data.contains('{') {
             // Input contains attributes that prevent regex match: Expand first,
@@ -210,6 +214,7 @@ impl Author {
                     raw_middlename,
                     raw_lastname,
                     raw_email,
+                    explicit_initials: None,
                 })
             } else if names_only {
                 // An attribute-entry value that still fails the pattern after
@@ -266,19 +271,19 @@ impl Author {
     /// continuations joined, and `substituted` is its substituted value (the
     /// stored attribute value). When the entry is a whole-value `pass:[…]`
     /// macro its substituted value is the resolved content, so that value is
-    /// partitioned — with any generated markup stripped — rather than the raw
-    /// macro syntax (see [`parse_substituted_names_only`]).
+    /// partitioned rather than the raw macro syntax, as any other attribute
+    /// value is (see [`parse_attribute_value`]).
     ///
     /// Any other value goes through [`partition_entry`].
     ///
-    /// [`parse_substituted_names_only`]: Self::parse_substituted_names_only
+    /// [`parse_attribute_value`]: Self::parse_attribute_value
     pub(crate) fn parse_from_entry(
         raw: &str,
         substituted: Option<&str>,
         parser: &Parser,
     ) -> Option<Self> {
         if crate::document::is_attribute_entry_pass_macro(raw) {
-            substituted.and_then(Self::parse_substituted_names_only)
+            substituted.and_then(Self::parse_attribute_value)
         } else {
             partition_entry(raw, parser)
         }
@@ -337,6 +342,7 @@ impl Author {
             raw_middlename: middlename.clone(),
             raw_lastname: lastname.clone(),
             raw_email: None,
+            explicit_initials: None,
             name,
             firstname,
             middlename,
@@ -346,8 +352,10 @@ impl Author {
     }
 
     /// Parse the author that the value of the `author` attribute describes,
-    /// when no attribute entry in the header at hand supplied it: the API did,
-    /// or the document that an AsciiDoc table cell stands in.
+    /// when the value has been through whatever substitutions it gets: an
+    /// attribute entry gave it with a `pass:[…]` macro, or no entry in the
+    /// header at hand supplied it, but the API did, or the document that an
+    /// AsciiDoc table cell stands in.
     ///
     /// As in Asciidoctor's `process_authors`, the value is taken as it stands:
     /// no attribute reference in it is resolved, and an email in it is not
@@ -415,15 +423,91 @@ impl Author {
     /// separately.
     pub(crate) fn with_email(mut self, email: Option<String>) -> Self {
         if let Some(email) = email {
-            // The email arrives from a companion `email_N` attribute value,
-            // which carries no author-line special-characters
-            // escaping of its own, so the raw and rendered emails
-            // are the same.
-            self.raw_email = Some(email.clone());
+            // An email that differs from the author's own arrives from a
+            // companion `email_N` attribute value, which carries no
+            // author-line special-characters escaping of its own, so the raw
+            // and rendered emails are the same.
+            if self.email.as_ref() != Some(&email) {
+                self.raw_email = Some(email.clone());
+            }
+
             self.email = Some(email);
         }
 
         self
+    }
+
+    /// Returns this author as the document attributes describe the author at
+    /// position `index` (from 0), which is how Asciidoctor's
+    /// `Document#authors` builds its list: the first author has the unsuffixed
+    /// attributes (`author`, `firstname`, …), and each other one the `_N`
+    /// companions.
+    ///
+    /// `attribute` gives the text of an attribute, or `None` when it is unset.
+    /// `raw_name` is the unescaped form of the `author` attribute, where it is
+    /// known and is not this author's own.
+    ///
+    /// Where an attribute holds just what this author does, the author's raw
+    /// value stands. Any other value is that of an attribute entry, which has
+    /// no raw form of its own here.
+    pub(crate) fn read_from_attributes(
+        &self,
+        index: usize,
+        attribute: impl Fn(&str) -> Option<String>,
+        raw_name: Option<String>,
+    ) -> Self {
+        let read = |name: &str, rendered: Option<&str>, raw: Option<&str>| {
+            let value = if index == 0 {
+                attribute(name)
+            } else {
+                attribute(&format!("{name}_{}", index + 1))
+            };
+
+            let raw = if value.as_deref() == rendered {
+                raw.map(str::to_owned)
+            } else {
+                value.clone()
+            };
+
+            (value, raw)
+        };
+
+        let (name, own_raw_name) = read("author", Some(&self.name), Some(&self.raw_name));
+
+        let (firstname, raw_firstname) = read(
+            "firstname",
+            Some(&self.firstname),
+            Some(&self.raw_firstname),
+        );
+
+        let (middlename, raw_middlename) =
+            read("middlename", self.middlename(), self.raw_middlename());
+
+        let (lastname, raw_lastname) = read("lastname", self.lastname(), self.raw_lastname());
+        let (email, raw_email) = read("email", self.email(), self.raw_email());
+        let (initials, _) = read("authorinitials", None, None);
+
+        let mut author = Self {
+            name: name.unwrap_or_default(),
+            firstname: firstname.unwrap_or_default(),
+            middlename,
+            lastname,
+            email,
+            raw_name: raw_name.or(own_raw_name).unwrap_or_default(),
+            raw_firstname: raw_firstname.unwrap_or_default(),
+            raw_middlename,
+            raw_lastname,
+            raw_email,
+            explicit_initials: None,
+        };
+
+        let initials = initials.unwrap_or_default();
+
+        if initials != author.initials() {
+            author.explicit_initials = Some(initials);
+        }
+
+        author
     }
 
     /// Returns the full name of the author.
@@ -518,7 +602,14 @@ impl Author {
     /// attribute values are assigned to the `authorinitials` attribute. The
     /// value of the `authorinitials` attribute will consist of three characters
     /// or less depending on how many parts are in the author’s name.
+    ///
+    /// An explicit `:authorinitials:` entry that outranks those characters is
+    /// returned in their place.
     pub fn initials(&self) -> String {
+        if let Some(initials) = &self.explicit_initials {
+            return initials.clone();
+        }
+
         format!(
             "{first}{middle}{last}",
             first = first_char_or_empty_string(&self.firstname),
@@ -698,6 +789,7 @@ fn partition_names_only(escaped_source: &str, raw_source: &str) -> Author {
         raw_middlename: raw.middlename,
         raw_lastname: raw.lastname,
         raw_email: raw.email,
+        explicit_initials: None,
     }
 }
 
@@ -753,6 +845,7 @@ fn partition_entry(source: &str, parser: &Parser) -> Option<Author> {
         raw_middlename: parts.middlename.as_deref().map(raw),
         raw_lastname: parts.lastname.as_deref().map(raw),
         raw_email: email.as_deref().map(raw),
+        explicit_initials: None,
     })
 }
 
@@ -912,6 +1005,7 @@ fn single_name_author(name: String, raw_name: String) -> Author {
         raw_middlename: None,
         raw_lastname: None,
         raw_email: None,
+        explicit_initials: None,
     }
 }
 

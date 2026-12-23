@@ -73,7 +73,7 @@ pub(crate) mod parse_utils;
 mod preamble;
 pub use preamble::Preamble;
 
-mod quote;
+pub(crate) mod quote;
 pub use quote::{QuoteBlock, QuoteBlockType};
 
 mod raw_delimited;
@@ -85,7 +85,7 @@ pub(crate) use section::{
     match_embedded_section_anchor, root_section_sequence_warnings, strip_symmetric_title_close,
 };
 
-mod simple;
+pub(crate) mod simple;
 pub use simple::{SimpleBlock, SimpleBlockStyle};
 
 mod table;

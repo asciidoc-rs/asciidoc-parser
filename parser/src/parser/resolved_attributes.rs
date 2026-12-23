@@ -13,7 +13,7 @@ use crate::{
         ReferenceTime,
         built_in_attrs::{
             built_in_attr, derived_backend_value, max_attribute_value_size_default,
-            synthesized_attr, user_home_default,
+            synthesized_attr, unset_reads_as_intrinsic, user_home_default,
         },
         is_datetime_attribute,
         safe_mode::masked_doc_path,
@@ -415,7 +415,7 @@ impl ResolvedAttributes {
     /// [`Parser::effective_attribute`]: crate::Parser::effective_attribute
     fn effective_attribute(&self, name: &str) -> Option<&AttributeValue> {
         if let Some(av) = self.attribute_values.get(name) {
-            return Some(av);
+            return Some(unset_reads_as_intrinsic(name, av));
         }
 
         // Mirror the parser's mode-aware resolution of the two intrinsics whose

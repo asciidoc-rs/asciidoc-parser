@@ -25,7 +25,8 @@ use crate::{
     parser::{
         AttributeValue, DeferredWarning, Fidelity, InlineRenderer, ModificationContext,
         ReferenceResolver, ReferenceWarnings, ResolvedAttributes, SourceLine, SourceMap,
-        built_in_attr, built_in_attrs_iter, preprocessor::preprocess_with_initial_file_name,
+        built_in_attr, built_in_attrs_iter, is_character_replacement,
+        preprocessor::preprocess_with_initial_file_name,
     },
     span::MatchedItem,
     strings::CowStr,
@@ -2088,7 +2089,13 @@ fn process_content<'src>(
 
             let locks = &mut parser.locked_attribute_names;
             for (name, value) in built_in_attrs_iter() {
-                if !saved_attributes.contains_key(name) && should_lock(name, value) {
+                // A character replacement attribute (`sp`, `amp`, …) that the
+                // parent does not define is not an attribute the cell
+                // inherits, so the cell may define it.
+                if !saved_attributes.contains_key(name)
+                    && !is_character_replacement(name)
+                    && should_lock(name, value)
+                {
                     locks.insert(Cow::Borrowed(name.as_str()));
                 }
             }

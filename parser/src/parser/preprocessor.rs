@@ -10,11 +10,18 @@ use regex::{Captures, Regex, Replacer};
 use crate::{
     HasSpan, Parser, SafeMode, Span,
     attributes::{Attrlist, AttrlistContext},
-    blocks::{metadata::block_title_text, verbatim_indent::set_block_indent},
+    blocks::{
+        BreakType, ListItemMarker, RawDelimitedBlock, TableBlock,
+        metadata::block_title_text,
+        quote::is_quote_verse_delimiter,
+        simple::{interrupts_paragraph, is_block_macro_line, is_comment_line},
+        verbatim_indent::set_block_indent,
+    },
     content::AttributeMissing,
     document::{
         Attribute, Header, InterpretedValue, is_document_metadata_line,
-        leading_run_style_is_discrete, metadata_line_block_style_is_discrete, title_marker,
+        leading_run_style_is_discrete, metadata_line_block_style,
+        metadata_line_block_style_is_discrete, title_marker,
     },
     parser::{
         DeferredWarning, Fidelity, IncludeContext, IncludeResolution, SourceLine, SourceMap,
@@ -130,8 +137,19 @@ fn preprocess_source(
 #[derive(Debug)]
 struct PreprocessorState<'p> {
     parser: &'p mut Parser,
+
+    /// Set until the first blank line. Up to there, an attribute entry may
+    /// stand on any line that is not part of the text of a block (see
+    /// [`FirstBodyLines`]).
     in_document_header: bool,
+
+    /// Set while the next line can be an attribute entry.
     can_have_attribute: bool,
+
+    /// What the lines above the first blank line leave open, once they have
+    /// reached the document's body.
+    first_body_lines: FirstBodyLines,
+
     include_depth: usize,
     output_line_number: usize,
     output: String,
@@ -398,6 +416,132 @@ enum HeaderPhase {
 
     /// The first line of a document without a title has been read.
     FirstLineRead,
+}
+
+/// What the last line emitted leaves open, in the lines of a document's body
+/// that no blank line separates from the start of the document: those of a
+/// document without a title, or the ones directly below a revision line.
+///
+/// An attribute entry among them is one only between blocks. Asciidoctor takes
+/// a line shaped like one for text inside a paragraph, a list item, or a
+/// verbatim block, where it assigns nothing for a directive below it to see.
+#[derive(Clone, Debug, Eq, PartialEq)]
+enum FirstBodyLines {
+    /// Nothing: a block has ended, or its metadata has been read, or the body
+    /// has not begun. `style` is the one that the metadata gives the block
+    /// below, as far as it matters here.
+    BetweenBlocks { style: PendingStyle },
+
+    /// The text of a paragraph, which a block attribute line or a delimiter
+    /// ends.
+    Paragraph,
+
+    /// The text of a list item, which a delimiter ends. A block attribute line
+    /// belongs to the item.
+    ListItem,
+
+    /// The content of a verbatim block or a table, up to this delimiter.
+    Verbatim(String),
+}
+
+/// The style that metadata gives the block below it, sorted by which delimited
+/// blocks it turns into verbatim ones.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+enum PendingStyle {
+    /// `listing`, `literal`, `pass` or `source`: an open block.
+    Verbatim,
+
+    /// `verse`: an open block or a quote block.
+    Verse,
+
+    /// No style, or any other one.
+    Other,
+}
+
+impl FirstBodyLines {
+    /// Nothing is open, and no style is pending.
+    const START: Self = Self::BetweenBlocks {
+        style: PendingStyle::Other,
+    };
+
+    /// What is open below `text`, a line that is neither blank nor inside a
+    /// comment block.
+    fn after_line(self, text: &str) -> Self {
+        let line = Span::new(text);
+
+        if let Self::Verbatim(delimiter) = &self {
+            return if text == delimiter { Self::START } else { self };
+        }
+
+        if is_comment_line(text) {
+            return self;
+        }
+
+        if is_comment_block_delimiter(text) {
+            // Block metadata carries across a comment block.
+            return match self {
+                Self::BetweenBlocks { .. } => self,
+                _ => Self::START,
+            };
+        }
+
+        if text.starts_with("```") && RawDelimitedBlock::is_valid_delimiter(&line) {
+            // The closing fence has no language.
+            return Self::Verbatim("```".to_owned());
+        }
+
+        if RawDelimitedBlock::is_valid_delimiter(&line) || TableBlock::is_table_delimiter(&line) {
+            return Self::Verbatim(text.to_owned());
+        }
+
+        let style = match self {
+            Self::BetweenBlocks { style } => style,
+            _ => PendingStyle::Other,
+        };
+
+        match (text, style) {
+            ("--", PendingStyle::Verbatim | PendingStyle::Verse) => {
+                return Self::Verbatim(text.to_owned());
+            }
+
+            _ if style == PendingStyle::Verse && is_quote_verse_delimiter(&line) => {
+                return Self::Verbatim(text.to_owned());
+            }
+
+            _ => {}
+        }
+
+        match self {
+            Self::ListItem if text.starts_with('[') => self,
+            Self::Paragraph | Self::ListItem if !interrupts_paragraph(&line) => self,
+            _ if ListItemMarker::starts_with_marker(line) => Self::ListItem,
+
+            _ if is_document_metadata_line(line) => Self::BetweenBlocks {
+                style: match metadata_line_block_style(line) {
+                    Some("listing" | "literal" | "pass" | "source") => PendingStyle::Verbatim,
+                    Some("verse") => PendingStyle::Verse,
+                    Some(_) => PendingStyle::Other,
+                    None => style,
+                },
+            },
+
+            _ if HeaderLine::of(text) == HeaderLine::AttributeEntry
+                || block_title_text(line).is_some() =>
+            {
+                Self::BetweenBlocks { style }
+            }
+
+            _ if interrupts_paragraph(&line)
+                || title_marker(line).is_some()
+                || BreakType::from_line(text).is_some()
+                || is_block_macro_line(line) =>
+            {
+                Self::START
+            }
+
+            _ => Self::Paragraph,
+        }
+    }
 }
 
 /// What a line that the preprocessor emits is to the header.
@@ -673,6 +817,7 @@ impl<'p> PreprocessorState<'p> {
             parser,
             in_document_header: true,
             can_have_attribute: true,
+            first_body_lines: FirstBodyLines::START,
             include_depth: 0,
             output_line_number: 1,
             output: String::new(),
@@ -700,6 +845,43 @@ impl<'p> PreprocessorState<'p> {
             && !header.note_line(text, self.output_line_number, &self.output, self.parser)
         {
             self.header = None;
+        }
+    }
+
+    /// Settles whether the line below `text`, a line that is being emitted, can
+    /// be an attribute entry. `text` is not inside a comment block, and has
+    /// been noted (see [`note_header_line`](Self::note_header_line)).
+    fn note_body_line(&mut self, text: &str) {
+        // The source's lines are trimmed already, but the content of a
+        // directive (`ifdef::x[---- ]`) or of a file that is not AsciiDoc may
+        // not be.
+        let text = text.trim_end();
+
+        if text.is_empty() {
+            return;
+        }
+
+        if !self.in_document_header {
+            self.can_have_attribute = false;
+            return;
+        }
+
+        // The lines above the first line of a document are the metadata of the
+        // block that starts there, whether that is the title or in the body.
+        // Any line below the header is in the body.
+        let in_header = self.header.as_ref().is_some_and(|header| {
+            !matches!(
+                header.phase,
+                HeaderPhase::BeforeTitle { .. } | HeaderPhase::FirstLineRead
+            )
+        });
+
+        let above = std::mem::replace(&mut self.first_body_lines, FirstBodyLines::START);
+
+        if !in_header {
+            self.first_body_lines = above.after_line(text);
+            self.can_have_attribute =
+                matches!(self.first_body_lines, FirstBodyLines::BetweenBlocks { .. });
         }
     }
 
@@ -1121,6 +1303,7 @@ impl<'p> PreprocessorState<'p> {
                 format!("link:{target}[role=include]")
             };
             self.note_header_line(&replacement);
+            self.note_body_line(&replacement);
             self.output_line_number += 1;
             self.output.push_str(&replacement);
             self.output.push('\n');
@@ -1197,6 +1380,7 @@ impl<'p> PreprocessorState<'p> {
                 format!("link:{target}[role=include]")
             };
             self.note_header_line(&replacement);
+            self.note_body_line(&replacement);
             self.output_line_number += 1;
             self.output.push_str(&replacement);
             self.output.push('\n');
@@ -1739,6 +1923,7 @@ impl<'p> PreprocessorState<'p> {
                 }
 
                 self.note_header_line(line.data());
+                self.note_body_line(line.data());
             }
 
             if line.is_empty() {
@@ -1918,6 +2103,7 @@ impl<'p> PreprocessorState<'p> {
         has_reported_file: &mut bool,
     ) {
         self.note_header_line(text);
+        self.note_body_line(text);
         self.push_line(
             text,
             file_name,
@@ -1988,6 +2174,7 @@ impl<'p> PreprocessorState<'p> {
         });
 
         self.note_header_line(&replacement);
+        self.note_body_line(&replacement);
         self.output_line_number += 1;
         self.output.push_str(&replacement);
         self.output.push('\n');
@@ -2339,7 +2526,10 @@ impl<'p> PreprocessorState<'p> {
         // Attribute names are case-insensitive: the parser stores them
         // lowercased, so the directive's target names are lowercased to match
         // (`ifdef::showScript[]` resolves the `showscript` attribute).
-        let is_set = |name: &str| self.parser.is_attribute_set(&attribute_lookup_name(name));
+        let is_set = |name: &str| {
+            self.parser
+                .is_attribute_defined(&attribute_lookup_name(name))
+        };
 
         // Whichever of `,`/`+` appears first in the target selects the
         // combinator; the target is then split on that delimiter alone.
@@ -7326,6 +7516,133 @@ mod tests {
                 [("a.adoc", "== A")],
             );
             assert_eq!(outline(&doc), "h3:A | has y");
+        }
+
+        /// Above the first blank line, an attribute entry is one only between
+        /// blocks: in the text of a block, a line shaped like one sets nothing
+        /// that a directive below it could see (issue #1774, item 9). Whether
+        /// `x` is set below each of these is what Asciidoctor 2.0.26 decides.
+        #[test]
+        fn entry_shaped_line_in_the_first_block_is_text() {
+            for (above, sets) in [
+                // Paragraphs, and what may stand above or among their lines.
+                ("para", false),
+                ("para\npara", false),
+                (" literal", false),
+                ("NOTE: para", false),
+                ("> quote", false),
+                ("para\n// comment", false),
+                ("para\n:y: 1", false),
+                ("para\n.Title", false),
+                ("para\n== S", false),
+                ("para\n* item", false),
+                ("para\nimage::a.png[]", false),
+                ("para\n[not an attribute list", false),
+                ("custom::macro[]", false),
+                (":y: 1\npara", false),
+                (".Title\npara", false),
+                ("[quote]\npara", false),
+                ("// comment\npara", false),
+                ("////\nc\n////\npara", false),
+                ("== S\npara", false),
+                ("[discrete]\n== S\npara", false),
+                ("image::a.png[]\npara", false),
+                ("ifndef::y[para]", false),
+                ("include::a.txt[]", false),
+                ("= T\nJane Doe\nv1.0\npara", false),
+                // List items.
+                ("* item", false),
+                (". item", false),
+                ("<1> item", false),
+                ("term:: text", false),
+                ("term::\ntext", false),
+                ("* item\n[.role]", false),
+                ("* item\n+\npara", false),
+                ("= T\nJane Doe\nv1.0\n* item", false),
+                // Verbatim blocks and tables.
+                ("----\ncode", false),
+                ("----\n[.role]", false),
+                ("```ruby\ncode", false),
+                ("|===\n|cell", false),
+                ("----\ncode\n----\npara", false),
+                ("[source]\n--\ncode", false),
+                ("[listing]\n--\ncode", false),
+                ("[literal.role]\n--\ncode", false),
+                ("[pass]\n--\ncode", false),
+                ("[verse]\n--\ncode", false),
+                ("[verse]\n____\ncode", false),
+                ("para\n[source]\n--\ncode", false),
+                (
+                    "[source]\n.Title\n// comment\n:y: 1\n[[id]]\n[.role]\n--\ncode",
+                    false,
+                ),
+                // Between blocks.
+                ("== S", true),
+                ("[discrete]\n== S", true),
+                ("# S", true),
+                ("image::a.png[]", true),
+                ("toc::[]", true),
+                ("'''", true),
+                ("<<<", true),
+                ("[.role]", true),
+                (".Title", true),
+                ("// comment", true),
+                ("////\nc\n////", true),
+                ("para\n////\nc\n////", true),
+                ("para\n[.role]", true),
+                ("para\n[[id]]", true),
+                ("----\ncode\n----", true),
+                ("```ruby\ncode\n```", true),
+                ("|===\n|cell\n|===", true),
+                ("====\npara\n====", true),
+                ("[source]\n--\ncode\n--", true),
+                ("[verse]\n____\ncode\n____", true),
+                // Trailing spaces make no difference.
+                ("----\ncode\n---- ", true),
+                ("para\n[.role] ", true),
+                ("para\n ", true),
+                ("= T", true),
+                ("= T\nJane Doe\nv1.0", true),
+                ("= T\nJane Doe\nv1.0\n[.role]", true),
+            ] {
+                let source = format!("{above}\n:x: 1\nifdef::x[]\n\nset\nendif::[]");
+                let doc = parse_with_files(&source, [("a.txt", "para")]);
+
+                assert_eq!(outline(&doc).ends_with("set"), sets, "{source}");
+            }
+
+            // The content of an open block with a verbatim style is text, and
+            // that of any other one is not.
+            for (style, sets) in [
+                ("[source]", false),
+                ("[verse]", false),
+                ("[source]\n[quote]", true),
+                ("[source]\n--\ncode\n--", true),
+                ("[.role]", true),
+            ] {
+                let source = format!("{style}\n--\n:x: 1\n--\nifdef::x[]\n\nset\nendif::[]");
+                let doc = parse_with_files(&source, []);
+
+                assert_eq!(outline(&doc).ends_with("set"), sets, "{source}");
+            }
+
+            // An entry in a directive is read the same way.
+            let doc = parse_with_files("para\nifndef::y[:x: 1]\nifdef::x[set]", []);
+            assert_eq!(outline(&doc), "para\n:x: 1");
+
+            // As is a delimiter, whatever spaces follow it.
+            let doc = parse_with_files("----\ncode\nifndef::y[---- ]\n:x: 1\nifdef::x[set]", []);
+            assert!(outline(&doc).ends_with("set"));
+
+            // A directive that is replaced with a line of text leaves a
+            // paragraph open as well, there and in the rest of the body.
+            for above in ["include::none.adoc[]", "= T\n\ninclude::none.adoc[]"] {
+                let doc = parse_with_files(&format!("{above}\n:x: 1\nifdef::x[set]"), []);
+                assert!(outline(&doc).ends_with(":x: 1"), "{above}");
+
+                let doc = Parser::default().parse(&format!("{above}\n:x: 1\nifdef::x[set]"));
+                assert!(outline(&doc).ends_with(":x: 1"), "{above}");
+            }
         }
 
         /// The header is read a bounded number of times, however many
