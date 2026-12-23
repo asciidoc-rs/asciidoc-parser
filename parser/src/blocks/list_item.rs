@@ -1611,25 +1611,19 @@ fn extend_metadata_past_empty_lines<'src>(
     }
 }
 
-/// Returns `true` if `source` begins with an unindented callout list item
-/// whose marker matches none of the `list_markers` in the hierarchy.
-///
-/// An indented `<1>` line is not a callout list item in Asciidoctor
-/// (`CalloutListRx` is anchored at the start of the line), so it is left to
-/// the other checks.
+/// Returns `true` if `source` begins with a callout list item whose marker
+/// matches none of the `list_markers` in the hierarchy.
 fn starts_unnested_callout_list<'src>(
     source: Span<'src>,
     list_markers: &[ListItemMarker<'src>],
     parser: &Parser,
 ) -> bool {
-    !source.starts_with(' ')
-        && !source.starts_with('\t')
-        && ListItemMarker::parse(source, parser).is_some_and(|new_item_marker| {
-            matches!(new_item_marker.item, ListItemMarker::Callout(_))
-                && !list_markers
-                    .iter()
-                    .any(|marker| marker.is_match_for(&new_item_marker.item))
-        })
+    ListItemMarker::parse(source, parser).is_some_and(|new_item_marker| {
+        matches!(new_item_marker.item, ListItemMarker::Callout(_))
+            && !list_markers
+                .iter()
+                .any(|marker| marker.is_match_for(&new_item_marker.item))
+    })
 }
 
 /// Returns `true` if an item of an outermost description list (`marker`) keeps

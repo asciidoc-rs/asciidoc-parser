@@ -3,9 +3,9 @@
 //! #1634), a continuation followed by a blank line (issue #1648), a literal
 //! paragraph in a description list (issue #1650), the line below a
 //! description-list item's own text (issues #1652 and #1659), an attribute
-//! entry between two continuations (issue #1652), and a term that ends in a
-//! colon (issue #1652), and block metadata that a blank line separates from
-//! what follows it.
+//! entry between two continuations (issue #1652), a term that ends in a
+//! colon (issue #1652), block metadata that a blank line separates from what
+//! follows it, and a batch of smaller differences (issue #1773).
 //!
 //! The expected results match the output of Asciidoctor 2.0.26.
 
@@ -773,6 +773,45 @@ mod metadata_then_blank_line {
         check(
             "* item\n\n.T\n. nested\n",
             "list(list_item(paragraph(item))) list[T](list_item(paragraph(nested)))",
+        );
+    }
+}
+
+/// A callout list marker is only a marker at the start of its line, so an
+/// indented one is literal text (issue #1773, item 2).
+mod indented_callout_marker {
+    use super::{check, check_with_callout_warnings};
+
+    #[test]
+    fn below_a_blank_line_in_a_list_item() {
+        check(
+            "* foo\n\n  <1> x\n",
+            "list(list_item(paragraph(foo) literal(&lt;1&gt; x)))",
+        );
+        check(
+            ". foo\n\n\t<.> x\n",
+            "list(list_item(paragraph(foo) literal(&lt;.&gt; x)))",
+        );
+    }
+
+    #[test]
+    fn directly_below_list_item_text() {
+        check(
+            "* foo\n  <1> x\n* bar\n",
+            "list(list_item(paragraph(foo\n&lt;1&gt; x)) list_item(paragraph(bar)))",
+        );
+    }
+
+    #[test]
+    fn outside_a_list() {
+        check("  <1> x\n", "literal(&lt;1&gt; x)");
+    }
+
+    #[test]
+    fn below_a_callout_list_item() {
+        check_with_callout_warnings(
+            "<1> x\n  <2> y\n<2> z\n",
+            "list(list_item(paragraph(x\n&lt;2&gt; y)) list_item(paragraph(z)))",
         );
     }
 }

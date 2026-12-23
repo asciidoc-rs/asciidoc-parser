@@ -80,13 +80,17 @@ pub enum ListItemMarker<'src> {
 
 impl<'src> ListItemMarker<'src> {
     pub(crate) fn starts_with_marker(source: Span<'src>) -> bool {
+        // A callout list marker is recognized only at the start of the line;
+        // see `parse_impl`.
+        if may_be_callout_marker(source.data()) && CALLOUT_LIST_MARKER.is_match(source.data()) {
+            return true;
+        }
+
         // Discard leading whitespace before matching, mirroring `parse` (which
-        // does the same for every marker kind), so both marker regexes see the
-        // same input.
+        // does the same for every other marker kind).
         let source = source.discard_whitespace();
 
-        (may_be_list_item_marker(source.data()) && LIST_ITEM_MARKER.is_match(source.data()))
-            || (may_be_callout_marker(source.data()) && CALLOUT_LIST_MARKER.is_match(source.data()))
+        may_be_list_item_marker(source.data()) && LIST_ITEM_MARKER.is_match(source.data())
     }
 
     /// Parse a list item marker at the start of `source`, if there is one,
@@ -115,10 +119,10 @@ impl<'src> ListItemMarker<'src> {
         parser: &Parser,
         keep: bool,
     ) -> Option<MatchedItem<'src, Self>> {
-        let source = source.discard_whitespace();
-
         // A callout list marker (`<1>` or `<.>`) is not matched by
-        // `LIST_ITEM_MARKER`, so it is checked first.
+        // `LIST_ITEM_MARKER`, so it is checked first. Unlike every other
+        // marker, it can't be indented: Asciidoctor's `CalloutListRx` is
+        // anchored at the start of the line.
         if may_be_callout_marker(source.data())
             && let Some(captures) = CALLOUT_LIST_MARKER.captures(source.data())
         {
@@ -130,6 +134,8 @@ impl<'src> ListItemMarker<'src> {
                 after,
             });
         }
+
+        let source = source.discard_whitespace();
 
         if may_be_list_item_marker(source.data())
             && let Some(captures) = LIST_ITEM_MARKER.captures(source.data())
@@ -1425,10 +1431,13 @@ mod tests {
             crate::Span::new("1> blah")
         ));
 
-        // Leading whitespace is discarded consistently for every marker kind,
-        // matching `parse`.
-        assert!(crate::blocks::ListItemMarker::starts_with_marker(
+        // Unlike other markers, a callout marker can't be indented.
+        assert!(!crate::blocks::ListItemMarker::starts_with_marker(
             crate::Span::new("  <1> blah")
+        ));
+        assert!(lim_parse("  <1> blah").is_none());
+        assert!(crate::blocks::ListItemMarker::starts_with_marker(
+            crate::Span::new("  - blah")
         ));
         assert!(crate::blocks::ListItemMarker::starts_with_marker(
             crate::Span::new("  - blah")
