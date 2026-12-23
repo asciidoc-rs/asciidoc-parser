@@ -869,8 +869,9 @@ impl<'src> Block<'src> {
     /// an explicit reftext — a `reftext` attribute or the reftext supplied
     /// with a block anchor (`[[id,reftext]]`), whichever of the two metadata
     /// lines comes last — and failing that the block title. For a block media
-    /// macro, a `reftext` inside the macro's brackets wins over both, as
-    /// Asciidoctor merges the macro's attributes into the block's last.
+    /// or `toc::[]` macro, a `reftext` inside the macro's brackets wins over
+    /// both, as Asciidoctor merges the macro's attributes into the block's
+    /// last.
     ///
     /// `anchor_reftext` is the block's `[[id,reftext]]` anchor reftext with its
     /// attribute references already resolved (see
@@ -887,10 +888,9 @@ impl<'src> Block<'src> {
         anchor_reftext: Option<&AnchorReftext<'_>>,
         parser: &Parser,
     ) -> Option<CowStr<'a>> {
-        let macro_reftext = match block {
-            Block::Media(media) => media.macro_attrlist().named_attribute("reftext"),
-            _ => None,
-        };
+        let macro_reftext = block
+            .own_macro_attrlist()
+            .and_then(|attrlist| attrlist.named_attribute("reftext"));
 
         let attribute_reftext = block
             .attrlist()
@@ -913,16 +913,25 @@ impl<'src> Block<'src> {
         }
     }
 
+    /// Returns the attribute list inside the block's own brackets, if the block
+    /// is a macro that has one.
+    fn own_macro_attrlist(&self) -> Option<&Attrlist<'src>> {
+        match self {
+            Self::Media(media) => Some(media.macro_attrlist()),
+            Self::Toc(toc) => Some(toc.macro_attrlist()),
+            _ => None,
+        }
+    }
+
     /// Returns the block's `reftext` attribute, if any.
     ///
-    /// For a block media macro, a `reftext` inside the macro's brackets wins
-    /// over one in the attribute list above it, as Asciidoctor merges the
-    /// macro's attributes into the block's last.
+    /// For a block media or `toc::[]` macro, a `reftext` inside the macro's
+    /// brackets wins over one in the attribute list above it, as Asciidoctor
+    /// merges the macro's attributes into the block's last.
     fn reftext_attribute<'a>(block: &'a Block<'a>) -> Option<&'a ElementAttribute<'a>> {
-        let macro_reftext = match block {
-            Block::Media(media) => media.macro_attrlist().named_attribute("reftext"),
-            _ => None,
-        };
+        let macro_reftext = block
+            .own_macro_attrlist()
+            .and_then(|attrlist| attrlist.named_attribute("reftext"));
 
         macro_reftext.or_else(|| {
             block
@@ -1487,10 +1496,10 @@ impl<'src> IsBlock<'src> for Block<'src> {
         }
     }
 
-    // A `MediaBlock` is the only variant that overrides the trait defaults of
-    // `roles`, `options` and `has_option`: it also reads the attribute list
-    // inside its macro's brackets. Every other variant takes them from the
-    // block attribute list alone.
+    // `MediaBlock` and `TocBlock` are the only variants that override the trait
+    // defaults of `roles`, `options` and `has_option`: they also read the
+    // attribute list inside their macro's brackets. Every other variant takes
+    // them from the block attribute list alone.
 
     fn roles<'a>(&'a self) -> Vec<&'a str>
     where
@@ -1498,6 +1507,7 @@ impl<'src> IsBlock<'src> for Block<'src> {
     {
         match self {
             Self::Media(b) => b.roles(),
+            Self::Toc(b) => b.roles(),
             _ => self
                 .attrlist()
                 .map(Attrlist::block_roles)
@@ -1511,6 +1521,7 @@ impl<'src> IsBlock<'src> for Block<'src> {
     {
         match self {
             Self::Media(b) => b.options(),
+            Self::Toc(b) => b.options(),
             _ => self.attrlist().map(Attrlist::options).unwrap_or_default(),
         }
     }
@@ -1518,6 +1529,7 @@ impl<'src> IsBlock<'src> for Block<'src> {
     fn has_option(&self, name: &str) -> bool {
         match self {
             Self::Media(b) => b.has_option(name),
+            Self::Toc(b) => b.has_option(name),
             _ => self
                 .attrlist()
                 .is_some_and(|attrlist| attrlist.has_option(name)),

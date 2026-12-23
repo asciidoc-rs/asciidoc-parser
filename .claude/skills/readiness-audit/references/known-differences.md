@@ -94,7 +94,8 @@ may be outside the session's reach, so list them in the report.
 - `[indent=N]` and `tabsize` re-indent an implicit (indented) literal paragraph.
 - A table cell's blank line does not separate paragraphs when the source has CRLF line endings: the
   converter looks for `\n\n` in the cell's source span. The parser's cell content has it (issue 1694).
-- `toc::[title=…]` is ignored; the `sectlevel` class differs when a heading level is skipped.
+- `[levels=…]` on the attribute line above `toc::[]` is ignored (one inside the macro is read); the
+  `sectlevel` class differs when a heading level is skipped.
 - `[comment]` above a list, a block macro or a delimited block is handled differently; `[role=]` leaves
   different class spacing.
 - "Unresolved directive in …" prints the full path; an "unsupported block context 'quote'" comment
