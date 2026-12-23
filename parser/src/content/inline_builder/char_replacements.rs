@@ -8,7 +8,7 @@ use super::{
     ENTITY_NAME,
     quotes::{
         LevelContext, LevelStrings, Piece, TakenNodes, build_match_string, emit_range_from,
-        level_may_have_replacements, source_slice_at,
+        level_cursor, level_may_have_replacements, source_slice_at,
     },
     special_chars::Masked,
 };
@@ -16,7 +16,6 @@ use crate::{
     Span,
     inlines::{CharRef, InlineNode},
     parser::CharacterReplacementType,
-    span::SpanCursor,
     strings::CowStr,
 };
 
@@ -732,6 +731,11 @@ fn rebuild_replacements<'src>(
     // rebuild the quotes and macro steps take, on the same disjointness
     // argument (every gap runs from the monotone cursor forward). See
     // [`NodeSupply`](super::quotes::NodeSupply).
+    //
+    // The matches ascend, so their source spans do too: slicing them all
+    // through one forward-moving cursor over `root` scans it once, where
+    // slicing each from `root` itself rescanned its whole prefix per match.
+    let mut root = level_cursor(root, &nodes);
     let mut supply = TakenNodes::new(nodes);
 
     // Sized the same way `rebuild_level`'s own rebuild is: every piece
@@ -740,11 +744,6 @@ fn rebuild_replacements<'src>(
     // one-at-a-time growth of the common case.
     let mut out = Vec::with_capacity(pieces.len() + matches.len());
     let mut cursor = 0usize;
-
-    // The matches ascend, so their source spans do too: slicing them all
-    // through one forward-moving cursor over `root` scans it once, where
-    // slicing each from `root` itself rescanned its whole prefix per match.
-    let mut root = SpanCursor::new(root);
 
     for m in matches {
         match &m.kind {

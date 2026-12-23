@@ -37,12 +37,7 @@ pub(crate) fn fold_html(
     renderer: &dyn InlineRenderer,
     context: &RenderContext,
 ) -> String {
-    // Sized from the content's own source extent: rendered HTML is the
-    // source text plus markup, so the source length seeds the buffer at the
-    // plain-prose case's exact size and one growth doubling absorbs typical
-    // markup. An estimate — the string grows normally past it.
-    let source_len: usize = nodes.iter().map(|node| node.span().data().len()).sum();
-    let mut out = String::with_capacity(source_len + 16);
+    let mut out = String::with_capacity(source_extent(nodes) + 16);
     fold_into_html(
         nodes,
         renderer,
@@ -53,6 +48,33 @@ pub(crate) fn fold_html(
         &mut out,
     );
     out
+}
+
+/// The length of the source that `nodes` cover, which sizes the buffer they
+/// are folded into: rendered HTML is the source text plus markup, so this is
+/// the plain-prose case's exact size and one growth doubling absorbs typical
+/// markup. An estimate — the string grows normally past it.
+///
+/// Nodes recognized in a value that does not line up with its source (an
+/// attribute's, or a description-list term's after its references are expanded)
+/// all have the source of the whole value as their location. The sum of their
+/// lengths is then the *square* of the content's size, so it counts only up to
+/// the stretch of source that holds all of them.
+fn source_extent(nodes: &[InlineNode<'_>]) -> usize {
+    let mut sum = 0usize;
+    let mut start = usize::MAX;
+    let mut end = 0usize;
+
+    for node in nodes {
+        let span = node.span();
+        let len = span.data().len();
+
+        sum = sum.saturating_add(len);
+        start = start.min(span.byte_offset());
+        end = end.max(span.byte_offset() + len);
+    }
+
+    sum.min(end.saturating_sub(start))
 }
 
 /// [`fold_html`] for the display text of a [`Ref`], where a cross-reference
@@ -875,7 +897,7 @@ mod tests {
 
     use super::{
         super::test_support::{build_src, fold_html},
-        fold_html as fold_html_with_context,
+        fold_html as fold_html_with_context, source_extent,
     };
     use crate::{
         Parser, Span,
@@ -887,6 +909,30 @@ mod tests {
         },
         strings::CowStr,
     };
+
+    #[test]
+    fn source_extent_counts_shared_source_once() {
+        let source = Span::new("ab cd ef");
+
+        let text = |location: Span<'static>| InlineNode::Text {
+            value: CowStr::from("x"),
+            location,
+        };
+
+        assert_eq!(source_extent(&[]), 0);
+
+        // Nodes that each have source of their own.
+        assert_eq!(
+            source_extent(&[text(source.slice(0..2)), text(source.slice(3..8))]),
+            7
+        );
+
+        // Nodes that all have the whole source as their location.
+        assert_eq!(
+            source_extent(&[text(source), text(source), text(source)]),
+            8
+        );
+    }
 
     #[test]
     fn fold_reference_text_omits_a_headings_footnote_markers() {

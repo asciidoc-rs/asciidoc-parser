@@ -172,7 +172,7 @@ pub(super) fn kbd_btn_macros_level<'src>(
         return nodes;
     }
 
-    let matches = find_kbd_btn_matches(&nodes, s, pieces, &mut LevelSlicer::new(root));
+    let matches = find_kbd_btn_matches(&nodes, s, pieces, &mut LevelSlicer::new(root, &nodes));
 
     if matches.is_empty() {
         return nodes;
@@ -344,7 +344,7 @@ pub(super) fn menu_macros_level<'src>(
         return nodes;
     }
 
-    let matches = find_menu_matches(&nodes, s, pieces, &mut LevelSlicer::new(root));
+    let matches = find_menu_matches(&nodes, s, pieces, &mut LevelSlicer::new(root, &nodes));
 
     if matches.is_empty() {
         return nodes;

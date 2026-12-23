@@ -199,6 +199,28 @@ impl<'src> SpanCursor<'src> {
         }
     }
 
+    /// A cursor over `base`, positioned at the start of `start`, a slice of
+    /// `base` whose line and column are therefore already known. The first
+    /// range is then scanned for from there, not from the start of `base`.
+    ///
+    /// A `start` that is not a slice of `base` is ignored, which leaves the
+    /// cursor at the start of `base`.
+    pub(crate) fn starting_at(base: Span<'src>, start: Span<'src>) -> Self {
+        let at_offset = start.offset.wrapping_sub(base.offset);
+
+        // Compared by address, as in `is_over`: `start` may come from another
+        // text whose offsets happen to fall inside `base`.
+        match base.data.get(at_offset..) {
+            Some(data) if std::ptr::eq(data.as_ptr(), start.data.as_ptr()) => Self {
+                base,
+                at: Span { data, ..start },
+                at_offset,
+            },
+
+            _ => Self::new(base),
+        }
+    }
+
     /// The span this cursor slices.
     pub(crate) fn base(&self) -> Span<'src> {
         self.base
@@ -344,6 +366,44 @@ mod tests {
                     base.slice(range.clone()),
                     "range {range:?}"
                 );
+            }
+        }
+
+        /// Wherever a cursor starts, it slices as the base does, before that
+        /// place too.
+        #[test]
+        fn starting_at_matches_slicing_the_base() {
+            let root = crate::Span::new("zz\nab\ncdé\n\nfgh\nij");
+            let base = root.slice_from(3..);
+            let len = base.data().len();
+
+            for at in (0..=len).filter(|at| base.data().is_char_boundary(*at)) {
+                let start = base.slice(at..len);
+
+                for range in [at..len, at..at, 0..at, 0..2, 3..7, 9..12, 15..15] {
+                    let mut cursor = SpanCursor::starting_at(base, start);
+                    assert_eq!(cursor.base(), base);
+
+                    assert_eq!(
+                        cursor.slice(range.clone()),
+                        base.slice(range.clone()),
+                        "range {range:?} from {at}"
+                    );
+                }
+            }
+        }
+
+        /// A start that is not a slice of the base is not trusted, whether its
+        /// offset lies outside the base or happens to fall inside it.
+        #[test]
+        fn starting_at_ignores_a_span_of_another_text() {
+            let root = crate::Span::new("zz\nab\ncd");
+            let base = root.slice_from(3..);
+            let other = crate::Span::new("a longer text on one line");
+
+            for start in [root, other.slice(5..7), other.slice(20..22)] {
+                let mut cursor = SpanCursor::starting_at(base, start);
+                assert_eq!(cursor.slice(3..5), base.slice(3..5));
             }
         }
 

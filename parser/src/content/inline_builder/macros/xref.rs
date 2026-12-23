@@ -237,7 +237,7 @@ pub(super) fn apply_xrefs<'src>(
         masked,
         specials,
         slicers: vec![],
-        crossing: LevelSlicer::new(root),
+        crossing: LevelSlicer::new(root, &[]),
     };
 
     let level = pass.scan(&nodes, 0);
@@ -367,7 +367,7 @@ impl<'src> XrefPass<'src, '_> {
         if self.slicers.len() <= depth {
             let root = self.root;
             self.slicers
-                .resize_with(depth + 1, || LevelSlicer::new(root));
+                .resize_with(depth + 1, || LevelSlicer::new(root, &[]));
         }
 
         // The slot was just made sure of.

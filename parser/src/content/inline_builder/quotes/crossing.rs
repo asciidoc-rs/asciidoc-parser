@@ -45,8 +45,9 @@ use super::{
     Bias, BracketTracker, LevelContext, Piece, QuoteMatch, QuoteMatchKind, QuoteSub,
     SPAN_PLACEHOLDER, TakenNodes, attributes_of_attrlist, attrlist_is_readable, build_match_string,
     candidate_needle, candidate_starts, classify_match, closing_needle, derive_groups,
-    emit_range_from, match_level, new_span, next_closer, parse_attrlist, prev_char_start,
-    probe_styled_boundaries, quote_pattern, quote_subs, s_to_src, styled_boundaries,
+    emit_range_from, level_cursor, match_level, new_span, next_closer, parse_attrlist,
+    prev_char_start, probe_styled_boundaries, quote_pattern, quote_subs, s_to_src,
+    styled_boundaries,
 };
 use crate::{
     HasSpan, Parser, Span,
@@ -614,12 +615,12 @@ fn rebuild<'src>(
     let edits = edits(&hosts, matches);
     let ends = span_ends(&edits, &hosts, pieces);
 
-    let mut supply = TakenNodes::new(flat);
-    let mut hosts = hosts.into_iter();
-
     // Spans are located as they open, in ascending order, so that one cursor
     // scans the content once.
-    let mut cursor = SpanCursor::new(root);
+    let mut cursor = level_cursor(root, &flat);
+
+    let mut supply = TakenNodes::new(flat);
+    let mut hosts = hosts.into_iter();
 
     let mut out = Vec::new();
     let mut open: Vec<(Tag, Styled<'src>)> = Vec::new();

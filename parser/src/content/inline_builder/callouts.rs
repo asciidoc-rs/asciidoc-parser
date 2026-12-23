@@ -268,7 +268,13 @@ pub(super) fn apply_callouts<'src>(
         return nodes;
     }
 
-    rebuild_callout_level(&nodes, &pieces, &s, &matches, &mut LevelSlicer::new(root))
+    rebuild_callout_level(
+        &nodes,
+        &pieces,
+        &s,
+        &matches,
+        &mut LevelSlicer::new(root, &nodes),
+    )
 }
 
 /// One callout match at a level, in absolute match-string byte offsets.

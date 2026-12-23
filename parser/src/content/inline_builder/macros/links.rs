@@ -434,7 +434,7 @@ pub(super) fn inline_link_level<'src>(
         &nodes,
         s,
         pieces,
-        &mut LevelSlicer::new(root),
+        &mut LevelSlicer::new(root, &nodes),
         parser,
         specials,
     );
@@ -492,7 +492,9 @@ pub(super) fn nodes_inside_inline_link_text(
 
         let text = text.start()..text.end();
 
-        for piece in &pieces {
+        // Only the pieces of this text, so that a level of many links does not
+        // visit every piece once for each link.
+        for piece in overlapping_pieces(&pieces, &text) {
             if text.start <= piece.s_start
                 && piece.s_start + piece.s_len <= text.end
                 && let Some(flag) = inside.get_mut(piece.node_index)
@@ -1432,7 +1434,7 @@ pub(super) fn link_macro_level<'src>(
         &nodes,
         s,
         pieces,
-        &mut LevelSlicer::new(root),
+        &mut LevelSlicer::new(root, &nodes),
         parser,
         specials,
     );
@@ -2328,7 +2330,7 @@ pub(super) fn email_level<'src>(
         return nodes;
     }
 
-    let matches = find_email_matches(&nodes, s, pieces, &mut LevelSlicer::new(root));
+    let matches = find_email_matches(&nodes, s, pieces, &mut LevelSlicer::new(root, &nodes));
 
     if matches.is_empty() {
         return nodes;
