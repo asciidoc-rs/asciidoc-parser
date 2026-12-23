@@ -485,7 +485,7 @@ impl Author {
     /// Where an attribute holds just what this author does, the author's raw
     /// value stands. Any other value is that of an attribute entry, which has
     /// no raw form of its own here.
-    pub(crate) fn from_attributes(
+    pub(crate) fn read_from_attributes(
         &self,
         index: usize,
         attribute: impl Fn(&str) -> Option<String>,

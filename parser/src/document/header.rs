@@ -2171,7 +2171,7 @@ fn authors_from_attributes(
                 .as_ref()
                 .filter(|_| index == 0 && current != author.name());
 
-            author.from_attributes(
+            author.read_from_attributes(
                 index,
                 |name| match entry {
                     Some(entry) if name == "author" => Some(entry.name.clone()),
