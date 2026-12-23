@@ -16,7 +16,7 @@ use image::{image_macros_level, range_is_verbatim_or_synthesized};
 use indexterm::indexterm_macros_level;
 use links::{email_level, inline_link_level, link_macro_level, nodes_inside_inline_link_text};
 use ui::{kbd_btn_macros_level, menu_macros_level};
-use xref::xref_macros_level;
+use xref::{apply_xrefs, may_hold_xref};
 
 use super::{
     ENTITY_NAME,
@@ -125,10 +125,10 @@ pub(super) enum ComputedSpecials {
 /// then menu, then image/icon, then index terms, then
 /// auto-links (`INLINE_LINK`), then the `link:`/`mailto:` macro
 /// (`INLINE_LINK_MACRO`), then a bare e-mail address (`INLINE_EMAIL`), then
-/// inline anchors, then cross-references — so a
-/// level's overlapping constructs resolve
-/// consistently. Like the other steps it descends
-/// into the [`Styled`](crate::inlines::Styled)/[`Ref`](InlineNode::Ref)
+/// inline anchors — so a level's overlapping constructs resolve
+/// consistently. Cross-references come after all of them, in a pass of their
+/// own that reaches into the text of a link (see [`apply_xrefs`]). Like the
+/// other steps it descends into the [`Styled`](crate::inlines::Styled)/[`Ref`](InlineNode::Ref)
 /// children earlier steps created — a macro can appear inside a rendered span
 /// (`*image:x[]*`) — then matches at each level.
 ///
@@ -222,7 +222,9 @@ pub(super) fn apply_macros<'src>(
     // encloses.
     let nodes = biblio_anchor_level(nodes, root, parser, masked);
 
-    apply_macro_families(
+    let mut saw_xref = false;
+
+    let nodes = apply_macro_families(
         nodes,
         root,
         parser,
@@ -230,7 +232,17 @@ pub(super) fn apply_macros<'src>(
         masked,
         specials,
         false,
-    )
+        &mut saw_xref,
+    );
+
+    // Cross-references (`xref:id[…]`, `<<id>>`) come last, and from the
+    // outside in, so this is a pass of its own over the finished tree. Most
+    // content holds none and skips it.
+    if saw_xref {
+        apply_xrefs(nodes, root, parser, masked, specials)
+    } else {
+        nodes
+    }
 }
 
 /// Reports whether `value` holds any byte a macro family's own sniff could
@@ -323,6 +335,7 @@ fn apply_macro_families<'src>(
     masked: Masked<'_>,
     specials: ComputedSpecials,
     in_link_text: bool,
+    saw_xref: &mut bool,
 ) -> Vec<InlineNode<'src>> {
     // Recurse into spans/refs first, so every level is matched, inside out.
     // Each nested level is matched in the context its own
@@ -380,6 +393,7 @@ fn apply_macro_families<'src>(
                         masked,
                         specials,
                         in_link_text,
+                        saw_xref,
                     );
                 }
 
@@ -393,6 +407,7 @@ fn apply_macro_families<'src>(
                         masked,
                         specials,
                         in_link_text,
+                        saw_xref,
                     );
                 }
 
@@ -461,6 +476,7 @@ fn apply_macro_families<'src>(
                     masked,
                     specials,
                     in_link_text,
+                    saw_xref,
                     &mut term_level,
                 );
             }
@@ -481,6 +497,7 @@ fn apply_macro_families<'src>(
         masked,
         specials,
         in_link_text,
+        saw_xref,
         &mut level,
     )
 
@@ -496,8 +513,8 @@ fn apply_macro_families<'src>(
 }
 
 /// The macro families that run **after** the index-term pass — the three link
-/// spellings, inline anchors, and cross-references — in their fixed
-/// order.
+/// spellings and inline anchors — in their fixed order. Cross-references come
+/// after all of them, in [`apply_xrefs`].
 ///
 /// Split out of [`apply_macro_families`] because it has two callers rather
 /// than one: this level, and a visible index term's shown text, which is
@@ -513,8 +530,16 @@ fn apply_reference_families<'src>(
     masked: Masked<'_>,
     specials: ComputedSpecials,
     in_link_text: bool,
+    saw_xref: &mut bool,
     level: &mut LevelSniff,
 ) -> Vec<InlineNode<'src>> {
+    // Note whether the cross-reference pass has work to do, while the text of
+    // this level's links is still part of its match string.
+    if !*saw_xref {
+        let (s, _, digrams) = level.shifted(&nodes, ctx, masked);
+        *saw_xref = digrams & XREF_DIGRAMS != 0 && may_hold_xref(s);
+    }
+
     // Auto-links and formal-URL links (`INLINE_LINK`) run after the index-term
     // pass and before the `link:`/`mailto:` macro — except inside an enclosing
     // auto-link's own display text, which that link's match already consumed.
@@ -534,13 +559,11 @@ fn apply_reference_families<'src>(
     let nodes = email_level(nodes, root, ctx, masked, level);
 
     // Inline anchors (`[[id]]`, `anchor:id[…]`) run after the link families and
-    // before cross-references. (The bibliography-anchor pass — a `^`-anchored
+    // before cross-references, which are a pass of their own (see
+    // [`apply_xrefs`]). (The bibliography-anchor pass — a `^`-anchored
     // `[[[id]]]`, recognized only inside a bibliography list item — runs
     // first, in [`apply_macros`], outside this recursion.)
-    let nodes = anchor_macros_level(nodes, root, ctx, masked, level);
-
-    // Cross-references (`xref:id[…]`) run after the anchor pass.
-    xref_macros_level(nodes, root, parser, ctx, masked, specials, level)
+    anchor_macros_level(nodes, root, ctx, masked, level)
 }
 
 /// A level's **shifted** match string and [`Piece`] map — one
@@ -1975,13 +1998,14 @@ mod tests {
         // inside an `<a>`, because the cross-reference's own bracketed text was
         // `T</a> post`.
         //
-        // A tree has no tags to match through. The link's display text is a
-        // subtree, and every family that runs after the link pass sees nodes,
-        // so a bracket cannot span the boundary at all — the construct stays
-        // where it was written, and the link keeps the text it was given.
+        // The cross-reference pass reads that shape the same way, with the link
+        // running to the second bracket (see `xref::apply_xrefs`), and leaves
+        // out the inner `<a>`.
         //
-        // This is a **keep**: the tree's answer is the well-formed one, and
-        // the old implementation's was markup no backend would choose to emit.
+        // A footnote does not. A tree has no tags to match through: the
+        // construct stays where it was written, and the link keeps the text it
+        // was given. This is a **keep**: the old implementation's answer lost
+        // the link's end tag.
 
         // `golden_html` is what the old pipeline rendered — kept in the
         // fixture as the recorded half of the divergence now that the
@@ -1991,7 +2015,7 @@ mod tests {
             (
                 "x link:t.html[pre xref:tgt[T] post] y",
                 r##"x <a href="t.html">pre <a href="#tgt">T</a> post</a> y"##,
-                r##"x <a href="t.html">pre xref:tgt[T</a> post] y"##,
+                r##"x <a href="t.html">pre T post</a> y"##,
             ),
             (
                 "x link:t.html[pre footnote:[n] post] y",

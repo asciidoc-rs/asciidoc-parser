@@ -5,7 +5,7 @@ use std::sync::LazyLock;
 use regex::Regex;
 
 use super::{
-    ComputedSpecials, LevelSniff, MacroMatch, MacroMatchKind, XREF_DIGRAMS,
+    ComputedSpecials, MacroMatch, MacroMatchKind,
     image::{range_has_no_opaque_piece, range_is_substitution_restorable},
     links::restore_masked_passthroughs,
     macro_text_children, rebuild_macro_level, restored_value_children, tokened_text,
@@ -19,8 +19,8 @@ use crate::{
     },
     content::{
         inline_builder::{
-            quotes::{LevelContext, LevelSlicer, Piece},
-            special_chars::Masked,
+            quotes::{LevelSlicer, Piece, build_match_string},
+            special_chars::{Masked, split_shorthand_specials},
         },
         xref_target::{
             XrefTarget, interpret_xref_target, other_document_reference, this_document_reference,
@@ -190,50 +190,584 @@ fn document_id_reference(id: &str, root: Span<'_>, parser: &Parser) -> Option<De
 /// Both the `xref:` macro form and the `<<id>>` shorthand (seen here as
 /// `&lt;&lt;id&gt;&gt;`, since specials run before macros) are recognized.
 /// Triggers on either the macro prefix or the shorthand's `&lt;&lt;` opener.
-/// Shared between [`xref_macros_level`]'s pre-build sniff and its post-build
-/// one, so the two answers cannot drift apart.
+/// Shared between [`apply_xrefs`]'s own gate and the one each level takes, so
+/// the two answers cannot drift apart.
 fn xref_prefilter(s: &str) -> bool {
     s.contains("xref:") || s.contains("&lt;&lt;")
 }
 
-/// Matches `INLINE_XREF` at this level's escaped text, replacing each
-/// recognized `xref:` macro with the [`Ref`](InlineNode::Ref)`{Xref}` node it
-/// produces and leaving everything else in place.
-pub(super) fn xref_macros_level<'src>(
+/// Whether `s`, a level's match string, may hold a cross-reference: either
+/// spelling's opener is there. What [`apply_xrefs`] is gated on.
+pub(super) fn may_hold_xref(s: &str) -> bool {
+    xref_prefilter(s)
+}
+
+/// Matches `INLINE_XREF` over the whole tree, replacing each recognized
+/// cross-reference with the [`Ref`](InlineNode::Ref)`{Xref}` node it produces
+/// and leaving everything else in place.
+///
+/// This is the macros step's last pass, and it runs from the outside in, where
+/// the other families run from the inside out. Asciidoctor makes it over the
+/// string in which every other macro is already converted, so:
+///
+/// - A reference in the text of a link is recognized, after the link has
+///   dropped the backslashes of that text (`link:a[see xref:b[\]]`). The node
+///   is a child of the link's.
+/// - A construct inside the text of a reference belongs to that reference. It
+///   is not searched for references again.
+///
+/// # A link that ends at the reference's own bracket
+///
+/// The first unescaped `]` ends a link, so in `https://x.y[see xref:b[B] now]`
+/// the link's text is `see xref:b[B`. The reference is still complete to
+/// Asciidoctor, which matches it up to the next `]`, the converted link's end
+/// tag included: `see <a href="#b">B</a> now</a>`. The tags are well nested
+/// again, with the link running to the second bracket, and that is the tree
+/// built here. See [`XrefPass::cross_link_end`].
+pub(super) fn apply_xrefs<'src>(
     nodes: Vec<InlineNode<'src>>,
     root: Span<'src>,
     parser: &Parser,
-    ctx: LevelContext,
     masked: Masked<'_>,
     specials: ComputedSpecials,
-    level: &mut LevelSniff,
 ) -> Vec<InlineNode<'src>> {
-    let (s, pieces, digrams) = level.shifted(&nodes, ctx, masked);
-
-    // Cheap pre-filter: both the `xref:` macro form and the `<<id>>` shorthand
-    // (seen here as `&lt;&lt;id&gt;&gt;`, since specials run before macros) are
-    // recognized. The prefilter triggers on either the macro prefix or the
-    // shorthand's `&lt;&lt;` opener.
-    if digrams & XREF_DIGRAMS == 0 || !xref_prefilter(s) {
-        return nodes;
-    }
-
-    let matches = find_xref_matches(
-        &nodes,
-        s,
-        pieces,
-        &mut LevelSlicer::new(root),
+    let mut pass = XrefPass {
+        root,
         parser,
+        masked,
         specials,
-    );
+        slicers: vec![],
+        crossing: LevelSlicer::new(root),
+    };
 
-    if matches.is_empty() {
-        return nodes;
+    let level = pass.scan(&nodes, 0);
+    let end = level.s.len();
+    pass.finish(nodes, level, end, 0)
+}
+
+/// The state [`apply_xrefs`] carries down the tree.
+struct XrefPass<'src, 'p> {
+    root: Span<'src>,
+    parser: &'p Parser,
+    masked: Masked<'p>,
+    specials: ComputedSpecials,
+
+    /// One slicer for each depth of the tree. The levels at one depth are
+    /// visited in document order, so each slicer only moves forward, and the
+    /// pass stays linear in the number of levels.
+    slicers: Vec<LevelSlicer<'src>>,
+
+    /// The slicer for the references that run past the end of a link. It is
+    /// apart from the others because a level is matched to its end before any
+    /// of its links is looked at. Links do not nest, so these references are
+    /// visited in document order whatever their depth, and
+    /// [`cross_link_end`](Self::cross_link_end) takes its slices in the order
+    /// they have in the source.
+    crossing: LevelSlicer<'src>,
+}
+
+/// One level's match string, and what [`INLINE_XREF`] found in it.
+struct XrefLevel<'src> {
+    s: String,
+    pieces: Vec<Piece>,
+    matches: Vec<XrefMatch<'src>>,
+}
+
+/// One match of [`INLINE_XREF`].
+struct XrefMatch<'src> {
+    range: std::ops::Range<usize>,
+
+    /// What replaces the match, or `None` for one that stays as written.
+    replacement: Option<MacroMatch<'src>>,
+}
+
+/// Where the next closing delimiter of each spelling stands in a level's match
+/// string. Each search starts where the last one ended, so asking about every
+/// link of a level costs one scan of it.
+#[derive(Default)]
+struct Closers {
+    bracket: Option<usize>,
+    angles: Option<usize>,
+}
+
+impl Closers {
+    /// The range of the first delimiter at or after `from` that ends a
+    /// reference: a `]` with no backslash before it for the macro, `&gt;&gt;`
+    /// for the shorthand.
+    fn next(&mut self, s: &str, from: usize, is_macro: bool) -> Option<std::ops::Range<usize>> {
+        let (cached, delimiter) = if is_macro {
+            (&mut self.bracket, "]")
+        } else {
+            (&mut self.angles, "&gt;&gt;")
+        };
+
+        let at = match *cached {
+            Some(at) if at >= from => at,
+
+            _ => {
+                let rest = s.get(from..).unwrap_or_default();
+
+                let found = rest
+                    .match_indices(delimiter)
+                    .map(|(at, _)| from + at)
+                    .find(|at| !is_macro || !s.get(..*at).is_some_and(|s| s.ends_with('\\')));
+
+                *cached.insert(found.unwrap_or(usize::MAX))
+            }
+        };
+
+        (at != usize::MAX).then(|| at..at + delimiter.len())
+    }
+}
+
+/// Matches the part of a cross-reference that stands before its text, for one
+/// whose closing delimiter is not in the string (see
+/// [`XrefPass::cross_link_end`]). The groups are the escape backslash, the
+/// shorthand's id and the macro's target.
+static XREF_OPENER: LazyLock<Regex> = LazyLock::new(|| {
+    #[allow(clippy::unwrap_used)]
+    Regex::new(r"(\\)?(?:&lt;&lt;([\w#/.:{][^,]*),|xref:([\w#/.:{][^\[]*)\[)").unwrap()
+});
+
+/// What a reference that runs past the end of a link does to that link.
+enum LinkEnd<'src> {
+    /// The reference is escaped: the backslash at this offset of the link's
+    /// text goes, and the rest stays as written.
+    Unescape(usize),
+
+    /// The link runs to the end of the reference.
+    Extend {
+        /// The link's new location.
+        location: Span<'src>,
+
+        /// Where the reference starts in the link's text.
+        start: usize,
+
+        /// The reference, and what the link shows after it.
+        nodes: Vec<InlineNode<'src>>,
+    },
+}
+
+impl<'src> XrefPass<'src, '_> {
+    /// Matches the references at one level.
+    fn scan(&mut self, nodes: &[InlineNode<'src>], depth: usize) -> XrefLevel<'src> {
+        let (s, pieces) = build_match_string(nodes, self.masked);
+
+        let matches = if xref_prefilter(&s) {
+            let (parser, specials) = (self.parser, self.specials);
+            find_xref_matches(nodes, &s, &pieces, self.slicer(depth), parser, specials)
+        } else {
+            vec![]
+        };
+
+        XrefLevel { s, pieces, matches }
     }
 
-    let rebuilt = rebuild_macro_level(nodes, pieces, s, matches);
-    level.invalidate();
-    rebuilt
+    fn slicer(&mut self, depth: usize) -> &mut LevelSlicer<'src> {
+        if self.slicers.len() <= depth {
+            let root = self.root;
+            self.slicers
+                .resize_with(depth + 1, || LevelSlicer::new(root));
+        }
+
+        // The slot was just made sure of.
+        #[allow(clippy::indexing_slicing)]
+        &mut self.slicers[depth]
+    }
+
+    /// Searches the constructs of a level that no reference holds, then
+    /// rebuilds the level up to the offset `end` of its match string.
+    fn finish(
+        &mut self,
+        mut nodes: Vec<InlineNode<'src>>,
+        level: XrefLevel<'src>,
+        end: usize,
+        depth: usize,
+    ) -> Vec<InlineNode<'src>> {
+        let XrefLevel {
+            s,
+            pieces,
+            mut matches,
+        } = level;
+
+        let link_starts: Vec<usize> = pieces
+            .iter()
+            .filter(|piece| nodes.get(piece.node_index).is_some_and(is_link))
+            .map(|piece| piece.s_start)
+            .collect();
+
+        let mut closers = Closers::default();
+        let mut extended = vec![];
+
+        // The first match that ends after the piece at hand, and the end of
+        // the last link that a reference extended.
+        let mut next = 0;
+        let mut taken = 0;
+
+        for piece in &pieces {
+            let start = piece.s_start;
+
+            if start >= end {
+                break;
+            }
+
+            while matches.get(next).is_some_and(|m| m.range.end <= start) {
+                next += 1;
+            }
+
+            let in_reference = matches
+                .get(next)
+                .is_some_and(|m| m.range.start <= start && m.replacement.is_some());
+
+            if in_reference || start < taken {
+                continue;
+            }
+
+            match nodes.get_mut(piece.node_index) {
+                // The body of a passthrough's own wrapper was substituted by a
+                // build of its own (see `apply_macro_families`).
+                Some(InlineNode::Styled(styled)) if self.masked.covers(styled.location) => {}
+
+                Some(InlineNode::Styled(styled)) => {
+                    styled.children = self.descend(std::mem::take(&mut styled.children), depth);
+                }
+
+                Some(InlineNode::IndexTerm(term)) => {
+                    term.children = self.descend(std::mem::take(&mut term.children), depth);
+                }
+
+                // The text of a bare link is its target, and not one that an
+                // author wrote.
+                Some(InlineNode::Ref(link))
+                    if link.variant == RefVariant::Link
+                        && !link.roles.iter().any(|role| role.as_ref() == "bare") =>
+                {
+                    let mut text_nodes = std::mem::take(&mut link.children);
+
+                    if self.specials == ComputedSpecials::Escaped {
+                        text_nodes = split_shorthand_specials(text_nodes);
+                    }
+
+                    let text = self.scan(&text_nodes, depth + 1);
+
+                    let behind = LinkRest {
+                        nodes: &nodes,
+                        s: &s,
+                        pieces: &pieces,
+                        matches: matches.get(next..).unwrap_or_default(),
+                        start: start + piece.s_len,
+
+                        // Links do not nest, so a reference cannot pull
+                        // another one into this link.
+                        limit: link_starts
+                            .get(link_starts.partition_point(|at| *at <= start))
+                            .copied()
+                            .unwrap_or(end)
+                            .min(end),
+                    };
+
+                    let crossing =
+                        self.cross_link_end(start, &text_nodes, &text, &behind, &mut closers);
+
+                    let mut link_range = None;
+                    let mut text = text;
+                    let mut text_end = text.s.len();
+                    let mut appended = vec![];
+
+                    if let Some((rest_end, link_end)) = crossing {
+                        // The reference holds everything up to its end, so no
+                        // other one starts there.
+                        for m in matches.get_mut(next..).unwrap_or_default() {
+                            if m.range.start >= rest_end {
+                                break;
+                            }
+
+                            m.replacement = None;
+                        }
+
+                        taken = rest_end;
+
+                        match link_end {
+                            LinkEnd::Unescape(backslash) => text.matches.push(XrefMatch {
+                                range: backslash..text_end,
+                                replacement: Some(MacroMatch {
+                                    full: backslash..text_end,
+                                    kind: MacroMatchKind::Unescape { backslash },
+                                }),
+                            }),
+
+                            LinkEnd::Extend {
+                                location,
+                                start: from,
+                                nodes: more,
+                            } => {
+                                link_range = Some((location, start..rest_end));
+                                text_end = from;
+                                appended = more;
+                            }
+                        }
+                    }
+
+                    let mut children = self.finish(text_nodes, text, text_end, depth + 1);
+                    children.append(&mut appended);
+
+                    if let Some(InlineNode::Ref(link)) = nodes.get_mut(piece.node_index) {
+                        link.children = children;
+
+                        if let Some((location, range)) = link_range {
+                            link.location = location;
+
+                            extended.push(MacroMatch {
+                                full: range.clone(),
+                                kind: MacroMatchKind::Node {
+                                    consumed: range,
+                                    node: Box::new(InlineNode::Ref(link.clone())),
+                                },
+                            });
+                        }
+                    }
+                }
+
+                _ => {}
+            }
+        }
+
+        let mut replacements: Vec<MacroMatch<'src>> =
+            matches.into_iter().filter_map(|m| m.replacement).collect();
+
+        replacements.append(&mut extended);
+
+        if replacements.is_empty() && end == s.len() {
+            return nodes;
+        }
+
+        replacements.sort_by_key(|m| m.full.start);
+        rebuild_macro_level(nodes, &pieces, s.get(..end).unwrap_or(&s), replacements)
+    }
+
+    /// Searches one nested level.
+    fn descend(&mut self, nodes: Vec<InlineNode<'src>>, depth: usize) -> Vec<InlineNode<'src>> {
+        let level = self.scan(&nodes, depth + 1);
+        let end = level.s.len();
+        self.finish(nodes, level, end, depth + 1)
+    }
+
+    /// Finds the reference that opens in the text of a link and closes behind
+    /// it, in `rest`. The link starts at `link_start` of the outer level.
+    /// Returns the offset in the outer level's match string where it ends, and
+    /// what that does to the link.
+    ///
+    /// The text of such a reference is the end of the link's own text, the
+    /// link's end, and what stands between there and the closing delimiter.
+    /// It is read as one text, with a node standing in for the link's end. That
+    /// matters for an attribute list: in `https://x.y[see xref:b[B],role=r]`
+    /// the role belongs to the reference, and is not shown.
+    ///
+    /// What stands behind the link's end in that text then moves into the
+    /// link, behind the reference. The reference itself keeps the location that
+    /// the author gave it, up to the first bracket.
+    ///
+    /// Two cases stay as written, though Asciidoctor matches them. A reference
+    /// that would pull another link into this one has no well-formed reading,
+    /// and one that ends in the middle of a second reference is garbled there.
+    fn cross_link_end(
+        &mut self,
+        link_start: usize,
+        text_nodes: &[InlineNode<'src>],
+        text: &XrefLevel<'src>,
+        rest: &LinkRest<'_, 'src>,
+        closers: &mut Closers,
+    ) -> Option<(usize, LinkEnd<'src>)> {
+        let from = text.matches.last().map_or(0, |m| m.range.end);
+        let tail = text.s.get(from..).unwrap_or_default();
+
+        let (caps, closer) = XREF_OPENER.captures_iter(tail).find_map(|caps| {
+            let closer = closers.next(rest.s, rest.start, caps.get(3).is_some())?;
+            Some((caps, closer))
+        })?;
+
+        // Asked first, so that many links do not each walk the matches up to
+        // one distant delimiter.
+        if closer.end > rest.limit {
+            return None;
+        }
+
+        let garbled = rest
+            .matches
+            .iter()
+            .take_while(|m| m.range.start < closer.end)
+            .any(|m| m.range.start >= rest.start && m.range.end > closer.end);
+
+        if garbled {
+            return None;
+        }
+
+        let opener = caps.get(0)?.range();
+        let start = from + opener.start;
+
+        if caps.get(1).is_some() {
+            return Some((closer.end, LinkEnd::Unescape(start)));
+        }
+
+        // What identifies the target.
+        let is_macro = caps.get(3).is_some();
+        let id = caps.get(2).or(caps.get(3))?.range();
+        let id = from + id.start..from + id.end;
+
+        if !range_is_substitution_restorable(text_nodes, &text.pieces, &id)
+            || !(is_macro
+                || shorthand_id_has_no_rendered_markup(
+                    &text.s,
+                    &id,
+                    text_nodes,
+                    &text.pieces,
+                    self.parser,
+                ))
+        {
+            return None;
+        }
+
+        let raw_id = restored_range(
+            text.s.get(id.clone()).unwrap_or_default(),
+            id,
+            text_nodes,
+            &text.pieces,
+            self.parser,
+        );
+
+        let raw_id = if is_macro { &raw_id } else { raw_id.trim() };
+
+        // The slices below are taken in source order.
+        let slicer = &mut self.crossing;
+        let link_location = slicer.source_slice(rest.pieces, link_start..closer.end);
+        let location = slicer.source_slice(&text.pieces, start..text.s.len());
+
+        // The reference's text, as a level of its own.
+        let mut nodes = vec![];
+
+        slicer.emit_range(
+            text_nodes,
+            &text.pieces,
+            from + opener.end..text.s.len(),
+            &mut nodes,
+        );
+
+        let mut behind = vec![];
+
+        slicer.emit_range(
+            rest.nodes,
+            rest.pieces,
+            rest.start..closer.start,
+            &mut behind,
+        );
+
+        if behind.iter().any(holds_link) {
+            return None;
+        }
+
+        // What stands in for the link's end. A line break that the author wrote
+        // has a location that is not empty.
+        nodes.push(InlineNode::LineBreak {
+            location: link_location.slice_from(link_location.data().len()..),
+        });
+
+        nodes.append(&mut behind);
+
+        let (s, pieces) = build_match_string(&nodes, self.masked);
+
+        let (target, derived) = xref_target_and_derived(raw_id, is_macro, self.root, self.parser)?;
+
+        let (mut children, window, roles, xrefstyle) = if is_macro {
+            let (parser, specials) = (self.parser, self.specials);
+
+            xref_macro_text(
+                &s,
+                0..s.len(),
+                &nodes,
+                &pieces,
+                &mut self.crossing,
+                parser,
+                specials,
+            )
+        } else {
+            let lead = s.len() - s.trim_start().len();
+            let mut children = vec![];
+
+            self.crossing
+                .emit_range(&nodes, &pieces, lead..s.len(), &mut children);
+
+            (children, None, vec![], None)
+        };
+
+        // Split the text where the link ended. That point is not in the text
+        // when it fell into another value of an attribute list.
+        //
+        // With nothing before it, the reference has no text of its own and
+        // shows its target's: `https://x.y[see xref:b[]]`. Asciidoctor takes
+        // the end tag for the text there, and so shows nothing.
+        let after = children
+            .iter()
+            .position(|node| {
+                matches!(node, InlineNode::LineBreak { location } if location.data().is_empty())
+            })
+            .map(|at| children.split_off(at).split_off(1))
+            .unwrap_or_default();
+
+        let mut nodes = vec![InlineNode::Ref(Box::new(Ref {
+            variant: RefVariant::Xref,
+            link_form: None,
+            target: CowStr::from(target),
+            children,
+            roles,
+            window,
+            resolved: None,
+            derived,
+            xrefstyle: xrefstyle.or_else(|| document_xrefstyle(self.parser)),
+            attrs: Attrlist::empty(location.slice(0..0)),
+            location,
+        }))];
+
+        nodes.extend(after);
+
+        Some((
+            closer.end,
+            LinkEnd::Extend {
+                location: link_location,
+                start,
+                nodes,
+            },
+        ))
+    }
+}
+
+/// What stands behind a link in its level.
+struct LinkRest<'a, 'src> {
+    nodes: &'a [InlineNode<'src>],
+    s: &'a str,
+    pieces: &'a [Piece],
+
+    /// The level's matches, from around the link on.
+    matches: &'a [XrefMatch<'src>],
+
+    /// Where the link ends in `s`.
+    start: usize,
+
+    /// Where the next link starts, or the level ends.
+    limit: usize,
+}
+
+/// Whether `node` is a link, as opposed to a cross-reference.
+fn is_link(node: &InlineNode<'_>) -> bool {
+    matches!(node, InlineNode::Ref(reference) if reference.variant == RefVariant::Link)
+}
+
+/// Whether `node` is a link or holds one.
+fn holds_link(node: &InlineNode<'_>) -> bool {
+    match node {
+        InlineNode::Styled(styled) => styled.children.iter().any(holds_link),
+        InlineNode::IndexTerm(term) => term.children.iter().any(holds_link),
+        _ => is_link(node),
+    }
 }
 
 /// A shorthand whose id holds rendered inline markup is not a valid
@@ -444,11 +978,24 @@ fn find_xref_matches<'src>(
     slicer: &mut LevelSlicer<'src>,
     parser: &Parser,
     specials: ComputedSpecials,
-) -> Vec<MacroMatch<'src>> {
+) -> Vec<XrefMatch<'src>> {
     let mut matches = Vec::new();
 
     for whole in INLINE_XREF.find_iter(s) {
         let full = whole.range();
+
+        // Recorded up front, since a match that stays as written still takes
+        // its bytes from the matches behind it.
+        let mut push = |kind: Option<MacroMatchKind<'src>>| {
+            matches.push(XrefMatch {
+                range: full.clone(),
+                replacement: kind.map(|kind| MacroMatch {
+                    full: full.clone(),
+                    kind,
+                }),
+            });
+        };
+
         let groups = xref_groups(whole.as_str(), full.start);
 
         // The `xref:` macro and the `<<…>>` shorthand reach the same two
@@ -511,17 +1058,15 @@ fn find_xref_matches<'src>(
         // among them), which fold back to exactly the bytes the
         // replacer's `caps[0][1..]` emits.
         if whole.as_str().starts_with('\\') {
-            matches.push(MacroMatch {
-                kind: MacroMatchKind::Unescape {
-                    backslash: full.start,
-                },
-                full,
-            });
+            push(Some(MacroMatchKind::Unescape {
+                backslash: full.start,
+            }));
 
             continue;
         }
 
         if !recoverable {
+            push(None);
             continue;
         }
 
@@ -539,17 +1084,10 @@ fn find_xref_matches<'src>(
             ),
         };
 
-        let Some(node) = node else {
-            continue;
-        };
-
-        matches.push(MacroMatch {
-            kind: MacroMatchKind::Node {
-                consumed: full.clone(),
-                node: Box::new(node),
-            },
-            full,
-        });
+        push(node.map(|node| MacroMatchKind::Node {
+            consumed: full.clone(),
+            node: Box::new(node),
+        }));
     }
 
     matches
@@ -623,7 +1161,7 @@ fn attrlist_text_carries_its_opaque_pieces(
 /// pair a [`tokened_text`] occurrence is built from.
 ///
 /// It should not:
-/// [`build_match_string`](super::super::quotes::build_match_string) stands an
+/// [`build_match_string`] stands an
 /// opaque piece in as [`SPAN_PLACEHOLDER`](super::super::quotes), a private-use
 /// codepoint, so every occurrence of either codepoint reaching here is one the
 /// **author** wrote — checked individually, not as the adjacent pair, since a

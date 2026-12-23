@@ -43,3 +43,4 @@ mod sentinels;
 mod table_cell_directive_warnings;
 mod title_conversion_order;
 mod xref;
+mod xref_in_link_text;

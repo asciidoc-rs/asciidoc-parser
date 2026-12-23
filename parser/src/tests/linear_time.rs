@@ -438,3 +438,52 @@ mod attribute_lists {
         }
     }
 }
+
+/// Cross-references in the text of links (issue #1808). One that is not closed
+/// there is looked for behind the link, and must not be looked for again from
+/// every link.
+mod references_in_link_text {
+    use super::{assert_roughly_linear, timed_parse};
+    use crate::blocks::FindBlocks;
+
+    const SMALL: usize = 4_000;
+
+    #[test]
+    fn many_links() {
+        // The text that is repeated, and the text behind all of it.
+        for (unit, end) in [
+            ("link:a[see <<s>>] ", ""),
+            ("link:a[xref:x[b] c] ", ""),
+            ("link:a[xref:x[b] ", ""),
+            ("link:a[xref:x[b] ", "]"),
+            ("link:a[<<x,b] ", ">>"),
+            ("link:a[<<x,b] <<s>> ", ">>"),
+            ("link:a[xref:x[xref:x[xref:x[b] ", "]"),
+            ("link:a[xref:x[b] \\] ", "]"),
+        ] {
+            assert_roughly_linear(&format!("{unit:?} before {end:?}"), SMALL, |n| {
+                let (doc, elapsed) = timed_parse(&format!("{}{end}\n", unit.repeat(n)));
+                assert_eq!(doc.child_blocks().count(), 1);
+                elapsed
+            });
+        }
+    }
+
+    #[test]
+    fn one_link() {
+        for (before, unit, after) in [
+            ("link:a[", "<<s>> ", "]"),
+            ("link:a[", "xref:x[", "b] c]"),
+            ("link:a[", "<<x,", "] >>"),
+            ("link:a[xref:x[b] ", "<<s>> ", "]"),
+            ("link:a[xref:x[b] ", "*c* ", "]"),
+        ] {
+            assert_roughly_linear(&format!("{before:?} and many {unit:?}"), SMALL, |n| {
+                let source = format!("{before}{}{after}\n", unit.repeat(n));
+                let (doc, elapsed) = timed_parse(&source);
+                assert_eq!(doc.child_blocks().count(), 1);
+                elapsed
+            });
+        }
+    }
+}

@@ -45,6 +45,15 @@ pub struct Ref<'src> {
     /// back to the target's own reference text (or a bracketed `[id]` when it
     /// resolves to none). A consumer that needs the distinction should test
     /// whether a child is *present*, not whether the text it carries is empty.
+    ///
+    /// The text of a link can hold a cross-reference
+    /// (`https://example.org[see <<install>>]`), at any depth below formatted
+    /// text. It is an ordinary [`Xref`](RefVariant::Xref) node, with a target
+    /// and a resolution of its own. HTML does not allow a link in a link, so a
+    /// consumer that writes links should show only the text of a reference
+    /// that has a `Ref` above it, as
+    /// [`render_xref_in_link`](crate::parser::InlineRenderer::render_xref_in_link)
+    /// does.
     pub children: Vec<InlineNode<'src>>,
 
     /// The roles (CSS classes) assigned to the reference.

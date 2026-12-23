@@ -183,6 +183,39 @@ pub(super) fn unescaped_value_children<'src>(
     out
 }
 
+/// Splits the [`Text`](InlineNode::Text) nodes of `nodes` into text runs and
+/// [`CharRef`](InlineNode::CharRef) leaves, as the escaping step does, if one
+/// of them holds a `<<`.
+///
+/// A value parsed out of an attribute list is one `Text`, whose specials are
+/// logical ones. The cross-reference pass reads the `<<` and `>>` of its
+/// shorthand off the leaves, so it makes them first. With formatted text in the
+/// shorthand, the two are in different nodes.
+pub(super) fn split_shorthand_specials(nodes: Vec<InlineNode<'_>>) -> Vec<InlineNode<'_>> {
+    let holds_shorthand = nodes.iter().any(|node| match node {
+        InlineNode::Text { value, .. } => value.contains("<<"),
+        _ => false,
+    });
+
+    if !holds_shorthand {
+        return nodes;
+    }
+
+    let mut out = Vec::with_capacity(nodes.len());
+
+    for node in nodes {
+        match node {
+            InlineNode::Text { value, location } => {
+                split_text(value, location, SpecialLeaf::CharRef, &mut out);
+            }
+
+            other => out.push(other),
+        }
+    }
+
+    out
+}
+
 /// Splits a [`Text`](InlineNode::Text) node's logical `value` into alternating
 /// text runs and `<`/`>`/`&` leaves of the kind `leaf` names.
 ///

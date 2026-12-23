@@ -856,14 +856,10 @@ fn two_shapes_where_a_tree_built_footnote_entry_still_diverges() {
         );
     }
 
-    // 2. A cross-reference inside a **link's display text**. The builder does
-    //    not recognize one there at all — the link family escapes its text
-    //    rather than substituting into it — so the tree holds `CharRef` leaves
-    //    where the string pipeline holds a deferred reference. That is a
-    //    recognition gap in the *link* family, which shows identically outside
-    //    any footnote (`A link:x.html[<<tgt>>] here.` renders
-    //    `&lt;&lt;tgt&gt;&gt;` in the flow either way it is reached); the
-    //    footnote entry is only where it becomes visible in a side effect.
+    // 2. A cross-reference inside a **link's display text**. Both sides
+    //    recognize it and defer it. The string pipeline nested one `<a>` in
+    //    another; the tree's fold writes the reference's text alone, since a
+    //    link cannot hold a link (issue #1808).
     let (golden, builder) = side_effects("A footnote:[link:x.html[<<tgt>>]] here.");
 
     assert_eq!(
@@ -873,7 +869,7 @@ fn two_shapes_where_a_tree_built_footnote_entry_still_diverges() {
 
     assert_eq!(
         builder.footnotes.first().map(|f| f.text.as_str()),
-        Some("<a href=\"x.html\">&lt;&lt;tgt&gt;&gt;</a>")
+        Some("<a href=\"x.html\">[tgt]</a>")
     );
 
     assert!(
@@ -884,8 +880,8 @@ fn two_shapes_where_a_tree_built_footnote_entry_still_diverges() {
             && builder
                 .footnotes
                 .first()
-                .is_some_and(|f| f.deferred.is_none()),
-        "the link family started recognizing a cross-reference in its text"
+                .is_some_and(|f| f.deferred.is_some()),
+        "one side did not defer the cross-reference in the link's text"
     );
 }
 
