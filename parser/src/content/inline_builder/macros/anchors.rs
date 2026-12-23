@@ -142,30 +142,6 @@ static LEADING_INLINE_ANCHOR: LazyLock<Regex> = LazyLock::new(|| {
     .unwrap()
 });
 
-/// Returns the inline anchor that leads `source`, the text a list item, a
-/// description-list term, or a table cell was built from, as `nodes`, the tree
-/// built from it.
-///
-/// The anchor is the tree's first node, and `source` begins with it in the
-/// shorthand spelling ([`LEADING_INLINE_ANCHOR`]). The test is made on the
-/// source rather than on the node's `location`, which a text that is not a
-/// verbatim slice of its source can know only as the whole text's span. It
-/// also keeps out an anchor that only became the first node
-/// because something before it expanded to nothing (`{empty}[[id]]`), which
-/// Asciidoctor, reading the source, does not take as leading either.
-pub(crate) fn leading_anchor<'a, 'src>(
-    nodes: &'a [InlineNode<'src>],
-    source: Span<'_>,
-) -> Option<&'a Anchor<'src>> {
-    let Some(InlineNode::Anchor(anchor)) = nodes.first() else {
-        return None;
-    };
-
-    LEADING_INLINE_ANCHOR
-        .is_match(source.data())
-        .then_some(&**anchor)
-}
-
 /// Matches `INLINE_BIBLIO_ANCHOR` at the **content's own top level**, replacing
 /// a bibliography anchor (`[[[label]]]` / `[[[label,xreftext]]]`) with the
 /// [`Anchor`](InlineNode::Anchor) node it produces — `is_bibliography` set —
@@ -920,8 +896,8 @@ pub(crate) enum CatalogedAnchors {
     },
 
     /// Only an inline anchor that leads the content, spelled `[[id]]` or
-    /// `[[id,reftext]]` (see [`leading_anchor`]): the text of a table cell in
-    /// the default `psv` format, which Asciidoctor scans only for that
+    /// `[[id,reftext]]` (see [`leading_source_anchor`]): the text of a table
+    /// cell in the default `psv` format, which Asciidoctor scans only for that
     /// (`Table::Cell#catalog_inline_anchor`).
     ///
     /// Asciidoctor catalogs that one anchor whatever the cell's style, header
@@ -1026,18 +1002,6 @@ impl CatalogedAnchor {
         }
 
         Some(Some(apply_reftext_subs(&substituted, source, parser)))
-    }
-
-    /// The reference text this anchor is registered with when it was read from
-    /// a text whose attribute references are already substituted: only the
-    /// reference-text substitutions are left to apply (see
-    /// [`registered_reftext`](Self::registered_reftext)). A description-list
-    /// term is such a text, its references substituted in order as its marker
-    /// was parsed.
-    pub(crate) fn substituted_reftext(&self, parser: &Parser, source: Span<'_>) -> Option<String> {
-        self.reftext
-            .as_deref()
-            .map(|reftext| apply_reftext_subs(reftext, source, parser))
     }
 }
 
@@ -1223,6 +1187,40 @@ pub(crate) fn leading_source_anchor(text: &str) -> Option<CatalogedAnchor> {
         reftext: caps.get(2).map(|reftext| reftext.as_str().to_string()),
         form: AnchorForm::Leading,
     })
+}
+
+/// The anchor leading `term`, a description-list term's text, as its id and the
+/// reference text it is registered with, or `None` when no anchor leads it.
+///
+/// The reference text is the anchor's own (`[[id,reftext]]`), or else the
+/// **rest of the term** with its leading whitespace stripped, as in
+/// Asciidoctor's `parse_list_item`. Either way it is the term's source text,
+/// with only the reference-text substitutions applied (see
+/// [`CatalogedAnchor::registered_reftext`]). So a macro in the rest of the
+/// term, a second anchor included, stays as written: `[[t]]Term [[w]] x::`
+/// makes `<<t>>` display `Term [[w]] x`.
+///
+/// The attribute references in `term` are already substituted, in order, as its
+/// marker was parsed, so none is left to apply here. `source` is the term as
+/// written, which has to start with the anchor as well: one that leads only
+/// because something before it expanded to nothing (`{empty}[[id]]`) is not a
+/// leading anchor in Asciidoctor, which matches the source.
+pub(crate) fn term_leading_anchor(
+    term: &str,
+    parser: &Parser,
+    source: Span<'_>,
+) -> Option<(String, String)> {
+    let leading =
+        leading_source_anchor(term).filter(|_| LEADING_INLINE_ANCHOR.is_match(source.data()))?;
+
+    let reftext = leading.reftext.unwrap_or_else(|| {
+        LEADING_INLINE_ANCHOR
+            .replace(term, "")
+            .trim_start()
+            .to_string()
+    });
+
+    Some((leading.id, apply_reftext_subs(&reftext, source, parser)))
 }
 
 /// Performs the recognition side effect a **bibliography** anchor needs: it

@@ -4,12 +4,11 @@ use crate::{
     content::{
         Content, Passthrough, SubstitutionStep,
         inline_builder::{
-            CatalogedAnchors, cataloged_anchors, extracts_passthroughs, leading_anchor,
-            leading_source_anchor, resolve_cataloged_anchors, source_has_callouts,
+            CatalogedAnchors, cataloged_anchors, extracts_passthroughs, resolve_cataloged_anchors,
+            source_has_callouts, term_leading_anchor,
         },
     },
     document::RefType,
-    inlines::InlineNode,
     warnings::{Warning, WarningKind},
 };
 
@@ -362,18 +361,17 @@ impl SubstitutionGroup {
     /// [`apply`](Self::apply) for a description-list **term**, which is the one
     /// content with a registration rule of its own: a leading `[[id]]` /
     /// `[[id,reftext]]` at the very start of the term is registered with the
-    /// **rest of the term** as its default reference text, so `[[cpu]]CPU::`
-    /// makes `<<cpu>>` display *CPU*. No other inline anchor in a term is
-    /// cataloged, as in Asciidoctor, which catalogs a term's anchors only by
-    /// that rule (`parse_list_item`).
+    /// **rest of the term**, as written, as its default reference text, so
+    /// `[[cpu]]CPU::` makes `<<cpu>>` display *CPU*. No other inline anchor in
+    /// a term is cataloged, as in Asciidoctor, which catalogs a term's anchors
+    /// only by that rule (`parse_list_item`).
     ///
     /// That rule cannot live in
     /// `register_cataloged_anchors` (in `inline_builder::macros::anchors`): a
     /// leading anchor is only special because of where it sits in a *term*,
     /// which is a fact about the caller, not about the node. So the term passes
-    /// its warnings list here, the rule runs between the tree build and the
-    /// replay — the one point where the tree exists and nothing has registered
-    /// from it yet — and the replay then registers none of the term's anchors
+    /// its warnings list here, the rule runs just before the replay, and the
+    /// replay then registers none of the term's anchors
     /// ([`CatalogedAnchors::Nothing`]).
     pub(crate) fn apply_to_description_list_term<'src>(
         &self,
@@ -424,17 +422,16 @@ impl SubstitutionGroup {
         );
 
         // A description-list term's own leading anchor, likewise read before
-        // the build: the reference text it writes, if any (see
+        // the build, with the reference text it is registered with (see
         // `register_term_leading_anchor`). It is read from the term's value,
         // whose attribute references were already substituted, in order, as
         // its marker was parsed, so a counter the term advances after the
         // anchor has not moved for it. (Where that substitution emptied the
         // reference text, `[[x,{empty}]]`, the value starts with no anchor, so
-        // the tree does not either and nothing is registered.)
-        let term_leading_reftext = term_warnings.as_ref().map(|_| {
-            leading_source_anchor(&value)
-                .and_then(|leading| leading.substituted_reftext(parser, content.original()))
-        });
+        // nothing is registered.)
+        let term_anchor = term_warnings
+            .as_ref()
+            .and_then(|_| term_leading_anchor(&value, parser, content.original()));
 
         {
             // Where this build's own diagnostics start — see
@@ -533,11 +530,10 @@ impl SubstitutionGroup {
             // crate's own family-pass order within one (see
             // `apply_macro_side_effects`).
             //
-            // A description-list term's own leading-anchor rule runs first,
-            // between the build and the replay — see
-            // `apply_to_description_list_term`.
-            if let (Some(warnings), Some(written)) = (term_warnings, term_leading_reftext) {
-                Self::register_term_leading_anchor(&tree, written, parser, content, warnings);
+            // A description-list term's own leading-anchor rule runs first —
+            // see `apply_to_description_list_term`.
+            if let (Some(warnings), Some((id, reftext))) = (term_warnings, term_anchor) {
+                Self::register_term_leading_anchor(&id, &reftext, parser, content, warnings);
             }
 
             crate::content::inline_builder::apply_macro_side_effects(
@@ -584,72 +580,29 @@ impl SubstitutionGroup {
         }
     }
 
-    /// Registers a description-list term's leading inline anchor, from the
-    /// term's own tree.
+    /// Registers a description-list term's leading inline anchor: `id`, with
+    /// `reftext` as its reference text.
     ///
-    /// The anchor is the one [`leading_anchor`] finds: the tree's first node,
-    /// spelled `[[id]]` / `[[id,reftext]]` at the term's own first byte, as
-    /// Asciidoctor's `LeadingInlineAnchorRx` requires (an `anchor:id[]` macro
-    /// there is not cataloged). That is "at the start of the term" because a
-    /// term's own source begins at its first non-space character. There is no
-    /// [`is_bibliography`](crate::inlines::Anchor) check: a bibliography anchor
-    /// cannot lead a term, since a bibliography list item's principal text is
-    /// never parsed as one.
-    ///
-    /// Its reference text is its own `[[id,reftext]]` text when it has one,
-    /// read from the term's source and substituted as
-    /// `CatalogedAnchor::registered_reftext`
-    /// substitutes any leading anchor's (so `[[x,T ]]term::` keeps the
-    /// trailing space, as in Asciidoctor), or else the **rest of the term**,
-    /// trimmed. The written one is `written`, read before the term's tree was
-    /// built, so a counter the term advances gives it its earlier value.
-    ///
-    /// Reading "the rest of the term" from the tree rather than from the term's
-    /// half-substituted string, as a regex once did, is one deliberate
-    /// difference. The regex ran *before* the macros step, so a term whose
-    /// remainder held a macro registered the macro's **source** as its
-    /// reference text (`[[x]]image:a.png[]Term` registered
-    /// `image:a.png[]Term`); the fold of the same nodes gives the rendering
-    /// instead, which is what every other reference text is.
+    /// Both are what [`term_leading_anchor`] read from the term's source
+    /// before its tree was built, so a counter the term advances gives the
+    /// reference text its earlier value. Only the shorthand (`[[id]]` /
+    /// `[[id,reftext]]`) at the term's first byte counts, as Asciidoctor's
+    /// `LeadingInlineAnchorRx` requires. An `anchor:id[]` macro there is not
+    /// cataloged.
     fn register_term_leading_anchor<'src>(
-        tree: &[InlineNode<'src>],
-        written: Option<String>,
+        id: &str,
+        reftext: &str,
         parser: &Parser,
         content: &Content<'src>,
         warnings: &mut Vec<Warning<'src>>,
     ) {
-        let Some(anchor) = leading_anchor(tree, content.original()) else {
-            return;
-        };
-
-        // `written` is the reference text the anchor writes, read from the
-        // term's source before the build. `leading_anchor` found the same
-        // pattern at the start of the same source, so the source reading
-        // found it too; a leading anchor is always registered, so only
-        // whether it wrote a reference text of its own is left.
-        let reftext = match written {
-            Some(reftext) => reftext,
-
-            None => {
-                let rest = crate::content::inline_builder::fold_html(
-                    tree.get(1..).unwrap_or_default(),
-                    parser.renderer.as_ref(),
-                    &parser.render_context(),
-                );
-
-                rest.trim().to_string()
-            }
-        };
-
         if parser
-            .register_ref(&anchor.id, Some(&reftext), RefType::Anchor)
+            .register_ref(id, Some(reftext), RefType::Anchor)
             .is_err()
         {
             warnings.push(Warning::new(
                 content.original(),
-                WarningKind::DuplicateId {
-                    id: anchor.id.to_string(),
-                },
+                WarningKind::DuplicateId { id: id.to_string() },
             ));
         }
     }
