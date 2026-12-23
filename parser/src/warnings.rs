@@ -229,6 +229,13 @@ pub enum WarningKind {
     )]
     EmptyShorthandName,
 
+    /// The shorthand of a block attribute line gave more than one ID
+    /// (`[#a#b]`). The last ID is used and the others are dropped, so a
+    /// reference to a dropped ID does not resolve. This is raised once for each
+    /// ID after the first.
+    #[error("multiple IDs were found in a shorthand element attribute; only the last one is used")]
+    MultipleShorthandIds,
+
     /// The name in a block or inline macro is not a valid identifier.
     #[error("macro name is not a valid identifier")]
     InvalidMacroName,
@@ -848,6 +855,7 @@ impl std::fmt::Debug for WarningKind {
 
             WarningKind::EmptyAttributeValue => write!(f, "WarningKind::EmptyAttributeValue"),
             WarningKind::EmptyShorthandName => write!(f, "WarningKind::EmptyShorthandName"),
+            WarningKind::MultipleShorthandIds => write!(f, "WarningKind::MultipleShorthandIds"),
             WarningKind::InvalidMacroName => write!(f, "WarningKind::InvalidMacroName"),
 
             WarningKind::MediaMacroMissingTarget => {
@@ -1261,6 +1269,13 @@ mod tests {
                 let warning = WarningKind::EmptyShorthandName;
                 let debug_output = format!("{:?}", warning);
                 assert_eq!(debug_output, "WarningKind::EmptyShorthandName");
+            }
+
+            #[test]
+            fn multiple_shorthand_ids() {
+                let warning = WarningKind::MultipleShorthandIds;
+                let debug_output = format!("{:?}", warning);
+                assert_eq!(debug_output, "WarningKind::MultipleShorthandIds");
             }
 
             #[test]
