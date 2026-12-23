@@ -908,6 +908,50 @@ fn chapter_refsig_customizes_chapters() {
     );
 }
 
+/// A signifier attribute that is set to an empty value is still set, so the
+/// space that separates it from the number stays. Each expected value is
+/// Asciidoctor 2.0.26's output for the same input. (Issue #1775, item 2.)
+#[test]
+fn an_empty_signifier_keeps_the_separating_space() {
+    let section = |style: &str, entry: &str| {
+        first_paragraph(&format!(
+            ":sectnums:\n:xrefstyle: {style}\n{entry}\n\n[#s]\n== S\n\n<<s>>\n"
+        ))
+    };
+
+    for entry in [":section-refsig:", ":section-refsig: {empty}"] {
+        assert_eq!(
+            section("full", entry),
+            r##"<a href="#s"> 1, &#8220;S&#8221;</a>"##
+        );
+        assert_eq!(section("short", entry), r##"<a href="#s"> 1</a>"##);
+        assert_eq!(section("basic", entry), r##"<a href="#s">S</a>"##);
+    }
+
+    // An unset one takes the space with it.
+    assert_eq!(
+        section("short", ":!section-refsig:"),
+        r##"<a href="#s">1</a>"##
+    );
+
+    // The other signifiers follow the same rule.
+    let appendix = |style: &str| {
+        first_paragraph(&format!(
+            ":xrefstyle: {style}\n:appendix-refsig:\n\n[appendix#s]\n== S\n\n<<s>>\n"
+        ))
+    };
+    assert_eq!(appendix("full"), r##"<a href="#s"> A, <em>S</em></a>"##);
+    assert_eq!(appendix("short"), r##"<a href="#s"> A</a>"##);
+
+    assert_eq!(
+        first_paragraph(&book_with_part("full").replace(
+            ":partnums:\n",
+            ":partnums:\n:chapter-refsig:\n:part-refsig:\n"
+        )),
+        r##"see <a href="#p1"> I, &#8220;Part One&#8221;</a> and <a href="#ch1"> 1, <em>First Chapter</em></a> and <a href="#s1">Section 1.1, &#8220;Inner&#8221;</a>"##
+    );
+}
+
 #[test]
 fn book_chapter_with_explicit_reftext_has_no_signifier() {
     // An explicit reftext, from a `reftext` attribute or an anchor above or in

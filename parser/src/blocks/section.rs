@@ -376,7 +376,7 @@ impl<'src> SectionBlock<'src> {
         } else if let Some(number) = reference_number {
             let refsig = parser.attribute_value(&format!("{sectname}-refsig"));
             Some(XrefSignifier {
-                label: join_signifier(refsig.as_str(), &number),
+                label: join_signifier(&refsig, &number),
                 emphasize,
             })
         } else {
@@ -934,13 +934,16 @@ fn appendix_caption(parser: &Parser, number: &SectionNumber) -> String {
 
 /// Combines a reference signifier with a reference number for the
 /// `full`/`short` xrefstyle label. When the signifier is set the label is
-/// `"<signifier> <number>"` (e.g. `"Section 2.3"`); when it is unset (or empty)
-/// — as after `:!section-refsig:` — the signifier is dropped and only the
-/// number remains.
-fn join_signifier(signifier: Option<&str>, number: &str) -> String {
-    match signifier {
-        Some(signifier) if !signifier.is_empty() => format!("{signifier} {number}"),
-        _ => number.to_string(),
+/// `"<signifier> <number>"` (e.g. `"Section 2.3"`); when it is unset — as after
+/// `:!section-refsig:` — the signifier is dropped and only the number remains.
+///
+/// A signifier that is set but empty (`:section-refsig:`) is still set, so the
+/// label keeps the separating space (`" 2.3"`), as in Asciidoctor.
+fn join_signifier(signifier: &InterpretedValue, number: &str) -> String {
+    if signifier.is_set() {
+        format!("{} {number}", signifier.as_str().unwrap_or_default())
+    } else {
+        number.to_string()
     }
 }
 
