@@ -450,7 +450,7 @@ impl<'src> Header<'src> {
                 if let Some(reftext) = metadata.reftext {
                     parser.assign_title_metadata("reftext", reftext);
                 }
-                if !metadata.roles.is_empty() {
+                if metadata.replaces_roles || !metadata.roles.is_empty() {
                     // Fold the role(s) into the `role` document attribute
                     // (space-joined, as Asciidoctor stores
                     // `attributes['role']`) and also retain them on the header
@@ -1042,7 +1042,9 @@ impl<'src> Header<'src> {
     ///
     /// Roles are set with a block attribute line directly above the document
     /// title, using either the shorthand (`[.role]`) or longhand (`[role=…]`)
-    /// syntax; multiple roles combine. The same role(s) are also folded into
+    /// syntax. Shorthand roles combine, on one line or over several, and a
+    /// longhand `role=` replaces the roles from the lines above it, as they do
+    /// for a block. The same role(s) are also folded into
     /// the `role` document attribute (space-joined), so the block accessor and
     /// the document attribute agree. Returns an empty vector when no role was
     /// given.
@@ -1527,7 +1529,15 @@ struct DocumentMetadata {
 
     separator: Option<String>,
     reftext: Option<String>,
+
+    /// The roles, in the order Asciidoctor gives them (see
+    /// [`Attrlist::block_roles`]).
     roles: Vec<String>,
+
+    /// Whether a formal `role=` attribute is among the sources of
+    /// [`roles`](Self::roles): one replaces the roles from the lines above it,
+    /// with none at all if it is empty.
+    replaces_roles: bool,
 
     /// Whether the line's block style is `discrete` or `float`, `None` when it
     /// has none (as [`metadata_line_block_style_is_discrete`] reports it, but
@@ -1543,7 +1553,8 @@ impl DocumentMetadata {
     /// Adds the metadata of a later line of the run to this. As in the
     /// attributes that Asciidoctor's `parse_block_metadata_lines` collects, the
     /// later line's `id`, `separator` and `reftext` replace those above it.
-    /// Its roles add to theirs (see #821).
+    /// So does its formal `role=` attribute, while its shorthand roles
+    /// (`[.role]`) add to those above it (see #821), as they do for a block.
     fn absorb(&mut self, later: Self) {
         if later.id.is_some() || later.clears_id {
             self.id = later.id;
@@ -1553,6 +1564,10 @@ impl DocumentMetadata {
         }
         if later.reftext.is_some() {
             self.reftext = later.reftext;
+        }
+        if later.replaces_roles {
+            self.roles.clear();
+            self.replaces_roles = true;
         }
         self.roles.extend(later.roles);
     }
@@ -1613,7 +1628,12 @@ fn parse_document_metadata<'src>(
         reftext: attrlist
             .named_attribute("reftext")
             .map(|attr| attr.value().to_string()),
-        roles: attrlist.roles().iter().map(|r| r.to_string()).collect(),
+        roles: attrlist
+            .block_roles()
+            .iter()
+            .map(|r| r.to_string())
+            .collect(),
+        replaces_roles: attrlist.named_attribute("role").is_some(),
         block_style_is_discrete: attrlist
             .block_style()
             .map(|style| style == "discrete" || style == "float"),
@@ -1641,6 +1661,7 @@ fn parse_document_metadata_anchor(anchor: Span<'_>, parser: &Parser) -> Document
         reftext: reftext
             .map(|reftext| substitute_attributes_in_reftext(reftext, parser).to_string()),
         roles: vec![],
+        replaces_roles: false,
         block_style_is_discrete: None,
     }
 }
@@ -7568,6 +7589,35 @@ mod tests {
             InterpretedValue::Value("one two")
         );
         assert_eq!(header.roles(), vec!["one", "two"]);
+    }
+
+    #[test]
+    fn a_named_role_above_the_title_replaces_the_roles_above_it() {
+        // Expected values are Asciidoctor 2.0.26's `role` attribute.
+        for (source, role, roles) in [
+            ("[.a]\n[role=b]\n= T", "b", vec!["b"]),
+            ("[role=b]\n[.a]\n= T", "b a", vec!["b", "a"]),
+            ("[role=b]\n[role=c]\n= T", "c", vec!["c"]),
+            ("[.a.b]\n[role=c]\n\n[.d]\n= T", "c d", vec!["c", "d"]),
+            ("[.a]\n[role=\"b c\"]\n= T", "b c", vec!["b", "c"]),
+            // Within one line, the shorthand roles follow the named one.
+            ("[.a,role=b]\n= T", "b a", vec!["b", "a"]),
+            ("[.a]\n[.b,role=c]\n= T", "c b", vec!["c", "b"]),
+            // An empty one leaves no role.
+            ("[.a]\n[role=]\n= T", "", vec![]),
+            ("[role=]\n= T", "", vec![]),
+        ] {
+            let doc = Parser::default().parse(source);
+
+            assert_eq!(doc.header().title(), Some("T"), "{source}");
+            assert_eq!(
+                doc.attribute_value("role"),
+                InterpretedValue::Value(role),
+                "{source}"
+            );
+            assert_eq!(doc.header().roles(), roles, "{source}");
+            assert_eq!(doc.roles(), roles, "{source}");
+        }
     }
 
     #[test]
