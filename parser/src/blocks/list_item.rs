@@ -504,7 +504,8 @@ impl<'src> ListItem<'src> {
                     // after a blank line (Asciidoctor's
                     // `NESTABLE_LIST_CONTEXTS`), so one that begins below the
                     // blank lines ends this list, and every list it is nested
-                    // in, unless it continues a callout list in the hierarchy.
+                    // in, unless the outermost of them is a callout list, which
+                    // it continues.
                     if starts_unnested_callout_list(
                         after_blanks,
                         &list_markers_including_peer,
@@ -1642,7 +1643,7 @@ fn register_folded_text_id<'src>(
 /// Reports whether `source` begins with one or more blank lines that end the
 /// list item read so far: that is, whether the blank lines are followed by a
 /// line that is neither indented nor the start of a list item, or by a callout
-/// list that does not continue one of the `list_markers` in the hierarchy.
+/// list item that does not continue the outermost of the `list_markers`.
 ///
 /// This is the test that Asciidoctor's `read_lines_for_list_item` makes after a
 /// blank line. Whether any other list item that follows is nested in the item
@@ -1738,8 +1739,12 @@ fn extend_metadata_past_empty_lines<'src>(
     }
 }
 
-/// Returns `true` if `source` begins with a callout list item whose marker
-/// matches none of the `list_markers` in the hierarchy.
+/// Returns `true` if `source` begins with a callout list item that does not
+/// continue the outermost list, whose marker is the first of `list_markers`.
+///
+/// The outermost item reads its lines before any item nested in it does, so
+/// below a blank line, such an item ends every list, even if one nested in the
+/// outermost list is a callout list.
 fn starts_unnested_callout_list<'src>(
     source: Span<'src>,
     list_markers: &[ListItemMarker<'src>],
@@ -1747,9 +1752,7 @@ fn starts_unnested_callout_list<'src>(
 ) -> bool {
     ListItemMarker::parse(source, parser).is_some_and(|new_item_marker| {
         matches!(new_item_marker.item, ListItemMarker::Callout(_))
-            && !list_markers
-                .iter()
-                .any(|marker| marker.is_match_for(&new_item_marker.item))
+            && !matches!(list_markers.first(), Some(ListItemMarker::Callout(_)))
     })
 }
 

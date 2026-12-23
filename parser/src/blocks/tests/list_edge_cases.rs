@@ -876,6 +876,52 @@ mod attribute_entry_below_description_text {
     }
 }
 
+/// A callout list continues below a blank line only if the outermost list is a
+/// callout list, whatever metadata is above the blank line (issue #1773, item
+/// 5).
+mod callout_below_metadata_and_a_blank_line {
+    use super::check_with_callout_warnings;
+
+    #[test]
+    fn in_a_callout_list_nested_in_an_item() {
+        for source in [
+            "* item\n<1> one\n[.r]\n\n<1> two\n",
+            "* item\n<1> one\n\n<1> two\n",
+        ] {
+            check_with_callout_warnings(
+                source,
+                "list(list_item(paragraph(item) list(list_item(paragraph(one))))) list(list_item(paragraph(two)))",
+            );
+        }
+    }
+
+    #[test]
+    fn without_a_blank_line() {
+        check_with_callout_warnings(
+            "* item\n<1> one\n[.r]\n<2> two\n",
+            "list(list_item(paragraph(item) list(list_item(paragraph(one)) list_item(paragraph(two)))))",
+        );
+    }
+
+    #[test]
+    fn in_an_outermost_callout_list() {
+        check_with_callout_warnings(
+            "<1> one\n[.r]\n\n<2> two\n",
+            "list(list_item(paragraph(one)) list_item(paragraph(two)))",
+        );
+    }
+
+    #[test]
+    fn below_a_nested_term_with_no_text() {
+        // The outermost list is a description list, whose items read on for
+        // text below a blank line.
+        check_with_callout_warnings(
+            "w:::\nterm::\n[.r1]\n\n<1> one\n[.r2]\na::\n",
+            "list(list_item(list(list_item(list(list_item(paragraph(one))))) list(list_item())))",
+        );
+    }
+}
+
 /// A list item holds every line from a literal paragraph to the next blank
 /// line (issue #1773, item 7).
 mod lines_below_a_literal_paragraph {
