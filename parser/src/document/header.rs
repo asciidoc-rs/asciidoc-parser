@@ -797,20 +797,12 @@ impl<'src> Header<'src> {
                 // is converted only once the catalog is complete.
                 if outermost
                     && doctitle_follows_title
-                    && let Some((deferred, snapshot)) = content
-                        .to_owned_title(parser)
-                        .deferred_parts()
-                        .zip(content.render_snapshot())
+                    && let Some(title) = RecomputableTitle::new(content, parser)
                 {
                     title_freeze::register_document_title(
                         parser,
                         RecomputableDocumentTitle {
-                            title: RecomputableTitle {
-                                block: deferred.block.to_vec(),
-                                footnote: deferred.footnote.to_vec(),
-                                template: deferred.template.to_vec(),
-                                render_snapshot: snapshot.clone(),
-                            },
+                            title,
                             reference: reference.clone(),
                         },
                     );

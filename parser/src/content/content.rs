@@ -391,26 +391,6 @@ pub(crate) struct OwnedTitle {
     render_snapshot: Option<Box<RenderSnapshot>>,
 }
 
-impl OwnedTitle {
-    /// Returns this snapshot's deferred cross-reference template and
-    /// segments, if it carries any — the same shape and the same accessor
-    /// name as [`Content::deferred_parts`], so a caller that only needs the
-    /// segments/template (not the borrowed inline tree a live `Content`
-    /// additionally offers) can treat either the same way. Used by
-    /// `document::title_freeze` (issue #1110's parse-time demand-driven
-    /// title freeze), which retains a section heading's own snapshot on the
-    /// [`Parser`] — which cannot itself be generic over the
-    /// source lifetime — for a *later* section's own auto-generated id to
-    /// demand.
-    pub(crate) fn deferred_parts(&self) -> Option<DeferredParts<'_>> {
-        self.deferred.as_ref().map(|d| DeferredParts {
-            block: &d.block,
-            footnote: &d.footnote,
-            template: &d.template,
-        })
-    }
-}
-
 impl<'src> Content<'src> {
     /// Constructs a `Content` from a source `Span` and a potentially-filtered
     /// view of that source text.
@@ -1508,36 +1488,78 @@ fn carried_title_template(
     renderer: &dyn InlineRenderer,
     context: &RenderContext,
 ) -> (Vec<XrefTemplatePiece>, Vec<XrefSegment>) {
-    let mut template: Vec<XrefTemplatePiece> = Vec::new();
     let mut segments = Vec::new();
 
+    let template = splice_template(nodes, renderer, context, |node| match node {
+        InlineNode::Ref(reference) if reference.variant == RefVariant::Xref => {
+            segments.push(xref_segment_from_node(reference, renderer, context));
+            Some(segments.len() - 1)
+        }
+        _ => None,
+    });
+
+    (template, segments)
+}
+
+/// Synthesizes the template of a heading, or of the document title, that a
+/// later heading may demand while the document is parsed (see
+/// [`document::title_freeze`](crate::document::title_freeze)).
+///
+/// The splice points are those of [`carried_title_template`], but each
+/// [`Xref`](XrefTemplatePiece::Xref) piece indexes into **every** block-level
+/// cross-reference of the title, nested ones included, in the order
+/// [`Content::deferred_parts`] lists them. A nested one has no piece: it is
+/// rendered into its enclosing literal with the destination its node holds in
+/// `nodes`.
+pub(crate) fn demanded_title_template(
+    nodes: &[InlineNode<'_>],
+    renderer: &dyn InlineRenderer,
+    context: &RenderContext,
+) -> Vec<XrefTemplatePiece> {
+    let mut next = 0;
+
+    splice_template(nodes, renderer, context, |node| {
+        let index = next;
+        next += count_tree_xrefs(std::slice::from_ref(node));
+
+        matches!(node, InlineNode::Ref(reference) if reference.variant == RefVariant::Xref)
+            .then_some(index)
+    })
+}
+
+/// The template of `nodes`: an [`Xref`](XrefTemplatePiece::Xref) piece for each
+/// one `splice_index` gives an index, and the fold of every other one as a
+/// [`Literal`](XrefTemplatePiece::Literal) piece. `splice_index` is asked about
+/// each node once, in order.
+fn splice_template<'n, 'src>(
+    nodes: &'n [InlineNode<'src>],
+    renderer: &dyn InlineRenderer,
+    context: &RenderContext,
+    mut splice_index: impl FnMut(&'n InlineNode<'src>) -> Option<usize>,
+) -> Vec<XrefTemplatePiece> {
+    let mut template: Vec<XrefTemplatePiece> = Vec::new();
+
     for node in nodes {
-        match node {
-            InlineNode::Ref(reference) if reference.variant == RefVariant::Xref => {
-                let index = segments.len();
-                segments.push(xref_segment_from_node(reference, renderer, context));
-                template.push(XrefTemplatePiece::Xref(index));
-            }
+        if let Some(index) = splice_index(node) {
+            template.push(XrefTemplatePiece::Xref(index));
+            continue;
+        }
 
-            other => {
-                let folded = crate::content::inline_builder::fold_html(
-                    std::slice::from_ref(other),
-                    renderer,
-                    context,
-                );
+        let folded = crate::content::inline_builder::fold_html(
+            std::slice::from_ref(node),
+            renderer,
+            context,
+        );
 
-                // Adjacent non-reference nodes coalesce into one literal run,
-                // so the piece list mirrors the splice structure rather than
-                // the node count.
-                match template.last_mut() {
-                    Some(XrefTemplatePiece::Literal(text)) => text.push_str(&folded),
-                    _ => template.push(XrefTemplatePiece::Literal(folded)),
-                }
-            }
+        // Adjacent non-reference nodes coalesce into one literal run, so the
+        // piece list mirrors the splice structure rather than the node count.
+        match template.last_mut() {
+            Some(XrefTemplatePiece::Literal(text)) => text.push_str(&folded),
+            _ => template.push(XrefTemplatePiece::Literal(folded)),
         }
     }
 
-    (template, segments)
+    template
 }
 
 /// Walks an inline node slice in document order and installs each
