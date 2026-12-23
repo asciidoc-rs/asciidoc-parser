@@ -2432,6 +2432,165 @@ mod xrefs_in_titles {
                 ]
             );
         }
+
+        /// A reference inside other markup shows its target's text in the
+        /// generated id as a top-level one does. Each expected value is
+        /// Asciidoctor 2.0.26's output. (Issue #1775, item 3.)
+        #[test]
+        fn an_id_is_generated_from_the_text_of_a_nested_reference() {
+            for (title, id, heading) in [
+                (
+                    "See *<<s1>>*",
+                    "_see_first",
+                    r##"See <strong><a href="#s1">First</a></strong>"##,
+                ),
+                (
+                    "See _x *<<s1>>* y_ <<s1>>",
+                    "_see_x_first_y_first",
+                    r##"See <em>x <strong><a href="#s1">First</a></strong> y</em> <a href="#s1">First</a>"##,
+                ),
+                (
+                    "See *<<s1,Tx>>* `<<First>>`",
+                    "_see_tx_first",
+                    r##"See <strong><a href="#s1">Tx</a></strong> <code><a href="#s1">First</a></code>"##,
+                ),
+                (
+                    "See ((<<s1>>))",
+                    "_see_first",
+                    r##"See <a href="#s1">First</a>"##,
+                ),
+                (
+                    "See *<<nope>>*",
+                    "_see_nope",
+                    r##"See <strong><a href="#nope">[nope]</a></strong>"##,
+                ),
+            ] {
+                let doc = Parser::default().parse(&format!("[#s1]\n== First\n\n== {title}"));
+
+                assert_eq!(headings(&doc), [("s1", "First"), (id, heading)]);
+            }
+
+            // The text is the one the `xrefstyle` gives it.
+            let doc = Parser::default()
+                .parse(":sectnums:\n:xrefstyle: full\n\n[#s1]\n== First\n\n== See *<<s1>>*");
+            assert_eq!(headings(&doc)[1].0, "_see_section_1_first");
+
+            // The document title is a target too, with its own reference in
+            // brackets.
+            let doc = Parser::default()
+                .parse("[#top]\n= Doc *<<s1>>*\n\n[#s1]\n== First\n\n== One *<<top>>*");
+            assert_eq!(
+                headings(&doc)[1],
+                (
+                    "_one_doc_s1",
+                    r##"One <strong><a href="#top">Doc <strong>[s1]</strong></a></strong>"##
+                )
+            );
+        }
+
+        /// A demanded title whose own reference is nested is frozen like any
+        /// other, whether the reference is an id or a natural one, and its
+        /// unresolved target is reported once.
+        #[test]
+        fn a_demanded_title_is_frozen_with_its_nested_references_bracketed() {
+            for reference in ["s0", "Zero"] {
+                let doc = Parser::default().parse(&format!(
+                    "[#s0]\n== Zero\n\n[#s1]\n== One *<<{reference}>>*\n\n== Auto *<<s1>>*"
+                ));
+
+                assert_eq!(
+                    headings(&doc),
+                    [
+                        ("s0", "Zero"),
+                        ("s1", r##"One <strong><a href="#s0">[s0]</a></strong>"##),
+                        (
+                            "_auto_one_s0",
+                            r##"Auto <strong><a href="#s1">One <strong>[s0]</strong></a></strong>"##
+                        ),
+                    ]
+                );
+            }
+
+            // The nested target is parsed between the title and the demand.
+            let doc = Parser::default()
+                .parse("[#s1]\n== One *<<s0>>*\n\n[#s0]\n== Zero\n\n== Auto <<s1>>");
+            assert_eq!(
+                headings(&doc),
+                [
+                    ("s1", r##"One <strong><a href="#s0">[s0]</a></strong>"##),
+                    ("s0", "Zero"),
+                    (
+                        "_auto_one_s0",
+                        r##"Auto <a href="#s1">One <strong>[s0]</strong></a>"##
+                    ),
+                ]
+            );
+
+            let doc = Parser::default().parse("[#s1]\n== One *<<nope>>* <<s1>>\n\n== Auto <<s1>>");
+            assert_eq!(
+                headings(&doc)[0].1,
+                r##"One <strong><a href="#nope">[nope]</a></strong> <a href="#s1">[s1]</a>"##
+            );
+            assert_eq!(
+                doc.warnings().map(|w| w.kind.clone()).collect::<Vec<_>>(),
+                [crate::warnings::WarningKind::PossibleInvalidReference {
+                    target: "nope".to_string()
+                }]
+            );
+        }
+
+        /// The boundary of the demanded title's template (see
+        /// `document::title_freeze`): a nested **natural** reference to a title
+        /// parsed between this one and the demand was rendered before its
+        /// target was known. The generated id has its text as written, where
+        /// Asciidoctor's is `_auto_one_s0`, but the title is left open, so
+        /// every heading links to the right section.
+        #[test]
+        fn a_nested_natural_reference_to_a_title_parsed_in_between_leaves_the_title_open() {
+            let doc = Parser::default()
+                .parse("[#s1]\n== One *<<Zero>>*\n\n[#s0]\n== Zero\n\n== Auto <<s1>>");
+
+            assert_eq!(
+                headings(&doc),
+                [
+                    ("s1", r##"One <strong><a href="#s0">[s0]</a></strong>"##),
+                    ("s0", "Zero"),
+                    (
+                        "_auto_one_zero",
+                        r##"Auto <a href="#s1">One <strong>[s0]</strong></a>"##
+                    ),
+                ]
+            );
+        }
+    }
+}
+
+/// Whitespace after a shorthand reference's target is dropped, so the reference
+/// links to its target. This is a deliberate difference (issue #1775, item 4):
+/// Asciidoctor 2.0.26 keeps it in the target, so that each of these references
+/// links to `#s ` (or `#My Title `), an ID that nothing can have.
+#[test]
+fn space_around_a_shorthand_target_is_dropped() {
+    let rendered = |reference: &str| {
+        let doc = Parser::default().parse(&format!("{reference}\n\n[#s]\n== My Title"));
+        assert_eq!(doc.warnings().count(), 0, "for {reference:?}");
+        first_paragraph(&doc).to_string()
+    };
+
+    for reference in ["<<s , t>>", "<<s  ,t>>", "<<s\n, t>>", "<<My Title , t>>"] {
+        assert_eq!(
+            rendered(reference),
+            r##"<a href="#s">t</a>"##,
+            "for {reference:?}"
+        );
+    }
+
+    for reference in ["<<s >>", "<<s ,>>", "<<My Title >>"] {
+        assert_eq!(
+            rendered(reference),
+            r##"<a href="#s">My Title</a>"##,
+            "for {reference:?}"
+        );
     }
 }
 

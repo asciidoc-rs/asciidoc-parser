@@ -7,6 +7,7 @@ use crate::{
     content::{Content, SubstitutionGroup, substitute_attributes_in_reftext},
     document::Attribute,
     internal::chars::is_word_char,
+    parser::TitleTiming,
     span::MatchedItem,
     strings::CowStr,
     warnings::{MatchAndWarnings, Warning, WarningKind},
@@ -280,7 +281,8 @@ impl<'src> BlockMetadata<'src> {
             // ends the item unless a list continuation attaches the metadata;
             // then a single blank line is skipped this way, while two or more
             // detach whatever follows (Asciidoctor's
-            // `read_lines_for_list_item`). A further list continuation (`+`)
+            // `read_lines_for_list_item`), unless it is an indented line or a
+            // list continuation. A further list continuation (`+`)
             // there is looked past as well, so the metadata still reaches the
             // block it attaches.
             match context {
@@ -290,11 +292,16 @@ impl<'src> BlockMetadata<'src> {
                     is_continuation: true,
                     ..
                 } if block_start.byte_offset() != source.byte_offset() => loop {
-                    if let Some(blank) = block_start.take_empty_line()
-                        && blank.after.take_empty_line().is_none()
-                        && !blank.after.is_empty()
-                    {
-                        block_start = blank.after;
+                    if let Some(blank) = block_start.take_empty_line() {
+                        let below = blank.after.discard_empty_lines();
+
+                        if !below.is_empty()
+                            && (below.byte_offset() == blank.after.byte_offset()
+                                || below.starts_with([' ', '\t'])
+                                || below.take_normalized_line().item.data() == "+")
+                        {
+                            block_start = below;
+                        }
                     }
 
                     let line = block_start.take_normalized_line();
@@ -521,8 +528,22 @@ impl<'src> BlockMetadata<'src> {
             // unsubstituted (see `BlockMetadata::parse`).
             Some(span) if mode == Mode::LookAhead => Some(Content::from_span(*span)),
             Some(span) => {
+                // Asciidoctor converts the title of a block with an ID as it
+                // parses the block, if there is a `{` in it, to resolve its
+                // attribute references in place (`Parser.next_block`).
+                let has_id =
+                    anchor.is_some() || attrlist.as_ref().is_some_and(|list| list.id().is_some());
+
+                let timing = if has_id && span.data().contains('{') {
+                    TitleTiming::Parse
+                } else {
+                    TitleTiming::Body
+                };
+
                 let mut content = Content::from_span(*span);
-                SubstitutionGroup::Normal.apply_without_ids(&mut content, parser, None);
+                parser.with_title_timing(timing, |parser| {
+                    SubstitutionGroup::Normal.apply_without_ids(&mut content, parser, None);
+                });
                 Some(content)
             }
             None => attrlist.as_ref().and_then(Attrlist::title_attribute).map(

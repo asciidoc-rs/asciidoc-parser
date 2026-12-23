@@ -3,9 +3,9 @@
 //! #1634), a continuation followed by a blank line (issue #1648), a literal
 //! paragraph in a description list (issue #1650), the line below a
 //! description-list item's own text (issues #1652 and #1659), an attribute
-//! entry between two continuations (issue #1652), and a term that ends in a
-//! colon (issue #1652), and block metadata that a blank line separates from
-//! what follows it.
+//! entry between two continuations (issue #1652), a term that ends in a
+//! colon (issue #1652), block metadata that a blank line separates from what
+//! follows it, and a batch of smaller differences (issue #1773).
 //!
 //! The expected results match the output of Asciidoctor 2.0.26.
 
@@ -774,5 +774,584 @@ mod metadata_then_blank_line {
             "* item\n\n.T\n. nested\n",
             "list(list_item(paragraph(item))) list[T](list_item(paragraph(nested)))",
         );
+    }
+}
+
+/// A callout list marker is only a marker at the start of its line, so an
+/// indented one is literal text (issue #1773, item 2).
+mod indented_callout_marker {
+    use super::{check, check_with_callout_warnings};
+
+    #[test]
+    fn below_a_blank_line_in_a_list_item() {
+        check(
+            "* foo\n\n  <1> x\n",
+            "list(list_item(paragraph(foo) literal(&lt;1&gt; x)))",
+        );
+        check(
+            ". foo\n\n\t<.> x\n",
+            "list(list_item(paragraph(foo) literal(&lt;.&gt; x)))",
+        );
+    }
+
+    #[test]
+    fn directly_below_list_item_text() {
+        check(
+            "* foo\n  <1> x\n* bar\n",
+            "list(list_item(paragraph(foo\n&lt;1&gt; x)) list_item(paragraph(bar)))",
+        );
+    }
+
+    #[test]
+    fn outside_a_list() {
+        check("  <1> x\n", "literal(&lt;1&gt; x)");
+    }
+
+    #[test]
+    fn below_a_callout_list_item() {
+        check_with_callout_warnings(
+            "<1> x\n  <2> y\n<2> z\n",
+            "list(list_item(paragraph(x\n&lt;2&gt; y)) list_item(paragraph(z)))",
+        );
+    }
+}
+
+/// An attribute entry directly below description list text is not part of that
+/// text (issue #1773, item 1).
+mod attribute_entry_below_description_text {
+    use super::check;
+
+    #[test]
+    fn above_more_text() {
+        // The text below the entry folds into the item's own. Asciidoctor's
+        // output doesn't show the entry's value below the list either.
+        check(
+            "a:: A\n:x: y\nmore\n\n{x}\n",
+            "list(list_item(paragraph(A\nmore))) paragraph({x})",
+        );
+        check(
+            "a:: A\n:x: y\n:z: w\nmore\n",
+            "list(list_item(paragraph(A\nmore)))",
+        );
+        check(
+            "a:: A\n:x: y\n.T\nmore\n",
+            "list(list_item(paragraph(A\nmore)))",
+        );
+    }
+
+    #[test]
+    fn above_a_nested_list() {
+        // This entry takes effect.
+        check(
+            "a:: A\n:x: y\n* n\n\n{x}\n",
+            "list(list_item(paragraph(A) list(list_item(paragraph(n))))) paragraph(y)",
+        );
+    }
+
+    #[test]
+    fn above_the_next_term() {
+        check(
+            "a:: A\n:x: y\nb:: B\n",
+            "list(list_item(paragraph(A)) list_item(paragraph(B)))",
+        );
+    }
+
+    #[test]
+    fn above_a_blank_line() {
+        check(
+            "a:: A\n:x: y\n\n{x}\n",
+            "list(list_item(paragraph(A))) paragraph({x})",
+        );
+    }
+
+    #[test]
+    fn does_not_affect_later_attribute_lists() {
+        // Declined: Asciidoctor applies the entry while it parses and undoes it
+        // to convert, so the role here is `y` although `{x}` in text stays as
+        // it is. This crate has one value for both, and keeps the text right.
+        super::check_with_ids(
+            "a:: A\n:x: y\nmore\n\n[.{x}]\n{x}\n",
+            "list(list_item(paragraph(A\nmore))) paragraph.{x}({x})",
+        );
+    }
+}
+
+/// Metadata on both sides of a blank line below a description list's term
+/// accumulates (issue #1773, item 3).
+mod metadata_around_a_blank_line_in_a_description_list {
+    use super::check_with_ids;
+
+    #[test]
+    fn above_a_nested_list() {
+        check_with_ids(
+            "term::\n[.r1]\n\n[.r2]\n* nested\n",
+            "list(list_item(list.r1.r2(list_item(paragraph(nested)))))",
+        );
+        check_with_ids(
+            "term::\n[.r1]\n\n[.r2]\n\n[.r3]\n* nested\n",
+            "list(list_item(list.r1.r2.r3(list_item(paragraph(nested)))))",
+        );
+        check_with_ids(
+            "a:: A\n[.r1]\n\n[.r2]\n* nested\n",
+            "list(list_item(paragraph(A) list.r1.r2(list_item(paragraph(nested)))))",
+        );
+    }
+
+    #[test]
+    fn above_a_paragraph() {
+        check_with_ids(
+            "term::\n[.r1]\n\n[.r2]\npara\n",
+            "list(list_item()) paragraph.r1.r2(para)",
+        );
+    }
+}
+
+/// A block title below a blank line ends a description list, and the metadata
+/// above that blank line goes with it (issue #1773, item 4).
+mod title_below_a_blank_line_in_a_description_list {
+    use super::check_with_ids;
+
+    #[test]
+    fn above_a_list() {
+        check_with_ids(
+            "term::\n[[a1]]\n\n.Title\n* nested\n\n<<a1>>\n",
+            "list(list_item()) list#a1[Title](list_item(paragraph(nested))) \
+             paragraph(<a href=\"#a1\">Title</a>)",
+        );
+        check_with_ids(
+            "a:: A\n[[a1]]\n\n.Title\n* nested\n",
+            "list(list_item(paragraph(A))) list#a1[Title](list_item(paragraph(nested)))",
+        );
+    }
+
+    #[test]
+    fn above_a_paragraph() {
+        check_with_ids(
+            "term::\n[[a1]]\n\n.Title\npara\n",
+            "list(list_item()) paragraph#a1[Title](para)",
+        );
+    }
+}
+
+/// A callout list continues below a blank line only if the outermost list is a
+/// callout list, whatever metadata is above the blank line (issue #1773, item
+/// 5).
+mod callout_below_metadata_and_a_blank_line {
+    use super::check_with_callout_warnings;
+    use crate::blocks::FindBlocks;
+
+    #[test]
+    fn in_a_callout_list_nested_in_an_item() {
+        for source in [
+            "* item\n<1> one\n[.r]\n\n<1> two\n",
+            "* item\n<1> one\n\n<1> two\n",
+        ] {
+            check_with_callout_warnings(
+                source,
+                "list(list_item(paragraph(item) list(list_item(paragraph(one))))) list(list_item(paragraph(two)))",
+            );
+        }
+    }
+
+    #[test]
+    fn without_a_blank_line() {
+        check_with_callout_warnings(
+            "* item\n<1> one\n[.r]\n<2> two\n",
+            "list(list_item(paragraph(item) list(list_item(paragraph(one)) list_item(paragraph(two)))))",
+        );
+    }
+
+    #[test]
+    fn in_an_outermost_callout_list() {
+        check_with_callout_warnings(
+            "<1> one\n[.r]\n\n<2> two\n",
+            "list(list_item(paragraph(one)) list_item(paragraph(two)))",
+        );
+    }
+
+    #[test]
+    fn below_a_nested_term_with_no_text() {
+        // The outermost list is a description list, whose items read on for
+        // text below a blank line.
+        check_with_callout_warnings(
+            "w:::\nterm::\n[.r1]\n\n<1> one\n[.r2]\na::\n",
+            "list(list_item(list(list_item(list(list_item(paragraph(one))))) list(list_item())))",
+        );
+    }
+
+    #[test]
+    fn in_a_description_list() {
+        // The metadata above the blank line decorates nothing.
+        for (source, expected) in [
+            (
+                "a:: A\n[.r]\n\n<1> one\n",
+                "list(list_item(paragraph(A))) list(list_item(paragraph(one)))",
+            ),
+            (
+                "w:::\nterm:: x\n[.r]\n\n<1> one\n",
+                "list(list_item(list(list_item(paragraph(x))))) list(list_item(paragraph(one)))",
+            ),
+        ] {
+            let doc = crate::Parser::default().parse(source);
+            assert_eq!(
+                super::outline_with_ids(doc.child_blocks()),
+                expected,
+                "input: {source:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn with_crlf_line_endings() {
+        let doc = crate::Parser::default().parse("a:: A\r\n[.r]\r\n\r\n<1> one\r\n");
+        assert_eq!(
+            super::outline_with_ids(doc.child_blocks()),
+            "list(list_item(paragraph(A))) list(list_item(paragraph(one)))"
+        );
+    }
+}
+
+/// An attribute line two or more blank lines below a term with no text stands
+/// in for that text (issue #1773, item 6).
+mod attribute_line_two_blank_lines_below_a_term {
+    use super::check_with_ids;
+    use crate::blocks::FindBlocks;
+
+    #[test]
+    fn above_the_next_term() {
+        for source in [
+            "a::\n\n\n[.r]\nc:: d\n",
+            "a::\n\n\n[.r]\n\nc:: d\n",
+            "a::\n\n\n\n[[x]]\nc:: d\n",
+        ] {
+            check_with_ids(source, "list(list_item() list_item(paragraph(d)))");
+        }
+    }
+
+    #[test]
+    fn above_text() {
+        check_with_ids("a::\n\n\n[.r]\ntext\n", "list(list_item(paragraph(text)))");
+    }
+
+    #[test]
+    fn above_a_nested_list() {
+        check_with_ids(
+            "a::\n\n\n[.r]\n* n\n",
+            "list(list_item(list.r(list_item(paragraph(n)))))",
+        );
+    }
+
+    #[test]
+    fn above_a_titled_term() {
+        check_with_ids(
+            "a::\n\n\n[]\n\n.Title\nc:: d\n",
+            "list(list_item()) list[Title](list_item(paragraph(d)))",
+        );
+        check_with_ids(
+            "u::: v\na::\n\n\n\n[.r]\n.Title\nc:: d\n",
+            "list(list_item(paragraph(v) list(list_item()) list.r[Title](list_item(paragraph(d)))))",
+        );
+    }
+
+    #[test]
+    fn one_blank_line_below_the_term() {
+        check_with_ids(
+            "a::\n\n[.r]\nc:: d\n",
+            "list(list_item()) list.r(list_item(paragraph(d)))",
+        );
+    }
+
+    #[test]
+    fn above_a_comment() {
+        check_with_ids(
+            "a::\n\n\n[.r]\n// c\nc:: d\n",
+            "list(list_item() list_item(paragraph(d)))",
+        );
+    }
+
+    #[test]
+    fn above_a_callout_list() {
+        let doc = crate::Parser::default().parse("a::\n\n\n[.r]\n\n<1> x\n");
+        assert_eq!(
+            super::outline_with_ids(doc.child_blocks()),
+            "list(list_item()) list(list_item(paragraph(x)))"
+        );
+    }
+
+    #[test]
+    fn with_a_block_style() {
+        // Known gap: Asciidoctor keeps the quote block in the item. This crate
+        // ends the list there, as it does below a single blank line.
+        check_with_ids("a::\n\n\n[quote]\ntext\n", "list(list_item()) quote(text)");
+    }
+
+    #[test]
+    fn above_a_comment_and_a_nested_list() {
+        for source in [
+            "a::\n\n\n[[n]]\n// c\n* child\n\n<<n>>\n",
+            "a::\n\n\n[[n]]\n// c\n\n* child\n\n<<n>>\n",
+        ] {
+            check_with_ids(
+                source,
+                "list(list_item(list#n(list_item(paragraph(child))))) paragraph(<a href=\"#n\">[n]</a>)",
+            );
+        }
+        check_with_ids(
+            "a::\n\n\n[.r]\n// c\n[.s]\n* n\n",
+            "list(list_item(list.r.s(list_item(paragraph(n)))))",
+        );
+    }
+
+    #[test]
+    fn above_a_comment_and_a_nested_list_directly_below_text() {
+        // Without the blank lines, the comment ends the list.
+        check_with_ids(
+            "a:: A\n[[n]]\n// c\n* child\n",
+            "list(list_item(paragraph(A))) list#n(list_item(paragraph(child)))",
+        );
+    }
+}
+
+/// A list item holds every line from a literal paragraph to the next blank
+/// line (issue #1773, item 7).
+mod lines_below_a_literal_paragraph {
+    use super::check_with_ids;
+
+    #[test]
+    fn delimited_block() {
+        check_with_ids(
+            "- h\n+\n[[q,Q]]\n  lit\ny z\n[#s]\n====\ne\n====\n\nout\n",
+            "list(list_item(paragraph(h) literal#q(  lit\ny z) example#s(paragraph(e)))) paragraph(out)",
+        );
+        check_with_ids(
+            "- h\n\n  lit\n====\ne\n====\n",
+            "list(list_item(paragraph(h) literal(lit) example(paragraph(e))))",
+        );
+    }
+
+    #[test]
+    fn paragraph() {
+        check_with_ids(
+            "- h\n+\n  lit\n[#s]\npara\n\nout\n",
+            "list(list_item(paragraph(h) literal(lit) paragraph#s(para))) paragraph(out)",
+        );
+    }
+
+    #[test]
+    fn nested_list() {
+        check_with_ids(
+            "- h\n+\n  lit\n[#s]\n* n\n",
+            "list(list_item(paragraph(h) literal(lit) list#s(list_item(paragraph(n)))))",
+        );
+    }
+
+    #[test]
+    fn delimited_block_with_a_blank_line_inside() {
+        // Declined: Asciidoctor ends the item at that blank line, which cuts
+        // the block in two and opens a second, empty one at the closing
+        // delimiter. This crate keeps the block whole, below the list.
+        check_with_ids(
+            "- h\n+\n  lit\n====\ne\n\nf\n====\n",
+            "list(list_item(paragraph(h) literal(lit))) example(paragraph(e) paragraph(f))",
+        );
+    }
+
+    #[test]
+    fn next_item_of_the_same_list() {
+        // Declined: Asciidoctor nests the next item in this one, as a list of
+        // its own. This crate keeps the two items side by side.
+        check_with_ids(
+            "- h\n+\n  lit\n[#s]\n- i\n",
+            "list(list_item(paragraph(h) literal(lit)) list_item(paragraph(i)))",
+        );
+        check_with_ids(
+            "- h\n\n  lit\n====\ne\n====\n- i\n",
+            "list(list_item(paragraph(h) literal(lit) example(paragraph(e))) list_item(paragraph(i)))",
+        );
+    }
+
+    #[test]
+    fn fenced_code_block() {
+        for fence in ["```", "```ruby"] {
+            check_with_ids(
+                &format!("- h\n+\n  lit\n{fence}\nx\n```\n"),
+                "list(list_item(paragraph(h) literal(lit) listing(x)))",
+            );
+        }
+    }
+}
+
+/// A list continuation that an attribute line separates from a nested list is
+/// text (issue #1773, item 8).
+mod continuation_below_a_nested_lists_metadata {
+    use super::check_with_ids;
+
+    #[test]
+    fn above_an_attribute_line() {
+        check_with_ids(
+            "- h\nt:: d\n[[p,Other]]\n+\n[[q,Q]]\n\n<<p>>\n",
+            "list(list_item(paragraph(h) list(list_item(paragraph(d))) paragraph#p(+) \
+             paragraph#q(<a href=\"#p\">Other</a>)))",
+        );
+    }
+
+    #[test]
+    fn above_text() {
+        check_with_ids(
+            "- h\nt:: d\n[[p]]\n+\npara\n",
+            "list(list_item(paragraph(h) list(list_item(paragraph(d))) paragraph#p(+\npara)))",
+        );
+    }
+
+    #[test]
+    fn directly_below_the_nested_list() {
+        check_with_ids(
+            "- h\nt:: d\n+\npara\n",
+            "list(list_item(paragraph(h) list(list_item(paragraph(d) paragraph(para)))))",
+        );
+    }
+
+    #[test]
+    fn below_a_list_that_starts_as_a_literal_paragraph() {
+        check_with_ids(
+            "- h\n** b\n+\n  k:: z\n[]\n+\nmore\n",
+            "list(list_item(paragraph(h) list(list_item(paragraph(b) \
+             list(list_item(paragraph(z))) paragraph(more)))))",
+        );
+    }
+
+    #[test]
+    fn below_another_block() {
+        check_with_ids(
+            "- h\n+\npara\n[.r]\n+\nmore\n",
+            "list(list_item(paragraph(h) paragraph(para) paragraph.r(more)))",
+        );
+    }
+
+    #[test]
+    fn at_the_end_of_the_item() {
+        // There is nothing to attach, and the continuation is dropped.
+        for source in ["- h\nt:: d\n[[p]]\n+\n", "- h\nt:: d\n[[p]]\n+\n\n"] {
+            check_with_ids(
+                source,
+                "list(list_item(paragraph(h) list(list_item(paragraph(d)))))",
+            );
+        }
+        for source in [
+            "- h\nt:: d\n[[p]]\n+\n- i\n",
+            "- h\nt:: d\n[[p]]\n+\n\n- i\n",
+        ] {
+            check_with_ids(
+                source,
+                "list(list_item(paragraph(h) list(list_item(paragraph(d)))) list_item(paragraph(i)))",
+            );
+        }
+        check_with_ids(
+            "- h\nt:: d\n[[p]]\n+\n\n\npara\n",
+            "list(list_item(paragraph(h) list(list_item(paragraph(d))))) paragraph(para)",
+        );
+    }
+
+    #[test]
+    fn above_a_blank_line_and_text() {
+        check_with_ids(
+            "- h\nt:: d\n[[p]]\n+\n\npara\n",
+            "list(list_item(paragraph(h) list(list_item(paragraph(d))) paragraph#p(+) paragraph(para)))",
+        );
+    }
+}
+
+/// Any number of blank lines may separate a list item, or its metadata, from a
+/// literal paragraph (issue #1773, item 9).
+mod literal_paragraph_below_blank_lines {
+    use super::{check, check_with_ids};
+    use crate::blocks::FindBlocks;
+
+    #[test]
+    fn below_metadata() {
+        check_with_ids(
+            "* a\nb\n[[x]]\n\n\n  lit\n\nout\n",
+            "list(list_item(paragraph(a\nb) literal#x(lit))) paragraph(out)",
+        );
+    }
+
+    #[test]
+    fn without_metadata() {
+        check(
+            "* a\n\n\n  lit\n",
+            "list(list_item(paragraph(a) literal(lit)))",
+        );
+    }
+
+    #[test]
+    fn a_paragraph_that_is_not_indented_ends_the_list() {
+        let doc = crate::Parser::default().parse("* a\n[[x]]\n\n\npara\n");
+        assert_eq!(
+            super::outline_with_ids(doc.child_blocks()),
+            "list(list_item(paragraph(a))) paragraph(para)"
+        );
+    }
+}
+
+/// The rules above look ahead of the line they are at, which must not make the
+/// parse slower than linear (issue #1773).
+mod parse_in_roughly_linear_time_issue_1773 {
+    use crate::{
+        blocks::FindBlocks,
+        tests::linear_time::{assert_roughly_linear, timed_parse},
+    };
+
+    #[track_caller]
+    fn check(what: &str, small: usize, source: impl Fn(usize) -> String) {
+        assert_roughly_linear(what, small, |n| {
+            let (doc, elapsed) = timed_parse(&source(n));
+            assert!(doc.child_blocks().next().is_some());
+            elapsed
+        });
+    }
+
+    #[test]
+    fn lines_below_a_literal_paragraph() {
+        check("blocks below a literal paragraph", 2_000, |n| {
+            format!("- h\n+\n  lit\n{}", "[.r]\n====\ne\n====\n".repeat(n))
+        });
+        check("unclosed blocks below literal paragraphs", 2_000, |n| {
+            format!("- h\n{}", "+\n  lit\n====\ne\n\n".repeat(n))
+        });
+    }
+
+    #[test]
+    fn attribute_lines() {
+        for (what, line) in [
+            ("attribute lines", "[.r]\n"),
+            ("attribute lines and blank lines", "[.r]\n\n"),
+            ("attribute entries", ":x: y\n"),
+            ("title lines", ".T\n"),
+        ] {
+            for start in ["a:: A\n", "a::\n", "a::\n\n\n", "* a\n", "- h\nt:: d\n"] {
+                check(what, 2_000, |n| format!("{start}{}c:: d\n", line.repeat(n)));
+            }
+        }
+    }
+
+    #[test]
+    fn items_with_attribute_lines() {
+        for item in [
+            "a:: A\n:x: y\nmore\n",
+            "a::\n\n\n[.r]\n",
+            "a::\n[.r]\n\n[.s]\n* n\n",
+            "a:: A\n* n\n[.r]\n+\n",
+            "* a\n[.r]\n\n\n  lit\n\n",
+            "* a\n<1> b\n[.r]\n\n",
+        ] {
+            check(item, 1_500, |n| item.repeat(n));
+        }
+    }
+
+    #[test]
+    fn nested_terms_with_attribute_lines() {
+        check("nested terms with attribute lines", 4_000, |n| {
+            format!("u::: v\n{}", "a::\n\n\n[.r]\n".repeat(n))
+        });
     }
 }

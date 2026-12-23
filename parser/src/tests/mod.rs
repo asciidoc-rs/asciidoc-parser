@@ -13,6 +13,7 @@ mod attribute_value_references;
 mod block_nesting_depth;
 mod crlf_line_endings;
 mod document_reftext;
+mod document_title;
 mod dyn_is_block;
 pub(crate) mod fixtures;
 mod hash;

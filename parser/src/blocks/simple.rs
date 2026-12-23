@@ -1005,6 +1005,13 @@ impl<'src> IsBlock<'src> for SimpleBlock<'src> {
         self.meta.attrlist()
     }
 
+    fn resolved_style<'a>(&'a self) -> Option<&'a str>
+    where
+        'src: 'a,
+    {
+        self.attrlist().and_then(Attrlist::recorded_style)
+    }
+
     fn substitution_group(&self) -> SubstitutionGroup {
         // The group actually applied to this block's content in `parse_lines`:
         // a `[comment]` paragraph is raw (no substitutions), otherwise the base
@@ -1149,7 +1156,7 @@ enum LineBelowDescriptionText<'src> {
     StartsBlock,
 
     /// The item's text continues at the given span, which is past any block
-    /// title lines that had nothing to decorate.
+    /// title lines and attribute entries that had nothing to decorate.
     Text(Span<'src>),
 }
 
@@ -1166,6 +1173,12 @@ enum LineBelowDescriptionText<'src> {
 /// item's text without it), above a term or item of an enclosing list, or above
 /// a blank line or a delimiter (either of which ends the item's text anyway).
 ///
+/// An attribute entry is read like a title. Above a block of its own, it is
+/// left for the list item to apply. Above anything else, it is skipped without
+/// being applied: Asciidoctor applies an entry again as it converts the block
+/// that the entry decorates, so one that decorates nothing, or a paragraph that
+/// is folded into the item's text, has no effect on converted text.
+///
 /// Other list types fold every such line into the item's text, in Asciidoctor
 /// as here.
 fn classify_line_below_description_text<'src>(
@@ -1174,17 +1187,22 @@ fn classify_line_below_description_text<'src>(
     parent_list_markers: &[ListItemMarker<'_>],
 ) -> LineBelowDescriptionText<'src> {
     let mut after_titles = source;
-    let mut has_title = false;
+    let mut decorates_block = false;
 
-    // Skip the block titles, and any line comments among or after them, as
-    // Asciidoctor's `parse_block_metadata_lines` does: a comment between a
-    // title and the block it decorates does not detach the title.
+    // Skip the block titles and attribute entries, and any line comments among
+    // or after them, as Asciidoctor's `parse_block_metadata_lines` does: a
+    // comment between a title and the block it decorates does not detach the
+    // title.
     loop {
         let line_mi = after_titles.take_normalized_line();
         let line = line_mi.item.data();
 
         if block_title_text(line_mi.item).is_some() {
-            has_title = true;
+            decorates_block = true;
+        } else if let Some(after_entry) = Attribute::skip_entry(after_titles) {
+            decorates_block = true;
+            after_titles = after_entry;
+            continue;
         } else if !is_comment_line(line) {
             break;
         }
@@ -1194,11 +1212,15 @@ fn classify_line_below_description_text<'src>(
 
     let line = after_titles.take_normalized_line().item;
 
-    // A block attribute line below a title is more block metadata, which (like
-    // the title) is left for the list item to read with the block it
-    // decorates.
-    if has_title && is_block_attribute_line(line.data()) {
-        return LineBelowDescriptionText::StartsBlock;
+    // Below a title or an attribute entry, a block attribute line or a blank
+    // line matters only if it leads to a list nested in this item, which they
+    // all decorate. Otherwise, it ends the item.
+    if decorates_block && (line.is_empty() || is_block_attribute_line(line.data())) {
+        return if leads_to_nested_list(after_titles, parser, parent_list_markers) {
+            LineBelowDescriptionText::StartsBlock
+        } else {
+            LineBelowDescriptionText::Text(after_titles)
+        };
     }
 
     if let Some(marker_mi) = ListItemMarker::parse(line, parser) {
@@ -1223,6 +1245,77 @@ fn classify_line_below_description_text<'src>(
     } else {
         LineBelowDescriptionText::Text(after_titles)
     }
+}
+
+/// Skips the block attribute lines and block anchors at the start of `source`,
+/// and any blank lines below each of them.
+pub(crate) fn skip_attribute_lines(source: Span<'_>) -> Span<'_> {
+    let mut cursor = source;
+
+    loop {
+        let line = cursor.take_normalized_line();
+        if !is_block_attribute_line(line.item.data()) {
+            return cursor;
+        }
+        cursor = line.after.discard_empty_lines();
+    }
+}
+
+/// Reports whether the blank lines and block attribute lines at the start of
+/// `source`, in a description-list item, lead to a list that is nested in the
+/// item. A callout list is not nested below a blank line.
+pub(crate) fn leads_to_nested_list(
+    source: Span<'_>,
+    parser: &Parser,
+    parent_list_markers: &[ListItemMarker<'_>],
+) -> bool {
+    let list_start = skip_attribute_lines(source.discard_empty_lines());
+
+    ListItemMarker::parse(list_start, parser).is_some_and(|marker_mi| {
+        !(matches!(marker_mi.item, ListItemMarker::Callout(_))
+            && blank_lines_directly_above(list_start, source)
+                .next()
+                .is_some())
+            && !parent_list_markers
+                .iter()
+                .any(|marker| marker.is_match_for(&marker_mi.item))
+    })
+}
+
+/// Iterates over the blank lines directly above `line`, from the lowest one up,
+/// that do not begin before `start`. Each item is the length of that line and
+/// those below it, up to `line`.
+///
+/// This reads only those lines (and the one above them), however far away
+/// `start` is.
+pub(crate) fn blank_lines_directly_above<'src>(
+    line: Span<'src>,
+    start: Span<'src>,
+) -> impl Iterator<Item = usize> + 'src {
+    let mut above = start.trim_remainder(line).data();
+    let len = above.len();
+
+    std::iter::from_fn(move || {
+        let lines_above = above.strip_suffix('\n')?;
+        let line_start = lines_above.rfind('\n').map_or(0, |newline| newline + 1);
+        let (rest, blank_line) = above.split_at(line_start);
+
+        let is_blank = blank_line.trim_matches([' ', '\t', '\r', '\n']).is_empty();
+        is_blank.then(|| {
+            above = rest;
+            len - line_start
+        })
+    })
+}
+
+/// Returns the source from the line directly above `line`, if that line is
+/// blank and does not begin before `start`.
+pub(crate) fn blank_line_directly_above<'src>(
+    line: Span<'src>,
+    start: Span<'src>,
+) -> Option<Span<'src>> {
+    let len = blank_lines_directly_above(line, start).next()?;
+    Some(start.slice_from(line.byte_offset() - start.byte_offset() - len..))
 }
 
 /// Reports whether the line at the start of `source`, directly below a

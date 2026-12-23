@@ -1350,59 +1350,52 @@ mod attribute_line_above_a_later_description_list_term {
     }
 }
 
-/// Where this crate does not yet match Asciidoctor. The value pinned here is
-/// the crate's own, not Asciidoctor's, so that a change to it shows.
-mod known_gap {
+/// Block attribute lines and block anchors around literal paragraphs, blank
+/// lines and list continuations in a list item (issue #1773).
+mod block_anchor_line_in_an_unusual_place_in_a_list_item {
     use super::*;
 
     #[test]
-    fn block_anchor_line_in_a_literal_paragraphs_lines() {
-        // Asciidoctor reads every line from an attached literal paragraph to
-        // the next blank line into the item, so the example block (and the
-        // attribute list above it) is the item's too. It catalogs `q` and `s`.
-        // This crate ends the list at the example block, and drops `[#s]`.
+    fn in_a_literal_paragraphs_lines() {
+        // Every line from an attached literal paragraph to the next blank line
+        // is the item's, so the example block (and the attribute list above
+        // it) is too.
         assert_catalog(
             "- h\n+\n[[q,Q]]\n  lit\ny z\n[#s]\n====\ne\n====\n\n<<s>>",
-            &["q"],
-            &[unresolved("s")],
+            &["q", "s"],
+            &[],
         );
     }
 
     #[test]
-    fn block_anchor_line_above_a_list_continuation_below_a_nested_description_list() {
-        // Asciidoctor keeps a list continuation in a nested list as a line of
-        // text, so the anchor above it decorates a paragraph made of that `+`:
-        // it catalogs `p` and `q`.
+    fn above_a_list_continuation_below_a_nested_description_list() {
+        // The list continuation is a line of text, so the anchor above it
+        // decorates a paragraph made of that `+`.
         assert_catalog(
             "- h\nt:: d\n[[p,Other]]\n+\n[[q,Q]]\n\n<<p>>",
-            &["q"],
-            &[unresolved("p")],
+            &["p", "q"],
+            &[],
         );
     }
 
     #[test]
-    fn block_anchor_line_two_blank_lines_above_a_literal_paragraph() {
-        // Asciidoctor reads the literal paragraph into the item, below any
-        // number of blank lines: `list(list_item(paragraph paragraph#x))
-        // paragraph`. This crate leaves it below the list, though the anchor
-        // decorates it there too, so `x` is cataloged all the same.
+    fn two_blank_lines_above_a_literal_paragraph() {
         let doc = assert_catalog("* a\nb\n[[x]]\n\n\n  lit\n\n<<x>>", &["x"], &[]);
         assert_eq!(
             outline(&doc),
-            "list(list_item(paragraph)) paragraph#x paragraph"
+            "list(list_item(paragraph paragraph#x)) paragraph"
         );
     }
 
     #[test]
-    fn attribute_line_two_blank_lines_below_a_term_with_no_text() {
-        // Asciidoctor takes the first line below two or more blank lines as
-        // the term's text, whatever it is, so the attribute line is the term's
-        // and decorates nothing: there is one list. (Below one blank line, it
-        // ends the list there too.)
-        let doc = assert_catalog("a::\n\n\n[#x]\nc:: d\n\n<<x>>", &["x"], &[]);
+    fn two_blank_lines_below_a_term_with_no_text() {
+        // The first line below two or more blank lines is the term's text,
+        // whatever it is, so the attribute line is the term's and decorates
+        // nothing. (Below one blank line, it ends the list.)
+        let doc = assert_catalog("a::\n\n\n[#x]\nc:: d\n\n<<x>>", &[], &[unresolved("x")]);
         assert_eq!(
             outline(&doc),
-            "list(list_item) list#x(list_item(paragraph)) paragraph"
+            "list(list_item list_item(paragraph)) paragraph"
         );
     }
 }

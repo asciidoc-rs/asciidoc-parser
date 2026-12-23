@@ -269,7 +269,7 @@ impl<'src> ElementAttribute<'src> {
                 && parse_shorthand.0
                 && !(attrlist_context == AttrlistContext::Block && value.contains(' '))
             {
-                parse_shorthand_items(&value, &mut warnings)
+                parse_shorthand_items(&value, attrlist_context, &mut warnings)
             } else {
                 vec![]
             };
@@ -857,8 +857,13 @@ fn synthesize_shorthand(
     (value, shorthand_item_indices)
 }
 
-fn parse_shorthand_items(source: &str, warnings: &mut Vec<WarningKind>) -> Vec<usize> {
+fn parse_shorthand_items(
+    source: &str,
+    attrlist_context: AttrlistContext,
+    warnings: &mut Vec<WarningKind>,
+) -> Vec<usize> {
     let mut shorthand_item_indices: Vec<usize> = vec![];
+    let mut has_id = false;
     let mut span = Span::new(source);
 
     // Look for block style selector.
@@ -893,6 +898,15 @@ fn parse_shorthand_items(source: &str, warnings: &mut Vec<WarningKind>) -> Vec<u
         // option.
         if name.data().trim().is_empty() {
             warnings.push(WarningKind::EmptyShorthandName);
+        } else if span.starts_with('#') {
+            // Asciidoctor reports each ID after the first, but only for a
+            // block attribute line: the shorthand of formatted text
+            // (`[#a#b]#text#`) is read by other code, which never warns.
+            if has_id && attrlist_context == AttrlistContext::Block {
+                warnings.push(WarningKind::MultipleShorthandIds);
+            }
+
+            has_id = true;
         }
 
         span = after;

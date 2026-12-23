@@ -55,6 +55,11 @@
 //! it resolved (see [`DocumentTitleResolver`]). Asciidoctor has converted, and
 //! cached, the document title by the time it converts any of them.
 //!
+//! In a document without a title, a reference to the document as a whole shows
+//! the title of its first section, as in Asciidoctor's `Document#doctitle`. It
+//! needs that heading's title just as a reference to the section does, so all
+//! of the above applies to it.
+//!
 //! # References from the body
 //!
 //! A reference in that content to a section heading or a block title shows
@@ -112,24 +117,27 @@ use crate::{
 ///
 /// A reference shows the title it was given while the document was parsed,
 /// which for such a title is the title as parsed, with its own
-/// cross-references unresolved. Recognizing one by that text is what lets
+/// cross-references unresolved. The parser marks one that does, which lets
 /// resolution give it the resolved title instead.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub(crate) struct DocumentReference {
     /// The document's ID. `None` for the nested document of an AsciiDoc table
-    /// cell, as is `self_reference_text`: a reference to the document names
-    /// the outermost one.
+    /// cell.
     pub(crate) id: Option<String>,
 
-    /// The text that a reference which shows the title was given for the title
-    /// as parsed: that title, with its anchors' tags dropped.
-    pub(crate) self_reference_text: Option<String>,
+    /// Whether this is the outermost document, which is the one that a
+    /// reference to the document names, even in an AsciiDoc table cell.
+    pub(crate) outermost: bool,
 
     /// Whether the header left the document with a `reftext`, which a
     /// reference shows in place of the title. An entry in the body may unset
     /// it, and the references that follow show the title after all; they carry
     /// a destination of their own (see [`shows_title`](Self::shows_title)).
     pub(crate) header_sets_reftext: bool,
+
+    /// Whether the header left the `title` attribute set. A reference to the
+    /// document as a whole in the document title itself shows that attribute.
+    pub(crate) header_sets_title_attribute: bool,
 }
 
 impl DocumentReference {
@@ -151,8 +159,7 @@ impl DocumentReference {
     /// `reftext`). The reference is to the document as a whole, or to its ID
     /// where the body has changed the `reftext` that the header left.
     pub(crate) fn shows_title(&self, derived: &DerivedReference) -> bool {
-        (derived.href == "#" || self.is_id_href(&derived.href))
-            && self.self_reference_text.as_deref() == Some(derived.text.as_str())
+        derived.shows_header_title && self.outermost
     }
 
     /// Whether `derived`, met in the document title itself, is the
@@ -163,7 +170,10 @@ impl DocumentReference {
     /// given the text for a document with no title (`[^top]`), not the title
     /// as parsed. It is recognized by its destination alone.
     pub(crate) fn shows_title_within_title(&self, derived: &DerivedReference) -> bool {
-        derived.href == "#" && !self.header_sets_reftext && self.self_reference_text.is_some()
+        derived.href == "#"
+            && !self.header_sets_reftext
+            && !self.header_sets_title_attribute
+            && self.outermost
     }
 }
 
@@ -405,6 +415,21 @@ pub(crate) struct ResolvedTitles {
     /// title shows, keyed by the ID it is the reference text of.
     /// [`TitleTextResolver`] reads it.
     texts: HashMap<String, String>,
+
+    /// The text a reference to the document as a whole shows when the document
+    /// has no title: the title of its first section, its anchors' tags
+    /// dropped. `None` for a document that has a title or no section.
+    first_section_text: Option<String>,
+}
+
+/// The first section of a document that has no title.
+#[derive(Clone, Copy)]
+struct FirstSection<'a> {
+    /// The section's heading.
+    title: &'a Content<'a>,
+
+    /// The heading among the nodes, when it holds a cross-reference.
+    node: Option<(usize, &'a TitleNode<'a>)>,
 }
 
 /// What [`compute`](Coordination::compute) consults and never changes.
@@ -423,6 +448,10 @@ struct Coordination<'a> {
     /// What a reference to the document is recognized by, and the first node,
     /// the document title, when the document title is a node.
     document: Option<(&'a DocumentReference, &'a TitleNode<'a>)>,
+
+    /// The section whose title a reference to the document as a whole shows,
+    /// when the document has no title.
+    first_section: Option<FirstSection<'a>>,
     catalog: &'a Catalog,
     resolver: &'a dyn ReferenceResolver,
     renderer: &'a dyn InlineRenderer,
@@ -465,10 +494,15 @@ impl<'a> TitlePass<'a> {
 
         collect(blocks, catalog, &mut nodes, &mut title_index);
 
+        let first_section_title = match header.title() {
+            Some(_) => None,
+            None => first_section_title(blocks),
+        };
+
         // Most documents have no title carrying a cross-reference, and then
         // there is nothing to walk them for.
         if nodes.is_empty() {
-            return ResolvedTitles::none();
+            return ResolvedTitles::unwalked(first_section_title);
         }
 
         // A title whose reference text was already demanded (and so frozen)
@@ -482,7 +516,12 @@ impl<'a> TitlePass<'a> {
         //
         // Only the node that owns an ID has it as its `map_id` (see `collect`):
         // a later section that repeats the ID was rejected as a duplicate, and
-        // its title is its own.
+        // its title is its own. The first section's title may be demanded
+        // without its ID, by a reference to a document that has no title.
+        let first_index = first_section_title
+            .and_then(|title| title_index.get(&TitleKey::of(title)))
+            .copied();
+
         let memo: Vec<Option<Computed>> = nodes
             .iter()
             .enumerate()
@@ -493,6 +532,11 @@ impl<'a> TitlePass<'a> {
                     node.map_id
                         .as_deref()
                         .and_then(|id| frozen_titles.resolution(id))
+                        .or_else(|| {
+                            frozen_titles
+                                .first_section()
+                                .filter(|_| first_index == Some(index))
+                        })
                 };
 
                 frozen.map(|resolution| Computed {
@@ -513,11 +557,17 @@ impl<'a> TitlePass<'a> {
         // When the document title is a node, it is the first.
         let document = document.zip(nodes.first());
 
+        let first_section = first_section_title.map(|title| FirstSection {
+            title,
+            node: first_index.and_then(|index| Some(index).zip(nodes.get(index))),
+        });
+
         let mut pass = TitlePass {
             coordination: Coordination {
                 nodes: &nodes,
                 id_to_node,
                 document,
+                first_section,
                 catalog,
                 resolver,
                 renderer,
@@ -574,6 +624,17 @@ impl<'a> TitlePass<'a> {
             })
             .collect();
 
+        let first_section_text = self.coordination.first_section.map(|section| {
+            let computed = section
+                .node
+                .and_then(|(index, _)| computed.get(index).and_then(Option::as_ref));
+
+            drop_anchor_tags(computed.map_or_else(
+                || section.title.rendered(),
+                |computed| computed.resolution.rendered.as_str(),
+            ))
+        });
+
         let document = has_document_title
             .then(|| computed.first_mut().and_then(Option::take))
             .flatten();
@@ -588,6 +649,7 @@ impl<'a> TitlePass<'a> {
             document,
             titles,
             texts,
+            first_section_text,
         }
     }
 
@@ -597,10 +659,7 @@ impl<'a> TitlePass<'a> {
     fn walk_document(&mut self, scope: DocumentScope<'a>) {
         // The table of contents precedes the body for every placement but
         // these.
-        if !matches!(
-            scope.toc.mode,
-            TocMode::Disabled | TocMode::Macro | TocMode::Preamble
-        ) {
+        if scope.toc.precedes_body() {
             self.convert_outline(scope.blocks, scope.toc.levels);
         }
 
@@ -735,6 +794,18 @@ impl<'a> TitlePass<'a> {
                 derived: xref.derived.as_ref(),
             };
 
+            // The same goes for a reference to a document without a title.
+            if shows_first_section(xref)
+                && let Some((index, node)) = self
+                    .coordination
+                    .first_section
+                    .and_then(|section| section.node)
+                && self.memo.get(index).is_some_and(Option::is_none)
+                && self.coordination.resolver.resolve(&context).is_none()
+            {
+                self.compute(index, node, true);
+            }
+
             // The resolver is asked only about a title still to be converted.
             if let Some(id) = catalog.same_document_id(&xref.target)
                 && let Some(&(index, node)) = self.coordination.id_to_node.get(id.as_str())
@@ -787,12 +858,15 @@ impl<'a> TitleNode<'a> {
 }
 
 impl ResolvedTitles {
-    /// The result for a document with no title that holds a cross-reference.
-    pub(crate) fn none() -> Self {
+    /// The result for a document with no title that holds a cross-reference,
+    /// where `first_section` is the title of the first section if the document
+    /// has none of its own.
+    pub(crate) fn unwalked(first_section: Option<&Content<'_>>) -> Self {
         Self {
             document: None,
             titles: HashMap::new(),
             texts: HashMap::new(),
+            first_section_text: first_section.map(|title| drop_anchor_tags(title.rendered())),
         }
     }
 
@@ -863,16 +937,18 @@ fn collect<'a>(
             let title = section.section_title_content();
 
             if let Some(node) = TitleNode::new(title) {
-                let map_id = section
-                    .reference_id()
-                    .filter(|id| catalog.is_title_reftext(id, title.original()));
+                let id = section.reference_id();
+
+                let converted_at_parse = id
+                    .as_deref()
+                    .is_some_and(|id| catalog.is_title_converted(id, title.original()));
+
+                let map_id = id.filter(|id| catalog.is_title_reftext(id, title.original()));
 
                 title_index.insert(TitleKey::of(title), nodes.len());
 
                 nodes.push(TitleNode {
-                    converted_at_parse: map_id
-                        .as_deref()
-                        .is_some_and(|id| catalog.is_title_converted(id)),
+                    converted_at_parse,
                     map_id,
                     reference_text_omits_footnotes: true,
                     ..node
@@ -948,6 +1024,7 @@ impl<'a> Coordination<'a> {
         let Coordination {
             id_to_node,
             document,
+            first_section,
             catalog,
             resolver,
             renderer,
@@ -1022,6 +1099,21 @@ impl<'a> Coordination<'a> {
                 let text = drop_anchor_tags(&self.compute(0, document_node, memo, true));
 
                 resolved = Some(ResolvedReference::new(derived.href.clone(), Some(text)));
+            }
+
+            // In a document without a title, such a reference shows the title
+            // of the first section.
+            if !resolving_xref
+                && resolved.is_none()
+                && shows_first_section(xref)
+                && let Some(section) = first_section
+            {
+                let text = match section.node {
+                    Some((index, node)) => drop_anchor_tags(&self.compute(index, node, memo, true)),
+                    None => drop_anchor_tags(section.title.rendered()),
+                };
+
+                resolved = Some(ResolvedReference::new("#".to_owned(), Some(text)));
             }
 
             // A target that resolved to nothing — and did not carry its own
@@ -1131,6 +1223,16 @@ impl ReferenceResolver for TitleTextResolver<'_> {
     fn resolve(&self, context: &ResolutionContext<'_>) -> Option<ResolvedReference> {
         let mut resolved = self.inner.resolve(context);
 
+        if resolved.is_none()
+            && context.provided_text.is_none_or(str::is_empty)
+            && context
+                .derived
+                .is_some_and(|derived| derived.shows_first_section)
+            && let Some(text) = &self.titles.first_section_text
+        {
+            return Some(ResolvedReference::new("#".to_owned(), Some(text.clone())));
+        }
+
         if let Some(reference) = resolved.as_mut()
             && let Some(id) = local_title_target(self.catalog, context, reference)
             && let Some(text) = self.titles.texts.get(&id)
@@ -1140,6 +1242,26 @@ impl ReferenceResolver for TitleTextResolver<'_> {
 
         resolved
     }
+}
+
+/// The heading of the first section among a document's `blocks`.
+fn first_section_title<'a>(blocks: &'a [Block<'a>]) -> Option<&'a Content<'a>> {
+    blocks.iter().find_map(|block| match block {
+        Block::Section(section) if section.section_type() != SectionType::Discrete => {
+            Some(section.section_title_content())
+        }
+        _ => None,
+    })
+}
+
+/// Whether `xref` shows the title of the document's first section, unless a
+/// resolver claims it.
+fn shows_first_section(xref: &XrefSegment) -> bool {
+    xref.provided_text.as_deref().is_none_or(str::is_empty)
+        && xref
+            .derived
+            .as_ref()
+            .is_some_and(|derived| derived.shows_first_section)
 }
 
 /// The ID of the local title whose text a reference should show, given what
