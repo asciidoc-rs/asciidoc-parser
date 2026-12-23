@@ -7,7 +7,7 @@ use crate::{
         TableBlock, is_paragraph_style,
         metadata::{BlockMetadata, FollowsMarker},
     },
-    content::Content,
+    content::{Content, SubstitutionGroup},
     document::InterpretedValue,
     inlines::InlineNode,
     internal::debug::DebugSliceReference,
@@ -42,6 +42,11 @@ pub struct AdmonitionBlock<'src> {
     blocks: Vec<Block<'src>>,
     source: Span<'src>,
     meta: CommonMetadata<'src>,
+
+    /// The substitution group applied to `content` when it was parsed, or
+    /// [`Normal`](SubstitutionGroup::Normal) if this block has no content of
+    /// its own (it contains other blocks).
+    substitution_group: SubstitutionGroup,
 }
 
 impl<'src> AdmonitionBlock<'src> {
@@ -153,6 +158,7 @@ impl<'src> AdmonitionBlock<'src> {
                 variant,
                 ContentModel::Compound,
                 None,
+                SubstitutionGroup::Normal,
                 blocks,
                 after,
                 warnings,
@@ -182,6 +188,7 @@ impl<'src> AdmonitionBlock<'src> {
                 variant,
                 ContentModel::Simple,
                 Some(inner.item.content().clone()),
+                inner.item.substitution_group(),
                 vec![],
                 inner.after,
                 vec![],
@@ -235,6 +242,7 @@ impl<'src> AdmonitionBlock<'src> {
                 variant,
                 ContentModel::Simple,
                 Some(inner.item.content().clone()),
+                inner.item.substitution_group(),
                 vec![],
                 inner.after,
                 vec![],
@@ -264,6 +272,7 @@ impl<'src> AdmonitionBlock<'src> {
         variant: AdmonitionVariant,
         content_model: ContentModel,
         content: Option<Content<'src>>,
+        substitution_group: SubstitutionGroup,
         blocks: Vec<Block<'src>>,
         after: Span<'src>,
         warnings: Vec<crate::warnings::Warning<'src>>,
@@ -284,6 +293,7 @@ impl<'src> AdmonitionBlock<'src> {
                     blocks,
                     source,
                     meta: CommonMetadata::from_metadata(metadata),
+                    substitution_group,
                 },
                 after,
             }),
@@ -460,6 +470,14 @@ impl<'src> IsBlock<'src> for AdmonitionBlock<'src> {
 
     fn attrlist(&self) -> Option<&Attrlist<'src>> {
         self.meta.attrlist()
+    }
+
+    fn substitution_group(&self) -> SubstitutionGroup {
+        // The group actually applied to this block's own content, `subs`
+        // included. An admonition that contains other blocks has no such
+        // content: as in Asciidoctor, its `subs` attribute has no effect on
+        // them.
+        self.substitution_group.clone()
     }
 }
 
@@ -892,6 +910,82 @@ mod tests {
             let doc = Parser::default().parse(":icons: font\n\nNOTE: This is a note.");
             assert_css(&doc, "td.icon i.fa.icon-note", 1);
             assert_css(&doc, "td.icon .title", 0);
+        }
+    }
+
+    /// `substitution_group()` reports the group the block's own content got
+    /// (issue #1769).
+    mod substitution_group {
+        use pretty_assertions_sorted::assert_eq;
+
+        use crate::{content::SubstitutionStep, tests::prelude::*};
+
+        #[track_caller]
+        fn check(source: &str, context: &str, expected: SubstitutionGroup, rendered: Option<&str>) {
+            let doc = Parser::default().parse(source);
+            let block = doc.child_blocks().next().unwrap();
+
+            assert_eq!(block.resolved_context().as_ref(), context);
+            assert_eq!(block.substitution_group(), expected);
+            assert_eq!(block.rendered_content(), rendered);
+        }
+
+        fn quotes_only() -> SubstitutionGroup {
+            SubstitutionGroup::Custom(vec![SubstitutionStep::Quotes])
+        }
+
+        #[test]
+        fn styled_paragraph() {
+            check(
+                "[NOTE]\n*a* <b>",
+                "admonition",
+                SubstitutionGroup::Normal,
+                Some("<strong>a</strong> &lt;b&gt;"),
+            );
+            check(
+                "[NOTE,subs=none]\n*a* <b>",
+                "admonition",
+                SubstitutionGroup::None,
+                Some("*a* <b>"),
+            );
+            check(
+                "[NOTE,subs=quotes]\n*a* <b>",
+                "admonition",
+                quotes_only(),
+                Some("<strong>a</strong> <b>"),
+            );
+        }
+
+        #[test]
+        fn labeled_paragraph() {
+            check(
+                "NOTE: *a* <b>",
+                "admonition",
+                SubstitutionGroup::Normal,
+                Some("<strong>a</strong> &lt;b&gt;"),
+            );
+            check(
+                "[subs=none]\nNOTE: *a* <b>",
+                "admonition",
+                SubstitutionGroup::None,
+                Some("*a* <b>"),
+            );
+        }
+
+        #[test]
+        fn admonition_that_contains_blocks_reports_normal() {
+            // `subs` has no effect on the blocks inside, which are converted
+            // normally, as in Asciidoctor.
+            let source = "[NOTE,subs=none]\n====\n*a* <b>\n====";
+            check(source, "admonition", SubstitutionGroup::Normal, None);
+
+            let doc = Parser::default().parse(source);
+            let admonition = doc.child_blocks().next().unwrap();
+            let inner = admonition.child_blocks().next().unwrap();
+            assert_eq!(
+                inner.rendered_content(),
+                Some("<strong>a</strong> &lt;b&gt;")
+            );
         }
     }
 }
