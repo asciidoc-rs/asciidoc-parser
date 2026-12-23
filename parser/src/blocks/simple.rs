@@ -1005,6 +1005,13 @@ impl<'src> IsBlock<'src> for SimpleBlock<'src> {
         self.meta.attrlist()
     }
 
+    fn resolved_style<'a>(&'a self) -> Option<&'a str>
+    where
+        'src: 'a,
+    {
+        self.attrlist().and_then(Attrlist::recorded_style)
+    }
+
     fn substitution_group(&self) -> SubstitutionGroup {
         // The group actually applied to this block's content in `parse_lines`:
         // a `[comment]` paragraph is raw (no substitutions), otherwise the base

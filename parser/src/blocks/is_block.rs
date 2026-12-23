@@ -177,6 +177,14 @@ pub trait IsBlock<'src>: Debug + sealed::Sealed<'src> {
     /// no style on the list itself. This is the crate's analog of
     /// Asciidoctor's `AbstractBlock#style`.
     ///
+    /// A block with no declared style can also take one from a named `style`
+    /// attribute (`[style=x]`). As in Asciidoctor, this has no effect on how
+    /// the block is parsed (`[style=quote]` above a paragraph leaves it a
+    /// paragraph), and it applies only to a paragraph (or literal paragraph),
+    /// an unordered or description list, a thematic or page break, and a table
+    /// of contents macro. Asciidoctor gives any other block a style of its own
+    /// or none.
+    ///
     /// This transformation _is_ performed by this function, so it may differ
     /// from [`declared_style()`]. The default implementation returns the
     /// declared style unchanged; block types that resolve an implicit style
