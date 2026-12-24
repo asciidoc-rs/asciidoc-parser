@@ -993,7 +993,7 @@ mod tests {
     }
 
     #[test]
-    fn err_duplicate_comma() {
+    fn duplicate_comma() {
         let mut parser = Parser::default();
         let maw = crate::blocks::MediaBlock::parse(
             &BlockMetadata::new("image::bar[blah,,blap]"),
@@ -1059,18 +1059,7 @@ mod tests {
             }
         );
 
-        assert_eq!(
-            maw.warnings,
-            vec![Warning {
-                location: Span {
-                    data: "blah,,blap",
-                    line: 1,
-                    col: 12,
-                    offset: 11,
-                },
-                kind: WarningKind::EmptyAttributeValue,
-            }]
-        );
+        assert!(maw.warnings.is_empty());
     }
 
     mod target_resolution {

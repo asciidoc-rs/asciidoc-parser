@@ -4,6 +4,7 @@
 #![allow(clippy::unwrap_used)]
 
 mod anchor_cataloging;
+mod api_header_attributes;
 mod asciidoc_lang;
 mod asciidoctor_rb;
 pub(crate) mod assert_dom;

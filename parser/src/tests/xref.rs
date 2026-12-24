@@ -3486,3 +3486,64 @@ mod block_anchor_and_reftext_attribute {
         ]);
     }
 }
+
+#[test]
+fn xrefstyle_uses_a_custom_caption() {
+    let link_text = |block: &str, xrefstyle: &str| {
+        let source = format!(":xrefstyle: {xrefstyle}\n\n<<t>>\n\n{block}");
+        let doc = Parser::default().parse(&source);
+
+        first_paragraph(&doc)
+            .strip_prefix("<a href=\"#t\">")
+            .and_then(|text| text.strip_suffix("</a>"))
+            .unwrap()
+            .to_owned()
+    };
+
+    for block in [
+        "[#t,caption=\"Table A. \"]\n.Second\n|===\n| a\n|===",
+        "[#t,caption=\"Table A. \"]\n.Second\n====\na\n====",
+        "[#t,caption=\"Table A. \"]\n.Second\n----\na\n----",
+        "[#t,caption=\"Table A. \"]\n.Second\nimage::a.png[]",
+        "[#t]\n.Second\nimage::a.png[caption=\"Table A. \"]",
+    ] {
+        assert_eq!(link_text(block, "short"), "Table A", "{block}");
+
+        assert_eq!(
+            link_text(block, "full"),
+            "Table A, &#8220;Second&#8221;",
+            "{block}"
+        );
+
+        assert_eq!(link_text(block, "basic"), "Second", "{block}");
+    }
+
+    // Only a trailing `. ` is removed.
+    let example = |caption: &str| format!("[#t,caption=\"{caption}\"]\n.Second\n====\na\n====");
+    assert_eq!(link_text(&example("Case A: "), "short"), "Case A: ");
+    assert_eq!(link_text(&example("Case A."), "short"), "Case A.");
+
+    // An empty caption leaves the block without one.
+    assert_eq!(link_text(&example(""), "short"), "Second");
+
+    // An explicit reftext is used as it is.
+    assert_eq!(
+        link_text(
+            "[#t,caption=\"Case A. \",reftext=Ref]\n.Second\n====\na\n====",
+            "full"
+        ),
+        "Ref"
+    );
+
+    // A quote block takes no caption.
+    assert_eq!(
+        link_text("[#t,caption=\"Case A. \"]\n.Second\n____\na\n____", "short"),
+        "Second"
+    );
+
+    // A document-wide `caption` attribute is a custom caption, too.
+    let doc = Parser::default()
+        .parse(":xrefstyle: short\n:caption: Global\n\n<<t>>\n\n[#t]\n.Second\n====\na\n====");
+
+    assert_eq!(first_paragraph(&doc), "<a href=\"#t\">Global</a>");
+}

@@ -556,11 +556,11 @@ fn carried_title_does_not_escape_a_table_cell() {
 }
 
 #[test]
-fn warn_child_attrlist_has_extra_comma() {
+fn warn_child_attrlist_is_missing_terminating_quote() {
     let mut parser = Parser::default();
 
     let maw = crate::blocks::Block::parse(
-        crate::Span::new("== Section Title\n\nimage::bar[alt=Sunset,width=300,,height=400]"),
+        crate::Span::new("== Section Title\n\nimage::bar[alt=Sunset,width=300,height=\"400]"),
         &mut parser,
     );
 
@@ -602,19 +602,19 @@ fn warn_child_attrlist_has_extra_comma() {
                         ElementAttribute {
                             name: Some("height"),
                             shorthand_items: &[],
-                            value: "400"
+                            value: "\"400"
                         }
                     ],
                     anchor: None,
                     source: Span {
-                        data: "alt=Sunset,width=300,,height=400",
+                        data: "alt=Sunset,width=300,height=\"400",
                         line: 3,
                         col: 12,
                         offset: 29,
                     }
                 },
                 source: Span {
-                    data: "image::bar[alt=Sunset,width=300,,height=400]",
+                    data: "image::bar[alt=Sunset,width=300,height=\"400]",
                     line: 3,
                     col: 1,
                     offset: 18,
@@ -628,7 +628,7 @@ fn warn_child_attrlist_has_extra_comma() {
                 attrlist: None,
             })],
             source: Span {
-                data: "== Section Title\n\nimage::bar[alt=Sunset,width=300,,height=400]",
+                data: "== Section Title\n\nimage::bar[alt=Sunset,width=300,height=\"400]",
                 line: 1,
                 col: 1,
                 offset: 0,
@@ -648,7 +648,7 @@ fn warn_child_attrlist_has_extra_comma() {
     assert_eq!(
         mi.item.span(),
         Span {
-            data: "== Section Title\n\nimage::bar[alt=Sunset,width=300,,height=400]",
+            data: "== Section Title\n\nimage::bar[alt=Sunset,width=300,height=\"400]",
             line: 1,
             col: 1,
             offset: 0,
@@ -669,12 +669,12 @@ fn warn_child_attrlist_has_extra_comma() {
         maw.warnings,
         vec![Warning {
             location: Span {
-                data: "alt=Sunset,width=300,,height=400",
+                data: "alt=Sunset,width=300,height=\"400",
                 line: 3,
                 col: 12,
                 offset: 29,
             },
-            kind: WarningKind::EmptyAttributeValue,
+            kind: WarningKind::AttributeValueMissingTerminatingQuote,
         }]
     );
 }

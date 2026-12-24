@@ -27,7 +27,7 @@ use std::{
     fmt,
     hash::{Hash, Hasher},
     ops::Deref,
-    str::from_utf8,
+    str::{FromStr, from_utf8},
 };
 
 use thiserror::Error;
@@ -75,10 +75,10 @@ impl std::cmp::PartialEq<InlineStr> for InlineStr {
     }
 }
 
-impl TryFrom<&str> for InlineStr {
-    type Error = StringTooLongError;
+impl FromStr for InlineStr {
+    type Err = StringTooLongError;
 
-    fn try_from(s: &str) -> Result<InlineStr, StringTooLongError> {
+    fn from_str(s: &str) -> Result<InlineStr, StringTooLongError> {
         let len = s.len();
         if len <= MAX_INLINE_STR_LEN {
             let mut inner = [0u8; MAX_INLINE_STR_LEN];
@@ -164,7 +164,7 @@ impl Hash for CowStr<'_> {
 impl std::clone::Clone for CowStr<'_> {
     fn clone(&self) -> Self {
         Self(match &self.0 {
-            Repr::Boxed(s) => match InlineStr::try_from(&**s) {
+            Repr::Boxed(s) => match s.parse::<InlineStr>() {
                 Ok(inline) => Repr::Inlined(inline),
                 Err(..) => Repr::Boxed(s.clone()),
             },
@@ -274,7 +274,7 @@ impl<'a> CowStr<'a> {
         CowStr(match self.0 {
             Repr::Boxed(b) => Repr::Boxed(b),
             Repr::Inlined(s) => Repr::Inlined(s),
-            Repr::Borrowed(b) => match InlineStr::try_from(b) {
+            Repr::Borrowed(b) => match b.parse::<InlineStr>() {
                 Ok(inline) => Repr::Inlined(inline),
                 Err(..) => Repr::Boxed(b.into()),
             },
@@ -375,7 +375,7 @@ mod tests {
             use crate::strings::InlineStr;
 
             fn convert(s: &str) -> Result<InlineStr, Box<dyn std::error::Error>> {
-                Ok(InlineStr::try_from(s)?)
+                Ok(s.parse::<InlineStr>()?)
             }
 
             let err = convert("this string is far too long to be stored inline").unwrap_err();
@@ -481,7 +481,7 @@ mod tests {
         #[cfg(target_pointer_width = "64")]
         fn fits_twentytwo() {
             let s = "0123456789abcdefghijkl";
-            let stack_str = InlineStr::try_from(s).unwrap();
+            let stack_str = s.parse::<InlineStr>().unwrap();
             assert_eq!(stack_str.deref(), s);
         }
 
@@ -489,7 +489,7 @@ mod tests {
         #[cfg(target_pointer_width = "64")]
         fn doesnt_fit_twentythree() {
             let s = "0123456789abcdefghijklm";
-            let _stack_str = InlineStr::try_from(s).unwrap_err();
+            let _stack_str = s.parse::<InlineStr>().unwrap_err();
         }
     }
 
@@ -580,7 +580,7 @@ mod tests {
             assert!(variant_eq(&actual, &expected));
 
             let s = "s";
-            let inline_str: InlineStr = InlineStr::try_from(s).unwrap();
+            let inline_str: InlineStr = s.parse().unwrap();
             let cow_str = CowStr(Repr::Inlined(inline_str));
             let actual = Cow::from(cow_str);
             let expected: Cow<str> = Cow::Owned(s.to_string());
