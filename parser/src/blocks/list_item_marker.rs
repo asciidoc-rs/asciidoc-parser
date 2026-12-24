@@ -201,21 +201,15 @@ impl<'src> ListItemMarker<'src> {
             return None;
         }
 
-        // The gate spares the engine both the scan that ends in a
-        // rejected non-zero-offset match and — on the common
-        // marker-free line — the whole search.
+        // The gate spares the engine the whole search on the common
+        // marker-free line.
         if !first_line_may_hold_dlist_marker(source_data) {
             return None;
         }
 
         let captures = DESCRIPTION_LIST_MARKER.captures(source_data)?;
 
-        // With multi-line mode enabled, ^ can match at any line start.
-        // We only accept matches that start at the beginning of the source.
         let full_match = captures.get(0)?;
-        if full_match.start() != 0 {
-            return None;
-        }
 
         let after = source.slice_from(full_match.end()..).discard_whitespace();
 
@@ -600,13 +594,10 @@ fn may_be_list_item_marker(s: &str) -> bool {
     }
 }
 
-/// A byte-level gate over [`DESCRIPTION_LIST_MARKER`]: the only match `parse`
-/// accepts starts at offset zero, and since the term's `.` cannot cross a
-/// newline, the term and its `::`/`;;` delimiter both sit on the first line —
-/// so a first line carrying neither delimiter cannot produce an accepted
-/// match. (The multiline pattern could still match on a *later* line, but
-/// `parse` has always rejected those; the gate also spares the engine that
-/// scan-ahead.)
+/// A byte-level gate over [`DESCRIPTION_LIST_MARKER`]: the pattern matches only
+/// at offset zero, and since the term's `.` cannot cross a newline, the term
+/// and its `::`/`;;` delimiter both sit on the first line — so a first line
+/// carrying neither delimiter cannot match.
 fn first_line_may_hold_dlist_marker(s: &str) -> bool {
     let line = s.split('\n').next().unwrap_or(s);
 
@@ -649,11 +640,18 @@ static CALLOUT_LIST_MARKER: LazyLock<Regex> = LazyLock::new(|| {
     .unwrap()
 });
 
+/// Matches a description list term and its delimiter on the first line of the
+/// text.
+///
+/// Multi-line mode is only for the `$` after the delimiter. The start is `\A`
+/// and not `^`, which would match at every later line too: a first line that
+/// holds a delimiter but is not a term (`std::vector`) would then be followed
+/// by a search of the rest of the document.
 static DESCRIPTION_LIST_MARKER: LazyLock<Regex> = LazyLock::new(|| {
     #[allow(clippy::unwrap_used)]
     Regex::new(
         r#"(?xm)
-            ^                       # Start of line
+            \A                      # Start of text
             (                       # Capture group 1: Term being defined
                 [^\ \t]                 # At least one non-whitespace character (start of term)
                 .*?                     # Any characters (rest of term, non-greedy)
@@ -786,9 +784,7 @@ mod tests {
     fn a_gated_line_never_matches_its_marker_regex() {
         // The byte gates in front of the marker regexes may only ever err
         // toward running the regex: a line a gate rejects must be one its
-        // regex rejects too (for the description-list gate: one whose match
-        // `parse` would reject anyway, an accepted match starting at offset
-        // zero on the first line). The corpus walks every gate branch from
+        // regex rejects too. The corpus walks every gate branch from
         // both sides — each first-byte class with an accepting and a
         // rejecting second byte, and the gate-true-but-regex-false shapes
         // the gates deliberately leave to the engine.
@@ -877,12 +873,8 @@ mod tests {
 
             if !first_line_may_hold_dlist_marker(line) {
                 assert!(
-                    DESCRIPTION_LIST_MARKER
-                        .captures(line)
-                        .and_then(|caps| caps.get(0))
-                        .is_none_or(|whole| whole.start() != 0),
-                    "gate rejected {line:?}, whose description-list match \
-                     `parse` would accept"
+                    !DESCRIPTION_LIST_MARKER.is_match(line),
+                    "gate rejected {line:?}, which the description-list regex matches"
                 );
             }
         }

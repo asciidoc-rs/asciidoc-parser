@@ -122,9 +122,13 @@ impl<'src> ListBlock<'src> {
             }
 
             // A stray `+` continuation line between items is skipped at the top
-            // level; inside a nested list it ends the list.
+            // level; inside a nested list it ends the list. Above the first
+            // item there is no list yet, and the `+` starts a paragraph
+            // instead (matching Asciidoctor). Reading on to look for an item
+            // would also take quadratic time over a run of `+` lines, each of
+            // which is a block of its own.
             if next_line_mi.item.data() == "+" {
-                if next_item_source.is_empty() || !parent_list_markers.is_empty() {
+                if first_marker.is_none() || !parent_list_markers.is_empty() {
                     break;
                 } else {
                     next_item_source = next_line_mi.after;

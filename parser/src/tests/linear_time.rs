@@ -623,3 +623,38 @@ mod many_matches {
         }
     }
 }
+
+/// Documents of many blocks, where looking for a list at the start of each
+/// block must not read on through the blocks below it (issues #1824 and #1825).
+mod many_blocks {
+    use super::{assert_roughly_linear, timed_parse};
+    use crate::blocks::FindBlocks;
+
+    fn check(small: usize, unit: &str) {
+        assert_roughly_linear(&format!("blocks of {unit:?}"), small, |n| {
+            let (doc, elapsed) = timed_parse(&unit.repeat(n));
+            assert_eq!(doc.child_blocks().count(), n);
+            elapsed
+        });
+    }
+
+    /// A first line that holds the delimiter of a description list, but is not
+    /// a term.
+    #[test]
+    fn delimiter_that_ends_no_term() {
+        for unit in [
+            "Use std::vector<int> here, or call Foo::bar() when it is full.\n\n",
+            "foo::bar\n\n",
+            "foo;;bar\n\n",
+            "foo::bar[baz]\n\n",
+        ] {
+            check(4_000, unit);
+        }
+    }
+
+    /// Each `+` is a paragraph of its own.
+    #[test]
+    fn list_continuations_outside_a_list() {
+        check(8_000, "+\n");
+    }
+}

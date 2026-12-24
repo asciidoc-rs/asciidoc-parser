@@ -6,8 +6,8 @@
 //! entry between two continuations (issue #1652), a term that ends in a
 //! colon (issue #1652), block metadata that a blank line separates from what
 //! follows it, a batch of smaller differences (issue #1773), an indented
-//! paragraph below a nested item (issue #1806), and blank lines between the
-//! items of a nested list (issue #1819).
+//! paragraph below a nested item (issue #1806), blank lines between the items
+//! of a nested list (issue #1819), and a `+` line above a list (issue #1825).
 //!
 //! The expected results match the output of Asciidoctor 2.0.26.
 
@@ -1844,5 +1844,39 @@ mod blank_lines_between_nested_items {
                 elapsed
             });
         }
+    }
+}
+
+/// A `+` line that is not below a list item starts a paragraph, which holds the
+/// lines below it even if they look like list items (issue #1825).
+mod continuation_above_a_list {
+    use super::check;
+
+    #[test]
+    fn starts_a_paragraph() {
+        check("+\n* a\n", "paragraph(+\n* a)");
+        check("+\n. a\n", "paragraph(+\n. a)");
+        check("+\na:: b\n", "paragraph(+\na:: b)");
+        check(".T\n+\n* a\n", "paragraph[T](+\n* a)");
+        check("====\n+\n* a\n====\n", "example(paragraph(+\n* a))");
+    }
+
+    #[test]
+    fn each_is_a_paragraph() {
+        check("+\n+\n", "paragraph(+) paragraph(+)");
+        check("+\n+\n* a\n* b\n", "paragraph(+) paragraph(+\n* a\n* b)");
+    }
+
+    #[test]
+    fn list_below_a_blank_line() {
+        check("+\n\n* a\n", "paragraph(+) list(list_item(paragraph(a)))");
+    }
+
+    #[test]
+    fn between_items_is_skipped() {
+        check(
+            "* a\n\n+\n* b\n",
+            "list(list_item(paragraph(a)) list_item(paragraph(b)))",
+        );
     }
 }
