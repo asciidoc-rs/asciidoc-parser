@@ -3212,7 +3212,7 @@ mod continuation_verbatim_paragraph_list_boundary {
 
     use crate::{
         HasSpan, Parser,
-        blocks::{Block, FindBlocks, SimpleBlockStyle},
+        blocks::{Block, FindBlocks, IsBlock, SimpleBlockStyle},
         tests::prelude::rendered_paragraphs,
     };
 
@@ -3340,6 +3340,62 @@ mod continuation_verbatim_paragraph_list_boundary {
                 );
             }
         }
+    }
+
+    #[test]
+    fn stops_at_block_delimiter() {
+        // The list item ends at a delimiter line, so the delimited block stands
+        // on its own between two lists (asciidoc-rs/asciidoc-parser#1842).
+        for style in ["source,sh", "listing", "literal", "verse"] {
+            for join in ["", "+\n"] {
+                for (delimiter, context) in [
+                    ("----", "listing"),
+                    ("====", "example"),
+                    ("|===", "table"),
+                    ("--", "open"),
+                    ("```", "listing"),
+                ] {
+                    let source =
+                        format!("* a\n{join}[{style}]\nx\n{delimiter}\n|y\n{delimiter}\n* b");
+                    let doc = Parser::default().parse(&source);
+                    assert_eq!(doc.warnings().count(), 0, "warnings for {source:?}");
+
+                    let blocks: Vec<_> = doc.child_blocks().collect();
+                    let contexts: Vec<_> = blocks
+                        .iter()
+                        .map(|block| block.resolved_context().to_string())
+                        .collect();
+                    assert_eq!(contexts, ["list", context, "list"], "{source:?}");
+                    assert_eq!(
+                        blocks[0].span().data(),
+                        format!("* a\n{join}[{style}]\nx"),
+                        "{source:?}"
+                    );
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn indented_content_keeps_block_delimiter() {
+        assert_eq!(
+            list_items("* a\n+\n[source]\n  x\n----\ny"),
+            vec![vec![
+                p("a"),
+                styled(SimpleBlockStyle::Source, "  x\n----\ny")
+            ]]
+        );
+    }
+
+    #[test]
+    fn indented_content_stops_at_sibling_term() {
+        assert_eq!(
+            list_items("t:: a\n+\n[source]\n  x\n* y\nu:: b"),
+            vec![
+                vec![p("a"), styled(SimpleBlockStyle::Source, "  x\n* y")],
+                vec![p("b")],
+            ]
+        );
     }
 
     #[test]

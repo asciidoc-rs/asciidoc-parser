@@ -6,6 +6,7 @@ use crate::{
         ContentModel, IsBlock, IsBlockSealed, ListItemMarker, RawDelimitedBlock, TableBlock,
         adjust_verbatim_indentation,
         caption::assign_block_caption,
+        list_item::starts_delimited_block,
         metadata::{BlockMetadata, FollowsMarker, block_title_text, is_block_attrlist_body},
         quote::starts_unstyled_quote,
         source_block_attrlist, starts_with_admonition_label,
@@ -646,29 +647,32 @@ fn parse_lines<'src>(
             }
 
             // A verbatim paragraph inside a list item ends at a sibling or
-            // ancestor list marker, because the list item ends there:
-            // Asciidoctor's `read_lines_for_list_item` stops at that marker
-            // before the paragraph is read. Indented content attached by a `+`
-            // continuation is read as one literal run up to the next blank
-            // line, so a marker inside it is text.
+            // ancestor list marker, or at a block delimiter, because the list
+            // item ends there: Asciidoctor's `read_lines_for_list_item` stops
+            // at that line before the paragraph is read. Indented content
+            // attached by a `+` continuation is read as one literal run up to
+            // the next blank line, so such a line inside it is text.
             if reads_verbatim
+                && !parent_list_markers.is_empty()
                 && (!preserve_literal_indent || first_line_indent == 0)
-                && let Some(marker_mi) = ListItemMarker::parse(line, parser)
-                && parent_list_markers
-                    .iter()
-                    .any(|p| p.is_match_for(&marker_mi.item))
+                && (starts_delimited_block(&line)
+                    || ListItemMarker::parse(line, parser).is_some_and(|marker_mi| {
+                        parent_list_markers
+                            .iter()
+                            .any(|p| p.is_match_for(&marker_mi.item))
+                    }))
             {
                 break;
             }
 
-            // A literal paragraph read from indentation inside a description
-            // list ends at a term of that list (or of an enclosing description
+            // Indented text (a literal paragraph, or a verbatim paragraph
+            // attached by a `+` continuation) inside a description list ends at
+            // a term of that list (or of an enclosing description
             // list), however far it is indented: Asciidoctor's
-            // `read_lines_for_list_item` reads such a paragraph only up to the
+            // `read_lines_for_list_item` reads such text only up to the
             // next sibling item in a description list. In other list types the
             // marker line is part of the literal text.
-            if style == SimpleBlockStyle::Literal
-                && !explicit_verbatim_style
+            if (style == SimpleBlockStyle::Literal || reads_verbatim)
                 && let Some(marker_mi) = ListItemMarker::parse(line, parser)
                 && matches!(marker_mi.item, ListItemMarker::DefinedTerm { .. })
                 && parent_list_markers
