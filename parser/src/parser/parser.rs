@@ -3734,12 +3734,10 @@ impl Parser {
     ) {
         let attr_name = remap_attr_name(name);
 
-        // Inside an AsciiDoc table cell, the author and revision lines of the
-        // cell's header set only the attributes the cell doesn't already hold
-        // from the enclosing document or the API (which are locked for the
-        // cell), matching Asciidoctor, which applies each header-derived key
-        // only when the nested document lacks it. The lock set is empty
-        // outside a cell.
+        // Inside an AsciiDoc table cell, the cell's header doesn't change an
+        // attribute that the cell already holds from the enclosing document or
+        // the API (which is locked for the cell). The lock set is empty outside
+        // a cell.
         if self.locked_attribute_names.contains(attr_name.as_str()) {
             return;
         }
@@ -3752,6 +3750,29 @@ impl Parser {
 
         self.reset_counter(&attr_name);
         self.attribute_values.insert(attr_name, attribute_value);
+    }
+
+    /// Called from [`Header::parse()`] for a value that the author line or the
+    /// revision line gives the attribute `name`. Returns whether the value was
+    /// stored.
+    ///
+    /// As in Asciidoctor (`doc_attrs[key] = … unless doc_attrs.key? key`), the
+    /// line supplies the value only when the attribute is not set, whether by
+    /// an entry above the line, through the API, or (in an AsciiDoc table cell)
+    /// by the enclosing document.
+    ///
+    /// An attribute that the API unset is not set, so the line does supply
+    /// its value. Any lock stays in place, though, so an entry in the document
+    /// still can't change it.
+    ///
+    /// [`Header::parse()`]: crate::document::Header::parse
+    pub(crate) fn set_attribute_from_header_line(&mut self, name: &str, value: &str) -> bool {
+        if self.is_attribute_set(name) {
+            return false;
+        }
+
+        self.assign_past_lock(name, InterpretedValue::Value(value.to_owned()));
+        true
     }
 
     /// Assigns the `authorcount` attribute, as the author line and the end of

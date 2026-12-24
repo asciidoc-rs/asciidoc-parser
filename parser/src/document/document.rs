@@ -1918,7 +1918,7 @@ mod tests {
 
     #[test]
     fn err_bad_header_and_bad_macro() {
-        let doc = Parser::default().parse("= Title\nJane Smith <jane@example.com>\nv1, 2025-09-28\nnot an attribute\n\n== Section Title\n\nimage::bar[alt=Sunset,width=300,,height=400]");
+        let doc = Parser::default().parse("= Title\nJane Smith <jane@example.com>\nv1, 2025-09-28\nnot an attribute\n\n== Section Title\n\nimage::bar[alt=Sunset,width=300,height=\"400]");
 
         assert_eq!(
             Document {
@@ -2033,19 +2033,19 @@ mod tests {
                                     ElementAttribute {
                                         name: Some("height"),
                                         shorthand_items: &[],
-                                        value: "400"
+                                        value: "\"400"
                                     },
                                 ],
                                 anchor: None,
                                 source: Span {
-                                    data: "alt=Sunset,width=300,,height=400",
+                                    data: "alt=Sunset,width=300,height=\"400",
                                     line: 8,
                                     col: 12,
                                     offset: 100,
                                 },
                             },
                             source: Span {
-                                data: "image::bar[alt=Sunset,width=300,,height=400]",
+                                data: "image::bar[alt=Sunset,width=300,height=\"400]",
                                 line: 8,
                                 col: 1,
                                 offset: 89,
@@ -2059,7 +2059,7 @@ mod tests {
                             attrlist: None,
                         },),],
                         source: Span {
-                            data: "== Section Title\n\nimage::bar[alt=Sunset,width=300,,height=400]",
+                            data: "== Section Title\n\nimage::bar[alt=Sunset,width=300,height=\"400]",
                             line: 6,
                             col: 1,
                             offset: 71,
@@ -2076,7 +2076,7 @@ mod tests {
                     },)
                 ],
                 source: Span {
-                    data: "= Title\nJane Smith <jane@example.com>\nv1, 2025-09-28\nnot an attribute\n\n== Section Title\n\nimage::bar[alt=Sunset,width=300,,height=400]",
+                    data: "= Title\nJane Smith <jane@example.com>\nv1, 2025-09-28\nnot an attribute\n\n== Section Title\n\nimage::bar[alt=Sunset,width=300,height=\"400]",
                     line: 1,
                     col: 1,
                     offset: 0
@@ -2093,12 +2093,12 @@ mod tests {
                     },
                     Warning {
                         location: Span {
-                            data: "alt=Sunset,width=300,,height=400",
+                            data: "alt=Sunset,width=300,height=\"400",
                             line: 8,
                             col: 12,
                             offset: 100,
                         },
-                        kind: WarningKind::EmptyAttributeValue,
+                        kind: WarningKind::AttributeValueMissingTerminatingQuote,
                     },
                 ],
                 source_map: SourceMap(&[]),

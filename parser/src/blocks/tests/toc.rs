@@ -82,13 +82,13 @@ fn not_a_toc_macro_becomes_paragraph() {
 
 #[test]
 fn macro_attrlist_warning_is_surfaced() {
-    // A warning raised while parsing the macro's attribute list (here, an empty
-    // attribute value from the doubled comma) is propagated even though the TOC
-    // block still parses.
+    // A warning raised while parsing the macro's attribute list (here, a
+    // missing closing quote) is propagated even though the TOC block still
+    // parses.
     let mut parser = Parser::default();
 
     let MatchAndWarnings { item: mi, warnings } =
-        crate::blocks::Block::parse(crate::Span::new("toc::[blah,,blap]"), &mut parser);
+        crate::blocks::Block::parse(crate::Span::new("toc::[blah,b=\"blap]"), &mut parser);
 
     let mi = mi.unwrap();
     assert_eq!(mi.item.raw_context().deref(), "toc");
@@ -97,12 +97,12 @@ fn macro_attrlist_warning_is_surfaced() {
         warnings,
         vec![Warning {
             location: Span {
-                data: "blah,,blap",
+                data: "blah,b=\"blap",
                 line: 1,
                 col: 7,
                 offset: 6,
             },
-            kind: WarningKind::EmptyAttributeValue,
+            kind: WarningKind::AttributeValueMissingTerminatingQuote,
         }]
     );
 }
