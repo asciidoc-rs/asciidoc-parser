@@ -9,6 +9,40 @@ As of January 2026 and until the 1.0.0 version is released, I will only make min
 
 From 1.0.0 on, see the "Stability and versioning" section of the [README](README.md#stability-and-versioning) for what the semver guarantee covers (the Rust API) and what it does not (parse output, warnings, resource-limit defaults and text formats), and for the MSRV policy.
 
+## [0.34.1](https://github.com/asciidoc-rs/asciidoc-parser/compare/v0.34.0...v0.34.1)
+_24 December 2026_
+
+### Documented
+
+* Record that an empty caption label is read as unset ([#1814](https://github.com/asciidoc-rs/asciidoc-parser/pull/1814))
+
+### Fixed
+
+* Parse URLs with unclosed link text in linear time ([#1823](https://github.com/asciidoc-rs/asciidoc-parser/pull/1823))
+* Parse many spans that hold macros in linear time ([#1822](https://github.com/asciidoc-rs/asciidoc-parser/pull/1822))
+* Show a cross reference in link text without a nested link ([#1821](https://github.com/asciidoc-rs/asciidoc-parser/pull/1821))
+* Keep a nested list whole across several blank lines ([#1820](https://github.com/asciidoc-rs/asciidoc-parser/pull/1820))
+* Advance a counter in an author entry once, keep raw names raw ([#1818](https://github.com/asciidoc-rs/asciidoc-parser/pull/1818))
+* Resolve formatted title references and alt text above images ([#1817](https://github.com/asciidoc-rs/asciidoc-parser/pull/1817))
+* Unescape `\]` before parsing an inline macro's attributes ([#1815](https://github.com/asciidoc-rs/asciidoc-parser/pull/1815))
+* Attach an indented paragraph to the innermost list item ([#1816](https://github.com/asciidoc-rs/asciidoc-parser/pull/1816))
+* Read `:author_N:`, `:authors:` and email entries as written ([#1803](https://github.com/asciidoc-rs/asciidoc-parser/pull/1803))
+* Merge lines below a long shorthand in linear time ([#1805](https://github.com/asciidoc-rs/asciidoc-parser/pull/1805))
+* Resolve positional and named values for one attribute ([#1804](https://github.com/asciidoc-rs/asciidoc-parser/pull/1804))
+* Align header title, author and attribute edge cases ([#1792](https://github.com/asciidoc-rs/asciidoc-parser/pull/1792))
+* Parse long attribute lists and line runs in linear time ([#1795](https://github.com/asciidoc-rs/asciidoc-parser/pull/1795))
+* Name a document by its `title` attribute or its first section ([#1788](https://github.com/asciidoc-rs/asciidoc-parser/pull/1788))
+* Take only an email address from an `:author:` entry as its email ([#1794](https://github.com/asciidoc-rs/asciidoc-parser/pull/1794))
+* Use the last value of a repeated name in an attribute list ([#1793](https://github.com/asciidoc-rs/asciidoc-parser/pull/1793))
+* Match Asciidoctor in nine list edge cases ([#1796](https://github.com/asciidoc-rs/asciidoc-parser/pull/1796))
+* Substitute an `:author:` entry before using its name parts ([#1786](https://github.com/asciidoc-rs/asciidoc-parser/pull/1786))
+* Read named styles and bracketed macro text as Asciidoctor does ([#1797](https://github.com/asciidoc-rs/asciidoc-parser/pull/1797))
+* Align section and reference text edge cases with Asciidoctor ([#1787](https://github.com/asciidoc-rs/asciidoc-parser/pull/1787))
+* Nest a constrained span closing inside a later same-type span ([#1791](https://github.com/asciidoc-rs/asciidoc-parser/pull/1791))
+* Warn when shorthand gives a block more than one ID ([#1780](https://github.com/asciidoc-rs/asciidoc-parser/pull/1780))
+* Read a toc macro's own attribute list in its block accessors ([#1790](https://github.com/asciidoc-rs/asciidoc-parser/pull/1790))
+* Make block accessors agree with macro attributes and `subs`
+
 ## [0.34.0](https://github.com/asciidoc-rs/asciidoc-parser/compare/v0.33.0...v0.34.0)
 _22 December 2026_
 
