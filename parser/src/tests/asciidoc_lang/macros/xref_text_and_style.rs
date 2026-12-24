@@ -398,22 +398,22 @@ fn non_integer_caption_counter_keeps_signifier() {
         r##"See <a href="#big-cats">Figure B</a>."##
     );
 
-    // An explicit caption override, by contrast, is not numbered and gets no
-    // signifier, so `full` falls back to the title. An override can come from
-    // the block attrlist, the image macro's own attrlist, or a document-wide
-    // `caption` attribute — each suppresses the signifier.
-    let expected = r##"See <a href="#big-cats">Big Cats</a>."##;
+    // An explicit caption override is not numbered, but it is the signifier all
+    // the same, less a trailing `. `. An override can come from the block
+    // attrlist, the image macro's own attrlist, or a document-wide `caption`
+    // attribute.
+    let expected = r##"See <a href="#big-cats">Plate, &#8220;Big Cats&#8221;</a>."##;
 
     let block_attr_override = "\
         :xrefstyle: full\n\n\
         See <<big-cats>>.\n\n\
-        .Big Cats\n[#big-cats,caption=\"Plate \"]\nimage::big-cats.png[]\n";
+        .Big Cats\n[#big-cats,caption=\"Plate. \"]\nimage::big-cats.png[]\n";
     assert_eq!(first_paragraph(block_attr_override), expected);
 
     let macro_attr_override = "\
         :xrefstyle: full\n\n\
         See <<big-cats>>.\n\n\
-        .Big Cats\n[#big-cats]\nimage::big-cats.png[caption=\"Plate \"]\n";
+        .Big Cats\n[#big-cats]\nimage::big-cats.png[caption=\"Plate. \"]\n";
     assert_eq!(first_paragraph(macro_attr_override), expected);
 
     let document_wide_override = "\

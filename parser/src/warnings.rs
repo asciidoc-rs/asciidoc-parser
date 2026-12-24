@@ -219,6 +219,10 @@ pub enum WarningKind {
     NoInlineDoctypeCandidate,
 
     /// An element attribute was written with a name and `=` but no value.
+    ///
+    /// The parser does not currently report this. As in Asciidoctor, neither
+    /// an empty value (`[name=]`) nor an empty positional attribute
+    /// (`[quote,,Title of the work]`) is a mistake.
     #[error("an empty attribute value was detected")]
     EmptyAttributeValue,
 
@@ -1179,12 +1183,12 @@ mod tests {
             #[test]
             fn from_location() {
                 let doc =
-                    Parser::default().parse("Some text.\n\nimage::bar[alt=Sunset,,height=400]\n");
+                    Parser::default().parse("Some text.\n\nimage::bar[alt=Sunset,height=\"400]\n");
                 let warning = doc.warnings().next().unwrap();
 
                 assert_eq!(
                     warning.to_string(),
-                    "line 3, column 12: an empty attribute value was detected"
+                    "line 3, column 12: an attribute value is missing its terminating quote"
                 );
             }
 

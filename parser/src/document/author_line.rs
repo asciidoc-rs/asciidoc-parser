@@ -24,7 +24,7 @@ pub struct AuthorLine<'src> {
 
     /// The number of authors the line counted as it was read, which is what
     /// it assigned to `authorcount` (see
-    /// [`parse_keeping`](Self::parse_keeping)).
+    /// [`parse_with`](Self::parse_with)).
     counted: usize,
 
     /// Whether the first of the authors counted is one the line does not name
@@ -35,23 +35,25 @@ pub struct AuthorLine<'src> {
 impl<'src> AuthorLine<'src> {
     #[cfg(test)]
     pub(crate) fn parse(source: Span<'src>, parser: &mut Parser) -> Self {
-        Self::parse_keeping(source, parser, |_| false)
+        Self::parse_with(source, parser, |_, _, _| ())
     }
 
-    /// Parses the author line, populating the derived author attributes except
-    /// those for which `keep` returns `true`: in Asciidoctor an author line
-    /// only assigns an attribute the document has not already assigned, so an
-    /// `:author:` or `:email:` entry above the line wins over it.
+    /// Parses the author line, populating the derived author attributes that
+    /// are not set yet: in Asciidoctor an author line only assigns an attribute
+    /// the document does not already have (`unless doc_attrs.key? key`), so an
+    /// `:author:` or `:email:` entry above the line, or a value set through the
+    /// API, wins over it. `on_assigned` is called with the name, the value and
+    /// the raw value of each attribute the line does assign.
     ///
     /// The line also assigns `authorcount`, whatever assigned it before: as in
     /// Asciidoctor (`parse_header_metadata`), the count is in place from here
     /// on, so the header lines below see it, and so do the line's own values,
     /// which get the header substitutions only once the line has been counted
     /// (`Jane {authorcount}` is `Jane 1`).
-    pub(crate) fn parse_keeping(
+    pub(crate) fn parse_with(
         source: Span<'src>,
         parser: &mut Parser,
-        keep: impl Fn(&str) -> bool,
+        mut on_assigned: impl FnMut(&str, &str, &str),
     ) -> Self {
         // An entry that is blank names no author.
         let raw_authors: Vec<Span<'src>> = split_authors(source)
@@ -123,9 +125,9 @@ impl<'src> AuthorLine<'src> {
         // `process_authors` does. Setting them here, during header parsing,
         // keeps `{author}`, `{authors}`, etc. available to later header lines.
         if !authors.is_empty() {
-            set_author_metadata_with(&authors, |name, value, _raw| {
-                if !keep(&name) {
-                    parser.set_attribute_by_value_from_header(name, value);
+            set_author_metadata_with(&authors, |name, value, raw| {
+                if parser.set_attribute_from_header_line(&name, value) {
+                    on_assigned(&name, value, raw);
                 }
             });
         }
@@ -184,7 +186,7 @@ static NUMERIC_CHARACTER_REFERENCE: LazyLock<Regex> = LazyLock::new(|| {
 /// immediately followed by a space or the end of the line. A semicolon that is
 /// followed by any other character (as in `Joe Doe;Smith Johnson`) is part of a
 /// single author's name. Blank entries — produced by a trailing separator or an
-/// empty middle entry — are left in place; [`AuthorLine::parse_keeping`]
+/// empty middle entry — are left in place; [`AuthorLine::parse_with`]
 /// discards them before it counts the authors.
 ///
 /// Semicolons that terminate a numeric HTML character reference (such as

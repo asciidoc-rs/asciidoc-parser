@@ -11,7 +11,7 @@ use crate::{
         starts_with_admonition_label,
     },
     content::{Content, SubstitutionGroup, apply_reftext_subs},
-    document::{Attribute, InterpretedValue, RefType, title_refs::ResolvedTitles},
+    document::{Attribute, RefType, title_refs::ResolvedTitles},
     inlines::InlineNode,
     parser::{InlineRenderer, ReferenceResolver, ReferenceWarnings, XrefSignifier},
     span::MatchedItem,
@@ -801,13 +801,14 @@ impl<'src> Block<'src> {
     /// `full`/`short` [`xrefstyle`](crate::parser::XrefStyle) text when this
     /// block is the target.
     ///
-    /// A signifier is produced only for an auto-numbered captioned block (e.g.
-    /// an image → "Figure 1", a titled table → "Table 1") that has no explicit
-    /// reftext. A block with an explicit `reftext` attribute or a
-    /// `[[id,reftext]]` anchor reftext uses that text verbatim, so it gets no
-    /// signifier; neither does an uncaptioned block or one whose caption was
-    /// overridden with `[caption=...]` (which is not numbered).
-    fn block_signifier<'a>(block: &'a Block<'a>, parser: &Parser) -> Option<XrefSignifier> {
+    /// A signifier is produced only for a captioned block that has no explicit
+    /// reftext. It is the block's caption without the trailing `". "`, whether
+    /// the caption was numbered automatically (an image → "Figure 1", a titled
+    /// table → "Table 1") or supplied by a `caption` attribute
+    /// (`[caption="Table A. "]` → "Table A"). A block with an explicit
+    /// `reftext` attribute or a `[[id,reftext]]` anchor reftext uses that text
+    /// verbatim, so it gets no signifier; neither does an uncaptioned block.
+    fn block_signifier<'a>(block: &'a Block<'a>) -> Option<XrefSignifier> {
         // Only captioned blocks are eligible.
         let caption = block.caption()?;
 
@@ -817,47 +818,16 @@ impl<'src> Block<'src> {
             return None;
         }
 
-        // Exclude explicit caption overrides, which are not numbered. This is
-        // *not* the same as `block.number().is_none()`: an auto-numbered block
-        // whose context counter holds a non-integer value (e.g.
-        // `:figure-number: A`, rendering "Figure B") also has no bare
-        // integer number, yet it is genuinely numbered and must keep
-        // its signifier ("Figure B").
-        if Self::has_caption_override(block, parser) {
-            return None;
-        }
-
-        // The caption prefix is "<label> <n>. "; the xrefstyle label is that
-        // prefix without its trailing ". " separator (e.g. "Figure 1").
+        // An automatic caption prefix is "<label> <n>. "; the xrefstyle label
+        // is that prefix without its trailing ". " separator (e.g.
+        // "Figure 1"). An explicit caption is treated the same way, as in
+        // Asciidoctor (`@caption.chomp '. '`), and is otherwise used as it is
+        // written.
         let label = caption.strip_suffix(". ").unwrap_or(caption).to_string();
         Some(XrefSignifier {
             label,
             emphasize: false,
         })
-    }
-
-    /// Whether a captioned block's caption comes from an explicit override
-    /// rather than automatic numbering.
-    ///
-    /// An override is a `caption` attribute on the block (or, for an image, on
-    /// the image macro), or a non-empty document-wide `caption` attribute. This
-    /// mirrors the override detection in
-    /// [`caption::assign_block_caption`](crate::blocks::caption) and
-    /// [`MediaBlock::assign_caption`], so the two agree on which blocks are
-    /// numbered.
-    fn has_caption_override<'a>(block: &'a Block<'a>, parser: &Parser) -> bool {
-        let attribute_override = block
-            .attrlist()
-            .and_then(|attrlist| attrlist.named_attribute("caption"))
-            .is_some()
-            || matches!(block, Block::Media(media)
-                if media.macro_attrlist().named_attribute("caption").is_some());
-
-        attribute_override
-            || matches!(
-                &*parser.attribute_value("caption"),
-                InterpretedValue::Value(value) if !value.is_empty(),
-            )
     }
 
     /// Determine the reftext (a.k.a. xreflabel) used as the link text when a
@@ -976,7 +946,7 @@ impl<'src> Block<'src> {
 
         match parser.register_ref(id, reftext.as_deref(), RefType::Anchor) {
             Ok(()) => {
-                if let Some(signifier) = Self::block_signifier(block, parser) {
+                if let Some(signifier) = Self::block_signifier(block) {
                     parser.set_ref_signifier(id, signifier);
                 }
 
