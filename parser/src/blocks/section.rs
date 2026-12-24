@@ -2209,7 +2209,7 @@ mod tests {
 
             let mi = crate::blocks::SectionBlock::parse(
                 &BlockMetadata::new(
-                    "== Section Title\n\nimage::bar[alt=Sunset,width=300,,height=400]",
+                    "== Section Title\n\nimage::bar[alt=Sunset,width=300,height=\"400]",
                 ),
                 &mut parser,
                 &mut warnings,
@@ -2266,19 +2266,19 @@ mod tests {
                                 ElementAttribute {
                                     name: Some("height"),
                                     shorthand_items: &[],
-                                    value: "400"
+                                    value: "\"400"
                                 }
                             ],
                             anchor: None,
                             source: Span {
-                                data: "alt=Sunset,width=300,,height=400",
+                                data: "alt=Sunset,width=300,height=\"400",
                                 line: 3,
                                 col: 12,
                                 offset: 29,
                             }
                         },
                         source: Span {
-                            data: "image::bar[alt=Sunset,width=300,,height=400]",
+                            data: "image::bar[alt=Sunset,width=300,height=\"400]",
                             line: 3,
                             col: 1,
                             offset: 18,
@@ -2292,7 +2292,7 @@ mod tests {
                         attrlist: None,
                     })],
                     source: Span {
-                        data: "== Section Title\n\nimage::bar[alt=Sunset,width=300,,height=400]",
+                        data: "== Section Title\n\nimage::bar[alt=Sunset,width=300,height=\"400]",
                         line: 1,
                         col: 1,
                         offset: 0,
@@ -2323,12 +2323,12 @@ mod tests {
                 warnings,
                 vec![Warning {
                     location: Span {
-                        data: "alt=Sunset,width=300,,height=400",
+                        data: "alt=Sunset,width=300,height=\"400",
                         line: 3,
                         col: 12,
                         offset: 29,
                     },
-                    kind: WarningKind::EmptyAttributeValue,
+                    kind: WarningKind::AttributeValueMissingTerminatingQuote,
                 }]
             );
         }
@@ -3184,7 +3184,7 @@ mod tests {
 
             let mi = crate::blocks::SectionBlock::parse(
                 &BlockMetadata::new(
-                    "## Section Title\n\nimage::bar[alt=Sunset,width=300,,height=400]",
+                    "## Section Title\n\nimage::bar[alt=Sunset,width=300,height=\"400]",
                 ),
                 &mut parser,
                 &mut warnings,
@@ -3241,19 +3241,19 @@ mod tests {
                                 ElementAttribute {
                                     name: Some("height"),
                                     shorthand_items: &[],
-                                    value: "400"
+                                    value: "\"400"
                                 }
                             ],
                             anchor: None,
                             source: Span {
-                                data: "alt=Sunset,width=300,,height=400",
+                                data: "alt=Sunset,width=300,height=\"400",
                                 line: 3,
                                 col: 12,
                                 offset: 29,
                             }
                         },
                         source: Span {
-                            data: "image::bar[alt=Sunset,width=300,,height=400]",
+                            data: "image::bar[alt=Sunset,width=300,height=\"400]",
                             line: 3,
                             col: 1,
                             offset: 18,
@@ -3267,7 +3267,7 @@ mod tests {
                         attrlist: None,
                     })],
                     source: Span {
-                        data: "## Section Title\n\nimage::bar[alt=Sunset,width=300,,height=400]",
+                        data: "## Section Title\n\nimage::bar[alt=Sunset,width=300,height=\"400]",
                         line: 1,
                         col: 1,
                         offset: 0,
@@ -3298,12 +3298,12 @@ mod tests {
                 warnings,
                 vec![Warning {
                     location: Span {
-                        data: "alt=Sunset,width=300,,height=400",
+                        data: "alt=Sunset,width=300,height=\"400",
                         line: 3,
                         col: 12,
                         offset: 29,
                     },
-                    kind: WarningKind::EmptyAttributeValue,
+                    kind: WarningKind::AttributeValueMissingTerminatingQuote,
                 }]
             );
         }
