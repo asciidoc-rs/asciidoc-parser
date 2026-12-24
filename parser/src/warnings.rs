@@ -136,7 +136,8 @@ impl<'src> Warning<'src> {
 
 impl std::fmt::Display for Warning<'_> {
     /// Formats the warning as its position followed by the [`WarningKind`]'s
-    /// own message, e.g. `line 3, column 7: empty attribute value`.
+    /// own message, e.g. `line 3, column 7: an attribute value is missing its
+    /// terminating quote`.
     ///
     /// The position comes from [`location`](Self::location), whose line and
     /// column index the *preprocessed* document source. For a document that
@@ -217,14 +218,6 @@ pub enum WarningKind {
         "no inline candidate; use the inline doctype to convert a single paragraph, verbatim, or raw block"
     )]
     NoInlineDoctypeCandidate,
-
-    /// An element attribute was written with a name and `=` but no value.
-    ///
-    /// The parser does not currently report this. As in Asciidoctor, neither
-    /// an empty value (`[name=]`) nor an empty positional attribute
-    /// (`[quote,,Title of the work]`) is a mistake.
-    #[error("an empty attribute value was detected")]
-    EmptyAttributeValue,
 
     /// A shorthand element attribute marker (`.` for a role, `#` for an ID, or
     /// `%` for an option) was found with no name after it.
@@ -828,7 +821,7 @@ impl WarningKind {
     /// use asciidoc_parser::warnings::{WarningKind, WarningSeverity};
     ///
     /// assert_eq!(
-    ///     WarningKind::EmptyAttributeValue.severity(),
+    ///     WarningKind::AttributeValueMissingTerminatingQuote.severity(),
     ///     WarningSeverity::Warning,
     /// );
     /// ```
@@ -857,7 +850,6 @@ impl std::fmt::Debug for WarningKind {
                 write!(f, "WarningKind::NoInlineDoctypeCandidate")
             }
 
-            WarningKind::EmptyAttributeValue => write!(f, "WarningKind::EmptyAttributeValue"),
             WarningKind::EmptyShorthandName => write!(f, "WarningKind::EmptyShorthandName"),
             WarningKind::MultipleShorthandIds => write!(f, "WarningKind::MultipleShorthandIds"),
             WarningKind::InvalidMacroName => write!(f, "WarningKind::InvalidMacroName"),
@@ -1167,7 +1159,10 @@ mod tests {
         #[test]
         fn impl_clone() {
             // Silly test to mark the #[derive(...)] line as covered.
-            let w1 = Warning::new(crate::Span::new("abc"), WarningKind::EmptyAttributeValue);
+            let w1 = Warning::new(
+                crate::Span::new("abc"),
+                WarningKind::AttributeValueMissingTerminatingQuote,
+            );
 
             let w2 = w1.clone();
             assert_eq!(w1, w2);
@@ -1194,12 +1189,14 @@ mod tests {
 
             #[test]
             fn from_location_first_line() {
-                let warning =
-                    Warning::new(crate::Span::new("abc"), WarningKind::EmptyAttributeValue);
+                let warning = Warning::new(
+                    crate::Span::new("abc"),
+                    WarningKind::AttributeValueMissingTerminatingQuote,
+                );
 
                 assert_eq!(
                     warning.to_string(),
-                    "line 1, column 1: an empty attribute value was detected"
+                    "line 1, column 1: an attribute value is missing its terminating quote"
                 );
             }
 
@@ -1207,13 +1204,13 @@ mod tests {
             fn from_origin_with_file() {
                 let warning = Warning::with_origin(
                     crate::Span::new("abc"),
-                    WarningKind::EmptyAttributeValue,
+                    WarningKind::AttributeValueMissingTerminatingQuote,
                     Some(SourceLine::new(Some("cell.adoc".to_owned()), 4)),
                 );
 
                 assert_eq!(
                     warning.to_string(),
-                    "cell.adoc: line 4: an empty attribute value was detected"
+                    "cell.adoc: line 4: an attribute value is missing its terminating quote"
                 );
             }
 
@@ -1221,13 +1218,13 @@ mod tests {
             fn from_origin_without_file() {
                 let warning = Warning::with_origin(
                     crate::Span::new("abc"),
-                    WarningKind::EmptyAttributeValue,
+                    WarningKind::AttributeValueMissingTerminatingQuote,
                     Some(SourceLine::new(None, 9)),
                 );
 
                 assert_eq!(
                     warning.to_string(),
-                    "line 9: an empty attribute value was detected"
+                    "line 9: an attribute value is missing its terminating quote"
                 );
             }
         }
@@ -1259,13 +1256,6 @@ mod tests {
                 let warning = WarningKind::NoInlineDoctypeCandidate;
                 let debug_output = format!("{:?}", warning);
                 assert_eq!(debug_output, "WarningKind::NoInlineDoctypeCandidate");
-            }
-
-            #[test]
-            fn empty_attribute_value() {
-                let warning = WarningKind::EmptyAttributeValue;
-                let debug_output = format!("{:?}", warning);
-                assert_eq!(debug_output, "WarningKind::EmptyAttributeValue");
             }
 
             #[test]
@@ -1941,7 +1931,7 @@ mod tests {
             #[test]
             fn most_types_are_warning() {
                 assert_eq!(
-                    WarningKind::EmptyAttributeValue.severity(),
+                    WarningKind::AttributeValueMissingTerminatingQuote.severity(),
                     WarningSeverity::Warning
                 );
             }
@@ -1975,7 +1965,7 @@ mod tests {
                 item: "xyz",
                 warnings: vec![Warning::new(
                     crate::Span::new("abc"),
-                    WarningKind::EmptyAttributeValue,
+                    WarningKind::AttributeValueMissingTerminatingQuote,
                 )],
             };
 
@@ -2001,7 +1991,7 @@ mod tests {
                 item: "xyz",
                 warnings: vec![Warning::new(
                     crate::Span::new("abc"),
-                    WarningKind::EmptyAttributeValue,
+                    WarningKind::AttributeValueMissingTerminatingQuote,
                 )],
             };
 
