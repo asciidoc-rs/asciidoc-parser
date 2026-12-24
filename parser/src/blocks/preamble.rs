@@ -1,7 +1,7 @@
 use crate::{
     HasSpan, Span,
     attributes::Attrlist,
-    blocks::{Block, ChildBlocks, ContentModel, IsBlock, IsBlockSealed},
+    blocks::{Block, ChildBlocks, ContentModel, IsBlock, IsBlockSealed, SectionType},
     internal::debug::DebugSliceReference,
     strings::CowStr,
 };
@@ -26,7 +26,47 @@ impl<'src> Preamble<'src> {
         ChildBlocks::from_slice(&self.blocks)
     }
 
-    pub(crate) fn from_blocks(blocks: Vec<Block<'src>>, source: Span<'src>) -> Self {
+    /// Wraps the blocks that precede the first section in `blocks`, the body of
+    /// a document that has a title, in a preamble. `source` is the source of
+    /// that body.
+    ///
+    /// Returns `blocks` as they are if there is no section or if nothing but
+    /// attribute entries precedes the first one.
+    pub(crate) fn split_from(mut blocks: Vec<Block<'src>>, source: Span<'src>) -> Vec<Block<'src>> {
+        let mut has_content_blocks = false;
+        let mut first_section = None;
+
+        for (index, block) in blocks.iter().enumerate() {
+            match block {
+                Block::DocumentAttribute(_) => (),
+
+                // A discrete heading is an ordinary block, not a section: it
+                // neither ends the preamble nor, on its own, causes one to be
+                // created (Asciidoctor keeps a preamble only when a real
+                // section follows it).
+                Block::Section(section) if section.section_type() != SectionType::Discrete => {
+                    first_section = Some(index);
+                    break;
+                }
+
+                _ => {
+                    has_content_blocks = true;
+                }
+            }
+        }
+
+        if let Some(index) = first_section
+            && has_content_blocks
+        {
+            let mut section_blocks = blocks.split_off(index);
+            section_blocks.insert(0, Block::Preamble(Self::from_blocks(blocks, source)));
+            section_blocks
+        } else {
+            blocks
+        }
+    }
+
+    fn from_blocks(blocks: Vec<Block<'src>>, source: Span<'src>) -> Self {
         let preamble_source = if let Some(last_block) = blocks.last() {
             let after_last = last_block.span().discard_all();
             source.trim_remainder(after_last)

@@ -1285,17 +1285,48 @@ fn unrecognized_cell_style_operator_inherits_column_style() {
 }
 
 #[test]
-fn cell_specifier_span_operator_without_factor_locates_separator() {
-    // The span (`+`) and duplication (`*`) operators may appear without a
-    // count. A bare `+` directly in front of a `|` is still a valid cell
-    // specifier, so `a +|b` is two cells. With no count the span factor
-    // defaults to 1, so the bare `+` cell spans a single column (no layout
-    // effect).
-    let table = parse_table("|===\n|a +|b\n|===");
+fn span_operator_without_factor_is_cell_text() {
+    // A span operator (`+`) needs a count in front of it. Without one it
+    // belongs to the cell's text, and a ` +` that ends the text is a hard line
+    // break.
+    let table = parse_table("|===\n|a +|b\n| +|c\n|d .+|e\n|===");
 
     assert_eq!(table.columns().len(), 2);
     let rows: Vec<_> = table.body_rows().iter().map(row_text).collect();
-    assert_eq!(rows, vec![vec!["a".to_string(), "b".to_string()]]);
+    assert_eq!(rows, [["a<br>", "b"], ["+", "c"], ["d .+", "e"]]);
+}
+
+#[test]
+fn operators_after_bare_span_or_duplication_operator_are_cell_text() {
+    // The bare operator makes the whole token text, so the alignment and style
+    // operators after it do not apply to the next cell.
+    let table = parse_table("|===\n|a +e|b\n|c *.>s|d\n|===");
+
+    let rows: Vec<_> = table.body_rows().iter().map(row_text).collect();
+    assert_eq!(rows, [["a +e", "b"], ["c *.&gt;s", "d"]]);
+
+    for row in table.body_rows() {
+        assert_eq!(row.cells()[1].style(), ColumnStyle::Default);
+        assert_eq!(row.cells()[1].v_align(), VerticalAlignment::Top);
+    }
+}
+
+#[test]
+fn bare_operator_does_not_start_a_cell_line() {
+    // A line that opens with a bare operator continues the cell above it, so
+    // the first row does not end with the first line.
+    let table = parse_table("|===\n|a |b\n*|c |d\n|===");
+
+    let rows: Vec<_> = table.body_rows().iter().map(row_text).collect();
+    assert_eq!(rows, [["a", "b\n*", "c", "d"]]);
+}
+
+#[test]
+fn factor_with_only_a_column_or_row_count_locates_separator() {
+    let table = parse_table("|===\n|a 1.+|b\n|c .1+|d\n|e .2*|f\n|===");
+
+    let rows: Vec<_> = table.body_rows().iter().map(row_text).collect();
+    assert_eq!(rows, [["a", "b"], ["c", "d"], ["e", "f"]]);
 }
 
 #[test]
@@ -1515,14 +1546,13 @@ fn duplication_factor_of_zero_drops_the_cell() {
 }
 
 #[test]
-fn bare_duplication_operator_clones_once() {
-    // A bare duplication operator (`*`) with no factor defaults to a count of
-    // 1, so `*|a` is a single cell and locates the separator just like a
-    // plain `|`.
-    let table = parse_table("|===\n|a *|b\n|===");
+fn duplication_operator_without_factor_is_cell_text() {
+    // A duplication operator (`*`) needs a count in front of it. Without one it
+    // belongs to the cell's text.
+    let table = parse_table("|===\n|a *|b\n| *|c\n|d .*|e\n|===");
     assert_eq!(table.columns().len(), 2);
     let rows: Vec<_> = table.body_rows().iter().map(row_text).collect();
-    assert_eq!(rows, vec![vec!["a".to_string(), "b".to_string()]]);
+    assert_eq!(rows, [["a *", "b"], ["*", "c"], ["d .*", "e"]]);
 }
 
 #[test]
@@ -1988,6 +2018,29 @@ mod line_comments {
         // either.
         let cell = &table.body_rows()[0].cells()[0];
         assert_eq!(cell.span().data(), "a\n");
+    }
+
+    #[test]
+    fn comment_line_in_an_otherwise_empty_cell() {
+        // The text left over is shorter than the comment that was removed.
+        let table = parse_table("|===\n|a |b\n\n|\n// comment\n\n|d\n|===");
+
+        let rows: Vec<_> = table.body_rows().iter().map(row_text).collect();
+        assert_eq!(rows, [["", "d"]]);
+
+        // A cell of each style that is parsed in its own way.
+        for spec in ["", "a", "l"] {
+            let source = format!("|===\n|header\n\n{spec}|\n// comment\n\n|===");
+            let table = parse_table(&source);
+            assert_eq!(table.body_rows().len(), 1, "{spec}");
+        }
+    }
+
+    #[test]
+    fn comment_line_in_an_empty_cell_of_an_unclosed_table() {
+        // The shortest input that made a debug build panic (#1831).
+        let doc = Parser::default().parse("|===\n|\n//\n\n");
+        assert_eq!(doc.child_blocks().count(), 1);
     }
 
     #[test]
@@ -3213,5 +3266,163 @@ mod table_text_edge_cases {
 
         assert_eq!(table.columns().len(), 3);
         assert_eq!(row_text(&table.body_rows()[0]), vec!["a", "b:\nc", "d"]);
+    }
+}
+
+/// The nested document of an AsciiDoc cell that has a title of its own (#1832).
+mod asciidoc_cell_with_title {
+    use crate::{
+        Parser,
+        blocks::{AsciiDocCell, Block, FindBlocks, IsBlock, TableCellContent},
+        document::InterpretedValue,
+        parser::ModificationContext,
+    };
+
+    /// Parses `source` with `parser` and passes the first cell of its first
+    /// table to `check`.
+    fn with_cell_from(mut parser: Parser, source: &str, check: impl FnOnce(&AsciiDocCell<'_>)) {
+        let doc = parser.parse(source);
+        let Some(Block::Table(table)) = doc.child_blocks().last() else {
+            panic!("expected a table block");
+        };
+
+        match table.body_rows()[0].cells()[0].content() {
+            TableCellContent::AsciiDoc(cell) => check(cell),
+            other => panic!("expected an AsciiDoc cell, got {other:?}"),
+        }
+    }
+
+    fn with_cell(source: &str, check: impl FnOnce(&AsciiDocCell<'_>)) {
+        with_cell_from(Parser::default(), source, check);
+    }
+
+    /// Returns the context of each of the cell's blocks.
+    fn contexts(cell: &AsciiDocCell<'_>) -> Vec<String> {
+        cell.blocks()
+            .iter()
+            .map(|block| block.raw_context().to_string())
+            .collect()
+    }
+
+    #[test]
+    fn content_above_first_section_is_a_preamble() {
+        with_cell(
+            "|===\na|\n= Cell Title\n\npreamble para\n\n== Cell Section\n\ncontent\n|===",
+            |cell| {
+                assert_eq!(contexts(cell), ["preamble", "section"]);
+
+                let preamble: Vec<_> = cell.blocks()[0].child_blocks().collect();
+                assert_eq!(preamble.len(), 1);
+                assert_eq!(preamble[0].rendered_content(), Some("preamble para"));
+            },
+        );
+    }
+
+    #[test]
+    fn header_entries_stay_in_front_of_the_preamble() {
+        with_cell(
+            "|===\na|\n= Cell Title\n:foo: bar\n\n{foo}\n\n[discrete]\n== Heading\n\n== Section\n\ntext\n|===",
+            |cell| {
+                assert_eq!(contexts(cell), ["attribute", "preamble", "section"]);
+                assert_eq!(cell.blocks()[1].child_blocks().count(), 2);
+            },
+        );
+    }
+
+    #[test]
+    fn no_preamble_without_title_section_or_content() {
+        for (body, expected) in [
+            ("para\n\n== Section\n\ntext", vec!["paragraph", "section"]),
+            ("= Cell Title\n\npara", vec!["paragraph"]),
+            ("= Cell Title\n\n== Section\n\ntext", vec!["section"]),
+        ] {
+            with_cell(&format!("|===\na|\n{body}\n|==="), |cell| {
+                assert_eq!(contexts(cell), expected, "{body}");
+            });
+        }
+    }
+
+    #[test]
+    fn title_visibility_of_the_enclosing_document_does_not_apply() {
+        for entry in [":showtitle:", ":!notitle:", ":notitle:", ":!showtitle:"] {
+            with_cell(
+                &format!("= Outer\n{entry}\n\n|===\na|\n= Cell Title\n\ncontent\n|==="),
+                |cell| {
+                    assert_eq!(cell.title(), None, "{entry}");
+                    assert!(!cell.has_attribute("showtitle"), "{entry}");
+                    assert_eq!(*cell.attribute_value("notitle"), InterpretedValue::Set);
+                },
+            );
+        }
+    }
+
+    #[test]
+    fn title_visibility_set_through_the_api_does_not_apply() {
+        for (name, value) in [("showtitle", true), ("notitle", false)] {
+            let parser = Parser::default().with_intrinsic_attribute_bool(
+                name,
+                value,
+                ModificationContext::ApiOnly,
+            );
+
+            with_cell_from(
+                parser,
+                "= Outer\n\n|===\na|\n= Cell Title\n\ncontent\n|===",
+                |cell| assert_eq!(cell.title(), None, "{name}"),
+            );
+        }
+    }
+
+    #[test]
+    fn cell_can_show_its_own_title() {
+        for outer in ["", ":showtitle:\n", ":notitle:\n"] {
+            for entry in [":showtitle:", ":!notitle:"] {
+                with_cell(
+                    &format!("= Outer\n{outer}\n|===\na|\n= Cell Title\n{entry}\n\ncontent\n|==="),
+                    |cell| assert_eq!(cell.title(), Some("Cell Title"), "{outer}{entry}"),
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn title_visibility_of_a_cell_does_not_apply_to_a_cell_nested_in_it() {
+        with_cell(
+            "|===\na|\n= Cell Title\n:showtitle:\n\n!===\na!\n= Inner\n\ntext\n!===\n|===",
+            |cell| {
+                assert_eq!(cell.title(), Some("Cell Title"));
+
+                let Some(Block::Table(inner)) = cell.blocks().last() else {
+                    panic!("expected a nested table");
+                };
+
+                let TableCellContent::AsciiDoc(inner) = inner.body_rows()[0].cells()[0].content()
+                else {
+                    panic!("expected an AsciiDoc cell");
+                };
+
+                assert_eq!(inner.title(), None);
+            },
+        );
+    }
+
+    #[test]
+    fn enclosing_document_keeps_its_title_visibility() {
+        let doc = Parser::default().parse(
+            "= Outer\n:showtitle:\n\n|===\na|ifdef::showtitle[shown]\n|===\n\n{showtitle}x{notitle}",
+        );
+
+        assert!(doc.is_attribute_set("showtitle"));
+        assert!(!doc.has_attribute("notitle"));
+
+        let blocks: Vec<_> = doc.child_blocks().collect();
+        assert_eq!(blocks[1].rendered_content(), Some("x{notitle}"));
+
+        // A directive on the cell's first line sees the attributes of the
+        // enclosing document, as in Asciidoctor.
+        with_cell(
+            "= Outer\n:showtitle:\n\n|===\na|ifdef::showtitle[shown]\n|===",
+            |cell| assert_eq!(cell.blocks()[0].rendered_content(), Some("shown")),
+        );
     }
 }

@@ -3723,6 +3723,26 @@ impl Parser {
         }
     }
 
+    /// Called as an AsciiDoc table cell's nested document begins, to hide its
+    /// title unless the cell itself shows it. The cell does not inherit the
+    /// `showtitle` and `notitle` attributes of the enclosing document, however
+    /// they were set there. It starts, as any embedded document does in
+    /// Asciidoctor, with `notitle` set.
+    ///
+    /// The caller restores the enclosing document's attributes when the cell
+    /// ends.
+    pub(crate) fn reset_title_visibility(&mut self) {
+        self.attribute_values.remove("showtitle");
+        self.attribute_values.insert(
+            "notitle".to_owned(),
+            AttributeValue {
+                modification_context: ModificationContext::Anywhere,
+                silent_when_locked: false,
+                value: InterpretedValue::Set,
+            },
+        );
+    }
+
     /// Called from [`Header::parse()`] for a value that is derived from parsing
     /// the header (except for attribute lines).
     ///
