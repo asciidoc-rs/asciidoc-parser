@@ -589,6 +589,24 @@ mod many_matches {
         check(SMALL, ("", "https://a.b[*c*] ", ""));
     }
 
+    /// Each of these URLs opens a text, or an angle bracket, that nothing ends,
+    /// which can only be told by reading on.
+    #[test]
+    fn unclosed_url_text() {
+        for unit in [
+            "https://a.b[x ",
+            r"https://a.b[x\] ",
+            "<https://a.b[x ",
+            "<https://a.b]",
+            "https://a.b[_c_ ",
+        ] {
+            check(SMALL / 4, ("", unit, ""));
+        }
+
+        check(SMALL / 4, ("*", "https://a.b[_c_ ", "*"));
+        check(SMALL / 4, ("[subs=macros]\n", "https://a<b>", ""));
+    }
+
     /// An attribute reference in a term is expanded before its spans are
     /// found, so each node of the term has all of it as its source.
     #[test]

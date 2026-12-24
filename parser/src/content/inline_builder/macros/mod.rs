@@ -123,7 +123,7 @@ pub(super) enum ComputedSpecials {
 ///
 /// Each family is applied at each level in a fixed order — keyboard/button,
 /// then menu, then image/icon, then index terms, then
-/// auto-links (`INLINE_LINK`), then the `link:`/`mailto:` macro
+/// auto-links (`InlineLinks`), then the `link:`/`mailto:` macro
 /// (`INLINE_LINK_MACRO`), then a bare e-mail address (`INLINE_EMAIL`), then
 /// inline anchors — so a level's overlapping constructs resolve
 /// consistently. Cross-references come after all of them, in a pass of their
@@ -269,7 +269,7 @@ pub(crate) fn level_may_have_macros(value: &str) -> bool {
 /// enclosing construct's own rendering presents immediately before it, which
 /// a fully rendered flat string holds there but a level matched in
 /// isolation does not have on its own. Two of this step's families read exactly
-/// that character: `INLINE_LINK`'s boundary-prefix group and `INLINE_EMAIL`'s
+/// that character: `InlineLinks`'s boundary-prefix group and `INLINE_EMAIL`'s
 /// "prefix that causes a mismatch" group (see
 /// [`links::inline_link_level`] and [`links::email_level`]). Without it,
 /// `*doc@example.org*` links here while a flat-string reading — seeing the `>`
@@ -318,7 +318,7 @@ pub(crate) fn level_may_have_macros(value: &str) -> bool {
 /// # Inside an auto-link's display text
 ///
 /// `in_link_text` is set for a level nested inside the bracketed display text
-/// of an [`INLINE_LINK`](links) match at some enclosing level
+/// of an [`InlineLinks`](links) match at some enclosing level
 /// (`link:https://x.y/docs[`https://x.y/docs`]`, `https://x.y[*https://x.y*]`).
 /// Asciidoctor matches that pattern once over the flat string, so the outer
 /// match consumes its whole text and a URL inside a span there is never
@@ -540,7 +540,7 @@ fn apply_reference_families<'src>(
         *saw_xref = digrams & XREF_DIGRAMS != 0 && may_hold_xref(s);
     }
 
-    // Auto-links and formal-URL links (`INLINE_LINK`) run after the index-term
+    // Auto-links and formal-URL links (`InlineLinks`) run after the index-term
     // pass and before the `link:`/`mailto:` macro — except inside an enclosing
     // auto-link's own display text, which that link's match already consumed.
     let nodes = if in_link_text {
