@@ -3282,7 +3282,10 @@ mod asciidoc_cell_with_title {
     /// table to `check`.
     fn with_cell_from(mut parser: Parser, source: &str, check: impl FnOnce(&AsciiDocCell<'_>)) {
         let doc = parser.parse(source);
-        let Some(Block::Table(table)) = doc.child_blocks().last() else {
+        let Some(Block::Table(table)) = doc
+            .descendant_blocks()
+            .find(|block| matches!(block, Block::Table(_)))
+        else {
             panic!("expected a table block");
         };
 
@@ -3340,6 +3343,20 @@ mod asciidoc_cell_with_title {
                 assert_eq!(contexts(cell), expected, "{body}");
             });
         }
+    }
+
+    #[test]
+    fn cell_with_book_doctype_has_a_preamble_without_a_section() {
+        with_cell(
+            "|===\na|\n= Cell Title\n:doctype: book\n\npara\n|===",
+            |cell| assert_eq!(contexts(cell), ["attribute", "preamble"]),
+        );
+
+        // The cell does not inherit the doctype.
+        with_cell(
+            "= Outer\n:doctype: book\n\n== Section\n\n|===\na|\n= Cell Title\n\npara\n|===",
+            |cell| assert_eq!(contexts(cell), ["paragraph"]),
+        );
     }
 
     #[test]

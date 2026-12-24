@@ -2523,6 +2523,7 @@ fn parse_asciidoc_cell_body<'src>(
     // As at the top level, the `title` attribute does not outlive the header.
     parser.remove_title_attribute();
 
+    let is_book = parser.attribute_value("doctype").as_str() == Some("book");
     let mut maw = parse_blocks_until(body, |_, _| false, parser);
 
     parser.enclosing_special_section_numbered = previous_special_section_numbered;
@@ -2549,7 +2550,7 @@ fn parse_asciidoc_cell_body<'src>(
     );
 
     // Whether it is shown or not, a title makes the content above the first
-    // section a preamble, as at the top level.
+    // section a preamble, as at the top level (see `Preamble::split_from`).
     let has_title = header.title().is_some();
 
     // An AsciiDoc table cell's inner document is embedded output (like
@@ -2594,11 +2595,12 @@ fn parse_asciidoc_cell_body<'src>(
         .map(Block::DocumentAttribute)
         .collect();
 
-    if has_title {
-        blocks.extend(Preamble::split_from(maw.item.item, body));
-    } else {
-        blocks.extend(maw.item.item);
-    }
+    blocks.extend(Preamble::split_from(
+        maw.item.item,
+        body,
+        has_title,
+        is_book,
+    ));
 
     CellDocument {
         title,

@@ -197,6 +197,7 @@ impl Document {
             // before converting the body).
             parser.remove_title_attribute();
 
+            let is_book = parser.attribute_value("doctype").as_str() == Some("book");
             let mut maw_blocks = parse_blocks_until(after_header, |_, _| false, parser);
 
             if !maw_blocks.warnings.is_empty() {
@@ -261,14 +262,12 @@ impl Document {
                 warnings.push(Warning::new(source, sw.warning));
             }
 
-            let mut blocks = maw_blocks.item.item;
-
-            // Only look for preamble content if document has a title.
-            // Asciidoctor only creates a preamble when there's a document
-            // title.
-            if header.title().is_some() {
-                blocks = Preamble::split_from(blocks, after_header);
-            }
+            let blocks = Preamble::split_from(
+                maw_blocks.item.item,
+                after_header,
+                header.title().is_some(),
+                is_book,
+            );
 
             // An abstract block is not permitted as a direct child of a book
             // document without a doctitle. Asciidoctor's converter excludes

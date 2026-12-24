@@ -27,43 +27,50 @@ impl<'src> Preamble<'src> {
     }
 
     /// Wraps the blocks that precede the first section in `blocks`, the body of
-    /// a document that has a title, in a preamble. `source` is the source of
-    /// that body.
+    /// a document, in a preamble if Asciidoctor makes one there. `source` is
+    /// the source of that body.
     ///
-    /// Returns `blocks` as they are if there is no section or if nothing but
-    /// attribute entries precedes the first one.
-    pub(crate) fn split_from(mut blocks: Vec<Block<'src>>, source: Span<'src>) -> Vec<Block<'src>> {
-        let mut has_content_blocks = false;
-        let mut first_section = None;
+    /// A document with a title has a preamble if there is content above its
+    /// first section. A `book` has one for its content even if no section
+    /// follows. It has one without a title as well, unless its first block has
+    /// the `abstract` style.
+    ///
+    /// Returns `blocks` as they are if there is no preamble.
+    pub(crate) fn split_from(
+        mut blocks: Vec<Block<'src>>,
+        source: Span<'src>,
+        has_title: bool,
+        is_book: bool,
+    ) -> Vec<Block<'src>> {
+        // A discrete heading is an ordinary block, not a section: it neither
+        // ends the preamble nor causes one to be created.
+        let first_section = blocks.iter().position(|block| {
+            matches!(block, Block::Section(section)
+                if section.section_type() != SectionType::Discrete)
+        });
 
-        for (index, block) in blocks.iter().enumerate() {
-            match block {
-                Block::DocumentAttribute(_) => (),
+        let end = match first_section {
+            Some(index) => index,
+            None if is_book => blocks.len(),
+            None => return blocks,
+        };
 
-                // A discrete heading is an ordinary block, not a section: it
-                // neither ends the preamble nor, on its own, causes one to be
-                // created (Asciidoctor keeps a preamble only when a real
-                // section follows it).
-                Block::Section(section) if section.section_type() != SectionType::Discrete => {
-                    first_section = Some(index);
-                    break;
-                }
+        // Attribute entries are not content.
+        let Some(first_block) = blocks
+            .iter()
+            .take(end)
+            .find(|block| !matches!(block, Block::DocumentAttribute(_)))
+        else {
+            return blocks;
+        };
 
-                _ => {
-                    has_content_blocks = true;
-                }
-            }
+        if !has_title && (!is_book || first_block.declared_style() == Some("abstract")) {
+            return blocks;
         }
 
-        if let Some(index) = first_section
-            && has_content_blocks
-        {
-            let mut section_blocks = blocks.split_off(index);
-            section_blocks.insert(0, Block::Preamble(Self::from_blocks(blocks, source)));
-            section_blocks
-        } else {
-            blocks
-        }
+        let mut section_blocks = blocks.split_off(end);
+        section_blocks.insert(0, Block::Preamble(Self::from_blocks(blocks, source)));
+        section_blocks
     }
 
     fn from_blocks(blocks: Vec<Block<'src>>, source: Span<'src>) -> Self {
@@ -319,5 +326,62 @@ mod tests {
                 offset: 18,
             }
         );
+    }
+
+    /// Returns the context of each top-level block of `source`.
+    fn contexts(source: &str) -> Vec<String> {
+        Parser::default()
+            .parse(source)
+            .child_blocks()
+            .map(|block| block.raw_context().to_string())
+            .collect()
+    }
+
+    #[test]
+    fn book_without_section() {
+        assert_eq!(contexts("= Title\n:doctype: book\n\npre"), ["preamble"]);
+        assert_eq!(contexts(":doctype: book\n\npre"), ["preamble"]);
+
+        // Only a book has a preamble that no section follows.
+        assert_eq!(contexts("= Title\n\npre"), ["paragraph"]);
+    }
+
+    #[test]
+    fn book_without_title() {
+        assert_eq!(
+            contexts(":doctype: book\n\npre\n\n== S\n\nx"),
+            ["preamble", "section"]
+        );
+
+        assert_eq!(contexts("pre\n\n== S\n\nx"), ["paragraph", "section"]);
+    }
+
+    #[test]
+    fn book_without_content_above_first_section() {
+        assert_eq!(contexts(":doctype: book\n\n== S\n\nx"), ["section"]);
+
+        assert_eq!(
+            contexts("= Title\n:doctype: book\n\n:foo: bar"),
+            ["attribute"]
+        );
+    }
+
+    #[test]
+    fn book_that_starts_with_an_abstract() {
+        // Without a title, the abstract keeps the book from having a preamble.
+        for style in ["abstract", "abstract#id"] {
+            assert_eq!(
+                contexts(&format!(":doctype: book\n\n[{style}]\npre\n\n== S\n\nx")),
+                ["paragraph", "section"],
+                "{style}"
+            );
+        }
+
+        for source in [
+            "= Title\n:doctype: book\n\n[abstract]\npre\n\n== S\n\nx",
+            ":doctype: book\n\n[quote]\npre\n\n== S\n\nx",
+        ] {
+            assert_eq!(contexts(source), ["preamble", "section"], "{source}");
+        }
     }
 }
