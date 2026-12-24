@@ -128,7 +128,7 @@
 //!   markup an earlier step of the same order flattened. Each family matches
 //!   with a pattern private to its own module (`INLINE_IMAGE_MACRO`,
 //!   `INLINE_KBD_BTN_MACRO`, `INLINE_MENU_MACRO`, `INLINE_LINK_MACRO`,
-//!   `INLINE_LINK`, `INLINE_EMAIL`, `INLINE_XREF`, `INLINE_ANCHOR`,
+//!   `InlineLinks`, `INLINE_EMAIL`, `INLINE_XREF`, `INLINE_ANCHOR`,
 //!   `INLINE_INDEXTERM`), and borrows from `'src` only where the macro is
 //!   verbatim source. The UI macros are recognized only under the
 //!   `experimental` document attribute, exactly as Asciidoctor gates them. The
@@ -144,7 +144,7 @@
 //!   That same gate also admits an **escaped special** for the cross-reference
 //!   family (`xref:sec[a<b]`, `<<sec,Tom & Jerry>>`), for the
 //!   **`link:`/`mailto:` macro** (`link:a&b.html[]`, `link:index.html[a < b]`),
-//!   and for the **auto-link / formal-URL** family in both of `INLINE_LINK`'s
+//!   and for the **auto-link / formal-URL** family in both of `InlineLinks`'s
 //!   branches (`https://example.org/?a=1&b=2`, `https://example.org[a < b]`,
 //!   `<https://example.org/a&b>`): the level's match string carries a
 //!   [`CharRef`](InlineNode::CharRef)`::Special`'s canonical entity — the same
@@ -1934,7 +1934,7 @@ mod tests {
         assert_parity(r#"Quoting "`one`"'`two`' back to back, plus a *bold* run."#);
 
         // The **tag**-rendered half of that seam, in the one family that can
-        // tell a `>` from the placeholder: `INLINE_LINK`'s boundary-prefix
+        // tell a `>` from the placeholder: `InlineLinks`'s boundary-prefix
         // group accepts the `>` a closing tag ends with, so a URL written
         // straight against a span's outer edge is linked — while the
         // extraction pass's own wrapper, which represents a passthrough as an

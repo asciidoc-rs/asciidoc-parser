@@ -26,73 +26,176 @@ use crate::{
     strings::CowStr,
 };
 
-// Ruby Asciidoctor's `InlineLinkRx` gates the angle-bracketed-URL alternative
-// (`\2([^\s]+?)&gt;`) with a back-reference to the `&lt;`-prefix capture group,
-// so it fires *only* when a leading `&lt;` was seen. The `regex` crate has no
-// back-references, so we can't express that gate inline. Instead we split the
-// pattern into two parallel top-level branches:
-//
-//   * the ANGLE branch requires a literal `&lt;` prefix and therefore keeps the
-//     angle-bracketed-URL alternative, and
-//   * the NON-ANGLE branch omits that alternative entirely.
-//
-// A stray `&gt;` with no matching `&lt;` (e.g. `https://example.org>;`) can then
-// only match the bare-link alternative, exactly as Ruby routes it. See #503.
-//
-// The blank alternative in the prefix (`[\ \t\p{Zs}]`) mirrors Asciidoctor's
-// `CG_BLANK` (`\p{Blank}`), which under Ruby's Unicode-aware engine treats any
-// space separator — including a no-break space (U+00A0) — as a boundary before
-// the scheme. A plain ASCII `[\ \t]` would leave such a URL as literal text
-// (see #768).
-//
-// The `link:` prefix is broken out into its own branch (below) that *requires*
-// a trailing `[…]`, so a `link:` with no brackets simply fails to match here
-// rather than matching as a bare link and then being rejected as invalid macro
-// syntax in the replacer.
-//
-// The single-pass builder derives the three capture-group sets from each
-// match span (see `link_groups`), so the numbering below is only referenced by
-// that derivation's differential pin.
-static INLINE_LINK: LazyLock<Regex> = LazyLock::new(|| {
+/// Matches what an auto-link or formal URL link opens with: its boundary prefix
+/// and its scheme. [`InlineLinks`] reads the rest.
+///
+/// The blank in the prefix (`[\ \t\p{Zs}]`) mirrors Asciidoctor's `CG_BLANK`
+/// (`\p{Blank}`), which under Ruby's Unicode-aware engine treats any space
+/// separator — including a no-break space (U+00A0) — as a boundary before the
+/// scheme. A plain ASCII `[\ \t]` would leave such a URL as literal text (see
+/// #768).
+static INLINE_LINK_OPENER: LazyLock<Regex> = LazyLock::new(|| {
     #[allow(clippy::unwrap_used)]
     Regex::new(
-        r#"(?msx)
-        (?:
-            #### ANGLE branch: prefix is `&lt;`, keeping the `&gt;` alternative.
-            ( \\?&lt; )                                       # group 1: prefix
-            ( \\? (?: https? | file | ftp | irc ):// )        # group 2: scheme
-            (?:
-                ( [^\s\[\]]+ )                                # group 3: target
-                \[ ( | .*?[^\\] ) \]                          # group 4: attrlist
-              | ( [^\s]+? ) &gt;                              # group 5: URL inside <>
-              | ( [^\s\[\]<]* ( [^\s,.?!\[\]<\)] ) )          # group 6: bare link,
-                                                              # group 7: trailing char
-            )
-          |
-            #### LINK-MACRO branch: a `link:` prefix, which REQUIRES a trailing
-            #### `[…]`. Because this branch has no bare-link alternative, a
-            #### `link:` followed by a URL but no brackets does not match at all
-            #### (it is left as literal text), so it can never reach the
-            #### invalid-macro-syntax path in the replacer.
-            ( link: )                                         # group 8: prefix
-            ( \\? (?: https? | file | ftp | irc ):// )        # group 9: scheme
-            ( [^\s\[\]]+ )                                    # group 10: target
-            \[ ( | .*?[^\\] ) \]                              # group 11: attrlist
-          |
-            #### NON-ANGLE branch: no `&gt;` alternative (unreachable without `&lt;`).
-            ( ^ | [\ \t\p{Zs}] | [>\(\)\[\];"'] )             # group 12: prefix
-            ( \\? (?: https? | file | ftp | irc ):// )        # group 13: scheme
-            (?:
-                ( [^\s\[\]]+ )                                # group 14: target
-                \[ ( | .*?[^\\] ) \]                          # group 15: attrlist
-              | ( [^\s\[\]<]* ( [^\s,.?!\[\]<\)] ) )          # group 16: bare link,
-                                                              # group 17: trailing char
-            )
-        )
+        r#"(?mx)
+        (?: \\?&lt; | link: | ^ | [\ \t\p{Zs}] | [>\(\)\[\];"'] )
+        \\? (?: https? | file | ftp | irc )://
     "#,
     )
     .unwrap()
 });
+
+/// The auto-links and formal URL links of a level's match string, as the byte
+/// range of each match. Of the forms below, a link takes the first that fits
+/// what follows its scheme:
+///
+/// - `target[text]`, whose text ends at the first `]` with no backslash before
+///   it, on whatever line that is.
+/// - `url&gt;`, only after a `&lt;`. Ruby Asciidoctor's `InlineLinkRx` makes
+///   that condition with a back-reference to its `&lt;` group. A stray `&gt;`
+///   with no matching `&lt;` (e.g. `https://example.org>;`) can only be part of
+///   a bare link, exactly as Ruby routes it. See #503.
+/// - A bare URL, less any punctuation it ends in. A `link:` prefix does not
+///   allow this form, so that a `link:` with no brackets is left as literal
+///   text.
+///
+/// One pattern could say all this, and `INLINE_LINK` in this module's tests
+/// does. But a regex search reads on to the end of the string for each text
+/// that is never closed, before it settles for a bare URL. This remembers where
+/// the next delimiter of each kind stands instead. Links are visited in order,
+/// so each search starts where the last one of its kind ended, and all of them
+/// together cost one scan of the string per kind.
+struct InlineLinks<'t> {
+    s: &'t str,
+
+    /// Where to look for the next link.
+    from: usize,
+
+    /// The next whitespace or square bracket, which is where a target ends.
+    target_end: NextAt,
+
+    /// The next `]` with no backslash before it.
+    closer: NextAt,
+
+    /// The next `&gt;`.
+    angle: NextAt,
+
+    /// The next whitespace.
+    whitespace: NextAt,
+}
+
+/// Where the next delimiter of one kind stands, once it has been looked for:
+/// `usize::MAX` if there is none.
+#[derive(Default)]
+struct NextAt(Option<usize>);
+
+impl NextAt {
+    /// The first delimiter at or after `from`, which must not be less than it
+    /// was in the call before. `find` looks for one in what follows `from`.
+    fn at_or_after<'t>(
+        &mut self,
+        s: &'t str,
+        from: usize,
+        find: impl FnOnce(&'t str) -> Option<usize>,
+    ) -> usize {
+        match self.0 {
+            Some(at) if at >= from => at,
+
+            _ => {
+                let found = find(s.get(from..).unwrap_or_default());
+                *self.0.insert(found.map_or(usize::MAX, |at| from + at))
+            }
+        }
+    }
+}
+
+impl<'t> InlineLinks<'t> {
+    fn new(s: &'t str) -> Self {
+        Self {
+            s,
+            from: 0,
+            target_end: NextAt::default(),
+            closer: NextAt::default(),
+            angle: NextAt::default(),
+            whitespace: NextAt::default(),
+        }
+    }
+
+    /// Where the link ends whose prefix and scheme are `opener` and stop at
+    /// `body`, or `None` if it is no link.
+    fn end(&mut self, opener: &str, body: usize) -> Option<usize> {
+        let s = self.s;
+        let rest = s.get(body..).unwrap_or_default();
+
+        let target_end = self.target_end.at_or_after(s, body, |rest| {
+            rest.find(|c: char| c.is_whitespace() || matches!(c, '[' | ']'))
+        });
+
+        if target_end > body && s.as_bytes().get(target_end) == Some(&b'[') {
+            let text = target_end + 1;
+
+            // No backslash stands before `text` itself: that byte is the `[`.
+            let closer = self.closer.at_or_after(s, text, |rest| {
+                rest.match_indices(']')
+                    .map(|(at, _)| at)
+                    .find(|at| !rest.get(..*at).is_some_and(|text| text.ends_with('\\')))
+            });
+
+            if closer != usize::MAX {
+                return Some(closer + 1);
+            }
+        }
+
+        if opener.starts_with("link:") {
+            return None;
+        }
+
+        if opener.contains("&lt;")
+            && let Some(first) = rest.chars().next()
+        {
+            // The URL has at least one character.
+            let angle = self
+                .angle
+                .at_or_after(s, body + first.len_utf8(), |rest| rest.find("&gt;"));
+
+            let whitespace = self
+                .whitespace
+                .at_or_after(s, body, |rest| rest.find(char::is_whitespace));
+
+            if angle < whitespace {
+                return Some(angle + LINK_ANGLE_CLOSE);
+            }
+        }
+
+        // No delimiter to remember here: the next link is looked for after this
+        // one, or, if this is none, after punctuation that cannot open one.
+        let url = rest
+            .split(|c: char| c.is_whitespace() || matches!(c, '[' | ']' | '<'))
+            .next()
+            .unwrap_or_default()
+            .trim_end_matches([',', '.', '?', '!', ')']);
+
+        (!url.is_empty()).then(|| body + url.len())
+    }
+}
+
+impl Iterator for InlineLinks<'_> {
+    type Item = std::ops::Range<usize>;
+
+    fn next(&mut self) -> Option<Self::Item> {
+        while let Some(opener) = INLINE_LINK_OPENER.find_at(self.s, self.from) {
+            if let Some(end) = self.end(opener.as_str(), opener.end()) {
+                self.from = end;
+                return Some(opener.start()..end);
+            }
+
+            // The `;` of a `&lt;` may be the prefix of a link of its own.
+            self.from = opener.start() + opener.as_str().chars().next().map_or(1, char::len_utf8);
+        }
+
+        None
+    }
+}
 
 /// Matches an inline link (`link:target[…]`) or `mailto:` macro.
 static INLINE_LINK_MACRO: LazyLock<Regex> = LazyLock::new(|| {
@@ -254,13 +357,13 @@ static URI_SNIFF: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(r#"^\p{alpha}[\p{alpha}\p{digit}.+-]+:/{0,2}"#).unwrap()
 });
 
-/// The auto-link / formal-URL-link pass at a level: matches [`INLINE_LINK`]
+/// The auto-link / formal-URL-link pass at a level: matches [`InlineLinks`]
 /// over the level's escaped text and replaces each verbatim, recognized match
 /// with the [`Ref`](InlineNode::Ref) link node it produces.
 ///
 /// # Scope
 ///
-/// This pass covers [`INLINE_LINK`]'s **non-angle branch** — a bare auto-linked
+/// This pass covers [`InlineLinks`]'s **non-angle branch** — a bare auto-linked
 /// URL (`https://example.org`) and a formal URL link
 /// (`https://example.org[text]`, `https://example.org[]`) — and its **ANGLE
 /// branch** — an angle-bracketed URL (`<https://example.org>`) and the
@@ -361,7 +464,7 @@ static URI_SNIFF: LazyLock<Regex> = LazyLock::new(|| {
 /// divergence is:
 ///
 /// - a `]` inside the span (`https://example.org[a *b ] c* d]`), which would
-///   end [`INLINE_LINK`]'s own lazy text capture early if matched over the
+///   end [`InlineLinks`]'s own lazy text capture early if matched over the
 ///   rendered markup, but not here;
 /// - markup carrying an `=` beside a comma elsewhere in the text
 ///   (`…example.org[one, [.hl]#two#]`): an attribute-list probe reading the
@@ -449,7 +552,7 @@ pub(super) fn inline_link_level<'src>(
 }
 
 /// For each of a level's nodes, whether it lies inside the bracketed display
-/// text of an [`INLINE_LINK`] match at that level — read before the level's
+/// text of an [`InlineLinks`] match at that level — read before the level's
 /// spans are descended into, so that a span there can skip the auto-link pass
 /// (see `apply_macro_families`'s own doc comment).
 ///
@@ -485,8 +588,10 @@ pub(super) fn nodes_inside_inline_link_text(
     let (s, pieces) = build_match_string(nodes, masked);
     let (s, pieces) = ctx.shift(s, pieces);
 
-    for whole in INLINE_LINK.find_iter(&s) {
-        let Some(text) = link_groups(whole.as_str(), whole.start()).attrlist else {
+    for whole in InlineLinks::new(&s) {
+        let m = s.get(whole.clone()).unwrap_or_default();
+
+        let Some(text) = link_groups(m, whole.start).attrlist else {
             continue;
         };
 
@@ -534,7 +639,7 @@ impl<'t> GroupSpan<'t> {
     }
 }
 
-/// The branch-agnostic reading of one [`INLINE_LINK`] match, derived from the
+/// The branch-agnostic reading of one [`InlineLinks`] match, derived from the
 /// span by [`link_groups`] — the shape the retired `NormalizedCaps` view
 /// resolved out of the capture engine, without the capture engine. Exactly one
 /// of `target`(+ `attrlist`), `angle_url`, and `bare` is `Some`, except that
@@ -571,10 +676,9 @@ struct LinkGroups<'t> {
 const LINK_ANGLE_OPEN: usize = "&lt;".len();
 const LINK_ANGLE_CLOSE: usize = "&gt;".len();
 
-/// Decomposes one [`INLINE_LINK`] match — `m`, the engine-reported span
-/// starting at `start` — into its groups, replacing the capture-engine
-/// resolution ([`find_inline_link_matches`] searches bounds-only). Every
-/// group is determined by the span:
+/// Decomposes one [`InlineLinks`] match — `m`, the matched span
+/// starting at `start` — into its groups. Every group is determined by the
+/// span:
 ///
 /// - The **branch** is the span's opening bytes: `&lt;` (optionally escaped)
 ///   opens the ANGLE branch and `link:` the LINK-MACRO branch — neither is a
@@ -699,10 +803,8 @@ fn find_inline_link_matches<'src>(
 ) -> Vec<MacroMatch<'src>> {
     let mut matches = Vec::new();
 
-    for whole in INLINE_LINK.find_iter(s) {
-        let full = whole.range();
-
-        let n = link_groups(whole.as_str(), full.start);
+    for full in InlineLinks::new(s) {
+        let n = link_groups(s.get(full.clone()).unwrap_or_default(), full.start);
 
         // The `link:` URL macro form is left to `link_macro_level`, which folds
         // the identical node.
@@ -724,7 +826,7 @@ fn find_inline_link_matches<'src>(
     matches
 }
 
-/// Builds one [`MacroMatch`] for a verbatim [`INLINE_LINK`] match: a
+/// Builds one [`MacroMatch`] for a verbatim [`InlineLinks`] match: a
 /// [`Ref`](InlineNode::Ref) link node (with the boundary prefix kept before it
 /// and any stripped trailing punctuation kept after it), or an
 /// [`Unescape`](MacroMatchKind::Unescape) for an escaped scheme. Returns `None`
@@ -1151,7 +1253,7 @@ fn build_inline_link_node<'src>(
 }
 
 /// Builds one [`MacroMatch`] for an angle-bracketed URL (`<https://example.org>`
-/// — [`INLINE_LINK`]'s ANGLE branch with no `[…]`), mirroring
+/// — [`InlineLinks`]'s ANGLE branch with no `[…]`), mirroring
 /// `InlineLinkReplacer`'s own angle path exactly. That path differs from the
 /// general one in three ways, each reproduced here:
 ///
@@ -1298,7 +1400,7 @@ fn build_angle_link_node<'src>(
 /// The display text for a bare link, dropping the URI scheme under
 /// `hide-uri-scheme` via the shared [`URI_SNIFF`] strip.
 /// Neither of the two callers can be left with nothing by the strip:
-/// [`INLINE_LINK`]'s bare branch rejects a bare scheme with no body upstream,
+/// [`InlineLinks`]'s bare branch rejects a bare scheme with no body upstream,
 /// and its ANGLE branch's `<url>` alternative requires at least one character
 /// between the delimiters — so, unlike a bare `link:`/`mailto:` macro, this
 /// does *not* fall back to the whole target.
@@ -1326,7 +1428,7 @@ fn hide_uri_scheme_text(target: &str, parser: &Parser) -> String {
 ///
 /// **Auto-links and formal-URL links** (`https://example.org`,
 /// `https://example.org[text]`) are matched by a *different* pattern
-/// ([`INLINE_LINK`], with its bare-URL trailing-punctuation handling) in
+/// ([`InlineLinks`], with its bare-URL trailing-punctuation handling) in
 /// their own pass, [`inline_link_level`].
 ///
 /// A [`synthesized`](Piece::synthesized) run is admitted throughout, the
@@ -2261,7 +2363,7 @@ fn text_attrlist<'src>(
 ///   whose markup exists only at fold time cannot reproduce that decision, so
 ///   the address is left literal rather than recognized into a link matching
 ///   the rendered markup would not build. The sibling auto-link family reaches the same
-///   outcome structurally — [`INLINE_LINK`]'s own boundary-prefix group is
+///   outcome structurally — [`InlineLinks`]'s own boundary-prefix group is
 ///   *required*, so a placeholder simply fails its match
 ///   (`**bold**https://example.org` is already deferred for exactly this
 ///   reason, independently of this pass). The deferral is deliberately
@@ -2394,7 +2496,7 @@ fn find_email_matches<'src>(
         // build a link a markup-based reading would not, so this defers
         // instead — leaving the address as literal text, never a wrong
         // node, exactly as the sibling auto-link family already behaves
-        // for the same input ([`INLINE_LINK`]'s own boundary-prefix
+        // for the same input ([`InlineLinks`]'s own boundary-prefix
         // group is *required*, so a placeholder simply fails
         // its match). See [`email_level`]'s own scope note.
         if s.get(..full.start)
@@ -2503,7 +2605,7 @@ fn build_email_node<'src>(
 /// The registration order follows Asciidoctor's own substitution passes,
 /// which run whole-string over the content one family at a time: auto-links
 /// and formal-URL
-/// links (`INLINE_LINK`'s non-angle branch) register first, then
+/// links (`InlineLinks`'s non-angle branch) register first, then
 /// `link:`/`mailto:` macros (`INLINE_LINK_MACRO`) as a
 /// *second*, later pass, then a bare address
 /// (`INLINE_EMAIL`) as a *third* — exactly the order [`inline_link_level`],
@@ -3447,6 +3549,53 @@ mod tests {
         }
     }
 
+    /// All that [`InlineLinks`](super::InlineLinks) matches, as one pattern.
+    ///
+    /// Ruby Asciidoctor's `InlineLinkRx` allows the `url&gt;` form only after a
+    /// `&lt;`, with a back-reference. The `regex` crate has none, so the
+    /// pattern is split into parallel branches: the ANGLE branch requires the
+    /// `&lt;` and allows that form, and the NON-ANGLE branch does neither.
+    static INLINE_LINK: std::sync::LazyLock<regex::Regex> = std::sync::LazyLock::new(|| {
+        #[allow(clippy::unwrap_used)]
+        regex::Regex::new(
+            r#"(?msx)
+            (?:
+                #### ANGLE branch: prefix is `&lt;`, keeping the `&gt;` alternative.
+                ( \\?&lt; )                                       # group 1: prefix
+                ( \\? (?: https? | file | ftp | irc ):// )        # group 2: scheme
+                (?:
+                    ( [^\s\[\]]+ )                                # group 3: target
+                    \[ ( | .*?[^\\] ) \]                          # group 4: attrlist
+                  | ( [^\s]+? ) &gt;                              # group 5: URL inside <>
+                  | ( [^\s\[\]<]* ( [^\s,.?!\[\]<\)] ) )          # group 6: bare link,
+                                                                  # group 7: trailing char
+                )
+              |
+                #### LINK-MACRO branch: a `link:` prefix, which REQUIRES a trailing
+                #### `[…]`. Because this branch has no bare-link alternative, a
+                #### `link:` followed by a URL but no brackets does not match at all
+                #### (it is left as literal text), so it can never reach the
+                #### invalid-macro-syntax path in the replacer.
+                ( link: )                                         # group 8: prefix
+                ( \\? (?: https? | file | ftp | irc ):// )        # group 9: scheme
+                ( [^\s\[\]]+ )                                    # group 10: target
+                \[ ( | .*?[^\\] ) \]                              # group 11: attrlist
+              |
+                #### NON-ANGLE branch: no `&gt;` alternative (unreachable without `&lt;`).
+                ( ^ | [\ \t\p{Zs}] | [>\(\)\[\];"'] )             # group 12: prefix
+                ( \\? (?: https? | file | ftp | irc ):// )        # group 13: scheme
+                (?:
+                    ( [^\s\[\]]+ )                                # group 14: target
+                    \[ ( | .*?[^\\] ) \]                          # group 15: attrlist
+                  | ( [^\s\[\]<]* ( [^\s,.?!\[\]<\)] ) )          # group 16: bare link,
+                                                                  # group 17: trailing char
+                )
+            )
+        "#,
+        )
+        .unwrap()
+    });
+
     #[test]
     fn link_groups_match_the_capture_engine() {
         // `link_groups` derives INLINE_LINK's branch-agnostic groups from
@@ -3458,7 +3607,7 @@ mod tests {
         // alternative, escapes of the prefix and of the scheme, empty and
         // escaped-bracket attrlists, multibyte prefixes and URLs, trailing
         // punctuation, and multi-match haystacks.
-        use super::{GroupSpan, INLINE_LINK, link_groups};
+        use super::{GroupSpan, link_groups};
 
         fn span(m: Option<regex::Match<'_>>) -> Option<GroupSpan<'_>> {
             m.map(|m| GroupSpan {
@@ -3568,6 +3717,53 @@ mod tests {
 
             assert!(any, "corpus haystack {haystack:?} produced no match");
         }
+    }
+
+    #[test]
+    fn inline_links_match_the_pattern() {
+        // [`InlineLinks`] reads by hand what [`INLINE_LINK`] says as a pattern,
+        // so the two must find the same links in any string. These strings are
+        // put together at random from the pieces that either of them tells
+        // apart, with the same seed each time.
+        const PARTS: [&str; 28] = [
+            "https://", "http://", "file://", "ftp://", "irc://", "link:", "&lt;", "&gt;", "<",
+            ">", "[", "]", "[", "]", "\\", " ", "\n", "\u{a0}", "\u{85}", "a", "\u{e9}", ".", ",",
+            ")", "(", ";", "\"", ":",
+        ];
+
+        let mut state = 1u64;
+
+        let mut random = |below: usize| {
+            state = state
+                .wrapping_mul(6_364_136_223_846_793_005)
+                .wrapping_add(1);
+            (state >> 33) as usize % below
+        };
+
+        let mut links = 0;
+
+        for _ in 0..20_000 {
+            let len = 1 + random(24);
+
+            // Half of the parts are openers, so that most strings have links.
+            let s: String = (0..len)
+                .map(|_| {
+                    PARTS[if random(2) == 0 {
+                        random(8)
+                    } else {
+                        random(28)
+                    }]
+                })
+                .collect();
+
+            let expected: Vec<_> = INLINE_LINK.find_iter(&s).map(|m| m.range()).collect();
+            let found: Vec<_> = super::InlineLinks::new(&s).collect();
+
+            assert_eq!(found, expected, "links of {s:?}");
+            links += found.len();
+        }
+
+        assert!(links > 20_000, "only {links} links");
     }
     use crate::{
         HasSpan, Parser, Span,
@@ -3704,7 +3900,7 @@ mod tests {
         // fall-back to the whole target when the strip leaves nothing. Every
         // fixture is a non-`://` `link:` target, so it is routed through the
         // same `INLINE_LINK_MACRO` the builder uses (a `://` target is
-        // `INLINE_LINK`'s territory).
+        // `InlineLinks`'s territory).
         use crate::parser::ModificationContext;
 
         let parser = Parser::default().with_intrinsic_attribute_bool(
@@ -4742,7 +4938,7 @@ mod tests {
         // The `URI_SNIFF` strip that shortens a bare link's shown text needs
         // no masked-bytes reading of its own here, unlike the
         // `link:`/`mailto:` family's (`hide_uri_scheme_reads_the_target_as_
-        // matched_over_a_passthrough`): [`INLINE_LINK`] requires a **literal**
+        // matched_over_a_passthrough`): [`InlineLinks`] requires a **literal**
         // scheme, so the same bytes stand at the front of the masked and the
         // restored spellings alike and the `^`-anchored strip covers exactly
         // them either way — leaving the offset a valid cut in the match
@@ -4860,7 +5056,7 @@ mod tests {
         // at fold time, still keeps its own boundary
         // (`a_formal_url_target_over_a_rendered_span_is_a_documented_divergence`).
         //
-        // Recognition needs no widening here: [`INLINE_LINK`]'s three URL
+        // Recognition needs no widening here: [`InlineLinks`]'s three URL
         // classes admit the placeholder the same way they would admit the
         // restored bytes, and both pre-restore decisions — rejecting a quoted
         // URL, stripping a bare one's trailing punctuation — read the
@@ -5454,7 +5650,7 @@ mod tests {
 
     #[test]
     fn an_auto_link_at_a_spans_own_edge_reads_that_spans_boundary_characters() {
-        // `INLINE_LINK`'s non-angle branch requires a boundary prefix
+        // `InlineLinks`'s non-angle branch requires a boundary prefix
         // (`( ^ | [\ \t\p{Zs}] | [>\(\)\[\];"'] )`), which inside a span would
         // be read out of that span's own rendered markup. Every
         // shape a [`LevelContext`](super::super::quotes::LevelContext) can
@@ -5541,7 +5737,7 @@ mod tests {
 
     #[test]
     fn fold_matches_the_string_pipeline_through_angle_bracketed_links() {
-        // The differential corpus for `INLINE_LINK`'s ANGLE branch, whose
+        // The differential corpus for `InlineLinks`'s ANGLE branch, whose
         // `&lt;`/`&gt;` delimiters are escaped `CharRef`s by the time macros
         // run — so these fixtures are exactly the ones the whole-match verbatim
         // gate used to defer (see `build_inline_link_node`'s own note). Each is
@@ -5941,7 +6137,7 @@ mod tests {
         // tree's is the well-formed one, exactly as the quotes step's own
         // crossed-delimiter divergence is.
         for source in [
-            // A `]` inside the span would end `INLINE_LINK`'s own lazy text
+            // A `]` inside the span would end `InlineLinks`'s own lazy text
             // capture early if matched over the rendered markup, but not
             // here.
             "https://example.org[a *b ] c* d]",
@@ -7118,7 +7314,7 @@ mod tests {
     #[test]
     fn an_auto_link_abutting_a_rendered_span_reads_that_spans_own_markup() {
         // The mirror image of the boundary above, in the sibling auto-link
-        // family, which predates the e-mail pass: `INLINE_LINK`'s own
+        // family, which predates the e-mail pass: `InlineLinks`'s own
         // boundary-prefix group *requires* one of `^`, a blank, or
         // `[>()\[\];"\']`. Matching over the rendered markup would read
         // `</strong>`'s own `>`
@@ -7932,7 +8128,7 @@ mod tests {
         // two sides read *different* text — latent while every link family
         // deferred inside a synthesized run, but live now that they no longer
         // do (a `{sp}` before a bare URL leaves the golden a `}` boundary
-        // character, which `INLINE_LINK` rejects, while the builder sees the
+        // character, which `InlineLinks` rejects, while the builder sees the
         // expanded space and links it).
         let fixtures = [
             ("link:index.html[Docs]", r#"["index.html"]"#),
@@ -8364,7 +8560,7 @@ mod tests {
 
     #[test]
     fn a_url_inside_a_span_in_an_auto_links_text_is_not_linked_again() {
-        // The enclosing `INLINE_LINK` match consumes its whole display text in
+        // The enclosing `InlineLinks` match consumes its whole display text in
         // Asciidoctor, so a URL inside a span there is not auto-linked a
         // second time (no `<a>` nested in an `<a>`). A link the pattern does
         // *not* consume — a `link:` macro with a non-URL target, or a cross
