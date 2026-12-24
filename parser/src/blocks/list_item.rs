@@ -1835,7 +1835,7 @@ fn ends_in_term_line(source: Span<'_>, parser: &Parser) -> bool {
 }
 
 /// Reports whether `line` opens a delimited block (or a table).
-fn starts_delimited_block(line: &Span<'_>) -> bool {
+pub(crate) fn starts_delimited_block(line: &Span<'_>) -> bool {
     RawDelimitedBlock::is_valid_delimiter(line)
         || CompoundDelimitedBlock::is_valid_delimiter(line)
         || TableBlock::is_table_delimiter(line)
