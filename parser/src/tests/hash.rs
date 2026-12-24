@@ -23,11 +23,18 @@ fn span_is_hashable() {
 fn warning_type_buckets_by_variant() {
     let mut counts: HashMap<WarningKind, usize> = HashMap::new();
 
-    *counts.entry(WarningKind::EmptyAttributeValue).or_default() += 1;
-    *counts.entry(WarningKind::EmptyAttributeValue).or_default() += 1;
+    *counts
+        .entry(WarningKind::AttributeValueMissingTerminatingQuote)
+        .or_default() += 1;
+    *counts
+        .entry(WarningKind::AttributeValueMissingTerminatingQuote)
+        .or_default() += 1;
     *counts.entry(WarningKind::EmptyShorthandName).or_default() += 1;
 
-    assert_eq!(counts[&WarningKind::EmptyAttributeValue], 2);
+    assert_eq!(
+        counts[&WarningKind::AttributeValueMissingTerminatingQuote],
+        2
+    );
     assert_eq!(counts[&WarningKind::EmptyShorthandName], 1);
 }
 

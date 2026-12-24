@@ -488,25 +488,12 @@ impl<'src> Header<'src> {
 
                 source = line_mi.after;
             } else if title.is_some() && author_line.is_none() {
-                // An attribute that a header entry above has already assigned
-                // (and not unset again) is not reassigned from the author
-                // line, as in Asciidoctor (`unless doc_attrs.key? key`).
-                let parsed = AuthorLine::parse_keeping(line, parser, |name| {
-                    assigned_by_entry(&attributes, name)
-                });
-
-                let line_authors: Vec<Author> = parsed.authors().cloned().collect();
-
-                if !line_authors.is_empty() {
-                    set_author_metadata_with(&line_authors, |name, value, raw| {
-                        if !assigned_by_entry(&attributes, &name) {
-                            let text = AuthorAttributeText::from_author_line(value, raw);
-                            author_texts.insert(name, text);
-                        }
-                    });
-                }
-
-                author_line = Some(parsed);
+                // An attribute that a header entry above or the API has
+                // already set is not reassigned from the author line.
+                author_line = Some(AuthorLine::parse_with(line, parser, |name, value, raw| {
+                    let text = AuthorAttributeText::from_author_line(value, raw);
+                    author_texts.insert(name.to_owned(), text);
+                }));
 
                 implicit = ImplicitAuthorValues {
                     author: attribute_text(parser, "author"),
@@ -526,10 +513,8 @@ impl<'src> Header<'src> {
                 // header and begins the body.
                 //
                 // Like the author line, the revision line leaves alone what
-                // an entry above it has assigned.
-                revision_line = Some(RevisionLine::parse(line, parser, |name| {
-                    assigned_by_entry(&attributes, name)
-                }));
+                // an entry above it or the API has set.
+                revision_line = Some(RevisionLine::parse(line, parser));
 
                 source = line_mi.after;
             } else {
@@ -610,7 +595,7 @@ impl<'src> Header<'src> {
         // assigns before the header does, so a reference to it above the
         // author line, or anywhere in a header without one, is unresolved.
         // An author line assigns it as it is read (see
-        // [`AuthorLine::parse_keeping`]); otherwise it is assigned here,
+        // [`AuthorLine::parse_with`]); otherwise it is assigned here,
         // `0` included, as Asciidoctor does at the end of the header
         // (`Parser.parse_header_metadata` and `parse_document_header`). That
         // also replaces any value an entry gave it.
@@ -2303,19 +2288,6 @@ fn authors_from_authors_attribute(
     } else {
         Some(authors)
     }
-}
-
-/// Returns `true` when the last of the header attribute entries `attributes`
-/// to name the attribute `name` assigns it, rather than unsets it.
-///
-/// `name` is the name the attribute is stored under, which is also how an
-/// entry names it: `:Rev Number:` is an entry for `revnumber`.
-fn assigned_by_entry(attributes: &[Attribute<'_>], name: &str) -> bool {
-    attributes
-        .iter()
-        .rev()
-        .find(|attr| remap_attr_name(attr.name().data()) == name)
-        .is_some_and(|attr| attr.value() != &InterpretedValue::Unset)
 }
 
 /// Returns where the header writes the title that its `doctitle` attribute

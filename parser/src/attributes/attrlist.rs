@@ -414,11 +414,11 @@ impl<'src> Attrlist<'src> {
                     after = comma.after.take_whitespace().after;
 
                     if after.starts_with(',') {
-                        warnings.push(Warning::new(source, WarningKind::EmptyAttributeValue));
-
                         // Consume the blank slot between consecutive commas
-                        // here, advancing the position
-                        // counter past it.
+                        // here, advancing the position counter past it. As in
+                        // Asciidoctor, this is not reported: a blank slot is
+                        // how an author reaches a later positional attribute
+                        // (`[quote,,Title of the work]`).
                         entry_number += 1;
                         blank_positions.push(entry_number);
                         after = after.discard(1);
@@ -3648,8 +3648,7 @@ mod tests {
             assert_eq!(attrlist.named_attribute("c").unwrap().value(), "é");
             assert_eq!(attrlist.attributes().count(), 4);
 
-            let kinds: Vec<_> = maw.warnings.iter().map(|w| w.kind.clone()).collect();
-            assert_eq!(kinds, vec![WarningKind::EmptyAttributeValue]);
+            assert!(maw.warnings.is_empty());
         }
     }
 
@@ -5126,7 +5125,7 @@ mod tests {
     }
 
     #[test]
-    fn err_double_comma() {
+    fn double_comma() {
         let p = Parser::default();
 
         let maw = crate::attributes::Attrlist::parse(
@@ -5177,18 +5176,41 @@ mod tests {
             }
         );
 
-        assert_eq!(
-            maw.warnings,
-            vec![Warning {
-                location: Span {
-                    data: "alt=Sunset,width=300,,height=400",
-                    line: 1,
-                    col: 1,
-                    offset: 0,
-                },
-                kind: WarningKind::EmptyAttributeValue,
-            }]
-        );
+        assert!(maw.warnings.is_empty());
+    }
+
+    #[test]
+    fn blank_positional_is_not_reported() {
+        // A blank slot is how a later positional attribute is reached. As in
+        // Asciidoctor, no form of one draws a warning, and the entries after
+        // it keep their positions.
+        for (source, position, value) in [
+            ("[quote,,Only a citetitle]", 3, "Only a citetitle"),
+            ("[verse,,Title]", 3, "Title"),
+            ("[source,,linenums]", 3, "linenums"),
+            ("[quote,,,x]", 4, "x"),
+            ("[,,x]", 3, "x"),
+            ("[,ruby]", 2, "ruby"),
+            ("[quote,Who,]", 2, "Who"),
+        ] {
+            let text = format!("{source}\nText.\n");
+            let doc = Parser::default().parse(&text);
+
+            assert_eq!(doc.warnings().count(), 0, "{source}");
+
+            let block = doc.child_blocks().next().unwrap();
+
+            assert_eq!(
+                block
+                    .attrlist()
+                    .unwrap()
+                    .nth_attribute(position)
+                    .unwrap()
+                    .value(),
+                value,
+                "{source}"
+            );
+        }
     }
 
     #[test]
