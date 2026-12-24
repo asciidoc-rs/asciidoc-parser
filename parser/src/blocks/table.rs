@@ -6,8 +6,8 @@ use crate::{
     HasSpan, Parser, Span,
     attributes::Attrlist,
     blocks::{
-        Block, ChildBlocks, CommonMetadata, ContentModel, IsBlock, IsBlockSealed, SectionNumber,
-        SectionType,
+        Block, ChildBlocks, CommonMetadata, ContentModel, IsBlock, IsBlockSealed, Preamble,
+        SectionNumber, SectionType,
         caption::assign_block_caption,
         metadata::BlockMetadata,
         parse_utils::{normalize_line_endings, parse_blocks_until},
@@ -2510,6 +2510,11 @@ fn parse_asciidoc_cell_body<'src>(
     // numbered `1`, not `1.1`.
     let saved_section_number = std::mem::take(&mut parser.enclosing_section_number);
 
+    // The enclosing document's choice to show its title does not apply to the
+    // cell's title. This follows the preprocessing of the cell's first line,
+    // for which Asciidoctor uses the enclosing document's attributes.
+    parser.reset_title_visibility();
+
     let header = Header::parse(content, parser);
     let body = header.item.after;
     warnings.extend(header.warnings);
@@ -2518,6 +2523,7 @@ fn parse_asciidoc_cell_body<'src>(
     // As at the top level, the `title` attribute does not outlive the header.
     parser.remove_title_attribute();
 
+    let is_book = parser.attribute_value("doctype").as_str() == Some("book");
     let mut maw = parse_blocks_until(body, |_, _| false, parser);
 
     parser.enclosing_special_section_numbered = previous_special_section_numbered;
@@ -2543,11 +2549,13 @@ fn parse_asciidoc_cell_body<'src>(
         InterpretedValue::Value(v) if v == "inline"
     );
 
+    // Whether it is shown or not, a title makes the content above the first
+    // section a preamble, as at the top level (see `Preamble::split_from`).
+    let has_title = header.title().is_some();
+
     // An AsciiDoc table cell's inner document is embedded output (like
-    // `convert_string_to_embedded`), so its doctitle defaults to hidden when
-    // neither `showtitle` nor `notitle` is set — matching Asciidoctor, which
-    // renders a nested cell document without an `<h1>` unless `showtitle` is
-    // enabled.
+    // `convert_string_to_embedded`), so its doctitle is hidden unless the cell
+    // itself enables `showtitle` (see `Parser::reset_title_visibility`).
     //
     // A shown title is kept as it was parsed, so that its cross-references
     // are resolved with the rest of the cell's content.
@@ -2587,7 +2595,12 @@ fn parse_asciidoc_cell_body<'src>(
         .map(Block::DocumentAttribute)
         .collect();
 
-    blocks.extend(maw.item.item);
+    blocks.extend(Preamble::split_from(
+        maw.item.item,
+        body,
+        has_title,
+        is_book,
+    ));
 
     CellDocument {
         title,
@@ -2761,7 +2774,10 @@ impl<'src> TableCell<'src> {
                 start.checked_sub(trimmed.byte_offset() - raw.content.byte_offset())
                 && skipped > 0
             {
-                trimmed = trimmed.slice_from(skipped..);
+                // An empty cell has less text than was skipped: its span
+                // was trimmed to the comment line, whose removal leaves
+                // nothing but the whitespace around it.
+                trimmed = trimmed.slice_from(skipped.min(trimmed.data().len())..);
             }
         }
 
@@ -3787,11 +3803,13 @@ fn scan_cells(data: &str, separator: &str) -> (Vec<ScannedCell>, Option<Range<us
 ///
 /// * The factor and span/duplication operator are an optional count (e.g. `2`,
 ///   `2.3`, `.3`) that, when present, must be followed by `+` (span) or `*`
-///   (duplication). For a span the factor is interpreted as the cell's colspan
-///   and rowspan (a missing column or row count defaults to 1). For a
-///   duplication the column part of the factor is the duplication count — the
-///   number of consecutive cells the content is cloned into — and any row part
-///   is ignored; a duplicated cell keeps a colspan and rowspan of 1.
+///   (duplication). Neither operator is valid without a count, so the ` +` that
+///   ends the text in `|a +|b` is a hard line break. For a span the factor is
+///   interpreted as the cell's colspan and rowspan (a missing column or row
+///   count defaults to 1). For a duplication the column part of the factor is
+///   the duplication count — the number of consecutive cells the content is
+///   cloned into — and any row part is ignored; a duplicated cell keeps a
+///   colspan and rowspan of 1.
 /// * The horizontal alignment operator is `<`, `>`, or `^`.
 /// * The vertical alignment operator is a dot followed by `<`, `>`, or `^`.
 /// * The style operator is a single lowercase letter in the last position. A
@@ -3806,10 +3824,10 @@ fn parse_cell_spec(token: &str) -> Option<CellSpec> {
 
     // Optional span/duplication: an optional span factor followed by `+` (span)
     // or `*` (duplication). The factor is a column count, an optional dot, and
-    // an optional row count (`<n>`, `.<n>`, or `<n>.<n>`). The factor is
-    // committed only when the operator that must follow it is present;
-    // otherwise the leading digits remain and the token fails the
-    // full-consumption check below.
+    // an optional row count (`<n>`, `.<n>`, or `<n>.<n>`). The factor and its
+    // operator are committed only together, and only when the factor has a
+    // digit; otherwise they remain and the token fails the full-consumption
+    // check below.
     let mut colspan = 1;
     let mut rowspan = 1;
     let mut repeat = 1;
@@ -3834,7 +3852,9 @@ fn parse_cell_spec(token: &str) -> Option<CellSpec> {
     }
 
     let row_end = j;
-    match b.get(j).copied() {
+    let has_factor = col_end > col_start || row_end > row_start;
+
+    match b.get(j).copied().filter(|_| has_factor) {
         // Span: the factor is interpreted as a colspan and rowspan. A missing
         // column or row count defaults to 1, so `2+` spans two columns, `.3+`
         // spans three rows, and `2.3+` spans a 2x3 block.
@@ -3857,9 +3877,9 @@ fn parse_cell_spec(token: &str) -> Option<CellSpec> {
         // Duplication: the factor is interpreted as a duplication count, so the
         // cell's content and properties are cloned into `<n>` consecutive
         // cells. Only the column part of the factor is the count; any row part
-        // (`<n>.`) is ignored, matching Asciidoctor. A missing column count
-        // defaults to 1. Unlike a span, a duplication leaves `colspan` and
-        // `rowspan` at 1: each clone is an ordinary single-slot cell.
+        // (`<n>.<n>`) is ignored, matching Asciidoctor. A missing column count
+        // (`.<n>`) defaults to 1. Unlike a span, a duplication leaves `colspan`
+        // and `rowspan` at 1: each clone is an ordinary single-slot cell.
         Some(b'*') => {
             let col_digits = token.get(col_start..col_end).unwrap_or_default();
             if !col_digits.is_empty() {

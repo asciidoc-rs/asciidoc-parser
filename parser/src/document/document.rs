@@ -8,8 +8,7 @@ use crate::{
     HasSpan, Parser, Span,
     attributes::Attrlist,
     blocks::{
-        Block, ContentModel, IsBlock, IsBlockSealed, Preamble, SectionType,
-        parse_utils::parse_blocks_until,
+        Block, ContentModel, IsBlock, IsBlockSealed, Preamble, parse_utils::parse_blocks_until,
     },
     content::{OwnedContent, SubstitutionGroup},
     document::{
@@ -198,6 +197,7 @@ impl Document {
             // before converting the body).
             parser.remove_title_attribute();
 
+            let is_book = parser.attribute_value("doctype").as_str() == Some("book");
             let mut maw_blocks = parse_blocks_until(after_header, |_, _| false, parser);
 
             if !maw_blocks.warnings.is_empty() {
@@ -262,45 +262,12 @@ impl Document {
                 warnings.push(Warning::new(source, sw.warning));
             }
 
-            let mut blocks = maw_blocks.item.item;
-            let mut has_content_blocks = false;
-            let mut preamble_split_index: Option<usize> = None;
-
-            // Only look for preamble content if document has a title.
-            // Asciidoctor only creates a preamble when there's a document
-            // title.
-            if header.title().is_some() {
-                for (index, block) in blocks.iter().enumerate() {
-                    match block {
-                        Block::DocumentAttribute(_) => (),
-
-                        // A discrete heading is an ordinary block, not a
-                        // section: it neither ends the preamble nor, on its
-                        // own, causes one to be created (Asciidoctor keeps a
-                        // preamble only when a real section follows it).
-                        Block::Section(section)
-                            if section.section_type() != SectionType::Discrete =>
-                        {
-                            if has_content_blocks {
-                                preamble_split_index = Some(index);
-                            }
-                            break;
-                        }
-                        _ => {
-                            has_content_blocks = true;
-                        }
-                    }
-                }
-            }
-
-            if let Some(index) = preamble_split_index {
-                let mut section_blocks = blocks.split_off(index);
-
-                let preamble = Preamble::from_blocks(blocks, after_header);
-
-                section_blocks.insert(0, Block::Preamble(preamble));
-                blocks = section_blocks;
-            }
+            let blocks = Preamble::split_from(
+                maw_blocks.item.item,
+                after_header,
+                header.title().is_some(),
+                is_book,
+            );
 
             // An abstract block is not permitted as a direct child of a book
             // document without a doctitle. Asciidoctor's converter excludes
@@ -466,7 +433,7 @@ impl Document {
     /// Asciidoctor. To get that title, for the HTML `<title>` element say,
     /// read the first [`Block::Section`] among
     /// [`child_blocks`](crate::blocks::FindBlocks::child_blocks) that is not a
-    /// [discrete](SectionType::Discrete) heading.
+    /// [discrete](crate::blocks::SectionType::Discrete) heading.
     ///
     /// The title is the output of the parser's inline renderer (HTML by
     /// default; see
