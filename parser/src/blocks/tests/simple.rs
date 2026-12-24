@@ -1072,15 +1072,13 @@ fn unterminated_block_anchor() {
     );
 }
 
-// The following tests exercise the `is_section_header` function
-// (called from `parse_lines`) via full parse trees. A comment line
-// (`// ...`) sets `skipped_comment_line = true`, and the next
-// non-empty line is checked by `is_section_header`. If it looks
-// like a section header, the paragraph terminates before that line.
+// In the following tests, a line that looks (or nearly looks) like a section
+// header sits below a comment line inside a paragraph. The paragraph already
+// has text, so the line is part of that text, as in Asciidoctor
+// (asciidoc-rs/asciidoc-parser#1829).
 
 #[test]
-fn comment_then_asciidoc_level_2_header_terminates_paragraph() {
-    // Exercises `is_section_header` for `=== ` (3 equals).
+fn comment_then_asciidoc_level_2_header_does_not_terminate_paragraph() {
     let mut parser = Parser::default();
 
     let mi = crate::blocks::Block::parse(
@@ -1095,15 +1093,15 @@ fn comment_then_asciidoc_level_2_header_terminates_paragraph() {
         Block::Simple(SimpleBlock {
             content: Content {
                 original: Span {
-                    data: "paragraph\n// comment",
+                    data: "paragraph\n// comment\n=== Section",
                     line: 1,
                     col: 1,
                     offset: 0,
                 },
-                rendered: "paragraph",
+                rendered: "paragraph\n=== Section",
             },
             source: Span {
-                data: "paragraph\n// comment",
+                data: "paragraph\n// comment\n=== Section",
                 line: 1,
                 col: 1,
                 offset: 0,
@@ -1122,17 +1120,16 @@ fn comment_then_asciidoc_level_2_header_terminates_paragraph() {
     assert_eq!(
         mi.after,
         Span {
-            data: "=== Section\n\ncontent",
-            line: 3,
+            data: "content",
+            line: 5,
             col: 1,
-            offset: 21,
+            offset: 34,
         }
     );
 }
 
 #[test]
-fn comment_then_markdown_level_1_header_terminates_paragraph() {
-    // Exercises `is_section_header` for `## ` (2 hashes).
+fn comment_then_markdown_level_1_header_does_not_terminate_paragraph() {
     let mut parser = Parser::default();
 
     let mi = crate::blocks::Block::parse(
@@ -1147,15 +1144,15 @@ fn comment_then_markdown_level_1_header_terminates_paragraph() {
         Block::Simple(SimpleBlock {
             content: Content {
                 original: Span {
-                    data: "paragraph\n// comment",
+                    data: "paragraph\n// comment\n## Section",
                     line: 1,
                     col: 1,
                     offset: 0,
                 },
-                rendered: "paragraph",
+                rendered: "paragraph\n## Section",
             },
             source: Span {
-                data: "paragraph\n// comment",
+                data: "paragraph\n// comment\n## Section",
                 line: 1,
                 col: 1,
                 offset: 0,
@@ -1174,17 +1171,16 @@ fn comment_then_markdown_level_1_header_terminates_paragraph() {
     assert_eq!(
         mi.after,
         Span {
-            data: "## Section\n\ncontent",
-            line: 3,
+            data: "content",
+            line: 5,
             col: 1,
-            offset: 21,
+            offset: 33,
         }
     );
 }
 
 #[test]
-fn comment_then_markdown_level_2_header_terminates_paragraph() {
-    // Exercises `is_section_header` for `### ` (3 hashes).
+fn comment_then_markdown_level_2_header_does_not_terminate_paragraph() {
     let mut parser = Parser::default();
 
     let mi = crate::blocks::Block::parse(
@@ -1199,15 +1195,15 @@ fn comment_then_markdown_level_2_header_terminates_paragraph() {
         Block::Simple(SimpleBlock {
             content: Content {
                 original: Span {
-                    data: "paragraph\n// comment",
+                    data: "paragraph\n// comment\n### Section",
                     line: 1,
                     col: 1,
                     offset: 0,
                 },
-                rendered: "paragraph",
+                rendered: "paragraph\n<mark>#</mark> Section",
             },
             source: Span {
-                data: "paragraph\n// comment",
+                data: "paragraph\n// comment\n### Section",
                 line: 1,
                 col: 1,
                 offset: 0,
@@ -1226,17 +1222,16 @@ fn comment_then_markdown_level_2_header_terminates_paragraph() {
     assert_eq!(
         mi.after,
         Span {
-            data: "### Section\n\ncontent",
-            line: 3,
+            data: "content",
+            line: 5,
             col: 1,
-            offset: 21,
+            offset: 34,
         }
     );
 }
 
 #[test]
 fn comment_then_equals_without_space_does_not_terminate_paragraph() {
-    // Exercises the `false` return from `is_section_header` when
     // `==` is not followed by a space.
     let mut parser = Parser::default();
 
@@ -1289,7 +1284,6 @@ fn comment_then_equals_without_space_does_not_terminate_paragraph() {
 
 #[test]
 fn comment_then_hashes_without_space_does_not_terminate_paragraph() {
-    // Exercises the `false` return from `is_section_header` when
     // `##` is not followed by a space.
     let mut parser = Parser::default();
 
@@ -3210,13 +3204,16 @@ mod continuation_verbatim_paragraph_list_boundary {
     //! A `[source]`, `[listing]`, or `[literal]` paragraph attached to a list
     //! item by a `+` continuation ends at a flush-left sibling list marker,
     //! because the list item ends there (asciidoc-rs/asciidoc-parser#1570).
+    //! So does one directly below the item's text, with no continuation
+    //! (asciidoc-rs/asciidoc-parser#1827).
     //! Expected values were checked against Asciidoctor 2.0.26.
 
     use pretty_assertions_sorted::assert_eq;
 
     use crate::{
-        Parser,
+        HasSpan, Parser,
         blocks::{Block, FindBlocks, SimpleBlockStyle},
+        tests::prelude::rendered_paragraphs,
     };
 
     /// One simple block inside a list item: its style and rendered content.
@@ -3326,5 +3323,132 @@ mod continuation_verbatim_paragraph_list_boundary {
                 vec![p("b")],
             ]
         );
+    }
+
+    #[test]
+    fn directly_below_text_stops_at_sibling() {
+        for (attrlist, style) in [
+            ("source,sh", SimpleBlockStyle::Source),
+            ("listing", SimpleBlockStyle::Listing),
+            ("literal", SimpleBlockStyle::Literal),
+        ] {
+            for (first, second) in [("* ", "* "), (". ", ". ")] {
+                assert_eq!(
+                    list_items(&format!("{first}a\n[{attrlist}]\nx\ny\n{second}b")),
+                    vec![vec![p("a"), styled(style, "x\ny")], vec![p("b")]],
+                    "[{attrlist}] below {first:?}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn directly_below_callout_text_stops_at_sibling() {
+        let doc = Parser::default().parse("----\nx <1>\ny <2>\n----\n<1> a\n[source]\nz\n<2> b");
+        assert_eq!(doc.warnings().count(), 0);
+
+        // The callout list's items: the first holds `a` and the source
+        // paragraph.
+        assert_eq!(rendered_paragraphs(&doc), ["a", "z", "b"]);
+    }
+
+    #[test]
+    fn verse_directly_below_text_stops_at_sibling() {
+        let doc = Parser::default().parse("* a\n[verse]\nx\ny\n* b");
+        assert_eq!(doc.warnings().count(), 0);
+
+        let blocks: Vec<_> = doc.child_blocks().collect();
+        let [Block::List(list)] = blocks.as_slice() else {
+            panic!("expected a list, got {blocks:?}");
+        };
+        assert_eq!(list.child_blocks().count(), 2);
+
+        let verse = list.child_blocks().next().unwrap();
+        let verse = verse.child_blocks().nth(1).unwrap();
+        assert_eq!(verse.span().data(), "[verse]\nx\ny");
+    }
+
+    #[test]
+    fn directly_below_text_indented_stops_at_sibling() {
+        // Unlike indented content attached by a continuation, this is not read
+        // as one literal run.
+        assert_eq!(
+            list_items("* a\n[source]\n  x\n* b"),
+            vec![
+                vec![p("a"), styled(SimpleBlockStyle::Source, "  x")],
+                vec![p("b")],
+            ]
+        );
+    }
+
+    #[test]
+    fn directly_below_text_keeps_deeper_marker() {
+        assert_eq!(
+            list_items("* a\n[source]\nx\n** b\n* c"),
+            vec![
+                vec![p("a"), styled(SimpleBlockStyle::Source, "x\n** b")],
+                vec![p("c")],
+            ]
+        );
+    }
+}
+
+mod section_title_below_comment_line {
+    //! A comment line in or above a paragraph does not let a later line that
+    //! looks like a section title end the paragraph, but a title directly below
+    //! the comment line still starts a section
+    //! (asciidoc-rs/asciidoc-parser#1829).
+
+    use crate::{blocks::IsBlock, tests::prelude::*, warnings::WarningKind};
+
+    /// The context of each top-level block of `source`.
+    fn contexts(source: &str) -> Vec<String> {
+        Parser::default()
+            .parse(source)
+            .child_blocks()
+            .map(|block| block.resolved_context().to_string())
+            .collect()
+    }
+
+    #[test]
+    fn title_below_text_is_text() {
+        for marker in ["=", "==", "===", "#", "##"] {
+            for (above, expected) in [
+                ("// c\nsecond", "second"),
+                ("second\n// c", "second"),
+                ("second\n// c\nmore", "second\nmore"),
+            ] {
+                let source = format!("first\n\n{above}\n{marker} Not a title\nlast");
+
+                assert_eq!(
+                    rendered_paragraphs(&Parser::default().parse(&source)),
+                    ["first", &format!("{expected}\n{marker} Not a title\nlast")],
+                    "{source:?}"
+                );
+                assert_eq!(contexts(&source), ["paragraph", "paragraph"], "{source:?}");
+            }
+        }
+    }
+
+    #[test]
+    fn title_directly_below_comment_starts_a_section() {
+        for title in ["= T", "# T", "== T", "## T"] {
+            assert_eq!(
+                contexts(&format!("first\n\n// c\n// d\n{title}\n\nlast")),
+                ["paragraph", "section"],
+                "{title:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn level_0_title_below_comment_applies_attribute_entry() {
+        let doc = Parser::default()
+            .parse("first\n\n// c\n= Level Zero\n:hardbreaks-option:\n\nred,\nblue.");
+
+        assert_eq!(rendered_paragraphs(&doc), ["first", "red,<br>\nblue."]);
+
+        let warnings: Vec<_> = doc.warnings().map(|warning| &warning.kind).collect();
+        assert_eq!(warnings, [&WarningKind::Level0SectionHeadingNotSupported]);
     }
 }
