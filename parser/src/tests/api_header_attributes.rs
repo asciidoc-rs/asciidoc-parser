@@ -5,7 +5,7 @@
 
 use crate::{
     Document, Parser,
-    blocks::{FindBlocks, IsBlock},
+    blocks::{Block, FindBlocks, IsBlock, TableCellContent},
     parser::ModificationContext,
 };
 
@@ -181,20 +181,47 @@ fn header_lines_supply_an_attribute_that_the_api_unset() {
     assert_eq!(last_text(&doc), "1.0");
 }
 
-#[test]
-fn header_lines_in_a_table_cell_leave_the_api_value_alone() {
-    let header = "|===\na|\n= Cell\nDoc Writer\nv1.0, 2020-01-01\n\n";
-    let text = "{author}/{revnumber}/{revdate}\n|===";
+/// The text of the paragraph in the one cell of the document's table.
+fn cell_text(doc: &Document) -> String {
+    let table = doc
+        .descendant_blocks()
+        .find_map(|block| match block {
+            Block::Table(table) => Some(table),
+            _ => None,
+        })
+        .unwrap();
 
-    // The paragraph is in the cell, so the cell's blocks are read directly.
-    let cell_text = |attributes: &[ApiAttribute<'_>]| {
-        let source = format!("{header}{text}");
-        let doc = parser_with(attributes, ModificationContext::ApiOnly).parse(&source);
-
-        format!("{doc:?}")
+    let TableCellContent::AsciiDoc(cell) = table.body_rows()[0].cells()[0].content() else {
+        panic!("expected an AsciiDoc cell");
     };
 
-    assert!(cell_text(&[]).contains("Doc Writer/1.0/2020-01-01"));
-    assert!(cell_text(&[("revnumber", Some("2"))]).contains("Doc Writer/2/2020-01-01"));
-    assert!(cell_text(&[("revnumber", None)]).contains("Doc Writer/1.0/2020-01-01"));
+    cell.blocks()[0].rendered_content().unwrap().to_owned()
+}
+
+#[test]
+fn header_lines_in_a_table_cell_leave_the_api_value_alone() {
+    let shown = |attributes: &[ApiAttribute<'_>]| {
+        cell_text(&parser_with(attributes, ModificationContext::ApiOnly).parse(
+            "|===\na|\n= Cell\nDoc Writer\nv1.0, 2020-01-01\n\n{author}/{revnumber}/{revdate}\n|===",
+        ))
+    };
+
+    assert_eq!(shown(&[]), "Doc Writer/1.0/2020-01-01");
+    assert_eq!(
+        shown(&[("revnumber", Some("2"))]),
+        "Doc Writer/2/2020-01-01"
+    );
+    assert_eq!(shown(&[("revnumber", None)]), "Doc Writer/1.0/2020-01-01");
+}
+
+#[test]
+fn separator_above_a_cell_title_leaves_an_inherited_value_alone() {
+    let shown = |entry: &str| {
+        cell_text(&Parser::default().parse(&format!(
+            "= T\n{entry}\n|===\na|\n[separator=::]\n= A\n\n{{title-separator}}\n|==="
+        )))
+    };
+
+    assert_eq!(shown(""), "::");
+    assert_eq!(shown(":title-separator: ;\n"), ";");
 }
