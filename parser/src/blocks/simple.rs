@@ -555,14 +555,17 @@ fn parse_lines<'src>(
     while let Some(line_mi) = next.take_non_empty_line() {
         let line = line_mi.item;
 
-        // If we've skipped a comment line and this is a section header, stop
-        // here so the section can be parsed as a separate block. Only
+        // If only comment lines have been read so far and this is a section
+        // header, stop here so the section can be parsed as a separate block.
+        // Once the paragraph has text, a line that looks like a section header
+        // is part of that text, with or without a comment line above it. Only
         // do this at the top level (not inside lists), indicated by
         // stop_for_list_items being false.
         if !stop_for_list_items
             && skipped_comment_line
+            && filtered_lines.is_empty()
             && style == SimpleBlockStyle::Paragraph
-            && is_section_header(line.data(), parser.level_offset())
+            && is_section_header(line.data())
         {
             break;
         }
@@ -642,15 +645,14 @@ fn parse_lines<'src>(
                 break;
             }
 
-            // A verbatim paragraph attached to a list item by a `+`
-            // continuation ends at a sibling or ancestor list marker, because
-            // the list item ends there: Asciidoctor's
-            // `read_lines_for_list_item` stops at that marker before the
-            // paragraph is read. Indented content is read as one literal run up
-            // to the next blank line, so a marker inside it is text.
+            // A verbatim paragraph inside a list item ends at a sibling or
+            // ancestor list marker, because the list item ends there:
+            // Asciidoctor's `read_lines_for_list_item` stops at that marker
+            // before the paragraph is read. Indented content attached by a `+`
+            // continuation is read as one literal run up to the next blank
+            // line, so a marker inside it is text.
             if reads_verbatim
-                && preserve_literal_indent
-                && first_line_indent == 0
+                && (!preserve_literal_indent || first_line_indent == 0)
                 && let Some(marker_mi) = ListItemMarker::parse(line, parser)
                 && parent_list_markers
                     .iter()
@@ -1337,39 +1339,22 @@ pub(crate) fn starts_block_below_description_text(
 /// swallowed a leading comment line must stop before it, letting the heading be
 /// parsed as its own section).
 ///
-/// `level_offset` is the running `leveloffset` document attribute, which folds
-/// into the heading's effective level exactly as in
-/// [`SectionBlock::parse`](crate::blocks::SectionBlock). A heading of two or
-/// more markers (`== `/`## `, effective level 1+, or clamped up to 1 under a
-/// negative offset) is always a section. A single-marker heading (`= `/`# `) is
-/// a document title rather than a section *unless* a positive offset lifts it
-/// to level 1 or beyond — mirroring the level-0 rule in
-/// [`parse_title_line`](crate::blocks::section).
-pub(crate) fn is_section_header(line: &str, level_offset: i32) -> bool {
+/// This accepts the markers that `parse_title_line` in
+/// [`section`](crate::blocks::section) accepts. That includes a single marker
+/// (`= `/`# `), which heads a level-0 section wherever it appears below the
+/// document header.
+pub(crate) fn is_section_header(line: &str) -> bool {
     // AsciiDoc `=` style or Markdown `#` style.
     let rest = if line.starts_with('=') {
         line.trim_start_matches('=')
-    } else if line.starts_with('#') {
-        line.trim_start_matches('#')
     } else {
-        return false;
+        line.trim_start_matches('#')
     };
 
     // A section marker is one to six characters followed by a blank (space or
     // tab), matching the whitespace `parse_title_line` requires after the
     // marker (`take_required_whitespace`).
-    let count = line.len() - rest.len();
-    if count == 0 || count > 6 || !rest.starts_with([' ', '\t']) {
-        return false;
-    }
-
-    // A bare `=`/`#` (syntactic level 0) heads a section only when a positive
-    // `leveloffset` promotes it to level 1 or deeper; otherwise it is a
-    // document title, not a section. Any deeper marker is always a section (a
-    // negative offset that would push it below level 1 is clamped, not
-    // rejected).
-    let syntactic_level = (count - 1) as i32;
-    syntactic_level > 0 || syntactic_level.saturating_add(level_offset) >= 1
+    (1..=6).contains(&(line.len() - rest.len())) && rest.starts_with([' ', '\t'])
 }
 
 #[cfg(test)]
@@ -1702,32 +1687,20 @@ mod tests {
         use super::super::is_section_header;
 
         #[test]
-        fn multi_marker_is_always_a_section_regardless_of_offset() {
-            // Two or more markers followed by a space are always a section, at
-            // any offset (a negative offset that would push the level below 1
-            // is clamped in `parse_title_line`, not rejected).
-            assert!(is_section_header("== Section", 0));
-            assert!(is_section_header("=== Section", 0));
-            assert!(is_section_header("## Section", 0));
-            assert!(is_section_header("== Section", -1));
-        }
-
-        #[test]
-        fn single_marker_is_a_section_only_under_positive_offset() {
-            // A bare `=`/`#` is a document title, not a section, unless a
-            // positive `leveloffset` promotes it to level 1 or beyond.
-            assert!(!is_section_header("= Title", 0));
-            assert!(!is_section_header("# Title", 0));
-            assert!(is_section_header("= Title", 1));
-            assert!(is_section_header("# Title", 1));
-            assert!(is_section_header("= Title", 2));
+        fn one_to_six_markers_are_a_section() {
+            // A single marker heads a level-0 section.
+            assert!(is_section_header("= Section"));
+            assert!(is_section_header("# Section"));
+            assert!(is_section_header("== Section"));
+            assert!(is_section_header("## Section"));
+            assert!(is_section_header("====== Section"));
         }
 
         #[test]
         fn requires_a_blank_after_the_marker() {
-            assert!(!is_section_header("==nospace", 0));
-            assert!(!is_section_header("=nospace", 1));
-            assert!(!is_section_header("##nospace", 0));
+            assert!(!is_section_header("==nospace"));
+            assert!(!is_section_header("=nospace"));
+            assert!(!is_section_header("##nospace"));
         }
 
         #[test]
@@ -1735,18 +1708,18 @@ mod tests {
             // `parse_title_line` accepts a tab (not just a space) after the
             // marker, so the lookahead must too, or a valid tab-delimited
             // heading would be swallowed as paragraph text.
-            assert!(is_section_header("==\tSection", 0));
-            assert!(is_section_header("=\tSection", 1));
-            assert!(!is_section_header("=\tSection", 0));
+            assert!(is_section_header("==\tSection"));
+            assert!(is_section_header("=\tSection"));
         }
 
         #[test]
         fn non_marker_and_over_long_marker_are_not_sections() {
-            assert!(!is_section_header("paragraph", 1));
+            assert!(!is_section_header("paragraph"));
+            assert!(!is_section_header(" indented"));
 
             // Seven markers exceed the level-5 maximum, so this is not a
             // heading.
-            assert!(!is_section_header("======= Too deep", 0));
+            assert!(!is_section_header("======= Too deep"));
         }
     }
 

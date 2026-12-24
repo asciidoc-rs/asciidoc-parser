@@ -1682,11 +1682,7 @@ fn scan_leading_metadata<'src>(
 
     match style.as_deref() {
         Some(style) if is_styled_paragraph_style(style) => None,
-        Some("discrete" | "float")
-            if is_section_header(text_line.data(), parser.level_offset()) =>
-        {
-            None
-        }
+        Some("discrete" | "float") if is_section_header(text_line.data()) => None,
         _ => Some(LeadingMetadata::FoldsText {
             metadata,
             text,

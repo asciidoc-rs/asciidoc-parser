@@ -3361,7 +3361,7 @@ fn select_by_tags(text: &str, spec: &str) -> (String, Vec<TagFilterDiagnostic>) 
         .map(|(name, _)| *name)
         .collect();
 
-    // Every tag name opened by a `tag::` directive in the file, so a requested
+    // The named tags that a `tag::` directive in the file opens, so a requested
     // tag that does appear is not reported as missing.
     let mut seen_tags: HashSet<&str> = HashSet::new();
 
@@ -3429,47 +3429,44 @@ fn select_by_tags(text: &str, spec: &str) -> (String, Vec<TagFilterDiagnostic>) 
                             select = base_select;
                         }
                     }
-                } else if let Some(idx) = tag_stack.iter().rposition(|(n, _)| n == name) {
-                    // The named region is open, but it is not the innermost
-                    // one: an inner region was left
-                    // unclosed. Report the mismatch and
-                    // close the named region (the still-open inner regions are
-                    // reported as unclosed at end of file). This matches
-                    // Asciidoctor, which removes the matched entry from the
-                    // stack while leaving the active
-                    // (innermost) region in effect.
-                    diagnostics.push(TagFilterDiagnostic::MismatchedEnd {
-                        expected: active_tag.clone().unwrap_or_default(),
-                        found: name.to_string(),
-                    });
-                    tag_stack.remove(idx);
-                } else {
-                    // No open region for this tag at all.
-                    diagnostics.push(TagFilterDiagnostic::UnexpectedEnd(name.to_string()));
+                } else if named_tags.contains_key(name) {
+                    if let Some(idx) = tag_stack.iter().rposition(|(n, _)| n == name) {
+                        // The named region is open, but it is not the innermost
+                        // one: an inner region was left unclosed. Report the
+                        // mismatch and close the named region (the still-open
+                        // inner regions are reported as unclosed at end of
+                        // file). This matches Asciidoctor, which removes the
+                        // matched entry from the stack while leaving the active
+                        // (innermost) region in effect.
+                        diagnostics.push(TagFilterDiagnostic::MismatchedEnd {
+                            expected: active_tag.clone().unwrap_or_default(),
+                            found: name.to_string(),
+                        });
+                        tag_stack.remove(idx);
+                    } else {
+                        // No open region for this tag at all.
+                        diagnostics.push(TagFilterDiagnostic::UnexpectedEnd(name.to_string()));
+                    }
                 }
             } else {
-                seen_tags.insert(name);
-
-                // Every tagged region is pushed onto the stack so its `end::`
-                // directive matches (and an unclosed region is detected),
-                // regardless of whether it is selected. Only the `select` state
-                // it carries depends on the request.
+                // Only a region that the include names, or any region under a
+                // wildcard, is tracked. Like Asciidoctor, ignore a directive
+                // for any other tag (which may be no more than prose that
+                // mentions one), other than to drop its line.
                 select = if let Some(&named) = named_tags.get(name) {
+                    seen_tags.insert(name);
                     named
                 } else if let Some(wildcard) = wildcard {
                     // An unnamed region uses the wildcard default, unless we
-                    // are already inside an unselected
-                    // region (then it stays excluded).
+                    // are already inside an unselected region (then it stays
+                    // excluded).
                     if active_tag.is_some() && !select {
                         false
                     } else {
                         wildcard
                     }
                 } else {
-                    // A region that is neither requested nor covered by a
-                    // wildcard is tracked but leaves the current selection
-                    // unchanged (it inherits the enclosing region's state).
-                    select
+                    continue;
                 };
                 tag_stack.push((name.to_string(), select));
                 active_tag = Some(name.to_string());
@@ -5642,6 +5639,39 @@ mod tests {
         assert_eq!(include_output("tags=!b;!**;b", TAGGED), "beta\n");
         // Whereas a leading exclusion selects every other region.
         assert_eq!(include_output("tags=!b;!**", TAGGED), "alpha\ngamma\n");
+    }
+
+    #[test]
+    fn tags_ignore_directives_for_unselected_tags() {
+        use super::{TagFilterDiagnostic, select_by_tags};
+
+        // Prose that mentions another tag drops only its own line
+        // (asciidoc-rs/asciidoc-parser#1826).
+        let prose = "// tag::want[]\nsee tag::other[] for details\nwanted\n// end::want[]\n\nno";
+        let (output, diagnostics) = select_by_tags(prose, "want");
+        assert_eq!(output, "wanted\n");
+        assert!(diagnostics.is_empty());
+
+        // Nor does a region that overlaps the selected one, or an end
+        // directive with no region, have any effect.
+        let overlap = "// end::c[]\n// tag::a[]\n1\n// tag::b[]\n2\n// end::a[]\n3\n// end::b[]";
+        let (output, diagnostics) = select_by_tags(overlap, "a");
+        assert_eq!(output, "1\n2\n");
+        assert!(diagnostics.is_empty());
+
+        let (output, diagnostics) = select_by_tags(overlap, "!a");
+        assert_eq!(output, "3\n");
+        assert!(diagnostics.is_empty());
+
+        // A wildcard tracks every region, but only an end directive for a tag
+        // that the include names is reported as mismatched. `b` was opened
+        // inside `a`, so it is still in effect after the end of `a`.
+        let (output, diagnostics) = select_by_tags(overlap, "*");
+        assert_eq!(output, "1\n2\n3\n");
+        assert!(matches!(
+            diagnostics.as_slice(),
+            [TagFilterDiagnostic::Unclosed(name)] if name == "a"
+        ));
     }
 
     /// Selecting by many tag names takes roughly linear time. Each name used to
