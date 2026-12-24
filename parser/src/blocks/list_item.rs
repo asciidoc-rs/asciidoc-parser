@@ -56,6 +56,7 @@ impl<'src> ListItem<'src> {
         metadata: &BlockMetadata<'src>,
         parent_list_markers: &[ListItemMarker<'src>],
         is_bibliography: bool,
+        allows_checkbox: bool,
         parser: &mut Parser,
         warnings: &mut Vec<Warning<'src>>,
     ) -> Option<MatchedItem<'src, Self>> {
@@ -80,10 +81,13 @@ impl<'src> ListItem<'src> {
         // `[x]`/`[*]` are checked. The four-character checkbox marker
         // is then stripped from the principal text. This mirrors
         // Asciidoctor's `parse_list_item`.
-        let checkbox: Option<bool> = if matches!(
-            marker,
-            ListItemMarker::Hyphen(_) | ListItemMarker::Asterisks(_) | ListItemMarker::Bullet(_)
-        ) {
+        let checkbox: Option<bool> = if allows_checkbox
+            && matches!(
+                marker,
+                ListItemMarker::Hyphen(_)
+                    | ListItemMarker::Asterisks(_)
+                    | ListItemMarker::Bullet(_)
+            ) {
             let text = marker_mi.after.data();
             if text.starts_with("[ ] ") {
                 Some(false)
@@ -97,12 +101,10 @@ impl<'src> ListItem<'src> {
         };
 
         // When a checkbox marker is present, the principal text begins four
-        // characters later (after `[x] `). Any whitespace re-exposed by
-        // stripping the checkbox is discarded so the principal text
-        // never starts indented (which would otherwise be misread as a
-        // literal block).
+        // characters later (after `[x] `). Any further whitespace is part of
+        // the text, as in Asciidoctor.
         let principal_start = if checkbox.is_some() {
-            marker_mi.after.slice_from(4..).discard_whitespace()
+            marker_mi.after.slice_from(4..)
         } else {
             marker_mi.after
         };
@@ -498,7 +500,7 @@ impl<'src> ListItem<'src> {
             let after_kept_blank_line = keeps_blank_separated_metadata;
             keeps_blank_separated_metadata = false;
 
-            let next_line_mi: MatchedItem<'_, Span<'_>> = next.take_normalized_line();
+            let mut next_line_mi: MatchedItem<'_, Span<'_>> = next.take_normalized_line();
             let is_attached = continuation_active || directly_below_attached_comment;
             directly_below_attached_comment = false;
             let after_attached_attribute_entry = directly_below_attached_attribute_entry;
@@ -522,9 +524,8 @@ impl<'src> ListItem<'src> {
             };
 
             // Don't consume `+` as continuation if:
-            // - A continuation is already active (consecutive `+` - second one
-            //   becomes content), unless only an attribute entry has been read
-            //   since it was
+            // - A continuation is already active (consecutive `+`; see below),
+            //   unless only an attribute entry has been read since it was
             // - We've already had a block that started with `+` as content
             //   (trailing `+` markers)
             if next_line_mi.item.data() == "+"
@@ -537,6 +538,26 @@ impl<'src> ListItem<'src> {
                 next_block_must_be_indented = false;
                 continuation_active = true;
                 continue;
+            }
+
+            // A `+` directly below another one is a line of text, and so is any
+            // later `+` that this item reads. Asciidoctor's
+            // `read_lines_for_list_item` folds a run of them into one, and
+            // drops that one if it is the last line of the item.
+            if next_line_mi.item.data() == "+" && (continuation_active || after_attached_block) {
+                let (last, below) = last_adjacent_continuation(next);
+
+                if item_ends_below_continuation_text(below, &list_markers_including_peer, parser) {
+                    next = below;
+                    had_content_starting_with_plus = true;
+                    continuation_active = false;
+                    next_block_must_be_indented = true;
+                    continue;
+                }
+
+                next = last;
+                next_line_mi = next.take_normalized_line();
+                had_content_starting_with_plus = true;
             }
 
             if next_line_mi.item.data().is_empty() {
@@ -762,34 +783,47 @@ impl<'src> ListItem<'src> {
                 // existing item in the hierarchy?
                 let new_item_marker = list_item_marker_mi.item;
 
-                // Metadata that a list continuation attaches to this item, or
-                // that this item reads as its own lines whether or not one does
-                // (`keeps_attribute_lines`), decorates nothing when an item of
-                // this or an enclosing list follows it: Asciidoctor reads it as
-                // the last lines of this item, where it dangles and is dropped.
-                let drops_metadata =
-                    (continuation_active || keeps_attribute_lines) && has_metadata_lines;
+                let continued_marker = std::iter::once(&marker)
+                    .chain(parent_list_markers)
+                    .find(|list_marker| list_marker.is_match_for(&new_item_marker));
 
-                if marker.is_match_for(&new_item_marker) {
-                    // New item is a peer to this item; nothing further for the
-                    // current item.
+                if let Some(continued_marker) = continued_marker {
+                    // The new item is a peer of this item, or of an item that
+                    // this one is nested in. Either way, there is nothing
+                    // further for this item.
+
+                    // Metadata that a list continuation attaches to this item,
+                    // or that this item reads as its own lines whether or not
+                    // one does (`keeps_attribute_lines`), decorates nothing
+                    // here: Asciidoctor reads it as the last lines of this
+                    // item, where it dangles and is dropped.
+                    let mut drops_metadata =
+                        (continuation_active || keeps_attribute_lines) && has_metadata_lines;
+
+                    // The same goes for a block attribute line or block anchor
+                    // in a list nested in a description list, if only more of
+                    // them separate it from the new item, unless that item is
+                    // a term. Below any other line, it ends the description
+                    // list and every list nested in it (see
+                    // `ListBlock::parse_inside_list`).
+                    if !drops_metadata
+                        && !matches!(continued_marker, ListItemMarker::DefinedTerm { .. })
+                        && let Some(attribute_line) =
+                            first_block_attribute_line(next, metadata.item.block_start)
+                    {
+                        drops_metadata =
+                            skip_attribute_lines(attribute_line) == metadata.item.block_start;
+
+                        if !drops_metadata {
+                            next = attribute_line;
+                        }
+                    }
+
                     if drops_metadata {
                         drop_metadata(next, metadata_context, parser, warnings);
                         next = metadata.item.block_start;
                     }
-                    break;
-                }
 
-                if parent_list_markers
-                    .iter()
-                    .any(|parent| parent.is_match_for(&new_item_marker))
-                {
-                    // We matched a parent marker type. This list is complete;
-                    // roll up the hierarchy.
-                    if drops_metadata {
-                        drop_metadata(next, metadata_context, parser, warnings);
-                        next = metadata.item.block_start;
-                    }
                     break;
                 }
 
@@ -1306,14 +1340,6 @@ impl<'src> ListItem<'src> {
                 // This block consumed the continuation.
                 // The next block after this one will need to be indented (or
                 // have another continuation).
-                //
-                // If the block started with `+` as content (not as
-                // continuation), mark it so we don't allow more
-                // continuation markers. This handles odd input like
-                // consecutive `+` markers.
-                if next_line_mi.item.data() == "+" {
-                    had_content_starting_with_plus = true;
-                }
                 continuation_active = false;
                 next_block_must_be_indented = true;
             } else {
@@ -1321,12 +1347,9 @@ impl<'src> ListItem<'src> {
                 next_block_must_be_indented = true;
             }
 
-            // Once a block has started with a `+` that was read as content,
-            // further `+` lines aren't continuations, so stop reading
-            // unindented lines into the item there. Nor are they read past a
-            // blank line, even one that the block's parser consumed.
-            directly_below_attached_block =
-                keeps_reading && !had_content_starting_with_plus && ends_directly_above;
+            // Unindented lines aren't read past a blank line, even one that the
+            // block's parser consumed.
+            directly_below_attached_block = keeps_reading && ends_directly_above;
         }
 
         let source = source.trim_remainder(next).trim_trailing_whitespace();
@@ -1454,6 +1477,34 @@ fn item_ends_below_continuation<'src>(
         .take_empty_line()
         .is_some_and(|blank| blank.after.take_empty_line().is_some())
         && blank_lines_end_item(source, list_markers, parser)
+}
+
+/// Returns the last `+` line of the run that begins at `source`, and what is
+/// directly below it.
+fn last_adjacent_continuation(source: Span<'_>) -> (Span<'_>, Span<'_>) {
+    let mut last = source;
+
+    loop {
+        let below = last.take_normalized_line().after;
+        if below.take_normalized_line().item.data() != "+" {
+            return (last, below);
+        }
+        last = below;
+    }
+}
+
+/// Reports whether an item ends at `source`, directly below a `+` that it reads
+/// as text because another one is directly above it. Such a `+` attaches
+/// nothing, so (unlike below a list continuation) a delimited block or a blank
+/// line ends the item too.
+fn item_ends_below_continuation_text<'src>(
+    source: Span<'src>,
+    list_markers: &[ListItemMarker<'src>],
+    parser: &Parser,
+) -> bool {
+    item_ends_below_continuation(source, list_markers, parser)
+        || starts_delimited_block(&source.take_normalized_line().item)
+        || blank_lines_end_item(source, list_markers, parser)
 }
 
 /// Reports whether any line of `source` is a line comment.
@@ -2048,6 +2099,7 @@ mod tests {
             &metadata,
             &[],
             false,
+            true,
             &mut parser,
             &mut warnings,
         );
