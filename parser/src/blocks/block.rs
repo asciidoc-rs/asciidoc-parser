@@ -1702,7 +1702,7 @@ fn starts_break_macro_or_list(
         TocBlock::parse(metadata, parser).item.is_some()
     };
 
-    parser.roll_back_look_ahead(&checkpoint);
+    parser.roll_back_look_ahead(checkpoint);
     is_macro
 }
 

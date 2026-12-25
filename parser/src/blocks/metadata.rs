@@ -270,7 +270,7 @@ impl<'src> BlockMetadata<'src> {
     ) -> MatchAndWarnings<'src, Self> {
         let checkpoint = parser.look_ahead_checkpoint();
         let metadata = Self::parse_impl(source, context, Mode::LookAhead, parser);
-        parser.roll_back_look_ahead(&checkpoint);
+        parser.roll_back_look_ahead(checkpoint);
         metadata
     }
 
@@ -680,6 +680,17 @@ impl<'src> BlockMetadata<'src> {
     /// Substitutes the block's title, if it has one, and records what
     /// substituting it again, or undoing that, takes.
     fn convert_title(&mut self, parser: &mut Parser) {
+        if self.carried_title.is_none()
+            && self.title_source.is_none()
+            && self
+                .attrlist
+                .as_ref()
+                .and_then(Attrlist::title_attribute)
+                .is_none()
+        {
+            return;
+        }
+
         if self.block_start.starts_with(['=', '#']) {
             self.title_checkpoint = Some(parser.look_ahead_checkpoint());
         }

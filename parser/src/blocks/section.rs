@@ -83,7 +83,7 @@ impl<'src> SectionBlock<'src> {
         // A section doesn't have a block title: it carries the title over to
         // the block below, which substitutes it (see below).
         if !discrete && let Some(checkpoint) = &metadata.title_checkpoint {
-            parser.roll_back_look_ahead(checkpoint);
+            parser.roll_back_look_ahead(checkpoint.clone());
         }
 
         // Take a snapshot of `sectids` value before reading child blocks

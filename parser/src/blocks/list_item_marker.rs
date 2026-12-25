@@ -230,7 +230,7 @@ impl<'src> ListItemMarker<'src> {
         } else {
             let checkpoint = parser.look_ahead_checkpoint();
             apply_attributes(&mut term, parser);
-            parser.roll_back_look_ahead(&checkpoint);
+            parser.roll_back_look_ahead(checkpoint);
         }
 
         let marker = source.slice_from(term_len..);

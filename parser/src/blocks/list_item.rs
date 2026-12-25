@@ -946,7 +946,7 @@ impl<'src> ListItem<'src> {
                 // list. End this item before the marker, keeping the content
                 // that has already been parsed. Nothing of the attempt is kept.
                 let Some(nested_list_mi) = nested_list_result else {
-                    parser.roll_back_look_ahead(&checkpoint);
+                    parser.roll_back_look_ahead(checkpoint);
                     break;
                 };
 
@@ -1075,7 +1075,7 @@ impl<'src> ListItem<'src> {
 
                     // As above, a marker with no text doesn't start a list.
                     let Some(nested_list_mi) = nested_list_result else {
-                        parser.roll_back_look_ahead(&checkpoint);
+                        parser.roll_back_look_ahead(checkpoint);
                         break;
                     };
 

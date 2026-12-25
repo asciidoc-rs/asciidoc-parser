@@ -503,40 +503,73 @@ impl Catalog {
         self.footnote_ids = footnotes.ids;
     }
 
-    /// Removes and returns the footnotes registered since there were `len` of
-    /// them, for [`restore_footnotes_since`](Self::restore_footnotes_since).
-    pub(crate) fn take_footnotes_since(&mut self, len: usize) -> TakenFootnotes {
+    /// Removes and returns the footnotes registered since `checkpoint` was
+    /// [taken](Self::checkpoint), for
+    /// [`put_back_footnotes`](Self::put_back_footnotes).
+    pub(crate) fn take_footnotes_since(&mut self, checkpoint: CatalogCheckpoint) -> TakenFootnotes {
         let ids = self.footnote_ids.clone();
-        self.footnote_ids.retain(|_, position| *position < len);
+
+        self.footnote_ids
+            .retain(|_, position| *position < checkpoint.footnotes);
 
         TakenFootnotes {
-            entries: self.footnotes.split_off(len.min(self.footnotes.len())),
+            entries: self.footnotes.split_off(checkpoint.footnotes),
             ids,
         }
     }
 
     /// Puts back the footnotes that were
-    /// [taken](Self::take_footnotes_since). The first of them take over the
-    /// text of the ones in `replayed`, which were registered in the meantime
-    /// for the same source, and taken as well.
-    pub(crate) fn restore_footnotes_since(
-        &mut self,
-        mut taken: TakenFootnotes,
-        replayed: TakenFootnotes,
-    ) {
-        for (footnote, replayed) in taken.entries.iter_mut().zip(replayed.entries) {
-            if footnote.index == replayed.index && footnote.id == replayed.id {
-                *footnote = replayed;
-            }
-        }
-
+    /// [taken](Self::take_footnotes_since), below the ones that are left.
+    pub(crate) fn put_back_footnotes(&mut self, mut taken: TakenFootnotes) {
         self.footnotes.append(&mut taken.entries);
         self.footnote_ids = taken.ids;
     }
 
-    /// Returns how many footnotes have been registered so far.
-    pub(crate) fn footnotes_len(&self) -> usize {
-        self.footnotes.len()
+    /// Returns copies of the footnotes, images, and links registered since
+    /// `checkpoint` was [taken](Self::checkpoint).
+    pub(crate) fn assets_since(&self, checkpoint: CatalogCheckpoint) -> CatalogAssets {
+        CatalogAssets {
+            footnotes: self
+                .footnotes
+                .iter()
+                .skip(checkpoint.footnotes)
+                .cloned()
+                .collect(),
+            images: self
+                .images
+                .iter()
+                .skip(checkpoint.images)
+                .cloned()
+                .collect(),
+            links: self.links.iter().skip(checkpoint.links).cloned().collect(),
+        }
+    }
+
+    /// Replaces the footnotes, images, and links registered between the two
+    /// checkpoints by `assets`, which come from substituting the same text
+    /// again.
+    ///
+    /// If `has_same_footnotes` is false, the footnotes in `assets` have numbers
+    /// of their own. They are then added at the end, and the earlier ones stay,
+    /// since something may refer to them.
+    pub(crate) fn replace_assets(
+        &mut self,
+        from: CatalogCheckpoint,
+        to: CatalogCheckpoint,
+        assets: CatalogAssets,
+        has_same_footnotes: bool,
+    ) {
+        self.images.splice(from.images..to.images, assets.images);
+        self.links.splice(from.links..to.links, assets.links);
+
+        if has_same_footnotes {
+            self.footnotes
+                .splice(from.footnotes..to.footnotes, assets.footnotes);
+        } else {
+            for footnote in assets.footnotes {
+                self.register_footnote(footnote);
+            }
+        }
     }
 
     /// Records how many IDs, footnotes, images, and links have been
@@ -613,6 +646,26 @@ pub(crate) struct CatalogCheckpoint {
     footnotes: usize,
     images: usize,
     links: usize,
+}
+
+/// What a piece of text registered in a [`Catalog`]. See
+/// [`Catalog::assets_since`].
+#[derive(Debug, Default)]
+pub(crate) struct CatalogAssets {
+    pub(crate) footnotes: Vec<FootnoteEntry>,
+    images: Vec<ImageReference>,
+    links: Vec<String>,
+}
+
+impl CatalogAssets {
+    /// Reports whether these have as many footnotes, with the same IDs, as
+    /// `earlier`.
+    pub(crate) fn has_same_footnotes(&self, earlier: &Self) -> bool {
+        self.footnotes
+            .iter()
+            .map(|footnote| &footnote.id)
+            .eq(earlier.footnotes.iter().map(|footnote| &footnote.id))
+    }
 }
 
 /// A footnote registered while substituting the inline `footnote:[…]` macro.

@@ -21,8 +21,8 @@ use crate::{
     blocks::{SectionNumber, SectionType, metadata::CarriedTitle},
     content::{OwnedContent, SubstitutionGroup, XrefSegment, XrefTemplatePiece},
     document::{
-        Attribute, Catalog, CatalogCheckpoint, DuplicateIdError, FootnoteEntry, InterpretedValue,
-        RefType, TakenFootnotes, TocMode,
+        Attribute, Catalog, CatalogAssets, CatalogCheckpoint, DuplicateIdError, FootnoteEntry,
+        InterpretedValue, RefType, TakenFootnotes, TocMode,
         title_freeze::{FrozenTitles, TitleFreezeState},
     },
     parser::{
@@ -794,7 +794,7 @@ pub(crate) struct DeferredWarning {
 
 /// Parser state recorded before a speculative look-ahead. See
 /// [`Parser::look_ahead_checkpoint`].
-#[derive(Debug)]
+#[derive(Clone, Debug)]
 pub(crate) struct LookAheadCheckpoint {
     counter_values: AttrMap<String>,
     locked_counter_values: HashMap<String, String>,
@@ -813,12 +813,28 @@ pub(crate) struct TitleReplay {
     counter_values: AttrMap<String>,
     locked_counter_values: HashMap<String, String>,
 
-    /// How many footnotes were registered.
-    footnotes: usize,
+    /// The state of the catalog.
+    catalog: CatalogCheckpoint,
+
+    /// The state of the catalog after the title was substituted.
+    catalog_after: CatalogCheckpoint,
+
+    /// What the title registered in the catalog.
+    assets: CatalogAssets,
 
     /// Which of the substitution warnings the title caused.
     warnings: std::ops::Range<usize>,
 }
+
+/// What substituting a title again gives. See [`Parser::replay_title`].
+struct ReplayedTitle<R> {
+    result: R,
+    assets: CatalogAssets,
+    warnings: Vec<DeferredWarning>,
+}
+
+/// The counter that numbers footnotes.
+const FOOTNOTE_NUMBER: &str = "footnote-number";
 
 /// Which values a title that is substituted again refers to. See
 /// [`Parser::replay_title`].
@@ -2549,7 +2565,7 @@ impl Parser {
         // counter honors any seed the document sets, so a non-integer
         // seed yields a non-integer number (matching Asciidoctor); the
         // value is therefore kept as a string.
-        let index = self.counter("footnote-number", None);
+        let index = self.counter(FOOTNOTE_NUMBER, None);
 
         // Record the defining occurrence's location only when it is locatable
         // in the document source. A footnote defined inside an owned
@@ -2612,9 +2628,9 @@ impl Parser {
 
     /// Undoes any change made since `checkpoint` was
     /// [taken](Self::look_ahead_checkpoint).
-    pub(crate) fn roll_back_look_ahead(&self, checkpoint: &LookAheadCheckpoint) {
-        *self.counter_values.borrow_mut() = checkpoint.counter_values.clone();
-        *self.locked_counter_values.borrow_mut() = checkpoint.locked_counter_values.clone();
+    pub(crate) fn roll_back_look_ahead(&self, checkpoint: LookAheadCheckpoint) {
+        *self.counter_values.borrow_mut() = checkpoint.counter_values;
+        *self.locked_counter_values.borrow_mut() = checkpoint.locked_counter_values;
         self.catalog.borrow_mut().roll_back(checkpoint.catalog);
         self.truncate_substitution_warnings(checkpoint.substitution_warnings);
         self.attribute_expansion.set(checkpoint.attribute_expansion);
@@ -2625,13 +2641,16 @@ impl Parser {
     /// the block is parsed, [`replay_title`](Self::replay_title).
     pub(crate) fn title_replay(&self) -> TitleReplay {
         let warnings = self.substitution_warnings_len();
+        let catalog = self.catalog.borrow().checkpoint();
 
         TitleReplay {
             attribute_values: self.attribute_values.clone(),
             attribute_contents: self.attribute_contents.clone(),
             counter_values: self.counter_values.borrow().clone(),
             locked_counter_values: self.locked_counter_values.borrow().clone(),
-            footnotes: self.catalog.borrow().footnotes_len(),
+            catalog,
+            catalog_after: catalog,
+            assets: CatalogAssets::default(),
             warnings: warnings..warnings,
         }
     }
@@ -2639,26 +2658,68 @@ impl Parser {
     /// Records in `replay` that the title is substituted.
     pub(crate) fn end_title(&self, replay: &mut TitleReplay) {
         replay.warnings.end = self.substitution_warnings_len();
+
+        let catalog = self.catalog.borrow();
+        replay.catalog_after = catalog.checkpoint();
+        replay.assets = catalog.assets_since(replay.catalog);
     }
 
     /// Calls `substitute` to substitute a title again, with the parser's state
     /// as `values` says.
     ///
-    /// Whatever the title registers or counts was already registered or counted
-    /// the first time, so that is undone. Its warnings replace the ones from
-    /// the first time, and so does the text of its footnotes.
+    /// Whatever the title counts was already counted the first time, so that is
+    /// undone. What it registers (footnotes, images, and links) and its
+    /// warnings replace the ones from the first time.
     pub(crate) fn replay_title<R>(
         &mut self,
         replay: &TitleReplay,
         values: TitleValues,
-        substitute: impl FnOnce(&mut Self) -> R,
+        substitute: impl Fn(&mut Self) -> R,
     ) -> R {
         // The title must not find its own footnotes from the first time.
-        let footnotes = self
-            .catalog
-            .get_mut()
-            .take_footnotes_since(replay.footnotes);
+        let footnotes = self.catalog.get_mut().take_footnotes_since(replay.catalog);
+        let mut replayed = self.replay_title_once(replay, &values, None, &substitute);
+        self.catalog.get_mut().put_back_footnotes(footnotes);
 
+        let has_same_footnotes = replayed.assets.has_same_footnotes(&replay.assets);
+
+        // With other attribute values, the title may have other footnotes. The
+        // block may have used their numbers by now, so count on from there.
+        if !has_same_footnotes {
+            let number = self.counter_values.get_mut().get(FOOTNOTE_NUMBER).cloned();
+            replayed = self.replay_title_once(replay, &values, number, &substitute);
+
+            if let Some(last) = replayed.assets.footnotes.last() {
+                self.counter_values
+                    .get_mut()
+                    .insert(FOOTNOTE_NUMBER.to_owned(), last.index.clone());
+            }
+        }
+
+        self.catalog.get_mut().replace_assets(
+            replay.catalog,
+            replay.catalog_after,
+            replayed.assets,
+            has_same_footnotes,
+        );
+
+        self.substitution_warnings
+            .get_mut()
+            .splice(replay.warnings.clone(), replayed.warnings);
+
+        replayed.result
+    }
+
+    /// Calls `substitute` for [`replay_title`](Self::replay_title), and undoes
+    /// everything that it changes in the parser. If `footnote_number` is given,
+    /// that is the value of the counter that numbers footnotes.
+    fn replay_title_once<R>(
+        &mut self,
+        replay: &TitleReplay,
+        values: &TitleValues,
+        footnote_number: Option<String>,
+        substitute: impl Fn(&mut Self) -> R,
+    ) -> ReplayedTitle<R> {
         let checkpoint = self.look_ahead_checkpoint();
         let warnings_len = self.substitution_warnings_len();
         let attribute_values = self.attribute_values.clone();
@@ -2670,7 +2731,7 @@ impl Parser {
             TitleValues::Before { name, number } => {
                 self.attribute_values = replay.attribute_values.clone();
                 self.attribute_contents = replay.attribute_contents.clone();
-                counter_values.insert(name, number);
+                counter_values.insert(name.clone(), number.clone());
             }
 
             TitleValues::Now => {
@@ -2692,32 +2753,27 @@ impl Parser {
             }
         }
 
+        if let Some(number) = footnote_number {
+            counter_values.insert(FOOTNOTE_NUMBER.to_owned(), number);
+        }
+
         *self.counter_values.get_mut() = counter_values;
         *self.locked_counter_values.get_mut() = replay.locked_counter_values.clone();
 
         let result = substitute(self);
 
         let warnings = self.drain_substitution_warnings_since(warnings_len);
+        let assets = self.catalog.get_mut().assets_since(checkpoint.catalog);
 
-        let replayed_footnotes = self
-            .catalog
-            .get_mut()
-            .take_footnotes_since(replay.footnotes);
-
-        self.roll_back_look_ahead(&checkpoint);
-
-        self.catalog
-            .get_mut()
-            .restore_footnotes_since(footnotes, replayed_footnotes);
-
+        self.roll_back_look_ahead(checkpoint);
         self.attribute_values = attribute_values;
         self.attribute_contents = attribute_contents;
 
-        self.substitution_warnings
-            .get_mut()
-            .splice(replay.warnings.clone(), warnings);
-
-        result
+        ReplayedTitle {
+            result,
+            assets,
+            warnings,
+        }
     }
 
     /// Records a warning produced while replacing attribute references.

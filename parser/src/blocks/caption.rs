@@ -882,6 +882,56 @@ mod tests {
     }
 
     #[test]
+    fn a_title_substituted_again_can_have_other_footnotes() {
+        // (index, text) of each footnote.
+        for (input, expected) in [
+            // The title gets a footnote that it didn't have the first time.
+            (
+                ":x: a\n\n[#e]\n.T {x}\n====\n:x: footnote:[t]\n\nb footnote:[b]\n====\n\nc footnote:[c]",
+                &[("1", "b"), ("2", "t"), ("3", "c")][..],
+            ),
+            // Its footnote has another ID.
+            (
+                ":x: i\n\n[#e]\n.T footnote:{x}[t]\n====\n:x: j\n\nb footnote:[b] footnote:i[]\n====",
+                &[("1", "t"), ("2", "b"), ("3", "t")],
+            ),
+            // It loses its footnote.
+            (
+                ":x: footnote:[t]\n\n[#e]\n.T {x}\n====\n:x: a\n\nb footnote:[b]\n====",
+                &[("1", "t"), ("2", "b")],
+            ),
+        ] {
+            let doc = Parser::default().parse(input);
+
+            let footnotes: Vec<_> = doc
+                .catalog()
+                .footnotes()
+                .iter()
+                .map(|footnote| (footnote.index.as_str(), footnote.text.as_str()))
+                .collect();
+
+            assert_eq!(footnotes, expected, "{input}");
+        }
+    }
+
+    #[test]
+    fn a_title_substituted_again_replaces_its_images_and_links() {
+        let doc = Parser::default().with_catalog_assets(true).parse(
+            ":x: old\n\n[#e]\n.T image:{x}.png[] link:{x}.html[l]\n****\n:x: new\n\nimage:in.png[] link:in.html[l]\n****",
+        );
+
+        let images: Vec<_> = doc
+            .catalog()
+            .images()
+            .iter()
+            .map(|image| image.target.as_str())
+            .collect();
+
+        assert_eq!(images, ["new.png", "in.png"]);
+        assert_eq!(doc.catalog().links(), ["new.html", "in.html"]);
+    }
+
+    #[test]
     fn a_title_with_a_number_counts_only_once() {
         let doc = Parser::default().parse(
             ".T {example-number} {counter:n} footnote:[a]\n====\nb {counter:n} footnote:[c]\n====\n\nd {n}",

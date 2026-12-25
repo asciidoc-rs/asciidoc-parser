@@ -352,7 +352,7 @@ fn biblio_reftext_from_source(
     // them again must not report a missing attribute a second time.
     let checkpoint = parser.look_ahead_checkpoint();
     let label = substitute_attributes_in_reftext(source.slice(label.range()), parser);
-    parser.roll_back_look_ahead(&checkpoint);
+    parser.roll_back_look_ahead(checkpoint);
 
     apply_reftext_subs_reporting(&format!("[{label}]"), parser, |warning| {
         parser.record_builder_diagnostic(source, warning);

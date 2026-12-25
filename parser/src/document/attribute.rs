@@ -222,7 +222,7 @@ impl<'src> Attribute<'src> {
 
         let checkpoint = parser.look_ahead_checkpoint();
         let marked = resolve_attribute_references(&mark_special_characters(value), parser);
-        parser.roll_back_look_ahead(&checkpoint);
+        parser.roll_back_look_ahead(checkpoint);
 
         Some(marked)
     }

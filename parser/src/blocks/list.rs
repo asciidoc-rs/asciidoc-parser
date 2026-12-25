@@ -259,7 +259,7 @@ impl<'src> ListBlock<'src> {
             ) else {
                 // Nothing is kept, so neither is any change made in the
                 // attempt.
-                parser.roll_back_look_ahead(&checkpoint);
+                parser.roll_back_look_ahead(checkpoint);
                 break;
             };
 
