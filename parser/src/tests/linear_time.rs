@@ -658,3 +658,67 @@ mod many_blocks {
         check(8_000, "+\n");
     }
 }
+
+/// Many callouts on one line of a verbatim block. Whether a callout is honored
+/// depends on what follows it, which must not be read again for each one
+/// (issue #1836).
+mod callouts_on_one_line {
+    use super::{assert_roughly_linear, timed_parse};
+    use crate::blocks::{FindBlocks, IsBlock};
+
+    const SMALL: usize = 4_000;
+
+    #[test]
+    fn callouts_that_end_the_line() {
+        for unit in [" <1>", " <!--1-->", " \\<1>"] {
+            assert_roughly_linear(&format!("a line that ends in {unit:?}"), SMALL, |n| {
+                let source = format!("----\nline{}\n----\n", unit.repeat(n));
+                let (doc, elapsed) = timed_parse(&source);
+
+                let block = doc.child_blocks().next().unwrap();
+                let rendered = block.rendered_content().unwrap();
+                let honored = if unit.contains('\\') { 0 } else { n };
+                assert_eq!(rendered.matches("class=\"conum\"").count(), honored);
+                assert!(!rendered.contains('\\'));
+
+                elapsed
+            });
+        }
+    }
+
+    /// None of these callouts is honored, because text follows them.
+    #[test]
+    fn callouts_before_text() {
+        for unit in [" <1>", " <!--1-->"] {
+            assert_roughly_linear(&format!("{unit:?} before text"), SMALL, |n| {
+                let source = format!("----\nline{} x\n----\n", unit.repeat(n));
+                let (doc, elapsed) = timed_parse(&source);
+
+                let block = doc.child_blocks().next().unwrap();
+                assert!(!block.rendered_content().unwrap().contains("conum"));
+
+                elapsed
+            });
+        }
+    }
+
+    /// With a changed list of substitutions, the block's source is searched for
+    /// a callout before the substitutions run.
+    #[test]
+    fn callouts_before_text_with_changed_subs() {
+        for unit in [" <1>", " <!--1-->"] {
+            assert_roughly_linear(&format!("{unit:?} and changed subs"), SMALL * 2, |n| {
+                let source = format!(
+                    "[subs=\"+attributes\"]\n....\nline{} x\n....\n",
+                    unit.repeat(n)
+                );
+                let (doc, elapsed) = timed_parse(&source);
+
+                let block = doc.child_blocks().next().unwrap();
+                assert!(!block.rendered_content().unwrap().contains("conum"));
+
+                elapsed
+            });
+        }
+    }
+}

@@ -26,35 +26,84 @@ static DEFAULT_CALLOUT_RX: LazyLock<Regex> = LazyLock::new(|| {
     .unwrap()
 });
 
-/// Trailing-position lookahead regex for the default `line-comment` mode.
-static DEFAULT_CALLOUT_TAIL_RX: LazyLock<Regex> = LazyLock::new(|| {
+/// The run of callouts that may follow a match in the default `line-comment`
+/// mode. See [`TrailingRun`].
+static DEFAULT_CALLOUT_RUN_RX: LazyLock<Regex> = LazyLock::new(|| {
     #[allow(clippy::unwrap_used)]
-    Regex::new(r"^(?: ?\\?(?:&lt;!--(?:\d+|\.)--&gt;|&lt;(?:\d+|\.)&gt;))*(?:\n|$)").unwrap()
+    Regex::new(r"^(?: ?\\?(?:&lt;!--(?:\d+|\.)--&gt;|&lt;(?:\d+|\.)&gt;))*").unwrap()
 });
 
-/// Trailing-position lookahead regex for a custom or empty `line-comment` mode
-/// (no XML callout form).
-static CUSTOM_CALLOUT_TAIL_RX: LazyLock<Regex> = LazyLock::new(|| {
+/// The run of callouts that may follow a match in a custom or empty
+/// `line-comment` mode (no XML callout form). See [`TrailingRun`].
+static CUSTOM_CALLOUT_RUN_RX: LazyLock<Regex> = LazyLock::new(|| {
     #[allow(clippy::unwrap_used)]
-    Regex::new(r"^(?: ?\\?&lt;(?:\d+|\.)&gt;)*(?:\n|$)").unwrap()
+    Regex::new(r"^(?: ?\\?&lt;(?:\d+|\.)&gt;)*").unwrap()
 });
 
-/// Builds the `(callout, tail)` regex pair for the given `line-comment` mode.
+/// Decides whether each callout match in a text is in trailing position:
+/// whether nothing but further callouts follows it on its line.
+///
+/// This emulates the lookahead in Asciidoctor's callout regexes, which Rust's
+/// regex engine does not support. Reading the rest of the line again for every
+/// match, as a lookahead does, takes time proportional to the square of the
+/// number of callouts on the line (issue #1836). Instead, the run of callouts
+/// after a match is read once, and its answer is kept for every match in it.
+struct TrailingRun<'r> {
+    /// Matches the longest run of callouts, possibly empty, at the start of a
+    /// text.
+    run_rx: &'r Regex,
+
+    /// Where the last run that was read ends.
+    end: usize,
+
+    /// Whether that run ends its line.
+    ends_line: bool,
+}
+
+impl<'r> TrailingRun<'r> {
+    fn new(run_rx: &'r Regex) -> Self {
+        Self {
+            run_rx,
+            end: 0,
+            ends_line: false,
+        }
+    }
+
+    /// Reports whether the match that ends at `match_end` in `text` is in
+    /// trailing position. Matches must be asked about from left to right.
+    ///
+    /// A match that ends within the last run read ends one of the callouts in
+    /// that run, because a callout's closing bracket is the only one in it. So
+    /// what follows the match is the rest of the same run.
+    fn contains(&mut self, text: &str, match_end: usize) -> bool {
+        if match_end > self.end {
+            let rest = &text[match_end..];
+            let run_len = self.run_rx.find(rest).map_or(0, |run| run.end());
+            let after = &rest[run_len..];
+
+            self.end = match_end + run_len;
+            self.ends_line = after.is_empty() || after.starts_with('\n');
+        }
+
+        self.ends_line
+    }
+}
+
+/// Builds the `(callout, run)` regex pair for the given `line-comment` mode.
 ///
 /// The `callout` regex matches a single callout token (with the optional
-/// line-comment prefix and escape that may precede it). The `tail` regex is
-/// used to emulate Asciidoctor's trailing-position lookahead: a matched callout
-/// is only honored when the remainder of its line consists solely of further
-/// callouts. Rust's regex engine supports neither lookahead nor backreferences,
-/// so the lookahead is applied manually against the post-match text.
+/// line-comment prefix and escape that may precede it). The `run` regex is
+/// for [`TrailingRun`], which emulates Asciidoctor's trailing-position
+/// lookahead: a matched callout is only honored when the remainder of its line
+/// consists solely of further callouts.
 ///
-/// The default-mode regexes and both tail regexes are constant, so they are
+/// The default-mode regexes and both run regexes are constant, so they are
 /// built once. Only a custom (non-empty) prefix requires building a regex from
 /// the attribute value, which is borrowed otherwise.
 fn build_callout_regexes(line_comment: Option<&str>) -> (Cow<'static, Regex>, &'static Regex) {
     match line_comment {
         // Default: recognize the common line-comment prefixes and XML callouts.
-        None => (Cow::Borrowed(&DEFAULT_CALLOUT_RX), &DEFAULT_CALLOUT_TAIL_RX),
+        None => (Cow::Borrowed(&DEFAULT_CALLOUT_RX), &DEFAULT_CALLOUT_RUN_RX),
 
         // A custom or empty `line-comment`: only the bare (non-XML) callout
         // form is recognized, optionally behind the custom prefix.
@@ -71,7 +120,7 @@ fn build_callout_regexes(line_comment: Option<&str>) -> (Cow<'static, Regex>, &'
             ))
             .unwrap();
 
-            (Cow::Owned(callout), &CUSTOM_CALLOUT_TAIL_RX)
+            (Cow::Owned(callout), &CUSTOM_CALLOUT_RUN_RX)
         }
     }
 }
@@ -84,17 +133,18 @@ static CALLOUT_SCAN_RX: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(r"\\?<!?(?:(?P<xml>--)(?:\d+|\.)--|(?:\d+|\.))>").unwrap()
 });
 
-/// Trailing-position lookahead for a bare (`<N>`) [`CALLOUT_SCAN_RX`] match.
-static CALLOUT_SCAN_BARE_TAIL_RX: LazyLock<Regex> = LazyLock::new(|| {
+/// The run of callouts that may follow a bare (`<N>`) [`CALLOUT_SCAN_RX`]
+/// match. See [`TrailingRun`].
+static CALLOUT_SCAN_BARE_RUN_RX: LazyLock<Regex> = LazyLock::new(|| {
     #[allow(clippy::unwrap_used)]
-    Regex::new(r"^(?: ?\\?<!?(?:\d+|\.)>)*(?:\n|$)").unwrap()
+    Regex::new(r"^(?: ?\\?<!?(?:\d+|\.)>)*").unwrap()
 });
 
-/// Trailing-position lookahead for an XML (`<!--N-->`) [`CALLOUT_SCAN_RX`]
-/// match.
-static CALLOUT_SCAN_XML_TAIL_RX: LazyLock<Regex> = LazyLock::new(|| {
+/// The run of callouts that may follow an XML (`<!--N-->`) [`CALLOUT_SCAN_RX`]
+/// match. See [`TrailingRun`].
+static CALLOUT_SCAN_XML_RUN_RX: LazyLock<Regex> = LazyLock::new(|| {
     #[allow(clippy::unwrap_used)]
-    Regex::new(r"^(?: ?\\?<!?--(?:\d+|\.)-->)*(?:\n|$)").unwrap()
+    Regex::new(r"^(?: ?\\?<!?--(?:\d+|\.)-->)*").unwrap()
 });
 
 /// Reports whether a block's unsubstituted source `text` contains a callout,
@@ -111,26 +161,29 @@ static CALLOUT_SCAN_XML_TAIL_RX: LazyLock<Regex> = LazyLock::new(|| {
 /// `CalloutScanRx` is
 /// `\\?<!?(|--)(\d+|\.)\1>(?=(?: ?\\?<!?\1(?:\d+|\.)\1>)*$)`. Rust's regex
 /// engine has neither its backreference nor its lookahead, so the two forms
-/// (bare and `--`-wrapped) are separate alternatives and the lookahead is
-/// checked by hand against the text after the match, as
-/// [`find_callout_matches`] does for the callouts step itself.
+/// (bare and `--`-wrapped) are separate alternatives and a [`TrailingRun`] for
+/// each stands in for the lookahead, as in [`find_callout_matches`] for the
+/// callouts step itself.
 pub(crate) fn source_has_callouts(text: &str) -> bool {
     if !text.contains('<') {
         return false;
     }
+
+    let mut bare_run = TrailingRun::new(&CALLOUT_SCAN_BARE_RUN_RX);
+    let mut xml_run = TrailingRun::new(&CALLOUT_SCAN_XML_RUN_RX);
 
     CALLOUT_SCAN_RX.captures_iter(text).any(|caps| {
         // `unwrap` on group 0 is safe: a capture always has an overall match.
         #[allow(clippy::unwrap_used)]
         let whole = caps.get(0).unwrap();
 
-        let tail_rx = if caps.name("xml").is_some() {
-            &CALLOUT_SCAN_XML_TAIL_RX
+        let run = if caps.name("xml").is_some() {
+            &mut xml_run
         } else {
-            &CALLOUT_SCAN_BARE_TAIL_RX
+            &mut bare_run
         };
 
-        tail_rx.is_match(&text[whole.end()..])
+        run.contains(text, whole.end())
     })
 }
 
@@ -260,9 +313,9 @@ pub(super) fn apply_callouts<'src>(
             }
         });
 
-    let (callout_rx, tail_rx) = build_callout_regexes(line_comment.as_deref());
+    let (callout_rx, run_rx) = build_callout_regexes(line_comment.as_deref());
 
-    let matches = find_callout_matches(&s, &callout_rx, tail_rx);
+    let matches = find_callout_matches(&s, &callout_rx, run_rx);
 
     if matches.is_empty() {
         return nodes;
@@ -307,21 +360,22 @@ enum CalloutMatchKind {
 }
 
 /// Finds every [`build_callout_regexes`] match in the match string `s`, left
-/// to right, honoring the trailing-position lookahead (`tail_rx`): a callout
-/// is only recognized when nothing but further callouts follows it up to the
-/// end of the line. A match that fails the lookahead is simply left out of
-/// the returned list — the surrounding gap then reproduces its original
+/// to right, honoring the trailing-position lookahead ([`TrailingRun`]): a
+/// callout is only recognized when nothing but further callouts follows it up
+/// to the end of the line. A match that fails the lookahead is simply left out
+/// of the returned list — the surrounding gap then reproduces its original
 /// nodes unchanged.
-fn find_callout_matches(s: &str, callout_rx: &Regex, tail_rx: &Regex) -> Vec<CalloutMatch> {
+fn find_callout_matches(s: &str, callout_rx: &Regex, run_rx: &Regex) -> Vec<CalloutMatch> {
     let mut matches = Vec::new();
     let mut autonum = 0u32;
+    let mut trailing_run = TrailingRun::new(run_rx);
 
     for caps in callout_rx.captures_iter(s) {
         // `unwrap` on group 0 is safe: a capture always has an overall match.
         #[allow(clippy::unwrap_used)]
         let whole = caps.get(0).unwrap();
 
-        if !tail_rx.is_match(&s[whole.end()..]) {
+        if !trailing_run.contains(s, whole.end()) {
             continue;
         }
 
@@ -897,6 +951,80 @@ mod tests {
         assert!(callouts >= 50, "only {callouts} callouts");
 
         assert_locations_slice_directly(&nodes, root, &source);
+    }
+
+    /// [`TrailingRun`](super::TrailingRun) keeps its answer from one match to
+    /// the next. It must be the answer that reading the rest of the line again
+    /// for each match gives.
+    #[test]
+    fn trailing_run_agrees_with_a_lookahead_from_each_match() {
+        use regex::Regex;
+
+        use super::{
+            CALLOUT_SCAN_BARE_RUN_RX, CALLOUT_SCAN_RX, CALLOUT_SCAN_XML_RUN_RX, TrailingRun,
+            build_callout_regexes,
+        };
+
+        /// A run regex, and the lookahead that it stands in for.
+        fn with_lookahead(run_rx: &Regex) -> (&Regex, Regex) {
+            let lookahead = Regex::new(&format!(r"{run_rx}(?:\n|$)")).unwrap();
+            (run_rx, lookahead)
+        }
+
+        fn check(
+            text: &str,
+            ends: impl Iterator<Item = usize>,
+            (run_rx, lookahead): &(&Regex, Regex),
+        ) {
+            let mut run = TrailingRun::new(run_rx);
+
+            for end in ends {
+                assert_eq!(
+                    run.contains(text, end),
+                    lookahead.is_match(&text[end..]),
+                    "the match that ends at {end} in {text:?}"
+                );
+            }
+        }
+
+        const UNITS: [&str; 10] = [
+            "<1>", "<.>", "<!--2-->", "<!3>", "\\", " ", "#", "x", "\n", "<",
+        ];
+
+        const LENGTH: u32 = 4;
+
+        // The last two prefixes can themselves be part of a run.
+        let modes = [None, Some(""), Some("#"), Some(" "), Some("&lt;1&gt;")].map(|prefix| {
+            let (callout_rx, run_rx) = build_callout_regexes(prefix);
+            (callout_rx, with_lookahead(run_rx))
+        });
+
+        let bare = with_lookahead(&CALLOUT_SCAN_BARE_RUN_RX);
+        let xml = with_lookahead(&CALLOUT_SCAN_XML_RUN_RX);
+
+        // Every text of `LENGTH` units.
+        for index in 0..UNITS.len().pow(LENGTH) {
+            let text: String = (0..LENGTH)
+                .map(|place| UNITS[index / UNITS.len().pow(place) % UNITS.len()])
+                .collect();
+
+            // The scan asks each run only about the matches of its own form.
+            for (is_xml, form) in [(false, &bare), (true, &xml)] {
+                let ends = CALLOUT_SCAN_RX
+                    .captures_iter(&text)
+                    .filter(|caps| caps.name("xml").is_some() == is_xml)
+                    .map(|caps| caps.get(0).unwrap().end());
+
+                check(&text, ends, form);
+            }
+
+            let escaped = text.replace('<', "&lt;").replace('>', "&gt;");
+
+            for (callout_rx, form) in &modes {
+                let ends = callout_rx.find_iter(&escaped).map(|m| m.end());
+                check(&escaped, ends, form);
+            }
+        }
     }
 
     mod source_has_callouts {
