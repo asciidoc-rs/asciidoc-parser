@@ -336,7 +336,7 @@ impl<'src> SectionBlock<'src> {
 
                 parser
                     .enclosing_section_number
-                    .nested(number_depth, ordinal, Some(letter))
+                    .nested_appendix(number_depth, ordinal, letter)
             };
 
             // An appendix is always lettered, even when `sectnums` is unset, so
@@ -1703,6 +1703,12 @@ pub struct SectionNumber {
     // that is not a positive whole number. `None` (or no entry) for a
     // component displayed as its value.
     pub(crate) numerals: Vec<Option<String>>,
+
+    // The index of the component that holds the letter of the appendix this
+    // number belongs to, if that appendix is nested in another section (`1` for
+    // `1.A` and `1.A.2`). Otherwise the letter is in the first component, if
+    // `section_type` is `Appendix`. (A `u8` so that it takes no extra space.)
+    pub(crate) nested_appendix: Option<u8>,
 }
 
 impl SectionNumber {
@@ -1713,7 +1719,16 @@ impl SectionNumber {
             section_type: SectionType::Appendix,
             components: vec![],
             numerals: vec![],
+            nested_appendix: None,
         }
+    }
+
+    /// Return the number of an appendix nested in the section this number
+    /// belongs to: as [`nested`](Self::nested), with the appendix's `letter`.
+    fn nested_appendix(&self, depth: usize, ordinal: usize, letter: String) -> Self {
+        let mut number = self.nested(depth, ordinal, Some(letter));
+        number.nested_appendix = u8::try_from(depth.saturating_sub(1)).ok();
+        number
     }
 
     /// Return the number of a section nested in the one this number belongs
@@ -1774,14 +1789,17 @@ impl SectionNumber {
 
     /// Return the letter (or, more generally, `appendix-number` counter value)
     /// assigned to the appendix this number belongs to (e.g. `"A"`, or `"β"`
-    /// when the document sets `:appendix-number: α`).
+    /// when the document sets `:appendix-number: α`). For an appendix nested in
+    /// another section, or a section inside such an appendix, that is the
+    /// letter of the nested one (`"A"` for `1.A` and `1.A.2`).
     ///
     /// Returns `None` for normal section numbers.
     pub fn appendix_letter(&self) -> Option<&str> {
-        self.numerals
-            .first()
-            .and_then(Option::as_deref)
-            .filter(|_| self.section_type == SectionType::Appendix)
+        let index = self
+            .nested_appendix
+            .or_else(|| (self.section_type == SectionType::Appendix).then_some(0))?;
+
+        self.numerals.get(usize::from(index))?.as_deref()
     }
 }
 
@@ -5658,6 +5676,7 @@ mod tests {
                     section_type: SectionType::Appendix,
                     components: vec![],
                     numerals: vec![],
+                    nested_appendix: None,
                 };
                 assert_eq!(sn.components(), []);
                 assert_eq!(sn.to_string(), "");
@@ -5673,6 +5692,7 @@ mod tests {
                     section_type: SectionType::Appendix,
                     components: vec![],
                     numerals: vec![],
+                    nested_appendix: None,
                 };
                 sn.assign_next_number(1);
                 assert_eq!(sn.components(), [1]);
@@ -5689,6 +5709,7 @@ mod tests {
                     section_type: SectionType::Appendix,
                     components: vec![],
                     numerals: vec![],
+                    nested_appendix: None,
                 };
                 sn.assign_next_number(3);
                 assert_eq!(sn.components(), [1, 1, 1]);
@@ -5705,6 +5726,7 @@ mod tests {
                     section_type: SectionType::Appendix,
                     components: vec![],
                     numerals: vec![],
+                    nested_appendix: None,
                 };
                 sn.assign_next_number(3);
                 sn.assign_next_number(1);
@@ -5722,6 +5744,7 @@ mod tests {
                     section_type: SectionType::Appendix,
                     components: vec![],
                     numerals: vec![],
+                    nested_appendix: None,
                 };
                 sn.assign_next_number(3);
                 sn.assign_next_number(1);
@@ -5740,6 +5763,7 @@ mod tests {
                     section_type: SectionType::Appendix,
                     components: vec![],
                     numerals: vec![Some("\u{3b2}".to_owned())],
+                    nested_appendix: None,
                 };
                 sn.assign_next_number(1);
                 sn.assign_next_number(2);
@@ -6339,6 +6363,32 @@ mod tests {
                     section(None, None, SectionType::Normal),
                     section(Some("Appendix B: "), None, SectionType::Appendix),
                 ]
+            );
+        }
+
+        #[test]
+        fn number_has_the_letter() {
+            let doc = Parser::default().parse(concat!(
+                ":sectnums:\n\n== One\n\n[appendix]\n=== Nested\n\n==== Deep\n\n=== Sub\n\n",
+                "[appendix]\n== Top\n\n[appendix]\n=== Nested in top\n\n=== In top"
+            ));
+
+            let letters: Vec<_> = doc
+                .descendant_blocks()
+                .map(|block| {
+                    let Block::Section(section) = block else {
+                        panic!("expected a section: {block:#?}");
+                    };
+
+                    let number = section.section_number().unwrap();
+                    let letter = number.appendix_letter().unwrap_or_default();
+                    format!("{number} {letter}")
+                })
+                .collect();
+
+            assert_eq!(
+                letters,
+                ["1 ", "1.A A", "1.A.1 A", "1.1 ", "B B", "B.C C", "B.1 B"]
             );
         }
 

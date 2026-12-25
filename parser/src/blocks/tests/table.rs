@@ -1866,6 +1866,11 @@ fn widths_beside_an_autowidth_column_must_not_exceed_100_percent() {
     );
     assert_eq!(warnings("~,60,40"), []);
 
+    // As in Asciidoctor, the `autowidth` option on the table makes no
+    // difference to that.
+    let doc = Parser::default().parse("[%autowidth,cols=\"~,60,60\"]\n|===\n|a |b |c\n|===");
+    assert_eq!(doc.warnings().count(), 1);
+
     // Without such a column, the widths are proportions.
     assert_eq!(warnings("60,60,60"), []);
 }
