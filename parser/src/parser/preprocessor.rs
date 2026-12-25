@@ -372,6 +372,7 @@ impl<'p> HeaderTracker<'p> {
     fn finish(&self, output: &str, parser: &mut Parser) {
         let mut header_parser = self.origin.clone();
         let _ = Header::parse(Span::new(output), &mut header_parser);
+        header_parser.derive_attributes_from_header();
 
         parser.attribute_values = header_parser.attribute_values;
     }

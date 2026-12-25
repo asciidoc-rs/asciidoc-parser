@@ -218,18 +218,9 @@ impl<'src> AdmonitionBlock<'src> {
         // to an admonition paragraph as to any other paragraph. (It declares
         // no style: a style rules out the paragraph form.)
         let inner_metadata = BlockMetadata {
-            title_source: None,
-            title: None,
-            title_replay: None,
-            anchor: None,
-            anchor_reftext: None,
-            anchor_reftext_is_last: false,
             attrlist: metadata.attrlist.clone(),
-            first_positional: None,
-            source: content_start,
-            block_start: content_start,
             follows_marker: FollowsMarker::AdmonitionLabel,
-            attribute_entries: vec![],
+            ..BlockMetadata::empty(content_start)
         };
 
         if let Some(inner) = SimpleBlock::parse_in_context(

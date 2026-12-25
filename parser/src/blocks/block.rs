@@ -8,12 +8,13 @@ use crate::{
         is_built_in_context,
         media::TargetResolution,
         metadata::{AnchorReftext, BlockMetadata, MetadataContext},
+        simple::is_comment_line,
         starts_with_admonition_label,
     },
     content::{Content, SubstitutionGroup, apply_reftext_subs},
     document::{Attribute, InterpretedValue, RefType, title_refs::ResolvedTitles},
     inlines::InlineNode,
-    parser::{InlineRenderer, ReferenceResolver, ReferenceWarnings, XrefSignifier},
+    parser::{InlineRenderer, ReferenceResolver, ReferenceWarnings, TitleValues, XrefSignifier},
     span::MatchedItem,
     strings::CowStr,
     warnings::{MatchAndWarnings, Warning, WarningKind},
@@ -198,7 +199,8 @@ impl<'src> Block<'src> {
         source: Span<'src>,
         parser: &mut Parser,
     ) -> MatchAndWarnings<'src, Option<MatchedItem<'src, Self>>> {
-        let MatchAndWarnings { item, warnings } = Self::parse_internal(source, parser, None, false);
+        let MatchAndWarnings { item, warnings } =
+            Self::parse_internal(source, parser, None, false, false);
 
         MatchAndWarnings {
             item: match item.split_attribute_entries().1 {
@@ -219,7 +221,7 @@ impl<'src> Block<'src> {
         source: Span<'src>,
         parser: &mut Parser,
     ) -> MatchAndWarnings<'src, BlockParseOutcome<'src>> {
-        Self::parse_internal(source, parser, None, false)
+        Self::parse_internal(source, parser, None, false, false)
     }
 
     /// Parse a block of any type and return a `Block` that describes it.
@@ -232,13 +234,25 @@ impl<'src> Block<'src> {
     /// If `is_continuation` is true, this content was attached via a `+`
     /// continuation marker and literal blocks should preserve their
     /// indentation.
+    ///
+    /// If `is_continued_below_metadata` is true, `source` begins with block
+    /// metadata that isn't attached itself, but the block is, by a continuation
+    /// somewhere below the first of the metadata lines. A paragraph there still
+    /// ends at any list item line, as an unattached one does.
     pub(crate) fn parse_for_list_item(
         source: Span<'src>,
         parser: &mut Parser,
         parent_list_markers: &[ListItemMarker<'src>],
         is_continuation: bool,
+        is_continued_below_metadata: bool,
     ) -> MatchAndWarnings<'src, BlockParseOutcome<'src>> {
-        Self::parse_internal(source, parser, Some(parent_list_markers), is_continuation)
+        Self::parse_internal(
+            source,
+            parser,
+            Some(parent_list_markers),
+            is_continuation,
+            is_continued_below_metadata,
+        )
     }
 
     /// Shared parser for [`parse_with_outcome`](Self::parse_with_outcome) and
@@ -255,6 +269,7 @@ impl<'src> Block<'src> {
         parser: &mut Parser,
         parent_list_markers: Option<&[ListItemMarker<'src>]>,
         is_continuation: bool,
+        is_continued_below_metadata: bool,
     ) -> MatchAndWarnings<'src, BlockParseOutcome<'src>> {
         // The span at which the block's content begins, once its metadata
         // (title, anchor, attribute list) has been read.
@@ -272,6 +287,7 @@ impl<'src> Block<'src> {
             parser,
             parent_list_markers,
             is_continuation,
+            is_continued_below_metadata,
             &mut content_start,
             &mut attribute_entries,
         );
@@ -312,11 +328,13 @@ impl<'src> Block<'src> {
     }
 
     /// Shared parser body for [`parse_internal`](Self::parse_internal).
+    #[allow(clippy::too_many_arguments)]
     fn parse_internal_inner(
         source: Span<'src>,
         parser: &mut Parser,
         parent_list_markers: Option<&[ListItemMarker<'src>]>,
         is_continuation: bool,
+        is_continued_below_metadata: bool,
         content_start: &mut Option<Span<'src>>,
         attribute_entries: &mut Vec<Attribute<'src>>,
     ) -> MatchAndWarnings<'src, BlockParseOutcome<'src>> {
@@ -397,7 +415,9 @@ impl<'src> Block<'src> {
         // its block is applied here, and the metadata moves on to the block
         // after it.
         let metadata_context = match parent_list_markers {
-            Some(markers) => MetadataContext::list_item(markers, is_continuation),
+            Some(markers) => {
+                MetadataContext::list_item(markers, is_continuation || is_continued_below_metadata)
+            }
             None => MetadataContext::Block,
         };
 
@@ -416,9 +436,7 @@ impl<'src> Block<'src> {
         if let Some(pending_title) = parser.pending_block_title.take()
             && metadata.title.is_none()
         {
-            // The carried title arrives as an owned copy, which is relocated to
-            // the block's start.
-            metadata.title = Some(pending_title.into_owned(metadata.block_start));
+            metadata.claim_title(pending_title, parser);
         }
 
         // Expose the content start (past the metadata) so `parse_internal` can
@@ -427,6 +445,13 @@ impl<'src> Block<'src> {
         // here, so this is the block's true starting line whichever branch
         // wins.
         *content_start = Some(metadata.block_start);
+
+        // The comment lines between a list continuation and the block that it
+        // attaches are read as they are if the continuation is above the
+        // metadata.
+        let is_continuation = is_continuation
+            || (is_continued_below_metadata
+                && is_comment_line(metadata.block_start.take_normalized_line().item.data()));
 
         // Resolve attribute references in a `[[id,reftext]]` anchor reftext
         // now, while the parser still holds the attributes in effect
@@ -515,13 +540,7 @@ impl<'src> Block<'src> {
 
                 let mut block = Self::Admonition(adm.item);
 
-                Self::finish_block(
-                    &mut block,
-                    &metadata,
-                    anchor_reftext.as_ref(),
-                    parser,
-                    &mut warnings,
-                );
+                block.finish(&metadata, anchor_reftext.as_ref(), parser, &mut warnings);
 
                 return MatchAndWarnings {
                     item: BlockParseOutcome::Parsed(MatchedItem {
@@ -543,13 +562,7 @@ impl<'src> Block<'src> {
 
                 let mut block = Self::Quote(quote.item);
 
-                Self::finish_block(
-                    &mut block,
-                    &metadata,
-                    anchor_reftext.as_ref(),
-                    parser,
-                    &mut warnings,
-                );
+                block.finish(&metadata, anchor_reftext.as_ref(), parser, &mut warnings);
 
                 return MatchAndWarnings {
                     item: BlockParseOutcome::Parsed(MatchedItem {
@@ -569,13 +582,7 @@ impl<'src> Block<'src> {
 
                 let mut block = Self::RawDelimited(rdb.item);
 
-                Self::finish_block(
-                    &mut block,
-                    &metadata,
-                    anchor_reftext.as_ref(),
-                    parser,
-                    &mut warnings,
-                );
+                block.finish(&metadata, anchor_reftext.as_ref(), parser, &mut warnings);
 
                 return MatchAndWarnings {
                     item: BlockParseOutcome::Parsed(MatchedItem {
@@ -595,13 +602,7 @@ impl<'src> Block<'src> {
 
                 let mut block = Self::CompoundDelimited(cdb.item);
 
-                Self::finish_block(
-                    &mut block,
-                    &metadata,
-                    anchor_reftext.as_ref(),
-                    parser,
-                    &mut warnings,
-                );
+                block.finish(&metadata, anchor_reftext.as_ref(), parser, &mut warnings);
 
                 return MatchAndWarnings {
                     item: BlockParseOutcome::Parsed(MatchedItem {
@@ -621,13 +622,7 @@ impl<'src> Block<'src> {
 
                 let mut block = Self::Table(table.item);
 
-                Self::finish_block(
-                    &mut block,
-                    &metadata,
-                    anchor_reftext.as_ref(),
-                    parser,
-                    &mut warnings,
-                );
+                block.finish(&metadata, anchor_reftext.as_ref(), parser, &mut warnings);
 
                 return MatchAndWarnings {
                     item: BlockParseOutcome::Parsed(MatchedItem {
@@ -675,13 +670,7 @@ impl<'src> Block<'src> {
 
                     let mut block = Self::Media(media_block.item);
 
-                    Self::finish_block(
-                        &mut block,
-                        &metadata,
-                        anchor_reftext.as_ref(),
-                        parser,
-                        &mut warnings,
-                    );
+                    block.finish(&metadata, anchor_reftext.as_ref(), parser, &mut warnings);
 
                     return MatchAndWarnings {
                         item: BlockParseOutcome::Parsed(MatchedItem {
@@ -710,13 +699,7 @@ impl<'src> Block<'src> {
 
                     let mut block = Self::Toc(toc_block.item);
 
-                    Self::finish_block(
-                        &mut block,
-                        &metadata,
-                        anchor_reftext.as_ref(),
-                        parser,
-                        &mut warnings,
-                    );
+                    block.finish(&metadata, anchor_reftext.as_ref(), parser, &mut warnings);
 
                     return MatchAndWarnings {
                         item: BlockParseOutcome::Parsed(MatchedItem {
@@ -766,13 +749,7 @@ impl<'src> Block<'src> {
                 // leading anchor in an item, a block attached to an item, a
                 // nested list) keeps that registration, and the list's ID is
                 // the duplicate.
-                Self::finish_block(
-                    &mut block,
-                    &metadata,
-                    anchor_reftext.as_ref(),
-                    parser,
-                    &mut warnings,
-                );
+                block.finish(&metadata, anchor_reftext.as_ref(), parser, &mut warnings);
 
                 return MatchAndWarnings {
                     item: BlockParseOutcome::Parsed(MatchedItem {
@@ -833,13 +810,7 @@ impl<'src> Block<'src> {
         // resolve to it and a later block with the same ID would be reported
         // as a duplicate.
         if parent_list_markers.is_none() || !block.is_comment_with_metadata() {
-            Self::finish_block(
-                &mut block,
-                &metadata,
-                anchor_reftext.as_ref(),
-                parser,
-                &mut warnings,
-            );
+            block.finish(&metadata, anchor_reftext.as_ref(), parser, &mut warnings);
         }
 
         MatchAndWarnings {
@@ -960,65 +931,64 @@ impl<'src> Block<'src> {
         })
     }
 
-    /// Register this block's ID, if it has one, with the catalog, and report a
-    /// duplicate ID in `warnings`. The reference text and [`XrefSignifier`]
-    /// are computed as [`parse_internal_inner`](Self::parse_internal_inner)
-    /// computes them for each block it registers.
+    /// Completes the block's title, now that the block is parsed, and then
+    /// registers the block's ID, if it has one, with the catalog. Reports a
+    /// duplicate ID in `warnings`.
     ///
     /// `anchor_reftext` is the block's `[[id,reftext]]` anchor reftext with
     /// its attribute references already resolved, as
     /// [`block_reftext`](Self::block_reftext) describes.
     ///
-    /// This is for a block parsed outside `parse_internal_inner`: a list
-    /// nested in a list item, which [`ListItem`] parses itself.
-    pub(crate) fn register_id(
-        &self,
-        anchor_reftext: Option<&AnchorReftext<'_>>,
-        parser: &mut Parser,
-        warnings: &mut Vec<Warning<'src>>,
-    ) {
-        Self::register_block_id(self, anchor_reftext, parser, warnings);
-    }
-
-    /// Shows the block's own caption number in its title, if the title refers
-    /// to it, and then registers the block's ID.
-    fn finish_block(
-        block: &mut Block<'src>,
+    /// Besides [`parse_internal_inner`](Self::parse_internal_inner), this is
+    /// for a list nested in a list item, which [`ListItem`] parses itself.
+    pub(crate) fn finish(
+        &mut self,
         metadata: &BlockMetadata<'src>,
         anchor_reftext: Option<&AnchorReftext<'_>>,
         parser: &mut Parser,
         warnings: &mut Vec<Warning<'src>>,
     ) {
-        block.number_title(metadata, parser);
-        Self::register_block_id(block, anchor_reftext, parser, warnings);
+        self.complete_title(metadata, parser);
+        Self::register_block_id(self, anchor_reftext, parser, warnings);
     }
 
-    /// Substitutes the block's title again if it refers to a caption number
-    /// and the block was given one (see [`BlockMetadata::title_replay`]).
-    fn number_title(&mut self, metadata: &BlockMetadata<'src>, parser: &mut Parser) {
+    /// Substitutes the block's title again if it depends on what is known once
+    /// the block is parsed (see [`BlockMetadata::title_replay`]).
+    fn complete_title(&mut self, metadata: &BlockMetadata<'src>, parser: &mut Parser) {
         let Some(replay) = &metadata.title_replay else {
             return;
         };
 
-        let context = match self {
-            Self::Media(_) => "figure".to_owned(),
-            _ => self.resolved_context().to_string(),
+        let values = if metadata.title_is_converted_with_block() {
+            TitleValues::Now
+        } else {
+            let context = match self {
+                Self::Media(_) => "figure".to_owned(),
+                _ => self.resolved_context().to_string(),
+            };
+
+            let name = format!("{context}-number");
+
+            // The attribute holds the number of the latest block in this
+            // context, which might be a nested one if this block isn't
+            // numbered.
+            match parser.attribute_value(&name).into_owned() {
+                InterpretedValue::Value(number)
+                    if self
+                        .caption()
+                        .is_some_and(|caption| caption.ends_with(&format!(" {number}. "))) =>
+                {
+                    TitleValues::Before { name, number }
+                }
+                _ => return,
+            }
         };
 
-        let name = format!("{context}-number");
-        let number = parser.attribute_value(&name).into_owned();
-
-        // The attribute holds the number of the latest block in this context,
-        // which might be a nested one if this block isn't numbered.
-        if let InterpretedValue::Value(number) = number
-            && self
-                .caption()
-                .is_some_and(|caption| caption.ends_with(&format!(" {number}. ")))
-            && let Some(title) = self.block_title_content_mut()
+        if let Some(title) = self.block_title_content_mut()
+            && let Some(replayed) =
+                parser.replay_title(replay, values, |parser| metadata.substitute_title(parser))
         {
-            *title = parser.replay_title(replay, name, number, |parser| {
-                metadata.substitute_title(title.original(), parser)
-            });
+            *title = replayed;
         }
     }
 

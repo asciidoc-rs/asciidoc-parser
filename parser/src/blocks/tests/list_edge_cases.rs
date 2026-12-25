@@ -2117,3 +2117,141 @@ mod checkbox {
         );
     }
 }
+
+/// Block attribute lines and attribute entries among list continuations, in
+/// which a continuation directly below another one is text (issue #1850).
+mod metadata_among_continuations {
+    use super::check_with_ids;
+    use crate::tests::prelude::*;
+
+    #[test]
+    fn two_continuations_below_an_attribute_line() {
+        for run in ["+\n[.r]\n+\n+", "+\n[.r]\n+\n+\n+"] {
+            check_with_ids(
+                &format!("* a\n{run}\npara\n"),
+                "list(list_item(paragraph(a) paragraph.r(+\npara)))",
+            );
+        }
+
+        // Nothing attaches the attribute line itself.
+        check_with_ids(
+            "* a\n+\nb\n[.r]\n+\n+\npara\n",
+            "list(list_item(paragraph(a) paragraph(b) paragraph.r(+\npara)))",
+        );
+    }
+
+    #[test]
+    fn continuation_below_text_and_an_attribute_line() {
+        // Below two adjacent continuations, every later one is text too.
+        check_with_ids(
+            "* a\n+\n+\n[.r]\n+\npara\n",
+            "list(list_item(paragraph(a) paragraph(+) paragraph.r(+\npara)))",
+        );
+
+        check_with_ids(
+            "* a\n+\n+\n[.r]\n:x: y\n+\npara {x}\n",
+            "list(list_item(paragraph(a) paragraph(+) paragraph.r(+\npara y)))",
+        );
+    }
+
+    #[test]
+    fn attribute_entry_above_an_item() {
+        // The attribute line decorates nothing, but the entry takes effect.
+        for run in [
+            "[.r]\n:x: y",
+            "[.r]\n:x: y\n+",
+            "[.r]\n:x: y\n[.s]",
+            "[.r]\n:x: y\n.T\n:z: z",
+        ] {
+            check_with_ids(
+                &format!("* a\n+\n{run}\n* b {{x}}\n"),
+                "list(list_item(paragraph(a)) list_item(paragraph(b y)))",
+            );
+        }
+    }
+
+    #[test]
+    fn last_continuation_is_dropped() {
+        for run in ["+\n[.r]\n+\n+", "+\n[.r]\n+\n+\n+"] {
+            check_with_ids(
+                &format!("* a\n{run}\n* b\n"),
+                "list(list_item(paragraph(a)) list_item(paragraph(b)))",
+            );
+        }
+
+        check_with_ids(
+            "* a\n+\n+\n[.r]\n:x: y\n+\n* b {x}\n",
+            "list(list_item(paragraph(a) paragraph(+)) list_item(paragraph(b y)))",
+        );
+    }
+
+    #[test]
+    fn delimited_block_ends_the_list_below_text() {
+        for run in ["+\n+\n[.r]\n+", "+\n+\n[.r]\n:x: y"] {
+            check_with_ids(
+                &format!("* a\n{run}\n----\nb\n----\n"),
+                "list(list_item(paragraph(a) paragraph(+))) listing(b)",
+            );
+        }
+
+        // A single continuation attaches the block.
+        check_with_ids(
+            "* a\n+\nb\n[.r]\n:x: y\n+\n----\nc\n----\n",
+            "list(list_item(paragraph(a) paragraph(b) listing.r(c)))",
+        );
+    }
+
+    #[test]
+    fn list_below_a_paragraph_attached_below_an_attribute_line() {
+        // No list continuation is above the attribute line, so the paragraph
+        // ends at any list item.
+        for (run, text) in [
+            ("[.r]\n+\npara", "para"),
+            ("[.r]\n:x: y\n+\npara", "para"),
+            ("[.r]\n+\n+", "+"),
+        ] {
+            check_with_ids(
+                &format!("* a\n+\nb\n{run}\n. n\n"),
+                &format!(
+                    "list(list_item(paragraph(a) paragraph(b) paragraph.r({text}) \
+                     list(list_item(paragraph(n)))))"
+                ),
+            );
+        }
+
+        // Below a list continuation, the marker line is text.
+        check_with_ids(
+            "* a\n+\n[.r]\npara\n. n\n",
+            "list(list_item(paragraph(a) paragraph.r(para\n. n)))",
+        );
+    }
+
+    #[test]
+    fn comment_below_an_attribute_line_and_a_continuation() {
+        // The comment uses up the continuation, so the block ends the list.
+        for run in ["[.r]\n+", "[.r]\n:x: y\n+"] {
+            check_with_ids(
+                &format!("* a\n+\nb\n{run}\n// c\n====\nq\n====\n"),
+                "list(list_item(paragraph(a) paragraph(b))) example(paragraph(q))",
+            );
+        }
+    }
+
+    #[test]
+    fn delimited_block_in_the_lines_below_a_literal_paragraph() {
+        check_with_ids(
+            "* a\n\n lit\n[.r]\n:x: y\n====\nq\n====\n",
+            "list(list_item(paragraph(a) literal(lit) example.r(paragraph(q))))",
+        );
+    }
+
+    #[test]
+    fn counts_a_dropped_attribute_line_once() {
+        let doc = Parser::default().parse("* a\n+\n[.r{counter:n}]\n:x: y\n* b\n\nn is {n}\n");
+
+        assert_eq!(
+            rendered_paragraphs(&doc).last().map(String::as_str),
+            Some("n is 1")
+        );
+    }
+}

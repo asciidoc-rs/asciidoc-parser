@@ -4,7 +4,7 @@ use crate::{
     blocks::{
         Block, ChildBlocks, CommonMetadata, ContentModel, IsBlock, IsBlockSealed, ListItem,
         ListItemMarker,
-        metadata::{BlockMetadata, FollowsMarker, MetadataContext},
+        metadata::{BlockMetadata, MetadataContext},
         simple::is_block_attribute_line,
     },
     content::Content,
@@ -158,23 +158,7 @@ impl<'src> ListBlock<'src> {
                 MetadataContext::list_item(parent_list_markers.iter().chain(&first_marker), false);
 
             let (list_item_metadata, mut list_item_metadata_warnings) = if first_marker.is_none() {
-                (
-                    BlockMetadata {
-                        title_source: None,
-                        title: None,
-                        title_replay: None,
-                        anchor: None,
-                        anchor_reftext: None,
-                        anchor_reftext_is_last: false,
-                        attrlist: None,
-                        first_positional: None,
-                        source: next_item_source,
-                        block_start: next_item_source,
-                        follows_marker: FollowsMarker::Nothing,
-                        attribute_entries: vec![],
-                    },
-                    vec![],
-                )
+                (BlockMetadata::empty(next_item_source), vec![])
             } else {
                 let maw =
                     BlockMetadata::parse(next_item_source, list_item_metadata_context, parser);

@@ -18,11 +18,11 @@ use regex::Regex;
 
 use crate::{
     Document, HasSpan, Span,
-    blocks::{SectionNumber, SectionType},
-    content::{Content, OwnedContent, SubstitutionGroup, XrefSegment, XrefTemplatePiece},
+    blocks::{SectionNumber, SectionType, metadata::CarriedTitle},
+    content::{OwnedContent, SubstitutionGroup, XrefSegment, XrefTemplatePiece},
     document::{
-        Attribute, Catalog, CatalogCheckpoint, DuplicateIdError, FootnoteEntry, InterpretedValue,
-        RefType, TakenFootnotes, TocMode,
+        Attribute, Catalog, CatalogAssets, CatalogCheckpoint, DuplicateIdError, FootnoteEntry,
+        InterpretedValue, RefType, TakenFootnotes, TocMode,
         title_freeze::{FrozenTitles, TitleFreezeState},
     },
     parser::{
@@ -343,20 +343,17 @@ pub struct Parser {
     /// carried over to the first block inside the section (matching
     /// Asciidoctor, where the block-attribute hash holding the title is passed
     /// through to the section body's first block). `SectionBlock::parse`
-    /// stashes the rendered title here and the next block parsed claims it —
+    /// stashes the title here and the next block parsed claims it —
     /// which may be a nested section, re-stashing it for *its* first block, or
     /// (when the section body is empty) a sibling section reached after the
     /// stashing section ends. A block with a title of its own wins over the
     /// carried title, which is then discarded.
     ///
-    /// The title is carried as an owned copy (this struct is lifetime-free
-    /// and cannot hold the `.Title` line's source span), so a block claiming a
-    /// carried title has no `title_source` — the same shape as a title
-    /// supplied via a `title=` attribute. The copy keeps the inline tree and
-    /// any deferred cross-references (see [`Content::into_owned`]), so an
-    /// embedded `<<id>>` in a carried title still resolves once the catalog is
-    /// complete.
-    pub(crate) pending_block_title: Option<Content<'static>>,
+    /// The title is carried as unsubstituted text, since Asciidoctor converts
+    /// it for the block that claims it: with that block's caption number, and
+    /// not at all if no block does. That block has no `title_source`, the same
+    /// shape as a title supplied via a `title=` attribute.
+    pub(crate) pending_block_title: Option<CarriedTitle>,
 
     /// Parse-time, demand-driven title cross-reference state — see
     /// `document::title_freeze` (issue #1110).
@@ -797,7 +794,7 @@ pub(crate) struct DeferredWarning {
 
 /// Parser state recorded before a speculative look-ahead. See
 /// [`Parser::look_ahead_checkpoint`].
-#[derive(Debug)]
+#[derive(Clone, Debug)]
 pub(crate) struct LookAheadCheckpoint {
     counter_values: AttrMap<String>,
     locked_counter_values: HashMap<String, String>,
@@ -816,9 +813,50 @@ pub(crate) struct TitleReplay {
     counter_values: AttrMap<String>,
     locked_counter_values: HashMap<String, String>,
 
+    /// The state of the catalog.
+    catalog: CatalogCheckpoint,
+
+    /// The state of the catalog after the title was substituted.
+    catalog_after: CatalogCheckpoint,
+
+    /// What the title registered in the catalog.
+    assets: CatalogAssets,
+
     /// Which of the substitution warnings the title caused.
     warnings: std::ops::Range<usize>,
 }
+
+/// What substituting a title again gives. See [`Parser::replay_title`].
+struct ReplayedTitle<R> {
+    result: R,
+    assets: CatalogAssets,
+    warnings: Vec<DeferredWarning>,
+}
+
+/// The counter that numbers footnotes.
+const FOOTNOTE_NUMBER: &str = "footnote-number";
+
+/// Which values a title that is substituted again refers to. See
+/// [`Parser::replay_title`].
+#[derive(Debug)]
+pub(crate) enum TitleValues {
+    /// The ones from before the title was substituted the first time, except
+    /// that the attribute `name` holds `number`.
+    Before { name: String, number: String },
+
+    /// The current ones. Only a counter still has its value from before the
+    /// first time, unless it numbers captions.
+    Now,
+}
+
+/// The attributes that hold the number of the latest captioned block of some
+/// context.
+pub(crate) const CAPTION_NUMBERS: [&str; 4] = [
+    "example-number",
+    "figure-number",
+    "listing-number",
+    "table-number",
+];
 
 /// A warning whose location is already resolved to an originating
 /// `(file, line)`, independent of any source map.
@@ -1520,6 +1558,13 @@ impl Parser {
 
         self.effective_attribute(name)
             .map_or(InterpretedValue::Unset, |av| av.value.clone())
+    }
+
+    /// Whether `name` is an attribute that was set with no value, even if
+    /// [`attribute_value`](Self::attribute_value) then returns its registered
+    /// default.
+    fn is_attribute_given_empty(&self, name: &str) -> bool {
+        self.attribute_value_as_given(name) == InterpretedValue::Set
     }
 
     /// Returns the raw stored string value of `name` if it currently resolves
@@ -2520,7 +2565,7 @@ impl Parser {
         // counter honors any seed the document sets, so a non-integer
         // seed yields a non-integer number (matching Asciidoctor); the
         // value is therefore kept as a string.
-        let index = self.counter("footnote-number", None);
+        let index = self.counter(FOOTNOTE_NUMBER, None);
 
         // Record the defining occurrence's location only when it is locatable
         // in the document source. A footnote defined inside an owned
@@ -2593,16 +2638,19 @@ impl Parser {
 
     /// Records the state that the substitution of a block title depends on.
     /// Followed by the substitution, [`end_title`](Self::end_title) and, once
-    /// the block's caption number is known,
-    /// [`replay_title`](Self::replay_title).
+    /// the block is parsed, [`replay_title`](Self::replay_title).
     pub(crate) fn title_replay(&self) -> TitleReplay {
         let warnings = self.substitution_warnings_len();
+        let catalog = self.catalog.borrow().checkpoint();
 
         TitleReplay {
             attribute_values: self.attribute_values.clone(),
             attribute_contents: self.attribute_contents.clone(),
             counter_values: self.counter_values.borrow().clone(),
             locked_counter_values: self.locked_counter_values.borrow().clone(),
+            catalog,
+            catalog_after: catalog,
+            assets: CatalogAssets::default(),
             warnings: warnings..warnings,
         }
     }
@@ -2610,50 +2658,122 @@ impl Parser {
     /// Records in `replay` that the title is substituted.
     pub(crate) fn end_title(&self, replay: &mut TitleReplay) {
         replay.warnings.end = self.substitution_warnings_len();
+
+        let catalog = self.catalog.borrow();
+        replay.catalog_after = catalog.checkpoint();
+        replay.assets = catalog.assets_since(replay.catalog);
     }
 
     /// Calls `substitute` to substitute a title again, with the parser's state
-    /// as it was before the first time, except that the attribute `name` holds
-    /// `number`.
+    /// as `values` says.
     ///
-    /// Whatever the title registers or counts was already registered or counted
-    /// the first time, so that is undone. Its warnings replace the ones from
-    /// the first time.
+    /// Whatever the title counts was already counted the first time, so that is
+    /// undone. What it registers (footnotes, images, and links) and its
+    /// warnings replace the ones from the first time.
     pub(crate) fn replay_title<R>(
         &mut self,
         replay: &TitleReplay,
-        name: String,
-        number: String,
-        substitute: impl FnOnce(&mut Self) -> R,
+        values: TitleValues,
+        substitute: impl Fn(&mut Self) -> R,
     ) -> R {
-        let checkpoint = self.look_ahead_checkpoint();
-        let warnings_len = self.substitution_warnings_len();
+        // The title must not find its own footnotes from the first time.
+        let footnotes = self.catalog.get_mut().take_footnotes_since(replay.catalog);
+        let mut replayed = self.replay_title_once(replay, &values, None, &substitute);
+        self.catalog.get_mut().put_back_footnotes(footnotes);
 
-        let attribute_values =
-            std::mem::replace(&mut self.attribute_values, replay.attribute_values.clone());
+        let has_same_footnotes = replayed.assets.has_same_footnotes(&replay.assets);
 
-        let attribute_contents = std::mem::replace(
-            &mut self.attribute_contents,
-            replay.attribute_contents.clone(),
+        // With other attribute values, the title may have other footnotes. The
+        // block may have used their numbers by now, so count on from there.
+        if !has_same_footnotes {
+            let number = self.counter_values.get_mut().get(FOOTNOTE_NUMBER).cloned();
+            replayed = self.replay_title_once(replay, &values, number, &substitute);
+
+            if let Some(last) = replayed.assets.footnotes.last() {
+                self.counter_values
+                    .get_mut()
+                    .insert(FOOTNOTE_NUMBER.to_owned(), last.index.clone());
+            }
+        }
+
+        self.catalog.get_mut().replace_assets(
+            replay.catalog,
+            replay.catalog_after,
+            replayed.assets,
+            has_same_footnotes,
         );
 
+        self.substitution_warnings
+            .get_mut()
+            .splice(replay.warnings.clone(), replayed.warnings);
+
+        replayed.result
+    }
+
+    /// Calls `substitute` for [`replay_title`](Self::replay_title), and undoes
+    /// everything that it changes in the parser. If `footnote_number` is given,
+    /// that is the value of the counter that numbers footnotes.
+    fn replay_title_once<R>(
+        &mut self,
+        replay: &TitleReplay,
+        values: &TitleValues,
+        footnote_number: Option<String>,
+        substitute: impl Fn(&mut Self) -> R,
+    ) -> ReplayedTitle<R> {
+        let checkpoint = self.look_ahead_checkpoint();
+        let warnings_len = self.substitution_warnings_len();
+        let attribute_values = self.attribute_values.clone();
+        let attribute_contents = self.attribute_contents.clone();
+
         let mut counter_values = replay.counter_values.clone();
-        counter_values.insert(name, number);
+
+        match values {
+            TitleValues::Before { name, number } => {
+                self.attribute_values = replay.attribute_values.clone();
+                self.attribute_contents = replay.attribute_contents.clone();
+                counter_values.insert(name.clone(), number.clone());
+            }
+
+            TitleValues::Now => {
+                // An attribute entry inside the block ends a counter that it
+                // names.
+                let current = self.counter_values.get_mut();
+
+                for (name, _) in replay.counter_values.iter() {
+                    if !current.contains_key(name) {
+                        counter_values.remove(name);
+                    }
+                }
+
+                for name in CAPTION_NUMBERS {
+                    if let Some(number) = current.get(name) {
+                        counter_values.insert(name.to_owned(), number.clone());
+                    }
+                }
+            }
+        }
+
+        if let Some(number) = footnote_number {
+            counter_values.insert(FOOTNOTE_NUMBER.to_owned(), number);
+        }
+
         *self.counter_values.get_mut() = counter_values;
         *self.locked_counter_values.get_mut() = replay.locked_counter_values.clone();
 
         let result = substitute(self);
 
         let warnings = self.drain_substitution_warnings_since(warnings_len);
+        let assets = self.catalog.get_mut().assets_since(checkpoint.catalog);
+
         self.roll_back_look_ahead(checkpoint);
         self.attribute_values = attribute_values;
         self.attribute_contents = attribute_contents;
 
-        self.substitution_warnings
-            .get_mut()
-            .splice(replay.warnings.clone(), warnings);
-
-        result
+        ReplayedTitle {
+            result,
+            assets,
+            warnings,
+        }
     }
 
     /// Records a warning produced while replacing attribute references.
@@ -2689,6 +2809,15 @@ impl Parser {
     /// entries.
     pub(crate) fn truncate_substitution_warnings(&self, len: usize) {
         self.substitution_warnings.borrow_mut().truncate(len);
+    }
+
+    /// Moves the location of any substitution warning recorded since the buffer
+    /// held `len` entries by `offset` bytes, for text that was substituted as a
+    /// source of its own.
+    pub(crate) fn move_substitution_warnings_since(&self, len: usize, offset: usize) {
+        for warning in self.substitution_warnings.borrow_mut().iter_mut().skip(len) {
+            warning.offset += offset;
+        }
     }
 
     /// Removes and returns any substitution warnings recorded since the buffer
@@ -4051,18 +4180,22 @@ impl Parser {
     /// refer to them:
     ///
     /// * `icontype` is the value of `icons`, if that names an image type (that
-    ///   is, anything but `font` and `image`) and `icontype` isn't set.
+    ///   is, anything but `font` and `image`) and `icontype` isn't set. `icons`
+    ///   is then empty, as it is if its value is `image`.
     /// * `toc-placement`, `toc-position` and `toc-class` follow from the
-    ///   resolved placement of the table of contents ([`TocMode`]).
-    ///
-    /// `icons` and `toc` themselves keep the value they were given, where
-    /// Asciidoctor empties them.
+    ///   resolved placement of the table of contents ([`TocMode`]). `toc` is
+    ///   then empty and `toc2` unset. (A bare `:toc:` reads as its default,
+    ///   `auto`.)
     pub(crate) fn derive_attributes_from_header(&mut self) {
         if !self.is_attribute_set("icontype")
-            && let InterpretedValue::Value(icons) = self.attribute_value("icons").into_owned()
-            && !matches!(icons.as_str(), "" | "font" | "image")
+            && let InterpretedValue::Value(icons) = self.attribute_value_as_given("icons")
+            && !matches!(icons.as_str(), "" | "font")
         {
-            self.derive_attribute("icontype", icons, ModificationContext::Anywhere);
+            self.derive_attribute("icons", "", ModificationContext::Anywhere);
+
+            if icons != "image" {
+                self.derive_attribute("icontype", icons, ModificationContext::Anywhere);
+            }
         }
 
         // `toc-placement` and `toc-position` are fully derived, so they replace
@@ -4074,24 +4207,22 @@ impl Parser {
             return;
         };
 
+        // The position that `toc` or `toc2` names is in `toc-position` from
+        // here on. A bare `:toc:` names none, and keeps its default value.
+        if mode != TocMode::Auto || self.attribute_value_as_given("toc") != InterpretedValue::Set {
+            self.derive_attribute("toc", "", ModificationContext::ApiOrHeader);
+        }
+
+        if let Some(toc2) = self.attribute_values.get_mut("toc2") {
+            toc2.value = InterpretedValue::Unset;
+        }
+
         self.derive_attribute("toc-placement", placement, ModificationContext::ApiOrHeader);
 
         if let Some(position) = mode.derived_toc_position() {
             self.derive_attribute("toc-position", position, ModificationContext::ApiOrHeader);
         } else {
             self.attribute_values.remove("toc-position");
-
-            // A `toc-position` or `toc-placement` that isn't recognized
-            // overrides the position that `toc` or `toc2` names. Now that it is
-            // gone, those must not name one either, or the placement would
-            // resolve differently from here on.
-            if TocMode::from_parser(self) != mode {
-                if let Some(toc2) = self.attribute_values.get_mut("toc2") {
-                    toc2.value = InterpretedValue::Unset;
-                }
-
-                self.derive_attribute("toc", "", ModificationContext::ApiOrHeader);
-            }
         }
 
         if let Some(class) = mode.derived_toc_class()
@@ -4485,7 +4616,8 @@ impl Parser {
         // populated when it is in use), otherwise the current readable value of
         // the attribute (which, for an unlocked counter, already reflects the
         // overlay). A character replacement attribute that nothing defined has
-        // no value to advance from, though a reference to it does.
+        // no value to advance from, though a reference to it does. Nor has an
+        // attribute that was given empty, whatever default it then reads as.
         let current = if use_private_state {
             self.locked_counter_values.borrow().get(name).cloned()
         } else {
@@ -4493,7 +4625,9 @@ impl Parser {
         }
         .or_else(|| match &*self.attribute_value(name) {
             InterpretedValue::Value(current)
-                if !current.is_empty() && self.is_attribute_defined(name) =>
+                if !current.is_empty()
+                    && self.is_attribute_defined(name)
+                    && !self.is_attribute_given_empty(name) =>
             {
                 Some(current.clone())
             }

@@ -8,6 +8,7 @@ use crate::{
         list::first_block_attribute_line,
         metadata::{
             AnchorReftext, BlockMetadata, FollowsMarker, MetadataContext, block_title_text,
+            last_adjacent_continuation,
         },
         simple::{
             blank_line_directly_above, blank_lines_directly_above, interrupts_paragraph,
@@ -120,20 +121,10 @@ impl<'src> ListItem<'src> {
         // Text after list item marker is always a simple block with no
         // metadata.
         let no_metadata = BlockMetadata {
-            title_source: None,
-            title: None,
-            title_replay: None,
-            anchor: None,
-            anchor_reftext: None,
-            anchor_reftext_is_last: false,
-            attrlist: None,
-            first_positional: None,
-            source: principal_start,
-            block_start: principal_start,
             follows_marker: FollowsMarker::ListMarker {
                 catalogs_leading_anchor,
             },
-            attribute_entries: vec![],
+            ..BlockMetadata::empty(principal_start)
         };
 
         // `true` if this item reads a block attribute line or block anchor
@@ -402,20 +393,7 @@ impl<'src> ListItem<'src> {
                 // description text.
                 marker_mi.after
             } else {
-                let next_line_metadata = BlockMetadata {
-                    title_source: None,
-                    title: None,
-                    title_replay: None,
-                    anchor: None,
-                    anchor_reftext: None,
-                    anchor_reftext_is_last: false,
-                    attrlist: None,
-                    first_positional: None,
-                    source: next_source,
-                    block_start: next_source,
-                    follows_marker: FollowsMarker::Nothing,
-                    attribute_entries: vec![],
-                };
+                let next_line_metadata = BlockMetadata::empty(next_source);
 
                 // For definition lists, indented content is treated as a
                 // paragraph (not literal), with the indentation
@@ -547,7 +525,8 @@ impl<'src> ListItem<'src> {
             // `read_lines_for_list_item` folds a run of them into one, and
             // drops that one if it is the last line of the item.
             if next_line_mi.item.data() == "+" && (continuation_active || after_attached_block) {
-                let (last, below) = last_adjacent_continuation(next);
+                let last = last_adjacent_continuation(next).unwrap_or(next);
+                let below = last.take_normalized_line().after;
 
                 if item_ends_below_continuation_text(below, &list_markers_including_peer, parser) {
                     next = below;
@@ -728,6 +707,67 @@ impl<'src> ListItem<'src> {
             // `true` if there is any metadata line here, even one that supplies
             // nothing (`[[]]`).
             let has_metadata_lines = metadata.item.block_start.byte_offset() != next.byte_offset();
+
+            // `true` if the metadata lines here decorate a paragraph that
+            // begins with a list continuation read as text, because another one
+            // is directly above it or was above another one further up.
+            let mut decorates_text_continuation = false;
+
+            // `true` if there are attribute entries below the metadata lines,
+            // and then a list continuation that attaches the block that the
+            // lines decorate.
+            let mut is_attached_below_entries = false;
+
+            // `true` if that text continuation is directly below another one.
+            let mut ends_at_adjacent_continuation = false;
+
+            if has_metadata_lines && (is_attached || (keeps_attribute_lines && !within_nested_list))
+            {
+                let run = MetadataRun::scan(
+                    next,
+                    metadata.item.block_start,
+                    metadata_context,
+                    continuation_active,
+                    had_content_starting_with_plus,
+                    parser,
+                );
+
+                let end_line = run.end.take_normalized_line();
+
+                if run.ends_at_text_continuation {
+                    // The item drops the list continuation if it is the last
+                    // line, and then nothing is left to decorate.
+                    if item_ends_below_continuation_text(
+                        end_line.after,
+                        &list_markers_including_peer,
+                        parser,
+                    ) {
+                        run.drop_lines(next, metadata_context, parser, warnings);
+                        next = end_line.after;
+                        had_content_starting_with_plus = true;
+                        continuation_active = false;
+                        next_block_must_be_indented = true;
+                        continue;
+                    }
+
+                    had_content_starting_with_plus = true;
+                    decorates_text_continuation = true;
+                    ends_at_adjacent_continuation = run.ends_at_adjacent_continuation;
+                } else if run.has_attribute_entries
+                    && (is_list_item_of(run.end, &list_markers_including_peer, parser)
+                        || (!run.is_attached
+                            && next.byte_offset() >= literal_run_end_offset
+                            && starts_delimited_block(&end_line.item)))
+                {
+                    // The item ends below the attribute entries, so there is
+                    // nothing to decorate either.
+                    run.drop_lines(next, metadata_context, parser, warnings);
+                    next = run.end;
+                    break;
+                } else {
+                    is_attached_below_entries = run.is_attached && !continuation_active;
+                }
+            }
 
             // An item of a description list gives a block attribute line or
             // block anchor that no list continuation attaches back to the lines
@@ -912,8 +952,13 @@ impl<'src> ListItem<'src> {
 
                 // Registered once its items are parsed, as a top-level list is
                 // (see `Block::parse_internal_inner`).
-                let nested_list = Block::List(nested_list_mi.item);
-                nested_list.register_id(anchor_reftext.as_ref(), parser, warnings);
+                let mut nested_list = Block::List(nested_list_mi.item);
+                nested_list.finish(
+                    &nested_list_metadata,
+                    anchor_reftext.as_ref(),
+                    parser,
+                    warnings,
+                );
                 blocks.push(nested_list);
 
                 within_nested_list |= !(continuation_active
@@ -1035,8 +1080,8 @@ impl<'src> ListItem<'src> {
                     };
 
                     // As above, registered once its items are parsed.
-                    let nested_list = Block::List(nested_list_mi.item);
-                    nested_list.register_id(anchor_reftext.as_ref(), parser, warnings);
+                    let mut nested_list = Block::List(nested_list_mi.item);
+                    nested_list.finish(&ext_metadata, anchor_reftext.as_ref(), parser, warnings);
                     blocks.push(nested_list);
                     within_nested_list = true;
 
@@ -1088,7 +1133,14 @@ impl<'src> ListItem<'src> {
                     break;
                 }
 
-                if next_block_line.data() == "+" && within_nested_list {
+                if decorates_text_continuation {
+                    // The paragraph begins with the last of several adjacent
+                    // continuations, which the metadata lines go on up to if
+                    // they are attached.
+                    attaches_decorated_block = ends_at_adjacent_continuation;
+                } else if is_attached_below_entries {
+                    attaches_decorated_block = true;
+                } else if next_block_line.data() == "+" && within_nested_list {
                     // The attribute lines ended a description list nested in
                     // this item. Asciidoctor leaves a list continuation below
                     // a nested list for that list to read, so one that is
@@ -1219,7 +1271,8 @@ impl<'src> ListItem<'src> {
                 next,
                 parser,
                 &list_markers_including_peer,
-                is_attached || attaches_decorated_block,
+                is_attached,
+                attaches_decorated_block,
             );
             warnings.extend(indented_block_maw.warnings);
 
@@ -1455,6 +1508,20 @@ fn literal_run_end<'src>(
     cursor.byte_offset()
 }
 
+/// Reports whether an item of one of the lists that `list_markers` describes
+/// begins at `source`.
+fn is_list_item_of<'src>(
+    source: Span<'src>,
+    list_markers: &[ListItemMarker<'src>],
+    parser: &Parser,
+) -> bool {
+    ListItemMarker::parse(source, parser).is_some_and(|below| {
+        list_markers
+            .iter()
+            .any(|marker| marker.is_match_for(&below.item))
+    })
+}
+
 /// Reports whether an item ends at `source`, directly below a list continuation
 /// that it reads, so that no line of the item follows that continuation.
 fn item_ends_below_continuation<'src>(
@@ -1464,13 +1531,7 @@ fn item_ends_below_continuation<'src>(
 ) -> bool {
     let below_blank_lines = source.discard_empty_lines();
 
-    if below_blank_lines.is_empty()
-        || ListItemMarker::parse(below_blank_lines, parser).is_some_and(|below| {
-            list_markers
-                .iter()
-                .any(|marker| marker.is_match_for(&below.item))
-        })
-    {
+    if below_blank_lines.is_empty() || is_list_item_of(below_blank_lines, list_markers, parser) {
         return true;
     }
 
@@ -1481,17 +1542,134 @@ fn item_ends_below_continuation<'src>(
         && blank_lines_end_item(source, list_markers, parser)
 }
 
-/// Returns the last `+` line of the run that begins at `source`, and what is
-/// directly below it.
-fn last_adjacent_continuation(source: Span<'_>) -> (Span<'_>, Span<'_>) {
-    let mut last = source;
+/// A run of block metadata lines, attribute entries and list continuations that
+/// an item reads. See [`MetadataRun::scan`].
+struct MetadataRun<'src> {
+    /// What follows the run.
+    end: Span<'src>,
 
-    loop {
-        let below = last.take_normalized_line().after;
-        if below.take_normalized_line().item.data() != "+" {
-            return (last, below);
+    /// Whether a list continuation that the item reads as text follows the run.
+    ends_at_text_continuation: bool,
+
+    /// Whether that list continuation is directly below another one.
+    ends_at_adjacent_continuation: bool,
+
+    /// Whether a list continuation attaches what follows the run to the item.
+    is_attached: bool,
+
+    /// Whether there is an attribute entry in the run.
+    has_attribute_entries: bool,
+}
+
+impl<'src> MetadataRun<'src> {
+    /// Looks past the metadata lines at the start of `source`, which end at
+    /// `metadata_end` as far as [`BlockMetadata::parse`] goes, and any
+    /// attribute entries and further metadata below them. This has no side
+    /// effects.
+    ///
+    /// `is_attached` is whether a list continuation attaches the lines to the
+    /// item, and `reads_continuations_as_text` whether the item reads every
+    /// list continuation as text from here on. If not, only one that is
+    /// directly below another one is text.
+    fn scan(
+        source: Span<'src>,
+        metadata_end: Span<'src>,
+        context: MetadataContext,
+        is_attached: bool,
+        reads_continuations_as_text: bool,
+        parser: &mut Parser,
+    ) -> Self {
+        let mut run = Self {
+            end: metadata_end,
+            ends_at_text_continuation: false,
+            ends_at_adjacent_continuation: false,
+            is_attached,
+            has_attribute_entries: false,
+        };
+
+        loop {
+            if let Some(below) = Attribute::skip_entry(run.end) {
+                run.has_attribute_entries = true;
+                run.end = below;
+                continue;
+            }
+
+            let line = run.end.take_normalized_line();
+
+            if line.item.data() == "+" {
+                // The metadata lines go on up to the last of several adjacent
+                // continuations.
+                let is_below_continuation = source
+                    .trim_remainder(run.end)
+                    .data()
+                    .lines()
+                    .next_back()
+                    .is_some_and(|above| above.trim_end() == "+");
+
+                let last_adjacent = last_adjacent_continuation(run.end);
+
+                if reads_continuations_as_text || is_below_continuation || last_adjacent.is_some() {
+                    run.end = last_adjacent.unwrap_or(run.end);
+                    run.ends_at_text_continuation = true;
+                    run.ends_at_adjacent_continuation =
+                        is_below_continuation || last_adjacent.is_some();
+                    break;
+                }
+
+                if !run.has_attribute_entries {
+                    break;
+                }
+
+                run.is_attached = true;
+                run.end = line.after;
+                continue;
+            }
+
+            if !run.has_attribute_entries || line.item.is_empty() {
+                break;
+            }
+
+            let below = BlockMetadata::parse(run.end, context, parser)
+                .item
+                .block_start;
+
+            if below.byte_offset() == run.end.byte_offset() {
+                break;
+            }
+
+            run.end = below;
         }
-        last = below;
+
+        run
+    }
+
+    /// Drops the run, which begins at `source` and decorates nothing. The
+    /// attribute entries in it still take effect.
+    fn drop_lines(
+        &self,
+        source: Span<'src>,
+        context: MetadataContext,
+        parser: &mut Parser,
+        warnings: &mut Vec<Warning<'src>>,
+    ) {
+        let mut next = source;
+
+        while next.byte_offset() < self.end.byte_offset() {
+            next = if let Some(entry) = Attribute::parse(next, parser) {
+                parser.set_attribute_from_body(&entry.item, warnings);
+                entry.after
+            } else {
+                let metadata = BlockMetadata::parse_to_drop(next, context, parser);
+                warnings.extend(metadata.warnings);
+
+                if metadata.item.block_start.byte_offset() > next.byte_offset() {
+                    metadata.item.block_start
+                } else {
+                    // A list continuation.
+                    next.take_normalized_line().after
+                }
+            };
+        }
     }
 }
 

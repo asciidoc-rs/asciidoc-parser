@@ -1650,15 +1650,9 @@ mod assignment {
         // `doc.attr?` checks do. A `None` column marks a value Asciidoctor
         // leaves unset (its `nil`).
         //
-        // The one remaining modeling difference is the `toc` column itself:
-        // Asciidoctor resets `toc` to an empty value (so `doc.attr?('toc', '')`
-        // holds) once it has folded the placement keyword out into
-        // `toc-placement` / `toc-position`, and materializes it even for the
-        // legacy `toc2` alias. This crate instead keeps the author's raw `toc`
-        // value (and never materializes `toc` for the `toc2` alias), exposing
-        // the placement through `toc_mode()`. Every row enables a TOC — what
-        // the matrix's `toc` column asserts — so that column is checked
-        // here via the resolved `toc_mode()`.
+        // `toc` is empty in every row, since the placement keyword is folded
+        // out into `toc-placement` / `toc-position`. The resolved placement is
+        // also available as `toc_mode()`.
         use crate::document::TocMode;
 
         // (spec, toc-position, toc-placement, toc-class, toc_mode). Each spec
@@ -1749,7 +1743,12 @@ mod assignment {
             }
             let doc = parser.parse("");
 
-            // Every row enables a TOC; the placement lives in `toc_mode()`.
+            assert_eq!(
+                doc.attribute_value("toc"),
+                InterpretedValue::Value(""),
+                "toc for {spec:?}"
+            );
+
             assert_eq!(doc.toc_mode(), *expected_mode, "toc_mode for {spec:?}");
             assert!(doc.toc_mode().is_enabled(), "toc enabled for {spec:?}");
 

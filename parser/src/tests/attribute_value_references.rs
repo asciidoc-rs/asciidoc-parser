@@ -211,6 +211,23 @@ mod counters_and_references_in_one_block {
     }
 
     #[test]
+    fn a_counter_named_after_an_empty_attribute_starts_anew() {
+        // The attribute reads as its default, but it holds no value to advance.
+        for (input, expected) in [
+            (":docinfo:\n\n{counter:docinfo:shared}", "shared"),
+            (":toc-class:\n\n{counter:toc-class}", "1"),
+            (":toc-class: b\n\n{counter:toc-class}", "c"),
+        ] {
+            let doc = Parser::default().parse(input);
+            assert_eq!(
+                crate::tests::prelude::rendered_paragraphs(&doc),
+                [expected],
+                "{input}"
+            );
+        }
+    }
+
+    #[test]
     fn a_reference_ahead_of_the_first_counter_is_missing() {
         let doc = Parser::default().parse("before {n}, then {counter:n}");
 

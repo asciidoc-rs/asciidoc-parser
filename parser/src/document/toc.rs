@@ -790,6 +790,58 @@ mod tests {
     }
 
     #[test]
+    fn derived_attributes_empty_toc_and_icons() {
+        use InterpretedValue::{Unset, Value};
+
+        for (header, name, expected) in [
+            (":toc: left", "toc", Value(String::new())),
+            (":toc: beeboo", "toc", Value(String::new())),
+            (":toc:\n:toc-placement: macro", "toc", Value(String::new())),
+            (":toc2:", "toc", Value(String::new())),
+            (":toc2:", "toc2", Unset),
+            // A bare `:toc:` reads as its documented default.
+            (":toc:", "toc", Value("auto".into())),
+            (":toc!:", "toc", Unset),
+            (":icons: tip", "icons", Value(String::new())),
+            (":icons: tip", "icontype", Value("tip".into())),
+            (":icons: image", "icons", Value(String::new())),
+            (":icons: image", "icontype", Unset),
+            (":icons: font", "icons", Value("font".into())),
+            (":icons: tip\n:icontype: svg", "icons", Value("tip".into())),
+        ] {
+            assert_eq!(
+                doc_with(header).attribute_value(name),
+                expected,
+                "{name} for {header:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn derived_attributes_are_seen_by_directives_in_the_body() {
+        let text = |header: &str, body: &str| {
+            crate::tests::prelude::rendered_paragraphs(
+                &Parser::default().parse(&format!("= T\n{header}\n\n{body}")),
+            )
+        };
+
+        assert_eq!(
+            text(":toc: left", "ifdef::toc-position[{toc-position}]"),
+            ["left"]
+        );
+
+        assert_eq!(
+            text(
+                ":icons: tip",
+                "ifeval::[\"{icons}\" == \"\"]\n{icontype}\nendif::[]"
+            ),
+            ["tip"]
+        );
+
+        assert!(text(":toc:", "ifdef::toc-position[a]").is_empty());
+    }
+
+    #[test]
     fn derived_placement_overwrites_author_supplied_values() {
         use InterpretedValue::Value;
 

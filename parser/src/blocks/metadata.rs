@@ -7,7 +7,7 @@ use crate::{
     content::{Content, SubstitutionGroup, substitute_attributes_in_reftext},
     document::Attribute,
     internal::chars::is_word_char,
-    parser::{TitleReplay, TitleTiming},
+    parser::{CAPTION_NUMBERS, LookAheadCheckpoint, TitleReplay, TitleTiming},
     span::MatchedItem,
     strings::CowStr,
     warnings::{MatchAndWarnings, Warning, WarningKind},
@@ -52,15 +52,29 @@ pub(crate) struct BlockMetadata<'src> {
     /// text is the block's title string.
     pub(crate) title: Option<Content<'src>>,
 
-    /// The parser's state before the title was substituted, if the title refers
-    /// to a caption number (`{example-number}`).
+    /// The text that [`title`](Self::title) comes from, if the title was
+    /// carried here past a section heading.
+    pub(crate) carried_title: Option<CarriedTitle>,
+
+    /// The parser's state before the title was substituted, if the title may
+    /// read differently once the block is parsed. There are two such cases:
     ///
-    /// Asciidoctor assigns a block's number before it converts the title, so a
-    /// title can refer to the block's own number. That is not known until the
-    /// block is parsed. [`Block`](crate::blocks::Block) then substitutes such a
-    /// title once more, with [`substitute_title`](Self::substitute_title). This
-    /// state makes sure that nothing inside the block affects the title.
+    /// * The title refers to a caption number (`{example-number}`). Asciidoctor
+    ///   assigns a block's number before it converts the title, so a title can
+    ///   refer to the block's own number.
+    /// * The block has an ID and the title has a `{` in it. Asciidoctor
+    ///   converts such a title right after it parses the block, so the title
+    ///   sees the attribute entries inside the block.
+    ///
+    /// [`Block`](crate::blocks::Block) then substitutes the title once more,
+    /// with [`substitute_title`](Self::substitute_title). This state makes sure
+    /// that nothing else inside the block affects the title.
     pub(crate) title_replay: Option<TitleReplay>,
+
+    /// The parser's state before the title was substituted, if the block below
+    /// looks like a section heading. A section hands its title on to the block
+    /// below it unsubstituted, so it undoes what substituting it here did.
+    pub(crate) title_checkpoint: Option<LookAheadCheckpoint>,
 
     /// The block's anchor, if any. The span does not include the opening or
     /// closing square brace pair, nor reftext if it exists.
@@ -194,7 +208,41 @@ impl MetadataContext {
     }
 }
 
+/// A block title that is carried past a section heading to the first block
+/// below it, as text yet to be substituted. See
+/// [`Parser::pending_block_title`].
+#[derive(Clone, Debug)]
+pub(crate) enum CarriedTitle {
+    /// The text of a `.Title` line, at byte `offset` of the document source.
+    Line { text: String, offset: usize },
+
+    /// The value of a `title=` attribute, and whether it is already
+    /// substituted (see [`title_from_attribute`]).
+    Attribute { value: String, is_substituted: bool },
+}
+
 impl<'src> BlockMetadata<'src> {
+    /// Returns metadata without any content, for a block that begins at
+    /// `source`.
+    pub(crate) fn empty(source: Span<'src>) -> Self {
+        Self {
+            title_source: None,
+            title: None,
+            carried_title: None,
+            title_replay: None,
+            title_checkpoint: None,
+            anchor: None,
+            anchor_reftext: None,
+            anchor_reftext_is_last: false,
+            attrlist: None,
+            first_positional: None,
+            source,
+            block_start: source,
+            follows_marker: FollowsMarker::Nothing,
+            attribute_entries: vec![],
+        }
+    }
+
     /// (For testing only) Parse the block metadata from a raw text constant.
     #[cfg(test)]
     pub(crate) fn new(data: &'src str) -> Self {
@@ -312,25 +360,34 @@ impl<'src> BlockMetadata<'src> {
                 MetadataContext::ListItem {
                     is_continuation: true,
                     ..
-                } if block_start.byte_offset() != source.byte_offset() => loop {
-                    if let Some(blank) = block_start.take_empty_line() {
-                        let below = blank.after.discard_empty_lines();
-
-                        if !below.is_empty()
-                            && (below.byte_offset() == blank.after.byte_offset()
-                                || below.starts_with([' ', '\t'])
-                                || below.take_normalized_line().item.data() == "+")
-                        {
-                            block_start = below;
-                        }
-                    }
-
-                    let line = block_start.take_normalized_line();
-                    if line.item.data() != "+" {
+                } if block_start.byte_offset() != source.byte_offset() => {
+                    // A list continuation directly below another one is the
+                    // text of the block (see `last_adjacent_continuation`).
+                    if let Some(last) = last_adjacent_continuation(block_start) {
+                        block_start = last;
                         break;
                     }
-                    block_start = line.after;
-                },
+
+                    loop {
+                        if let Some(blank) = block_start.take_empty_line() {
+                            let below = blank.after.discard_empty_lines();
+
+                            if !below.is_empty()
+                                && (below.byte_offset() == blank.after.byte_offset()
+                                    || below.starts_with([' ', '\t'])
+                                    || below.take_normalized_line().item.data() == "+")
+                            {
+                                block_start = below;
+                            }
+                        }
+
+                        let line = block_start.take_normalized_line();
+                        if line.item.data() != "+" {
+                            break;
+                        }
+                        block_start = line.after;
+                    }
+                }
 
                 MetadataContext::ListItem { .. } => {}
 
@@ -554,80 +611,170 @@ impl<'src> BlockMetadata<'src> {
             break;
         }
 
-        let attrlist = attrlist.map(BlockAttributeLines::finish);
-
-        let has_id = anchor.is_some() || attrlist.as_ref().is_some_and(|list| list.id().is_some());
-
-        let refers_to_number = mode == Mode::Keep(AttributeEntries::Apply)
-            && title_source.is_some_and(|span| refers_to_caption_number(span.data()));
-
-        let mut title_replay = refers_to_number.then(|| parser.title_replay());
-
-        // Determine the block title. A `.Title` line takes precedence; failing
-        // that, a `title=` attribute in the block's attribute list supplies the
-        // title (Asciidoctor treats the two as equivalent).
-        //
-        // Either way the title registers none of its inline ids, since
-        // Asciidoctor never scans a block title for an anchor (see
-        // `SubstitutionGroup::apply_without_ids`).
-        let title: Option<Content<'src>> = match title_source.as_ref() {
-            // A look-ahead only asks whether there is a title, so it is left
-            // unsubstituted (see `BlockMetadata::parse`).
-            Some(span) if mode == Mode::LookAhead => Some(Content::from_span(*span)),
-            Some(span) => {
-                let content = substitute_title(*span, has_id, parser);
-
-                if let Some(replay) = &mut title_replay {
-                    parser.end_title(replay);
-                }
-
-                Some(content)
-            }
-            None => attrlist.as_ref().and_then(Attrlist::title_attribute).map(
-                |(value, value_is_substituted)| {
-                    title_from_attribute(
-                        value,
-                        value_is_substituted || mode == Mode::LookAhead,
-                        source,
-                        parser,
-                    )
-                },
-            ),
+        let mut metadata = Self {
+            title_source,
+            title: None,
+            carried_title: None,
+            title_replay: None,
+            title_checkpoint: None,
+            anchor,
+            anchor_reftext: reftext,
+            anchor_reftext_is_last: reftext_is_last,
+            attrlist: attrlist.map(BlockAttributeLines::finish),
+            first_positional,
+            source,
+            block_start,
+            follows_marker: FollowsMarker::Nothing,
+            attribute_entries,
         };
 
+        if mode == Mode::LookAhead {
+            // A look-ahead only asks whether there is a title, so it is left
+            // unsubstituted (see `BlockMetadata::parse`).
+            metadata.title = metadata.title_source.map(Content::from_span).or_else(|| {
+                metadata
+                    .attrlist
+                    .as_ref()
+                    .and_then(Attrlist::title_attribute)
+                    .map(|(value, _)| title_from_attribute(value, true, source, parser))
+            });
+        } else {
+            metadata.convert_title(parser);
+        }
+
         MatchAndWarnings {
-            item: Self {
-                title_source,
-                title,
-                title_replay,
-                anchor,
-                anchor_reftext: reftext,
-                anchor_reftext_is_last: reftext_is_last,
-                attrlist,
-                first_positional,
-                source,
-                block_start,
-                follows_marker: FollowsMarker::Nothing,
-                attribute_entries,
-            },
+            item: metadata,
             warnings,
         }
     }
 
-    /// Substitutes the text of the block's `.Title` line, for a title that is
-    /// substituted again (see [`title_replay`](Self::title_replay)).
-    pub(crate) fn substitute_title(
-        &self,
-        source: Span<'src>,
-        parser: &mut Parser,
-    ) -> Content<'src> {
-        let has_id = self.anchor.is_some()
-            || self
+    /// Takes over a title that was carried here past a section heading.
+    pub(crate) fn claim_title(&mut self, title: CarriedTitle, parser: &mut Parser) {
+        self.carried_title = Some(title);
+        self.convert_title(parser);
+    }
+
+    /// Returns the block's title in the form in which a section heading hands
+    /// it on to the block below.
+    pub(crate) fn title_to_carry(&self) -> Option<CarriedTitle> {
+        if let Some(carried) = &self.carried_title {
+            return Some(carried.clone());
+        }
+
+        if let Some(source) = self.title_source {
+            return Some(CarriedTitle::Line {
+                text: source.data().to_owned(),
+                offset: source.byte_offset(),
+            });
+        }
+
+        self.attrlist
+            .as_ref()
+            .and_then(Attrlist::title_attribute)
+            .map(|(value, is_substituted)| CarriedTitle::Attribute {
+                value: value.to_owned(),
+                is_substituted,
+            })
+    }
+
+    /// Substitutes the block's title, if it has one, and records what
+    /// substituting it again, or undoing that, takes.
+    fn convert_title(&mut self, parser: &mut Parser) {
+        if self.carried_title.is_none()
+            && self.title_source.is_none()
+            && self
                 .attrlist
                 .as_ref()
-                .is_some_and(|list| list.id().is_some());
+                .and_then(Attrlist::title_attribute)
+                .is_none()
+        {
+            return;
+        }
 
-        substitute_title(source, has_id, parser)
+        if self.block_start.starts_with(['=', '#']) {
+            self.title_checkpoint = Some(parser.look_ahead_checkpoint());
+        }
+
+        let mut replay = (self.title_is_converted_with_block()
+            || self.title_text().is_some_and(refers_to_caption_number))
+        .then(|| parser.title_replay());
+
+        self.title = self.substitute_title(parser);
+
+        if let Some(replay) = &mut replay {
+            parser.end_title(replay);
+        }
+
+        self.title_replay = replay;
+    }
+
+    /// Returns the text of the `.Title` line that gives the block its title, if
+    /// one does.
+    fn title_text(&self) -> Option<&str> {
+        match &self.carried_title {
+            Some(CarriedTitle::Line { text, .. }) => Some(text),
+            Some(CarriedTitle::Attribute { .. }) => None,
+            None => self.title_source.as_ref().map(Span::data),
+        }
+    }
+
+    /// Whether Asciidoctor converts the block's title as soon as it has parsed
+    /// the block, to resolve the attribute references in it: if the block has
+    /// an ID and there is a `{` in the title (`Parser.next_block`).
+    pub(crate) fn title_is_converted_with_block(&self) -> bool {
+        self.title_text().is_some_and(|text| text.contains('{'))
+            && (self.anchor.is_some()
+                || self
+                    .attrlist
+                    .as_ref()
+                    .is_some_and(|list| list.id().is_some()))
+    }
+
+    /// Substitutes the block's title, if it has one, with the parser's current
+    /// state.
+    ///
+    /// A `.Title` line takes precedence. Failing that, a `title=` attribute in
+    /// the block's attribute list supplies the title, as the two are equivalent
+    /// in Asciidoctor. Either way the title registers none of its inline ids,
+    /// since Asciidoctor never scans a block title for an anchor (see
+    /// `SubstitutionGroup::apply_without_ids`).
+    pub(crate) fn substitute_title(&self, parser: &mut Parser) -> Option<Content<'src>> {
+        let timing = if self.title_is_converted_with_block() {
+            TitleTiming::Parse
+        } else {
+            TitleTiming::Body
+        };
+
+        match &self.carried_title {
+            Some(CarriedTitle::Line { text, offset }) => {
+                let warnings_len = parser.substitution_warnings_len();
+                let title = substitute_title_line(Span::new(text), timing, parser);
+                parser.move_substitution_warnings_since(warnings_len, *offset);
+
+                Some(title.into_owned(self.block_start))
+            }
+
+            Some(CarriedTitle::Attribute {
+                value,
+                is_substituted,
+            }) => Some(title_from_attribute(
+                value,
+                *is_substituted,
+                self.block_start,
+                parser,
+            )),
+
+            None => match self.title_source {
+                Some(source) => Some(substitute_title_line(source, timing, parser)),
+                None => self
+                    .attrlist
+                    .as_ref()
+                    .and_then(Attrlist::title_attribute)
+                    .map(|(value, is_substituted)| {
+                        title_from_attribute(value, is_substituted, self.source, parser)
+                    }),
+            },
+        }
     }
 
     /// Resolves the attribute references in the block anchor's reftext, if
@@ -699,18 +846,12 @@ impl<'src> AnchorReftext<'src> {
     }
 }
 
-/// Substitutes the text of a `.Title` line. `has_id` is whether the block has
-/// an ID.
-fn substitute_title<'src>(source: Span<'src>, has_id: bool, parser: &mut Parser) -> Content<'src> {
-    // Asciidoctor converts the title of a block with an ID as it parses the
-    // block, if there is a `{` in it, to resolve its attribute references in
-    // place (`Parser.next_block`).
-    let timing = if has_id && source.data().contains('{') {
-        TitleTiming::Parse
-    } else {
-        TitleTiming::Body
-    };
-
+/// Substitutes the text of a `.Title` line.
+fn substitute_title_line<'a>(
+    source: Span<'a>,
+    timing: TitleTiming,
+    parser: &mut Parser,
+) -> Content<'a> {
     let mut title = Content::from_span(source);
     parser.with_title_timing(timing, |parser| {
         SubstitutionGroup::Normal.apply_without_ids(&mut title, parser, None);
@@ -721,14 +862,9 @@ fn substitute_title<'src>(source: Span<'src>, has_id: bool, parser: &mut Parser)
 /// Returns `true` if `title` refers to an attribute that holds the number of
 /// the latest captioned block of some context.
 fn refers_to_caption_number(title: &str) -> bool {
-    [
-        "{example-number}",
-        "{figure-number}",
-        "{listing-number}",
-        "{table-number}",
-    ]
-    .iter()
-    .any(|reference| title.contains(reference))
+    CAPTION_NUMBERS
+        .iter()
+        .any(|name| title.contains(&format!("{{{name}}}")))
 }
 
 /// Builds a block title from the value of a `title=` attribute, anchored at
@@ -932,6 +1068,27 @@ fn skip_comments<'src>(
     }
 
     Some(first_line_below)
+}
+
+/// Returns the last line of the run of two or more list continuations (`+`)
+/// that begins at `source`, if there is one.
+///
+/// Asciidoctor's `read_lines_for_list_item` folds the ones below the first into
+/// one, which is a line of text.
+pub(crate) fn last_adjacent_continuation(source: Span<'_>) -> Option<Span<'_>> {
+    let mut last = None;
+    let mut line = source.take_normalized_line();
+
+    while line.item.data() == "+" {
+        let below = line.after;
+        line = below.take_normalized_line();
+
+        if line.item.data() == "+" {
+            last = Some(below);
+        }
+    }
+
+    last
 }
 
 /// Parse an attribute entry (`:name: value`) at the start of `source`, if
