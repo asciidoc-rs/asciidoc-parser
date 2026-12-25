@@ -11,11 +11,8 @@ use crate::{
     parser::{AttrMap, AttributeValue, ModificationContext, SafeMode},
 };
 
-/// The built-in default value of the `iconsdir` attribute, used when neither
-/// `iconsdir` nor `imagesdir` has been configured. When `imagesdir` is set to a
-/// non-empty value and `iconsdir` is left at this default, the icons directory
-/// is instead derived as `{imagesdir}/icons` (see
-/// [`Document::parse`](crate::document::Document)).
+/// The built-in default value of the `iconsdir` attribute, used unless the API
+/// sets `iconsdir` or `imagesdir` (see `Parser::apply_iconsdir_default`).
 pub(crate) const DEFAULT_ICONSDIR: &str = "./images/icons";
 
 /// The built-in attribute table is identical for every parser, so build it
@@ -622,10 +619,8 @@ fn build_built_in_attrs() -> HashMap<String, AttributeValue> {
     // ### Image and icon attributes
     attrs.insert("iconfont-remote".to_owned(), attr(ApiOrHeader, Set));
 
-    // The default is `{imagesdir}/icons`; when `imagesdir` is unset or empty
-    // this resolves to `./images/icons`. The `imagesdir`-relative derivation
-    // for a non-empty `imagesdir` is applied after the header is parsed (see
-    // `Document::parse`).
+    // If the API sets `imagesdir`, the default is `{imagesdir}/icons` instead
+    // (see `Parser::apply_iconsdir_default`).
     //
     // `imagesdir` itself is not registered: Asciidoctor leaves it unset (an
     // unset `imagesdir` resolves images against the document directory, just

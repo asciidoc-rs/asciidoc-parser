@@ -22,7 +22,7 @@ use crate::{
     content::{Content, OwnedContent, SubstitutionGroup, XrefSegment, XrefTemplatePiece},
     document::{
         Attribute, Catalog, CatalogCheckpoint, DuplicateIdError, FootnoteEntry, InterpretedValue,
-        RefType, TakenFootnotes,
+        RefType, TakenFootnotes, TocMode,
         title_freeze::{FrozenTitles, TitleFreezeState},
     },
     parser::{
@@ -1060,6 +1060,7 @@ impl Parser {
         // matter handling and preprocessing below, both of which read document
         // attributes. See `baseline_attribute_values`.
         self.attribute_values = self.baseline_attribute_values.clone();
+        self.apply_iconsdir_default();
 
         // The time-dependent document attributes (docdate, doctime,
         // docdatetime, docyear, and their local* siblings) are resolved
@@ -3420,12 +3421,6 @@ impl Parser {
 
         let mut value = attr.value().clone();
 
-        if let InterpretedValue::Set = value
-            && let Some(default_value) = self.default_attribute_values.get(&attr_name)
-        {
-            value = InterpretedValue::Value(default_value.clone());
-        }
-
         // A relative `leveloffset` (`+N` / `-N`) accumulates on top of the
         // offset already in effect; resolve it to an absolute value so the
         // stored attribute is always a plain integer, and warn if the result is
@@ -3919,53 +3914,116 @@ impl Parser {
         self.set_attribute_by_value_from_header(attr_name, value);
     }
 
-    /// Applies the `imagesdir`-relative default for the `iconsdir` attribute.
+    /// Gives `iconsdir` its default, `{imagesdir}/icons`, if the API sets
+    /// `imagesdir` but not `iconsdir`. If it sets neither, the built-in default
+    /// ([`DEFAULT_ICONSDIR`]) applies.
     ///
-    /// The `iconsdir` attribute defaults to `{imagesdir}/icons`; when
-    /// `imagesdir` is left empty this resolves to the built-in
-    /// [`DEFAULT_ICONSDIR`] (`./images/icons`). When `imagesdir` is set to a
-    /// non-empty value and `iconsdir` was left at its built-in default, the
-    /// icons directory is derived as `{imagesdir}/icons`.
-    ///
-    /// The derivation is skipped — so an explicit `iconsdir` wins — when either
-    /// the attribute was set in the header (`iconsdir_set_in_header`) or its
-    /// resolved value differs from [`DEFAULT_ICONSDIR`] (which is how an
-    /// override applied any other way, e.g. via the API, is detected). The one
-    /// case this cannot detect is a non-header override whose value happens to
-    /// equal the built-in default (e.g. an API caller setting `iconsdir` to
-    /// exactly `./images/icons`): it is indistinguishable from the default and
-    /// so is re-derived. That combination is contradictory in practice (it
-    /// pins `iconsdir` to the value it would take were `imagesdir` unset) and
-    /// is not worth a dedicated provenance flag.
-    ///
-    /// This is called once, after the document header is parsed, mirroring
-    /// Asciidoctor's document-initialization timing (a later `imagesdir` change
-    /// in the document body does not retroactively re-derive `iconsdir`). See
-    /// icons-image.adoc.
+    /// Asciidoctor computes this default once, before it reads the document, so
+    /// an `:imagesdir:` entry in the document doesn't change it. Called at the
+    /// start of each parse.
     ///
     /// [`DEFAULT_ICONSDIR`]: super::built_in_attrs::DEFAULT_ICONSDIR
-    pub(crate) fn apply_iconsdir_default(&mut self, iconsdir_set_in_header: bool) {
-        if iconsdir_set_in_header {
+    fn apply_iconsdir_default(&mut self) {
+        let existing = self.attribute_values.get("iconsdir");
+        if existing.is_some_and(|iconsdir| iconsdir.value != InterpretedValue::Unset) {
             return;
         }
 
-        // Preserve any override whose value differs from the built-in default
-        // (e.g. one applied via the API); only the built-in default itself is
-        // eligible for `imagesdir`-relative derivation. See the doc comment for
-        // the one indistinguishable corner case.
-        if self.attribute_value("iconsdir").as_str()
-            != Some(super::built_in_attrs::DEFAULT_ICONSDIR)
-        {
+        let Some(imagesdir) = self.attribute_values.get("imagesdir") else {
             return;
-        }
-
-        let imagesdir = self.attribute_value("imagesdir");
-        let derived = match imagesdir.as_str().filter(|d| !d.is_empty()) {
-            Some(dir) => format!("{}/icons", dir.trim_end_matches('/')),
-            None => return,
         };
 
-        self.set_attribute_by_value_from_header("iconsdir", derived);
+        let value = match &imagesdir.value {
+            InterpretedValue::Value(dir) => format!("{dir}/icons"),
+            InterpretedValue::Set => "/icons".to_owned(),
+            InterpretedValue::Unset => return,
+        };
+
+        // An API unset of `iconsdir` still locks it, if it did.
+        let modification_context = existing.map_or(ModificationContext::Anywhere, |iconsdir| {
+            iconsdir.modification_context
+        });
+
+        self.attribute_values.insert(
+            "iconsdir".to_owned(),
+            AttributeValue {
+                modification_context,
+                silent_when_locked: false,
+                value: InterpretedValue::Value(value),
+            },
+        );
+    }
+
+    /// Sets the attributes that Asciidoctor derives from others once the
+    /// header is parsed (`Document#save_attributes`), so that the body can
+    /// refer to them:
+    ///
+    /// * `icontype` is the value of `icons`, if that names an image type (that
+    ///   is, anything but `font` and `image`) and `icontype` isn't set.
+    /// * `toc-placement`, `toc-position` and `toc-class` follow from the
+    ///   resolved placement of the table of contents ([`TocMode`]).
+    ///
+    /// `icons` and `toc` themselves keep the value they were given, where
+    /// Asciidoctor empties them.
+    pub(crate) fn derive_attributes_from_header(&mut self) {
+        if !self.is_attribute_set("icontype")
+            && let InterpretedValue::Value(icons) = self.attribute_value("icons").into_owned()
+            && !matches!(icons.as_str(), "" | "font" | "image")
+        {
+            self.derive_attribute("icontype", icons, ModificationContext::Anywhere);
+        }
+
+        // `toc-placement` and `toc-position` are fully derived, so they replace
+        // any value that the document gave them. `toc-class` only has a
+        // default (`toc2`, for a table of contents at a side).
+        let mode = TocMode::from_parser(self);
+
+        let Some(placement) = mode.derived_toc_placement() else {
+            return;
+        };
+
+        self.derive_attribute("toc-placement", placement, ModificationContext::ApiOrHeader);
+
+        if let Some(position) = mode.derived_toc_position() {
+            self.derive_attribute("toc-position", position, ModificationContext::ApiOrHeader);
+        } else if self.attribute_values.contains_key("toc-position") {
+            self.attribute_values.remove("toc-position");
+
+            // A position that isn't recognized overrides the one that `toc`
+            // names. Now that it is gone, `toc` must not name one either.
+            self.derive_attribute("toc", "", ModificationContext::ApiOrHeader);
+        }
+
+        if let Some(class) = mode.derived_toc_class()
+            && !self.is_attribute_set("toc-class")
+        {
+            self.derive_attribute("toc-class", class, ModificationContext::ApiOrHeader);
+        }
+    }
+
+    /// Stores a derived attribute, whether or not the document may set it. It
+    /// is as open to change as the attribute it replaces; one that has no
+    /// definition yet gets `modification_context`.
+    fn derive_attribute<V: Into<String>>(
+        &mut self,
+        name: &str,
+        value: V,
+        modification_context: ModificationContext,
+    ) {
+        let modification_context = self
+            .effective_attribute(name)
+            .map_or(modification_context, |existing| {
+                existing.modification_context
+            });
+
+        self.attribute_values.insert(
+            name.to_owned(),
+            AttributeValue {
+                modification_context,
+                silent_when_locked: false,
+                value: InterpretedValue::Value(value.into()),
+            },
+        );
     }
 
     /// Called while parsing a block (see [`Block::parse_with_outcome()`]) to

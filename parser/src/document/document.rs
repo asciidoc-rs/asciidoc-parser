@@ -20,7 +20,7 @@ use crate::{
     internal::{debug::DebugSliceReference, opaque_iter::opaque_slice_iter},
     parser::{
         AttrMap, CatalogResolver, DeferredWarning, InlineRenderer, Origin, ReferenceResolver,
-        ReferenceWarning, ReferenceWarnings, ResolvedAttributes, SourceMap, remap_attr_name,
+        ReferenceWarning, ReferenceWarnings, ResolvedAttributes, SourceMap,
     },
     strings::CowStr,
     warnings::{Warning, WarningKind},
@@ -173,17 +173,7 @@ impl Document {
             let header = mi.item.item;
             let mut warnings = mi.warnings;
 
-            // Derive the `iconsdir` default from `imagesdir`
-            // (`{imagesdir}/icons`) now that the header is fully
-            // parsed, unless the author set `iconsdir` explicitly
-            // in the header (in which case it wins). An entry sets the
-            // attribute its name is stored under, so `:Icons Dir:` is such
-            // an entry too.
-            let iconsdir_set_in_header = header
-                .attributes()
-                .any(|a| remap_attr_name(a.name().data()) == "iconsdir");
-
-            parser.apply_iconsdir_default(iconsdir_set_in_header);
+            parser.derive_attributes_from_header();
 
             // Unfreeze any "flexible" attribute (`sectnums`) that was supplied
             // *set* through the API, now that the header is parsed, so the body
@@ -325,16 +315,7 @@ impl Document {
             // read back through the `Document` (via `attribute_value`,
             // `has_attribute`, and `is_attribute_set`) without a `Parser` in
             // hand — the embed path a renderer uses for `convert_document`.
-            let mut attributes = parser.snapshot_attributes();
-
-            // Materialize the derived `toc-position` / `toc-placement` /
-            // `toc-class` document attributes from the resolved placement into
-            // the snapshot (matching Asciidoctor), so they are queryable via
-            // `attribute_value` without perturbing the parser's own attribute
-            // state — a reused parser must not carry this document's derived
-            // TOC values into the next parse, where they would
-            // change what `TocMode::from_parser` observes.
-            attributes.materialize_toc_attributes(toc.mode);
+            let attributes = parser.snapshot_attributes();
 
             // Resolve docinfo from the final attribute state and the parser's
             // configured docinfo file handler (empty when no handler is set).
