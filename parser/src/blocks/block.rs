@@ -11,7 +11,7 @@ use crate::{
         starts_with_admonition_label,
     },
     content::{Content, SubstitutionGroup, apply_reftext_subs},
-    document::{Attribute, RefType, title_refs::ResolvedTitles},
+    document::{Attribute, InterpretedValue, RefType, title_refs::ResolvedTitles},
     inlines::InlineNode,
     parser::{InlineRenderer, ReferenceResolver, ReferenceWarnings, XrefSignifier},
     span::MatchedItem,
@@ -474,20 +474,7 @@ impl<'src> Block<'src> {
         // Asciidoctor never reads a section inside a list item, so the style
         // keeps its block there; a discrete heading is an ordinary block,
         // though, and is still read there.
-        let may_be_section = may_start_section_title(metadata.block_start.data());
-
-        // The title above a section moves on to the block after it, so it
-        // cannot wait for this block's number.
-        if may_be_section
-            && metadata.title_awaits_number
-            && let Some(mut title) = metadata.title.take()
-        {
-            metadata.substitute_title(&mut title, parser);
-            metadata.title = Some(title);
-            metadata.title_awaits_number = false;
-        }
-
-        if may_be_section
+        if may_start_section_title(metadata.block_start.data())
             && (parent_list_markers.is_none() || metadata.is_discrete())
             && let Some(mi_section_block) = SectionBlock::parse(&metadata, parser, &mut warnings)
         {
@@ -753,14 +740,11 @@ impl<'src> Block<'src> {
                 || line.item.starts_with('<'))
                 && let Some(mi_break) = Break::parse(&metadata, parser)
             {
-                let mut block = Self::Break(mi_break.item);
-                block.substitute_awaiting_title(&metadata, parser);
-
                 // Continue quietly if `Break` parser rejects this block.
 
                 return MatchAndWarnings {
                     item: BlockParseOutcome::Parsed(MatchedItem {
-                        item: block,
+                        item: Self::Break(mi_break.item),
                         after: mi_break.after,
                     }),
                     warnings,
@@ -996,9 +980,8 @@ impl<'src> Block<'src> {
         Self::register_block_id(self, anchor_reftext, parser, warnings);
     }
 
-    /// Substitutes the block's title if it waited for the block's caption
-    /// number (see [`BlockMetadata::title_awaits_number`]), and then registers
-    /// the block's ID.
+    /// Shows the block's own caption number in its title, if the title refers
+    /// to it, and then registers the block's ID.
     fn finish_block(
         block: &mut Block<'src>,
         metadata: &BlockMetadata<'src>,
@@ -1006,17 +989,36 @@ impl<'src> Block<'src> {
         parser: &mut Parser,
         warnings: &mut Vec<Warning<'src>>,
     ) {
-        block.substitute_awaiting_title(metadata, parser);
+        block.number_title(metadata, parser);
         Self::register_block_id(block, anchor_reftext, parser, warnings);
     }
 
-    /// Substitutes the block's title if it waited for the block's caption
-    /// number (see [`BlockMetadata::title_awaits_number`]).
-    fn substitute_awaiting_title(&mut self, metadata: &BlockMetadata<'src>, parser: &mut Parser) {
-        if metadata.title_awaits_number
+    /// Substitutes the block's title again if it refers to a caption number
+    /// and the block was given one (see [`BlockMetadata::title_replay`]).
+    fn number_title(&mut self, metadata: &BlockMetadata<'src>, parser: &mut Parser) {
+        let Some(replay) = &metadata.title_replay else {
+            return;
+        };
+
+        let context = match self {
+            Self::Media(_) => "figure".to_owned(),
+            _ => self.resolved_context().to_string(),
+        };
+
+        let name = format!("{context}-number");
+        let number = parser.attribute_value(&name).into_owned();
+
+        // The attribute holds the number of the latest block in this context,
+        // which might be a nested one if this block isn't numbered.
+        if let InterpretedValue::Value(number) = number
+            && self
+                .caption()
+                .is_some_and(|caption| caption.ends_with(&format!(" {number}. ")))
             && let Some(title) = self.block_title_content_mut()
         {
-            metadata.substitute_title(title, parser);
+            *title = parser.replay_title(replay, name, number, |parser| {
+                metadata.substitute_title(title.original(), parser)
+            });
         }
     }
 

@@ -122,7 +122,7 @@ impl<'src> ListItem<'src> {
         let no_metadata = BlockMetadata {
             title_source: None,
             title: None,
-            title_awaits_number: false,
+            title_replay: None,
             anchor: None,
             anchor_reftext: None,
             anchor_reftext_is_last: false,
@@ -405,7 +405,7 @@ impl<'src> ListItem<'src> {
                 let next_line_metadata = BlockMetadata {
                     title_source: None,
                     title: None,
-                    title_awaits_number: false,
+                    title_replay: None,
                     anchor: None,
                     anchor_reftext: None,
                     anchor_reftext_is_last: false,

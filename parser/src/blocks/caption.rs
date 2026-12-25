@@ -228,6 +228,7 @@ pub(crate) fn assign_caption(
 #[cfg(test)]
 mod tests {
     #![allow(clippy::expect_used)]
+    #![allow(clippy::unwrap_used)]
 
     use crate::{blocks::IsBlock, tests::prelude::*};
 
@@ -692,6 +693,83 @@ mod tests {
                 "{block}: {titles:?}"
             );
         }
+    }
+
+    #[test]
+    fn a_title_does_not_see_attributes_set_inside_its_block() {
+        for (input, expected) in [
+            (
+                ":x: old\n\n.T {example-number} {x}\n====\n:x: new\n\na\n====",
+                "Example 1. T 1 old",
+            ),
+            // The number of a figure inside the block.
+            (
+                ".T {example-number} {figure-number}\n====\n.F\nimage::a.png[]\n====",
+                "Example 1. T 1 {figure-number}",
+            ),
+            // Only the nested block has a number.
+            (
+                "[caption=\"Foo \"]\n.T {example-number}\n=====\n.In\n====\na\n====\n=====",
+                "Foo T {example-number}",
+            ),
+            (
+                ":example-number: a\n\n.T {example-number}\n====\na\n====",
+                "Example b. T b",
+            ),
+        ] {
+            let titles = captioned_titles(input);
+            assert_eq!(
+                titles.first().map(String::as_str),
+                Some(expected),
+                "{input}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_title_with_a_number_counts_only_once() {
+        let doc = Parser::default().parse(
+            ".T {example-number} {counter:n} footnote:[a]\n====\nb {counter:n} footnote:[c]\n====\n\nd {n}",
+        );
+
+        let block = doc.child_blocks().next().unwrap();
+        let title = block.title().unwrap();
+        assert!(title.starts_with("T 1 1 "), "{title}");
+        assert!(title.contains(">1</a>"), "{title}");
+
+        let paragraphs = rendered_paragraphs(&doc);
+        assert_eq!(paragraphs.last().map(String::as_str), Some("d 2"));
+
+        let footnotes: Vec<_> = doc
+            .catalog()
+            .footnotes()
+            .iter()
+            .map(|footnote| (footnote.index.as_str(), footnote.text.as_str()))
+            .collect();
+
+        assert_eq!(footnotes, [("1", "a"), ("2", "c")]);
+    }
+
+    #[test]
+    fn a_title_with_a_number_warns_only_once() {
+        let missing = |input: &str| -> Vec<String> {
+            Parser::default()
+                .parse(&format!(":attribute-missing: warn\n\n{input}"))
+                .warnings()
+                .map(|warning| format!("{:?}", warning.kind))
+                .collect()
+        };
+
+        // The first substitution finds no number, which is no problem.
+        assert_eq!(
+            missing(".T {example-number}\n====\na\n===="),
+            Vec::<String>::new()
+        );
+
+        let warnings = missing(".T {example-number} {nope}\n====\na {nada}\n====");
+        assert_eq!(warnings.len(), 2, "{warnings:?}");
+        assert!(warnings.iter().any(|warning| warning.contains("nope")));
+        assert!(warnings.iter().any(|warning| warning.contains("nada")));
     }
 
     #[test]

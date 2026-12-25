@@ -806,6 +806,20 @@ pub(crate) struct LookAheadCheckpoint {
     attribute_expansion: AttributeExpansionBudget,
 }
 
+/// Parser state recorded before a block title was substituted, so that it can
+/// be substituted again as if at the same point. See
+/// [`Parser::title_replay`].
+#[derive(Debug)]
+pub(crate) struct TitleReplay {
+    attribute_values: AttrMap<AttributeValue>,
+    attribute_contents: AttrMap<Arc<OwnedContent>>,
+    counter_values: AttrMap<String>,
+    locked_counter_values: HashMap<String, String>,
+
+    /// Which of the substitution warnings the title caused.
+    warnings: std::ops::Range<usize>,
+}
+
 /// A warning whose location is already resolved to an originating
 /// `(file, line)`, independent of any source map.
 ///
@@ -2575,6 +2589,71 @@ impl Parser {
         self.catalog.borrow_mut().roll_back(checkpoint.catalog);
         self.truncate_substitution_warnings(checkpoint.substitution_warnings);
         self.attribute_expansion.set(checkpoint.attribute_expansion);
+    }
+
+    /// Records the state that the substitution of a block title depends on.
+    /// Followed by the substitution, [`end_title`](Self::end_title) and, once
+    /// the block's caption number is known,
+    /// [`replay_title`](Self::replay_title).
+    pub(crate) fn title_replay(&self) -> TitleReplay {
+        let warnings = self.substitution_warnings_len();
+
+        TitleReplay {
+            attribute_values: self.attribute_values.clone(),
+            attribute_contents: self.attribute_contents.clone(),
+            counter_values: self.counter_values.borrow().clone(),
+            locked_counter_values: self.locked_counter_values.borrow().clone(),
+            warnings: warnings..warnings,
+        }
+    }
+
+    /// Records in `replay` that the title is substituted.
+    pub(crate) fn end_title(&self, replay: &mut TitleReplay) {
+        replay.warnings.end = self.substitution_warnings_len();
+    }
+
+    /// Calls `substitute` to substitute a title again, with the parser's state
+    /// as it was before the first time, except that the attribute `name` holds
+    /// `number`.
+    ///
+    /// Whatever the title registers or counts was already registered or counted
+    /// the first time, so that is undone. Its warnings replace the ones from
+    /// the first time.
+    pub(crate) fn replay_title<R>(
+        &mut self,
+        replay: &TitleReplay,
+        name: String,
+        number: String,
+        substitute: impl FnOnce(&mut Self) -> R,
+    ) -> R {
+        let checkpoint = self.look_ahead_checkpoint();
+        let warnings_len = self.substitution_warnings_len();
+
+        let attribute_values =
+            std::mem::replace(&mut self.attribute_values, replay.attribute_values.clone());
+
+        let attribute_contents = std::mem::replace(
+            &mut self.attribute_contents,
+            replay.attribute_contents.clone(),
+        );
+
+        let mut counter_values = replay.counter_values.clone();
+        counter_values.insert(name, number);
+        *self.counter_values.get_mut() = counter_values;
+        *self.locked_counter_values.get_mut() = replay.locked_counter_values.clone();
+
+        let result = substitute(self);
+
+        let warnings = self.drain_substitution_warnings_since(warnings_len);
+        self.roll_back_look_ahead(checkpoint);
+        self.attribute_values = attribute_values;
+        self.attribute_contents = attribute_contents;
+
+        self.substitution_warnings
+            .get_mut()
+            .splice(replay.warnings.clone(), warnings);
+
+        result
     }
 
     /// Records a warning produced while replacing attribute references.

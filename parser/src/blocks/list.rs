@@ -163,7 +163,7 @@ impl<'src> ListBlock<'src> {
                     BlockMetadata {
                         title_source: None,
                         title: None,
-                        title_awaits_number: false,
+                        title_replay: None,
                         anchor: None,
                         anchor_reftext: None,
                         anchor_reftext_is_last: false,
