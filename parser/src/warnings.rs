@@ -424,6 +424,25 @@ pub enum WarningKind {
         limit: usize,
     },
 
+    /// A table's `format` attribute is not one of `psv`, `csv`, `tsv`, and
+    /// `dsv`; the table is read as `psv`. The field is the attribute's value.
+    #[error("illegal table format: {format}")]
+    #[non_exhaustive]
+    IllegalTableFormat {
+        /// The unrecognized format.
+        format: String,
+    },
+
+    /// The widths of a table's other columns add up to more than 100% where a
+    /// column is autowidth (`~`), which leaves no width for that column. The
+    /// field is that total.
+    #[error("total column width must not exceed 100% when using autowidth columns; got {total}%")]
+    #[non_exhaustive]
+    TableColumnWidthExceedsMaximum {
+        /// The total width of the columns that are not autowidth, in percent.
+        total: usize,
+    },
+
     /// An attribute reference (`{name}`) names an attribute that is not set,
     /// under `attribute-missing=warn`. The field is the attribute name.
     #[error("skipping reference to missing attribute: {name}")]
@@ -954,6 +973,16 @@ impl std::fmt::Debug for WarningKind {
             WarningKind::TableIncompleteRowAtEndOfTable => {
                 write!(f, "WarningKind::TableIncompleteRowAtEndOfTable")
             }
+
+            WarningKind::IllegalTableFormat { format } => f
+                .debug_struct("WarningKind::IllegalTableFormat")
+                .field("format", format)
+                .finish(),
+
+            WarningKind::TableColumnWidthExceedsMaximum { total } => f
+                .debug_struct("WarningKind::TableColumnWidthExceedsMaximum")
+                .field("total", total)
+                .finish(),
 
             WarningKind::TableColumnCountClamped { limit } => f
                 .debug_struct("WarningKind::TableColumnCountClamped")
@@ -1538,6 +1567,28 @@ mod tests {
                 let warning = WarningKind::TableIncompleteRowAtEndOfTable;
                 let debug_output = format!("{:?}", warning);
                 assert_eq!(debug_output, "WarningKind::TableIncompleteRowAtEndOfTable");
+            }
+
+            #[test]
+            fn illegal_table_format() {
+                let warning = WarningKind::IllegalTableFormat {
+                    format: "xyz".to_owned(),
+                };
+
+                assert_eq!(
+                    format!("{warning:?}"),
+                    r#"WarningKind::IllegalTableFormat { format: "xyz" }"#
+                );
+            }
+
+            #[test]
+            fn table_column_width_exceeds_maximum() {
+                let warning = WarningKind::TableColumnWidthExceedsMaximum { total: 120 };
+
+                assert_eq!(
+                    format!("{warning:?}"),
+                    "WarningKind::TableColumnWidthExceedsMaximum { total: 120 }"
+                );
             }
 
             #[test]

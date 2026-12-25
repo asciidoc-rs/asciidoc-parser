@@ -4342,6 +4342,24 @@ impl Parser {
         ordinals.components.last().copied().unwrap_or_default()
     }
 
+    /// Counts an appendix that is nested in another section, and returns its
+    /// ordinal among all appendices. The numbering of the sections in the
+    /// latest level-1 appendix is unaffected.
+    pub(crate) fn count_nested_appendix(&mut self) -> usize {
+        let components = &mut self.last_appendix_section_number.components;
+
+        match components.first_mut() {
+            Some(ordinal) => {
+                *ordinal += 1;
+                *ordinal
+            }
+            None => {
+                components.push(1);
+                1
+            }
+        }
+    }
+
     /// Records that a section whose number would have `depth` components does
     /// not advance its siblings' ordinal: one that is not numbered, or a
     /// chapter, which takes its numeral from the `chapter-number` counter

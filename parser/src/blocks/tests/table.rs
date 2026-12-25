@@ -1781,12 +1781,93 @@ fn data_format_attribute_recognizes_each_value() {
         parse_table("[format=dsv]\n|===\na:b\n|===").data_format(),
         DataFormat::Dsv
     );
+}
 
-    // An unrecognized format value falls back to PSV.
+/// Parse `source` as a document that holds only a table, and return the text of
+/// each of its body rows and the line and message of each warning.
+fn rows_and_warnings(source: &str) -> (Vec<Vec<String>>, Vec<(usize, String)>) {
+    let doc = Parser::default().parse(source);
+
+    let Some(Block::Table(table)) = doc.child_blocks().next() else {
+        panic!("expected a table block");
+    };
+
+    (
+        table.body_rows().iter().map(row_text).collect(),
+        doc.warnings()
+            .map(|warning| (warning.location.line(), warning.kind.to_string()))
+            .collect(),
+    )
+}
+
+#[test]
+fn unrecognized_data_format_is_reported_and_read_as_psv() {
+    for (source, format) in [
+        ("[format=bogus]\n|===\n|a |b\n|===", "bogus"),
+        ("[format=CSV]\n|===\n|a |b\n|===", "CSV"),
+        // The format that the delimiter stands for isn't used either.
+        ("[format=bogus]\n,===\n|a |b\n,===", "bogus"),
+    ] {
+        assert_eq!(
+            rows_and_warnings(source),
+            (
+                vec![vec!["a".to_owned(), "b".to_owned()]],
+                vec![(2, format!("illegal table format: {format}"))]
+            ),
+            "{source}"
+        );
+    }
+}
+
+#[test]
+fn incomplete_last_row_of_a_data_table_is_dropped_and_reported() {
+    for source in [
+        ",===\na,b,c\nd,e\n,===",
+        ":===\na:b:c\nd:e\n:===",
+        "[format=tsv]\n|===\na\tb\tc\nd\te\n|===",
+    ] {
+        let (rows, warnings) = rows_and_warnings(source);
+        let line = if source.starts_with('[') { 4 } else { 3 };
+
+        assert_eq!(rows, [["a", "b", "c"]], "{source}");
+        assert_eq!(
+            warnings,
+            [(
+                line,
+                "dropping cells from incomplete row; detected end of table".to_owned()
+            )],
+            "{source}"
+        );
+    }
+
+    // Cells flow into complete rows, so only the total counts.
+    let (rows, warnings) = rows_and_warnings("[cols=2*]\n,===\na,b,c\nd\n,===");
+    assert_eq!(rows, [["a", "b"], ["c", "d"]]);
+    assert_eq!(warnings, []);
+}
+
+#[test]
+fn widths_beside_an_autowidth_column_must_not_exceed_100_percent() {
+    let warnings = |cols: &str| -> Vec<(usize, String)> {
+        Parser::default()
+            .parse(&format!("[cols=\"{cols}\"]\n|===\n|a |b |c\n|==="))
+            .warnings()
+            .map(|warning| (warning.location.line(), warning.kind.to_string()))
+            .collect()
+    };
+
     assert_eq!(
-        parse_table("[format=bogus]\n|===\n|a |b\n|===").data_format(),
-        DataFormat::Psv
+        warnings("~,60,60"),
+        [(
+            1,
+            "total column width must not exceed 100% when using autowidth columns; got 120%"
+                .to_owned()
+        )]
     );
+    assert_eq!(warnings("~,60,40"), []);
+
+    // Without such a column, the widths are proportions.
+    assert_eq!(warnings("60,60,60"), []);
 }
 
 // A CSV value whose opening double quote is never closed keeps the quote and is

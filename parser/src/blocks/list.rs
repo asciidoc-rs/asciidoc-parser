@@ -222,7 +222,10 @@ impl<'src> ListBlock<'src> {
                 }
 
                 // Check if the marker is in sequence for explicit ordered
-                // lists.
+                // lists. The first marker sets the number that the list starts
+                // with, so it is never out of sequence. Asciidoctor 2.0 reports
+                // it unless it is 1, but the AsciiDoc documentation allows it
+                // from Asciidoctor 2.1 on.
                 if let Some(actual_ordinal) = this_item_marker.ordinal_value() {
                     if let Some(expected) = expected_ordinal
                         && actual_ordinal != expected
@@ -305,21 +308,30 @@ impl<'src> ListBlock<'src> {
         let kind = ListType::of_marker(&first_marker);
 
         // A callout list annotates the callouts of a preceding verbatim block.
-        // For each item (by position): an explicit `<N>` marker that doesn't
-        // match the item's position is out of sequence, and an item position
+        // For each item (by position): a marker whose number doesn't match the
+        // item's position is out of sequence, and an item position
         // with no callout registered while substituting the block has no
         // matching callout. Both mirror Asciidoctor's `parse_callout_list`
         // warnings. The list is then closed so the next block's callouts start
         // fresh.
         if kind == ListType::Callout {
+            // An automatically-numbered `<.>` marker stands for one more than
+            // the number of such markers above it, whatever the explicit ones
+            // say.
+            let mut last_automatic_number = 0;
+
             for (index, item) in items.iter().enumerate() {
                 let position = (index + 1) as u32;
 
-                if let Some(marker_number) = item
+                let marker_number = item
                     .as_list_item()
                     .and_then(|li| li.list_item_marker().callout_number())
-                    && marker_number != position
-                {
+                    .unwrap_or_else(|| {
+                        last_automatic_number += 1;
+                        last_automatic_number
+                    });
+
+                if marker_number != position {
                     warnings.push(Warning::new(
                         item.span(),
                         WarningKind::CalloutListItemOutOfSequence {
@@ -2102,5 +2114,35 @@ mod tests {
             assert_css(&doc, "ul", 2);
             assert_xpath(&doc, "//ul/li//dl/dd//ul/li/p[text()=\"b\"]", 1);
         }
+    }
+
+    #[test]
+    fn callout_markers_that_are_out_of_sequence() {
+        let out_of_sequence = |source: &str| -> Vec<(usize, String)> {
+            Parser::default()
+                .parse(source)
+                .warnings()
+                .map(|warning| (warning.location.line(), warning.kind.to_string()))
+                .collect()
+        };
+
+        assert_eq!(
+            out_of_sequence("----\nx <.>\ny <.>\n----\n<.> a\n<.> b"),
+            []
+        );
+        assert_eq!(
+            out_of_sequence("----\nx <1>\ny <2>\n----\n<1> a\n<2> b"),
+            []
+        );
+
+        // A `<.>` marker counts only the `<.>` markers above it.
+        assert_eq!(
+            out_of_sequence("----\nx <1>\ny <2>\nz <3>\n----\n<.> a\n<2> b\n<.> c"),
+            [(8, "callout list item index: expected 3, got 2".to_owned())]
+        );
+        assert_eq!(
+            out_of_sequence("----\nx <1>\ny <2>\nz <3>\n----\n<1> a\n<.> b\n<3> c"),
+            [(7, "callout list item index: expected 2, got 1".to_owned())]
+        );
     }
 }

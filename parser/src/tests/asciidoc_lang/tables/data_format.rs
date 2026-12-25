@@ -19,6 +19,20 @@ fn parse_table(source: &str) -> crate::blocks::TableBlock<'_> {
     }
 }
 
+/// Like [`parse_table`], for a table that ends with an incomplete row.
+fn parse_table_with_incomplete_row(source: &str) -> crate::blocks::TableBlock<'_> {
+    let mut parser = Parser::default();
+    let maw = crate::blocks::Block::parse(crate::Span::new(source), &mut parser);
+
+    let kinds: Vec<_> = maw.warnings.iter().map(|warning| &warning.kind).collect();
+    assert_eq!(kinds, [&WarningKind::TableIncompleteRowAtEndOfTable]);
+
+    match maw.item.unwrap().item {
+        crate::blocks::Block::Table(table) => table,
+        other => panic!("expected a table block, got {other:?}"),
+    }
+}
+
 /// Return the rendered text of a [`Simple`](TableCellContent::Simple) cell,
 /// panicking if the cell holds AsciiDoc block content.
 fn simple_text(cell: &crate::blocks::TableCell<'_>) -> String {
@@ -603,7 +617,7 @@ Table data in either CSV or TSV format is parsed according to the following rule
 
     // A ragged table flows its cells into complete rows (it is not padded like
     // Excel); cells left over after the last complete row are dropped.
-    let table = parse_table("[format=csv,cols=3*]\n|===\na,b,c,d,e\n|===");
+    let table = parse_table_with_incomplete_row("[format=csv,cols=3*]\n|===\na,b,c,d,e\n|===");
     assert_eq!(all_texts(&table), ["a", "b", "c"]);
 
     let table = parse_table("[format=csv]\n|===\na,b,c\nd,e\nf,g,h,i\n|===");
@@ -652,7 +666,7 @@ Table data in DSV format is parsed according to the following rules:
     assert_eq!(all_texts(&table), ["d:e", "f", "g"]);
 
     // A ragged DSV table also flows its cells into complete rows.
-    let table = parse_table("[format=dsv,cols=2*]\n|===\na:b:c\n|===");
+    let table = parse_table_with_incomplete_row("[format=dsv,cols=2*]\n|===\na:b:c\n|===");
     assert_eq!(all_texts(&table), ["a", "b"]);
 }
 
