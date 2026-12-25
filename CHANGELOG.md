@@ -12,6 +12,10 @@ From 1.0.0 on, see the "Stability and versioning" section of the [README](README
 ## [0.35.0](https://github.com/asciidoc-rs/asciidoc-parser/compare/v0.34.1...v0.35.0)
 _25 December 2026_
 
+### Breaking changes
+
+* **`WarningKind::EmptyAttributeValue` was removed** ([#1837](https://github.com/asciidoc-rs/asciidoc-parser/pull/1837)). The parser no longer reports this warning. Most callers are unaffected; if your code names this variant, delete that reference.
+
 ### Fixed
 
 * Match Asciidoctor on titles, icons, toc and counters ([#1851](https://github.com/asciidoc-rs/asciidoc-parser/pull/1851))
