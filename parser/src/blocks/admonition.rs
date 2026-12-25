@@ -220,6 +220,7 @@ impl<'src> AdmonitionBlock<'src> {
         let inner_metadata = BlockMetadata {
             title_source: None,
             title: None,
+            title_awaits_number: false,
             anchor: None,
             anchor_reftext: None,
             anchor_reftext_is_last: false,

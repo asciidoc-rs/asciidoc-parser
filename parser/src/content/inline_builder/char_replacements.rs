@@ -1284,6 +1284,8 @@ mod tests {
             }],
             roles: vec![],
             window: None,
+            nofollow: false,
+            noopener: false,
             resolved: None,
             derived: None,
             xrefstyle: None,

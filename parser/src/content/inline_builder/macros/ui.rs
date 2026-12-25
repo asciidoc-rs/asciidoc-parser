@@ -507,7 +507,16 @@ fn split_menu_items<'src>(items: Option<&str>) -> (Vec<CowStr<'src>>, Option<Cow
     };
 
     if let Some(delim) = delim {
-        let mut parts: Vec<String> = items.split(delim).map(|i| i.trim().to_string()).collect();
+        // Trailing empty parts are ignored, as Ruby's `split` does:
+        // `menu:File[Save >]` names `Save`. A part that holds only spaces is
+        // not empty until it is trimmed, so it counts.
+        let mut parts: Vec<&str> = items.split(delim).collect();
+
+        while parts.last().is_some_and(|part| part.is_empty()) {
+            parts.pop();
+        }
+
+        let mut parts: Vec<String> = parts.into_iter().map(|i| i.trim().to_string()).collect();
         let item = parts.pop().map(CowStr::from);
 
         (parts.into_iter().map(CowStr::from).collect(), item)
@@ -1300,5 +1309,32 @@ mod tests {
                 Some("Reset".to_string())
             )
         );
+    }
+
+    #[test]
+    fn a_trailing_menu_separator_is_ignored() {
+        for (source, submenus, item) in [
+            ("menu:File[Save >]", &[][..], Some("Save")),
+            ("menu:File[a,b,]", &["a"], Some("b")),
+            ("menu:File[a > b >>]", &["a"], Some("b")),
+            ("menu:File[,]", &[], None),
+            // A separator at the start is not.
+            ("menu:File[,a]", &[""], Some("a")),
+            // Nor is one with a space after it: Asciidoctor removes the empty
+            // items before it trims the others.
+            ("menu:File[a, ]", &["a"], Some("")),
+        ] {
+            let nodes = build_ui(Span::new(source));
+
+            assert_eq!(
+                assert_ui(&nodes[0]).kind,
+                UiKind::Menu {
+                    menu: CowStr::from("File"),
+                    submenus: submenus.iter().map(|s| CowStr::from(*s)).collect(),
+                    item: item.map(CowStr::from),
+                },
+                "{source}"
+            );
+        }
     }
 }

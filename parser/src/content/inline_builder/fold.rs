@@ -307,6 +307,9 @@ pub(crate) fn fold_deferring_xrefs(
 /// three Unicode-sentinel hacks the string pipeline used (see this module's
 /// own `README.md`) — is deleted.
 ///
+/// The space in front of a marker is omitted with it, so that
+/// `Sec footnote:[…]` gives `Sec` and `A footnote:[…] title` gives `A title`.
+///
 /// The strip recurses, exactly as the byte-level one does over the whole
 /// rendered string: a footnote nested inside a rendered span, or inside a
 /// cross-reference's own display text, is omitted there too.
@@ -325,6 +328,12 @@ pub(crate) fn fold_reference_text(
         false,
         &mut out,
     );
+
+    // A marker at the start has no text before it, so the space after it goes.
+    if matches!(nodes.first(), Some(InlineNode::Footnote(_))) {
+        out.drain(..out.len() - out.trim_start_matches(' ').len());
+    }
+
     out
 }
 
@@ -452,9 +461,11 @@ fn fold_into_html(
                 // the node is skipped rather than folded to nothing, since
                 // `render_footnote` is a backend's to define and a backend
                 // that emitted anything would leak it (see
-                // [`fold_reference_text`]).
-                if footnotes == Footnotes::Marked {
-                    fold_footnote(footnote, renderer, context, out);
+                // [`fold_reference_text`]). The spaces that set it apart from
+                // the text before it go too.
+                match footnotes {
+                    Footnotes::Marked => fold_footnote(footnote, renderer, context, out),
+                    Footnotes::Stripped => out.truncate(out.trim_end_matches(' ').len()),
                 }
             }
 
@@ -691,6 +702,8 @@ fn fold_xref(
         target: reference.target.as_ref(),
         provided_text,
         window: reference.window.as_deref(),
+        nofollow: reference.nofollow,
+        noopener: reference.noopener,
         roles: &reference.roles,
 
         // Taken straight off the node: the *effective* style is resolved into
@@ -950,8 +963,7 @@ mod tests {
         // The footnote-free reference text is compared against a **literal**
         // expected string: with the sentinel strip gone there is no second
         // implementation left to differentiate against, so the expectation is
-        // written down instead — these are the exact bytes that strip
-        // produced, captured before it was deleted.
+        // written down instead.
         let fixtures = [
             // No footnote at all: the two strings are the same.
             ("Plain title", "Plain title"),
@@ -959,16 +971,16 @@ mod tests {
             ("Tom & Jerry", "Tom &amp; Jerry"),
             // The shape that names this: a footnote in a heading.
             ("Section 2footnote:[second footnote]", "Section 2"),
-            ("footnote:[leading] Section", " Section"),
-            ("Section footnote:[middle] title", "Section  title"),
-            ("A footnote:[one] and footnote:[two] title", "A  and  title"),
+            ("footnote:[leading] Section", "Section"),
+            ("Section footnote:[middle] title", "Section title"),
+            ("A footnote:[one] and footnote:[two] title", "A and title"),
             // A named footnote.
             ("Named.footnote:disc[a discussion]", "Named."),
             // The marker nested inside constructs the omission has to recurse
             // through: a rendered span, and a cross-reference's display text.
             (
                 "A *bold footnote:[inside a span] title*",
-                "A <strong>bold  title</strong>",
+                "A <strong>bold title</strong>",
             ),
             (
                 "See xref:sec[the footnote:[inside a text] steps] here",
@@ -978,15 +990,15 @@ mod tests {
             // shown to remove the marker and nothing else.
             (
                 "A footnote:[note] and image:x.png[Alt] and `code`",
-                "A  and <span class=\"image\"><img src=\"x.png\" alt=\"Alt\"></span> and <code>code</code>",
+                "A and <span class=\"image\"><img src=\"x.png\" alt=\"Alt\"></span> and <code>code</code>",
             ),
             (
                 "A footnote:[note] and a (C) and an -- em dash",
-                "A  and a &#169; and an&#8201;&#8212;&#8201;em dash",
+                "A and a &#169; and an&#8201;&#8212;&#8201;em dash",
             ),
             (
                 "A footnote:[note] and a +++<b>raw</b>+++ passthrough",
-                "A  and a <b>raw</b> passthrough",
+                "A and a <b>raw</b> passthrough",
             ),
         ];
 
@@ -1138,6 +1150,8 @@ mod tests {
             children: vec![],
             roles: vec![],
             window: None,
+            nofollow: false,
+            noopener: false,
             resolved: Some(ResolvedReference {
                 href: "#install".to_string(),
                 text: None,

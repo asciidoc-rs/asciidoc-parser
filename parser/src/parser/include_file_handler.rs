@@ -271,6 +271,11 @@ pub enum IncludeResolution {
     /// No file could be found for the directive's target. The parser records a
     /// [`WarningKind::IncludeFileNotFound`] warning.
     ///
+    /// There is no warning for a target that begins with a scheme (such as
+    /// `partial:intro.adoc`) unless the `allow-uri-read` attribute is set:
+    /// Asciidoctor takes it for a URI, so the parser replaces the directive
+    /// with a link to the target.
+    ///
     /// [`WarningKind::IncludeFileNotFound`]: crate::warnings::WarningKind::IncludeFileNotFound
     NotFound,
 

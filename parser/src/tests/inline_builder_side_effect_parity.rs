@@ -106,7 +106,9 @@ struct FootnoteRecord {
     /// footnote's text carries, in document order.
     ///
     /// A spelling here for the same reason as `warnings`: an `XrefSegment`
-    /// carries seven fields, three of them resolver types of their own.
+    /// carries nine fields, three of them resolver types of their own. The
+    /// recording predates two of them, `nofollow` and `noopener`, so their
+    /// `false` is left out of the spelling.
     ///
     /// This is the **segment list alone**, not `FootnoteDeferred`'s whole
     /// `Debug` (which also has a `template`): the structured
@@ -153,7 +155,9 @@ fn snapshot(parser: &Parser) -> SideEffects {
                     index: footnote.index,
                     id: footnote.id,
                     text: footnote.text,
-                    deferred: footnote.deferred.map(|d| format!("{:?}", d.xrefs())),
+                    deferred: footnote.deferred.map(|d| {
+                        format!("{:?}", d.xrefs()).replace(" nofollow: false, noopener: false,", "")
+                    }),
                     location: footnote.location,
                 })
                 .collect(),

@@ -622,4 +622,93 @@ mod tests {
             ]
         );
     }
+
+    /// Returns the caption and title of every titled block, in document order.
+    fn captioned_titles(input: &str) -> Vec<String> {
+        fn collect<'a>(blocks: impl Iterator<Item = &'a crate::blocks::Block<'a>>) -> Vec<String> {
+            blocks
+                .flat_map(|block| {
+                    let own = block
+                        .title()
+                        .map(|title| format!("{}{title}", block.caption().unwrap_or_default()));
+
+                    own.into_iter().chain(collect(block.child_blocks()))
+                })
+                .collect()
+        }
+
+        collect(Parser::default().parse(input).child_blocks())
+    }
+
+    #[test]
+    fn a_title_can_refer_to_the_number_of_its_own_block() {
+        for (input, expected) in [
+            (
+                ".T {example-number}\n====\na\n====\n\n.T {example-number}\n====\nb\n====",
+                &["Example 1. T 1", "Example 2. T 2"][..],
+            ),
+            (".T {figure-number}\nimage::a.png[]", &["Figure 1. T 1"]),
+            (".T {table-number}\n|===\n|a\n|===", &["Table 1. T 1"]),
+            (
+                ":listing-caption: Listing\n\n.T {listing-number}\n----\na\n----",
+                &["Listing 1. T 1"],
+            ),
+            // The number of a nested block comes first.
+            (
+                ".Outer {example-number}\n=====\n.Inner {example-number}\n====\na\n====\n=====",
+                &["Example 2. Outer 2", "Example 1. Inner 1"],
+            ),
+            // A list item's block.
+            (
+                "* a\n+\n.T {example-number}\n====\na\n====",
+                &["Example 1. T 1"],
+            ),
+        ] {
+            assert_eq!(captioned_titles(input), expected, "{input}");
+        }
+    }
+
+    #[test]
+    fn a_title_can_refer_to_the_number_of_an_earlier_block() {
+        let example = ".First\n====\na\n====\n\n";
+
+        for block in [
+            "b",
+            "NOTE: b",
+            "____\nb\n____",
+            "* b",
+            "'''",
+            "toc::[]",
+            "|===\n|b\n|===",
+            "[discrete]\n== b",
+            // This title moves on to the paragraph below the section.
+            "== b\n\nc",
+        ] {
+            let titles = captioned_titles(&format!("{example}.T {{example-number}}\n{block}"));
+
+            assert_eq!(titles.len(), 2, "{block}: {titles:?}");
+            assert!(
+                titles.last().is_some_and(|title| title.ends_with("T 1")),
+                "{block}: {titles:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_reference_shows_a_title_with_the_number_of_its_own_block() {
+        assert_eq!(
+            rendered_paragraphs(
+                &Parser::default().parse("[#e]\n.T {example-number}\n====\n====\n\nSee <<e>>.")
+            ),
+            [r##"See <a href="#e">T 1</a>."##]
+        );
+    }
+
+    #[test]
+    fn a_number_that_is_not_assigned_stays_a_reference() {
+        assert_eq!(
+            captioned_titles(".T {example-number}\n[caption=]\n====\na\n===="),
+            ["T {example-number}"]
+        );
+    }
 }

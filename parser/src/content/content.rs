@@ -223,6 +223,12 @@ pub(crate) struct XrefSegment {
     /// list.
     pub(crate) window: Option<String>,
 
+    /// Whether the `xref:` macro has the `nofollow` option.
+    pub(crate) nofollow: bool,
+
+    /// Whether the `xref:` macro has the `noopener` option.
+    pub(crate) noopener: bool,
+
     /// Roles supplied via a `role` attribute on the `xref:` macro, if any.
     ///
     /// Held as [`CowStr`]s — owned, since a segment outlives the source it was
@@ -1281,6 +1287,8 @@ pub(super) fn xref_segment_from_node(
         target: reference.target.to_string(),
         provided_text,
         window: reference.window.as_ref().map(|w| w.to_string()),
+        nofollow: reference.nofollow,
+        noopener: reference.noopener,
         roles: reference
             .roles
             .iter()
@@ -1512,6 +1520,8 @@ pub(super) fn render_xref_segment(
         target: &xref.target,
         provided_text: xref.provided_text.as_deref(),
         window: xref.window.as_deref(),
+        nofollow: xref.nofollow,
+        noopener: xref.noopener,
         roles: &xref.roles,
         xrefstyle: xref.xrefstyle,
         derived: xref.derived.as_ref(),
@@ -2046,6 +2056,8 @@ mod tests {
                 target: target.to_string(),
                 provided_text: None,
                 window: None,
+                nofollow: false,
+                noopener: false,
                 roles: vec![],
                 xrefstyle: None,
                 derived: None,
@@ -2125,6 +2137,8 @@ mod tests {
                 target: target.to_string(),
                 provided_text: None,
                 window: None,
+                nofollow: false,
+                noopener: false,
                 roles: vec![],
                 xrefstyle: None,
                 derived: None,

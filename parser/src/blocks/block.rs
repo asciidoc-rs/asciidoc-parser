@@ -474,7 +474,20 @@ impl<'src> Block<'src> {
         // Asciidoctor never reads a section inside a list item, so the style
         // keeps its block there; a discrete heading is an ordinary block,
         // though, and is still read there.
-        if may_start_section_title(metadata.block_start.data())
+        let may_be_section = may_start_section_title(metadata.block_start.data());
+
+        // The title above a section moves on to the block after it, so it
+        // cannot wait for this block's number.
+        if may_be_section
+            && metadata.title_awaits_number
+            && let Some(mut title) = metadata.title.take()
+        {
+            metadata.substitute_title(&mut title, parser);
+            metadata.title = Some(title);
+            metadata.title_awaits_number = false;
+        }
+
+        if may_be_section
             && (parent_list_markers.is_none() || metadata.is_discrete())
             && let Some(mi_section_block) = SectionBlock::parse(&metadata, parser, &mut warnings)
         {
@@ -513,9 +526,15 @@ impl<'src> Block<'src> {
                     warnings.append(&mut adm_maw.warnings);
                 }
 
-                let block = Self::Admonition(adm.item);
+                let mut block = Self::Admonition(adm.item);
 
-                Self::register_block_id(&block, anchor_reftext.as_ref(), parser, &mut warnings);
+                Self::finish_block(
+                    &mut block,
+                    &metadata,
+                    anchor_reftext.as_ref(),
+                    parser,
+                    &mut warnings,
+                );
 
                 return MatchAndWarnings {
                     item: BlockParseOutcome::Parsed(MatchedItem {
@@ -535,9 +554,15 @@ impl<'src> Block<'src> {
                     warnings.append(&mut quote_maw.warnings);
                 }
 
-                let block = Self::Quote(quote.item);
+                let mut block = Self::Quote(quote.item);
 
-                Self::register_block_id(&block, anchor_reftext.as_ref(), parser, &mut warnings);
+                Self::finish_block(
+                    &mut block,
+                    &metadata,
+                    anchor_reftext.as_ref(),
+                    parser,
+                    &mut warnings,
+                );
 
                 return MatchAndWarnings {
                     item: BlockParseOutcome::Parsed(MatchedItem {
@@ -555,9 +580,15 @@ impl<'src> Block<'src> {
                     warnings.append(&mut rdb_maw.warnings);
                 }
 
-                let block = Self::RawDelimited(rdb.item);
+                let mut block = Self::RawDelimited(rdb.item);
 
-                Self::register_block_id(&block, anchor_reftext.as_ref(), parser, &mut warnings);
+                Self::finish_block(
+                    &mut block,
+                    &metadata,
+                    anchor_reftext.as_ref(),
+                    parser,
+                    &mut warnings,
+                );
 
                 return MatchAndWarnings {
                     item: BlockParseOutcome::Parsed(MatchedItem {
@@ -575,9 +606,15 @@ impl<'src> Block<'src> {
                     warnings.append(&mut cdb_maw.warnings);
                 }
 
-                let block = Self::CompoundDelimited(cdb.item);
+                let mut block = Self::CompoundDelimited(cdb.item);
 
-                Self::register_block_id(&block, anchor_reftext.as_ref(), parser, &mut warnings);
+                Self::finish_block(
+                    &mut block,
+                    &metadata,
+                    anchor_reftext.as_ref(),
+                    parser,
+                    &mut warnings,
+                );
 
                 return MatchAndWarnings {
                     item: BlockParseOutcome::Parsed(MatchedItem {
@@ -595,9 +632,15 @@ impl<'src> Block<'src> {
                     warnings.append(&mut table_maw.warnings);
                 }
 
-                let block = Self::Table(table.item);
+                let mut block = Self::Table(table.item);
 
-                Self::register_block_id(&block, anchor_reftext.as_ref(), parser, &mut warnings);
+                Self::finish_block(
+                    &mut block,
+                    &metadata,
+                    anchor_reftext.as_ref(),
+                    parser,
+                    &mut warnings,
+                );
 
                 return MatchAndWarnings {
                     item: BlockParseOutcome::Parsed(MatchedItem {
@@ -643,9 +686,15 @@ impl<'src> Block<'src> {
                     // `figure-number` counter and leave a gap in the numbering.
                     media_block.item.assign_caption(parser);
 
-                    let block = Self::Media(media_block.item);
+                    let mut block = Self::Media(media_block.item);
 
-                    Self::register_block_id(&block, anchor_reftext.as_ref(), parser, &mut warnings);
+                    Self::finish_block(
+                        &mut block,
+                        &metadata,
+                        anchor_reftext.as_ref(),
+                        parser,
+                        &mut warnings,
+                    );
 
                     return MatchAndWarnings {
                         item: BlockParseOutcome::Parsed(MatchedItem {
@@ -672,9 +721,15 @@ impl<'src> Block<'src> {
                         warnings.append(&mut toc_block_maw.warnings);
                     }
 
-                    let block = Self::Toc(toc_block.item);
+                    let mut block = Self::Toc(toc_block.item);
 
-                    Self::register_block_id(&block, anchor_reftext.as_ref(), parser, &mut warnings);
+                    Self::finish_block(
+                        &mut block,
+                        &metadata,
+                        anchor_reftext.as_ref(),
+                        parser,
+                        &mut warnings,
+                    );
 
                     return MatchAndWarnings {
                         item: BlockParseOutcome::Parsed(MatchedItem {
@@ -698,11 +753,14 @@ impl<'src> Block<'src> {
                 || line.item.starts_with('<'))
                 && let Some(mi_break) = Break::parse(&metadata, parser)
             {
+                let mut block = Self::Break(mi_break.item);
+                block.substitute_awaiting_title(&metadata, parser);
+
                 // Continue quietly if `Break` parser rejects this block.
 
                 return MatchAndWarnings {
                     item: BlockParseOutcome::Parsed(MatchedItem {
-                        item: Self::Break(mi_break.item),
+                        item: block,
                         after: mi_break.after,
                     }),
                     warnings,
@@ -716,7 +774,7 @@ impl<'src> Block<'src> {
             if parent_list_markers.is_none()
                 && let Some(mi_list) = ListBlock::parse(&metadata, parser, &mut warnings)
             {
-                let block = Self::List(mi_list.item);
+                let mut block = Self::List(mi_list.item);
 
                 // Registered only now that its items are parsed, as Asciidoctor
                 // registers a list once `parse_list` has read them all. An ID
@@ -724,7 +782,13 @@ impl<'src> Block<'src> {
                 // leading anchor in an item, a block attached to an item, a
                 // nested list) keeps that registration, and the list's ID is
                 // the duplicate.
-                Self::register_block_id(&block, anchor_reftext.as_ref(), parser, &mut warnings);
+                Self::finish_block(
+                    &mut block,
+                    &metadata,
+                    anchor_reftext.as_ref(),
+                    parser,
+                    &mut warnings,
+                );
 
                 return MatchAndWarnings {
                     item: BlockParseOutcome::Parsed(MatchedItem {
@@ -777,7 +841,7 @@ impl<'src> Block<'src> {
             return MatchAndWarnings { item, warnings };
         };
 
-        let block = Self::Simple(simple_block_mi.item);
+        let mut block = Self::Simple(simple_block_mi.item);
 
         // A list item drops a comment that carries metadata (see
         // `is_comment_with_metadata`), so that metadata decorates nothing and
@@ -785,7 +849,13 @@ impl<'src> Block<'src> {
         // resolve to it and a later block with the same ID would be reported
         // as a duplicate.
         if parent_list_markers.is_none() || !block.is_comment_with_metadata() {
-            Self::register_block_id(&block, anchor_reftext.as_ref(), parser, &mut warnings);
+            Self::finish_block(
+                &mut block,
+                &metadata,
+                anchor_reftext.as_ref(),
+                parser,
+                &mut warnings,
+            );
         }
 
         MatchAndWarnings {
@@ -924,6 +994,30 @@ impl<'src> Block<'src> {
         warnings: &mut Vec<Warning<'src>>,
     ) {
         Self::register_block_id(self, anchor_reftext, parser, warnings);
+    }
+
+    /// Substitutes the block's title if it waited for the block's caption
+    /// number (see [`BlockMetadata::title_awaits_number`]), and then registers
+    /// the block's ID.
+    fn finish_block(
+        block: &mut Block<'src>,
+        metadata: &BlockMetadata<'src>,
+        anchor_reftext: Option<&AnchorReftext<'_>>,
+        parser: &mut Parser,
+        warnings: &mut Vec<Warning<'src>>,
+    ) {
+        block.substitute_awaiting_title(metadata, parser);
+        Self::register_block_id(block, anchor_reftext, parser, warnings);
+    }
+
+    /// Substitutes the block's title if it waited for the block's caption
+    /// number (see [`BlockMetadata::title_awaits_number`]).
+    fn substitute_awaiting_title(&mut self, metadata: &BlockMetadata<'src>, parser: &mut Parser) {
+        if metadata.title_awaits_number
+            && let Some(title) = self.block_title_content_mut()
+        {
+            metadata.substitute_title(title, parser);
+        }
     }
 
     /// Register a block's ID with the catalog if the block has an ID.

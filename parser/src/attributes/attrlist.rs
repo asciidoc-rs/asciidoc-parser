@@ -1046,6 +1046,18 @@ impl<'src> Attrlist<'src> {
         self.options().contains(&name)
     }
 
+    /// Returns `true` if this attribute list has the named option in an `opts`
+    /// or `options` attribute.
+    ///
+    /// Asciidoctor reads the shorthand (`%name`) only in the attribute list of
+    /// a block, so an include directive and an inline macro must use this.
+    pub(crate) fn has_formal_option(&self, name: &str) -> bool {
+        self.attributes
+            .iter()
+            .filter(|attr| is_options(attr))
+            .any(|attr| split_options(attr.value()).any(|option| option == name))
+    }
+
     /// Return the block style name from shorthand syntax.
     pub fn block_style(&self) -> Option<&str> {
         self.nth_attribute(1).and_then(|a| a.block_style())

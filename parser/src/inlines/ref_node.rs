@@ -62,6 +62,20 @@ pub struct Ref<'src> {
     /// The target window selection (for example `_blank`), if any.
     pub window: Option<CowStr<'src>>,
 
+    /// For a cross-reference, whether the macro has the `nofollow` option
+    /// (`xref:other.adoc[text,opts=nofollow]`), which asks search engines not
+    /// to follow the reference. Always `false` for a
+    /// [`Link`](RefVariant::Link), which keeps its options in
+    /// [`attrs`](Self::attrs).
+    pub nofollow: bool,
+
+    /// For a cross-reference, whether the macro has the `noopener` option
+    /// (`xref:other.adoc[text,window=docs,opts=noopener]`). It has an effect
+    /// only together with a [`window`](Self::window), and a window of `_blank`
+    /// implies it. Always `false` for a [`Link`](RefVariant::Link), which keeps
+    /// its options in [`attrs`](Self::attrs).
+    pub noopener: bool,
+
     /// For a cross-reference, the resolved destination, filled in by the
     /// resolution pass. `None` while unresolved, or for a standalone parse with
     /// no catalog.
@@ -103,8 +117,8 @@ pub struct Ref<'src> {
     /// the parsed list — needed because `render_link` reads more out of it
     /// than `roles`/`window` alone (an `id`, a `title`, the `nofollow` /
     /// `noopener` options), unlike a cross-reference's own attribute-list
-    /// text, whose `window`/`role`/`xrefstyle` the plain fields above already
-    /// cover in full.
+    /// text, whose `window`/`role`/`xrefstyle` and options the plain fields
+    /// above already cover in full.
     ///
     /// An empty list (no attributes) when the link carries no attribute-list
     /// text (or the `=` was incidental — see `extract_attributes_from_text`),
