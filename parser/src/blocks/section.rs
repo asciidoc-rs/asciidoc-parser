@@ -80,6 +80,12 @@ impl<'src> SectionBlock<'src> {
         // heading (the warning is raised inside `parse_title_line`).
         let level_and_title = parse_title_line(source, parser.level_offset(), discrete, warnings)?;
 
+        // A section doesn't have a block title: it carries the title over to
+        // the block below, which substitutes it (see below).
+        if !discrete && let Some(checkpoint) = &metadata.title_checkpoint {
+            parser.roll_back_look_ahead(checkpoint);
+        }
+
         // Take a snapshot of `sectids` value before reading child blocks
         // because the value might be altered while parsing.
         let sectids = parser.is_attribute_set("sectids");
@@ -739,11 +745,8 @@ impl<'src> SectionBlock<'src> {
         // for its own first block. A discrete heading is an ordinary block, not
         // a section, so it keeps its title. See `Block::parse_internal` for the
         // claiming side.
-        if !discrete && let Some(title) = metadata.title.as_ref() {
-            // The carried title travels as an owned copy, inline tree and all,
-            // so an embedded `<<id>>` still resolves for the claiming block
-            // once the catalog is complete.
-            parser.pending_block_title = Some(title.clone().into_owned(Span::new("")));
+        if !discrete && let Some(title) = metadata.title_to_carry() {
+            parser.pending_block_title = Some(title);
         }
 
         let mut maw_blocks = parse_blocks_until(
@@ -6361,6 +6364,19 @@ mod tests {
                     section(None, None, SectionType::Normal),
                     section(Some("Appendix A: "), None, SectionType::Appendix),
                     section(None, None, SectionType::Normal),
+                    section(Some("Appendix B: "), None, SectionType::Appendix),
+                ]
+            );
+        }
+
+        #[test]
+        fn is_deliberately_lettered_after_the_appendix_it_is_in() {
+            // Asciidoctor letters a section once it has parsed the section's
+            // body, so the nested appendix would be A and the outer one B.
+            assert_eq!(
+                sections("[appendix]\n== Outer\n\n[appendix]\n=== Inner"),
+                [
+                    section(Some("Appendix A: "), None, SectionType::Appendix),
                     section(Some("Appendix B: "), None, SectionType::Appendix),
                 ]
             );

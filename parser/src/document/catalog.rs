@@ -503,6 +503,42 @@ impl Catalog {
         self.footnote_ids = footnotes.ids;
     }
 
+    /// Removes and returns the footnotes registered since there were `len` of
+    /// them, for [`restore_footnotes_since`](Self::restore_footnotes_since).
+    pub(crate) fn take_footnotes_since(&mut self, len: usize) -> TakenFootnotes {
+        let ids = self.footnote_ids.clone();
+        self.footnote_ids.retain(|_, position| *position < len);
+
+        TakenFootnotes {
+            entries: self.footnotes.split_off(len.min(self.footnotes.len())),
+            ids,
+        }
+    }
+
+    /// Puts back the footnotes that were
+    /// [taken](Self::take_footnotes_since). The first of them take over the
+    /// text of the ones in `replayed`, which were registered in the meantime
+    /// for the same source, and taken as well.
+    pub(crate) fn restore_footnotes_since(
+        &mut self,
+        mut taken: TakenFootnotes,
+        replayed: TakenFootnotes,
+    ) {
+        for (footnote, replayed) in taken.entries.iter_mut().zip(replayed.entries) {
+            if footnote.index == replayed.index && footnote.id == replayed.id {
+                *footnote = replayed;
+            }
+        }
+
+        self.footnotes.append(&mut taken.entries);
+        self.footnote_ids = taken.ids;
+    }
+
+    /// Returns how many footnotes have been registered so far.
+    pub(crate) fn footnotes_len(&self) -> usize {
+        self.footnotes.len()
+    }
+
     /// Records how many IDs, footnotes, images, and links have been
     /// registered so far, so that a speculative parse can later discard
     /// anything it registers (see [`roll_back`](Self::roll_back)).

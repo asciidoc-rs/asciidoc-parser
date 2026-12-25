@@ -727,6 +727,161 @@ mod tests {
     }
 
     #[test]
+    fn a_title_of_a_block_with_an_id_sees_attributes_set_inside_it() {
+        for (input, expected) in [
+            // The block has a number, or none.
+            ("[#e]\n.T {x}\n====\n:x: new\n\na\n====", "Example 1. T new"),
+            ("[[e]]\n.T {x}\n****\n:x: new\n\na\n****", "T new"),
+            (
+                "[#e]\n.T {example-number} {x}\n====\n:x: new\n\na\n====",
+                "Example 1. T 1 new",
+            ),
+            // The number of a figure inside the block.
+            (
+                "[#e]\n.T {figure-number}\n****\n.F\nimage::a.png[]\n****",
+                "T 1",
+            ),
+            // The entry ends a counter of the same name.
+            (
+                "{counter:x}\n\n[#e]\n.T {x}\n====\n:x: new\n\na\n====",
+                "Example 1. T new",
+            ),
+            // A counter in the title counts before one inside the block.
+            (
+                "[#e]\n.T {counter:n}\n====\na {counter:n}\n====",
+                "Example 1. T 1",
+            ),
+            // A list, also inside a list item.
+            ("[#e]\n.T {x}\n* a\n+\n:x: new\n+\nb", "T new"),
+            ("a::\n[#e]\n.T {x}\n* b\n+\n:x: new\n+\nc", "T new"),
+            ("* a\n\n[#e]\n.T {x}\n** b\n+\n:x: new\n+\nc", "T new"),
+            // The title was carried here past a section heading.
+            (
+                ".T {x}\n== S\n\n[#e]\n====\n:x: new\n\na\n====",
+                "Example 1. T new",
+            ),
+            // A `title` attribute is resolved along with the attribute list.
+            ("[#e,title=\"T {x}\"]\n****\n:x: new\n\na\n****", "T old"),
+        ] {
+            let titles = captioned_titles(&format!(":x: old\n\n{input}"));
+            assert_eq!(
+                titles.first().map(String::as_str),
+                Some(expected),
+                "{input}"
+            );
+        }
+
+        // A reference to the block shows the same title.
+        let doc =
+            Parser::default().parse(":x: old\n\n[#e]\n.T {x}\n****\n:x: new\n\na\n****\n\n<<e>>");
+
+        assert_eq!(
+            rendered_paragraphs(&doc).last().map(String::as_str),
+            Some("<a href=\"#e\">T new</a>")
+        );
+    }
+
+    #[test]
+    fn a_title_above_a_section_heading_belongs_to_the_block_below() {
+        for (input, expected) in [
+            // The block's own number.
+            (
+                ".T {example-number}\n== S\n\n====\na\n====",
+                &["Example 1. T 1"][..],
+            ),
+            (
+                ".T {example-number}\n== S\n=== S2\n\n====\na\n====",
+                &["Example 1. T 1"],
+            ),
+            // An attribute entry in between.
+            (":x: old\n\n.T {x}\n== S\n:x: new\n\na", &["T new"]),
+            // The heading counts first, and it counts once.
+            (".T {counter:n}\n== S {counter:n}\n\na", &["T 2"]),
+            // A title of the block's own replaces it.
+            (".T {counter:n}\n== S\n\n.U {counter:n}\na", &["U 1"]),
+            // As a `title` attribute.
+            ("[title=\"T `a`\"]\n== S\n\nb", &["T <code>a</code>"]),
+            ("[title='T `a`']\n== S\n\nb", &["T <code>a</code>"]),
+        ] {
+            assert_eq!(captioned_titles(input), expected, "{input}");
+        }
+    }
+
+    #[test]
+    fn a_title_above_a_section_heading_registers_nothing_until_claimed() {
+        let footnotes = |input: &str| -> Vec<(String, String)> {
+            Parser::default()
+                .parse(input)
+                .catalog()
+                .footnotes()
+                .iter()
+                .map(|footnote| (footnote.index.clone(), footnote.text.clone()))
+                .collect()
+        };
+
+        // No block claims the title.
+        assert_eq!(footnotes(".T footnote:[t]\n== S"), []);
+
+        assert_eq!(
+            footnotes(".T footnote:[t]\n== S\n\na footnote:[a]"),
+            [
+                ("1".to_owned(), "t".to_owned()),
+                ("2".to_owned(), "a".to_owned())
+            ]
+        );
+    }
+
+    #[test]
+    fn a_warning_in_a_title_above_a_section_heading_has_its_location() {
+        let doc = Parser::default().parse(":attribute-missing: warn\n\n.T {nope}\n== S\n\na");
+
+        let warnings: Vec<_> = doc
+            .warnings()
+            .map(|warning| (warning.location.line(), warning.location.data()))
+            .collect();
+
+        assert_eq!(warnings, [(3, "{nope}")]);
+    }
+
+    #[test]
+    fn a_title_substituted_again_keeps_its_footnotes() {
+        for (input, texts) in [
+            (
+                ".T {example-number} footnote:n[a]\n====\nb footnote:n[] footnote:[c]\n====",
+                ["a", "c"],
+            ),
+            (
+                ":x: old\n\n[#e]\n.T footnote:n[{x}]\n====\n:x: new\n\nb footnote:n[] footnote:[c]\n====",
+                ["new", "c"],
+            ),
+        ] {
+            let doc = Parser::default().parse(input);
+
+            let footnotes: Vec<_> = doc
+                .catalog()
+                .footnotes()
+                .iter()
+                .map(|footnote| footnote.text.as_str())
+                .collect();
+
+            assert_eq!(footnotes, texts, "{input}");
+
+            // The title defines the footnote, and the paragraph refers to it.
+            let block = doc.child_blocks().last().unwrap();
+            let title = block.title().unwrap();
+            assert!(title.contains("id=\"_footnote_n\""), "{title}");
+
+            let paragraphs = rendered_paragraphs(&doc);
+            assert!(
+                paragraphs
+                    .last()
+                    .is_some_and(|text| text.contains("footnoteref")),
+                "{paragraphs:?}"
+            );
+        }
+    }
+
+    #[test]
     fn a_title_with_a_number_counts_only_once() {
         let doc = Parser::default().parse(
             ".T {example-number} {counter:n} footnote:[a]\n====\nb {counter:n} footnote:[c]\n====\n\nd {n}",

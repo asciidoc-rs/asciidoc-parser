@@ -388,7 +388,7 @@ fn a_rolled_back_look_ahead_refunds_what_it_spent() {
     ));
     assert!(parser.attribute_expansion_exhausted());
 
-    parser.roll_back_look_ahead(checkpoint);
+    parser.roll_back_look_ahead(&checkpoint);
 
     // The refusal is undone, and the four bytes that were left still are.
     assert!(!parser.attribute_expansion_exhausted());
