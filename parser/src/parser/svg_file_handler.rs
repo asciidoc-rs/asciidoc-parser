@@ -104,7 +104,8 @@ impl<'a> SvgContext<'a> {
 
     /// The resolved path to the SVG file, already prefixed with the value of
     /// the `imagesdir` attribute (if any). This is the same value that would
-    /// appear in the `src` attribute of a non-inline image.
+    /// appear in the `src` attribute of a non-inline image when `data-uri` is
+    /// not set. It is never a `data:` URI that the parser made from the image.
     pub fn target(&self) -> &'a str {
         self.target
     }
