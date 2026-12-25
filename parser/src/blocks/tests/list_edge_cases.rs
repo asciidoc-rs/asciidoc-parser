@@ -1816,7 +1816,7 @@ mod blank_lines_between_nested_items {
 
         // Without a warning about a number out of sequence.
         check(
-            "* a\n3. b\n\n\n4. c\n\n\n\n5. d\n",
+            "* a\n1. b\n\n\n2. c\n\n\n\n3. d\n",
             "list(list_item(paragraph(a) list(list_item(paragraph(b)) list_item(paragraph(c)) list_item(paragraph(d)))))",
         );
     }

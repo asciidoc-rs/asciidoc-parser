@@ -4723,14 +4723,16 @@ mod ordered_lists {
         }
 
         #[test]
-        fn should_not_warn_if_explicit_numbering_starts_at_value_of_start_attribute() {
+        fn should_warn_if_explicit_numbering_starts_at_value_of_start_attribute() {
             let doc = Parser::default().parse("== List\n\n[start=7]\n7. item 7\n8. item 8\n");
 
             assert_css(&doc, "ol[start=7]", 1);
             assert_css(&doc, "ol.arabic", 1);
             assert_css(&doc, "ol li", 2);
 
-            assert!(doc.warnings().next().is_none());
+            // Asciidoctor 2.0 reports each number that isn't the item's
+            // position.
+            assert_eq!(doc.warnings().count(), 2);
         }
 
         #[test]
@@ -4742,7 +4744,9 @@ mod ordered_lists {
             assert_css(&doc, "ol.arabic", 1);
             assert_css(&doc, "ol li", 2);
 
-            assert!(doc.warnings().next().is_none());
+            // Asciidoctor 2.0 reports each number that isn't the item's
+            // position.
+            assert_eq!(doc.warnings().count(), 2);
         }
 
         #[test]
@@ -4754,7 +4758,9 @@ mod ordered_lists {
             assert_css(&doc, "ol.upperroman", 1);
             assert_css(&doc, "ol li", 2);
 
-            assert!(doc.warnings().next().is_none());
+            // Asciidoctor 2.0 reports each number that isn't the item's
+            // position.
+            assert_eq!(doc.warnings().count(), 2);
         }
 
         #[test]
@@ -4766,18 +4772,27 @@ mod ordered_lists {
             assert_css(&doc, "ol li", 2);
 
             let warnings: Vec<_> = doc.warnings().collect();
-            assert_eq!(warnings.len(), 1);
+            assert_eq!(warnings.len(), 2);
 
             assert_eq!(
                 warnings[0].kind,
                 crate::warnings::WarningKind::ListItemOutOfSequence {
-                    expected: "y".to_string(),
+                    expected: "a".to_string(),
+                    actual: "x".to_string()
+                }
+            );
+
+            assert_eq!(
+                warnings[1].kind,
+                crate::warnings::WarningKind::ListItemOutOfSequence {
+                    expected: "b".to_string(),
                     actual: "z".to_string()
                 }
             );
 
-            // Warning should point to line 4 (the "z. z" line).
-            assert_eq!(warnings[0].location.line(), 4);
+            // The warnings point to the "x. x" and "z. z" lines.
+            assert_eq!(warnings[0].location.line(), 3);
+            assert_eq!(warnings[1].location.line(), 4);
         }
     }
     non_normative!(
