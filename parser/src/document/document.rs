@@ -8,7 +8,8 @@ use crate::{
     HasSpan, Parser, Span,
     attributes::Attrlist,
     blocks::{
-        Block, ContentModel, IsBlock, IsBlockSealed, Preamble, parse_utils::parse_blocks_until,
+        Block, ContentModel, IsBlock, IsBlockSealed, Preamble, SectionType,
+        parse_utils::parse_blocks_until,
     },
     content::{OwnedContent, SubstitutionGroup},
     document::{
@@ -199,13 +200,23 @@ impl Document {
             // the section-child boundary check only sees sections nested under
             // another section; flag the document-root case here.
             //
-            // Skipped for a title-less document or when `fragment` is set —
-            // both are treated as section fragments with no level-0
-            // root to sequence against — and when `leveloffset` is
-            // in effect, since a shifted (or clamped) effective
-            // level no longer reflects the authored level
+            // A document that begins with a section, with no title above it, is
+            // treated as a section fragment with no level-0 root to sequence
+            // against. So is any document when `fragment` is set. The check is
+            // also skipped when `leveloffset` is in effect, since a shifted (or
+            // clamped) effective level no longer reflects the authored level
             // relationship and any degenerate offset is reported on its own.
-            if header.title_source().is_some()
+            let begins_with_section = maw_blocks
+                .item
+                .item
+                .iter()
+                .find(|block| !matches!(block, Block::DocumentAttribute(_)))
+                .is_some_and(|block| {
+                    matches!(block, Block::Section(section)
+                        if section.section_type() != SectionType::Discrete)
+                });
+
+            if (header.title_source().is_some() || !begins_with_section)
                 && !parser.is_attribute_set("fragment")
                 && parser.level_offset() == 0
             {

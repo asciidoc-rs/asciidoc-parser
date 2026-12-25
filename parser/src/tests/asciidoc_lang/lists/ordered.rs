@@ -424,6 +424,46 @@ include::example$ordered.adoc[tag=base-num-start]
 "#
         );
 
+        // Asciidoctor 2.0 reports the numbers.
+        let expected_warnings: &'static [Warning] = Box::leak(Box::new([
+            Warning {
+                location: Span {
+                    data: "4.",
+                    line: 1,
+                    col: 1,
+                    offset: 0,
+                },
+                kind: WarningKind::ListItemOutOfSequence {
+                    expected: "1".to_string(),
+                    actual: "4".to_string(),
+                },
+            },
+            Warning {
+                location: Span {
+                    data: "5.",
+                    line: 2,
+                    col: 1,
+                    offset: 13,
+                },
+                kind: WarningKind::ListItemOutOfSequence {
+                    expected: "2".to_string(),
+                    actual: "5".to_string(),
+                },
+            },
+            Warning {
+                location: Span {
+                    data: "6.",
+                    line: 3,
+                    col: 1,
+                    offset: 26,
+                },
+                kind: WarningKind::ListItemOutOfSequence {
+                    expected: "3".to_string(),
+                    actual: "6".to_string(),
+                },
+            },
+        ]));
+
         let doc = Parser::default().parse("4. Step four\n5. Step five\n6. Step six");
 
         assert_eq!(
@@ -591,7 +631,7 @@ include::example$ordered.adoc[tag=base-num-start]
                     col: 1,
                     offset: 0,
                 },
-                warnings: &[],
+                warnings: expected_warnings,
                 source_map: SourceMap(&[]),
                 catalog: Catalog {
                     refs: HashMap::from([]),

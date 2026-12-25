@@ -155,9 +155,9 @@ impl<'src> SectionBlock<'src> {
             (level_and_title.item.1, None, None)
         };
 
-        // Assign the section type. At level 1, we look for an `appendix`
-        // section style; at all other levels, we inherit the section
-        // type from parent.
+        // Assign the section type. A section with the `appendix` style is an
+        // appendix at any level. Otherwise, a section below level 1 inherits
+        // the type of the level-1 section it is in.
         let section_type = if discrete {
             SectionType::Discrete
         } else if level == 1 {
@@ -171,6 +171,8 @@ impl<'src> SectionBlock<'src> {
             };
             parser.topmost_section_type = section_type;
             section_type
+        } else if style == Some("appendix") {
+            SectionType::Appendix
         } else {
             parser.topmost_section_type
         };
@@ -181,8 +183,8 @@ impl<'src> SectionBlock<'src> {
         // Appendix sections are lettered (A, B, ...) independently of
         // `sectnums` because their title prefix is governed by the
         // `appendix-caption` attribute (see the "Appendix label"
-        // section of the spec). An appendix root — the section that
-        // directly carries the `appendix` style — therefore always
+        // section of the spec). The section that directly carries the
+        // `appendix` style, at any level, therefore always
         // advances the appendix counter so it (and the numbering of any
         // subsection) can derive its letter, even when `sectnums` is unset.
         // A level-0 section (a book part) is not numbered through `sectnums`
@@ -223,8 +225,6 @@ impl<'src> SectionBlock<'src> {
         // `Parser::resolve_sectnumlevels`).
         let sectnums_active = sectnums_eligible
             && i64::try_from(level).is_ok_and(|level| level <= parser.sectnumlevels);
-
-        let is_appendix_root = !discrete && level == 1 && section_type == SectionType::Appendix;
 
         // How many components this section's number has. Asciidoctor builds a
         // section number from the parent section's number plus the section's
@@ -307,7 +307,7 @@ impl<'src> SectionBlock<'src> {
         // The number a cross-reference shows for this section, if it has one.
         // An appendix has one even when `sectnums` is unset, as below; any
         // other section has one only when it is numbered.
-        let (assigned_number, caption, reference_number) = if is_appendix_root {
+        let (assigned_number, caption, reference_number) = if is_appendix_style && level > 0 {
             // The appendix letter is resolved through the `appendix-number`
             // counter (mirroring Ruby Asciidoctor's `Document#counter
             // 'appendix-number', 'A'`): each appendix advances the counter, so
@@ -321,13 +321,23 @@ impl<'src> SectionBlock<'src> {
             // letter.
             let letter = parser.private_counter("appendix-number", Some("A"));
 
-            // The number's one component is the appendix's ordinal among the
-            // appendices (an appendix root has set `topmost_section_type`
-            // above, so the ordinal is the appendices' own), displayed as the
-            // letter.
-            let ordinal = parser.assign_section_ordinal(level);
-            let number = SectionNumber::new_appendix().nested(level, ordinal, Some(letter));
-            let caption = appendix_caption(parser, &number);
+            let caption = appendix_caption(parser, &letter);
+
+            // The number's own component is the appendix's ordinal among the
+            // appendices, displayed as the letter. An appendix nested in
+            // another section extends that section's number (`1.A`), and does
+            // not take an ordinal from its siblings.
+            let number = if level == 1 {
+                let ordinal = parser.assign_section_ordinal(level);
+                SectionNumber::new_appendix().nested(level, ordinal, Some(letter))
+            } else {
+                parser.skip_section_number(number_depth);
+                let ordinal = parser.count_nested_appendix();
+
+                parser
+                    .enclosing_section_number
+                    .nested_appendix(number_depth, ordinal, letter)
+            };
 
             // An appendix is always lettered, even when `sectnums` is unset, so
             // a cross-reference always shows its letter.
@@ -929,7 +939,7 @@ impl<'src> SectionBlock<'src> {
     }
 }
 
-/// Builds the appendix title prefix (caption) for an appendix root section.
+/// Builds the title prefix (caption) for a section with the `appendix` style.
 ///
 /// The prefix combines the `appendix-caption` label (which defaults to
 /// "`Appendix`"), the appendix letter (A, B, ...), and a separator. When
@@ -939,8 +949,7 @@ impl<'src> SectionBlock<'src> {
 ///
 /// An empty label is deliberately read as an unset one. Asciidoctor keeps the
 /// rest of the prefix, which leaves a stray space in front of it (`" A: "`).
-fn appendix_caption(parser: &Parser, number: &SectionNumber) -> String {
-    let letter = number.to_string();
+fn appendix_caption(parser: &Parser, letter: &str) -> String {
     match &*parser.attribute_value("appendix-caption") {
         InterpretedValue::Value(label) if !label.is_empty() => format!("{label} {letter}: "),
         _ => format!("{letter}. "),
@@ -1527,49 +1536,33 @@ fn special_section_forbids_subsections(style: &str) -> bool {
     )
 }
 
-/// Records a "section title out of sequence" warning for a *top-level* section
-/// whose level skips ahead of level 1 — the document root's expected first
-/// child level. The nested case (a section skipping a level under its *parent
-/// section*) is handled during parsing by [`peer_or_ancestor_section`]; this
-/// covers the document-root case (e.g. `= Doc` followed directly by `=== X`),
-/// which that boundary check never sees.
-///
-/// At most one such warning is possible: any later top-level section is a peer
-/// or ancestor of an earlier one (a deeper heading becomes a *child* instead),
-/// so it can never skip ahead of `most_recent_level + 1`.
+/// Records a "section title out of sequence" warning for each *top-level*
+/// section below level 1, the deepest level that the document root expects. The
+/// nested case (a section skipping a level under its *parent section*) is
+/// handled during parsing by [`peer_or_ancestor_section`]; this covers the
+/// document-root case (e.g. `= Doc` followed directly by `=== X`), which that
+/// boundary check never sees.
 ///
 /// Discrete headings are not part of the section sequence and are skipped. The
-/// caller restricts this to titled, non-`fragment` documents (a title-less
-/// document or a section fragment has no level-0 root to sequence against).
+/// caller leaves out a document that has no level-0 root to sequence against.
 pub(crate) fn root_section_sequence_warnings<'src>(blocks: &[Block<'src>]) -> Vec<Warning<'src>> {
-    let mut warnings = vec![];
-    let mut most_recent_level = 0;
-
-    for block in blocks {
-        let Block::Section(section) = block else {
-            continue;
-        };
-
-        if section.section_type() == SectionType::Discrete {
-            continue;
-        }
-
-        let found_level = section.level();
-
-        if found_level > most_recent_level + 1 {
-            warnings.push(Warning::new(
-                section.span().take_normalized_line().item,
-                WarningKind::SectionHeadingLevelSkipped {
-                    expected: most_recent_level,
-                    found: found_level,
-                },
-            ));
-        }
-
-        most_recent_level = found_level;
-    }
-
-    warnings
+    blocks
+        .iter()
+        .filter_map(|block| match block {
+            Block::Section(section)
+                if section.section_type() != SectionType::Discrete && section.level() > 1 =>
+            {
+                Some(Warning::new(
+                    section.span().take_normalized_line().item,
+                    WarningKind::SectionHeadingLevelSkipped {
+                        expected: 0,
+                        found: section.level(),
+                    },
+                ))
+            }
+            _ => None,
+        })
+        .collect()
 }
 
 /// Propose a section ID from the section title.
@@ -1671,7 +1664,8 @@ pub enum SectionType {
     #[default]
     Normal,
 
-    /// Represents a section with the style `appendix`.
+    /// Represents a section with the style `appendix`, or a section in a
+    /// level-1 section with that style.
     Appendix,
 
     /// Represents a discrete section heading.
@@ -1709,6 +1703,12 @@ pub struct SectionNumber {
     // that is not a positive whole number. `None` (or no entry) for a
     // component displayed as its value.
     pub(crate) numerals: Vec<Option<String>>,
+
+    // The index of the component that holds the letter of the appendix this
+    // number belongs to, if that appendix is nested in another section (`1` for
+    // `1.A` and `1.A.2`). Otherwise the letter is in the first component, if
+    // `section_type` is `Appendix`. (A `u8` so that it takes no extra space.)
+    pub(crate) nested_appendix: Option<u8>,
 }
 
 impl SectionNumber {
@@ -1719,7 +1719,16 @@ impl SectionNumber {
             section_type: SectionType::Appendix,
             components: vec![],
             numerals: vec![],
+            nested_appendix: None,
         }
+    }
+
+    /// Return the number of an appendix nested in the section this number
+    /// belongs to: as [`nested`](Self::nested), with the appendix's `letter`.
+    fn nested_appendix(&self, depth: usize, ordinal: usize, letter: String) -> Self {
+        let mut number = self.nested(depth, ordinal, Some(letter));
+        number.nested_appendix = u8::try_from(depth.saturating_sub(1)).ok();
+        number
     }
 
     /// Return the number of a section nested in the one this number belongs
@@ -1780,14 +1789,17 @@ impl SectionNumber {
 
     /// Return the letter (or, more generally, `appendix-number` counter value)
     /// assigned to the appendix this number belongs to (e.g. `"A"`, or `"β"`
-    /// when the document sets `:appendix-number: α`).
+    /// when the document sets `:appendix-number: α`). For an appendix nested in
+    /// another section, or a section inside such an appendix, that is the
+    /// letter of the nested one (`"A"` for `1.A` and `1.A.2`).
     ///
     /// Returns `None` for normal section numbers.
     pub fn appendix_letter(&self) -> Option<&str> {
-        self.numerals
-            .first()
-            .and_then(Option::as_deref)
-            .filter(|_| self.section_type == SectionType::Appendix)
+        let index = self
+            .nested_appendix
+            .or_else(|| (self.section_type == SectionType::Appendix).then_some(0))?;
+
+        self.numerals.get(usize::from(index))?.as_deref()
     }
 }
 
@@ -5664,6 +5676,7 @@ mod tests {
                     section_type: SectionType::Appendix,
                     components: vec![],
                     numerals: vec![],
+                    nested_appendix: None,
                 };
                 assert_eq!(sn.components(), []);
                 assert_eq!(sn.to_string(), "");
@@ -5679,6 +5692,7 @@ mod tests {
                     section_type: SectionType::Appendix,
                     components: vec![],
                     numerals: vec![],
+                    nested_appendix: None,
                 };
                 sn.assign_next_number(1);
                 assert_eq!(sn.components(), [1]);
@@ -5695,6 +5709,7 @@ mod tests {
                     section_type: SectionType::Appendix,
                     components: vec![],
                     numerals: vec![],
+                    nested_appendix: None,
                 };
                 sn.assign_next_number(3);
                 assert_eq!(sn.components(), [1, 1, 1]);
@@ -5711,6 +5726,7 @@ mod tests {
                     section_type: SectionType::Appendix,
                     components: vec![],
                     numerals: vec![],
+                    nested_appendix: None,
                 };
                 sn.assign_next_number(3);
                 sn.assign_next_number(1);
@@ -5728,6 +5744,7 @@ mod tests {
                     section_type: SectionType::Appendix,
                     components: vec![],
                     numerals: vec![],
+                    nested_appendix: None,
                 };
                 sn.assign_next_number(3);
                 sn.assign_next_number(1);
@@ -5746,6 +5763,7 @@ mod tests {
                     section_type: SectionType::Appendix,
                     components: vec![],
                     numerals: vec![Some("\u{3b2}".to_owned())],
+                    nested_appendix: None,
                 };
                 sn.assign_next_number(1);
                 sn.assign_next_number(2);
@@ -6294,5 +6312,158 @@ mod tests {
 
             assert!(warnings.is_empty());
         }
+    }
+
+    /// A section with the `appendix` style below level 1 (#1835).
+    mod nested_appendix {
+        use crate::{
+            Parser,
+            blocks::{Block, BlockSelector, FindBlocks, IsBlock, SectionType},
+            tests::prelude::rendered_paragraphs,
+        };
+
+        /// The caption, number and type of each section, in document order.
+        fn sections(source: &str) -> Vec<(Option<String>, Option<String>, SectionType)> {
+            let doc = Parser::default().parse(source);
+
+            doc.find_blocks(&BlockSelector::new().context("section"))
+                .map(|block| {
+                    let Block::Section(section) = block else {
+                        panic!("expected a section: {block:#?}");
+                    };
+
+                    (
+                        section.caption().map(str::to_owned),
+                        section.section_number().map(ToString::to_string),
+                        section.section_type(),
+                    )
+                })
+                .collect()
+        }
+
+        fn section(
+            caption: Option<&str>,
+            number: Option<&str>,
+            section_type: SectionType,
+        ) -> (Option<String>, Option<String>, SectionType) {
+            (
+                caption.map(str::to_owned),
+                number.map(str::to_owned),
+                section_type,
+            )
+        }
+
+        #[test]
+        fn has_a_caption() {
+            assert_eq!(
+                sections("== One\n\n[appendix]\n=== A\n\n=== Sub\n\n[appendix]\n=== B"),
+                [
+                    section(None, None, SectionType::Normal),
+                    section(Some("Appendix A: "), None, SectionType::Appendix),
+                    section(None, None, SectionType::Normal),
+                    section(Some("Appendix B: "), None, SectionType::Appendix),
+                ]
+            );
+        }
+
+        #[test]
+        fn number_has_the_letter() {
+            let doc = Parser::default().parse(concat!(
+                ":sectnums:\n\n== One\n\n[appendix]\n=== Nested\n\n==== Deep\n\n=== Sub\n\n",
+                "[appendix]\n== Top\n\n[appendix]\n=== Nested in top\n\n=== In top"
+            ));
+
+            let letters: Vec<_> = doc
+                .descendant_blocks()
+                .map(|block| {
+                    let Block::Section(section) = block else {
+                        panic!("expected a section: {block:#?}");
+                    };
+
+                    let number = section.section_number().unwrap();
+                    let letter = number.appendix_letter().unwrap_or_default();
+                    format!("{number} {letter}")
+                })
+                .collect();
+
+            assert_eq!(
+                letters,
+                ["1 ", "1.A A", "1.A.1 A", "1.1 ", "B B", "B.C C", "B.1 B"]
+            );
+        }
+
+        #[test]
+        fn extends_the_number_of_its_parent() {
+            assert_eq!(
+                sections(concat!(
+                    ":sectnums:\n\n== One\n\n=== Sub\n\n",
+                    "[appendix]\n=== Nested\n\n==== Deep\n\n",
+                    "=== Sub 2\n\n",
+                    "[appendix]\n== Top\n\n=== In top\n\n",
+                    "[appendix]\n=== Nested in top\n\n=== In top 2\n\n",
+                    "[appendix]\n== Last"
+                )),
+                [
+                    section(None, Some("1"), SectionType::Normal),
+                    section(None, Some("1.1"), SectionType::Normal),
+                    section(Some("Appendix A: "), Some("1.A"), SectionType::Appendix),
+                    section(None, Some("1.A.1"), SectionType::Normal),
+                    // The appendix takes no number from its siblings.
+                    section(None, Some("1.2"), SectionType::Normal),
+                    // Letters follow the order of the document. Asciidoctor
+                    // letters an appendix after those nested in it.
+                    section(Some("Appendix B: "), Some("B"), SectionType::Appendix),
+                    section(None, Some("B.1"), SectionType::Appendix),
+                    section(Some("Appendix C: "), Some("B.C"), SectionType::Appendix),
+                    section(None, Some("B.2"), SectionType::Appendix),
+                    section(Some("Appendix D: "), Some("D"), SectionType::Appendix),
+                ]
+            );
+        }
+
+        #[test]
+        fn directly_in_the_document() {
+            assert_eq!(
+                sections(":sectnums:\n\n[appendix]\n=== A\n\n==== Deep"),
+                [
+                    section(Some("Appendix A: "), Some("A"), SectionType::Appendix),
+                    section(None, Some("A.1"), SectionType::Normal),
+                ]
+            );
+        }
+
+        #[test]
+        fn is_referred_to_as_an_appendix() {
+            assert_eq!(
+                rendered_paragraphs(&Parser::default().parse(concat!(
+                    ":sectnums:\n:xrefstyle: full\n\n",
+                    "== One\n\n[appendix#a]\n=== Nested\n\nSee <<a>>."
+                ))),
+                [r##"See <a href="#a">Appendix 1.A, <em>Nested</em></a>."##]
+            );
+        }
+    }
+
+    /// The level of a section directly in the document.
+    #[test]
+    fn a_section_below_level_1_directly_in_the_document_is_out_of_sequence() {
+        let skipped = |source: &str| -> Vec<usize> {
+            Parser::default()
+                .parse(source)
+                .warnings()
+                .map(|warning| warning.location.line())
+                .collect()
+        };
+
+        assert_eq!(skipped("= Title\n\n=== Two"), [3]);
+        assert_eq!(skipped("para\n\n=== Two"), [3]);
+        assert_eq!(skipped("para\n\n==== Three\n\n=== Two\n\n== One"), [3, 5]);
+        assert_eq!(skipped("[discrete]\n=== Heading\n\n=== Two"), [4]);
+        assert_eq!(skipped("para\n\n[discrete]\n=== Heading\n\n== One"), []);
+
+        // A document that begins with a section is a fragment.
+        assert_eq!(skipped("=== Two\n\n== One"), []);
+        assert_eq!(skipped("// comment\n\n=== Two"), []);
+        assert_eq!(skipped("\n\n:a: b\n\n:c: d\n\n=== Two"), []);
     }
 }

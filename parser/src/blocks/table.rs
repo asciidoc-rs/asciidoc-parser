@@ -271,7 +271,8 @@ impl<'src> TableBlock<'src> {
         // and the `,===` / `:===` shorthand delimiters select CSV / DSV. The
         // lead character of the delimiter (`delimiter_text`) is passed so the
         // shorthand can be honored.
-        let data_format = resolve_data_format(metadata, delimiter_text);
+        let mut warnings: Vec<Warning<'src>> = vec![];
+        let data_format = resolve_data_format(metadata, delimiter.item, &mut warnings);
 
         // The cell separator partitions each row into cells. In PSV it defaults
         // to the vertical bar (`|`), except inside an AsciiDoc table cell — a
@@ -290,7 +291,6 @@ impl<'src> TableBlock<'src> {
         // A column count above `MAX_COLUMNS` is clamped (with a warning) so a
         // few bytes such as `cols="100000000"` can't request a multi-gigabyte
         // allocation.
-        let mut warnings: Vec<Warning<'src>> = vec![];
         let cols_attr: Vec<TableColumn> = match metadata
             .attrlist
             .as_ref()
@@ -304,6 +304,24 @@ impl<'src> TableBlock<'src> {
                         WarningKind::TableColumnCountClamped { limit: MAX_COLUMNS },
                     ));
                 }
+
+                // Beside a `~` column, the widths of the others are percentages
+                // rather than proportions.
+                if columns.iter().any(TableColumn::is_autowidth) {
+                    let total = columns
+                        .iter()
+                        .filter(|column| !column.is_autowidth())
+                        .map(TableColumn::width)
+                        .fold(0, usize::saturating_add);
+
+                    if total > 100 {
+                        warnings.push(Warning::new(
+                            attrlist.span(),
+                            WarningKind::TableColumnWidthExceedsMaximum { total },
+                        ));
+                    }
+                }
+
                 columns
             }
 
@@ -1066,29 +1084,41 @@ fn resolve_table_attribute<B: TableAttributeValue>(
 
 /// Resolve the [`DataFormat`] of a table.
 ///
-/// An explicit, recognized `format` attribute (`psv`, `csv`, `tsv`, or `dsv`)
-/// always wins. Otherwise the lead character of the delimiter selects the
+/// An explicit `format` attribute (`psv`, `csv`, `tsv`, or `dsv`) always wins;
+/// any other value of it is reported and read as `psv`, as in Asciidoctor.
+/// Without the attribute, the lead character of the delimiter selects the
 /// format via its shorthand — `,===` is CSV and `:===` is DSV — and any other
 /// delimiter (`|===`, `!===`) is PSV.
-fn resolve_data_format(metadata: &BlockMetadata<'_>, delimiter_text: &str) -> DataFormat {
+fn resolve_data_format<'src>(
+    metadata: &BlockMetadata<'src>,
+    delimiter: Span<'src>,
+    warnings: &mut Vec<Warning<'src>>,
+) -> DataFormat {
     if let Some(attr) = metadata
         .attrlist
         .as_ref()
         .and_then(|a| a.named_attribute("format"))
     {
-        match attr.value().trim() {
-            "psv" => return DataFormat::Psv,
-            "csv" => return DataFormat::Csv,
-            "tsv" => return DataFormat::Tsv,
-            "dsv" => return DataFormat::Dsv,
+        return match attr.value().trim() {
+            "psv" => DataFormat::Psv,
+            "csv" => DataFormat::Csv,
+            "tsv" => DataFormat::Tsv,
+            "dsv" => DataFormat::Dsv,
 
-            // An unrecognized format value falls through to the shorthand (or
-            // the PSV default).
-            _ => {}
-        }
+            format => {
+                warnings.push(Warning::new(
+                    delimiter,
+                    WarningKind::IllegalTableFormat {
+                        format: format.to_owned(),
+                    },
+                ));
+
+                DataFormat::Psv
+            }
+        };
     }
 
-    match delimiter_text.as_bytes().first() {
+    match delimiter.data().as_bytes().first() {
         Some(b',') => DataFormat::Csv,
         Some(b':') => DataFormat::Dsv,
         _ => DataFormat::Psv,
@@ -1636,6 +1666,17 @@ fn build_data_table<'src>(
     };
 
     let columns = finalize_columns(cols_attr, ncols, autowidth);
+
+    // A row that the table ends in the middle of is dropped, as in
+    // Asciidoctor's `close_table`, and is reported at its last cell.
+    if fields.len().checked_rem(ncols).is_some_and(|rem| rem > 0)
+        && let Some(last) = fields.last()
+    {
+        warnings.push(Warning::new(
+            last.content,
+            WarningKind::TableIncompleteRowAtEndOfTable,
+        ));
+    }
 
     // Integer division drops any partial trailing row; `checked_div` yields
     // zero rows when there are no columns.

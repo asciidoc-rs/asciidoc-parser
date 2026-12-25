@@ -106,7 +106,6 @@ impl<'src> ListBlock<'src> {
         let mut items: Vec<Block<'src>> = vec![];
         let mut next_item_source = source;
         let mut first_marker: Option<ListItemMarker<'src>> = None;
-        let mut expected_ordinal: Option<u32> = None;
 
         loop {
             let next_line_mi = next_item_source.take_normalized_line();
@@ -220,36 +219,27 @@ impl<'src> ListBlock<'src> {
                     next_item_source = attribute_line;
                     break;
                 }
-
-                // Check if the marker is in sequence for explicit ordered
-                // lists.
-                if let Some(actual_ordinal) = this_item_marker.ordinal_value() {
-                    if let Some(expected) = expected_ordinal
-                        && actual_ordinal != expected
-                    {
-                        // Warn about out-of-sequence marker.
-                        if let (Some(expected_text), Some(actual_text)) = (
-                            first_marker.ordinal_to_marker_text(expected),
-                            first_marker.ordinal_to_marker_text(actual_ordinal),
-                        ) {
-                            warnings.push(Warning::new(
-                                this_item_marker.span(),
-                                WarningKind::ListItemOutOfSequence {
-                                    expected: expected_text,
-                                    actual: actual_text,
-                                },
-                            ));
-                        }
-                    }
-                    expected_ordinal = Some(actual_ordinal + 1);
-                }
             } else {
                 first_marker = Some(this_item_marker.clone());
+            }
 
-                // Initialize expected ordinal from first marker's value.
-                if let Some(ordinal) = this_item_marker.ordinal_value() {
-                    expected_ordinal = Some(ordinal + 1);
-                }
+            // Warn about an explicit ordered list marker that isn't the item's
+            // position in the list, as Asciidoctor 2.0 does. That includes the
+            // markers of a list that starts at a number other than 1, though
+            // the list does start there.
+            if let Some(actual) = this_item_marker.ordinal_value()
+                && let Ok(position) = u32::try_from(items.len() + 1)
+                && actual != position
+                && let Some(first_marker) = first_marker.as_ref()
+                && let (Some(expected), Some(actual)) = (
+                    first_marker.ordinal_to_marker_text(position),
+                    first_marker.ordinal_to_marker_text(actual),
+                )
+            {
+                warnings.push(Warning::new(
+                    this_item_marker.span(),
+                    WarningKind::ListItemOutOfSequence { expected, actual },
+                ));
             }
 
             // The bibliography anchor (`[[[id]]]`) is recognized in the
@@ -305,21 +295,30 @@ impl<'src> ListBlock<'src> {
         let kind = ListType::of_marker(&first_marker);
 
         // A callout list annotates the callouts of a preceding verbatim block.
-        // For each item (by position): an explicit `<N>` marker that doesn't
-        // match the item's position is out of sequence, and an item position
+        // For each item (by position): a marker whose number doesn't match the
+        // item's position is out of sequence, and an item position
         // with no callout registered while substituting the block has no
         // matching callout. Both mirror Asciidoctor's `parse_callout_list`
         // warnings. The list is then closed so the next block's callouts start
         // fresh.
         if kind == ListType::Callout {
+            // An automatically-numbered `<.>` marker stands for one more than
+            // the number of such markers above it, whatever the explicit ones
+            // say.
+            let mut last_automatic_number = 0;
+
             for (index, item) in items.iter().enumerate() {
                 let position = (index + 1) as u32;
 
-                if let Some(marker_number) = item
+                let marker_number = item
                     .as_list_item()
                     .and_then(|li| li.list_item_marker().callout_number())
-                    && marker_number != position
-                {
+                    .unwrap_or_else(|| {
+                        last_automatic_number += 1;
+                        last_automatic_number
+                    });
+
+                if marker_number != position {
                     warnings.push(Warning::new(
                         item.span(),
                         WarningKind::CalloutListItemOutOfSequence {
@@ -695,7 +694,13 @@ mod tests {
 
         let result = crate::blocks::list::ListBlock::parse(&metadata, &mut parser, &mut warnings);
 
-        assert!(warnings.is_empty());
+        // A list may start at a number other than 1, but that is reported.
+        assert!(
+            warnings
+                .iter()
+                .all(|warning| matches!(warning.kind, WarningKind::ListItemOutOfSequence { .. })),
+            "{warnings:?}"
+        );
 
         result
     }
@@ -1499,6 +1504,41 @@ mod tests {
         assert!(doc.warnings().next().is_none());
     }
 
+    /// Returns the expected and the actual index in each warning about an item
+    /// that is out of sequence, and fails if there is any other warning.
+    fn out_of_sequence(doc: &crate::Document) -> Vec<String> {
+        doc.warnings()
+            .map(|warning| match &warning.kind {
+                WarningKind::ListItemOutOfSequence { expected, actual } => {
+                    format!("{expected} {actual}")
+                }
+                other => panic!("unexpected warning: {other:?}"),
+            })
+            .collect()
+    }
+
+    #[test]
+    fn explicit_marker_that_is_not_the_position_of_its_item() {
+        // The expected values are Asciidoctor's (issue #1835, item 21).
+        for (input, expected) in [
+            ("1. a\n2. b", &[][..]),
+            (". a\n. b", &[]),
+            ("4. a\n5. b\n6. c", &["1 4", "2 5", "3 6"]),
+            ("1. a\n3. b\n4. c", &["2 3", "3 4"]),
+            ("1. a\n1. b", &["2 1"]),
+            ("0. a\n1. b", &["1 0", "2 1"]),
+            ("c. a\nd. b", &["a c", "b d"]),
+            ("C. a", &["A C"]),
+            ("iv) a\nv) b", &["i iv", "ii v"]),
+            ("IV) a", &["I IV"]),
+            ("[start=4]\n4. a\n5. b", &["1 4", "2 5"]),
+            ("1. a\n2. b\n\n//-\n\n3. c", &["1 3"]),
+        ] {
+            let doc = crate::Parser::default().parse(input);
+            assert_eq!(out_of_sequence(&doc), expected, "{input}");
+        }
+    }
+
     #[test]
     fn explicit_roman_list_ends_at_thirty_nine() {
         // Because `l` is not a marker letter, `xxxix)` (39) is the highest
@@ -1516,7 +1556,7 @@ mod tests {
         assert_eq!(items.len(), 2);
         assert_eq!(items[1].span().data(), "xxxix) b\nxl) c");
 
-        assert!(doc.warnings().next().is_none());
+        assert_eq!(out_of_sequence(&doc), ["i xxxviii", "ii xxxix"]);
 
         // After a blank line, the `xl)` line starts a paragraph instead.
         let doc = crate::Parser::default().parse("xxxviii) a\n\nxxxix) b\n\nxl) c");
@@ -1528,7 +1568,7 @@ mod tests {
         assert_eq!(blocks[1].raw_context().as_ref(), "paragraph");
         assert_eq!(blocks[1].span().data(), "xl) c");
 
-        assert!(doc.warnings().next().is_none());
+        assert_eq!(out_of_sequence(&doc), ["i xxxviii", "ii xxxix"]);
     }
 
     #[test]
@@ -2102,5 +2142,35 @@ mod tests {
             assert_css(&doc, "ul", 2);
             assert_xpath(&doc, "//ul/li//dl/dd//ul/li/p[text()=\"b\"]", 1);
         }
+    }
+
+    #[test]
+    fn callout_markers_that_are_out_of_sequence() {
+        let out_of_sequence = |source: &str| -> Vec<(usize, String)> {
+            Parser::default()
+                .parse(source)
+                .warnings()
+                .map(|warning| (warning.location.line(), warning.kind.to_string()))
+                .collect()
+        };
+
+        assert_eq!(
+            out_of_sequence("----\nx <.>\ny <.>\n----\n<.> a\n<.> b"),
+            []
+        );
+        assert_eq!(
+            out_of_sequence("----\nx <1>\ny <2>\n----\n<1> a\n<2> b"),
+            []
+        );
+
+        // A `<.>` marker counts only the `<.>` markers above it.
+        assert_eq!(
+            out_of_sequence("----\nx <1>\ny <2>\nz <3>\n----\n<.> a\n<2> b\n<.> c"),
+            [(8, "callout list item index: expected 3, got 2".to_owned())]
+        );
+        assert_eq!(
+            out_of_sequence("----\nx <1>\ny <2>\nz <3>\n----\n<1> a\n<.> b\n<3> c"),
+            [(7, "callout list item index: expected 2, got 1".to_owned())]
+        );
     }
 }
