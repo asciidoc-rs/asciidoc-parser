@@ -9,6 +9,27 @@ As of January 2026 and until the 1.0.0 version is released, I will only make min
 
 From 1.0.0 on, see the "Stability and versioning" section of the [README](README.md#stability-and-versioning) for what the semver guarantee covers (the Rust API) and what it does not (parse output, warnings, resource-limit defaults and text formats), and for the MSRV policy.
 
+## [0.35.0](https://github.com/asciidoc-rs/asciidoc-parser/compare/v0.34.1...v0.35.0)
+_25 December 2026_
+
+### Breaking changes
+
+* **`WarningKind::EmptyAttributeValue` was removed** ([#1837](https://github.com/asciidoc-rs/asciidoc-parser/pull/1837)). The parser no longer reports this warning. Most callers are unaffected; if your code names this variant, delete that reference.
+
+### Fixed
+
+* Match Asciidoctor on titles, icons, toc and counters ([#1851](https://github.com/asciidoc-rs/asciidoc-parser/pull/1851))
+* Find callouts at the end of a line in linear time ([#1849](https://github.com/asciidoc-rs/asciidoc-parser/pull/1849))
+* Match Asciidoctor on nested appendixes and missing warnings ([#1848](https://github.com/asciidoc-rs/asciidoc-parser/pull/1848))
+* Match Asciidoctor on inline macro options and include fallbacks ([#1847](https://github.com/asciidoc-rs/asciidoc-parser/pull/1847))
+* Match Asciidoctor on derived attributes and docinfo selection ([#1846](https://github.com/asciidoc-rs/asciidoc-parser/pull/1846))
+* Match Asciidoctor on list continuations and checkboxes ([#1845](https://github.com/asciidoc-rs/asciidoc-parser/pull/1845))
+* End a verbatim paragraph in a list item at a block delimiter ([#1844](https://github.com/asciidoc-rs/asciidoc-parser/pull/1844))
+* Keep list items, paragraphs and tagged includes in bounds ([#1840](https://github.com/asciidoc-rs/asciidoc-parser/pull/1840))
+* Parse blocks with `::` and runs of `+` lines in linear time ([#1838](https://github.com/asciidoc-rs/asciidoc-parser/pull/1838))
+* Match Asciidoctor in table cells and book preambles ([#1839](https://github.com/asciidoc-rs/asciidoc-parser/pull/1839))
+* [**breaking**] Match Asciidoctor on API header values, captions, blank slots ([#1837](https://github.com/asciidoc-rs/asciidoc-parser/pull/1837))
+
 ## [0.34.1](https://github.com/asciidoc-rs/asciidoc-parser/compare/v0.34.0...v0.34.1)
 _24 December 2026_
 
