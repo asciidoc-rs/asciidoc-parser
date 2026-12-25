@@ -449,7 +449,9 @@ fn parse_lines<'src>(
     // its lines as written.
     let styled_paragraph = block_style.is_some_and(is_styled_paragraph_style);
 
-    let indented = source_after_whitespace.col() != source.col();
+    // Spaces after a list marker (or its checkbox) don't indent the line.
+    let indented = source_after_whitespace.col() != source.col()
+        && !matches!(follows_marker, FollowsMarker::ListMarker { .. });
 
     // Indented content (outside a description list) runs to the next blank
     // line: don't stop for list markers (they become part of its text). This
@@ -665,14 +667,16 @@ fn parse_lines<'src>(
                 break;
             }
 
-            // Indented text (a literal paragraph, or a verbatim paragraph
-            // attached by a `+` continuation) inside a description list ends at
-            // a term of that list (or of an enclosing description
+            // Indented text (a literal paragraph, or a paragraph with a style
+            // that is attached by a `+` continuation) inside a description list
+            // ends at a term of that list (or of an enclosing description
             // list), however far it is indented: Asciidoctor's
             // `read_lines_for_list_item` reads such text only up to the
             // next sibling item in a description list. In other list types the
             // marker line is part of the literal text.
-            if (style == SimpleBlockStyle::Literal || reads_verbatim)
+            if (style == SimpleBlockStyle::Literal
+                || reads_verbatim
+                || (indented && !force_paragraph_style))
                 && let Some(marker_mi) = ListItemMarker::parse(line, parser)
                 && matches!(marker_mi.item, ListItemMarker::DefinedTerm { .. })
                 && parent_list_markers

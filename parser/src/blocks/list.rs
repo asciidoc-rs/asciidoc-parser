@@ -205,7 +205,14 @@ impl<'src> ListBlock<'src> {
                 // the line back to the lines around the list.) Any metadata
                 // above that line, which can only be a title, is left behind,
                 // as Asciidoctor reads it as a line of the previous item.
-                if matches!(first_marker, ListItemMarker::DefinedTerm { .. })
+                //
+                // Such a line above an item of a list that is nested in a
+                // description list ends both lists if the previous item left
+                // it here rather than drop it.
+                if parent_list_markers
+                    .iter()
+                    .chain([first_marker])
+                    .any(|marker| matches!(marker, ListItemMarker::DefinedTerm { .. }))
                     && let Some(attribute_line) =
                         first_block_attribute_line(next_item_source, list_item_metadata.block_start)
                 {
@@ -251,6 +258,10 @@ impl<'src> ListBlock<'src> {
             let item_is_bibliography =
                 has_bibliography_style(ListType::of_marker(&this_item_marker));
 
+            // In such a list, a leading `[x]` is text rather than a checkbox,
+            // unless the style is a named one, as in Asciidoctor.
+            let allows_checkbox = !own_style_bibliography && !section_propagated_bibliography;
+
             // The metadata above was only a look-ahead. Now that it belongs to
             // this item, parse it again so that its title is substituted and
             // evaluating it takes effect (once).
@@ -267,6 +278,7 @@ impl<'src> ListBlock<'src> {
                 &list_item_metadata,
                 parent_list_markers,
                 item_is_bibliography,
+                allows_checkbox,
                 parser,
                 warnings,
             ) else {

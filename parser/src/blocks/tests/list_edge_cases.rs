@@ -7,7 +7,9 @@
 //! colon (issue #1652), block metadata that a blank line separates from what
 //! follows it, a batch of smaller differences (issue #1773), an indented
 //! paragraph below a nested item (issue #1806), blank lines between the items
-//! of a nested list (issue #1819), and a `+` line above a list (issue #1825).
+//! of a nested list (issue #1819), a `+` line above a list (issue #1825), and
+//! runs of `+` lines, attribute lines in a list nested in a description list,
+//! indented styled paragraphs, and checkboxes (issue #1835).
 //!
 //! The expected results match the output of Asciidoctor 2.0.26.
 
@@ -1877,6 +1879,241 @@ mod continuation_above_a_list {
         check(
             "* a\n\n+\n* b\n",
             "list(list_item(paragraph(a)) list_item(paragraph(b)))",
+        );
+    }
+}
+
+/// A run of `+` lines counts as two: a list continuation, and a line of text
+/// that is dropped if the item ends there (issue #1835, item 7).
+mod adjacent_continuations {
+    use super::check;
+
+    #[test]
+    fn at_the_end_of_an_item() {
+        for run in ["+\n+\n", "+\n+\n+\n", "+\n+\n+\n+\n"] {
+            check(&format!("* a\n{run}"), "list(list_item(paragraph(a)))");
+
+            check(
+                &format!("* a\n{run}* b\n"),
+                "list(list_item(paragraph(a)) list_item(paragraph(b)))",
+            );
+
+            check(
+                &format!("* a\n{run}\npara\n"),
+                "list(list_item(paragraph(a))) paragraph(para)",
+            );
+
+            check(
+                &format!("* a\n** b\n{run}* c\n"),
+                "list(list_item(paragraph(a) list(list_item(paragraph(b)))) \
+                 list_item(paragraph(c)))",
+            );
+
+            check(
+                &format!("a:: b\n{run}c:: d\n"),
+                "list(list_item(paragraph(b)) list_item(paragraph(d)))",
+            );
+        }
+    }
+
+    #[test]
+    fn above_a_delimited_block() {
+        check(
+            "* a\n+\n+\n----\nx\n----\n",
+            "list(list_item(paragraph(a))) listing(x)",
+        );
+    }
+
+    #[test]
+    fn above_text() {
+        for run in ["+\n+\n", "+\n+\n+\n", "+\n+\n+\n+\n"] {
+            check(
+                &format!("* a\n{run}para\n"),
+                "list(list_item(paragraph(a) paragraph(+\npara)))",
+            );
+        }
+    }
+
+    #[test]
+    fn a_later_continuation_is_text_too() {
+        check(
+            "* a\n+\n+\npara\n+\nmore\n",
+            "list(list_item(paragraph(a) paragraph(+\npara) paragraph(+\nmore)))",
+        );
+
+        check(
+            "* a\n+\n+\npara\n+\n* b\n",
+            "list(list_item(paragraph(a) paragraph(+\npara)) list_item(paragraph(b)))",
+        );
+    }
+
+    #[test]
+    fn below_an_attached_block() {
+        check(
+            "* a\n+\n----\nx\n----\n+\n+\n* b\n",
+            "list(list_item(paragraph(a) listing(x)) list_item(paragraph(b)))",
+        );
+    }
+}
+
+/// A block attribute line above an item of a list nested in a description list
+/// decorates nothing, as in any other list (issue #1835, item 5).
+mod attribute_line_in_a_list_nested_in_a_description_list {
+    use super::check_with_ids;
+
+    #[test]
+    fn above_a_sibling_item() {
+        for line in ["[#i1.r1]", "[[i1]]", "[#i1]\n[.r1]"] {
+            check_with_ids(
+                &format!("t:: d\n* a\n{line}\n* b\n"),
+                "list(list_item(paragraph(d) \
+                 list(list_item(paragraph(a)) list_item(paragraph(b)))))",
+            );
+        }
+
+        check_with_ids(
+            "t::\n. a\n[.r1]\n. b\n",
+            "list(list_item(list(list_item(paragraph(a)) list_item(paragraph(b)))))",
+        );
+    }
+
+    #[test]
+    fn above_an_item_of_an_enclosing_list() {
+        check_with_ids(
+            "t:: d\n* a\n** b\n[.r]\n* c\n",
+            "list(list_item(paragraph(d) \
+             list(list_item(paragraph(a) list(list_item(paragraph(b)))) \
+             list_item(paragraph(c)))))",
+        );
+    }
+
+    #[test]
+    fn registers_no_id() {
+        let doc = crate::Parser::default().parse("t:: d\n* a\n[#i]\n* b\n\n<<i>>\n");
+        assert!(!doc.catalog().contains_id("i"));
+    }
+
+    #[test]
+    fn above_a_title_ends_the_lists() {
+        check_with_ids(
+            "t:: d\n* a\n[.r]\n.T\n* b\n",
+            "list(list_item(paragraph(d) list(list_item(paragraph(a))))) \
+             list.r[T](list_item(paragraph(b)))",
+        );
+    }
+
+    #[test]
+    fn above_a_term_starts_a_new_list() {
+        check_with_ids(
+            "t:: d\n* a\n[.r]\nu:: b\n",
+            "list(list_item(paragraph(d) list(list_item(paragraph(a))))) \
+             list.r(list_item(paragraph(b)))",
+        );
+    }
+}
+
+/// An indented paragraph with a style, attached to an item of a description
+/// list, ends at the next term (issue #1835, item 8).
+mod styled_indented_paragraph_in_a_description_list {
+    use super::check;
+    use crate::{Parser, blocks::FindBlocks};
+
+    #[test]
+    fn ends_at_the_next_term() {
+        for style in ["normal", "example", "quote", "NOTE"] {
+            let doc = Parser::default().parse(&format!("a:: b\n+\n[{style}]\n c\nd:: e\n"));
+            let list = doc.child_blocks().next().unwrap();
+            assert_eq!(list.child_blocks().count(), 2, "style: {style}");
+        }
+
+        check(
+            "a:: b\n+\n[normal]\n  c\n d:: e\n",
+            "list(list_item(paragraph(b) paragraph(c)) list_item(paragraph(e)))",
+        );
+    }
+
+    #[test]
+    fn not_at_a_term_of_another_list() {
+        check(
+            "a:: b\n+\n[normal]\n c\nd::: e\n",
+            "list(list_item(paragraph(b) paragraph( c\nd::: e)))",
+        );
+    }
+
+    #[test]
+    fn at_a_term_of_an_enclosing_list() {
+        check(
+            "a:: b\nc::: d\n+\n[normal]\n x\ny:: z\n",
+            "list(list_item(paragraph(b) list(list_item(paragraph(d) paragraph(x)))) \
+             list_item(paragraph(z)))",
+        );
+    }
+}
+
+/// How the text around a checkbox is read (issue #1835, items 6 and 10).
+mod checkbox {
+    use super::check;
+    use crate::{
+        Parser,
+        blocks::{Block, FindBlocks},
+    };
+
+    /// Returns the checkbox state of each item of the first list in `source`,
+    /// or in its first section.
+    fn checkboxes(source: &str) -> Vec<Option<bool>> {
+        let doc = Parser::default().parse(source);
+        let mut block = doc.child_blocks().next().unwrap();
+        if matches!(block, Block::Section(_)) {
+            block = block.child_blocks().next().unwrap();
+        }
+
+        let Block::List(list) = block else {
+            panic!("expected a list, got {block:?}");
+        };
+        let boxes: Vec<_> = list
+            .child_blocks()
+            .map(|item| item.as_list_item().unwrap().checkbox())
+            .collect();
+
+        assert_eq!(list.is_checklist(), boxes.iter().any(Option::is_some));
+        boxes
+    }
+
+    #[test]
+    fn is_text_in_a_bibliography() {
+        check(
+            "[bibliography]\n* [x] a\n* [ ] b\n",
+            "list(list_item(paragraph([x] a)) list_item(paragraph([ ] b)))",
+        );
+
+        assert_eq!(
+            checkboxes("[bibliography]\n* [x] a\n* [ ] b\n"),
+            [None, None]
+        );
+
+        assert_eq!(checkboxes("[bibliography]\n== B\n\n* [x] a\n"), [None]);
+    }
+
+    #[test]
+    fn is_kept_if_the_style_is_not_the_lists_own() {
+        assert_eq!(checkboxes("[style=bibliography]\n* [x] a\n"), [Some(true)]);
+
+        assert_eq!(
+            checkboxes("[bibliography]\n== B\n\n[square]\n* [ ] a\n"),
+            [Some(false)]
+        );
+    }
+
+    #[test]
+    fn keeps_further_spaces() {
+        check(
+            "* [ ]    todo\n* [x] \t tab\n",
+            "list(list_item(paragraph(   todo)) list_item(paragraph(\t tab)))",
+        );
+
+        check(
+            "* [ ]    todo\n  more\n",
+            "list(list_item(paragraph(   todo\nmore)))",
         );
     }
 }
