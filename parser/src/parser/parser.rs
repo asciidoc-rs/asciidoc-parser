@@ -1495,6 +1495,19 @@ impl Parser {
         }
     }
 
+    /// Returns the value of `name` as it was given: unlike
+    /// [`attribute_value`](Self::attribute_value), this doesn't replace an
+    /// empty value with the attribute's registered default. A counter's value
+    /// supersedes any other, as it does there.
+    pub(crate) fn attribute_value_as_given(&self, name: &str) -> InterpretedValue {
+        if let Some(value) = self.counter_values.borrow().get(name) {
+            return InterpretedValue::Value(value.clone());
+        }
+
+        self.effective_attribute(name)
+            .map_or(InterpretedValue::Unset, |av| av.value.clone())
+    }
+
     /// Returns the raw stored string value of `name` if it currently resolves
     /// to a plain [`Value`](InterpretedValue::Value), *before* any
     /// safe-mode masking is applied. Returns `None` when the attribute is unset
@@ -3986,12 +3999,20 @@ impl Parser {
 
         if let Some(position) = mode.derived_toc_position() {
             self.derive_attribute("toc-position", position, ModificationContext::ApiOrHeader);
-        } else if self.attribute_values.contains_key("toc-position") {
+        } else {
             self.attribute_values.remove("toc-position");
 
-            // A position that isn't recognized overrides the one that `toc`
-            // names. Now that it is gone, `toc` must not name one either.
-            self.derive_attribute("toc", "", ModificationContext::ApiOrHeader);
+            // A `toc-position` or `toc-placement` that isn't recognized
+            // overrides the position that `toc` or `toc2` names. Now that it is
+            // gone, those must not name one either, or the placement would
+            // resolve differently from here on.
+            if TocMode::from_parser(self) != mode {
+                if let Some(toc2) = self.attribute_values.get_mut("toc2") {
+                    toc2.value = InterpretedValue::Unset;
+                }
+
+                self.derive_attribute("toc", "", ModificationContext::ApiOrHeader);
+            }
         }
 
         if let Some(class) = mode.derived_toc_class()

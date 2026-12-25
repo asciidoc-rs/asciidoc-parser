@@ -618,11 +618,30 @@ mod tests {
             let block = doc.child_blocks().next().unwrap();
             assert_eq!(block.rendered_content(), Some(expected), "{header:?}");
         }
+    }
 
-        // The position that `toc` names doesn't come back once the bogus one is
-        // gone.
-        let doc = doc_with(":toc: left\n:toc-position: bogus");
-        assert_eq!(doc.toc_mode(), TocMode::Auto);
+    #[test]
+    fn unrecognized_position_overrides_the_one_that_toc_names() {
+        // The position that `toc` or `toc2` names doesn't come back once the
+        // bogus one is gone: the body and the document agree.
+        for toc in [":toc: left", ":toc2:"] {
+            for bogus in [":toc-position: bogus", ":toc-placement: bogus"] {
+                let header = format!("{toc}\n{bogus}");
+                let doc = Parser::default().parse(&format!(
+                    "= T\n{header}\n\nat [{{toc-position}}] [{{toc-class}}] [{{toc-placement}}]\n"
+                ));
+
+                let block = doc.child_blocks().next().unwrap();
+                assert_eq!(
+                    block.rendered_content(),
+                    Some("at [{toc-position}] [{toc-class}] [auto]"),
+                    "{header:?}"
+                );
+
+                assert_eq!(doc.toc_mode(), TocMode::Auto, "{header:?}");
+                assert_eq!(doc.toc_class(), "toc", "{header:?}");
+            }
+        }
     }
 
     #[test]

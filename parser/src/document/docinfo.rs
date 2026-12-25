@@ -114,16 +114,16 @@ impl Docinfo {
         //
         // The value is read as it was given, since `Parser::attribute_value`
         // resolves an empty one to its registered default (`private`).
-        let docinfo = parser.effective_attribute("docinfo").map(|av| &av.value);
+        let docinfo = parser.attribute_value_as_given("docinfo");
 
-        let tokens: Vec<&str> = match docinfo {
-            Some(InterpretedValue::Value(value)) if !value.is_empty() => {
+        let tokens: Vec<&str> = match &docinfo {
+            InterpretedValue::Value(value) if !value.is_empty() => {
                 value.split(',').map(str::trim).collect()
             }
             _ if parser.is_attribute_set("docinfo2") => vec!["private", "shared"],
             _ if parser.is_attribute_set("docinfo1") => vec!["shared"],
-            None | Some(InterpretedValue::Unset) => return Self::default(),
-            Some(_) => vec!["private"],
+            InterpretedValue::Unset => return Self::default(),
+            _ => vec!["private"],
         };
 
         // Docinfo file names share the output file extension (`outfilesuffix`,
@@ -464,6 +464,19 @@ mod tests {
             let head = head_with_api_attributes(&[("docinfo", "private"), (toggle, "")]);
             assert_eq!(head, "PRIVATE", "toggle: {toggle}");
         }
+    }
+
+    #[test]
+    fn counter_selects_docinfo() {
+        let files = [
+            ("docinfo.html", "SHARED"),
+            ("mydoc-docinfo.html", "PRIVATE"),
+        ];
+
+        assert_eq!(
+            head_for("= Doc\n\n{counter2:docinfo:shared}", &files),
+            "SHARED"
+        );
     }
 
     #[test]
