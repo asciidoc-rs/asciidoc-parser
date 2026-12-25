@@ -357,40 +357,37 @@ impl<'src> BlockMetadata<'src> {
             match context {
                 MetadataContext::Block => block_start = block_start.discard_empty_lines(),
 
-                // A list continuation directly below another one is the text of
-                // the block (see `last_adjacent_continuation`).
                 MetadataContext::ListItem {
                     is_continuation: true,
                     ..
-                } if block_start.byte_offset() != source.byte_offset()
-                    && let Some(last) = last_adjacent_continuation(block_start) =>
-                {
-                    block_start = last;
-                    break;
-                }
-
-                MetadataContext::ListItem {
-                    is_continuation: true,
-                    ..
-                } if block_start.byte_offset() != source.byte_offset() => loop {
-                    if let Some(blank) = block_start.take_empty_line() {
-                        let below = blank.after.discard_empty_lines();
-
-                        if !below.is_empty()
-                            && (below.byte_offset() == blank.after.byte_offset()
-                                || below.starts_with([' ', '\t'])
-                                || below.take_normalized_line().item.data() == "+")
-                        {
-                            block_start = below;
-                        }
-                    }
-
-                    let line = block_start.take_normalized_line();
-                    if line.item.data() != "+" {
+                } if block_start.byte_offset() != source.byte_offset() => {
+                    // A list continuation directly below another one is the
+                    // text of the block (see `last_adjacent_continuation`).
+                    if let Some(last) = last_adjacent_continuation(block_start) {
+                        block_start = last;
                         break;
                     }
-                    block_start = line.after;
-                },
+
+                    loop {
+                        if let Some(blank) = block_start.take_empty_line() {
+                            let below = blank.after.discard_empty_lines();
+
+                            if !below.is_empty()
+                                && (below.byte_offset() == blank.after.byte_offset()
+                                    || below.starts_with([' ', '\t'])
+                                    || below.take_normalized_line().item.data() == "+")
+                            {
+                                block_start = below;
+                            }
+                        }
+
+                        let line = block_start.take_normalized_line();
+                        if line.item.data() != "+" {
+                            break;
+                        }
+                        block_start = line.after;
+                    }
+                }
 
                 MetadataContext::ListItem { .. } => {}
 
