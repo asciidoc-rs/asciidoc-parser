@@ -78,10 +78,11 @@ impl TocMode {
     ///
     /// This reads the raw stored `toc`, `toc2`, `toc-placement`, and
     /// `toc-position` attributes, distinguishing a never-set `toc-placement`
-    /// from an explicit unset tombstone. The derived `toc-position` /
-    /// `toc-placement` / `toc-class` document attributes are materialized from
-    /// the resolved placement *after* this runs — see
-    /// [`Parser::materialize_toc_attributes`](crate::Parser).
+    /// from an explicit unset tombstone. The parser's
+    /// `derive_attributes_from_header` sets the `toc-position` /
+    /// `toc-placement` / `toc-class` document attributes from the resolved
+    /// placement once the header is parsed. Resolving the placement again from
+    /// those gives the same result.
     pub(crate) fn from_parser(parser: &Parser) -> Self {
         // Asciidoctor: `toc_val = (attrs.delete 'toc2') ? 'left' :
         // attrs['toc']`. `toc2` is a legacy alias for a left
@@ -191,8 +192,6 @@ impl TocMode {
     /// / `top` / `bottom`); the content-flow placements (`preamble` /
     /// `macro`) report `content`; an automatic top TOC (and a disabled TOC)
     /// leave it unset.
-    ///
-    /// See [`Parser::materialize_toc_attributes`](crate::Parser).
     pub(crate) fn derived_toc_position(self) -> Option<&'static str> {
         match self {
             Self::Left => Some("left"),
@@ -236,8 +235,9 @@ impl TocMode {
 /// (sections up to and including `===`).
 pub(crate) const DEFAULT_TOCLEVELS: usize = 2;
 
-/// The title of the table of contents when the `toc-title` attribute is not
-/// set. Matches Asciidoctor's default.
+/// The built-in default value of the `toc-title` attribute. Matches
+/// Asciidoctor's default.
+#[cfg(test)]
 pub(crate) const DEFAULT_TOC_TITLE: &str = "Table of Contents";
 
 /// The CSS class applied to the table of contents container when the
@@ -266,8 +266,8 @@ pub(crate) struct TocConfig {
     /// attribute (default [`DEFAULT_TOCLEVELS`]).
     pub(crate) levels: usize,
 
-    /// The TOC title, from the `toc-title` attribute (default
-    /// [`DEFAULT_TOC_TITLE`]).
+    /// The TOC title, from the `toc-title` attribute (default "Table of
+    /// Contents").
     pub(crate) title: String,
 
     /// The CSS class applied to the TOC container, from the `toc-class`
@@ -339,14 +339,13 @@ pub(crate) fn levels_from_value(value: &str) -> usize {
     ruby_to_i(value).clamp(1, 5) as usize
 }
 
-/// Resolves the `toc-title`. An empty `:toc-title:` (set but with no value)
-/// yields an empty title, matching Asciidoctor; an unset attribute falls back
-/// to the default.
+/// Resolves the `toc-title`. The attribute has a built-in default
+/// ("Table of Contents"), so an empty `:toc-title:` and an unset
+/// `:toc-title!:` both yield an empty title, matching Asciidoctor.
 fn resolve_title(parser: &Parser) -> String {
     match &*parser.attribute_value("toc-title") {
         InterpretedValue::Value(v) => v.clone(),
-        InterpretedValue::Set => String::new(),
-        InterpretedValue::Unset => DEFAULT_TOC_TITLE.to_string(),
+        InterpretedValue::Set | InterpretedValue::Unset => String::new(),
     }
 }
 
@@ -374,8 +373,13 @@ fn default_toc_class(mode: TocMode) -> &'static str {
 
 #[cfg(test)]
 mod tests {
+    #![allow(clippy::indexing_slicing)]
+    #![allow(clippy::panic)]
+    #![allow(clippy::unwrap_used)]
+
     use crate::{
         Parser,
+        blocks::{Block, FindBlocks, IsBlock, TableCellContent},
         document::{InterpretedValue, TocMode},
     };
 
@@ -590,11 +594,95 @@ mod tests {
         // A `:toc-title:` set with no value yields an empty title.
         assert_eq!(doc_with(":toc:\n:toc-title:").toc_title(), "");
 
-        // An explicitly unset `:toc-title!:` falls back to the built-in
-        // default.
+        // So does an explicitly unset `:toc-title!:` (issue #1835, item 16).
+        assert_eq!(doc_with(":toc:\n:toc-title!:").toc_title(), "");
+    }
+
+    #[test]
+    fn body_sees_the_derived_attributes() {
+        // Issue #1835, item 17.
+        const REFS: &str = "at [{toc-position}] [{toc-class}] [{toc-placement}]";
+
+        for (header, expected) in [
+            (":toc: left", "at [left] [toc2] [auto]"),
+            (":toc: right\n:toc-class: foo", "at [right] [foo] [auto]"),
+            (":toc: preamble", "at [content] [{toc-class}] [preamble]"),
+            (":toc:", "at [{toc-position}] [{toc-class}] [auto]"),
+            (
+                ":toc: left\n:toc-position: bogus",
+                "at [{toc-position}] [{toc-class}] [auto]",
+            ),
+            (":toc-position: left", "at [left] [{toc-class}] [auto]"),
+        ] {
+            let doc = Parser::default().parse(&format!("= T\n{header}\n\n{REFS}\n"));
+            let block = doc.child_blocks().next().unwrap();
+            assert_eq!(block.rendered_content(), Some(expected), "{header:?}");
+        }
+    }
+
+    #[test]
+    fn unrecognized_position_overrides_the_one_that_toc_names() {
+        // The position that `toc` or `toc2` names doesn't come back once the
+        // bogus one is gone: the body and the document agree.
+        for toc in [":toc: left", ":toc2:"] {
+            for bogus in [":toc-position: bogus", ":toc-placement: bogus"] {
+                let header = format!("{toc}\n{bogus}");
+                let doc = Parser::default().parse(&format!(
+                    "= T\n{header}\n\nat [{{toc-position}}] [{{toc-class}}] [{{toc-placement}}]\n"
+                ));
+
+                let block = doc.child_blocks().next().unwrap();
+                assert_eq!(
+                    block.rendered_content(),
+                    Some("at [{toc-position}] [{toc-class}] [auto]"),
+                    "{header:?}"
+                );
+
+                assert_eq!(doc.toc_mode(), TocMode::Auto, "{header:?}");
+                assert_eq!(doc.toc_class(), "toc", "{header:?}");
+            }
+        }
+    }
+
+    #[test]
+    fn table_cell_inherits_only_the_class() {
+        let cell_text = |header: &str, cell_header: &str| {
+            let doc = Parser::default().parse(&format!(
+                "= T\n{header}\n\n|===\na|\n{cell_header}\n\n\
+                 at [{{toc-position}}] [{{toc-class}}] [{{toc-placement}}]\n|===\n"
+            ));
+
+            let Some(Block::Table(table)) = doc.child_blocks().next() else {
+                panic!("expected a table");
+            };
+            let TableCellContent::AsciiDoc(cell) = table.body_rows()[0].cells()[0].content() else {
+                panic!("expected an AsciiDoc cell");
+            };
+
+            cell.blocks()
+                .iter()
+                .find_map(|block| block.rendered_content().map(str::to_owned))
+                .unwrap()
+        };
+
         assert_eq!(
-            doc_with(":toc:\n:toc-title!:").toc_title(),
-            "Table of Contents"
+            cell_text(":toc: left", ":x: y"),
+            "at [{toc-position}] [toc2] [auto]"
+        );
+
+        assert_eq!(
+            cell_text(":toc: macro", ":x: y"),
+            "at [{toc-position}] [{toc-class}] [macro]"
+        );
+
+        assert_eq!(
+            cell_text(":toc-placement!:", ":x: y"),
+            "at [{toc-position}] [{toc-class}] [auto]"
+        );
+
+        assert_eq!(
+            cell_text(":x: y", ":toc: right"),
+            "at [right] [toc2] [auto]"
         );
     }
 

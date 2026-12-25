@@ -104,65 +104,27 @@ impl Docinfo {
             return Self::default();
         };
 
-        // The `docinfo` attribute selects which scopes/locations apply. An
-        // unset attribute means no docinfo; an empty value (a bare
-        // `:docinfo:`) is equivalent to `private`.
+        // The `docinfo` attribute selects which scopes/locations apply, as a
+        // comma-separated list of case-sensitive keywords. Only if it has no
+        // value (or isn't set) do the legacy `docinfo1` and `docinfo2`
+        // attributes matter: `docinfo1` stands for `shared`, and `docinfo2` for
+        // `private,shared`. With neither of them, an empty `docinfo` stands for
+        // `private`, and an unset one for no docinfo at all. (See Asciidoctor's
+        // `Document#docinfo`.)
         //
-        // When `docinfo` itself is unset, the legacy `docinfo1`/`docinfo2`
-        // standalone boolean attributes are consulted as a fallback: `docinfo1`
-        // is equivalent to `docinfo=shared`, and `docinfo2` is equivalent to
-        // `docinfo=private,shared`.
-        // A `docinfo` value that resolves to exactly "private" -- whether
-        // from a bare `:docinfo:` entry or an explicit `:docinfo: private`
-        // (both read back as the literal `Value("private")` here, since
-        // `Parser::attribute_value` already resolves a bare boolean to its
-        // registered default) -- does not preclude the legacy
-        // `docinfo1`/`docinfo2` booleans from also contributing their
-        // shared-file component. Asciidoctor unions them rather than letting
-        // the literal `docinfo` value suppress the derived "shared"
-        // component: `docinfo docinfo2` resolves the same as `docinfo2`
-        // alone, regardless of which was set first. A `docinfo` value with
-        // any other content (e.g. `shared-head`) is left as the caller's
-        // explicit, complete scope.
-        let union_legacy_shared = |mut tokens: Vec<String>| -> Vec<String> {
-            if tokens == ["private"]
-                && (parser.is_attribute_set("docinfo1") || parser.is_attribute_set("docinfo2"))
-            {
-                tokens.push("shared".to_string());
-            }
-            tokens
-        };
+        // The value is read as it was given, since `Parser::attribute_value`
+        // resolves an empty one to its registered default (`private`).
+        let docinfo = parser.attribute_value_as_given("docinfo");
 
-        let tokens: Vec<String> = match &*parser.attribute_value("docinfo") {
-            InterpretedValue::Unset => {
-                if parser.is_attribute_set("docinfo2") {
-                    vec!["private".to_string(), "shared".to_string()]
-                } else if parser.is_attribute_set("docinfo1") {
-                    vec!["shared".to_string()]
-                } else {
-                    return Self::default();
-                }
+        let tokens: Vec<&str> = match &docinfo {
+            InterpretedValue::Value(value) if !value.is_empty() => {
+                value.split(',').map(str::trim).collect()
             }
-            // `docinfo` has a registered default (`"private"`, set in
-            // `built_in_default_values`), so `Parser::attribute_value`
-            // always resolves a bare boolean to that default -- see the
-            // `Value` arm below -- and never returns a bare `Set` for it.
-            // This arm exists only to satisfy match exhaustiveness.
-            InterpretedValue::Set => unreachable!(
-                "docinfo has a registered default, so Parser::attribute_value never returns \
-                 InterpretedValue::Set for it"
-            ),
-            InterpretedValue::Value(v) => union_legacy_shared(
-                v.split(',')
-                    .map(|t| t.trim().to_ascii_lowercase())
-                    .filter(|t| !t.is_empty())
-                    .collect(),
-            ),
+            _ if parser.is_attribute_set("docinfo2") => vec!["private", "shared"],
+            _ if parser.is_attribute_set("docinfo1") => vec!["shared"],
+            InterpretedValue::Unset => return Self::default(),
+            _ => vec!["private"],
         };
-
-        if tokens.is_empty() {
-            return Self::default();
-        }
 
         // Docinfo file names share the output file extension (`outfilesuffix`,
         // which always begins with a period and defaults to `.html`).
@@ -190,8 +152,10 @@ impl Docinfo {
             let shared_token = format!("shared-{token}");
             let private_token = format!("private-{token}");
 
-            let shared_enabled = tokens.iter().any(|t| t == "shared" || *t == shared_token);
-            let private_enabled = tokens.iter().any(|t| t == "private" || *t == private_token);
+            let shared_enabled = tokens.iter().any(|t| *t == "shared" || *t == shared_token);
+            let private_enabled = tokens
+                .iter()
+                .any(|t| *t == "private" || *t == private_token);
 
             // Shared content is concatenated before private content, matching
             // Asciidoctor's output order.
@@ -430,41 +394,56 @@ mod tests {
         assert_eq!(head, "SHARED\nPRIVATE");
     }
 
-    #[test]
-    fn bare_docinfo_and_docinfo2_union_to_private_and_shared() {
-        // A bare `:docinfo:` ("private" only) and `:docinfo2:` ("private" +
-        // "shared") set together union their effects rather than one
-        // suppressing the other's shared-file component: matches
-        // Asciidoctor's `docinfo docinfo2` test case, which is identical to
-        // `docinfo2` alone.
-        let head = head_for(
-            "= Doc\n:docinfo:\n:docinfo2:\n\nBody.",
-            &[
+    /// Returns the head docinfo of an empty document parsed with these
+    /// attributes set through the API.
+    fn head_with_api_attributes(attributes: &[(&str, &str)]) -> String {
+        let mut parser = Parser::default()
+            .with_safe_mode(SafeMode::Server)
+            .with_primary_file_name("mydoc.adoc")
+            .with_docinfo_file_handler(MapHandler::new(&[
                 ("docinfo.html", "SHARED"),
                 ("mydoc-docinfo.html", "PRIVATE"),
-            ],
-        );
-        assert_eq!(head, "SHARED\nPRIVATE");
+            ]));
 
-        // Order does not matter.
-        let head = head_for(
-            "= Doc\n:docinfo2:\n:docinfo:\n\nBody.",
-            &[
-                ("docinfo.html", "SHARED"),
-                ("mydoc-docinfo.html", "PRIVATE"),
-            ],
-        );
-        assert_eq!(head, "SHARED\nPRIVATE");
+        for (name, value) in attributes {
+            parser = parser.with_intrinsic_attribute(*name, *value, ModificationContext::ApiOnly);
+        }
+
+        parser.parse("").docinfo(DocinfoLocation::Head).to_string()
     }
 
     #[test]
-    fn api_set_bare_docinfo_unions_with_docinfo2() {
-        // A bare `docinfo` boolean set via the intrinsic-attribute API
-        // (rather than a document `:docinfo:` header entry) still reads back
-        // as `Value("private")` -- `Parser::attribute_value` resolves a bare
-        // `Set` to its registered default regardless of how it was set --
-        // so it unions with a document `:docinfo2:` entry's shared scope the
-        // same way.
+    fn empty_docinfo_gives_way_to_the_legacy_toggles() {
+        // An empty `docinfo` stands for `private` only if neither `docinfo1`
+        // nor `docinfo2` is set (issue #1835, items 18 and 19).
+        for (toggles, expected) in [
+            (":docinfo:", "PRIVATE"),
+            (":docinfo:\n:docinfo1:", "SHARED"),
+            (":docinfo:\n:docinfo2:", "SHARED\nPRIVATE"),
+            (":docinfo2:\n:docinfo:", "SHARED\nPRIVATE"),
+        ] {
+            let head = head_for(
+                &format!("= Doc\n{toggles}\n\nBody."),
+                &[
+                    ("docinfo.html", "SHARED"),
+                    ("mydoc-docinfo.html", "PRIVATE"),
+                ],
+            );
+            assert_eq!(head, expected, "toggles: {toggles:?}");
+        }
+
+        for (attributes, expected) in [
+            (&[("docinfo", "")][..], "PRIVATE"),
+            (&[("docinfo", ""), ("docinfo1", "")], "SHARED"),
+            (&[("docinfo", ""), ("docinfo2", "")], "SHARED\nPRIVATE"),
+        ] {
+            let head = head_with_api_attributes(attributes);
+            assert_eq!(head, expected, "attributes: {attributes:?}");
+        }
+    }
+
+    #[test]
+    fn api_set_bare_docinfo_gives_way_to_docinfo2() {
         let head = Parser::default()
             .with_safe_mode(SafeMode::Server)
             .with_primary_file_name("mydoc.adoc")
@@ -480,18 +459,35 @@ mod tests {
     }
 
     #[test]
-    fn bare_docinfo_and_docinfo1_union_to_private_and_shared() {
-        // Same union behavior applies against the `docinfo1` legacy toggle
-        // ("shared" only): the bare `docinfo` attribute's "private" scope is
-        // combined with it rather than suppressing it.
-        let head = head_for(
-            "= Doc\n:docinfo:\n:docinfo1:\n\nBody.",
-            &[
-                ("docinfo.html", "SHARED"),
-                ("mydoc-docinfo.html", "PRIVATE"),
-            ],
+    fn explicit_private_docinfo_ignores_the_legacy_toggles() {
+        for toggle in ["docinfo1", "docinfo2"] {
+            let head = head_with_api_attributes(&[("docinfo", "private"), (toggle, "")]);
+            assert_eq!(head, "PRIVATE", "toggle: {toggle}");
+        }
+    }
+
+    #[test]
+    fn counter_selects_docinfo() {
+        let files = [
+            ("docinfo.html", "SHARED"),
+            ("mydoc-docinfo.html", "PRIVATE"),
+        ];
+
+        assert_eq!(
+            head_for("= Doc\n\n{counter2:docinfo:shared}", &files),
+            "SHARED"
         );
-        assert_eq!(head, "SHARED\nPRIVATE");
+    }
+
+    #[test]
+    fn docinfo_keywords_are_case_sensitive() {
+        // Issue #1835, item 20.
+        assert_eq!(head_with_api_attributes(&[("docinfo", "SHARED")]), "");
+
+        assert_eq!(
+            head_with_api_attributes(&[("docinfo", "shared,Private")]),
+            "SHARED"
+        );
     }
 
     #[test]

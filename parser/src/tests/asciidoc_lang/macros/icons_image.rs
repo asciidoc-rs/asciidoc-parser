@@ -74,11 +74,22 @@ Instead, it will look for icons that have the _.png_ file extension.
 
     // "Relative to the value of the `imagesdir` attribute": with a non-empty
     // `imagesdir` and no explicit `iconsdir`, the icons directory is derived as
-    // `{imagesdir}/icons`.
-    let doc = Parser::default().parse(":icons: image\n:imagesdir: assets\n\nicon:note[]");
+    // `{imagesdir}/icons`. As in Asciidoctor, that takes an `imagesdir` set
+    // through the API.
+    let doc = Parser::default()
+        .with_intrinsic_attribute("imagesdir", "assets", ModificationContext::ApiOnly)
+        .parse(":icons: image\n\nicon:note[]");
     assert_eq!(
         rendered_paragraphs(&doc).join("\n"),
         r#"<span class="icon"><img src="assets/icons/note.png" alt="note"></span>"#
+    );
+
+    // An entry in the header comes too late to change the default (issue #1835,
+    // item 1).
+    let doc = Parser::default().parse(":icons: image\n:imagesdir: assets\n\nicon:note[]");
+    assert_eq!(
+        rendered_paragraphs(&doc).join("\n"),
+        r#"<span class="icon"><img src="./images/icons/note.png" alt="note"></span>"#
     );
 
     // An explicit `iconsdir` in the header wins over the `imagesdir`-relative
@@ -207,32 +218,59 @@ It's only used when the icon type must be inferred.
 }
 
 // Not part of the spec text, but pins an edge of the `imagesdir`-relative
-// `iconsdir` default: an `iconsdir` configured via the API (rather than the
-// document header) still wins over the derived `{imagesdir}/icons` default,
-// because its stored value differs from the built-in default.
+// `iconsdir` default: an `iconsdir` configured via the API still wins over the
+// derived `{imagesdir}/icons` default. One that the API unsets doesn't.
 #[test]
 fn api_iconsdir_wins_over_imagesdir_default() {
-    let doc = Parser::default()
+    let parser = Parser::default().with_intrinsic_attribute(
+        "imagesdir",
+        "assets",
+        ModificationContext::ApiOnly,
+    );
+
+    let doc = parser
+        .clone()
         .with_intrinsic_attribute("iconsdir", "pics", ModificationContext::Anywhere)
-        .parse(":icons: image\n:imagesdir: assets\n\nicon:note[]");
+        .parse(":icons: image\n\nicon:note[]");
     assert_eq!(
         rendered_paragraphs(&doc).join("\n"),
         r#"<span class="icon"><img src="pics/note.png" alt="note"></span>"#
     );
+
+    let doc = parser
+        .clone()
+        .with_intrinsic_attribute_bool("iconsdir", false, ModificationContext::ApiOnly)
+        .parse(":icons: image\n\nicon:note[]");
+    assert_eq!(
+        rendered_paragraphs(&doc).join("\n"),
+        r#"<span class="icon"><img src="assets/icons/note.png" alt="note"></span>"#
+    );
+}
+
+// Likewise not part of the spec text: an `imagesdir` that the API sets to an
+// empty value or unsets.
+#[test]
+fn iconsdir_default_for_an_api_imagesdir_with_no_value() {
+    for (imagesdir, iconsdir) in [(true, "/icons"), (false, "./images/icons")] {
+        let doc = Parser::default()
+            .with_intrinsic_attribute_bool("imagesdir", imagesdir, ModificationContext::ApiOnly)
+            .parse("{iconsdir}");
+        assert_eq!(rendered_paragraphs(&doc), [iconsdir]);
+    }
 }
 
 // Likewise not part of the spec text: a header entry that restates the
-// built-in default leaves the stored value as it was, so only the entry itself
-// tells that `iconsdir` was set and wins over the derived
-// `{imagesdir}/icons` default. An entry names the attribute by the name it is
-// stored under, however the entry spells it. Asciidoctor resolves the icon to
-// the same path for each spelling.
+// built-in default wins over the derived `{imagesdir}/icons` default. An entry
+// names the attribute by the name it is stored under, however the entry spells
+// it. Asciidoctor resolves the icon to the same path for each spelling.
 #[test]
 fn header_iconsdir_entry_is_known_by_its_stored_name() {
     for name in ["iconsdir", "IconsDir", "Icons Dir"] {
-        let doc = Parser::default().parse(&format!(
-            ":icons: image\n:imagesdir: assets\n:{name}: ./images/icons\n\nicon:note[]"
-        ));
+        let doc = Parser::default()
+            .with_intrinsic_attribute("imagesdir", "assets", ModificationContext::ApiOnly)
+            .parse(&format!(
+                ":icons: image\n:{name}: ./images/icons\n\nicon:note[]"
+            ));
 
         assert_eq!(
             rendered_paragraphs(&doc).join("\n"),
@@ -240,4 +278,28 @@ fn header_iconsdir_entry_is_known_by_its_stored_name() {
             "entry spelled `:{name}:`"
         );
     }
+}
+
+// Any value of `icons` but `font` and `image` names the icon type, unless
+// `icontype` does (issue #1835, item 15).
+#[test]
+fn icons_value_sets_the_icontype() {
+    for (header, image) in [
+        (":icons: svg", "heart.svg"),
+        (":icons: svg\n:icontype: gif", "heart.gif"),
+        (":icons: image", "heart.png"),
+        (":icons:", "heart.png"),
+    ] {
+        let doc = Parser::default().parse(&format!("{header}\n\nicon:heart[]"));
+        assert_eq!(
+            rendered_paragraphs(&doc).join("\n"),
+            format!(r#"<span class="icon"><img src="./images/icons/{image}" alt="heart"></span>"#),
+            "header: {header:?}"
+        );
+    }
+
+    let doc = Parser::default()
+        .with_intrinsic_attribute("icons", "svg", ModificationContext::ApiOnly)
+        .parse("{icontype}");
+    assert_eq!(rendered_paragraphs(&doc), ["svg"]);
 }

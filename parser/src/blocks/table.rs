@@ -73,9 +73,17 @@ fn absolute_cell_directive_origin(
 /// An AsciiDoc cell inherits the parent's attributes and cannot modify them,
 /// but the AsciiDoc specification carves out a handful of exceptions:
 /// `doctype`, `toc`, `notitle` (and its complement, `showtitle`), and
-/// `compat-mode`.
-const ASCIIDOC_CELL_MODIFIABLE_ATTRIBUTES: &[&str] =
-    &["doctype", "toc", "notitle", "showtitle", "compat-mode"];
+/// `compat-mode`. Asciidoctor adds `toc-placement` and `toc-position`, which
+/// it derives from `toc`.
+const ASCIIDOC_CELL_MODIFIABLE_ATTRIBUTES: &[&str] = &[
+    "doctype",
+    "toc",
+    "toc-placement",
+    "toc-position",
+    "notitle",
+    "showtitle",
+    "compat-mode",
+];
 
 /// A table is a delimited block that arranges content into a grid of rows and
 /// columns.
@@ -2142,6 +2150,16 @@ fn process_content<'src>(
             toc.value = InterpretedValue::Unset;
         }
 
+        // Nor does it inherit the `toc-position`. It does inherit the
+        // `toc-placement`, but if that is unset in the parent, it starts out
+        // with the default.
+        parser.attribute_values.remove("toc-position");
+        if let Some(placement) = parser.attribute_values.get_mut("toc-placement")
+            && placement.value == InterpretedValue::Unset
+        {
+            placement.value = InterpretedValue::Value("auto".to_owned());
+        }
+
         // Nor does a cell inherit the parent's title: it has one only if its
         // own header declares it. It does inherit the `title` attribute, which
         // is its title for a `doctitle` that its header leaves unset.
@@ -2520,6 +2538,8 @@ fn parse_asciidoc_cell_body<'src>(
     warnings.extend(header.warnings);
     let mut header = header.item.item;
 
+    parser.derive_attributes_from_header();
+
     // As at the top level, the `title` attribute does not outlive the header.
     parser.remove_title_attribute();
 
@@ -2579,13 +2599,7 @@ fn parse_asciidoc_cell_body<'src>(
     // structurally, so it is cheap. It lets a caller introspect the nested cell
     // document — including the attributes it inherited from the parent — the
     // same way the top-level `Document` exposes its own.
-    let mut attributes = parser.snapshot_attributes();
-
-    // Materialize the cell's derived `toc-position` / `toc-placement` /
-    // `toc-class` attributes into its snapshot, so it exposes them the same way
-    // the top-level `Document` does — without mutating the parser (whose
-    // attribute state the caller restores to the parent's on return anyway).
-    attributes.materialize_toc_attributes(toc.mode);
+    let attributes = parser.snapshot_attributes();
 
     // The cell exposes no header of its own, so its header's attribute
     // entries lead its blocks, in the form an entry in the body has.
