@@ -678,7 +678,7 @@ impl<'src> XrefPass<'src, '_> {
 
         let (target, derived) = xref_target_and_derived(raw_id, is_macro, self.root, self.parser)?;
 
-        let (mut children, window, roles, xrefstyle) = if is_macro {
+        let mut text = if is_macro {
             let (parser, specials) = (self.parser, self.specials);
 
             xref_macro_text(
@@ -697,7 +697,10 @@ impl<'src> XrefPass<'src, '_> {
             self.crossing
                 .emit_range(&nodes, &pieces, lead..s.len(), &mut children);
 
-            (children, None, vec![], None)
+            XrefMacroText {
+                children,
+                ..Default::default()
+            }
         };
 
         // Split the text where the link ended. That point is not in the text
@@ -706,24 +709,27 @@ impl<'src> XrefPass<'src, '_> {
         // With nothing before it, the reference has no text of its own and
         // shows its target's: `https://x.y[see xref:b[]]`. Asciidoctor takes
         // the end tag for the text there, and so shows nothing.
-        let after = children
+        let after = text
+            .children
             .iter()
             .position(|node| {
                 matches!(node, InlineNode::LineBreak { location } if location.data().is_empty())
             })
-            .map(|at| children.split_off(at).split_off(1))
+            .map(|at| text.children.split_off(at).split_off(1))
             .unwrap_or_default();
 
         let mut nodes = vec![InlineNode::Ref(Box::new(Ref {
             variant: RefVariant::Xref,
             link_form: None,
             target: CowStr::from(target),
-            children,
-            roles,
-            window,
+            children: text.children,
+            roles: text.roles,
+            window: text.window,
+            nofollow: text.nofollow,
+            noopener: text.noopener,
             resolved: None,
             derived,
-            xrefstyle: xrefstyle.or_else(|| document_xrefstyle(self.parser)),
+            xrefstyle: text.xrefstyle.or_else(|| document_xrefstyle(self.parser)),
             attrs: Attrlist::empty(location.slice(0..0)),
             location,
         }))];
@@ -1267,16 +1273,17 @@ fn build_xref_node<'src>(
     let location = slicer.source_slice(pieces, full.clone());
 
     let raw_text = s.get(text.clone()).unwrap_or_default();
-    let (children, window, roles, xrefstyle) =
-        xref_macro_text(raw_text, text, nodes, pieces, slicer, parser, specials);
+    let text = xref_macro_text(raw_text, text, nodes, pieces, slicer, parser, specials);
 
     Some(InlineNode::Ref(Box::new(Ref {
         variant: RefVariant::Xref,
         link_form: None,
         target: CowStr::from(target),
-        children,
-        roles,
-        window,
+        children: text.children,
+        roles: text.roles,
+        window: text.window,
+        nofollow: text.nofollow,
+        noopener: text.noopener,
         resolved: None,
         derived,
 
@@ -1285,10 +1292,33 @@ fn build_xref_node<'src>(
         // `xrefstyle` **in effect at this point in the document** is resolved
         // into the node here — every order-dependent fact is resolved into
         // node values at build time, so the fold stays pure.
-        xrefstyle: xrefstyle.or_else(|| document_xrefstyle(parser)),
+        xrefstyle: text.xrefstyle.or_else(|| document_xrefstyle(parser)),
         attrs: Attrlist::empty(location.slice(0..0)),
         location,
     })))
+}
+
+/// What the bracketed text of an `xref:` macro says (see [`xref_macro_text`]).
+#[derive(Default)]
+struct XrefMacroText<'src> {
+    /// The display text.
+    children: Vec<InlineNode<'src>>,
+
+    /// The `window` attribute.
+    window: Option<CowStr<'src>>,
+
+    /// Whether the macro has the `nofollow` option.
+    nofollow: bool,
+
+    /// Whether the macro has the `noopener` option.
+    noopener: bool,
+
+    /// The roles of the `role` attribute.
+    roles: Vec<CowStr<'src>>,
+
+    /// The macro's own `xrefstyle` attribute. The document-wide default is
+    /// applied later (see [`Ref::xrefstyle`]).
+    xrefstyle: Option<XrefStyle>,
 }
 
 /// Interprets the bracketed display text of an `xref:` macro, mirroring
@@ -1298,17 +1328,13 @@ fn build_xref_node<'src>(
 /// is not necessarily verbatim (matching Asciidoctor, which parses
 /// the same normalized copy rather than a source slice) — as an
 /// [`Attrlist`], whose first positional attribute becomes the display text
-/// and whose `window`/`role`/`xrefstyle` named attributes are honored. If the
+/// and whose `window`/`role`/`xrefstyle` named attributes and `nofollow` and
+/// `noopener` options are honored. If the
 /// attrlist parse finds no named attribute — the sole positional value is the
 /// whole normalized text — the `=` was incidental (e.g. an already-rendered
 /// inner macro such as `xref:sec[image:...[]]`, whose HTML contains `=` and
 /// `"`), not a real attribute list; the text is then used as plain text with
 /// no named attributes, matching Asciidoctor's `extract_attributes_from_text`.
-///
-/// Returns the display-text children, the window, the roles, and the
-/// `xrefstyle` override (`None` unless the macro carries its own `xrefstyle=`
-/// attribute; the document-wide default is applied later, at fold time — see
-/// [`Ref::xrefstyle`]'s field docs).
 fn xref_macro_text<'src>(
     raw_text: &str,
     text_range: std::ops::Range<usize>,
@@ -1317,14 +1343,9 @@ fn xref_macro_text<'src>(
     slicer: &mut LevelSlicer<'src>,
     parser: &Parser,
     specials: ComputedSpecials,
-) -> (
-    Vec<InlineNode<'src>>,
-    Option<CowStr<'src>>,
-    Vec<CowStr<'src>>,
-    Option<XrefStyle>,
-) {
+) -> XrefMacroText<'src> {
     if raw_text.is_empty() {
-        return (vec![], None, vec![], None);
+        return XrefMacroText::default();
     }
 
     if raw_text.contains('=') {
@@ -1415,18 +1436,23 @@ fn xref_macro_text<'src>(
                 }
             };
 
-            return (children, window, roles, xrefstyle);
+            return XrefMacroText {
+                children,
+                window,
+                nofollow: attrlist.has_formal_option("nofollow"),
+                noopener: attrlist.has_formal_option("noopener"),
+                roles,
+                xrefstyle,
+            };
         }
 
         // The `=` was incidental; fall through to plain-text handling.
     }
 
-    (
-        plain_xref_text(raw_text, text_range, nodes, pieces, slicer),
-        None,
-        vec![],
-        None,
-    )
+    XrefMacroText {
+        children: plain_xref_text(raw_text, text_range, nodes, pieces, slicer),
+        ..Default::default()
+    }
 }
 
 /// Builds the display-text children for a text with no attribute list (or one
@@ -1591,6 +1617,8 @@ fn build_xref_shorthand_node<'src>(
         children,
         roles: vec![],
         window: None,
+        nofollow: false,
+        noopener: false,
         resolved: None,
         derived,
 

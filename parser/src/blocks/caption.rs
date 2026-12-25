@@ -228,6 +228,7 @@ pub(crate) fn assign_caption(
 #[cfg(test)]
 mod tests {
     #![allow(clippy::expect_used)]
+    #![allow(clippy::unwrap_used)]
 
     use crate::{blocks::IsBlock, tests::prelude::*};
 
@@ -620,6 +621,172 @@ mod tests {
                 (Some("Example 1. ".to_string()), Some(1)),
                 (Some("Example 2. ".to_string()), Some(2)),
             ]
+        );
+    }
+
+    /// Returns the caption and title of every titled block, in document order.
+    fn captioned_titles(input: &str) -> Vec<String> {
+        fn collect<'a>(blocks: impl Iterator<Item = &'a crate::blocks::Block<'a>>) -> Vec<String> {
+            blocks
+                .flat_map(|block| {
+                    let own = block
+                        .title()
+                        .map(|title| format!("{}{title}", block.caption().unwrap_or_default()));
+
+                    own.into_iter().chain(collect(block.child_blocks()))
+                })
+                .collect()
+        }
+
+        collect(Parser::default().parse(input).child_blocks())
+    }
+
+    #[test]
+    fn a_title_can_refer_to_the_number_of_its_own_block() {
+        for (input, expected) in [
+            (
+                ".T {example-number}\n====\na\n====\n\n.T {example-number}\n====\nb\n====",
+                &["Example 1. T 1", "Example 2. T 2"][..],
+            ),
+            (".T {figure-number}\nimage::a.png[]", &["Figure 1. T 1"]),
+            (".T {table-number}\n|===\n|a\n|===", &["Table 1. T 1"]),
+            (
+                ":listing-caption: Listing\n\n.T {listing-number}\n----\na\n----",
+                &["Listing 1. T 1"],
+            ),
+            // The number of a nested block comes first.
+            (
+                ".Outer {example-number}\n=====\n.Inner {example-number}\n====\na\n====\n=====",
+                &["Example 2. Outer 2", "Example 1. Inner 1"],
+            ),
+            // A list item's block.
+            (
+                "* a\n+\n.T {example-number}\n====\na\n====",
+                &["Example 1. T 1"],
+            ),
+        ] {
+            assert_eq!(captioned_titles(input), expected, "{input}");
+        }
+    }
+
+    #[test]
+    fn a_title_can_refer_to_the_number_of_an_earlier_block() {
+        let example = ".First\n====\na\n====\n\n";
+
+        for block in [
+            "b",
+            "NOTE: b",
+            "____\nb\n____",
+            "* b",
+            "'''",
+            "toc::[]",
+            "|===\n|b\n|===",
+            "[discrete]\n== b",
+            // This title moves on to the paragraph below the section.
+            "== b\n\nc",
+        ] {
+            let titles = captioned_titles(&format!("{example}.T {{example-number}}\n{block}"));
+
+            assert_eq!(titles.len(), 2, "{block}: {titles:?}");
+            assert!(
+                titles.last().is_some_and(|title| title.ends_with("T 1")),
+                "{block}: {titles:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_title_does_not_see_attributes_set_inside_its_block() {
+        for (input, expected) in [
+            (
+                ":x: old\n\n.T {example-number} {x}\n====\n:x: new\n\na\n====",
+                "Example 1. T 1 old",
+            ),
+            // The number of a figure inside the block.
+            (
+                ".T {example-number} {figure-number}\n====\n.F\nimage::a.png[]\n====",
+                "Example 1. T 1 {figure-number}",
+            ),
+            // Only the nested block has a number.
+            (
+                "[caption=\"Foo \"]\n.T {example-number}\n=====\n.In\n====\na\n====\n=====",
+                "Foo T {example-number}",
+            ),
+            (
+                ":example-number: a\n\n.T {example-number}\n====\na\n====",
+                "Example b. T b",
+            ),
+        ] {
+            let titles = captioned_titles(input);
+            assert_eq!(
+                titles.first().map(String::as_str),
+                Some(expected),
+                "{input}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_title_with_a_number_counts_only_once() {
+        let doc = Parser::default().parse(
+            ".T {example-number} {counter:n} footnote:[a]\n====\nb {counter:n} footnote:[c]\n====\n\nd {n}",
+        );
+
+        let block = doc.child_blocks().next().unwrap();
+        let title = block.title().unwrap();
+        assert!(title.starts_with("T 1 1 "), "{title}");
+        assert!(title.contains(">1</a>"), "{title}");
+
+        let paragraphs = rendered_paragraphs(&doc);
+        assert_eq!(paragraphs.last().map(String::as_str), Some("d 2"));
+
+        let footnotes: Vec<_> = doc
+            .catalog()
+            .footnotes()
+            .iter()
+            .map(|footnote| (footnote.index.as_str(), footnote.text.as_str()))
+            .collect();
+
+        assert_eq!(footnotes, [("1", "a"), ("2", "c")]);
+    }
+
+    #[test]
+    fn a_title_with_a_number_warns_only_once() {
+        let missing = |input: &str| -> Vec<String> {
+            Parser::default()
+                .parse(&format!(":attribute-missing: warn\n\n{input}"))
+                .warnings()
+                .map(|warning| format!("{:?}", warning.kind))
+                .collect()
+        };
+
+        // The first substitution finds no number, which is no problem.
+        assert_eq!(
+            missing(".T {example-number}\n====\na\n===="),
+            Vec::<String>::new()
+        );
+
+        let warnings = missing(".T {example-number} {nope}\n====\na {nada}\n====");
+        assert_eq!(warnings.len(), 2, "{warnings:?}");
+        assert!(warnings.iter().any(|warning| warning.contains("nope")));
+        assert!(warnings.iter().any(|warning| warning.contains("nada")));
+    }
+
+    #[test]
+    fn a_reference_shows_a_title_with_the_number_of_its_own_block() {
+        assert_eq!(
+            rendered_paragraphs(
+                &Parser::default().parse("[#e]\n.T {example-number}\n====\n====\n\nSee <<e>>.")
+            ),
+            [r##"See <a href="#e">T 1</a>."##]
+        );
+    }
+
+    #[test]
+    fn a_number_that_is_not_assigned_stays_a_reference() {
+        assert_eq!(
+            captioned_titles(".T {example-number}\n[caption=]\n====\na\n===="),
+            ["T {example-number}"]
         );
     }
 }

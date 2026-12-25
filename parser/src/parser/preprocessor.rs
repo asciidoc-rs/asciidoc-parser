@@ -25,7 +25,7 @@ use crate::{
     },
     parser::{
         DeferredWarning, Fidelity, IncludeContext, IncludeResolution, SourceLine, SourceMap,
-        Transform, attribute_lookup_name,
+        Transform, attribute_lookup_name, is_uri_ish,
     },
     span::MatchedItem,
     warnings::{Warning, WarningKind},
@@ -1258,7 +1258,7 @@ impl<'p> PreprocessorState<'p> {
             // Re-anchor the source map so the lines that follow map
             // back to their correct original line numbers.
             if attribute_missing == AttributeMissing::DropLine
-                || parse_attrlist(caps, self.parser).has_option("optional")
+                || parse_attrlist(caps, self.parser).has_formal_option("optional")
             {
                 *has_reported_file = false;
                 return;
@@ -1287,27 +1287,7 @@ impl<'p> PreprocessorState<'p> {
             // an arbitrary file, the directive is converted to a link to
             // its target, matching Asciidoctor. The include file handler
             // is never consulted in this case.
-            self.record_origin(
-                file_name,
-                source_line_number,
-                Fidelity::Synthetic(Transform::SecureLinkRewrite),
-                has_reported_file,
-            );
-
-            // A target containing a space would break the link macro,
-            // so it is wrapped in a `pass:c[…]` macro (matching
-            // Asciidoctor).
-            let replacement = if target.contains(' ') {
-                format!("link:pass:c[{target}][role=include]")
-            } else {
-                format!("link:{target}[role=include]")
-            };
-            self.note_header_line(&replacement);
-            self.note_body_line(&replacement);
-            self.output_line_number += 1;
-            self.output.push_str(&replacement);
-            self.output.push('\n');
-
+            self.emit_include_link(&target, file_name, source_line_number, has_reported_file);
             return;
         }
 
@@ -1364,27 +1344,7 @@ impl<'p> PreprocessorState<'p> {
         // warning is recorded (matching Asciidoctor). See
         // `include-uri.adoc`.
         if is_uri(&target) && !self.parser.is_attribute_set("allow-uri-read") {
-            self.record_origin(
-                file_name,
-                source_line_number,
-                Fidelity::Synthetic(Transform::SecureLinkRewrite),
-                has_reported_file,
-            );
-
-            // A target containing a space would break the link macro,
-            // so it is wrapped in a `pass:c[…]` macro (matching
-            // Asciidoctor).
-            let replacement = if target.contains(' ') {
-                format!("link:pass:c[{target}][role=include]")
-            } else {
-                format!("link:{target}[role=include]")
-            };
-            self.note_header_line(&replacement);
-            self.note_body_line(&replacement);
-            self.output_line_number += 1;
-            self.output.push_str(&replacement);
-            self.output.push('\n');
-
+            self.emit_include_link(&target, file_name, source_line_number, has_reported_file);
             return;
         }
 
@@ -1530,6 +1490,19 @@ impl<'p> PreprocessorState<'p> {
 
         fn not_decodable(target: String) -> WarningKind {
             WarningKind::IncludeFileNotDecodable { target }
+        }
+
+        // Asciidoctor takes any target that begins with a scheme for a URI, so
+        // `example$source.adoc` in the Antora form
+        // `verbatim:example$source.adoc` becomes a link too. The handler is
+        // asked first for such a target, because it may know what the scheme
+        // stands for.
+        if resolution == IncludeResolution::NotFound
+            && is_uri_ish(&target)
+            && !self.parser.is_attribute_set("allow-uri-read")
+        {
+            self.emit_include_link(&target, file_name, source_line_number, has_reported_file);
+            return;
         }
 
         let (include_content, failure_warning): (_, fn(String) -> WarningKind) = match resolution {
@@ -1791,7 +1764,7 @@ impl<'p> PreprocessorState<'p> {
 
             // Re-report the including file if there's more content.
             *has_reported_file = false;
-        } else if attrlist.has_option("optional") {
+        } else if attrlist.has_formal_option("optional") {
             // `opts=optional`: a target that can't be resolved is dropped
             // silently — neither the "Unresolved directive" text nor a
             // warning is produced (matching Asciidoctor). Nothing is
@@ -2136,6 +2109,37 @@ impl<'p> PreprocessorState<'p> {
 
         self.output_line_number += 1;
         self.output.push_str(text);
+        self.output.push('\n');
+    }
+
+    /// Replace an include directive with a link to its target, as Asciidoctor
+    /// does for an include that it may not read.
+    fn emit_include_link(
+        &mut self,
+        target: &str,
+        file_name: Option<&str>,
+        source_line_number: usize,
+        has_reported_file: &mut bool,
+    ) {
+        self.record_origin(
+            file_name,
+            source_line_number,
+            Fidelity::Synthetic(Transform::SecureLinkRewrite),
+            has_reported_file,
+        );
+
+        // A target containing a space would break the link macro, so it is
+        // wrapped in a `pass:c[…]` macro (matching Asciidoctor).
+        let replacement = if target.contains(' ') {
+            format!("link:pass:c[{target}][role=include]")
+        } else {
+            format!("link:{target}[role=include]")
+        };
+
+        self.note_header_line(&replacement);
+        self.note_body_line(&replacement);
+        self.output_line_number += 1;
+        self.output.push_str(&replacement);
         self.output.push('\n');
     }
 
@@ -4403,6 +4407,32 @@ mod tests {
     }
 
     #[test]
+    fn optional_shorthand_is_not_an_option_of_an_include() {
+        // Asciidoctor reads only the named form.
+        for directive in [
+            "include::missing.adoc[%optional]",
+            "include::{missing}.adoc[%optional]",
+        ] {
+            let parser = Parser::default()
+                .with_safe_mode(SafeMode::Server)
+                .with_intrinsic_attribute(
+                    "attribute-missing",
+                    "warn",
+                    ModificationContext::Anywhere,
+                )
+                .with_primary_file_name("main.adoc");
+
+            let (output, _source_map, warnings, _includes) = preprocess(directive, &parser);
+
+            assert_eq!(
+                output,
+                format!("Unresolved directive in main.adoc - {directive}\n")
+            );
+            assert_eq!(warnings.len(), 1, "{directive}: {warnings:?}");
+        }
+    }
+
+    #[test]
     fn optional_include_dropped_silently() {
         // `opts=optional` drops an unresolved include with no output text and
         // no warning, while keeping the source map aligned for the
@@ -5845,6 +5875,83 @@ mod tests {
 
         assert_eq!(output, "Remote content.\n");
         assert!(warnings.is_empty());
+    }
+
+    #[test]
+    fn target_with_an_unknown_scheme_falls_back_to_link() {
+        // Asciidoctor takes any target that begins with a scheme for a URI,
+        // such as an Antora resource ID, even with `opts=optional`.
+        for (directive, expected) in [
+            (
+                "include::verbatim:example$source.adoc[]",
+                "link:verbatim:example$source.adoc[role=include]\n",
+            ),
+            (
+                "include::verbatim:a b.adoc[]",
+                "link:pass:c[verbatim:a b.adoc][role=include]\n",
+            ),
+            (
+                "include::verbatim:x.adoc[opts=optional]",
+                "link:verbatim:x.adoc[role=include]\n",
+            ),
+        ] {
+            let parser = Parser::default()
+                .with_safe_mode(SafeMode::Server)
+                .with_primary_file_name("main.adoc");
+
+            let (output, _source_map, warnings, _includes) = preprocess(directive, &parser);
+
+            assert_eq!(output, expected);
+            assert!(warnings.is_empty(), "unexpected warnings: {warnings:?}");
+        }
+    }
+
+    #[test]
+    fn target_with_an_unknown_scheme_is_first_offered_to_the_handler() {
+        let handler = InlineFileHandler::from_pairs([("partial:intro.adoc", "Intro.")]);
+        let parser = Parser::default()
+            .with_safe_mode(SafeMode::Server)
+            .with_primary_file_name("main.adoc")
+            .with_include_file_handler(handler);
+
+        let (output, _source_map, warnings, _includes) =
+            preprocess("include::partial:intro.adoc[]", &parser);
+
+        assert_eq!(output, "Intro.\n");
+        assert!(warnings.is_empty(), "unexpected warnings: {warnings:?}");
+    }
+
+    #[test]
+    fn target_that_is_not_a_link_is_unresolved() {
+        // A Windows drive letter is not a scheme, and `allow-uri-read` means
+        // that the target was tried and not found.
+        for (target, allow_uri_read) in [("c:/x.adoc", false), ("partial:x.adoc", true)] {
+            let mut parser = Parser::default()
+                .with_safe_mode(SafeMode::Server)
+                .with_primary_file_name("main.adoc");
+
+            if allow_uri_read {
+                parser = parser.with_intrinsic_attribute(
+                    "allow-uri-read",
+                    "",
+                    ModificationContext::Anywhere,
+                );
+            }
+
+            let (output, _source_map, warnings, _includes) =
+                preprocess(&format!("include::{target}[]"), &parser);
+
+            assert_eq!(
+                output,
+                format!("Unresolved directive in main.adoc - include::{target}[]\n")
+            );
+            assert_eq!(
+                warnings[0].warning,
+                WarningKind::IncludeFileNotFound {
+                    target: target.to_owned()
+                }
+            );
+        }
     }
 
     #[test]

@@ -3002,6 +3002,26 @@ mod references_to_resolved_titles {
         );
     }
 
+    /// The space that sets the marker apart from the text goes with it.
+    #[test]
+    fn the_space_in_front_of_a_footnote_marker_stays_out_of_the_reference() {
+        for (heading, expected) in [
+            ("Sec footnote:[T1]", "Sec"),
+            ("Sec footnote:[T1] more", "Sec more"),
+            ("Secfootnote:[T1] more", "Sec more"),
+            ("footnote:[T1] Sec", "Sec"),
+            ("Sec footnote:[T1] footnote:[T2]", "Sec"),
+        ] {
+            let doc = Parser::default().parse(&format!("[#s]\n== {heading}\n\nSee <<s>>."));
+
+            assert_eq!(
+                first_paragraph(&doc),
+                format!(r##"See <a href="#s">{expected}</a>."##),
+                "{heading:?}"
+            );
+        }
+    }
+
     /// Wherever the footnote sits in the heading.
     ///
     /// Asciidoctor leaves a footnote macro inside `<<t,…>>` text as literal
@@ -3011,9 +3031,9 @@ mod references_to_resolved_titles {
     #[test]
     fn a_nested_footnote_marker_stays_out_of_the_reference() {
         for (heading, expected) in [
-            ("== First <<t>> _a footnote:[note]_", "First T <em>a </em>"),
-            ("== First <<t,a footnote:[note]>>", "First a "),
-            ("== First <<t>> ((a footnote:[note]))", "First T a "),
+            ("== First <<t>> _a footnote:[note]_", "First T <em>a</em>"),
+            ("== First <<t,a footnote:[note]>>", "First a"),
+            ("== First <<t>> ((a footnote:[note]))", "First T a"),
         ] {
             let doc =
                 Parser::default().parse(&format!("[#t]\n== T\n\n[#s]\n{heading}\n\nSee <<s>>."));
@@ -3546,4 +3566,68 @@ fn xrefstyle_uses_a_custom_caption() {
         .parse(":xrefstyle: short\n:caption: Global\n\n<<t>>\n\n[#t]\n.Second\n====\na\n====");
 
     assert_eq!(first_paragraph(&doc), "<a href=\"#t\">Global</a>");
+}
+
+/// The `nofollow` and `noopener` options of an `xref:` macro (#1835).
+mod link_options {
+    use crate::{Parser, tests::prelude::rendered_paragraphs};
+
+    fn rendered(source: &str) -> String {
+        rendered_paragraphs(&Parser::default().parse(source)).join("\n")
+    }
+
+    #[test]
+    fn a_reference_to_another_document_takes_them() {
+        for (attrs, expected) in [
+            ("opts=nofollow", r#" rel="nofollow""#),
+            ("options=nofollow", r#" rel="nofollow""#),
+            (r#"opts="a,nofollow""#, r#" rel="nofollow""#),
+            ("opts=nofollow,role=r", r#" class="r" rel="nofollow""#),
+            (
+                "opts=nofollow,window=_blank",
+                r#" target="_blank" rel="nofollow noopener""#,
+            ),
+            (
+                r#"opts="nofollow,noopener",window=w"#,
+                r#" target="w" rel="nofollow noopener""#,
+            ),
+            ("opts=noopener,window=w", r#" target="w" rel="noopener""#),
+            // Asciidoctor writes no `rel` for these two.
+            ("opts=nofollow,window=w", r#" target="w""#),
+            ("opts=noopener", ""),
+        ] {
+            assert_eq!(
+                rendered(&format!("xref:other.adoc[T,{attrs}]")),
+                format!(r#"<a href="other.html"{expected}>T</a>"#),
+                "{attrs}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_footnote_keeps_them() {
+        let doc = Parser::default()
+            .parse("a footnote:[xref:other.adoc[T,opts=nofollow] and xref:s[]]\n\n[#s]\n== S");
+
+        assert_eq!(
+            doc.catalog().footnotes()[0].text,
+            r##"<a href="other.html" rel="nofollow">T</a> and <a href="#s">S</a>"##
+        );
+    }
+
+    #[test]
+    fn a_reference_within_the_document_ignores_them() {
+        assert_eq!(
+            rendered("xref:s[T,opts=\"nofollow,noopener\"]\n\n[#s]\n== S"),
+            r##"<a href="#s">T</a>"##
+        );
+    }
+
+    #[test]
+    fn the_shorthand_is_not_an_option() {
+        assert_eq!(
+            rendered("xref:other.adoc[%nofollow,role=r]"),
+            r#"<a href="other.html" class="r">%nofollow</a>"#
+        );
+    }
 }

@@ -7,7 +7,7 @@ use crate::{
     content::{Content, SubstitutionGroup, substitute_attributes_in_reftext},
     document::Attribute,
     internal::chars::is_word_char,
-    parser::TitleTiming,
+    parser::{TitleReplay, TitleTiming},
     span::MatchedItem,
     strings::CowStr,
     warnings::{MatchAndWarnings, Warning, WarningKind},
@@ -51,6 +51,16 @@ pub(crate) struct BlockMetadata<'src> {
     /// catalog is complete (by the document-order title pass). Its rendered
     /// text is the block's title string.
     pub(crate) title: Option<Content<'src>>,
+
+    /// The parser's state before the title was substituted, if the title refers
+    /// to a caption number (`{example-number}`).
+    ///
+    /// Asciidoctor assigns a block's number before it converts the title, so a
+    /// title can refer to the block's own number. That is not known until the
+    /// block is parsed. [`Block`](crate::blocks::Block) then substitutes such a
+    /// title once more, with [`substitute_title`](Self::substitute_title). This
+    /// state makes sure that nothing inside the block affects the title.
+    pub(crate) title_replay: Option<TitleReplay>,
 
     /// The block's anchor, if any. The span does not include the opening or
     /// closing square brace pair, nor reftext if it exists.
@@ -546,6 +556,13 @@ impl<'src> BlockMetadata<'src> {
 
         let attrlist = attrlist.map(BlockAttributeLines::finish);
 
+        let has_id = anchor.is_some() || attrlist.as_ref().is_some_and(|list| list.id().is_some());
+
+        let refers_to_number = mode == Mode::Keep(AttributeEntries::Apply)
+            && title_source.is_some_and(|span| refers_to_caption_number(span.data()));
+
+        let mut title_replay = refers_to_number.then(|| parser.title_replay());
+
         // Determine the block title. A `.Title` line takes precedence; failing
         // that, a `title=` attribute in the block's attribute list supplies the
         // title (Asciidoctor treats the two as equivalent).
@@ -558,22 +575,12 @@ impl<'src> BlockMetadata<'src> {
             // unsubstituted (see `BlockMetadata::parse`).
             Some(span) if mode == Mode::LookAhead => Some(Content::from_span(*span)),
             Some(span) => {
-                // Asciidoctor converts the title of a block with an ID as it
-                // parses the block, if there is a `{` in it, to resolve its
-                // attribute references in place (`Parser.next_block`).
-                let has_id =
-                    anchor.is_some() || attrlist.as_ref().is_some_and(|list| list.id().is_some());
+                let content = substitute_title(*span, has_id, parser);
 
-                let timing = if has_id && span.data().contains('{') {
-                    TitleTiming::Parse
-                } else {
-                    TitleTiming::Body
-                };
+                if let Some(replay) = &mut title_replay {
+                    parser.end_title(replay);
+                }
 
-                let mut content = Content::from_span(*span);
-                parser.with_title_timing(timing, |parser| {
-                    SubstitutionGroup::Normal.apply_without_ids(&mut content, parser, None);
-                });
                 Some(content)
             }
             None => attrlist.as_ref().and_then(Attrlist::title_attribute).map(
@@ -592,6 +599,7 @@ impl<'src> BlockMetadata<'src> {
             item: Self {
                 title_source,
                 title,
+                title_replay,
                 anchor,
                 anchor_reftext: reftext,
                 anchor_reftext_is_last: reftext_is_last,
@@ -604,6 +612,22 @@ impl<'src> BlockMetadata<'src> {
             },
             warnings,
         }
+    }
+
+    /// Substitutes the text of the block's `.Title` line, for a title that is
+    /// substituted again (see [`title_replay`](Self::title_replay)).
+    pub(crate) fn substitute_title(
+        &self,
+        source: Span<'src>,
+        parser: &mut Parser,
+    ) -> Content<'src> {
+        let has_id = self.anchor.is_some()
+            || self
+                .attrlist
+                .as_ref()
+                .is_some_and(|list| list.id().is_some());
+
+        substitute_title(source, has_id, parser)
     }
 
     /// Resolves the attribute references in the block anchor's reftext, if
@@ -673,6 +697,38 @@ impl<'src> AnchorReftext<'src> {
             _ => attribute.or(anchor.map(|anchor| anchor.text.as_ref())),
         }
     }
+}
+
+/// Substitutes the text of a `.Title` line. `has_id` is whether the block has
+/// an ID.
+fn substitute_title<'src>(source: Span<'src>, has_id: bool, parser: &mut Parser) -> Content<'src> {
+    // Asciidoctor converts the title of a block with an ID as it parses the
+    // block, if there is a `{` in it, to resolve its attribute references in
+    // place (`Parser.next_block`).
+    let timing = if has_id && source.data().contains('{') {
+        TitleTiming::Parse
+    } else {
+        TitleTiming::Body
+    };
+
+    let mut title = Content::from_span(source);
+    parser.with_title_timing(timing, |parser| {
+        SubstitutionGroup::Normal.apply_without_ids(&mut title, parser, None);
+    });
+    title
+}
+
+/// Returns `true` if `title` refers to an attribute that holds the number of
+/// the latest captioned block of some context.
+fn refers_to_caption_number(title: &str) -> bool {
+    [
+        "{example-number}",
+        "{figure-number}",
+        "{listing-number}",
+        "{table-number}",
+    ]
+    .iter()
+    .any(|reference| title.contains(reference))
 }
 
 /// Builds a block title from the value of a `title=` attribute, anchored at

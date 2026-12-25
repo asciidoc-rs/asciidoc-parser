@@ -164,7 +164,9 @@ pub enum Transform {
 
     /// A rewrite of an `include::` directive into a `link:` macro: applied to
     /// every target at `SafeMode::Secure` and above, and to a remote (URI)
-    /// target below secure when `allow-uri-read` is unset.
+    /// target below secure when `allow-uri-read` is unset. A target that only
+    /// begins with a scheme (`partial:intro.adoc`) is one of those if the
+    /// include file handler does not find it.
     SecureLinkRewrite,
 
     /// A synthetic "Unresolved directive" line replacing an include that could

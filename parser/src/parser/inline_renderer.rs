@@ -591,6 +591,17 @@ pub struct XrefRenderParams<'a> {
     /// `rel="noopener"`, mirroring the link macro.
     pub window: Option<&'a str>,
 
+    /// Whether the `xref:` macro has the `nofollow` option. A renderer adds
+    /// `rel="nofollow"` for it, but only to a reference to another document
+    /// (see [`names_another_document`](Self::names_another_document)).
+    pub nofollow: bool,
+
+    /// Whether the `xref:` macro has the `noopener` option, which adds
+    /// `rel="noopener"` to a reference with a [`window`](Self::window), but
+    /// only to a reference to another document (see
+    /// [`names_another_document`](Self::names_another_document)).
+    pub noopener: bool,
+
     /// Roles supplied via a `role` attribute on the `xref:` macro. Empty when
     /// none were given.
     ///
@@ -615,6 +626,15 @@ pub struct XrefRenderParams<'a> {
 
     /// The resolved destination, or `None` if the reference is unresolved.
     pub resolved: Option<&'a ResolvedReference>,
+}
+
+impl XrefRenderParams<'_> {
+    /// Returns `true` if the target names another document, rather than an
+    /// element of the current document or the current document as a whole.
+    pub fn names_another_document(&self) -> bool {
+        self.derived
+            .is_some_and(|derived| !derived.href.starts_with('#'))
+    }
 }
 
 /// Joins a slice of [`CowStr`]s with `sep`.
@@ -1340,7 +1360,7 @@ impl InlineRenderer for HtmlInlineRenderer {
             format!(r#" class="{roles}""#)
         };
 
-        let constraint_attrs = xref_constraint_attrs(params.window);
+        let constraint_attrs = xref_constraint_attrs(params);
 
         // The `href` is escaped for the `"` delimiter before it is interpolated
         // into the attribute. The destinations are already
@@ -2250,66 +2270,57 @@ fn apply_xrefstyle(
     }
 }
 
-/// Builds the `target`/`rel` attributes for a cross-reference whose `xref:`
-/// macro carried a `window` attribute. Mirrors the link macro: a `_blank`
-/// window automatically adds `rel="noopener"`.
-fn xref_constraint_attrs(window: Option<&str>) -> String {
-    let Some(window) = window else {
-        return String::new();
-    };
+/// Builds the `target`/`rel` attributes for a cross-reference. Mirrors the link
+/// macro: a `_blank` window automatically adds `rel="noopener"`.
+///
+/// The `nofollow` and `noopener` options count only on a reference to another
+/// document, as in Asciidoctor.
+fn xref_constraint_attrs(params: &XrefRenderParams) -> String {
+    let names_another_document = params.names_another_document();
 
-    let rel_noopener = if window == "_blank" {
-        r#" rel="noopener""#
-    } else {
-        ""
-    };
-
-    // The `window` value is author-supplied, so it is escaped before being
-    // interpolated into the `target` attribute. The `_blank` comparison above
-    // runs on the raw value, which is correct for the well-formed inputs that
-    // trigger `rel="noopener"`.
-    format!(
-        r#" target="{window}"{rel_noopener}"#,
-        window = encode_html_attribute(window)
+    constraint_attrs(
+        params.window.map(encode_html_attribute),
+        names_another_document && params.nofollow,
+        names_another_document && params.noopener,
     )
 }
 
+/// Builds the `target`/`rel` attributes for a link macro.
 fn link_constraint_attrs(attrlist: &Attrlist<'_>, window: Option<&str>) -> String {
-    let rel = if attrlist.has_option("nofollow") {
-        Some("nofollow")
-    } else {
-        None
-    };
-
-    if let Some(window) = attrlist
+    let window = attrlist
         .named_attribute("window")
         .map(|a| a.value())
-        .or(window)
-    {
-        let rel_noopener = if window == "_blank" || attrlist.has_option("noopener") {
-            if let Some(rel) = rel {
-                format!(r#" rel="{rel} noopener""#)
-            } else {
-                r#" rel="noopener""#.to_owned()
-            }
-        } else {
-            "".to_string()
-        };
+        .or(window);
 
-        // The `window` is author-supplied (a `window=` attribute, or the `^`
-        // suffix's hard-coded `_blank`), so the quote delimiter is escaped
-        // here for the same reason the `href` and `title` escape it. The
-        // `_blank` comparison above reads the value as written, before the
-        // escape, so a `rel="noopener"` decision is unaffected.
-        format!(
-            r#" target="{window}"{rel_noopener}"#,
-            window = encode_attribute_value(window.to_owned())
-        )
-    } else if let Some(rel) = rel {
-        format!(r#" rel="{rel}""#)
-    } else {
-        "".to_string()
-    }
+    constraint_attrs(
+        window.map(|window| encode_attribute_value(window.to_owned())),
+        attrlist.has_option("nofollow"),
+        attrlist.has_option("noopener"),
+    )
+}
+
+/// Builds the `target`/`rel` attributes that a link and a cross-reference
+/// share.
+///
+/// `window` is author-supplied, so the caller escapes it for an attribute
+/// value. A window of `_blank` implies `noopener`. Asciidoctor writes no `rel`
+/// at all for a `window` that has only the `nofollow` option.
+fn constraint_attrs(window: Option<String>, nofollow: bool, noopener: bool) -> String {
+    let Some(window) = window else {
+        return if nofollow {
+            r#" rel="nofollow""#.to_owned()
+        } else {
+            String::new()
+        };
+    };
+
+    let rel = match (window == "_blank" || noopener, nofollow) {
+        (true, true) => r#" rel="nofollow noopener""#,
+        (true, false) => r#" rel="noopener""#,
+        (false, _) => "",
+    };
+
+    format!(r#" target="{window}"{rel}"#)
 }
 
 #[cfg(test)]
