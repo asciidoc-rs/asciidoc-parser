@@ -148,6 +148,69 @@ fn inherited_image_uri_embeds_data_uri_for_a_custom_renderer() {
     );
 }
 
+/// Renders `source` below `Secure`, with `circle.svg` available under
+/// `fixtures/` from both file handlers and with `data-uri` set or unset.
+fn render_with_both_handlers(source: &str, data_uri: bool) -> String {
+    let doc = Parser::default()
+        .with_safe_mode(SafeMode::Safe)
+        .with_intrinsic_attribute_bool("data-uri", data_uri, ModificationContext::Anywhere)
+        .with_intrinsic_attribute("imagesdir", "fixtures", ModificationContext::Anywhere)
+        .with_image_file_handler(ImageFileHandlerFixture::from_pairs([(
+            "fixtures/circle.svg",
+            CIRCLE_SVG.as_bytes(),
+        )]))
+        .with_svg_file_handler(SvgFileHandlerFixture::from_pairs([(
+            "fixtures/circle.svg",
+            CIRCLE_SVG,
+        )]))
+        .parse(source);
+
+    rendered(&doc)
+}
+
+#[test]
+fn inline_svg_is_embedded_whether_or_not_data_uri_is_set() {
+    // The SVG handler must be asked for the file's path, not for the `data:`
+    // URI that the image handler's bytes would make.
+    let svg = CIRCLE_SVG.get(CIRCLE_SVG.find("<svg").unwrap()..).unwrap();
+    let expected = format!(r#"<span class="image">{svg}</span>"#);
+
+    for source in [
+        "image:circle.svg[Tiger,opts=inline]",
+        // A target restored from a passthrough resolves by its own route.
+        "image:pass:[circle].svg[Tiger,opts=inline]",
+        // So does one with an `imagesdir` of its own.
+        "image:circle.svg[Tiger,opts=inline,imagesdir=fixtures]",
+    ] {
+        for data_uri in [false, true] {
+            assert_eq!(
+                render_with_both_handlers(source, data_uri),
+                expected,
+                "{source} with data-uri={data_uri}"
+            );
+        }
+    }
+}
+
+#[test]
+fn interactive_svg_and_its_fallback_still_embed_data_uris() {
+    assert_eq!(
+        render_with_both_handlers(
+            "image:circle.svg[Tiger,opts=interactive,fallback=circle.svg]",
+            true
+        ),
+        format!(
+            concat!(
+                r#"<span class="image"><object type="image/svg+xml" "#,
+                r#"data="data:image/svg+xml;base64,{base64}">"#,
+                r#"<img src="data:image/svg+xml;base64,{base64}" alt="Tiger">"#,
+                r#"</object></span>"#,
+            ),
+            base64 = CIRCLE_SVG_BASE64
+        )
+    );
+}
+
 #[test]
 fn file_handler_accessors_expose_registered_handlers() {
     // A parser with no handlers reports none.

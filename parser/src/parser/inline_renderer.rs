@@ -685,6 +685,10 @@ impl HtmlInlineRenderer {
     /// `imagesdir`. As with the document attribute, an absolute-URL target
     /// ignores the base entirely.
     ///
+    /// `embed` says whether [`image_uri`] may answer with a `data:` URI. An
+    /// inline SVG passes `false`: it needs the path to the file, which is what
+    /// [`SvgContext::target`] promises a handler.
+    ///
     /// `restored_target_ranges` names the byte ranges of `target` restored
     /// from a masked passthrough or STEM expression (see
     /// [`Image::restored_target_ranges`](crate::inlines::Image)). Resolution
@@ -704,8 +708,17 @@ impl HtmlInlineRenderer {
         target: &str,
         restored_target_ranges: &[std::ops::Range<usize>],
         attrlist: &Attrlist,
+        embed: bool,
         context: &RenderContext,
     ) -> String {
+        let resolve = |target: &str| {
+            if embed {
+                self.image_uri(target, None, context)
+            } else {
+                image_web_path(target, None, context)
+            }
+        };
+
         match attrlist.named_attribute("imagesdir") {
             Some(imagesdir) => {
                 let dir_ranges = imagesdir.restored_value_ranges();
@@ -734,16 +747,24 @@ impl HtmlInlineRenderer {
 
             None => {
                 if restored_target_ranges.is_empty() {
-                    return self.image_uri(target, None, context);
+                    return resolve(target);
                 }
 
                 let (masked_target, bodies) =
                     mask_restored_ranges(target, restored_target_ranges, 0);
 
-                splice_restored_bodies(&self.image_uri(&masked_target, None, context), &bodies)
+                splice_restored_bodies(&resolve(&masked_target), &bodies)
             }
         }
     }
+}
+
+/// Resolves an image target to a normalized web path under the directory that
+/// the `asset_dir_key` attribute names (`imagesdir` by default), without ever
+/// embedding the image as a `data:` URI.
+fn image_web_path(target: &str, asset_dir_key: Option<&str>, context: &RenderContext) -> String {
+    let asset_dir = context.attribute_value(asset_dir_key.unwrap_or("imagesdir"));
+    normalize_web_path(target, context, asset_dir.as_str(), true)
 }
 
 /// Replaces each of `ranges` — ascending, non-overlapping byte ranges of
@@ -976,7 +997,6 @@ impl InlineRenderer for HtmlInlineRenderer {
         let target = image.target.as_ref();
         let alt = image.alt.as_deref().unwrap_or_default();
 
-        let src = self.image_src(target, &image.restored_target_ranges, attrlist, context);
         let alt_encoded = encode_attribute_value(alt.to_owned());
 
         // The dimension attributes (width, height, and title) are shared by the
@@ -1023,6 +1043,16 @@ impl InlineRenderer for HtmlInlineRenderer {
         // have a `src` (a data URI or web path) that `link=self` resolves to.
         let inline_svg = svg_active && attrlist.has_option("inline");
 
+        // For an inline SVG this is the path its contents are read from, so it
+        // must stay a path even when `data-uri` is set.
+        let src = self.image_src(
+            target,
+            &image.restored_target_ranges,
+            attrlist,
+            !inline_svg,
+            context,
+        );
+
         let img = if inline_svg {
             // Embed the SVG contents directly. When the contents cannot be read
             // (no handler is registered, or it cannot find the file), fall back
@@ -1049,6 +1079,7 @@ impl InlineRenderer for HtmlInlineRenderer {
                     fallback.value(),
                     fallback.restored_value_ranges(),
                     attrlist,
+                    true,
                     context,
                 );
                 format!(
@@ -1094,14 +1125,7 @@ impl InlineRenderer for HtmlInlineRenderer {
         asset_dir_key: Option<&str>,
         context: &RenderContext,
     ) -> String {
-        let asset_dir_key = asset_dir_key.unwrap_or("imagesdir");
-
-        let asset_dir = context
-            .attribute_value(asset_dir_key)
-            .as_str()
-            .map(|s| s.to_string());
-
-        let normalized = normalize_web_path(target_image_path, context, asset_dir.as_deref(), true);
+        let normalized = image_web_path(target_image_path, asset_dir_key, context);
 
         // Asciidoctor embeds the image as a data URI when the `data-uri`
         // attribute is set and the safe mode is below `SafeMode::Secure`. A
