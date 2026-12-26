@@ -9,6 +9,13 @@ As of January 2026 and until the 1.0.0 version is released, I will only make min
 
 From 1.0.0 on, see the "Stability and versioning" section of the [README](README.md#stability-and-versioning) for what the semver guarantee covers (the Rust API) and what it does not (parse output, warnings, resource-limit defaults and text formats), and for the MSRV policy.
 
+## [0.35.1](https://github.com/asciidoc-rs/asciidoc-parser/compare/v0.35.0...v0.35.1)
+_25 December 2026_
+
+### Fixed
+
+* Embed inline SVGs when data-uri is set ([#1853](https://github.com/asciidoc-rs/asciidoc-parser/pull/1853))
+
 ## [0.35.0](https://github.com/asciidoc-rs/asciidoc-parser/compare/v0.34.1...v0.35.0)
 _25 December 2026_
 
