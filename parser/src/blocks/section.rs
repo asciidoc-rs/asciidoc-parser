@@ -1510,7 +1510,7 @@ fn peer_or_ancestor_section<'src>(
             warnings.push(Warning::new(
                 source.take_normalized_line().item,
                 WarningKind::SectionHeadingLevelSkipped {
-                    expected: *most_recent_level,
+                    expected: *most_recent_level + 1,
                     found: found_level,
                 },
             ));
@@ -1558,7 +1558,7 @@ pub(crate) fn root_section_sequence_warnings<'src>(blocks: &[Block<'src>]) -> Ve
                 Some(Warning::new(
                     section.span().take_normalized_line().item,
                     WarningKind::SectionHeadingLevelSkipped {
-                        expected: 0,
+                        expected: 1,
                         found: section.level(),
                     },
                 ))
@@ -2881,7 +2881,7 @@ mod tests {
                         offset: 12,
                     },
                     kind: WarningKind::SectionHeadingLevelSkipped {
-                        expected: 1,
+                        expected: 2,
                         found: 3
                     },
                 }]
@@ -3825,7 +3825,7 @@ mod tests {
                         offset: 12,
                     },
                     kind: WarningKind::SectionHeadingLevelSkipped {
-                        expected: 1,
+                        expected: 2,
                         found: 3
                     },
                 }]
@@ -3861,7 +3861,7 @@ mod tests {
                     offset: 12,
                 },
                 kind: WarningKind::SectionHeadingLevelSkipped {
-                    expected: 1,
+                    expected: 2,
                     found: 4
                 },
             }]

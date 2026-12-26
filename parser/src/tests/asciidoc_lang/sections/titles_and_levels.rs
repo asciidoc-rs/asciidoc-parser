@@ -489,7 +489,7 @@ include::example$section.adoc[tag=content]
                         offset: 82,
                     },
                     kind: WarningKind::SectionHeadingLevelSkipped {
-                        expected: 1,
+                        expected: 2,
                         found: 3
                     },
                 },
