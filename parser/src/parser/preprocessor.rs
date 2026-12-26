@@ -1454,6 +1454,10 @@ impl<'p> PreprocessorState<'p> {
         budget.count += 1;
         self.parser.include_budget.set(budget);
 
+        let remaining_include_size = self
+            .max_include_size
+            .map(|max| max.saturating_sub(budget.size));
+
         // Ask the handler to resolve the target. With no handler
         // configured, the target is treated as not found. The failure
         // reason (`NotFound`, `NotReadable`, or `NotDecodable`) selects
@@ -1469,6 +1473,7 @@ impl<'p> PreprocessorState<'p> {
                         file_name,
                         &target,
                         &attrlist,
+                        remaining_include_size,
                         self.parser,
                     ))
                 });
@@ -1514,6 +1519,26 @@ impl<'p> PreprocessorState<'p> {
             IncludeResolution::NotDecodable => (None, not_decodable),
 
             IncludeResolution::NotFound => (None, not_found),
+
+            // The handler did not read the file because it is over the size
+            // limit, so refuse the include just as if it had.
+            IncludeResolution::TooLarge => {
+                if let Some(max) = self.max_include_size {
+                    self.refuse_oversized_include(
+                        max,
+                        line_data,
+                        file_name,
+                        source_line_number,
+                        content_fidelity,
+                        has_reported_file,
+                    );
+
+                    return;
+                }
+
+                // With no limit in effect, there is none to report.
+                (None, not_readable)
+            }
         };
 
         if let Some(include_content) = include_content {
@@ -1553,11 +1578,8 @@ impl<'p> PreprocessorState<'p> {
             if let Some(max) = self.max_include_size
                 && size > max
             {
-                budget.exhausted = true;
-                self.parser.include_budget.set(budget);
-
-                self.refuse_include(
-                    Some(WarningKind::MaxIncludeSizeExceeded { limit: max }),
+                self.refuse_oversized_include(
+                    max,
                     line_data,
                     file_name,
                     source_line_number,
@@ -1820,6 +1842,32 @@ impl<'p> PreprocessorState<'p> {
         }
 
         self.emit_line(
+            line_data,
+            file_name,
+            source_line_number,
+            content_fidelity,
+            has_reported_file,
+        );
+    }
+
+    /// Refuses an include that would take the document's included content past
+    /// `limit`, the `max-include-size` in effect, and marks the document's
+    /// include budget as exhausted.
+    fn refuse_oversized_include(
+        &mut self,
+        limit: usize,
+        line_data: &str,
+        file_name: Option<&str>,
+        source_line_number: usize,
+        content_fidelity: Fidelity,
+        has_reported_file: &mut bool,
+    ) {
+        let mut budget = self.parser.include_budget.get();
+        budget.exhausted = true;
+        self.parser.include_budget.set(budget);
+
+        self.refuse_include(
+            Some(WarningKind::MaxIncludeSizeExceeded { limit }),
             line_data,
             file_name,
             source_line_number,
@@ -6886,7 +6934,7 @@ mod tests {
         #![allow(clippy::unwrap_used)]
 
         use std::sync::{
-            Arc,
+            Arc, Mutex,
             atomic::{AtomicUsize, Ordering},
         };
 
@@ -7059,6 +7107,94 @@ mod tests {
             assert_eq!(
                 warnings[0].warning,
                 WarningKind::MaxIncludeSizeExceeded { limit: 9 }
+            );
+        }
+
+        /// Knows the size of each file, and returns
+        /// [`IncludeResolution::TooLarge`] for one that is larger than
+        /// `own_limit` or than what is left of the document's limit. Records
+        /// what was left at each call.
+        #[derive(Debug)]
+        struct SizeCheckingHandler {
+            own_limit: usize,
+            remaining: Arc<Mutex<Vec<Option<usize>>>>,
+        }
+
+        impl IncludeFileHandler for SizeCheckingHandler {
+            fn resolve_target(&self, context: &IncludeContext<'_>) -> IncludeResolution {
+                let remaining = context.remaining_include_size();
+                self.remaining.lock().unwrap().push(remaining);
+
+                let size: usize = context.target().trim_end_matches(".adoc").parse().unwrap();
+
+                if size > remaining.unwrap_or(self.own_limit) {
+                    IncludeResolution::TooLarge
+                } else {
+                    IncludeContent::new("x".repeat(size)).into()
+                }
+            }
+        }
+
+        #[test]
+        fn too_large_resolution_stops_further_includes_issue_1856() {
+            // Each file is within the limit of 9 by itself, but the second is
+            // over what the first leaves. The third would still fit, but once
+            // the budget is exhausted the handler is not asked again.
+            let remaining = Arc::new(Mutex::new(vec![]));
+
+            let parser = Parser::default()
+                .with_safe_mode(SafeMode::Server)
+                .with_intrinsic_attribute("max-include-size", "9", ModificationContext::ApiOnly)
+                .with_include_file_handler(SizeCheckingHandler {
+                    own_limit: usize::MAX,
+                    remaining: Arc::clone(&remaining),
+                });
+
+            let (output, _source_map, warnings, _includes) = preprocess(
+                "include::5.adoc[]\ninclude::6.adoc[]\ninclude::1.adoc[]",
+                &parser,
+            );
+
+            assert_eq!(output, "xxxxx\ninclude::6.adoc[]\ninclude::1.adoc[]\n");
+            assert_eq!(*remaining.lock().unwrap(), vec![Some(9), Some(4)]);
+            assert_eq!(warnings.len(), 1);
+            assert_eq!(
+                warnings[0].warning,
+                WarningKind::MaxIncludeSizeExceeded { limit: 9 }
+            );
+        }
+
+        #[test]
+        fn too_large_resolution_without_a_limit_is_not_readable() {
+            // The document has no limit to report, so only this include fails.
+            let remaining = Arc::new(Mutex::new(vec![]));
+
+            let parser = Parser::default()
+                .with_safe_mode(SafeMode::Server)
+                .with_intrinsic_attribute_bool(
+                    "max-include-size",
+                    false,
+                    ModificationContext::ApiOnly,
+                )
+                .with_include_file_handler(SizeCheckingHandler {
+                    own_limit: 5,
+                    remaining: Arc::clone(&remaining),
+                });
+
+            let (output, _source_map, warnings, _includes) =
+                preprocess("include::6.adoc[]\ninclude::1.adoc[]", &parser);
+
+            assert_eq!(
+                output,
+                "Unresolved directive in (root file) - include::6.adoc[]\nx\n"
+            );
+            assert_eq!(*remaining.lock().unwrap(), vec![None, None]);
+            assert_eq!(warnings.len(), 1);
+            assert_eq!(
+                warnings[0].warning,
+                WarningKind::IncludeFileNotReadable {
+                    target: "6.adoc".to_owned()
+                }
             );
         }
 
