@@ -92,21 +92,42 @@ pub trait IncludeFileHandler: Debug + Send + Sync {
     ///   was read but is not valid UTF-8 and the handler could not transcode it
     ///   (see the `# Encoding` section); the parser records a
     ///   [`WarningKind::IncludeFileNotDecodable`] warning.
+    /// - [`IncludeResolution::TooLarge`] signals that the file is over the
+    ///   `max-include-size` limit, so the handler did not read it (see the `#
+    ///   Size limit` section); the parser records a
+    ///   [`WarningKind::MaxIncludeSizeExceeded`] warning.
     ///
-    /// The rendered replacement (`Unresolved directive …`) is identical for the
-    /// three failure reasons; only the warning differs, mirroring Asciidoctor's
-    /// separate `include file not found`, `include file not readable`, and
-    /// `invalid byte sequence in UTF-8` messages.
+    /// The rendered replacement (`Unresolved directive …`) is identical for
+    /// `NotFound`, `NotReadable`, and `NotDecodable`; only the warning differs,
+    /// mirroring Asciidoctor's separate `include file not found`, `include file
+    /// not readable`, and `invalid byte sequence in UTF-8` messages. For
+    /// `TooLarge`, the directive is left in the output as written.
     ///
     /// [`WarningKind::IncludeFileNotFound`]: crate::warnings::WarningKind::IncludeFileNotFound
     /// [`WarningKind::IncludeFileNotReadable`]: crate::warnings::WarningKind::IncludeFileNotReadable
     /// [`WarningKind::IncludeFileNotDecodable`]: crate::warnings::WarningKind::IncludeFileNotDecodable
+    /// [`WarningKind::MaxIncludeSizeExceeded`]: crate::warnings::WarningKind::MaxIncludeSizeExceeded
     ///
     /// # Options
     /// With the exception of `encoding` (see below), the implementation should
     /// not attempt to interpret any of the built-in attributes (i.e.
     /// `leveloffset`, `lines`, `tags`, or `indent`). Correct handling of these
     /// attributes will be provided by the parser itself.
+    ///
+    /// # Size limit
+    /// The parser applies the `max-include-size` limit to the content that the
+    /// handler returns, so a handler never has to check it. A handler that can
+    /// learn the size of a file without reading it may do so to avoid loading
+    /// content that the parser would refuse: compare the size with
+    /// [`IncludeContext::remaining_include_size`] and return
+    /// [`IncludeResolution::TooLarge`] if the file is larger.
+    ///
+    /// The limit applies to the content that is merged, which can be smaller
+    /// than the file. A handler should therefore read the file as usual if the
+    /// directive has a `lines`, `tag`, or `tags` attribute. An `indent`
+    /// attribute, and the removal of trailing whitespace from each line of an
+    /// AsciiDoc file, can also make the content smaller, so a file that is only
+    /// slightly over the limit might still have fit.
     ///
     /// # Encoding
     /// The content returned in [`IncludeContent`] is a typical Rust [`String`]
@@ -175,6 +196,7 @@ pub struct IncludeContext<'a> {
     source: Option<&'a str>,
     target: &'a str,
     attrlist: &'a Attrlist<'a>,
+    remaining_include_size: Option<usize>,
     parser: &'a Parser,
 }
 
@@ -183,12 +205,14 @@ impl<'a> IncludeContext<'a> {
         source: Option<&'a str>,
         target: &'a str,
         attrlist: &'a Attrlist<'a>,
+        remaining_include_size: Option<usize>,
         parser: &'a Parser,
     ) -> Self {
         Self {
             source,
             target,
             attrlist,
+            remaining_include_size,
             parser,
         }
     }
@@ -213,6 +237,19 @@ impl<'a> IncludeContext<'a> {
     /// Any attributes specified on the `include::` directive.
     pub fn attrlist(&self) -> &'a Attrlist<'a> {
         self.attrlist
+    }
+
+    /// The number of bytes of included content that the document can still
+    /// merge before it exceeds the `max-include-size` limit, or `None` if there
+    /// is no limit.
+    ///
+    /// The limit covers all of the includes in a document together, so this
+    /// becomes smaller as includes are merged. A handler can compare it with
+    /// the size of a file to decide whether to return
+    /// [`IncludeResolution::TooLarge`] instead of reading the file. See the
+    /// `# Size limit` section of [`IncludeFileHandler::resolve_target`].
+    pub fn remaining_include_size(&self) -> Option<usize> {
+        self.remaining_include_size
     }
 
     /// Returns the value of the document attribute named `name`, exactly as
@@ -297,6 +334,24 @@ pub enum IncludeResolution {
     ///
     /// [`WarningKind::IncludeFileNotDecodable`]: crate::warnings::WarningKind::IncludeFileNotDecodable
     NotDecodable,
+
+    /// A file was found for the directive's target, but it is larger than the
+    /// document's `max-include-size` limit still allows (see
+    /// [`IncludeContext::remaining_include_size`]), so the handler did not read
+    /// it.
+    ///
+    /// The parser does what it does when content that a handler returns exceeds
+    /// the limit: it leaves the directive in the output as written, records a
+    /// [`WarningKind::MaxIncludeSizeExceeded`] warning, and expands no further
+    /// include directive in the document.
+    ///
+    /// See the `# Size limit` section of [`IncludeFileHandler::resolve_target`]
+    /// for when to return this. If the document has no `max-include-size`
+    /// limit, there is no limit to report, and the parser treats this as
+    /// [`NotReadable`](Self::NotReadable).
+    ///
+    /// [`WarningKind::MaxIncludeSizeExceeded`]: crate::warnings::WarningKind::MaxIncludeSizeExceeded
+    TooLarge,
 }
 
 impl From<IncludeContent> for IncludeResolution {
@@ -446,6 +501,7 @@ mod tests {
                     format!("set_unset={}", context.is_attribute_set("unset-me")),
                     format!("set_before={}", context.is_attribute_set("before")),
                     format!("safe={:?}", context.safe_mode()),
+                    format!("remaining={:?}", context.remaining_include_size()),
                 ];
                 self.0.lock().unwrap().extend(lines);
                 IncludeResolution::Found(IncludeContent::new("Included."))
@@ -476,6 +532,7 @@ mod tests {
                 "set_unset=false",
                 "set_before=true",
                 "safe=Server",
+                "remaining=Some(67108864)",
             ]
         );
     }
