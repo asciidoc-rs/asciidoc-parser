@@ -2162,7 +2162,7 @@ mod nesting {
         assert!(warnings.iter().any(|w| matches!(
             &w.kind,
             WarningKind::SectionHeadingLevelSkipped {
-                expected: 1,
+                expected: 2,
                 found: 3
             }
         )));
@@ -2174,7 +2174,7 @@ mod nesting {
     }
 
     // NOTE: The crate now warns generically when a top-level section skips
-    // level 1 (`SectionHeadingLevelSkipped { expected: 0, found: 2 }` here; see
+    // level 1 (`SectionHeadingLevelSkipped { expected: 1, found: 2 }` here; see
     // #754 and the regression test below), but the exact "expected levels 0 or
     // 1" wording is book-specific — a level-0 part or level-1 chapter — and
     // the book doctype is unsupported, so this test remains out of scope.
@@ -2246,7 +2246,7 @@ mod nesting {
         assert!(matches!(
             warnings[0].kind,
             WarningKind::SectionHeadingLevelSkipped {
-                expected: 0,
+                expected: 1,
                 found: 2
             }
         ));
@@ -2298,7 +2298,7 @@ mod nesting {
         assert!(warnings.iter().any(|w| matches!(
             &w.kind,
             WarningKind::SectionHeadingLevelSkipped {
-                expected: 2,
+                expected: 3,
                 found: 4
             }
         )));
