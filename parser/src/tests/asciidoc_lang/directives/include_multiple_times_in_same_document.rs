@@ -412,28 +412,28 @@ The single quotes around the variable name in the assignment are required to for
     // First inclusion of fragment-chain.adoc.
     assert_eq!(
         source_map.original_file_and_line(6),
-        Some(crate::parser::SourceLine::new(
+        Some(crate::parser::SourceLine::new_included(
             Some("fragment-chain.adoc".to_owned()),
             1
         )) // [id=chain-{chapter}]
     );
     assert_eq!(
         source_map.original_file_and_line(7),
-        Some(crate::parser::SourceLine::new(
+        Some(crate::parser::SourceLine::new_included(
             Some("fragment-chain.adoc".to_owned()),
             2
         )) // === Chain
     );
     assert_eq!(
         source_map.original_file_and_line(8),
-        Some(crate::parser::SourceLine::new(
+        Some(crate::parser::SourceLine::new_included(
             Some("fragment-chain.adoc".to_owned()),
             3
         )) // blank line
     );
     assert_eq!(
         source_map.original_file_and_line(9),
-        Some(crate::parser::SourceLine::new(
+        Some(crate::parser::SourceLine::new_included(
             Some("fragment-chain.adoc".to_owned()),
             4
         )) // See xref:chain-{chapter}[].
@@ -460,28 +460,28 @@ The single quotes around the variable name in the assignment are required to for
     // Second inclusion of fragment-chain.adoc.
     assert_eq!(
         source_map.original_file_and_line(14),
-        Some(crate::parser::SourceLine::new(
+        Some(crate::parser::SourceLine::new_included(
             Some("fragment-chain.adoc".to_owned()),
             1
         )) // [id=chain-{chapter}]
     );
     assert_eq!(
         source_map.original_file_and_line(15),
-        Some(crate::parser::SourceLine::new(
+        Some(crate::parser::SourceLine::new_included(
             Some("fragment-chain.adoc".to_owned()),
             2
         )) // === Chain
     );
     assert_eq!(
         source_map.original_file_and_line(16),
-        Some(crate::parser::SourceLine::new(
+        Some(crate::parser::SourceLine::new_included(
             Some("fragment-chain.adoc".to_owned()),
             3
         )) // blank line
     );
     assert_eq!(
         source_map.original_file_and_line(17),
-        Some(crate::parser::SourceLine::new(
+        Some(crate::parser::SourceLine::new_included(
             Some("fragment-chain.adoc".to_owned()),
             4
         )) // See xref:chain-{chapter}[].

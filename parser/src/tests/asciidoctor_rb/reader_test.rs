@@ -4687,7 +4687,7 @@ fn include_directive_should_be_disabled_if_max_include_depth_has_been_exceeded()
         + 1;
     assert_eq!(
         source_map.original_file_and_line(output_line),
-        Some(crate::parser::SourceLine::new(
+        Some(crate::parser::SourceLine::new_included(
             Some("fixtures/child-include.adoc".to_owned()),
             3
         ))

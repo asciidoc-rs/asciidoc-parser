@@ -29,6 +29,7 @@ fn root_content_is_verbatim_with_column() {
             line: 3,
             col: Some(3),
             fidelity: Fidelity::Verbatim,
+            included: false,
         }
     );
 }
@@ -60,6 +61,7 @@ fn tab_expanded_include_line_is_transformed() {
             line: 1,
             col: None,
             fidelity: Fidelity::Transformed(Transform::TabExpansion),
+            included: true,
         }
     );
 
@@ -71,6 +73,7 @@ fn tab_expanded_include_line_is_transformed() {
             line: 2,
             col: Some(1),
             fidelity: Fidelity::Verbatim,
+            included: true,
         }
     );
 
@@ -82,6 +85,7 @@ fn tab_expanded_include_line_is_transformed() {
             line: 5,
             col: Some(1),
             fidelity: Fidelity::Verbatim,
+            included: false,
         }
     );
 }
@@ -105,6 +109,7 @@ fn plain_include_is_verbatim() {
             line: 1,
             col: Some(9),
             fidelity: Fidelity::Verbatim,
+            included: true,
         }
     );
 }
@@ -139,6 +144,7 @@ fn root_resumes_after_verbatim_include() {
             line: 2,
             col: Some(1),
             fidelity: Fidelity::Verbatim,
+            included: true,
         }
     );
 
@@ -151,6 +157,7 @@ fn root_resumes_after_verbatim_include() {
             line: 4,
             col: Some(1),
             fidelity: Fidelity::Verbatim,
+            included: false,
         }
     );
 
@@ -161,6 +168,7 @@ fn root_resumes_after_verbatim_include() {
             line: 5,
             col: Some(3),
             fidelity: Fidelity::Verbatim,
+            included: false,
         }
     );
 }
