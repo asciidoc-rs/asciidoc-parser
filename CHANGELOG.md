@@ -12,6 +12,15 @@ From 1.0.0 on, see the "Stability and versioning" section of the [README](README
 ## [0.37.0](https://github.com/asciidoc-rs/asciidoc-parser/compare/v0.36.0...v0.37.0)
 _27 December 2026_
 
+### Breaking changes
+
+* **`WarningSeverity` has a new `Info` level between `Debug` and `Warning`** ([#1868](https://github.com/asciidoc-rs/asciidoc-parser/pull/1868)). Most callers are unaffected: comparisons such as `severity >= WarningSeverity::Warning` give the same result as before, and the enum is `#[non_exhaustive]`, so a `match` on it already has a catch-all arm. You need to act only if your code casts a severity to an integer or stores that number: `WarningSeverity::Warning` was `1` and is now `2`, and `1` now means `Info`.
+
+#### Behavior changes
+
+* **`Document::warnings()` can return more entries** ([#1868](https://github.com/asciidoc-rs/asciidoc-parser/pull/1868)). Unknown block macros are now reported at `Debug` severity, and `include::` directives that are dropped because they are optional, or because of `attribute-missing=drop-line`, at `Info`. If your code counts warnings or treats any warning as a failure, keep only those with `severity >= WarningSeverity::Warning`.
+* **Empty text below a description list term is no longer a child block** ([#1867](https://github.com/asciidoc-rs/asciidoc-parser/pull/1867)). For a term whose text is on the line below it and is empty (for example, `{empty}`), `ListItem::has_empty_principal_text()` now returns `true`, and the item no longer has an empty paragraph as its first child block.
+
 ### Added
 
 * Report unknown block macros and dropped includes ([#1868](https://github.com/asciidoc-rs/asciidoc-parser/pull/1868))
