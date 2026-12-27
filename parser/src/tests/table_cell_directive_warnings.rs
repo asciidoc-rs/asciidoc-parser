@@ -220,3 +220,31 @@ fn encoding_warning_in_cell_is_located_at_the_included_content() {
         );
     }
 }
+
+/// A cell can include another part of the file it is in. A location in that
+/// part must not be taken for one relative to the cell.
+#[test]
+fn warnings_in_cell_that_includes_its_own_file_keep_their_lines() {
+    let handler = InlineFileHandler::from_pairs([(
+        "f.adoc",
+        "one\ninclude::missing.adoc[]\nendif::foo[]\n\n|===\na|include::f.adoc[lines=1..3]\n|===\n",
+    )]);
+
+    let doc = Parser::default()
+        .with_safe_mode(SafeMode::Server)
+        .with_include_file_handler(handler)
+        .parse("text\n\ninclude::f.adoc[]\n");
+
+    let line = |line| Some(SourceLine::new_included(Some("f.adoc".to_owned()), line));
+
+    // The first of each comes from the root document's include.
+    assert_eq!(origins_of(&doc, is_include_not_found), [None, line(2)]);
+
+    assert_eq!(
+        origins_of(&doc, |kind| matches!(
+            kind,
+            WarningKind::UnmatchedConditionalDirective { .. }
+        )),
+        [line(3), line(3)]
+    );
+}

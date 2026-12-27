@@ -59,6 +59,7 @@ pub(crate) fn preprocess(
         parser,
         parser.primary_file_name.as_deref(),
         false,
+        1,
         true,
     )
 }
@@ -70,7 +71,9 @@ pub(crate) fn preprocess(
 /// cell reached from some enclosing file: naming that file lets an unresolved
 /// `include::` directive inside the cell report the correct originating file in
 /// its "Unresolved directive in …" replacement, matching Asciidoctor.
-/// `included` tells whether that file is an included file or the root document.
+/// `included` tells whether that file is an included file or the root document,
+/// and `first_line` is the line of that file that `source` starts on, so the
+/// source map and the warnings give locations in the file, not in the cell.
 ///
 /// Unlike [`preprocess`], this reads no document header from `source`: the
 /// directives in it see the attributes of `parser` as they stand. Asciidoctor
@@ -81,8 +84,16 @@ pub(crate) fn preprocess_with_initial_file_name(
     parser: &Parser,
     initial_file_name: Option<&str>,
     included: bool,
+    first_line: usize,
 ) -> (String, SourceMap, Vec<DeferredWarning>, Vec<(String, bool)>) {
-    preprocess_source(source, parser, initial_file_name, included, false)
+    preprocess_source(
+        source,
+        parser,
+        initial_file_name,
+        included,
+        first_line,
+        false,
+    )
 }
 
 /// Preprocesses `source` as [`preprocess`] and
@@ -94,6 +105,7 @@ fn preprocess_source(
     parser: &Parser,
     initial_file_name: Option<&str>,
     included: bool,
+    first_line: usize,
     in_document: bool,
 ) -> (String, SourceMap, Vec<DeferredWarning>, Vec<(String, bool)>) {
     // Short-circuit if the original source document has no pre-processor
@@ -115,6 +127,7 @@ fn preprocess_source(
         && !source.starts_with("\\include::")
         && !source.contains("\n\\include::")
         && initial_file_name.is_none()
+        && first_line == 1
     {
         return (source.to_owned(), SourceMap::default(), vec![], vec![]);
     }
@@ -130,7 +143,12 @@ fn preprocess_source(
         state.header = Some(HeaderTracker::new(parser));
     }
 
-    state.process_adoc_include(source, initial_file_name, &Reindented::default());
+    state.process_adoc_include(
+        source,
+        initial_file_name,
+        first_line,
+        &Reindented::default(),
+    );
 
     // Any conditional directive still open once the whole source has been
     // processed was never closed by a matching `endif`.
@@ -919,11 +937,14 @@ impl<'p> PreprocessorState<'p> {
         &mut self,
         source: &str,
         file_name: Option<&str>,
+        first_line: usize,
         reindented: &Reindented,
     ) {
         self.include_depth += 1;
 
-        let mut has_reported_file = file_name.is_none();
+        // A line above the first segment of the source map stands for the same
+        // line of an unnamed root document.
+        let mut has_reported_file = file_name.is_none() && first_line == 1;
         let mut source_span = Span::new(source);
 
         // Comment-block tracking. Asciidoctor's `PreprocessorReader` never
@@ -948,14 +969,14 @@ impl<'p> PreprocessorState<'p> {
             let MatchedItem { item: line, after } = source_span.take_line();
             source_span = after;
 
-            let source_line_number = line.line();
+            let source_line_number = first_line + line.line() - 1;
 
             // The fidelity of this line if it is emitted verbatim: `Verbatim`
             // unless the reindent pass for the enclosing include changed this
             // line's content (tab expansion or `indent` normalization). Emit
             // sites that instead rewrite or synthesize a line pass their own
             // fidelity.
-            let content_fidelity = reindented.fidelity_for(source_line_number);
+            let content_fidelity = reindented.fidelity_for(line.line());
 
             // Inside a comment block, every line is raw: emit it verbatim, with
             // no directive or include processing, until the closing delimiter.
@@ -1754,7 +1775,7 @@ impl<'p> PreprocessorState<'p> {
                 // interpreted.
                 self.include_path.push(include_key);
                 let outer_included = std::mem::replace(&mut self.included, true);
-                self.process_adoc_include(&selected, Some(&nested_name), &nested_reindent);
+                self.process_adoc_include(&selected, Some(&nested_name), 1, &nested_reindent);
                 self.included = outer_included;
                 self.include_path.pop();
 

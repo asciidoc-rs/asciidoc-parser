@@ -33,42 +33,6 @@ use crate::{
     warnings::{MatchAndWarnings, Warning, WarningKind},
 };
 
-/// Resolve the absolute originating `(file, line)` for a no-output
-/// preprocessor-directive warning (a malformed/unterminated conditional or a
-/// tag-filter diagnostic) raised while expanding a table cell.
-///
-/// The warning's deferred `origin` carries a line relative to the cell's inner
-/// preprocessing pass — `1` is the cell's first content line. `cell_origin` is
-/// that first line's already-resolved location.
-///
-/// * A `None` deferred origin (e.g. an unresolved include target, located by
-///   span instead) stays `None`.
-/// * A deferred origin in a *different* file than the cell came from originated
-///   in a file the cell *included*; its line is already absolute within that
-///   file, so it is kept unchanged.
-/// * A deferred origin in the cell's own origin file has a pass-relative line,
-///   translated to the cell's absolute location by offsetting from
-///   `cell_origin` (line `N` is `N - 1` lines past the cell's first line). This
-///   preserves the real line of a directive on a later cell line rather than
-///   collapsing it onto the cell's opening line.
-fn absolute_cell_directive_origin(
-    deferred: Option<SourceLine>,
-    cell_origin: Option<&SourceLine>,
-) -> Option<SourceLine> {
-    let deferred = deferred?;
-    match cell_origin {
-        Some(cell_origin)
-            if deferred.included == cell_origin.included && deferred.file == cell_origin.file =>
-        {
-            Some(SourceLine {
-                line: cell_origin.line + deferred.line.saturating_sub(1),
-                ..deferred
-            })
-        }
-        _ => Some(deferred),
-    }
-}
-
 /// Attributes that an AsciiDoc table cell may modify even when they hold a
 /// value inherited from the parent document.
 ///
@@ -2245,6 +2209,7 @@ fn process_content<'src>(
             };
             let cell_origin_file = cell_origin.as_ref().and_then(|sl| sl.file.clone());
             let cell_is_included = cell_origin.as_ref().is_some_and(|sl| sl.included);
+            let cell_first_line = cell_origin.as_ref().map_or(1, |sl| sl.line);
 
             // Re-run the preprocessor over the cell content, naming the file it
             // came from so an unresolved directive is attributed to it. Keep
@@ -2260,6 +2225,7 @@ fn process_content<'src>(
                     parser,
                     cell_origin_file.as_deref(),
                     cell_is_included,
+                    cell_first_line,
                 );
 
             // An AsciiDoc table cell shares the enclosing document's catalog
@@ -2283,23 +2249,21 @@ fn process_content<'src>(
                 preprocessor_warnings
                     .into_iter()
                     .map(|pw| {
-                        let resolve =
-                            |origin| absolute_cell_directive_origin(origin, cell_origin.as_ref());
+                        let origin = pw.origin.or_else(|| {
+                            // An included file without content has no line of
+                            // its own to resolve.
+                            if pw.len == 0 {
+                                return None;
+                            }
 
-                        let origin = if pw.origin.is_some() {
-                            resolve(pw.origin)
-                        } else if pw.len > 0 {
                             let line = expanded_cursor.slice(pw.offset..pw.offset + pw.len).line();
 
                             // The cell's own first line needs no origin:
                             // `directive_line`, below, is its location.
-                            resolve(cell_source_map.original_file_and_line(line))
+                            cell_source_map
+                                .original_file_and_line(line)
                                 .filter(|origin| Some(origin) != cell_origin.as_ref())
-                        } else {
-                            // An included file without content has no line of
-                            // its own to resolve.
-                            None
-                        };
+                        });
 
                         (pw.warning, origin)
                     })
@@ -2338,10 +2302,6 @@ fn process_content<'src>(
                     parser.record_owned_cell_warning(directive_line.line(), warning, origin);
                 }
             }
-
-            // Everything queued from here until the owned parse ends is located
-            // relative to this cell's own source.
-            let owned_warnings_mark = parser.owned_cell_warnings_len();
 
             let owned = OwnedCell::new(expanded, |source| {
                 // Warnings from the owned parse borrow the owned source and so
@@ -2386,14 +2346,6 @@ fn process_content<'src>(
                 parser.pop_owned_cell_source_map();
 
                 cell
-            });
-
-            // Rebase what the owned parse queued onto the source this cell was
-            // sliced from: the document at document level, or the enclosing
-            // owned cell (which rebases it again in turn) otherwise.
-            parser.rebase_owned_cell_warnings_since(owned_warnings_mark, |origin| {
-                absolute_cell_directive_origin(Some(origin.clone()), cell_origin.as_ref())
-                    .unwrap_or(origin)
             });
 
             // A directive buried in this cell's owned source (e.g. an
@@ -2718,12 +2670,18 @@ fn content_has_directive(content: &str) -> bool {
 /// without a gap unless a line comment was removed from the cell, which
 /// leaves a gap where it was, so later lines are mapped to the lines they were
 /// written on.
+///
+/// `file_name` and `included` tell which file the cell came from, and
+/// `file_line` is the line of that file the cell starts on. The source map and
+/// the warnings give locations in the file, so that a line of the cell can't be
+/// mistaken for one of an included file, which may be the same file.
 fn preprocess_cell_first_line(
     content: &str,
     source_lines: &[usize],
     parser: &Parser,
     file_name: Option<&str>,
     included: bool,
+    file_line: usize,
 ) -> (String, SourceMap, Vec<DeferredWarning>, Vec<(String, bool)>) {
     let (first_line, rest) = match content.split_once('\n') {
         Some((first_line, rest)) => (first_line, Some(rest)),
@@ -2731,7 +2689,7 @@ fn preprocess_cell_first_line(
     };
 
     let (mut expanded, mut source_map, warnings, includes) =
-        preprocess_with_initial_file_name(first_line, parser, file_name, included);
+        preprocess_with_initial_file_name(first_line, parser, file_name, included, file_line);
 
     if let Some(rest) = rest {
         if !expanded.is_empty() && !expanded.ends_with('\n') {
@@ -2749,7 +2707,7 @@ fn preprocess_cell_first_line(
                     next_output_line + index,
                     file_name,
                     included,
-                    source_line,
+                    file_line + source_line - 1,
                     Fidelity::Verbatim,
                 );
             }
@@ -4137,67 +4095,16 @@ fn line_has_unclosed_quote(line: &str) -> bool {
 mod tests {
     use std::sync::Arc;
 
-    use super::{
-        AsciiDocCell, CellDocument, CellStore, OwnedCell, ResolvedAttributes, TocConfig,
-        absolute_cell_directive_origin,
-    };
+    use super::{AsciiDocCell, CellDocument, CellStore, OwnedCell, ResolvedAttributes, TocConfig};
     use crate::{
         Span,
         content::{FootnoteDeferred, XrefTemplatePiece},
         document::{FootnoteEntry, title_refs::ResolvedTitles},
         parser::{
             HtmlInlineRenderer, ReferenceResolver, ReferenceWarnings, ResolutionContext,
-            ResolvedReference, SourceLine,
+            ResolvedReference,
         },
     };
-
-    #[test]
-    fn absolute_cell_directive_origin_resolves_locations() {
-        let cell_origin = SourceLine::new_included(Some("outer.adoc".to_owned()), 5);
-
-        // No deferred origin (e.g. an unresolved include target): stays None.
-        assert_eq!(
-            absolute_cell_directive_origin(None, Some(&cell_origin)),
-            None
-        );
-
-        // A different file (included content): kept as-is — its line is already
-        // absolute within that file.
-        assert_eq!(
-            absolute_cell_directive_origin(
-                Some(SourceLine::new_included(Some("inc.adoc".to_owned()), 3)),
-                Some(&cell_origin)
-            ),
-            Some(SourceLine::new_included(Some("inc.adoc".to_owned()), 3))
-        );
-
-        // The cell's own file, first line (pass-relative line 1): resolves to
-        // the cell's own location.
-        assert_eq!(
-            absolute_cell_directive_origin(
-                Some(SourceLine::new_included(Some("outer.adoc".to_owned()), 1)),
-                Some(&cell_origin)
-            ),
-            Some(SourceLine::new_included(Some("outer.adoc".to_owned()), 5))
-        );
-
-        // The cell's own file, a later line (pass-relative line 3): translated
-        // to two lines past the cell's first line — not collapsed onto
-        // line 5.
-        assert_eq!(
-            absolute_cell_directive_origin(
-                Some(SourceLine::new_included(Some("outer.adoc".to_owned()), 3)),
-                Some(&cell_origin)
-            ),
-            Some(SourceLine::new_included(Some("outer.adoc".to_owned()), 7))
-        );
-
-        // With no resolved cell origin, the deferred origin is kept unchanged.
-        assert_eq!(
-            absolute_cell_directive_origin(Some(SourceLine::new(None, 2)), None),
-            Some(SourceLine::new(None, 2))
-        );
-    }
 
     /// A resolver that resolves nothing; the owned-cell resolution path under
     /// test carries no references, so it is never actually consulted.
