@@ -10,7 +10,7 @@ license = "MIT OR Apache-2.0"
 name = "asciidoc-parser"
 readme = "../README.md"
 repository = "https://github.com/asciidoc-rs/asciidoc-parser"
-rust-version = "1.88.0"
+rust-version = "1.97.0"
 version = "0.35.1"
 
 [dependencies]
