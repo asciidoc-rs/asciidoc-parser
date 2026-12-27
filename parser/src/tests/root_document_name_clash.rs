@@ -141,7 +141,7 @@ fn nested_include_is_resolved_against_the_directory_of_the_included_file() {
 }
 
 #[test]
-fn include_in_a_cell_is_registered_only_for_the_root_document() {
+fn include_in_a_cell_is_registered_relative_to_the_root_document() {
     let table = "|===\na|include::part.adoc[]\n|===\n";
 
     let doc = parse("index.adoc", table, [("part.adoc", "part\n")]);
@@ -151,10 +151,11 @@ fn include_in_a_cell_is_registered_only_for_the_root_document() {
     // file relative to the root document.
     let doc = parse(
         "index.adoc",
-        "include::index.adoc[]\n",
-        [("index.adoc", table), ("part.adoc", "part\n")],
+        "include::partials/index.adoc[]\n",
+        [("partials/index.adoc", table), ("part.adoc", "part\n")],
     );
-    assert!(doc.catalog().was_included("index"));
+    assert!(doc.catalog().was_included("partials/index"));
+    assert!(doc.catalog().was_included("partials/part"));
     assert!(!doc.catalog().was_included("part"));
 }
 

@@ -2266,21 +2266,45 @@ fn process_content<'src>(
             // (only its footnote list is cell-local), so a file included by the
             // cell registers on the document's include registry — as it does in
             // Asciidoctor, where the cell's nested document shares the parent's
-            // `catalog[:includes]`. Registration is skipped when the cell was
-            // itself brought in from an included file: the cell's include
-            // targets are then relative to that file, not the outermost
-            // document, and a mis-keyed entry could falsely collapse a
-            // root-relative xref naming a different file (the same rule the
-            // preprocessor applies to nested includes). Note that xrefs are
-            // interpreted in document order as blocks parse, so only xrefs in
-            // this cell and beyond observe these entries; Asciidoctor, which
-            // resolves xrefs after the whole document is read, has no such
-            // ordering.
-            if !cell_is_included {
-                for (key, full) in &cell_includes {
-                    parser.register_include(key, *full);
-                }
+            // `catalog[:includes]`. Note that xrefs are interpreted in document
+            // order as blocks parse, so only xrefs in this cell and beyond
+            // observe these entries; Asciidoctor, which resolves xrefs after
+            // the whole document is read, has no such ordering.
+            for (key, full) in &cell_includes {
+                parser.register_include(key, *full);
             }
+
+            // A warning that has no pre-resolved origin is located by its
+            // offset into the expanded cell source, which stays with the cell.
+            // Resolve it here through the cell's source map, so that a
+            // directive in a file the cell included is reported there.
+            let mut expanded_cursor = SpanCursor::new(Span::new(&expanded));
+            let preprocessor_warnings: Vec<(WarningKind, Option<SourceLine>)> =
+                preprocessor_warnings
+                    .into_iter()
+                    .map(|pw| {
+                        let resolve =
+                            |origin| absolute_cell_directive_origin(origin, cell_origin.as_ref());
+
+                        let origin = if pw.origin.is_some() {
+                            resolve(pw.origin)
+                        } else if pw.len > 0 {
+                            let line = expanded_cursor.slice(pw.offset..pw.offset + pw.len).line();
+
+                            // The cell's own first line needs no origin:
+                            // `directive_line`, below, is its location.
+                            resolve(cell_source_map.original_file_and_line(line))
+                                .filter(|origin| Some(origin) != cell_origin.as_ref())
+                        } else {
+                            // An included file without content has no line of
+                            // its own to resolve.
+                            None
+                        };
+
+                        (pw.warning, origin)
+                    })
+                    .collect();
+
             let cell_source_map = Arc::new(cell_source_map);
 
             // The cell's first line as it appears in the source it was sliced
@@ -2296,17 +2320,10 @@ fn process_content<'src>(
                 // `directive_line` indexes the document source, so re-anchor
                 // each warning to it: its cursor then maps back to the
                 // directive's true (file, line) through the document source
-                // map.
-                for pw in preprocessor_warnings {
-                    // A no-output directive (a malformed/unterminated
-                    // conditional or a tag-filter
-                    // diagnostic) carries a pre-resolved `origin`;
-                    // resolve it to an absolute location (see
-                    // `absolute_cell_directive_origin`). Warnings without an
-                    // `origin` (e.g. an unresolved include target) keep
-                    // `directive_line` as their only anchor.
-                    let origin = absolute_cell_directive_origin(pw.origin, cell_origin.as_ref());
-                    warnings.push(Warning::with_origin(directive_line, pw.warning, origin));
+                // map. A warning from a file the cell included carries that
+                // location as its origin.
+                for (warning, origin) in preprocessor_warnings {
+                    warnings.push(Warning::with_origin(directive_line, warning, origin));
                 }
             } else {
                 // `directive_line` indexes an enclosing owned cell's private
@@ -2314,12 +2331,11 @@ fn process_content<'src>(
                 // against the directive's line in that owned source instead;
                 // `record_owned_cell_warning` resolves it to the originating
                 // (file, line), and a document-level cell up the stack surfaces
-                // it with that pre-resolved origin (see below). A no-output
-                // directive already carries an `origin`, so resolve it to an
-                // absolute location and pass it through as the override.
-                for pw in preprocessor_warnings {
-                    let origin = absolute_cell_directive_origin(pw.origin, cell_origin.as_ref());
-                    parser.record_owned_cell_warning(directive_line.line(), pw.warning, origin);
+                // it with that pre-resolved origin (see below). A warning from
+                // a file the cell included passes its own origin through as the
+                // override.
+                for (warning, origin) in preprocessor_warnings {
+                    parser.record_owned_cell_warning(directive_line.line(), warning, origin);
                 }
             }
 

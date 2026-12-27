@@ -186,22 +186,17 @@ struct PreprocessorState<'p> {
 
     warnings: Vec<DeferredWarning>,
 
-    /// AsciiDoc files included by directives written in the outermost document,
-    /// in the order the `include::` directives were processed. Each entry pairs
-    /// the include target (relative to the outermost document, AsciiDoc
-    /// extension removed) with whether that directive merged the file *in full*
-    /// (`true`) or only a `lines`/`tag(s)` portion of it (`false`); the same
-    /// file may appear more than once. `Parser::parse_deferred` replays these
-    /// through
+    /// AsciiDoc files included by this pass, at any depth, in the order the
+    /// `include::` directives were processed. Each entry pairs the path of the
+    /// file (relative to the outermost document, AsciiDoc extension removed;
+    /// see [`include_catalog_key`]) with whether that directive merged the file
+    /// *in full* (`true`) or only a `lines`/`tag(s)` portion of it (`false`);
+    /// the same file may appear more than once. `Parser::parse_deferred`
+    /// replays these through
     /// [`Catalog::register_include`](crate::document::Catalog::register_include),
     /// which resolves the full/partial value (a full include wins), so an
     /// inter-document cross reference to an included file can collapse to a
     /// same-document one.
-    ///
-    /// A directive in a *nested* include (depth 2 and below) is not recorded:
-    /// its target is relative to the file containing it, not the outermost
-    /// document, so registering it as written could falsely collapse a
-    /// root-relative xref that names a different file.
     includes: Vec<(String, bool)>,
 
     /// The include-depth limit currently in effect, or `None` when
@@ -1707,22 +1702,17 @@ impl<'p> PreprocessorState<'p> {
                 // [`Catalog::register_include`] when these entries are
                 // replayed into the catalog.
                 //
-                // Only a directive written in the *outermost* document
-                // (depth 1) is recorded: its target is already in the
-                // coordinate system an inter-document xref target uses.
-                // A nested include's target is relative to the file
-                // containing it, so registering it as written could
-                // collide with — and falsely collapse — a root-relative
-                // xref that names a different file. A nested include is
-                // therefore not recorded at all: an xref to it keeps
-                // its ordinary inter-document destination.
+                // The file is recorded under `nested_name`, not under the
+                // target as written: the target of a nested include is relative
+                // to the file containing it, so it could name a different file
+                // in the coordinate system an inter-document xref target uses,
+                // which is relative to the outermost document.
                 //
                 // [`Catalog::register_include`]: crate::document::Catalog::register_include
-                if self.include_depth == 1 {
-                    let full = is_full_include(&attrlist);
-                    self.includes
-                        .push((include_catalog_key(&target).to_string(), full));
-                }
+                self.includes.push((
+                    include_catalog_key(&nested_name).to_string(),
+                    is_full_include(&attrlist),
+                ));
 
                 // The directive's `depth` attribute lowers the maximum
                 // include depth while the included file (and anything
@@ -3234,23 +3224,22 @@ fn is_absolute_path(path: &str) -> bool {
 }
 
 /// The [`Catalog`](crate::document::Catalog) include-registry key for an
-/// AsciiDoc include `target`: the target with its AsciiDoc file extension
-/// removed, matching the path an inter-document xref target interprets to (see
-/// [`interpret_xref_target`](crate::content)). `target` must name an AsciiDoc
+/// included AsciiDoc file: its `path` with the AsciiDoc file extension removed,
+/// matching the path an inter-document xref target interprets to (see
+/// [`interpret_xref_target`](crate::content)). `path` must name an AsciiDoc
 /// file (see [`is_asciidoc_file`]).
 ///
-/// The key is the target as written in the `include::` directive. Only
-/// directives written in the outermost document are registered (see the
-/// `includes` field of [`PreprocessorState`]), so the key is always relative to
-/// that document — the coordinate system an inter-document xref target uses.
-fn include_catalog_key(target: &str) -> &str {
-    // `target` names an AsciiDoc file, so its final `.`-delimited segment is
+/// `path` is the include target resolved against the file containing the
+/// directive (see [`nested_file_name`]), so the key is relative to the
+/// outermost document however deeply the include is nested, as in Asciidoctor.
+fn include_catalog_key(path: &str) -> &str {
+    // `path` names an AsciiDoc file, so its final `.`-delimited segment is
     // the extension to strip; only the trailing extension is removed, so a
     // path that contains a period elsewhere
     // (`using-.net-web-services.adoc`) keeps it.
-    match target.rsplit_once('.') {
+    match path.rsplit_once('.') {
         Some((stem, _ext)) if !stem.is_empty() => stem,
-        _ => target,
+        _ => path,
     }
 }
 

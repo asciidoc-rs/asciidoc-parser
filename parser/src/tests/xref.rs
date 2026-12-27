@@ -1135,9 +1135,9 @@ mod included_file_collapses_to_internal_anchor {
 
     #[test]
     fn include_outside_base_directory_still_registers_and_collapses() {
-        // A file included from outside the base directory registers under the
-        // target as written (`../section-a`), and an inter-document reference
-        // to it collapses just the same.
+        // A file included from outside the base directory registers under its
+        // path relative to that directory (`../section-a`), and an
+        // inter-document reference to it collapses just the same.
         let handler =
             InlineFileHandler::from_pairs([("../section-a.adoc", "[#section-a]\n== Section A\n")]);
         let doc = Parser::default()
@@ -1169,14 +1169,13 @@ mod included_file_collapses_to_internal_anchor {
     }
 
     #[test]
-    fn a_nested_include_does_not_register_and_cannot_falsely_collapse() {
+    fn a_nested_include_registers_relative_to_the_root_document() {
         // The root document includes `part1/chapters.adoc`, which itself
         // includes `intro.adoc` — a target relative to *that* file, i.e.
-        // `part1/intro.adoc` on disk. Registering it under the key `intro`
-        // would collide with the root-relative path of a *different* file, so
-        // a root-level `<<intro.adoc#…>>` would falsely collapse to an
-        // internal anchor. A nested include is therefore not registered at
-        // all, and the reference keeps its inter-document output path.
+        // `part1/intro.adoc` on disk. It registers under that path, so a
+        // reference to `part1/intro.adoc` collapses to an internal anchor and
+        // one to a root-level `intro.adoc`, a different file, does not
+        // (issue #1876).
         let handler = InlineFileHandler::from_pairs([
             (
                 "part1/chapters.adoc",
@@ -1188,16 +1187,93 @@ mod included_file_collapses_to_internal_anchor {
         let doc = Parser::default()
             .with_safe_mode(SafeMode::Server)
             .with_include_file_handler(handler)
-            .parse("See <<intro.adoc#other,text>>.\n\ninclude::part1/chapters.adoc[]\n");
+            .parse("See <<intro.adoc#other,root>>, <<part1/intro.adoc#nested-intro,nested>>, and <<part1/intro.adoc#,top>>.\n\ninclude::part1/chapters.adoc[]\n");
 
-        // The outermost include registers; the nested one does not.
-        assert!(doc.catalog().was_included("part1/chapters"));
+        assert!(doc.catalog().include_is_full("part1/chapters"));
+        assert!(doc.catalog().include_is_full("part1/intro"));
         assert!(!doc.catalog().was_included("intro"));
 
         assert_eq!(
             first_paragraph(&doc),
-            r#"See <a href="intro.html#other">text</a>."#
+            r##"See <a href="intro.html#other">root</a>, <a href="#nested-intro">nested</a>, and <a href="#">top</a>."##
         );
+    }
+
+    #[test]
+    fn a_partial_nested_include_does_not_collapse_reference() {
+        let handler = InlineFileHandler::from_pairs([
+            ("mid.adoc", "include::part.adoc[lines=1]\n"),
+            ("part.adoc", "[[sec]]part\n\nmore\n"),
+        ]);
+
+        let doc = Parser::default()
+            .with_safe_mode(SafeMode::Server)
+            .with_include_file_handler(handler)
+            .parse("<<part.adoc#sec,sec>>\n\ninclude::mid.adoc[]\n");
+
+        assert!(doc.catalog().was_included("part"));
+        assert!(!doc.catalog().include_is_full("part"));
+
+        assert_eq!(first_paragraph(&doc), r#"<a href="part.html#sec">sec</a>"#);
+    }
+
+    #[test]
+    fn an_include_registers_under_its_normalized_path() {
+        // As in Asciidoctor, the path is normalized, but that of the reference
+        // is not.
+        let handler = InlineFileHandler::from_pairs([("./part.adoc", "[[sec]]part\n")]);
+
+        let doc = Parser::default()
+            .with_safe_mode(SafeMode::Server)
+            .with_include_file_handler(handler)
+            .parse("<<part.adoc#sec,a>> <<./part.adoc#sec,b>>\n\ninclude::./part.adoc[]\n");
+
+        assert_eq!(
+            first_paragraph(&doc),
+            r##"<a href="#sec">a</a> <a href="./part.html#sec">b</a>"##
+        );
+    }
+
+    #[test]
+    fn a_nested_include_through_a_table_cell_registers_and_collapses() {
+        // The second include can be in a cell of the included file, or the
+        // first one in a cell of the root document (issue #1876).
+        for (main, mid) in [
+            (
+                "include::sub/mid.adoc[]",
+                "|===\na|include::part.adoc[]\n|===",
+            ),
+            (
+                "|===\na|include::sub/mid.adoc[]\n|===",
+                "include::part.adoc[]",
+            ),
+        ] {
+            let handler = InlineFileHandler::from_pairs([
+                ("sub/mid.adoc", mid),
+                ("part.adoc", "[[sec]]part\n"),
+            ]);
+
+            let doc = Parser::default()
+                .with_safe_mode(SafeMode::Server)
+                .with_include_file_handler(handler)
+                .parse(&format!(
+                    "{main}\n\n<<sub/part.adoc#sec,nested>> <<part.adoc#sec,root>>\n"
+                ));
+
+            assert!(doc.catalog().include_is_full("sub/part"));
+            assert!(!doc.catalog().was_included("part"));
+
+            crate::tests::assert_dom::assert_xpath(
+                &doc,
+                r##"//a[@href="#sec"][text()="nested"]"##,
+                1,
+            );
+            crate::tests::assert_dom::assert_xpath(
+                &doc,
+                r#"//a[@href="part.html#sec"][text()="root"]"#,
+                1,
+            );
+        }
     }
 
     #[test]

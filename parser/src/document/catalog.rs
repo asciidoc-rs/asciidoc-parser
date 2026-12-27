@@ -62,8 +62,8 @@ pub struct Catalog {
     /// Asciidoctor's `catalog[:links]`.
     pub(crate) links: Vec<String>,
 
-    /// AsciiDoc files that were included into this document, keyed by the
-    /// include target relative to the outermost document with its AsciiDoc
+    /// AsciiDoc files that were included into this document, at any depth,
+    /// keyed by the path relative to the outermost document with its AsciiDoc
     /// extension removed (e.g. `other-chapters` for
     /// `include::other-chapters.adoc[]`). The value records whether the file
     /// was ever included *in full*: `true` when at least one include merged the
@@ -451,8 +451,8 @@ impl Catalog {
     /// Records that the AsciiDoc file named by `key` was included into this
     /// document.
     ///
-    /// `key` is the include target relative to the outermost document, with its
-    /// AsciiDoc extension removed (e.g. `other-chapters`). `full` is `true`
+    /// `key` is the path of the file relative to the outermost document, with
+    /// its AsciiDoc extension removed (e.g. `other-chapters`). `full` is `true`
     /// when the entire file was included and `false` when only a
     /// `lines`/`tag(s)` selection of it was.
     ///
@@ -466,8 +466,8 @@ impl Catalog {
             .or_insert(full);
     }
 
-    /// Returns `true` if the file named by `key` (an include target relative to
-    /// the outermost document, without its AsciiDoc extension) was included
+    /// Returns `true` if the file named by `key` (its path relative to the
+    /// outermost document, without its AsciiDoc extension) was included
     /// into this document *in full* — i.e. at least one `include::`
     /// directive merged the whole file, rather than only a `lines`/`tag(s)`
     /// portion of it.
@@ -478,8 +478,8 @@ impl Catalog {
         self.includes.get(key).copied().unwrap_or(false)
     }
 
-    /// Returns `true` if the file named by `key` (an include target relative to
-    /// the outermost document, without its AsciiDoc extension) was included
+    /// Returns `true` if the file named by `key` (its path relative to the
+    /// outermost document, without its AsciiDoc extension) was included
     /// into this document, whether in full or only partially.
     pub fn was_included(&self, key: &str) -> bool {
         self.includes.contains_key(key)

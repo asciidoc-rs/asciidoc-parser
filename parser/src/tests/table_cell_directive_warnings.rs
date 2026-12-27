@@ -139,3 +139,84 @@ fn substitution_warning_in_preprocessed_cell_has_document_origin_issue_1441() {
         [Some(SourceLine::new(None, 9))]
     );
 }
+
+fn is_include_not_found(warning: &WarningKind) -> bool {
+    matches!(warning, WarningKind::IncludeFileNotFound { target } if target == "missing.adoc")
+}
+
+/// An unresolved include in a file the cell included names that file and the
+/// line of the directive in it, however deep the file is included and whether
+/// or not the cell is nested in another preprocessed cell (issue #1875).
+#[test]
+fn unresolved_include_in_cell_included_content_names_the_file_issue_1875() {
+    for source in [
+        "text\n\n|===\na|include::cell.adoc[]\n|===",
+        "text\n\n|===\na|include::outer.adoc[]\n|===",
+        "text\n\n|===\na|include::nested.adoc[]\n|===",
+        "include::table.adoc[]",
+    ] {
+        let handler = InlineFileHandler::from_pairs([
+            ("cell.adoc", "one\n\ntwo\n\ninclude::missing.adoc[]\n"),
+            ("outer.adoc", "outer\n\ninclude::cell.adoc[]\n"),
+            ("nested.adoc", "!===\na!include::cell.adoc[]\n!===\n"),
+            ("table.adoc", "|===\na|include::cell.adoc[]\n|===\n"),
+        ]);
+
+        let doc = Parser::default()
+            .with_safe_mode(SafeMode::Server)
+            .with_include_file_handler(handler)
+            .parse(source);
+
+        assert_eq!(
+            origins_of(&doc, is_include_not_found),
+            [Some(SourceLine::new_included(
+                Some("cell.adoc".to_owned()),
+                5
+            ))],
+            "{source}"
+        );
+    }
+}
+
+/// An unresolved include on the cell's own line needs no origin: the warning's
+/// location is that line.
+#[test]
+fn unresolved_include_in_cell_itself_is_located_by_its_span() {
+    let doc = Parser::default()
+        .with_safe_mode(SafeMode::Server)
+        .parse("text\n\n|===\na|include::missing.adoc[]\n|===");
+
+    let locations: Vec<_> = doc
+        .warnings()
+        .filter(|w| is_include_not_found(&w.kind))
+        .map(|w| (w.location.line(), w.origin.clone()))
+        .collect();
+
+    assert_eq!(locations, [(4, None)]);
+}
+
+/// An encoding warning is located at the included content, and at the cell if
+/// there is none.
+#[test]
+fn encoding_warning_in_cell_is_located_at_the_included_content() {
+    for (content, origin) in [
+        (
+            "text",
+            Some(SourceLine::new_included(Some("inc.adoc".to_owned()), 1)),
+        ),
+        ("", None),
+    ] {
+        let doc = Parser::default()
+            .with_safe_mode(SafeMode::Server)
+            .with_include_file_handler(InlineFileHandler::from_pairs([("inc.adoc", content)]))
+            .parse("|===\na|include::inc.adoc[encoding=iso-8859-1]\n\nmore\n|===");
+
+        assert_eq!(
+            origins_of(&doc, |kind| matches!(
+                kind,
+                WarningKind::NonUtf8IncludeEncoding { .. }
+            )),
+            [origin]
+        );
+    }
+}
