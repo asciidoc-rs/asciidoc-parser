@@ -265,44 +265,42 @@ impl<'src> Header<'src> {
                 // comes from an attribute reference (see
                 // `Author::parse_from_entry`).
                 //
-                // An entry in the header of an AsciiDoc table cell that the
-                // cell's lock on an inherited `author` is about to reject (see
-                // `Parser::set_attribute_from_header`) names no author, so no
-                // name part follows from it either.
-                if stored_name == "author" && !parser.locked_attribute_names.contains("author") {
-                    // An entry that unsets `author`, or sets it to nothing,
-                    // takes the place of the entry above it all the same: it
-                    // names no author.
-                    author_entry = None;
+                // It is parsed before the entry is stored, since a reference to
+                // `{author}` in it reads the value that the entry replaces.
+                let mut named_author: Option<AuthorEntry> = None;
 
-                    if let Some(raw) = attr.item.joined_raw_value()
-                        && let Some(text) = &author_text
-                        && let Some(author) = Author::parse_from_entry(&raw, text, parser)
-                    {
-                        // The reconstructed name replaces the stored `author`
-                        // value when the value was partitioned rather than
-                        // kept verbatim. This condenses repeated interior
-                        // whitespace and turns the underscores that join a
-                        // compound name into spaces, matching Asciidoctor. A
-                        // resolved whole-value `pass:[…]` macro is
-                        // partitioned from its substituted value, so the
-                        // reconstructed name (the rendered markup with
-                        // name-joiner underscores turned to spaces) replaces
-                        // the stored value. The exception is a value that
-                        // carries an inline email (`<…>`): the rebuilt name
-                        // would lack it, so such a value keeps the substituted
-                        // entry value.
-                        let rebuilds_value = is_attribute_entry_pass_macro(&raw)
-                            || !raw.contains('<')
-                            || author.email().is_none();
+                if stored_name == "author"
+                    && let Some(raw) = attr.item.joined_raw_value()
+                    && let Some(text) = &author_text
+                    && let Some(author) = Author::parse_from_entry(&raw, text, parser)
+                {
+                    // The reconstructed name replaces the stored `author`
+                    // value when the value was partitioned rather than
+                    // kept verbatim. This condenses repeated interior
+                    // whitespace and turns the underscores that join a
+                    // compound name into spaces, matching Asciidoctor. A
+                    // resolved whole-value `pass:[…]` macro is
+                    // partitioned from its substituted value, so the
+                    // reconstructed name (the rendered markup with
+                    // name-joiner underscores turned to spaces) replaces
+                    // the stored value. The exception is a value that
+                    // carries an inline email (`<…>`): the rebuilt name
+                    // would lack it, so such a value keeps the substituted
+                    // entry value.
+                    let rebuilds_value = is_attribute_entry_pass_macro(&raw)
+                        || !raw.contains('<')
+                        || author.email().is_none();
 
-                        author_entry = Some(AuthorEntry {
-                            author,
-                            value: text.value().to_owned(),
-                            rebuilds_value,
-                            email_superseded: false,
-                        });
-                    }
+                    named_author = Some(AuthorEntry {
+                        author,
+                        value: text.value().to_owned(),
+                        rebuilds_value,
+                        // An email that the API set and locked outranks
+                        // one in the entry, as it does one on the author
+                        // line.
+                        email_superseded: parser.attribute_is_locked("email")
+                            && parser.is_attribute_set("email"),
+                    });
                 } else if stored_name == "email"
                     && let Some(entry) = author_entry.as_mut()
                 {
@@ -312,6 +310,16 @@ impl<'src> Header<'src> {
                 }
 
                 let stored = parser.set_attribute_from_header(&attr.item, &mut warnings);
+
+                // An entry that is rejected, because the API or (in an AsciiDoc
+                // table cell) the enclosing document has locked `author`, names
+                // no author, so no name part follows from it either. One that
+                // unsets `author`, or sets it to nothing, names no author
+                // either, but takes the place of the entry above it all the
+                // same.
+                if stored && stored_name == "author" {
+                    author_entry = named_author;
+                }
 
                 if stored {
                     // The attribute may hold less than the entry says (see
@@ -1786,9 +1794,9 @@ struct AuthorEntry {
     /// loop).
     rebuilds_value: bool,
 
-    /// Whether an `:email:` entry below the `:author:` entry has taken over
-    /// the `email` attribute from the email in the entry's own value (as in
-    /// `:author: Jane Doe <jane@example.com>`).
+    /// Whether an `:email:` entry below the `:author:` entry, or a value that
+    /// the API locked, has taken over the `email` attribute from the email in
+    /// the entry's own value (as in `:author: Jane Doe <jane@example.com>`).
     email_superseded: bool,
 }
 
@@ -1813,7 +1821,7 @@ struct AuthorValue {
     name: String,
     raw_name: String,
 
-    /// Whether no `:email:` entry replaces the email.
+    /// Whether no `:email:` entry or value from the API replaces the email.
     gives_email: bool,
 }
 
@@ -7779,6 +7787,73 @@ mod tests {
         assert_eq!(
             author_report(parser, ""),
             "1|Jane Doe|Jane|{middlename}|Doe|ZZ|Jane Doe"
+        );
+    }
+
+    #[test]
+    fn an_author_locked_through_the_api_outranks_an_author_entry() {
+        // Issue #1866. Each expectation is Asciidoctor's.
+        for (author, header, expected) in [
+            (
+                "X Y",
+                "= T\n:author: C D\n\n",
+                "1|X Y|X|{middlename}|Y|XY|X Y",
+            ),
+            (
+                "X Y",
+                "= T\n:author: Jane <j@x.org>\n\n",
+                "1|X Y|X|{middlename}|Y|XY|X Y",
+            ),
+            ("X Y", "= T\n:!author:\n\n", "1|X Y|X|{middlename}|Y|XY|X Y"),
+            ("X Y", ":author: C D\n\n", "1|X Y|X|{middlename}|Y|XY|X Y"),
+            (
+                "",
+                "= T\n:author: C D\n\n",
+                "0||{firstname}|{middlename}|{lastname}|{authorinitials}|{authors}",
+            ),
+        ] {
+            let parser = Parser::default().with_intrinsic_attribute(
+                "author",
+                author,
+                ModificationContext::ApiOnly,
+            );
+
+            assert_eq!(
+                author_report(parser, header),
+                expected,
+                "{author:?} {header:?}"
+            );
+        }
+
+        let doc = Parser::default()
+            .with_intrinsic_attribute("author", "X Y", ModificationContext::ApiOnly)
+            .parse("= T\n:author: Jane <j@x.org>");
+
+        assert_eq!(doc.authors().len(), 1);
+        assert_eq!(doc.authors()[0].name(), "X Y");
+        assert_eq!(doc.authors()[0].email(), None);
+        assert_eq!(doc.attribute_value("email"), InterpretedValue::Unset);
+
+        assert_eq!(
+            doc.warnings().next().unwrap().kind,
+            WarningKind::AttributeValueIsLocked {
+                name: "author".to_owned()
+            }
+        );
+    }
+
+    #[test]
+    fn an_email_locked_through_the_api_outranks_one_in_an_author_entry() {
+        let doc = Parser::default()
+            .with_intrinsic_attribute("email", "api@example.org", ModificationContext::ApiOnly)
+            .parse("= T\n:author: Jane Doe <jane@example.org>");
+
+        assert_eq!(doc.authors()[0].name(), "Jane Doe");
+        assert_eq!(doc.authors()[0].email(), Some("api@example.org"));
+
+        assert_eq!(
+            doc.attribute_value("email"),
+            InterpretedValue::Value("api@example.org")
         );
     }
 

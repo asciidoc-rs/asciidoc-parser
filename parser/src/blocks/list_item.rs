@@ -249,20 +249,7 @@ impl<'src> ListItem<'src> {
         let mut continuation_survives_folded_text = false;
 
         let mut next = if let Some(simple_block_mi) = simple_block_for_list_item {
-            // If the principal text is present but renders empty (e.g. from an
-            // `{empty}` attribute reference), the node for the principal text
-            // is dropped from the parse tree rather than emitted as
-            // an empty child block. We record that it was present,
-            // however: the item still has an (empty) principal text
-            // distinct from a list item that carries no principal
-            // text at all. A renderer uses this to emit the empty
-            // principal paragraph ahead of any continuation-attached blocks,
-            // matching Asciidoctor (whose `text?` is true with `text` empty).
-            if simple_block_mi.item.content().is_empty() {
-                has_empty_principal_text = true;
-            } else {
-                blocks.push(Block::Simple(simple_block_mi.item));
-            }
+            has_empty_principal_text = push_principal_text(simple_block_mi.item, &mut blocks);
 
             // Asciidoctor reads the lines below a description-list item's own
             // text as a block of their own, so a line there that starts a block
@@ -380,7 +367,8 @@ impl<'src> ListItem<'src> {
                             parser,
                             warnings,
                         );
-                        blocks.push(Block::Simple(simple_block_mi.item));
+                        has_empty_principal_text =
+                            push_principal_text(simple_block_mi.item, &mut blocks);
                         simple_block_mi.after
                     } else {
                         below
@@ -401,7 +389,8 @@ impl<'src> ListItem<'src> {
                 if let Some(simple_block_mi) =
                     SimpleBlock::parse_for_definition_list(&next_line_metadata, parser)
                 {
-                    blocks.push(Block::Simple(simple_block_mi.item));
+                    has_empty_principal_text =
+                        push_principal_text(simple_block_mi.item, &mut blocks);
                     simple_block_mi.after
                 } else {
                     marker_mi.after
@@ -476,6 +465,11 @@ impl<'src> ListItem<'src> {
             if next.is_empty() || std::mem::take(&mut ends_at_leading_metadata) {
                 break;
             }
+
+            // How many blocks this item has read so far. Principal text that
+            // renders empty (e.g. `{empty}`) is not kept in `blocks`, but it is
+            // content all the same.
+            let blocks_read = blocks.len() + usize::from(has_empty_principal_text);
 
             let after_kept_blank_line = keeps_blank_separated_metadata;
             keeps_blank_separated_metadata = false;
@@ -572,12 +566,10 @@ impl<'src> ListItem<'src> {
                 // Existing content is required so the phantom line-end after an
                 // empty description-list term — not a real blank line — still
                 // lets that term's own metadata-prefixed nested list attach.
-                // Principal text that renders empty (e.g. `{empty}`) is not
-                // kept in `blocks`, but it is content all the same.
                 //
                 // A list continuation makes no difference: one that is still
                 // active here is above two or more blank lines, which end it.
-                if !blocks.is_empty() || has_empty_principal_text || has_attribute_line_as_text {
+                if blocks_read > 0 || has_attribute_line_as_text {
                     // A callout list is not one of the list types that nest
                     // after a blank line (Asciidoctor's
                     // `NESTABLE_LIST_CONTEXTS`), so one that begins below the
@@ -649,8 +641,7 @@ impl<'src> ListItem<'src> {
                     next = after_blanks;
                     next_block_must_be_indented = true;
                     continue;
-                } else if blocks.is_empty() && matches!(marker, ListItemMarker::DefinedTerm { .. })
-                {
+                } else if blocks_read == 0 && matches!(marker, ListItemMarker::DefinedTerm { .. }) {
                     // An empty description-list term carries its content on the
                     // following (indented) lines, so this "blank line" is the
                     // phantom line-end after the term rather than a real
@@ -665,7 +656,7 @@ impl<'src> ListItem<'src> {
                     next_block_must_be_indented = true;
                     continue;
                 } else if after_blanks.take_normalized_line().item.data() == "+"
-                    && (blocks.len() <= 1 || next.byte_offset() == blank_offset_literal_run_end)
+                    && (blocks_read <= 1 || next.byte_offset() == blank_offset_literal_run_end)
                 {
                     // A list continuation follows the blank lines, and this
                     // item has only principal text or ends in a literal
@@ -805,8 +796,7 @@ impl<'src> ListItem<'src> {
                 let reads_on_for_text = matches!(
                     list_markers_including_peer.first(),
                     Some(ListItemMarker::DefinedTerm { .. })
-                ) && blocks.is_empty()
-                    && !has_empty_principal_text;
+                ) && blocks_read == 0;
 
                 if !reads_on_for_text
                     && let Some(blank_line) = blank_line_directly_above(below, attribute_line)
@@ -899,7 +889,7 @@ impl<'src> ListItem<'src> {
                     && !after_kept_blank_line
                     && !after_attached_block
                     && !restarts_nested_list
-                    && !blocks.is_empty()
+                    && blocks_read > 0
                     && (metadata.item.title.is_some()
                         || metadata.item.attrlist.is_some()
                         || metadata.item.anchor.is_some())
@@ -1463,6 +1453,26 @@ impl<'src> ListItem<'src> {
     pub fn has_empty_principal_text(&self) -> bool {
         self.has_empty_principal_text
     }
+}
+
+/// Adds `text`, the principal text of a list item, to the item's `blocks`,
+/// unless it renders empty (e.g. from an `{empty}` attribute reference).
+/// Returns whether it does.
+///
+/// The node for such a text is dropped from the parse tree rather than emitted
+/// as an empty child block. The caller records that it was present, however:
+/// the item still has an (empty) principal text, distinct from a list item that
+/// carries no principal text at all. A renderer uses this to emit the empty
+/// principal paragraph ahead of any continuation-attached blocks, matching
+/// Asciidoctor (whose `text?` is true with `text` empty).
+fn push_principal_text<'src>(text: SimpleBlock<'src>, blocks: &mut Vec<Block<'src>>) -> bool {
+    let is_empty = text.content().is_empty();
+
+    if !is_empty {
+        blocks.push(Block::Simple(text));
+    }
+
+    is_empty
 }
 
 /// Reports whether `after`, where parsing resumes after `block`, begins on the

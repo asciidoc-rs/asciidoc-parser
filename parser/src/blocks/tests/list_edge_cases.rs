@@ -562,6 +562,82 @@ mod empty_description_text {
         assert_eq!(items[0].child_blocks().count(), 0);
         assert!(!items[1].has_empty_principal_text());
     }
+
+    /// Asserts that the first item of the list that begins `source` records an
+    /// empty text, and returns the text of each of its child blocks.
+    fn blocks_below_empty_text(source: &str) -> Vec<String> {
+        let doc = Parser::default().parse(source);
+
+        let list = doc
+            .child_blocks()
+            .find(|block| matches!(block, Block::List(_)))
+            .unwrap();
+
+        let item = list.child_blocks().next().unwrap().as_list_item().unwrap();
+        assert!(item.has_empty_principal_text(), "{source}");
+
+        item.child_blocks()
+            .map(|block| block.rendered_content().unwrap_or_default().to_owned())
+            .collect()
+    }
+
+    #[test]
+    fn records_empty_text_below_the_term() {
+        // Issue #1864. Asciidoctor gives `<dd><p></p></dd>` for each of these.
+        for source in [
+            "t::\n{empty}\n",
+            "t::\n\n{empty}\n",
+            "t::\n  {empty}\n",
+            "t::\n// comment\n{empty}\n",
+            "t::\npass:[]\n",
+            ":e:\n\nt::\n{e}\n",
+            // A block attribute line that stands in for the text.
+            "t::\n\n\n[.r]\n{empty}\n",
+        ] {
+            assert!(blocks_below_empty_text(source).is_empty(), "{source}");
+        }
+    }
+
+    #[test]
+    fn keeps_a_block_attached_below_the_text() {
+        assert_eq!(blocks_below_empty_text("t::\n{empty}\n+\npara\n"), ["para"]);
+
+        // An attached paragraph is not the item's text, even if it is empty
+        // too.
+        assert_eq!(blocks_below_empty_text("t::\n{empty}\n+\n{empty}\n"), [""]);
+    }
+
+    #[test]
+    fn an_empty_attached_paragraph_is_not_the_text() {
+        let doc = Parser::default().parse("t::\n+\n{empty}\n");
+        let list = doc.child_blocks().next().unwrap();
+        let item = list.child_blocks().next().unwrap().as_list_item().unwrap();
+
+        assert!(!item.has_empty_principal_text());
+        assert_eq!(item.child_blocks().count(), 1);
+    }
+
+    #[test]
+    fn is_text_to_the_lines_below_it() {
+        // A text that renders empty makes no difference to how the lines below
+        // it are read.
+        for (source, expected) in [
+            (
+                "a::\n{empty}\n\n* x\n",
+                "list(list_item(list(list_item(paragraph(x)))))",
+            ),
+            (
+                "* a\nb::\n{empty}\n\n* c\n",
+                "list(list_item(paragraph(a) list(list_item())) list_item(paragraph(c)))",
+            ),
+            (
+                "* a\n** {empty}\n*** c\n\n+\npara\n",
+                "list(list_item(paragraph(a) list(list_item(list(list_item(paragraph(c))) paragraph(para)))))",
+            ),
+        ] {
+            super::check(source, expected);
+        }
+    }
 }
 
 /// Block metadata read into an item of an unordered or ordered list, with no
