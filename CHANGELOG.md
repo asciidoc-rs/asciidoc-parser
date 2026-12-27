@@ -9,6 +9,18 @@ As of January 2026 and until the 1.0.0 version is released, I will only make min
 
 From 1.0.0 on, see the "Stability and versioning" section of the [README](README.md#stability-and-versioning) for what the semver guarantee covers (the Rust API) and what it does not (parse output, warnings, resource-limit defaults and text formats), and for the MSRV policy.
 
+## [0.36.0](https://github.com/asciidoc-rs/asciidoc-parser/compare/v0.35.1...v0.36.0)
+_27 December 2026_
+
+### Added
+
+* [**breaking**] Bump MSRV to 1.97.0 ([#1861](https://github.com/asciidoc-rs/asciidoc-parser/pull/1861))
+* Let an include handler report that a file is too large ([#1859](https://github.com/asciidoc-rs/asciidoc-parser/pull/1859))
+
+### Fixed
+
+* Report the right expected level for a skipped section level ([#1857](https://github.com/asciidoc-rs/asciidoc-parser/pull/1857))
+
 ## [0.35.1](https://github.com/asciidoc-rs/asciidoc-parser/compare/v0.35.0...v0.35.1)
 _25 December 2026_
 
