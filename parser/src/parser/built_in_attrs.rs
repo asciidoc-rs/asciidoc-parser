@@ -525,6 +525,11 @@ fn build_built_in_attrs() -> HashMap<String, AttributeValue> {
     attrs.insert("attribute-undefined".to_owned(), set(Anywhere, "drop-line"));
 
     // ### Localization and numbering attributes
+    //
+    // `last-update-label`, `toc-title`, `untitled-label` and `version-label`
+    // are "Header Only" in the reference page's tables, which says that a later
+    // assignment has no effect. Asciidoctor accepts one in the body all the
+    // same; this crate deliberately follows the documentation (#1863).
     attrs.insert("appendix-caption".to_owned(), set(Anywhere, "Appendix"));
     attrs.insert("appendix-refsig".to_owned(), set(Anywhere, "Appendix"));
     attrs.insert("caution-caption".to_owned(), set(Anywhere, "Caution"));

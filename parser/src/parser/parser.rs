@@ -4677,7 +4677,7 @@ impl Parser {
     /// ([`ApiOrHeader`](ModificationContext::ApiOrHeader)) cannot be assigned
     /// from the body, yet a counter *may* advance it (matching Asciidoctor,
     /// where `{counter:outfilesuffix}` moves it while it is not API-locked).
-    fn attribute_is_locked(&self, name: &str) -> bool {
+    pub(crate) fn attribute_is_locked(&self, name: &str) -> bool {
         self.effective_attribute_for_write(name)
             .is_some_and(|a| a.modification_context == ModificationContext::ApiOnly)
     }

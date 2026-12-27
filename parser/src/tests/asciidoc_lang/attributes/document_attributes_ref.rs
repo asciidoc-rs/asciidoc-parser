@@ -782,6 +782,37 @@ _Book doctype only_.
     }
 }
 
+/// The table above marks four labels that are set by default as "Header Only",
+/// so an assignment in the body has no effect. Asciidoctor doesn't enforce
+/// that, and accepts one; following the documentation is deliberate (#1863).
+#[test]
+fn header_only_labels_cannot_be_changed_in_the_body() {
+    for (name, default) in [
+        ("last-update-label", "Last updated"),
+        ("toc-title", "Table of Contents"),
+        ("untitled-label", "Untitled"),
+        ("version-label", "Version"),
+    ] {
+        for entry in [format!(":{name}: New"), format!(":!{name}:")] {
+            let doc = Parser::default().parse(&format!("= T\n\n{entry}\n\n{{{name}}}"));
+
+            assert_eq!(rendered_paragraphs(&doc), [default], "{entry}");
+
+            assert_eq!(
+                doc.warnings().next().unwrap().kind,
+                crate::warnings::WarningKind::AttributeValueIsLocked {
+                    name: name.to_owned()
+                },
+                "{entry}"
+            );
+        }
+
+        let doc = Parser::default().parse(&format!("= T\n:{name}: New\n\n{{{name}}}"));
+        assert_eq!(rendered_paragraphs(&doc), ["New"], "{name}");
+        assert_eq!(doc.warnings().count(), 0, "{name}");
+    }
+}
+
 non_normative!(
     r#"
 == Document metadata attributes
