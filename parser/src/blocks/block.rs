@@ -1,3 +1,7 @@
+use std::sync::LazyLock;
+
+use regex::Regex;
+
 use crate::{
     HasSpan, Parser, Span,
     attributes::{Attrlist, ElementAttribute},
@@ -8,7 +12,7 @@ use crate::{
         is_built_in_context,
         media::TargetResolution,
         metadata::{AnchorReftext, BlockMetadata, MetadataContext},
-        simple::is_comment_line,
+        simple::{is_comment_line, starts_new_block},
         starts_with_admonition_label,
     },
     content::{Content, SubstitutionGroup, apply_reftext_subs},
@@ -512,6 +516,32 @@ impl<'src> Block<'src> {
                 }),
                 warnings,
             };
+        }
+
+        // Asciidoctor tries the block macros on the first line of any block but
+        // a delimited one or a verbatim paragraph (the `verse` style is
+        // verbatim too), and before it applies a paragraph style. A line that
+        // has the form of a block macro is never a delimiter.
+        if !is_verbatim_paragraph
+            && metadata.attrlist.as_ref().and_then(|a| a.block_style()) != Some("verse")
+        {
+            // A paragraph reads past the comment lines above its text.
+            let mut start = metadata.block_start;
+            let mut line = start.take_normalized_line();
+            while is_comment_line(line.item.data()) {
+                start = line.after;
+                line = start.take_normalized_line();
+            }
+
+            // It ends above a line that might start another kind of block,
+            // though. That line is then parsed, and diagnosed, on its own.
+            if let Some(warning) = unknown_block_macro_warning(line.item)
+                && (start == metadata.block_start
+                    || (parent_list_markers.is_some() && !is_continuation)
+                    || !starts_new_block(start, parser, parent_list_markers))
+            {
+                warnings.push(warning);
+            }
         }
 
         // A style is applied to a paragraph only once Asciidoctor has ruled out
@@ -1706,6 +1736,50 @@ fn starts_break_macro_or_list(
     is_macro
 }
 
+/// Matches a line that has the form of a block macro, whatever its name. This
+/// is Asciidoctor's `CustomBlockMacroRx`.
+static BLOCK_MACRO: LazyLock<Regex> = LazyLock::new(|| {
+    #[allow(clippy::unwrap_used)]
+    Regex::new(
+        r"(?x)
+            ^(\w[\w-]*)          # Capture group 1: the macro name
+            ::
+            (|\S|\S.*?\S)       # Capture group 2: the target, which may be empty
+            \[.*\]$              # The attribute list
+        ",
+    )
+    .unwrap()
+});
+
+/// Diagnoses a `line` that has the form of a block macro but is not one that
+/// Asciidoctor recognizes without an extension: `image`, `video`, or `audio`
+/// with a target, or `toc` without one.
+///
+/// The caller must know that a block can start at `line`.
+pub(crate) fn unknown_block_macro_warning(line: Span<'_>) -> Option<Warning<'_>> {
+    // Few lines pass this cheap test, which spares the rest the regex.
+    if !line.ends_with(']') || !line.contains("::") {
+        return None;
+    }
+
+    let (_, [name, target]) = BLOCK_MACRO.captures(line.data())?.extract();
+
+    let is_known = match name {
+        "image" | "video" | "audio" => !target.is_empty(),
+        "toc" => target.is_empty(),
+        _ => false,
+    };
+
+    (!is_known).then(|| {
+        Warning::new(
+            line,
+            WarningKind::UnknownBlockMacro {
+                name: name.to_owned(),
+            },
+        )
+    })
+}
+
 /// The five admonition labels (`NOTE`, `TIP`, …). A style naming one of these
 /// is always recognized: it turns the block into an admonition.
 const ADMONITION_STYLES: &[&str] = &["NOTE", "TIP", "IMPORTANT", "WARNING", "CAUTION"];
@@ -1868,6 +1942,131 @@ mod tests {
 
             assert_eq!(blocks.len(), 3);
             assert_eq!(blocks.capacity(), blocks.len());
+        }
+    }
+
+    mod unknown_block_macro {
+        use crate::{Parser, warnings::WarningSeverity};
+
+        /// Checks the warnings of a parse of `input`: each must report an
+        /// unknown block macro, at the given line and with the given name.
+        #[track_caller]
+        fn assert_unknown(input: &str, expected: &[(usize, &str)]) {
+            let doc = Parser::default().parse(input);
+
+            let actual: Vec<_> = doc
+                .warnings()
+                .map(|w| (w.severity, w.location.line(), w.kind.to_string()))
+                .collect();
+
+            let expected: Vec<_> = expected
+                .iter()
+                .map(|(line, name)| {
+                    (
+                        WarningSeverity::Debug,
+                        *line,
+                        format!("unknown name for block macro: {name}"),
+                    )
+                })
+                .collect();
+
+            assert_eq!(actual, expected, "{input:?}");
+        }
+
+        #[test]
+        fn is_reported_with_any_target() {
+            assert_unknown("foo::bar[]", &[(1, "foo")]);
+            assert_unknown("foo::[]", &[(1, "foo")]);
+            assert_unknown("foo::a b[x]", &[(1, "foo")]);
+            assert_unknown("foo::[a]b[c]", &[(1, "foo")]);
+            assert_unknown("a-b::c[]", &[(1, "a-b")]);
+            assert_unknown("1foo::bar[]", &[(1, "1foo")]);
+            assert_unknown("\u{e9}a::bar[]", &[(1, "\u{e9}a")]);
+        }
+
+        #[test]
+        fn known_name_is_reported_only_with_the_wrong_target() {
+            assert_unknown(
+                "image::a.png[]\n\nvideo::a.mp4[]\n\naudio::a.mp3[]\n\ntoc::[]",
+                &[],
+            );
+            assert_unknown(
+                "image::[]\n\nvideo::[]\n\naudio::[]\n\ntoc::a[]",
+                &[(1, "image"), (3, "video"), (5, "audio"), (7, "toc")],
+            );
+        }
+
+        #[test]
+        fn is_reported_once_below_a_comment() {
+            assert_unknown("a\n\n// c\nfoo::bar[]", &[(4, "foo")]);
+            assert_unknown("a\n\n// c\nimage::[]", &[(4, "image")]);
+            assert_unknown("a\n\n// c\ntoc::x[]", &[(4, "toc")]);
+            assert_unknown("a\n\n// c\na::b:: c[x]", &[(4, "a")]);
+            assert_unknown("* a\n+\n// c\nimage::[]", &[(4, "image")]);
+            assert_unknown("a:: b\n\n// c\nimage::[]", &[(4, "image")]);
+        }
+
+        #[test]
+        fn is_located_in_a_markdown_blockquote() {
+            assert_unknown("> text\n>\n> foo::bar[]", &[(3, "foo")]);
+            assert_unknown("> a\n>\n// c\n> > b\n> >\n> > foo::bar[]", &[(6, "foo")]);
+        }
+
+        #[test]
+        fn other_lines_are_not_reported() {
+            assert_unknown("text\nfoo::bar[]", &[]);
+            assert_unknown("foo::bar[", &[]);
+            assert_unknown("foo::a [x]", &[]);
+            assert_unknown(" foo::bar[]", &[]);
+            assert_unknown("//foo::bar[]", &[]);
+            assert_unknown("NOTE: foo::bar[]", &[]);
+            assert_unknown("* foo::bar[]", &[]);
+            assert_unknown("* a\nfoo::bar[]", &[]);
+            assert_unknown("foo:: a[]", &[]);
+        }
+
+        #[test]
+        fn is_reported_in_a_list_item() {
+            assert_unknown("* a\n+\nfoo::bar[]", &[(3, "foo")]);
+            assert_unknown("* a\n+\n// c\nfoo::bar[]", &[(4, "foo")]);
+            assert_unknown("a::\n+\nfoo::bar[]", &[(3, "foo")]);
+        }
+
+        #[test]
+        fn is_reported_directly_below_description_text() {
+            // Asciidoctor tries the block macros on this line, but not on one
+            // that stands in for the text of the term.
+            assert_unknown("a:: b\nfoo::bar[]", &[(2, "foo")]);
+            assert_unknown("a:: b\n// c\nfoo::bar[]", &[(3, "foo")]);
+            assert_unknown("a:: b\nc\nfoo::bar[]", &[]);
+            assert_unknown("a:: b\n\nfoo::bar[]", &[(3, "foo")]);
+            assert_unknown("a::\nfoo::bar[]", &[]);
+        }
+
+        #[test]
+        fn is_reported_below_block_metadata() {
+            assert_unknown(".Title\n[#id]\nfoo::bar[]", &[(3, "foo")]);
+            assert_unknown("[NOTE]\nfoo::bar[]", &[(2, "foo")]);
+            assert_unknown("[NOTE]\n// c\nfoo::bar[]", &[(3, "foo")]);
+            assert_unknown("[quote]\nfoo::bar[]", &[(2, "foo")]);
+        }
+
+        #[test]
+        fn is_not_reported_in_verbatim_text() {
+            for style in ["verse", "listing", "literal", "source"] {
+                assert_unknown(&format!("[{style}]\nfoo::bar[]"), &[]);
+            }
+
+            assert_unknown("----\nfoo::bar[]\n----", &[]);
+            assert_unknown("[verse]\n____\nfoo::bar[]\n____", &[]);
+        }
+
+        #[test]
+        fn is_reported_once_in_a_container() {
+            assert_unknown("====\nfoo::bar[]\n====", &[(2, "foo")]);
+            assert_unknown("[NOTE]\n====\nfoo::bar[]\n====", &[(3, "foo")]);
+            assert_unknown("== S\n\nfoo::bar[]", &[(3, "foo")]);
+            assert_unknown("|===\n|foo::a[]\na|foo::bar[]\n|===", &[(3, "foo")]);
         }
     }
 

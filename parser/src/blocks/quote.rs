@@ -560,12 +560,10 @@ impl<'src> QuoteBlock<'src> {
         // Warnings from the owned parse reference spans in that owned
         // source, so they cannot be returned to the caller as
         // `Warning<'src>`. Their [`WarningKind`]s (which carry no
-        // borrowed data) are collected instead and re-anchored at the
-        // blockquote's own source span below: the `>`-stripped body is
-        // not contiguous in the document source, so a precise location
-        // is not available anyway, but the diagnostic itself
-        // must not be lost.
-        let mut nested_warning_types: Vec<WarningKind> = vec![];
+        // borrowed data) are collected instead, with the number of the body
+        // line that each is located at, and re-anchored below at the
+        // corresponding line of the document source.
+        let mut nested_warnings: Vec<(usize, WarningKind)> = vec![];
         let owned = OwnedQuoteBlocks::new(body, |source| {
             // The blocks parse from `source`, an owned copy that does not map
             // to the document. Mark that so a footnote defined
@@ -584,7 +582,7 @@ impl<'src> QuoteBlock<'src> {
 
             parser.in_delimited_block = previously_in_delimited_block;
             parser.owned_subsource_depth -= 1;
-            nested_warning_types.extend(maw.warnings.drain(..).map(|w| w.kind));
+            nested_warnings.extend(maw.warnings.drain(..).map(|w| (w.location.line(), w.kind)));
             OwnedQuoteBlocksInner {
                 blocks: maw.item.item,
             }
@@ -595,9 +593,12 @@ impl<'src> QuoteBlock<'src> {
             .trim_remainder(after)
             .trim_trailing_whitespace();
 
-        let warnings = nested_warning_types
+        let warnings = nested_warnings
             .into_iter()
-            .map(|warning| Warning::new(source, warning))
+            .map(|(line, warning)| {
+                let location = lines.get(line - 1).copied().unwrap_or(source);
+                Warning::new(location, warning)
+            })
             .collect();
 
         Some(MatchAndWarnings {
@@ -1609,7 +1610,7 @@ mod tests {
     fn markdown_blockquote_propagates_nested_warning() {
         // A warning produced while parsing the (owned, `>`-stripped) body —
         // here an unterminated nested delimited block — is re-anchored
-        // at the blockquote's own span and surfaced to the caller,
+        // at the line it is about and surfaced to the caller,
         // rather than being dropped (or panicking a debug build).
         let mut parser = Parser::default();
         let maw = Block::parse(crate::Span::new("> ____\n> unclosed"), &mut parser);
@@ -1621,8 +1622,10 @@ mod tests {
             WarningKind::UnterminatedDelimitedBlock
         );
 
-        // The warning is anchored at the blockquote's source span.
-        assert_eq!(maw.warnings.first().unwrap().location, block.span());
+        // The warning is anchored at the line's text in the document source.
+        let location = maw.warnings.first().unwrap().location;
+        assert_eq!(location.data(), "____");
+        assert_eq!((location.line(), location.col()), (1, 3));
     }
 
     #[test]

@@ -44,6 +44,20 @@ fn conditional_warning_in_cell_included_content_keeps_its_origin() {
     );
 }
 
+#[test]
+fn dropped_include_in_cell_is_located_at_its_own_line() {
+    let doc = Parser::default()
+        .with_safe_mode(SafeMode::Server)
+        .parse("text\n\n|===\n|a\n\na|include::missing.adoc[opts=optional]\n|===");
+
+    let origins = origins_of(
+        &doc,
+        |kind| matches!(kind, WarningKind::OptionalIncludeFileNotFound { target, .. } if target == "missing.adoc"),
+    );
+
+    assert_eq!(origins, [Some(SourceLine::new(None, 6))]);
+}
+
 /// The warnings of a parse that matches `kind`, with each one's origin.
 fn origins_of(
     doc: &crate::Document,

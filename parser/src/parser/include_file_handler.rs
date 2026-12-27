@@ -313,6 +313,13 @@ pub enum IncludeResolution {
     /// Asciidoctor takes it for a URI, so the parser replaces the directive
     /// with a link to the target.
     ///
+    /// For any reason but `TooLarge`, a directive marked
+    /// `opts=optional` is dropped instead, and the parser records a diagnostic
+    /// of [`WarningSeverity::Info`], such as
+    /// [`WarningKind::OptionalIncludeFileNotFound`].
+    ///
+    /// [`WarningSeverity::Info`]: crate::warnings::WarningSeverity::Info
+    /// [`WarningKind::OptionalIncludeFileNotFound`]: crate::warnings::WarningKind::OptionalIncludeFileNotFound
     /// [`WarningKind::IncludeFileNotFound`]: crate::warnings::WarningKind::IncludeFileNotFound
     NotFound,
 

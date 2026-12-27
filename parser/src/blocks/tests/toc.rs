@@ -73,9 +73,18 @@ fn not_a_toc_macro_becomes_paragraph() {
     // so it is not recognized as a TOC block and falls through to a paragraph.
     let mut parser = Parser::default();
 
-    let mi = crate::blocks::Block::parse(crate::Span::new("toc::foo[]"), &mut parser)
-        .unwrap_if_no_warnings()
-        .unwrap();
+    let MatchAndWarnings { item: mi, warnings } =
+        crate::blocks::Block::parse(crate::Span::new("toc::foo[]"), &mut parser);
+
+    let mi = mi.unwrap();
+
+    assert_eq!(warnings.len(), 1);
+    assert_eq!(
+        warnings[0].kind,
+        WarningKind::UnknownBlockMacro {
+            name: "toc".to_owned()
+        }
+    );
 
     assert_eq!(mi.item.raw_context().deref(), "paragraph");
 }

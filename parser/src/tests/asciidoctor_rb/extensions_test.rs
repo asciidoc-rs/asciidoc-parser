@@ -43,18 +43,19 @@
 //! Full document conversion and pluggable processors are the responsibility of
 //! downstream crates, not this parser.
 //!
-//! Every test in the file registers an extension (via `Asciidoctor::Extensions`
-//! or an `extension_registry:` / `extensions:` option) and asserts on behavior
-//! that only exists once that extension runs; there is no extension-independent
-//! parser behavior left to verify. This confirms the expectation that
-//! `extensions_test.rb` is entirely non-normative for the parser crate.
+//! Almost every test in the file registers an extension (via
+//! `Asciidoctor::Extensions` or an `extension_registry:` / `extensions:`
+//! option) and asserts on behavior that only exists once that extension runs;
+//! this confirms the expectation that those tests are non-normative for the
+//! parser crate. The exception is the message for an unknown block macro, which
+//! needs no extension.
 //!
-//! Every Ruby line is therefore reproduced verbatim in `non_normative!` blocks
-//! (grouped by the file's preamble and its four `context` blocks) so the `sdd`
-//! coverage tool accounts for the whole file without asserting behavior this
-//! crate does not model.
+//! Every other Ruby line is therefore reproduced verbatim in `non_normative!`
+//! blocks (grouped by the file's preamble and its four `context` blocks) so the
+//! `sdd` coverage tool accounts for the whole file without asserting behavior
+//! this crate does not model.
 
-use crate::tests::sdd::*;
+use crate::tests::prelude::*;
 
 track_file!("ref/asciidoctor/test/extensions_test.rb");
 
@@ -1157,6 +1158,13 @@ non_normative!(
       end
     end
 
+"#
+);
+
+#[test]
+fn should_log_debug_message_if_custom_block_macro_is_unknown() {
+    verifies!(
+        r#"
     test 'should log debug message if custom block macro is unknown' do
       input = 'unknown::[]'
       using_memory_logger Logger::Severity::DEBUG do |logger|
@@ -1166,6 +1174,31 @@ non_normative!(
       end
     end
 
+"#
+    );
+
+    let doc = Parser::default().parse("unknown::[]");
+
+    let warnings: Vec<_> = doc.warnings().collect();
+    assert_eq!(warnings.len(), 1);
+    assert_eq!(warnings[0].location.line(), 1);
+    assert_eq!(warnings[0].severity, WarningSeverity::Debug);
+    assert_eq!(
+        warnings[0].kind,
+        WarningKind::UnknownBlockMacro {
+            name: "unknown".to_owned()
+        }
+    );
+
+    assert_xpath(
+        &doc,
+        r#"/*[@class="paragraph"]/p[text()="unknown::[]"]"#,
+        1,
+    );
+}
+
+non_normative!(
+    r#"
     test 'should log debug message if custom block macro is unknown when custom block macros are registered' do
       begin
         input = 'unknown::[]'

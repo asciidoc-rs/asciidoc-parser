@@ -1253,15 +1253,22 @@ impl<'p> PreprocessorState<'p> {
         {
             // Under `drop-line` (and for an include marked
             // `opts=optional`) the directive line is removed with no
-            // replacement text. Asciidoctor logs this at INFO level;
-            // this crate has no INFO channel, so — as everywhere else
-            // `drop-line` applies — the line is dropped silently.
-            // Re-anchor the source map so the lines that follow map
-            // back to their correct original line numbers.
-            if attribute_missing == AttributeMissing::DropLine
-                || parse_attrlist(caps, self.parser).has_formal_option("optional")
-            {
-                *has_reported_file = false;
+            // replacement text, and only an info-level diagnostic is
+            // recorded, as in Asciidoctor.
+            let dropped_line_warning = if attribute_missing == AttributeMissing::DropLine {
+                Some(WarningKind::IncludeLineDroppedDueToMissingAttribute {
+                    directive: line_data.to_owned(),
+                })
+            } else if parse_attrlist(caps, self.parser).has_formal_option("optional") {
+                Some(WarningKind::OptionalIncludeDroppedDueToMissingAttribute {
+                    directive: line_data.to_owned(),
+                })
+            } else {
+                None
+            };
+
+            if let Some(warning) = dropped_line_warning {
+                self.drop_include_line(warning, file_name, source_line_number, has_reported_file);
                 return;
             }
 
@@ -1482,21 +1489,27 @@ impl<'p> PreprocessorState<'p> {
         // `IncludeResolution` is `non_exhaustive` for downstream crates,
         // within this crate a new reason must be handled here
         // deliberately — with its own warning — rather than silently
-        // collapsing into "not found". Each failure reason carries the
-        // `WarningKind` constructor (a `fn(String) -> WarningKind`) used
-        // to build its warning below, once the target is available to
-        // move in. The constructor paired with `Found` is never used.
-        fn not_found(target: String) -> WarningKind {
-            WarningKind::IncludeFileNotFound { target }
-        }
+        // collapsing into "not found". Each failure reason carries two
+        // `WarningKind` constructors, for an include that must resolve and
+        // for an optional one. One of them builds the warning below, once
+        // the target is available to move in. Those paired with `Found` are
+        // never used.
+        type FailureWarning = fn(String) -> WarningKind;
 
-        fn not_readable(target: String) -> WarningKind {
-            WarningKind::IncludeFileNotReadable { target }
-        }
+        const NOT_FOUND: (FailureWarning, FailureWarning) = (
+            |target| WarningKind::IncludeFileNotFound { target },
+            |target| WarningKind::OptionalIncludeFileNotFound { target },
+        );
 
-        fn not_decodable(target: String) -> WarningKind {
-            WarningKind::IncludeFileNotDecodable { target }
-        }
+        const NOT_READABLE: (FailureWarning, FailureWarning) = (
+            |target| WarningKind::IncludeFileNotReadable { target },
+            |target| WarningKind::OptionalIncludeFileNotReadable { target },
+        );
+
+        const NOT_DECODABLE: (FailureWarning, FailureWarning) = (
+            |target| WarningKind::IncludeFileNotDecodable { target },
+            |target| WarningKind::OptionalIncludeFileNotDecodable { target },
+        );
 
         // Asciidoctor takes any target that begins with a scheme for a URI, so
         // `example$source.adoc` in the Antora form
@@ -1511,14 +1524,14 @@ impl<'p> PreprocessorState<'p> {
             return;
         }
 
-        let (include_content, failure_warning): (_, fn(String) -> WarningKind) = match resolution {
-            IncludeResolution::Found(content) => (Some(content), not_found),
+        let (include_content, (failure_warning, optional_failure_warning)) = match resolution {
+            IncludeResolution::Found(content) => (Some(content), NOT_FOUND),
 
-            IncludeResolution::NotReadable => (None, not_readable),
+            IncludeResolution::NotReadable => (None, NOT_READABLE),
 
-            IncludeResolution::NotDecodable => (None, not_decodable),
+            IncludeResolution::NotDecodable => (None, NOT_DECODABLE),
 
-            IncludeResolution::NotFound => (None, not_found),
+            IncludeResolution::NotFound => (None, NOT_FOUND),
 
             // The handler did not read the file because it is over the size
             // limit, so refuse the include just as if it had.
@@ -1537,7 +1550,7 @@ impl<'p> PreprocessorState<'p> {
                 }
 
                 // With no limit in effect, there is none to report.
-                (None, not_readable)
+                (None, NOT_READABLE)
             }
         };
 
@@ -1789,11 +1802,14 @@ impl<'p> PreprocessorState<'p> {
             *has_reported_file = false;
         } else if attrlist.has_formal_option("optional") {
             // `opts=optional`: a target that can't be resolved is dropped
-            // silently — neither the "Unresolved directive" text nor a
-            // warning is produced (matching Asciidoctor). Nothing is
-            // emitted for this line; re-anchor the source map so the lines
-            // that follow map back to their correct original line numbers.
-            *has_reported_file = false;
+            // with no "Unresolved directive" text, and only an info-level
+            // diagnostic is recorded (matching Asciidoctor).
+            self.drop_include_line(
+                optional_failure_warning(target),
+                file_name,
+                source_line_number,
+                has_reported_file,
+            );
         } else {
             // The target could not be resolved. Replace the directive with
             // an "Unresolved directive" message and record a warning. A
@@ -2265,7 +2281,7 @@ impl<'p> PreprocessorState<'p> {
             // stray `endif` is just discarded along with the skipped region).
             if !content.is_empty() {
                 if !already_skipping {
-                    self.emit_conditional_warning(
+                    self.emit_no_output_warning(
                         WarningKind::MalformedConditionalDirective {
                             reason: "text not permitted".to_owned(),
                             directive: directive_text(keyword, target, content),
@@ -2283,7 +2299,7 @@ impl<'p> PreprocessorState<'p> {
                 }
                 Some(_) => {
                     if !already_skipping {
-                        self.emit_conditional_warning(
+                        self.emit_no_output_warning(
                             WarningKind::MismatchedConditionalDirective {
                                 directive: directive_text(keyword, target, content),
                             },
@@ -2294,7 +2310,7 @@ impl<'p> PreprocessorState<'p> {
                 }
                 None => {
                     // The stack is empty, so nothing is skipping: always warn.
-                    self.emit_conditional_warning(
+                    self.emit_no_output_warning(
                         WarningKind::UnmatchedConditionalDirective {
                             directive: directive_text(keyword, target, content),
                         },
@@ -2324,7 +2340,7 @@ impl<'p> PreprocessorState<'p> {
 
             if let Some(reason) = malformed_reason {
                 if !already_skipping {
-                    self.emit_conditional_warning(
+                    self.emit_no_output_warning(
                         WarningKind::MalformedConditionalDirective {
                             reason: reason.to_owned(),
                             directive: directive_text(keyword, target, content),
@@ -2356,7 +2372,7 @@ impl<'p> PreprocessorState<'p> {
             // Malformed: a target (attribute name) is required. Dropped, with
             // an error logged unless already skipping.
             if !already_skipping {
-                self.emit_conditional_warning(
+                self.emit_no_output_warning(
                     WarningKind::MalformedConditionalDirective {
                         reason: "missing target".to_owned(),
                         directive: directive_text(keyword, target, content),
@@ -2395,16 +2411,33 @@ impl<'p> PreprocessorState<'p> {
         }
     }
 
-    /// Record a warning for a conditional preprocessor directive.
+    /// Drops an include directive line, with nothing emitted in its place, and
+    /// records `warning` at the directive's own file and line.
+    fn drop_include_line(
+        &mut self,
+        warning: WarningKind,
+        file_name: Option<&str>,
+        source_line_number: usize,
+        has_reported_file: &mut bool,
+    ) {
+        self.emit_no_output_warning(warning, file_name, source_line_number);
+
+        // Re-anchor the source map so that the lines that follow map back to
+        // their correct original line numbers.
+        *has_reported_file = false;
+    }
+
+    /// Record a warning for a directive that produces no output.
     ///
-    /// A conditional directive produces no output of its own, so there is no
-    /// output span to resolve the warning's location against. The directive's
-    /// originating file and line are therefore recorded on the warning directly
+    /// A conditional directive, or an include directive whose line is dropped,
+    /// produces no output of its own, so there is no output span to resolve
+    /// the warning's location against. The directive's originating file and
+    /// line are therefore recorded on the warning directly
     /// (via [`DeferredWarning::origin`]); the byte-offset span is a zero-length
     /// best-effort anchor at the current output position.
     ///
     /// [`DeferredWarning::origin`]: crate::parser::DeferredWarning::origin
-    fn emit_conditional_warning(
+    fn emit_no_output_warning(
         &mut self,
         warning: WarningKind,
         file_name: Option<&str>,
@@ -4482,10 +4515,10 @@ mod tests {
     }
 
     #[test]
-    fn optional_include_dropped_silently() {
+    fn optional_include_dropped_with_info_diagnostic() {
         // `opts=optional` drops an unresolved include with no output text and
-        // no warning, while keeping the source map aligned for the
-        // lines that follow.
+        // only an info-level diagnostic, while keeping the source map aligned
+        // for the lines that follow.
         let source = "Before.\n\ninclude::missing.adoc[opts=optional]\n\nAfter.";
 
         // Handler doesn't provide missing.adoc.
@@ -4501,7 +4534,18 @@ mod tests {
         // The directive line is gone; no "Unresolved directive" text is
         // inserted.
         assert_eq!(processed_source, "Before.\n\n\nAfter.\n");
-        assert!(warnings.is_empty());
+
+        assert_eq!(warnings.len(), 1);
+        assert_eq!(
+            warnings[0].warning,
+            WarningKind::OptionalIncludeFileNotFound {
+                target: "missing.adoc".to_owned()
+            }
+        );
+        assert_eq!(
+            warnings[0].origin,
+            Some(SourceLine::new(Some("main.adoc".to_owned()), 3))
+        );
 
         assert_eq!(
             source_map.original_file_and_line(1),
@@ -4554,16 +4598,27 @@ mod tests {
     #[test]
     fn include_target_with_missing_attribute_is_dropped_under_drop_line() {
         // `attribute-missing=drop-line` drops the entire directive line:
-        // nothing is emitted in its place, no warning is recorded, and
-        // the include file handler is never consulted. The source map
-        // stays aligned for the lines that follow. See issue #776.
+        // nothing is emitted in its place, only an info-level diagnostic
+        // is recorded, and the include file handler is never consulted. The
+        // source map stays aligned for the lines that follow. See issue #776.
         let source = "Before.\n\ninclude::{foodir}/partial.adoc[]\n\nAfter.";
 
         let (processed_source, source_map, warnings, _includes) =
             preprocess(source, &parser_with_attribute_missing("drop-line"));
 
         assert_eq!(processed_source, "Before.\n\n\nAfter.\n");
-        assert!(warnings.is_empty());
+
+        assert_eq!(warnings.len(), 1);
+        assert_eq!(
+            warnings[0].warning,
+            WarningKind::IncludeLineDroppedDueToMissingAttribute {
+                directive: "include::{foodir}/partial.adoc[]".to_owned()
+            }
+        );
+        assert_eq!(
+            warnings[0].origin,
+            Some(SourceLine::new(Some("main.adoc".to_owned()), 3))
+        );
 
         assert_eq!(
             source_map.original_file_and_line(1),
@@ -4594,7 +4649,18 @@ mod tests {
         let (processed_source, _source_map, warnings, _includes) = preprocess(source, &parser);
 
         assert_eq!(processed_source, "Before.\n\n\nAfter.\n");
-        assert!(warnings.is_empty());
+
+        assert_eq!(warnings.len(), 1);
+        assert_eq!(
+            warnings[0].warning,
+            WarningKind::IncludeLineDroppedDueToMissingAttribute {
+                directive: "include::{foodir}/partial.adoc[]".to_owned()
+            }
+        );
+        assert_eq!(
+            warnings[0].origin,
+            Some(SourceLine::new(Some("main.adoc".to_owned()), 3))
+        );
     }
 
     #[test]
@@ -4625,16 +4691,28 @@ mod tests {
     }
 
     #[test]
-    fn optional_include_target_with_missing_attribute_is_dropped_silently_under_warn() {
-        // `opts=optional` suppresses the "Unresolved directive" text and the
-        // warning that `warn` would otherwise produce for a dropped directive.
+    fn optional_include_target_with_missing_attribute_is_dropped_under_warn() {
+        // `opts=optional` suppresses the "Unresolved directive" text, and turns
+        // the warning that `warn` would otherwise produce into an info-level
+        // diagnostic.
         let source = "Before.\n\ninclude::{foodir}/partial.adoc[opts=optional]\n\nAfter.";
 
         let (processed_source, _source_map, warnings, _includes) =
             preprocess(source, &parser_with_attribute_missing("warn"));
 
         assert_eq!(processed_source, "Before.\n\n\nAfter.\n");
-        assert!(warnings.is_empty());
+
+        assert_eq!(warnings.len(), 1);
+        assert_eq!(
+            warnings[0].warning,
+            WarningKind::OptionalIncludeDroppedDueToMissingAttribute {
+                directive: "include::{foodir}/partial.adoc[opts=optional]".to_owned()
+            }
+        );
+        assert_eq!(
+            warnings[0].origin,
+            Some(SourceLine::new(Some("main.adoc".to_owned()), 3))
+        );
     }
 
     #[test]
@@ -7049,7 +7127,13 @@ mod tests {
             let warnings: Vec<_> = doc.warnings().map(|w| w.kind.clone()).collect();
             assert_eq!(
                 warnings,
-                vec![WarningKind::MaxIncludeCountExceeded { limit: 1 }]
+                vec![
+                    WarningKind::MaxIncludeCountExceeded { limit: 1 },
+                    // The directive is left in the cell as it is written.
+                    WarningKind::UnknownBlockMacro {
+                        name: "include".to_owned()
+                    },
+                ]
             );
 
             // A reused parser starts the next document with a fresh budget.

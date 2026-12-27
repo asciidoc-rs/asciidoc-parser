@@ -1114,7 +1114,7 @@ fn is_block_anchor_body(body: &str) -> bool {
 /// skipped.
 ///
 /// `parent_list_markers` is given if that block is inside a list item.
-fn starts_new_block(
+pub(crate) fn starts_new_block(
     source: Span<'_>,
     parser: &Parser,
     parent_list_markers: Option<&[ListItemMarker<'_>]>,
@@ -1341,6 +1341,21 @@ pub(crate) fn starts_block_below_description_text(
         classify_line_below_description_text(source, parser, parent_list_markers),
         LineBelowDescriptionText::StartsBlock
     )
+}
+
+/// Returns the first line below a description-list item's own text that goes on
+/// with that text, or `None` if that line starts a block of its own (see
+/// `classify_line_below_description_text`). The caller must check that the
+/// item's text reaches the line that is returned.
+pub(crate) fn line_continuing_description_text<'src>(
+    source: Span<'src>,
+    parser: &Parser,
+    parent_list_markers: &[ListItemMarker<'_>],
+) -> Option<Span<'src>> {
+    match classify_line_below_description_text(source, parser, parent_list_markers) {
+        LineBelowDescriptionText::StartsBlock => None,
+        LineBelowDescriptionText::Text(text) => Some(text.take_normalized_line().item),
+    }
 }
 
 /// Reports whether `line` is a section heading (so a paragraph that has already
