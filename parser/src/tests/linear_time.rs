@@ -722,3 +722,29 @@ mod callouts_on_one_line {
         }
     }
 }
+
+/// Many small blocks above a long line. Finding out whether two spans start at
+/// the same place must not compare the text that they hold, which runs to the
+/// end of the document.
+mod blocks_above_a_long_line {
+    use super::{assert_roughly_linear, timed_parse};
+
+    #[track_caller]
+    fn check(unit: &str) {
+        assert_roughly_linear(&format!("blocks of {unit:?}"), 500, |n| {
+            let tail = "x".repeat(n * 2_000);
+            timed_parse(&format!("{}\n----\n{tail}\n----\n", unit.repeat(n))).1
+        });
+    }
+
+    #[test]
+    fn styled_paragraphs_in_list_items() {
+        check("* a\n[NOTE]\nplain\n");
+        check("* a\n[NOTE]\nimage::x.png[]\n");
+    }
+
+    #[test]
+    fn unknown_block_macros() {
+        check("foo::x[]\n\n");
+    }
+}

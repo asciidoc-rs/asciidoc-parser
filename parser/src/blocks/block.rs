@@ -204,7 +204,7 @@ impl<'src> Block<'src> {
         parser: &mut Parser,
     ) -> MatchAndWarnings<'src, Option<MatchedItem<'src, Self>>> {
         let MatchAndWarnings { item, warnings } =
-            Self::parse_internal(source, parser, None, false, false);
+            Self::parse_internal(source, parser, None, false, false, false);
 
         MatchAndWarnings {
             item: match item.split_attribute_entries().1 {
@@ -225,7 +225,7 @@ impl<'src> Block<'src> {
         source: Span<'src>,
         parser: &mut Parser,
     ) -> MatchAndWarnings<'src, BlockParseOutcome<'src>> {
-        Self::parse_internal(source, parser, None, false, false)
+        Self::parse_internal(source, parser, None, false, false, false)
     }
 
     /// Parse a block of any type and return a `Block` that describes it.
@@ -243,12 +243,18 @@ impl<'src> Block<'src> {
     /// metadata that isn't attached itself, but the block is, by a continuation
     /// somewhere below the first of the metadata lines. A paragraph there still
     /// ends at any list item line, as an unattached one does.
+    ///
+    /// If `is_text_only` is true, the block is a paragraph with a block style
+    /// that sits directly below the item's own text, with no continuation to
+    /// attach it. A first line that looks like a block macro or a break is then
+    /// text.
     pub(crate) fn parse_for_list_item(
         source: Span<'src>,
         parser: &mut Parser,
         parent_list_markers: &[ListItemMarker<'src>],
         is_continuation: bool,
         is_continued_below_metadata: bool,
+        is_text_only: bool,
     ) -> MatchAndWarnings<'src, BlockParseOutcome<'src>> {
         Self::parse_internal(
             source,
@@ -256,6 +262,7 @@ impl<'src> Block<'src> {
             Some(parent_list_markers),
             is_continuation,
             is_continued_below_metadata,
+            is_text_only,
         )
     }
 
@@ -274,6 +281,7 @@ impl<'src> Block<'src> {
         parent_list_markers: Option<&[ListItemMarker<'src>]>,
         is_continuation: bool,
         is_continued_below_metadata: bool,
+        is_text_only: bool,
     ) -> MatchAndWarnings<'src, BlockParseOutcome<'src>> {
         // The span at which the block's content begins, once its metadata
         // (title, anchor, attribute list) has been read.
@@ -292,6 +300,7 @@ impl<'src> Block<'src> {
             parent_list_markers,
             is_continuation,
             is_continued_below_metadata,
+            is_text_only,
             &mut content_start,
             &mut attribute_entries,
         );
@@ -339,6 +348,7 @@ impl<'src> Block<'src> {
         parent_list_markers: Option<&[ListItemMarker<'src>]>,
         is_continuation: bool,
         is_continued_below_metadata: bool,
+        is_text_only: bool,
         content_start: &mut Option<Span<'src>>,
         attribute_entries: &mut Vec<Attribute<'src>>,
     ) -> MatchAndWarnings<'src, BlockParseOutcome<'src>> {
@@ -523,6 +533,7 @@ impl<'src> Block<'src> {
         // verbatim too), and before it applies a paragraph style. A line that
         // has the form of a block macro is never a delimiter.
         if !is_verbatim_paragraph
+            && !is_text_only
             && metadata.attrlist.as_ref().and_then(|a| a.block_style()) != Some("verse")
         {
             // A paragraph reads past the comment lines above its text.
@@ -536,7 +547,7 @@ impl<'src> Block<'src> {
             // It ends above a line that might start another kind of block,
             // though. That line is then parsed, and diagnosed, on its own.
             if let Some(warning) = unknown_block_macro_warning(line.item)
-                && (start == metadata.block_start
+                && (start.byte_offset() == metadata.block_start.byte_offset()
                     || (parent_list_markers.is_some() && !is_continuation)
                     || !starts_new_block(start, parser, parent_list_markers))
             {
@@ -551,6 +562,7 @@ impl<'src> Block<'src> {
         // `verse` is the exception: as a verbatim style it reads the lines
         // raw before any of those is tried.
         let style_yields_to_block = !is_verbatim_paragraph
+            && !is_text_only
             && metadata
                 .attrlist
                 .as_ref()
@@ -667,7 +679,7 @@ impl<'src> Block<'src> {
         // Try to discern the block type by scanning the first line.
         let line = metadata.block_start.take_normalized_line();
 
-        if !is_verbatim_paragraph {
+        if !is_verbatim_paragraph && !is_text_only {
             if line.item.starts_with("image::")
                 || line.item.starts_with("video::")
                 || line.item.starts_with("audio::")
@@ -746,11 +758,12 @@ impl<'src> Block<'src> {
         }
 
         if !is_verbatim_paragraph {
-            if (line.item.starts_with('\'')
-                || line.item.starts_with('-')
-                || line.item.starts_with('*')
-                || line.item.starts_with('_')
-                || line.item.starts_with('<'))
+            if !is_text_only
+                && (line.item.starts_with('\'')
+                    || line.item.starts_with('-')
+                    || line.item.starts_with('*')
+                    || line.item.starts_with('_')
+                    || line.item.starts_with('<'))
                 && let Some(mi_break) = Break::parse(&metadata, parser)
             {
                 // Continue quietly if `Break` parser rejects this block.
