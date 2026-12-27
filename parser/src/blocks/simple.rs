@@ -1114,7 +1114,7 @@ fn is_block_anchor_body(body: &str) -> bool {
 /// skipped.
 ///
 /// `parent_list_markers` is given if that block is inside a list item.
-fn starts_new_block(
+pub(crate) fn starts_new_block(
     source: Span<'_>,
     parser: &Parser,
     parent_list_markers: Option<&[ListItemMarker<'_>]>,

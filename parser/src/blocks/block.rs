@@ -12,7 +12,7 @@ use crate::{
         is_built_in_context,
         media::TargetResolution,
         metadata::{AnchorReftext, BlockMetadata, MetadataContext},
-        simple::is_comment_line,
+        simple::{is_comment_line, starts_new_block},
         starts_with_admonition_label,
     },
     content::{Content, SubstitutionGroup, apply_reftext_subs},
@@ -526,12 +526,22 @@ impl<'src> Block<'src> {
             && metadata.attrlist.as_ref().and_then(|a| a.block_style()) != Some("verse")
         {
             // A paragraph reads past the comment lines above its text.
-            let mut line = metadata.block_start.take_normalized_line();
+            let mut start = metadata.block_start;
+            let mut line = start.take_normalized_line();
             while is_comment_line(line.item.data()) {
-                line = line.after.take_normalized_line();
+                start = line.after;
+                line = start.take_normalized_line();
             }
 
-            warnings.extend(unknown_block_macro_warning(line.item));
+            // It ends above a line that might start another kind of block,
+            // though. That line is then parsed, and diagnosed, on its own.
+            if let Some(warning) = unknown_block_macro_warning(line.item)
+                && (start == metadata.block_start
+                    || (parent_list_markers.is_some() && !is_continuation)
+                    || !starts_new_block(start, parser, parent_list_markers))
+            {
+                warnings.push(warning);
+            }
         }
 
         // A style is applied to a paragraph only once Asciidoctor has ruled out
@@ -1984,6 +1994,22 @@ mod tests {
                 "image::[]\n\nvideo::[]\n\naudio::[]\n\ntoc::a[]",
                 &[(1, "image"), (3, "video"), (5, "audio"), (7, "toc")],
             );
+        }
+
+        #[test]
+        fn is_reported_once_below_a_comment() {
+            assert_unknown("a\n\n// c\nfoo::bar[]", &[(4, "foo")]);
+            assert_unknown("a\n\n// c\nimage::[]", &[(4, "image")]);
+            assert_unknown("a\n\n// c\ntoc::x[]", &[(4, "toc")]);
+            assert_unknown("a\n\n// c\na::b:: c[x]", &[(4, "a")]);
+            assert_unknown("* a\n+\n// c\nimage::[]", &[(4, "image")]);
+            assert_unknown("a:: b\n\n// c\nimage::[]", &[(4, "image")]);
+        }
+
+        #[test]
+        fn is_located_in_a_markdown_blockquote() {
+            assert_unknown("> text\n>\n> foo::bar[]", &[(3, "foo")]);
+            assert_unknown("> a\n>\n// c\n> > b\n> >\n> > foo::bar[]", &[(6, "foo")]);
         }
 
         #[test]
