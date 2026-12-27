@@ -9,6 +9,13 @@ As of January 2026 and until the 1.0.0 version is released, I will only make min
 
 From 1.0.0 on, see the "Stability and versioning" section of the [README](README.md#stability-and-versioning) for what the semver guarantee covers (the Rust API) and what it does not (parse output, warnings, resource-limit defaults and text formats), and for the MSRV policy.
 
+## [0.37.1](https://github.com/asciidoc-rs/asciidoc-parser/compare/v0.37.0...v0.37.1)
+_27 December 2026_
+
+### Added
+
+* Tell the root document from an included file of the same name ([#1873](https://github.com/asciidoc-rs/asciidoc-parser/pull/1873))
+
 ## [0.37.0](https://github.com/asciidoc-rs/asciidoc-parser/compare/v0.36.0...v0.37.0)
 _27 December 2026_
 
