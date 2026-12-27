@@ -17,7 +17,7 @@ use crate::{Span, parser::SourceLine};
 /// variants are ordered from least to most severe, so a host can select "at or
 /// above" a threshold with an ordinary comparison — for example, keeping only
 /// entries where `warning.severity >= WarningSeverity::Warning` suppresses the
-/// low-severity [`Debug`](Self::Debug) diagnostics.
+/// low-severity [`Debug`](Self::Debug) and [`Info`](Self::Info) diagnostics.
 ///
 /// A warning's severity is an intrinsic property of its [`WarningKind`]; it is
 /// assigned when the warning is constructed and never varies from one
@@ -35,6 +35,13 @@ pub enum WarningSeverity {
     /// below its default `WARN` threshold.
     Debug,
 
+    /// A diagnostic that a host is expected to suppress by default, like
+    /// [`Debug`](Self::Debug), but which reports that content was left out as
+    /// the document asked (for example, an `opts=optional` include whose file
+    /// does not exist). Asciidoctor logs the equivalent messages at its `INFO`
+    /// level, which is also below its default `WARN` threshold.
+    Info,
+
     /// A condition where the parse result might be unexpected. This is the
     /// severity of the overwhelming majority of this parser's diagnostics and
     /// the level a host should surface by default.
@@ -45,6 +52,7 @@ impl std::fmt::Debug for WarningSeverity {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
             WarningSeverity::Debug => write!(f, "WarningSeverity::Debug"),
+            WarningSeverity::Info => write!(f, "WarningSeverity::Info"),
             WarningSeverity::Warning => write!(f, "WarningSeverity::Warning"),
         }
     }
@@ -70,8 +78,8 @@ pub struct Warning<'src> {
     /// [`Document::warnings`](crate::Document::warnings) stream by
     /// importance without matching on every individual type. Most diagnostics
     /// are [`WarningSeverity::Warning`]; a handful (such as an unknown block
-    /// style) are [`WarningSeverity::Debug`], which a host suppresses by
-    /// default.
+    /// style or a dropped optional include) are [`WarningSeverity::Debug`] or
+    /// [`WarningSeverity::Info`], which a host suppresses by default.
     pub severity: WarningSeverity,
 
     /// A pre-resolved originating `(file, line)` for this warning, independent
@@ -82,7 +90,12 @@ pub struct Warning<'src> {
     /// source, so the originating file and line are recovered by resolving
     /// `location.line()` through [`Document::source_map`].
     ///
-    /// It is `Some` only when the warning arises from content that was expanded
+    /// It is `Some` when the warning is about a preprocessor directive that
+    /// leaves no line of its own in the document source, such as a dropped
+    /// `include::` directive or a malformed conditional. `location` then points
+    /// at the place in the document that the directive was removed from.
+    ///
+    /// It is also `Some` when the warning arises from content that was expanded
     /// *privately* and never appears in the document source — an `include::`
     /// directive buried inside an owned (include-expanded) AsciiDoc table cell.
     /// No document span maps to such a directive, so its true `(file, line)` is
@@ -539,8 +552,15 @@ pub enum WarningKind {
 
     /// An include directive's target referenced a missing attribute while
     /// `attribute-missing` was set to `warn`, so the directive was dropped
-    /// without being resolved. (Under `drop-line` the directive line is
-    /// removed silently instead.) The field is the directive as written.
+    /// without being resolved. The field is the directive as written.
+    ///
+    /// Under `drop-line`, or if the include is optional, the directive line is
+    /// removed with no replacement text, and
+    /// [`IncludeLineDroppedDueToMissingAttribute`] or
+    /// [`OptionalIncludeDroppedDueToMissingAttribute`] is recorded instead.
+    ///
+    /// [`IncludeLineDroppedDueToMissingAttribute`]: Self::IncludeLineDroppedDueToMissingAttribute
+    /// [`OptionalIncludeDroppedDueToMissingAttribute`]: Self::OptionalIncludeDroppedDueToMissingAttribute
     #[error("include dropped due to missing attribute: {directive}")]
     #[non_exhaustive]
     IncludeDroppedDueToMissingAttribute {
@@ -824,6 +844,99 @@ pub enum WarningKind {
         /// The unrecognized style as the author wrote it.
         style: String,
     },
+
+    /// A line where a block can start has the form of a block macro
+    /// (`name::target[…]`), but its name is not one this parser recognizes, or
+    /// is not usable with that target (`image::[]` or `toc::target[]`). The
+    /// line is parsed as if it were not a block macro, so it usually becomes a
+    /// paragraph. The field is the macro name.
+    ///
+    /// This is a [`WarningSeverity::Debug`] diagnostic, as in Asciidoctor. It
+    /// can point out a misspelled name, or a document that expects an
+    /// extension.
+    #[error("unknown name for block macro: {name}")]
+    #[non_exhaustive]
+    UnknownBlockMacro {
+        /// The macro name as written.
+        name: String,
+    },
+
+    /// An `include::` directive marked `opts=optional` named a file that the
+    /// configured include file handler could not find, so the directive line
+    /// was dropped. The field is the target after attribute substitution.
+    ///
+    /// This is a [`WarningSeverity::Info`] diagnostic, as in Asciidoctor. An
+    /// include that is not optional records
+    /// [`IncludeFileNotFound`](Self::IncludeFileNotFound).
+    #[error("optional include dropped because include file not found: {target}")]
+    #[non_exhaustive]
+    OptionalIncludeFileNotFound {
+        /// The target after attribute substitution.
+        target: String,
+    },
+
+    /// An `include::` directive marked `opts=optional` named a file that exists
+    /// but could not be read, so the directive line was dropped. The field is
+    /// the target after attribute substitution.
+    ///
+    /// This is a [`WarningSeverity::Info`] diagnostic. An include that is not
+    /// optional records
+    /// [`IncludeFileNotReadable`](Self::IncludeFileNotReadable).
+    #[error("optional include dropped because include file not readable: {target}")]
+    #[non_exhaustive]
+    OptionalIncludeFileNotReadable {
+        /// The target after attribute substitution.
+        target: String,
+    },
+
+    /// An `include::` directive marked `opts=optional` named a file that is not
+    /// valid UTF-8 and could not be transcoded, so the directive line was
+    /// dropped. The field is the target after attribute substitution.
+    ///
+    /// This is a [`WarningSeverity::Info`] diagnostic. An include that is not
+    /// optional records
+    /// [`IncludeFileNotDecodable`](Self::IncludeFileNotDecodable).
+    #[error(
+        "optional include dropped because include file not decodable (invalid byte sequence in UTF-8): {target}"
+    )]
+    #[non_exhaustive]
+    OptionalIncludeFileNotDecodable {
+        /// The target after attribute substitution.
+        target: String,
+    },
+
+    /// An `include::` directive's target referenced a missing attribute while
+    /// `attribute-missing` was set to `drop-line`, so the directive line was
+    /// dropped. The field is the directive as written.
+    ///
+    /// This is a [`WarningSeverity::Info`] diagnostic, as in Asciidoctor,
+    /// because the document asked for such lines to be dropped. Its message is
+    /// that of [`IncludeDroppedDueToMissingAttribute`], which is recorded under
+    /// `attribute-missing=warn`.
+    ///
+    /// [`IncludeDroppedDueToMissingAttribute`]: Self::IncludeDroppedDueToMissingAttribute
+    #[error("include dropped due to missing attribute: {directive}")]
+    #[non_exhaustive]
+    IncludeLineDroppedDueToMissingAttribute {
+        /// The directive as written.
+        directive: String,
+    },
+
+    /// The target of an `include::` directive marked `opts=optional` referenced
+    /// a missing attribute while `attribute-missing` was set to `warn`, so the
+    /// directive line was dropped. The field is the directive as written.
+    ///
+    /// This is a [`WarningSeverity::Info`] diagnostic, as in Asciidoctor. An
+    /// include that is not optional records
+    /// [`IncludeDroppedDueToMissingAttribute`].
+    ///
+    /// [`IncludeDroppedDueToMissingAttribute`]: Self::IncludeDroppedDueToMissingAttribute
+    #[error("optional include dropped due to missing attribute: {directive}")]
+    #[non_exhaustive]
+    OptionalIncludeDroppedDueToMissingAttribute {
+        /// The directive as written.
+        directive: String,
+    },
 }
 
 impl WarningKind {
@@ -848,7 +961,18 @@ impl WarningKind {
     /// [`UnknownBlockStyle`]: Self::UnknownBlockStyle
     pub fn severity(&self) -> WarningSeverity {
         match self {
-            WarningKind::UnknownBlockStyle { .. } => WarningSeverity::Debug,
+            WarningKind::UnknownBlockStyle { .. } | WarningKind::UnknownBlockMacro { .. } => {
+                WarningSeverity::Debug
+            }
+
+            WarningKind::OptionalIncludeFileNotFound { .. }
+            | WarningKind::OptionalIncludeFileNotReadable { .. }
+            | WarningKind::OptionalIncludeFileNotDecodable { .. }
+            | WarningKind::IncludeLineDroppedDueToMissingAttribute { .. }
+            | WarningKind::OptionalIncludeDroppedDueToMissingAttribute { .. } => {
+                WarningSeverity::Info
+            }
+
             _ => WarningSeverity::Warning,
         }
     }
@@ -1145,6 +1269,36 @@ impl std::fmt::Debug for WarningKind {
                 .debug_struct("WarningKind::UnknownBlockStyle")
                 .field("context", context)
                 .field("style", style)
+                .finish(),
+
+            WarningKind::UnknownBlockMacro { name } => f
+                .debug_struct("WarningKind::UnknownBlockMacro")
+                .field("name", name)
+                .finish(),
+
+            WarningKind::OptionalIncludeFileNotFound { target } => f
+                .debug_struct("WarningKind::OptionalIncludeFileNotFound")
+                .field("target", target)
+                .finish(),
+
+            WarningKind::OptionalIncludeFileNotReadable { target } => f
+                .debug_struct("WarningKind::OptionalIncludeFileNotReadable")
+                .field("target", target)
+                .finish(),
+
+            WarningKind::OptionalIncludeFileNotDecodable { target } => f
+                .debug_struct("WarningKind::OptionalIncludeFileNotDecodable")
+                .field("target", target)
+                .finish(),
+
+            WarningKind::IncludeLineDroppedDueToMissingAttribute { directive } => f
+                .debug_struct("WarningKind::IncludeLineDroppedDueToMissingAttribute")
+                .field("directive", directive)
+                .finish(),
+
+            WarningKind::OptionalIncludeDroppedDueToMissingAttribute { directive } => f
+                .debug_struct("WarningKind::OptionalIncludeDroppedDueToMissingAttribute")
+                .field("directive", directive)
                 .finish(),
         }
     }
@@ -1965,6 +2119,72 @@ mod tests {
                     "WarningKind::UnknownBlockStyle { context: \"open\", style: \"foo\" }"
                 );
             }
+
+            #[test]
+            fn unknown_block_macro() {
+                let warning = WarningKind::UnknownBlockMacro {
+                    name: "foo".to_string(),
+                };
+                assert_eq!(
+                    format!("{warning:?}"),
+                    "WarningKind::UnknownBlockMacro { name: \"foo\" }"
+                );
+            }
+
+            #[test]
+            fn optional_include_file_not_found() {
+                let warning = WarningKind::OptionalIncludeFileNotFound {
+                    target: "foo".to_string(),
+                };
+                assert_eq!(
+                    format!("{warning:?}"),
+                    "WarningKind::OptionalIncludeFileNotFound { target: \"foo\" }"
+                );
+            }
+
+            #[test]
+            fn optional_include_file_not_readable() {
+                let warning = WarningKind::OptionalIncludeFileNotReadable {
+                    target: "foo".to_string(),
+                };
+                assert_eq!(
+                    format!("{warning:?}"),
+                    "WarningKind::OptionalIncludeFileNotReadable { target: \"foo\" }"
+                );
+            }
+
+            #[test]
+            fn optional_include_file_not_decodable() {
+                let warning = WarningKind::OptionalIncludeFileNotDecodable {
+                    target: "foo".to_string(),
+                };
+                assert_eq!(
+                    format!("{warning:?}"),
+                    "WarningKind::OptionalIncludeFileNotDecodable { target: \"foo\" }"
+                );
+            }
+
+            #[test]
+            fn include_line_dropped_due_to_missing_attribute() {
+                let warning = WarningKind::IncludeLineDroppedDueToMissingAttribute {
+                    directive: "foo".to_string(),
+                };
+                assert_eq!(
+                    format!("{warning:?}"),
+                    "WarningKind::IncludeLineDroppedDueToMissingAttribute { directive: \"foo\" }"
+                );
+            }
+
+            #[test]
+            fn optional_include_dropped_due_to_missing_attribute() {
+                let warning = WarningKind::OptionalIncludeDroppedDueToMissingAttribute {
+                    directive: "foo".to_string(),
+                };
+                assert_eq!(
+                    format!("{warning:?}"),
+                    "WarningKind::OptionalIncludeDroppedDueToMissingAttribute { directive: \"foo\" }"
+                );
+            }
         }
 
         mod severity {
@@ -1980,6 +2200,14 @@ mod tests {
             }
 
             #[test]
+            fn unknown_block_macro_is_debug() {
+                let warning = WarningKind::UnknownBlockMacro {
+                    name: "foo".to_string(),
+                };
+                assert_eq!(warning.severity(), WarningSeverity::Debug);
+            }
+
+            #[test]
             fn most_types_are_warning() {
                 assert_eq!(
                     WarningKind::AttributeValueMissingTerminatingQuote.severity(),
@@ -1989,7 +2217,8 @@ mod tests {
 
             #[test]
             fn debug_is_less_severe_than_warning() {
-                assert!(WarningSeverity::Debug < WarningSeverity::Warning);
+                assert!(WarningSeverity::Debug < WarningSeverity::Info);
+                assert!(WarningSeverity::Info < WarningSeverity::Warning);
             }
 
             #[test]
@@ -1997,6 +2226,10 @@ mod tests {
                 assert_eq!(
                     format!("{:?}", WarningSeverity::Debug),
                     "WarningSeverity::Debug"
+                );
+                assert_eq!(
+                    format!("{:?}", WarningSeverity::Info),
+                    "WarningSeverity::Info"
                 );
                 assert_eq!(
                     format!("{:?}", WarningSeverity::Warning),

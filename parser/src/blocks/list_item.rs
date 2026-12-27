@@ -4,7 +4,7 @@ use crate::{
     blocks::{
         Block, ChildBlocks, CommonMetadata, CompoundDelimitedBlock, ContentModel, IsBlock,
         IsBlockSealed, ListBlock, ListItemMarker, RawDelimitedBlock, SimpleBlock, TableBlock,
-        block::BlockParseOutcome,
+        block::{BlockParseOutcome, unknown_block_macro_warning},
         list::first_block_attribute_line,
         metadata::{
             AnchorReftext, BlockMetadata, FollowsMarker, MetadataContext, block_title_text,
@@ -13,7 +13,8 @@ use crate::{
         simple::{
             blank_line_directly_above, blank_lines_directly_above, interrupts_paragraph,
             is_block_attribute_line, is_comment_line, is_section_header, is_styled_paragraph_style,
-            leads_to_nested_list, skip_attribute_lines, starts_block_below_description_text,
+            leads_to_nested_list, line_continuing_description_text, skip_attribute_lines,
+            starts_block_below_description_text,
         },
     },
     content::{Content, apply_reftext_subs},
@@ -262,6 +263,20 @@ impl<'src> ListItem<'src> {
                 has_empty_principal_text = true;
             } else {
                 blocks.push(Block::Simple(simple_block_mi.item));
+            }
+
+            // Asciidoctor tries the block macros on the first line below a
+            // description-list item's own text, although it folds that line
+            // into the text if it turns out to be a paragraph.
+            if matches!(marker, ListItemMarker::DefinedTerm { .. })
+                && let Some(line) = line_continuing_description_text(
+                    principal_start.take_normalized_line().after,
+                    parser,
+                    &list_markers_including_peer,
+                )
+                && line.byte_offset() < simple_block_mi.after.byte_offset()
+            {
+                warnings.extend(unknown_block_macro_warning(line));
             }
 
             // Asciidoctor reads the lines below a description-list item's own

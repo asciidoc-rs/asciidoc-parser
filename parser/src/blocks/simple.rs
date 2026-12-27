@@ -1343,6 +1343,21 @@ pub(crate) fn starts_block_below_description_text(
     )
 }
 
+/// Returns the first line below a description-list item's own text that goes on
+/// with that text, or `None` if that line starts a block of its own (see
+/// `classify_line_below_description_text`). The caller must check that the
+/// item's text reaches the line that is returned.
+pub(crate) fn line_continuing_description_text<'src>(
+    source: Span<'src>,
+    parser: &Parser,
+    parent_list_markers: &[ListItemMarker<'_>],
+) -> Option<Span<'src>> {
+    match classify_line_below_description_text(source, parser, parent_list_markers) {
+        LineBelowDescriptionText::StartsBlock => None,
+        LineBelowDescriptionText::Text(text) => Some(text.take_normalized_line().item),
+    }
+}
+
 /// Reports whether `line` is a section heading (so a paragraph that has already
 /// swallowed a leading comment line must stop before it, letting the heading be
 /// parsed as its own section).

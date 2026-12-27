@@ -564,8 +564,8 @@ If you don't want the AsciiDoc processor to emit a warning, but rather drop the 
     );
 
     // The handler does not provide content.adoc, but `opts=optional` means the
-    // unresolved directive is dropped silently: no "Unresolved directive" text
-    // is inserted and no warning is emitted.
+    // unresolved directive is dropped: no "Unresolved directive" text is
+    // inserted, and only an info-level diagnostic is recorded.
     let handler = InlineFileHandler::from_pairs([("other.adoc", "unused")]);
 
     let doc = Parser::default()
@@ -578,7 +578,16 @@ If you don't want the AsciiDoc processor to emit a warning, but rather drop the 
     let paras: Vec<&str> = paras.iter().map(|s| s.as_str()).collect();
 
     assert_eq!(paras, vec!["Before.", "After."]);
-    assert_eq!(doc.warnings().count(), 0);
+
+    let warnings: Vec<_> = doc.warnings().collect();
+    assert_eq!(warnings.len(), 1);
+    assert_eq!(warnings[0].severity, WarningSeverity::Info);
+    assert_eq!(
+        warnings[0].kind,
+        WarningKind::OptionalIncludeFileNotFound {
+            target: "content.adoc".to_owned()
+        }
+    );
 }
 
 #[test]

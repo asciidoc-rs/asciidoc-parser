@@ -1706,10 +1706,8 @@ fn should_use_encoding_specified_by_encoding_attribute_when_reading_include_file
 }
 
 // With `opts=optional`, a target the handler cannot resolve (here `None`) is
-// dropped silently — no "Unresolved directive" text and no warning — leaving
-// the following content in place. (Asciidoctor additionally logs an INFO-level
-// notice that the optional include was dropped; this crate's warning mechanism
-// is reserved for parse-affecting conditions and does not model that notice.)
+// dropped with no "Unresolved directive" text, leaving the following content in
+// place, and only an info-level diagnostic is recorded.
 #[test]
 fn unresolved_target_referenced_by_include_directive_is_skipped_when_optional_option_is_set() {
     verifies!(
@@ -1756,12 +1754,23 @@ fn unresolved_target_referenced_by_include_directive_is_skipped_when_optional_op
         vec![(None, "fixtures/{no-such-file}".to_owned(), None)]
     );
 
-    // ... and because the option was `optional`, no warning was raised.
-    assert!(warnings.is_empty());
+    // ... and because the option was `optional`, only an info-level diagnostic
+    // was recorded.
+    assert_eq!(warnings.len(), 1);
+    assert_eq!(
+        warnings[0].warning,
+        WarningKind::OptionalIncludeFileNotFound {
+            target: "fixtures/{no-such-file}".to_owned()
+        }
+    );
+    assert_eq!(
+        warnings[0].origin,
+        Some(crate::parser::SourceLine::new(None, 1))
+    );
 }
 
 // Twin of the previous case with a concrete filename: an unresolvable
-// `opts=optional` include is dropped silently.
+// `opts=optional` include is dropped with only an info-level diagnostic.
 #[test]
 fn should_skip_include_directive_that_references_missing_file_if_optional_option_is_set() {
     verifies!(
@@ -1802,7 +1811,18 @@ fn should_skip_include_directive_that_references_missing_file_if_optional_option
         probe.calls(),
         vec![(None, "fixtures/no-such-file.adoc".to_owned(), None)]
     );
-    assert!(warnings.is_empty());
+
+    assert_eq!(warnings.len(), 1);
+    assert_eq!(
+        warnings[0].warning,
+        WarningKind::OptionalIncludeFileNotFound {
+            target: "fixtures/no-such-file.adoc".to_owned()
+        }
+    );
+    assert_eq!(
+        warnings[0].origin,
+        Some(crate::parser::SourceLine::new(None, 1))
+    );
 }
 
 // Without `optional`, an unresolvable include is replaced by an "Unresolved
@@ -1927,7 +1947,8 @@ fn should_replace_include_directive_that_references_unreadable_file_with_message
 
 // `opts=optional` suppresses the unresolved-directive replacement and the
 // warning for an *unreadable* target just as it does for a missing one: the
-// directive is dropped silently, leaving only the trailing content. There is no
+// directive is dropped with only an info-level diagnostic, leaving only the
+// trailing content. There is no
 // dedicated Asciidoctor test for the optional + unreadable combination; this
 // guards the crate's intentional behavior against regression (twin of
 // `should_skip_include_directive_that_references_missing_file_if_optional_option_is_set`).
@@ -1947,7 +1968,18 @@ fn should_skip_include_directive_that_references_unreadable_file_if_optional_opt
         probe.calls(),
         vec![(None, "fixtures/chapter-a.adoc".to_owned(), None)]
     );
-    assert!(warnings.is_empty(), "unexpected warnings: {warnings:?}");
+
+    assert_eq!(warnings.len(), 1);
+    assert_eq!(
+        warnings[0].warning,
+        WarningKind::OptionalIncludeFileNotReadable {
+            target: "fixtures/chapter-a.adoc".to_owned()
+        }
+    );
+    assert_eq!(
+        warnings[0].origin,
+        Some(crate::parser::SourceLine::new(None, 1))
+    );
 }
 
 // An undeclared non-UTF-8 include (a file that exists and is readable but is
@@ -1988,9 +2020,9 @@ fn should_replace_include_directive_that_references_undecodable_file_with_messag
 
 // `opts=optional` suppresses the unresolved-directive replacement and the
 // warning for an *undecodable* target just as it does for a missing or
-// unreadable one: the directive is dropped silently, leaving only the trailing
-// content. This guards the crate's intentional behavior against regression
-// (twin
+// unreadable one: the directive is dropped with only an info-level diagnostic,
+// leaving only the trailing content. This guards the crate's intentional
+// behavior against regression (twin
 // of `should_skip_include_directive_that_references_unreadable_file_if_optional_option_is_set`).
 #[test]
 fn should_skip_include_directive_that_references_undecodable_file_if_optional_option_is_set() {
@@ -2008,7 +2040,18 @@ fn should_skip_include_directive_that_references_undecodable_file_if_optional_op
         probe.calls(),
         vec![(None, "fixtures/iso-8859-1.txt".to_owned(), None)]
     );
-    assert!(warnings.is_empty(), "unexpected warnings: {warnings:?}");
+
+    assert_eq!(warnings.len(), 1);
+    assert_eq!(
+        warnings[0].warning,
+        WarningKind::OptionalIncludeFileNotDecodable {
+            target: "fixtures/iso-8859-1.txt".to_owned()
+        }
+    );
+    assert_eq!(
+        warnings[0].origin,
+        Some(crate::parser::SourceLine::new(None, 1))
+    );
 }
 
 non_normative!(
@@ -4318,9 +4361,9 @@ fn line_is_skipped_by_default_if_target_of_include_directive_resolves_to_empty()
 
 // Under `attribute-missing=drop-line`, a missing attribute reference in an
 // include target drops the entire directive line: nothing is emitted in its
-// place and the include file handler is never consulted. Asciidoctor logs both
-// of its messages here at INFO level; this crate has no INFO channel, so — as
-// everywhere else `drop-line` applies — the line is dropped silently.
+// place and the include file handler is never consulted. Of the two messages
+// that Asciidoctor logs here at INFO level, this crate records the one that
+// names the directive.
 #[test]
 fn include_is_dropped_if_target_contains_missing_attribute_and_attribute_missing_is_drop_line() {
     verifies!(
@@ -4358,7 +4401,18 @@ fn include_is_dropped_if_target_contains_missing_attribute_and_attribute_missing
         crate::parser::preprocessor::preprocess("include::{foodir}/include-file.adoc[]", &parser);
 
     assert_eq!(output, "");
-    assert!(warnings.is_empty());
+
+    assert_eq!(warnings.len(), 1);
+    assert_eq!(
+        warnings[0].warning,
+        WarningKind::IncludeLineDroppedDueToMissingAttribute {
+            directive: "include::{foodir}/include-file.adoc[]".to_owned()
+        }
+    );
+    assert_eq!(
+        warnings[0].origin,
+        Some(crate::parser::SourceLine::new(None, 1))
+    );
     assert!(probe.calls().is_empty());
 }
 

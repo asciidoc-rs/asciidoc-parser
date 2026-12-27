@@ -3,6 +3,7 @@ use std::ops::Deref;
 use crate::{
     blocks::{ContentModel, IsBlock, ListType, MediaType},
     tests::prelude::*,
+    warnings::MatchAndWarnings,
 };
 
 // NOTE: The "error" cases from the MediaBlock parser test suite are not
@@ -244,9 +245,18 @@ fn err_unexpected_after_attr_list() {
 fn rejects_image_with_no_target() {
     let mut parser = Parser::default();
 
-    let mi = crate::blocks::Block::parse(crate::Span::new("image::[]"), &mut parser)
-        .unwrap_if_no_warnings()
-        .unwrap();
+    let MatchAndWarnings { item: mi, warnings } =
+        crate::blocks::Block::parse(crate::Span::new("image::[]"), &mut parser);
+
+    let mi = mi.unwrap();
+
+    assert_eq!(warnings.len(), 1);
+    assert_eq!(
+        warnings[0].kind,
+        WarningKind::UnknownBlockMacro {
+            name: "image".to_owned()
+        }
+    );
 
     assert_eq!(
         mi.item,
