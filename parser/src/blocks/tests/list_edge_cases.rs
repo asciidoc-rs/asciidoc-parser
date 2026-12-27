@@ -9,7 +9,8 @@
 //! paragraph below a nested item (issue #1806), blank lines between the items
 //! of a nested list (issue #1819), a `+` line above a list (issue #1825), and
 //! runs of `+` lines, attribute lines in a list nested in a description list,
-//! indented styled paragraphs, and checkboxes (issue #1835).
+//! indented styled paragraphs, and checkboxes (issue #1835), and a line that
+//! looks like a block macro or a break below a block style line (issue #1870).
 //!
 //! The expected results match the output of Asciidoctor 2.0.26.
 
@@ -2329,5 +2330,87 @@ mod metadata_among_continuations {
             rendered_paragraphs(&doc).last().map(String::as_str),
             Some("n is 1")
         );
+    }
+}
+
+mod macro_or_break_below_a_block_style_line {
+    use super::check;
+    use crate::tests::prelude::*;
+
+    #[test]
+    fn is_text() {
+        for line in [
+            "image::x.png[]",
+            "video::x.mp4[]",
+            "audio::x.mp3[]",
+            "toc::[]",
+            "'''",
+            "---",
+        ] {
+            check(
+                &format!("* a\n[NOTE]\n{line}\n* b\n"),
+                &format!(
+                    "list(list_item(paragraph(a) admonition({line})) list_item(paragraph(b)))"
+                ),
+            );
+        }
+    }
+
+    #[test]
+    fn is_text_whatever_the_style_and_the_list() {
+        check(
+            "* a\n[quote]\nimage::x.png[]\nmore\n",
+            "list(list_item(paragraph(a) quote(image::x.png[]\nmore)))",
+        );
+        check(
+            ". a\n[example]\n'''\n",
+            "list(list_item(paragraph(a) paragraph(''')))",
+        );
+        check(
+            "* a\n** b\n[sidebar]\ntoc::[]\n",
+            "list(list_item(paragraph(a) list(list_item(paragraph(b) paragraph(toc::[])))))",
+        );
+    }
+
+    #[test]
+    fn is_text_past_other_lines() {
+        check(
+            "* a\n// c\n[NOTE]\n[.r]\n// d\nimage::x.png[]\n",
+            "list(list_item(paragraph(a) admonition(image::x.png[])))",
+        );
+    }
+
+    #[test]
+    fn is_not_text_if_attached() {
+        // The language documentation says that a list continuation attaches a
+        // block macro. Asciidoctor agrees only if it is above the style line.
+        for source in [
+            "* a\n+\n[NOTE]\nimage::x.png[]\n",
+            "* a\n[NOTE]\n+\nimage::x.png[]\n",
+        ] {
+            check(source, "list(list_item(paragraph(a) image()))");
+        }
+    }
+
+    #[test]
+    fn is_not_text_below_the_first_block() {
+        check(
+            "* a\n[NOTE]\nimage::x.png[]\n[NOTE]\n'''\n",
+            "list(list_item(paragraph(a) admonition(image::x.png[]) thematic_break()))",
+        );
+    }
+
+    #[test]
+    fn is_not_text_in_a_description_list() {
+        check(
+            "a:: b\n[NOTE]\nimage::x.png[]\n",
+            "list(list_item(paragraph(b))) image()",
+        );
+    }
+
+    #[test]
+    fn unknown_block_macro_is_not_reported() {
+        let doc = Parser::default().parse("* a\n[NOTE]\nfoo::bar[]\n");
+        assert_eq!(doc.warnings().count(), 0);
     }
 }

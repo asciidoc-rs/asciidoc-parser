@@ -173,6 +173,10 @@ impl<'src> ListItem<'src> {
         // (see `LeadingMetadata::EndsItem`).
         let mut ends_at_leading_metadata = false;
 
+        // The text of a paragraph with a block style that sits directly below
+        // the item's own text (see `LeadingMetadata::StylesParagraph`).
+        let mut styled_text = None;
+
         match leading_metadata {
             Some(LeadingMetadata::FoldsText {
                 metadata,
@@ -202,6 +206,8 @@ impl<'src> ListItem<'src> {
             }
 
             Some(LeadingMetadata::DecoratesNestedList) => reads_leading_metadata = true,
+
+            Some(LeadingMetadata::StylesParagraph { text }) => styled_text = Some(text),
 
             None => {}
         }
@@ -1278,6 +1284,7 @@ impl<'src> ListItem<'src> {
                 &list_markers_including_peer,
                 is_attached,
                 attaches_decorated_block,
+                styled_text == Some(metadata.item.block_start),
             );
             warnings.extend(indented_block_maw.warnings);
 
@@ -1787,6 +1794,12 @@ enum LeadingMetadata<'src> {
     /// The metadata decorates a list nested in the item, which begins below
     /// it.
     DecoratesNestedList,
+
+    /// The metadata has a block style that makes the paragraph at `text` a
+    /// block of its own, such as an admonition or a quote, and no list
+    /// continuation attaches it. As it is still read as text only, a first line
+    /// that looks like a block macro or a break is part of that paragraph.
+    StylesParagraph { text: Span<'src> },
 }
 
 /// Finds the block metadata that heads the lines below a list item's marker
@@ -1795,9 +1808,9 @@ enum LeadingMetadata<'src> {
 ///
 /// Returns `None` if no block attribute line or block anchor heads those
 /// lines, or if the metadata decorates a block other than a nested list: a
-/// delimited block attached by a list continuation, or a paragraph whose style
-/// makes it some other block. The rest of the item then reads it as it does
-/// any other metadata.
+/// delimited block attached by a list continuation, a paragraph attached by one
+/// whose style makes it some other block, or a discrete heading. The rest of
+/// the item then reads it as it does any other metadata.
 ///
 /// `list_markers` are the markers of this item and those that contain it.
 fn scan_leading_metadata<'src>(
@@ -1937,7 +1950,9 @@ fn scan_leading_metadata<'src>(
         .and_then(|attrlist| attrlist.block_style().map(str::to_owned));
 
     match style.as_deref() {
-        Some(style) if is_styled_paragraph_style(style) => None,
+        Some(style) if is_styled_paragraph_style(style) => {
+            (!attached).then_some(LeadingMetadata::StylesParagraph { text })
+        }
         Some("discrete" | "float") if is_section_header(text_line.data()) => None,
         _ => Some(LeadingMetadata::FoldsText {
             metadata,
