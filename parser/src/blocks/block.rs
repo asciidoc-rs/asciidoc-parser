@@ -547,7 +547,7 @@ impl<'src> Block<'src> {
             // It ends above a line that might start another kind of block,
             // though. That line is then parsed, and diagnosed, on its own.
             if let Some(warning) = unknown_block_macro_warning(line.item)
-                && (start == metadata.block_start
+                && (start.byte_offset() == metadata.block_start.byte_offset()
                     || (parent_list_markers.is_some() && !is_continuation)
                     || !starts_new_block(start, parser, parent_list_markers))
             {

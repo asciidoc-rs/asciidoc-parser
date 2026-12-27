@@ -173,9 +173,9 @@ impl<'src> ListItem<'src> {
         // (see `LeadingMetadata::EndsItem`).
         let mut ends_at_leading_metadata = false;
 
-        // The text of a paragraph with a block style that sits directly below
-        // the item's own text (see `LeadingMetadata::StylesParagraph`).
-        let mut styled_text = None;
+        // Where the text of a paragraph with a block style that sits directly
+        // below the item's own text (see `LeadingMetadata::StylesParagraph`).
+        let mut styled_text_offset = None;
 
         match leading_metadata {
             Some(LeadingMetadata::FoldsText {
@@ -207,7 +207,9 @@ impl<'src> ListItem<'src> {
 
             Some(LeadingMetadata::DecoratesNestedList) => reads_leading_metadata = true,
 
-            Some(LeadingMetadata::StylesParagraph { text }) => styled_text = Some(text),
+            Some(LeadingMetadata::StylesParagraph { text }) => {
+                styled_text_offset = Some(text.byte_offset())
+            }
 
             None => {}
         }
@@ -864,8 +866,8 @@ impl<'src> ListItem<'src> {
                         && let Some(attribute_line) =
                             first_block_attribute_line(next, metadata.item.block_start)
                     {
-                        drops_metadata =
-                            skip_attribute_lines(attribute_line) == metadata.item.block_start;
+                        drops_metadata = skip_attribute_lines(attribute_line).byte_offset()
+                            == metadata.item.block_start.byte_offset();
 
                         if !drops_metadata {
                             next = attribute_line;
@@ -1284,7 +1286,7 @@ impl<'src> ListItem<'src> {
                 &list_markers_including_peer,
                 is_attached,
                 attaches_decorated_block,
-                styled_text == Some(metadata.item.block_start),
+                styled_text_offset == Some(metadata.item.block_start.byte_offset()),
             );
             warnings.extend(indented_block_maw.warnings);
 
@@ -2173,7 +2175,7 @@ fn blank_lines_end_item<'src>(
 ) -> bool {
     let after_blanks = source.discard_empty_lines();
 
-    after_blanks != source
+    after_blanks.byte_offset() != source.byte_offset()
         && !after_blanks.is_empty()
         && !after_blanks.starts_with(' ')
         && !after_blanks.starts_with('\t')
