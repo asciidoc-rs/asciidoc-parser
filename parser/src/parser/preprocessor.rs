@@ -54,7 +54,13 @@ pub(crate) fn preprocess(
     source: &str,
     parser: &Parser,
 ) -> (String, SourceMap, Vec<DeferredWarning>, Vec<(String, bool)>) {
-    preprocess_source(source, parser, parser.primary_file_name.as_deref(), true)
+    preprocess_source(
+        source,
+        parser,
+        parser.primary_file_name.as_deref(),
+        false,
+        true,
+    )
 }
 
 /// Like [`preprocess`], but treats `initial_file_name` (rather than the
@@ -64,6 +70,7 @@ pub(crate) fn preprocess(
 /// cell reached from some enclosing file: naming that file lets an unresolved
 /// `include::` directive inside the cell report the correct originating file in
 /// its "Unresolved directive in …" replacement, matching Asciidoctor.
+/// `included` tells whether that file is an included file or the root document.
 ///
 /// Unlike [`preprocess`], this reads no document header from `source`: the
 /// directives in it see the attributes of `parser` as they stand. Asciidoctor
@@ -73,8 +80,9 @@ pub(crate) fn preprocess_with_initial_file_name(
     source: &str,
     parser: &Parser,
     initial_file_name: Option<&str>,
+    included: bool,
 ) -> (String, SourceMap, Vec<DeferredWarning>, Vec<(String, bool)>) {
-    preprocess_source(source, parser, initial_file_name, false)
+    preprocess_source(source, parser, initial_file_name, included, false)
 }
 
 /// Preprocesses `source` as [`preprocess`] and
@@ -85,6 +93,7 @@ fn preprocess_source(
     source: &str,
     parser: &Parser,
     initial_file_name: Option<&str>,
+    included: bool,
     in_document: bool,
 ) -> (String, SourceMap, Vec<DeferredWarning>, Vec<(String, bool)>) {
     // Short-circuit if the original source document has no pre-processor
@@ -115,6 +124,7 @@ fn preprocess_source(
     // document parsing.
     let mut temp_parser = parser.clone();
     let mut state = PreprocessorState::new(&mut temp_parser);
+    state.included = included;
 
     if in_document {
         state.header = Some(HeaderTracker::new(parser));
@@ -151,6 +161,14 @@ struct PreprocessorState<'p> {
     first_body_lines: FirstBodyLines,
 
     include_depth: usize,
+
+    /// Whether the file being processed is an included file, rather than the
+    /// root document. File names can't tell the two apart, because an included
+    /// file can have the same name as the root document. Nor can
+    /// [`include_depth`](Self::include_depth): a table cell that came from an
+    /// included file is preprocessed in a pass of its own, which starts from
+    /// depth 0.
+    included: bool,
     output_line_number: usize,
     output: String,
     source_map: SourceMap,
@@ -750,8 +768,7 @@ struct Conditional {
 
     /// The originating file and 1-based line of the opening directive, used to
     /// locate an "unterminated" warning at the directive's own line.
-    file_name: Option<String>,
-    source_line: usize,
+    origin: SourceLine,
 }
 
 /// The include-depth limit in effect, mirroring Asciidoctor's `@maxdepth`
@@ -820,6 +837,7 @@ impl<'p> PreprocessorState<'p> {
             can_have_attribute: true,
             first_body_lines: FirstBodyLines::START,
             include_depth: 0,
+            included: false,
             output_line_number: 1,
             output: String::new(),
             source_map: SourceMap::default(),
@@ -1380,17 +1398,10 @@ impl<'p> PreprocessorState<'p> {
         // handling in `blocks::table` — with that file's own
         // (already directory-joined) name as `file_name`, and a
         // directive directly in such a cell must still resolve
-        // against *that* directory, not `None`. Comparing against
-        // the parser's `primary_file_name` (rather than the depth
-        // counter, which resets to 0 for that inner pass) tells the
-        // two cases apart: it is only `Some(file_name) ==
-        // primary_file_name` when this call is processing the actual
-        // primary document text, at any depth-1 pass.
-        let nested_name = if file_name == self.parser.primary_file_name.as_deref() {
-            nested_file_name(None, &target)
-        } else {
-            nested_file_name(file_name, &target)
-        };
+        // against *that* directory, not `None`. `included` tells the
+        // two cases apart.
+        let container = file_name.filter(|_| self.included);
+        let nested_name = nested_file_name(container, &target);
 
         // An AsciiDoc include that is already being expanded further up the
         // include path, with the same attribute list, would only expand the
@@ -1478,6 +1489,7 @@ impl<'p> PreprocessorState<'p> {
                 .map_or(IncludeResolution::NotFound, |ifh| {
                     ifh.resolve_target(&IncludeContext::new(
                         file_name,
+                        self.included,
                         &target,
                         &attrlist,
                         remaining_include_size,
@@ -1617,7 +1629,7 @@ impl<'p> PreprocessorState<'p> {
                     offset: self.output.len(),
                     len: 0,
                     warning,
-                    origin: Some(SourceLine::new(to_owned(file_name), source_line_number)),
+                    origin: Some(self.source_line(file_name, source_line_number)),
                 });
             }
 
@@ -1751,7 +1763,9 @@ impl<'p> PreprocessorState<'p> {
                 // include (and other) directives they contain are
                 // interpreted.
                 self.include_path.push(include_key);
+                let outer_included = std::mem::replace(&mut self.included, true);
                 self.process_adoc_include(&selected, Some(&nested_name), &nested_reindent);
+                self.included = outer_included;
                 self.include_path.pop();
 
                 self.max_include_depth = saved_max_depth;
@@ -1759,7 +1773,9 @@ impl<'p> PreprocessorState<'p> {
                 // Non-AsciiDoc files are merged verbatim; the preprocessor
                 // does not interpret any AsciiDoc directives within them
                 // (matching Asciidoctor).
+                let outer_included = std::mem::replace(&mut self.included, true);
                 self.process_nonadoc_include(&selected, Some(&nested_name), &nested_reindent);
+                self.included = outer_included;
             }
 
             if let Some(encoding) = non_utf8_encoding {
@@ -2120,9 +2136,20 @@ impl<'p> PreprocessorState<'p> {
         self.source_map.append(
             self.output_line_number,
             file_name,
+            self.included,
             source_line_number,
             fidelity,
         );
+    }
+
+    /// Returns the location of line `line` of the file being processed, whose
+    /// name is `file_name`.
+    fn source_line(&self, file_name: Option<&str>, line: usize) -> SourceLine {
+        SourceLine {
+            file: to_owned(file_name),
+            line,
+            included: self.included,
+        }
     }
 
     /// Emit a single line of text to the output, updating the source map and
@@ -2361,8 +2388,7 @@ impl<'p> PreprocessorState<'p> {
                 target: None,
                 skipping: already_skipping || !include,
                 directive_text: directive_text(keyword, target, content),
-                file_name: to_owned(file_name),
-                source_line: source_line_number,
+                origin: self.source_line(file_name, source_line_number),
             });
             return;
         }
@@ -2396,8 +2422,7 @@ impl<'p> PreprocessorState<'p> {
                 target: Some(target.to_owned()),
                 skipping,
                 directive_text: directive_text(keyword, target, content),
-                file_name: to_owned(file_name),
-                source_line: source_line_number,
+                origin: self.source_line(file_name, source_line_number),
             });
         } else if !already_skipping && self.eval_ifdef(keyword, target) {
             // Single-line form: the bracketed content is included in place
@@ -2447,7 +2472,7 @@ impl<'p> PreprocessorState<'p> {
             offset: self.output.len(),
             len: 0,
             warning,
-            origin: Some(SourceLine::new(to_owned(file_name), source_line_number)),
+            origin: Some(self.source_line(file_name, source_line_number)),
         });
     }
 
@@ -2489,7 +2514,7 @@ impl<'p> PreprocessorState<'p> {
                 offset: self.output.len(),
                 len: 0,
                 warning,
-                origin: Some(SourceLine::new(to_owned(file_name), source_line_number)),
+                origin: Some(self.source_line(file_name, source_line_number)),
             });
         }
     }
@@ -2512,10 +2537,7 @@ impl<'p> PreprocessorState<'p> {
                 warning: WarningKind::UnterminatedConditionalDirective {
                     directive: conditional.directive_text,
                 },
-                origin: Some(SourceLine::new(
-                    conditional.file_name,
-                    conditional.source_line,
-                )),
+                origin: Some(conditional.origin),
             });
         }
     }
@@ -3953,15 +3975,15 @@ mod tests {
         );
         assert_eq!(
             source_map.original_file_and_line(3),
-            Some(SourceLine::new(Some("shared.adoc".to_owned()), 1))
+            Some(SourceLine::new_included(Some("shared.adoc".to_owned()), 1))
         );
         assert_eq!(
             source_map.original_file_and_line(4),
-            Some(SourceLine::new(Some("shared.adoc".to_owned()), 2))
+            Some(SourceLine::new_included(Some("shared.adoc".to_owned()), 2))
         );
         assert_eq!(
             source_map.original_file_and_line(5),
-            Some(SourceLine::new(Some("shared.adoc".to_owned()), 3))
+            Some(SourceLine::new_included(Some("shared.adoc".to_owned()), 3))
         );
         assert_eq!(
             source_map.original_file_and_line(6),
@@ -3994,11 +4016,11 @@ mod tests {
 
         assert_eq!(
             source_map.original_file_and_line(1),
-            Some(SourceLine::new(Some("header.adoc".to_owned()), 1))
+            Some(SourceLine::new_included(Some("header.adoc".to_owned()), 1))
         );
         assert_eq!(
             source_map.original_file_and_line(2),
-            Some(SourceLine::new(Some("header.adoc".to_owned()), 2))
+            Some(SourceLine::new_included(Some("header.adoc".to_owned()), 2))
         );
         assert_eq!(
             source_map.original_file_and_line(3),
@@ -4116,11 +4138,17 @@ mod tests {
 
         assert_eq!(
             source_map.original_file_and_line(3),
-            Some(SourceLine::new(Some("partials/section.adoc".to_owned()), 1))
+            Some(SourceLine::new_included(
+                Some("partials/section.adoc".to_owned()),
+                1
+            ))
         );
         assert_eq!(
             source_map.original_file_and_line(5),
-            Some(SourceLine::new(Some("partials/section.adoc".to_owned()), 3))
+            Some(SourceLine::new_included(
+                Some("partials/section.adoc".to_owned()),
+                3
+            ))
         );
     }
 
@@ -4236,31 +4264,52 @@ mod tests {
         );
         assert_eq!(
             source_map.original_file_and_line(3),
-            Some(SourceLine::new(Some("chapter1.adoc".to_owned()), 1))
+            Some(SourceLine::new_included(
+                Some("chapter1.adoc".to_owned()),
+                1
+            ))
         );
         assert_eq!(
             source_map.original_file_and_line(4),
-            Some(SourceLine::new(Some("chapter1.adoc".to_owned()), 2))
+            Some(SourceLine::new_included(
+                Some("chapter1.adoc".to_owned()),
+                2
+            ))
         );
         assert_eq!(
             source_map.original_file_and_line(5),
-            Some(SourceLine::new(Some("section1.adoc".to_owned()), 1))
+            Some(SourceLine::new_included(
+                Some("section1.adoc".to_owned()),
+                1
+            ))
         );
         assert_eq!(
             source_map.original_file_and_line(6),
-            Some(SourceLine::new(Some("section1.adoc".to_owned()), 2))
+            Some(SourceLine::new_included(
+                Some("section1.adoc".to_owned()),
+                2
+            ))
         );
         assert_eq!(
             source_map.original_file_and_line(7),
-            Some(SourceLine::new(Some("section1.adoc".to_owned()), 3))
+            Some(SourceLine::new_included(
+                Some("section1.adoc".to_owned()),
+                3
+            ))
         );
         assert_eq!(
             source_map.original_file_and_line(8),
-            Some(SourceLine::new(Some("chapter1.adoc".to_owned()), 4))
+            Some(SourceLine::new_included(
+                Some("chapter1.adoc".to_owned()),
+                4
+            ))
         );
         assert_eq!(
             source_map.original_file_and_line(9),
-            Some(SourceLine::new(Some("chapter1.adoc".to_owned()), 5))
+            Some(SourceLine::new_included(
+                Some("chapter1.adoc".to_owned()),
+                5
+            ))
         );
         assert_eq!(
             source_map.original_file_and_line(10),
@@ -4344,7 +4393,10 @@ mod tests {
         // all content comes from the included file.
         assert_eq!(
             source_map.original_file_and_line(1),
-            Some(SourceLine::new(Some("entire-doc.adoc".to_owned()), 1))
+            Some(SourceLine::new_included(
+                Some("entire-doc.adoc".to_owned()),
+                1
+            ))
         );
     }
 
@@ -4460,11 +4512,11 @@ mod tests {
         // The verbatim content maps back to the non-AsciiDoc file's lines.
         assert_eq!(
             source_map.original_file_and_line(1),
-            Some(SourceLine::new(Some("data.csv".to_owned()), 1))
+            Some(SourceLine::new_included(Some("data.csv".to_owned()), 1))
         );
         assert_eq!(
             source_map.original_file_and_line(2),
-            Some(SourceLine::new(Some("data.csv".to_owned()), 2))
+            Some(SourceLine::new_included(Some("data.csv".to_owned()), 2))
         );
     }
 
@@ -4849,7 +4901,7 @@ mod tests {
         );
         assert_eq!(
             source_map.original_file_and_line(4),
-            Some(SourceLine::new(
+            Some(SourceLine::new_included(
                 Some("fixtures/include-file.adoc".to_owned()),
                 1
             ))
@@ -4930,15 +4982,24 @@ mod tests {
 
         assert_eq!(
             source_map.original_file_and_line(5),
-            Some(SourceLine::new(Some("chapters/intro.adoc".to_owned()), 1))
+            Some(SourceLine::new_included(
+                Some("chapters/intro.adoc".to_owned()),
+                1
+            ))
         );
         assert_eq!(
             source_map.original_file_and_line(6),
-            Some(SourceLine::new(Some("chapters/intro.adoc".to_owned()), 2))
+            Some(SourceLine::new_included(
+                Some("chapters/intro.adoc".to_owned()),
+                2
+            ))
         );
         assert_eq!(
             source_map.original_file_and_line(7),
-            Some(SourceLine::new(Some("chapters/intro.adoc".to_owned()), 3))
+            Some(SourceLine::new_included(
+                Some("chapters/intro.adoc".to_owned()),
+                3
+            ))
         );
     }
 
@@ -5058,21 +5119,21 @@ mod tests {
 
         assert_eq!(
             source_map.original_file_and_line(8),
-            Some(SourceLine::new(
+            Some(SourceLine::new_included(
                 Some("content/parts/section1.adoc".to_owned()),
                 1
             ))
         );
         assert_eq!(
             source_map.original_file_and_line(9),
-            Some(SourceLine::new(
+            Some(SourceLine::new_included(
                 Some("content/parts/section1.adoc".to_owned()),
                 2
             ))
         );
         assert_eq!(
             source_map.original_file_and_line(10),
-            Some(SourceLine::new(
+            Some(SourceLine::new_included(
                 Some("content/parts/section1.adoc".to_owned()),
                 3
             ))
@@ -5105,7 +5166,10 @@ mod tests {
 
         assert_eq!(
             source_map.original_file_and_line(4),
-            Some(SourceLine::new(Some("examples/hello.java".to_owned()), 1))
+            Some(SourceLine::new_included(
+                Some("examples/hello.java".to_owned()),
+                1
+            ))
         );
     }
 
@@ -5154,7 +5218,7 @@ mod tests {
         );
         assert_eq!(
             source_map.original_file_and_line(5),
-            Some(SourceLine::new(
+            Some(SourceLine::new_included(
                 Some("very/long/path/to/some/ subdirectory/file.adoc".to_owned()),
                 1
             ))
@@ -5248,7 +5312,7 @@ mod tests {
         // diagnostic in it points at the right source.
         assert_eq!(
             source_map.original_file_and_line(3),
-            Some(SourceLine::new(Some("snippet.adoc".to_owned()), 1))
+            Some(SourceLine::new_included(Some("snippet.adoc".to_owned()), 1))
         );
     }
 

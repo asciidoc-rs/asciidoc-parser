@@ -40,7 +40,7 @@ fn conditional_warning_in_cell_included_content_keeps_its_origin() {
     // line.
     assert_eq!(
         unmatched[0].origin,
-        Some(SourceLine::new(Some("inc.adoc".to_owned()), 3))
+        Some(SourceLine::new_included(Some("inc.adoc".to_owned()), 3))
     );
 }
 
@@ -111,7 +111,10 @@ fn block_warning_in_cell_included_content_names_the_file_issue_1441() {
 
     assert_eq!(
         origins_of(&doc, is_unterminated),
-        [Some(SourceLine::new(Some("inc.adoc".to_owned()), 3))]
+        [Some(SourceLine::new_included(
+            Some("inc.adoc".to_owned()),
+            3
+        ))]
     );
 }
 

@@ -194,6 +194,7 @@ impl<T: IncludeFileHandler + ?Sized> IncludeFileHandler for Arc<T> {
 #[non_exhaustive]
 pub struct IncludeContext<'a> {
     source: Option<&'a str>,
+    source_is_included: bool,
     target: &'a str,
     attrlist: &'a Attrlist<'a>,
     remaining_include_size: Option<usize>,
@@ -203,6 +204,7 @@ pub struct IncludeContext<'a> {
 impl<'a> IncludeContext<'a> {
     pub(crate) fn new(
         source: Option<&'a str>,
+        source_is_included: bool,
         target: &'a str,
         attrlist: &'a Attrlist<'a>,
         remaining_include_size: Option<usize>,
@@ -210,6 +212,7 @@ impl<'a> IncludeContext<'a> {
     ) -> Self {
         Self {
             source,
+            source_is_included,
             target,
             attrlist,
             remaining_include_size,
@@ -223,9 +226,19 @@ impl<'a> IncludeContext<'a> {
     /// was invoked (see [`Parser::with_primary_file_name`]). This path should
     /// be considered when resolving relative paths.
     ///
+    /// An included file can have the same path as the root document. Use
+    /// [`source_is_included`](Self::source_is_included) to tell them apart.
+    ///
     /// [`Parser::with_primary_file_name`]: crate::Parser::with_primary_file_name
     pub fn source(&self) -> Option<&'a str> {
         self.source
+    }
+
+    /// Reports whether the document that is including the file (see
+    /// [`source`](Self::source)) is itself an included file (`true`), or is the
+    /// root document (`false`).
+    pub fn source_is_included(&self) -> bool {
+        self.source_is_included
     }
 
     /// The path to the file, as provided in the `include::` directive (after

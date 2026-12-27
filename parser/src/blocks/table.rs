@@ -43,11 +43,11 @@ use crate::{
 ///
 /// * A `None` deferred origin (e.g. an unresolved include target, located by
 ///   span instead) stays `None`.
-/// * A deferred origin naming a *different* file than the cell came from
-///   originated in a file the cell *included*; its line is already absolute
-///   within that file, so it is kept unchanged.
-/// * A deferred origin naming the cell's own origin file has a pass-relative
-///   line, translated to the cell's absolute location by offsetting from
+/// * A deferred origin in a *different* file than the cell came from originated
+///   in a file the cell *included*; its line is already absolute within that
+///   file, so it is kept unchanged.
+/// * A deferred origin in the cell's own origin file has a pass-relative line,
+///   translated to the cell's absolute location by offsetting from
 ///   `cell_origin` (line `N` is `N - 1` lines past the cell's first line). This
 ///   preserves the real line of a directive on a later cell line rather than
 ///   collapsing it onto the cell's opening line.
@@ -57,11 +57,13 @@ fn absolute_cell_directive_origin(
 ) -> Option<SourceLine> {
     let deferred = deferred?;
     match cell_origin {
-        Some(cell_origin) if deferred.file.as_deref() == cell_origin.file.as_deref() => {
-            Some(SourceLine::new(
-                cell_origin.file.clone(),
-                cell_origin.line + deferred.line.saturating_sub(1),
-            ))
+        Some(cell_origin)
+            if deferred.included == cell_origin.included && deferred.file == cell_origin.file =>
+        {
+            Some(SourceLine {
+                line: cell_origin.line + deferred.line.saturating_sub(1),
+                ..deferred
+            })
         }
         _ => Some(deferred),
     }
@@ -2242,6 +2244,7 @@ fn process_content<'src>(
                 parser.owned_cell_original_file_and_line(trimmed.line())
             };
             let cell_origin_file = cell_origin.as_ref().and_then(|sl| sl.file.clone());
+            let cell_is_included = cell_origin.as_ref().is_some_and(|sl| sl.included);
 
             // Re-run the preprocessor over the cell content, naming the file it
             // came from so an unresolved directive is attributed to it. Keep
@@ -2256,6 +2259,7 @@ fn process_content<'src>(
                     &source_lines,
                     parser,
                     cell_origin_file.as_deref(),
+                    cell_is_included,
                 );
 
             // An AsciiDoc table cell shares the enclosing document's catalog
@@ -2272,7 +2276,7 @@ fn process_content<'src>(
             // this cell and beyond observe these entries; Asciidoctor, which
             // resolves xrefs after the whole document is read, has no such
             // ordering.
-            if cell_origin_file.as_deref() == parser.primary_file_name.as_deref() {
+            if !cell_is_included {
                 for (key, full) in &cell_includes {
                     parser.register_include(key, *full);
                 }
@@ -2703,6 +2707,7 @@ fn preprocess_cell_first_line(
     source_lines: &[usize],
     parser: &Parser,
     file_name: Option<&str>,
+    included: bool,
 ) -> (String, SourceMap, Vec<DeferredWarning>, Vec<(String, bool)>) {
     let (first_line, rest) = match content.split_once('\n') {
         Some((first_line, rest)) => (first_line, Some(rest)),
@@ -2710,7 +2715,7 @@ fn preprocess_cell_first_line(
     };
 
     let (mut expanded, mut source_map, warnings, includes) =
-        preprocess_with_initial_file_name(first_line, parser, file_name);
+        preprocess_with_initial_file_name(first_line, parser, file_name, included);
 
     if let Some(rest) = rest {
         if !expanded.is_empty() && !expanded.ends_with('\n') {
@@ -2727,6 +2732,7 @@ fn preprocess_cell_first_line(
                 source_map.append(
                     next_output_line + index,
                     file_name,
+                    included,
                     source_line,
                     Fidelity::Verbatim,
                 );
@@ -4131,7 +4137,7 @@ mod tests {
 
     #[test]
     fn absolute_cell_directive_origin_resolves_locations() {
-        let cell_origin = SourceLine::new(Some("outer.adoc".to_owned()), 5);
+        let cell_origin = SourceLine::new_included(Some("outer.adoc".to_owned()), 5);
 
         // No deferred origin (e.g. an unresolved include target): stays None.
         assert_eq!(
@@ -4143,20 +4149,20 @@ mod tests {
         // absolute within that file.
         assert_eq!(
             absolute_cell_directive_origin(
-                Some(SourceLine::new(Some("inc.adoc".to_owned()), 3)),
+                Some(SourceLine::new_included(Some("inc.adoc".to_owned()), 3)),
                 Some(&cell_origin)
             ),
-            Some(SourceLine::new(Some("inc.adoc".to_owned()), 3))
+            Some(SourceLine::new_included(Some("inc.adoc".to_owned()), 3))
         );
 
         // The cell's own file, first line (pass-relative line 1): resolves to
         // the cell's own location.
         assert_eq!(
             absolute_cell_directive_origin(
-                Some(SourceLine::new(Some("outer.adoc".to_owned()), 1)),
+                Some(SourceLine::new_included(Some("outer.adoc".to_owned()), 1)),
                 Some(&cell_origin)
             ),
-            Some(SourceLine::new(Some("outer.adoc".to_owned()), 5))
+            Some(SourceLine::new_included(Some("outer.adoc".to_owned()), 5))
         );
 
         // The cell's own file, a later line (pass-relative line 3): translated
@@ -4164,10 +4170,10 @@ mod tests {
         // line 5.
         assert_eq!(
             absolute_cell_directive_origin(
-                Some(SourceLine::new(Some("outer.adoc".to_owned()), 3)),
+                Some(SourceLine::new_included(Some("outer.adoc".to_owned()), 3)),
                 Some(&cell_origin)
             ),
-            Some(SourceLine::new(Some("outer.adoc".to_owned()), 7))
+            Some(SourceLine::new_included(Some("outer.adoc".to_owned()), 7))
         );
 
         // With no resolved cell origin, the deferred origin is kept unchanged.
@@ -4357,7 +4363,7 @@ mod tests {
             assert_eq!(
                 doc.source_map()
                     .original_file_and_line(warnings[0].location.line()),
-                Some(SourceLine::new(Some("outer.adoc".to_string()), 4))
+                Some(SourceLine::new_included(Some("outer.adoc".to_string()), 4))
             );
         }
 
@@ -4460,7 +4466,7 @@ mod tests {
             // the warning: `cell.adoc` line 2.
             assert_eq!(
                 warnings[0].origin,
-                Some(SourceLine::new(Some("cell.adoc".to_string()), 2))
+                Some(SourceLine::new_included(Some("cell.adoc".to_string()), 2))
             );
 
             // Its `source` span is a best-effort anchor into the document — the
@@ -4527,7 +4533,7 @@ mod tests {
             );
             assert_eq!(
                 warnings[0].origin,
-                Some(SourceLine::new(Some("cell.adoc".to_string()), 1))
+                Some(SourceLine::new_included(Some("cell.adoc".to_string()), 1))
             );
             assert_eq!(
                 doc.source_map()

@@ -5330,7 +5330,7 @@ mod tests {
             WarningKind::UnterminatedConditionalDirective {
                 directive: "ifdef::foo[]".to_owned(),
             },
-            Some(SourceLine::new(Some("inc.adoc".to_owned()), 3)),
+            Some(SourceLine::new_included(Some("inc.adoc".to_owned()), 3)),
         );
         let overridden = p.take_owned_cell_warnings();
         let [overridden] = overridden.as_slice() else {
@@ -5338,14 +5338,20 @@ mod tests {
         };
         assert_eq!(
             overridden.origin,
-            SourceLine::new(Some("inc.adoc".to_owned()), 3)
+            SourceLine::new_included(Some("inc.adoc".to_owned()), 3)
         );
 
         // Publish a cell source map (output line 1 came from `cell.adoc` line
         // 2, the way the preprocessor would record an include-expanded
         // cell).
         let mut sm = SourceMap::default();
-        sm.append(1, Some("cell.adoc"), 2, crate::parser::Fidelity::Verbatim);
+        sm.append(
+            1,
+            Some("cell.adoc"),
+            true,
+            2,
+            crate::parser::Fidelity::Verbatim,
+        );
         p.push_owned_cell_source_map(Arc::new(sm));
         assert!(p.is_in_owned_cell_source());
 
@@ -5364,7 +5370,7 @@ mod tests {
         };
         assert_eq!(
             recorded.origin,
-            SourceLine::new(Some("cell.adoc".to_owned()), 2)
+            SourceLine::new_included(Some("cell.adoc".to_owned()), 2)
         );
         assert_eq!(
             recorded.warning,

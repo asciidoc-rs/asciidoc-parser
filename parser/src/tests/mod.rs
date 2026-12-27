@@ -37,6 +37,7 @@ mod parse_termination;
 mod parser_accessors;
 pub(crate) mod prelude;
 mod receiver_lifetimes;
+mod root_document_name_clash;
 mod safe_mode_locks;
 pub(crate) mod sdd;
 mod security;

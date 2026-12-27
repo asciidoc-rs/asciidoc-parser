@@ -174,8 +174,11 @@ impl std::fmt::Display for Warning<'_> {
             Some(SourceLine {
                 file: Some(file),
                 line,
+                ..
             }) => write!(f, "{file}: line {line}: {}", self.kind),
-            Some(SourceLine { file: None, line }) => write!(f, "line {line}: {}", self.kind),
+            Some(SourceLine {
+                file: None, line, ..
+            }) => write!(f, "line {line}: {}", self.kind),
             None => write!(
                 f,
                 "line {}, column {}: {}",
@@ -1388,7 +1391,7 @@ mod tests {
                 let warning = Warning::with_origin(
                     crate::Span::new("abc"),
                     WarningKind::AttributeValueMissingTerminatingQuote,
-                    Some(SourceLine::new(Some("cell.adoc".to_owned()), 4)),
+                    Some(SourceLine::new_included(Some("cell.adoc".to_owned()), 4)),
                 );
 
                 assert_eq!(

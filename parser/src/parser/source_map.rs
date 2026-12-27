@@ -21,7 +21,8 @@ use crate::Span;
 #[derive(Clone, Default, Eq, PartialEq)]
 pub struct SourceMap {
     /// Interned origin file names. A [`Segment::file`] of `Some(i)` indexes
-    /// here; `None` means the root document passed to `Parser::parse`.
+    /// here; `None` means the origin file has no name, which is so only for a
+    /// root document parsed without a primary file name.
     files: Vec<String>,
 
     /// The anchor segments, sorted by [`Segment::output_line`].
@@ -37,6 +38,7 @@ pub struct SourceMap {
 struct Segment {
     output_line: usize,
     file: Option<u32>,
+    included: bool,
     source_line: usize,
     fidelity: Fidelity,
 }
@@ -54,20 +56,47 @@ struct Segment {
 #[derive(Clone, Debug, Default, Eq, PartialEq)]
 #[non_exhaustive]
 pub struct SourceLine {
-    /// The file name as specified on the [include file] directive, or `None`
-    /// for the root document passed to `Parser::parse`.
+    /// The name of the file.
+    ///
+    /// For an included file, this is the target of the [include file]
+    /// directive, resolved against the directory of the file that contains the
+    /// directive if that is itself an included file. For the root document
+    /// passed to `Parser::parse`, it is the name given to
+    /// [`Parser::with_primary_file_name`], or `None` if there is none.
+    ///
+    /// An included file can have the same name as the root document. Use
+    /// [`included`](Self::included) to tell them apart.
     ///
     /// [include file]: https://docs.asciidoctor.org/asciidoc/latest/directives/include/
+    /// [`Parser::with_primary_file_name`]: crate::Parser::with_primary_file_name
     pub file: Option<String>,
 
     /// 1-based line number within [`file`](Self::file).
     pub line: usize,
+
+    /// `true` if the line is from an included file, or `false` if it is from
+    /// the root document passed to `Parser::parse`.
+    pub included: bool,
 }
 
+#[cfg(test)]
 impl SourceLine {
-    /// Constructs a [`SourceLine`] from its parts.
+    /// Constructs a [`SourceLine`] in the root document.
     pub(crate) fn new(file: Option<String>, line: usize) -> Self {
-        Self { file, line }
+        Self {
+            file,
+            line,
+            included: false,
+        }
+    }
+
+    /// Constructs a [`SourceLine`] in an included file.
+    pub(crate) fn new_included(file: Option<String>, line: usize) -> Self {
+        Self {
+            file,
+            line,
+            included: true,
+        }
     }
 }
 
@@ -78,8 +107,8 @@ impl SourceLine {
 /// Returned by [`SourceMap::origin_at`], [`SourceMap::origin_of`], and
 /// [`Document::origin_of`](crate::Document::origin_of).
 ///
-/// The `file` is the name as written on the [include file] directive that
-/// pulled it in, or `None` for the root document passed to `Parser::parse`.
+/// `file` and `included` identify the input file as [`SourceLine::file`] and
+/// [`SourceLine::included`] do.
 ///
 /// `line` and `col` are 1-based. `col` counts **Unicode scalar values** from
 /// the start of the line (matching [`Span::col`]), not grapheme clusters or
@@ -91,12 +120,13 @@ impl SourceLine {
 /// line does not count as a rewrite, because it leaves every column of the
 /// remaining text unchanged; see [`Fidelity::Verbatim`].
 ///
-/// [include file]: https://docs.asciidoctor.org/asciidoc/latest/directives/include/
 /// [`Span::col`]: crate::Span::col
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 #[non_exhaustive]
 pub struct Origin<'a> {
-    /// The origin file, or `None` for the root document.
+    /// The name of the origin file, or `None` for a root document that was
+    /// parsed without a primary file name. An included file can have the same
+    /// name as the root document; see [`included`](Self::included).
     pub file: Option<&'a str>,
 
     /// 1-based line within `file`.
@@ -109,6 +139,10 @@ pub struct Origin<'a> {
 
     /// How the preprocessed line relates to its origin line.
     pub fidelity: Fidelity,
+
+    /// `true` if the origin file is an included file, or `false` if it is the
+    /// root document passed to `Parser::parse`.
+    pub included: bool,
 }
 
 /// Describes how a preprocessed line relates to the origin line it maps to, so
@@ -184,6 +218,7 @@ impl SourceMap {
         &mut self,
         output_line: usize,
         file: Option<&str>,
+        included: bool,
         source_line: usize,
         fidelity: Fidelity,
     ) {
@@ -205,13 +240,14 @@ impl SourceMap {
         self.segments.push(Segment {
             output_line,
             file,
+            included,
             source_line,
             fidelity,
         });
     }
 
-    /// Intern an origin file name, returning its id. `None` (the root document)
-    /// is represented directly and interns nothing.
+    /// Intern an origin file name, returning its id. `None` (a file with no
+    /// name) is represented directly and interns nothing.
     fn intern(&mut self, file: Option<&str>) -> Option<u32> {
         let name = file?;
 
@@ -224,11 +260,10 @@ impl SourceMap {
         Some(id)
     }
 
-    /// Resolve the segment covering preprocessed line `key`, returning the
-    /// origin file id, origin line, and fidelity. A `key` before the first
-    /// segment (or an empty map) maps to the root document, verbatim, at the
-    /// same line number.
-    fn resolve(&self, key: usize) -> (Option<u32>, usize, Fidelity) {
+    /// Resolve the anchor that maps preprocessed line `key` itself: the segment
+    /// covering it, moved down to it. A `key` before the first segment (or an
+    /// empty map) maps to the root document, verbatim, at the same line number.
+    fn resolve(&self, key: usize) -> Segment {
         // The exact match and the segment-before-`key` cases share one formula
         // (`source_line + key - output_line`, which is `source_line` on an
         // exact match). A `key` before the first segment has no
@@ -240,8 +275,19 @@ impl SourceMap {
         };
 
         match segment {
-            Some(s) => (s.file, s.source_line + key - s.output_line, s.fidelity),
-            None => (None, key, Fidelity::Verbatim),
+            Some(s) => Segment {
+                output_line: key,
+                source_line: s.source_line + key - s.output_line,
+                ..*s
+            },
+
+            None => Segment {
+                output_line: key,
+                file: None,
+                included: false,
+                source_line: key,
+                fidelity: Fidelity::Verbatim,
+            },
         }
     }
 
@@ -253,6 +299,15 @@ impl SourceMap {
         self.segments
             .iter()
             .map(|s| (s.output_line, self.file_name(s.file), s.source_line))
+    }
+
+    /// The origin (file, line) that `segment` anchors its own output line to.
+    fn source_line(&self, segment: &Segment) -> SourceLine {
+        SourceLine {
+            file: self.file_name(segment.file).map(str::to_owned),
+            line: segment.source_line,
+            included: segment.included,
+        }
     }
 
     /// Resolve an interned file id to its name.
@@ -269,11 +324,7 @@ impl SourceMap {
     /// [`origin_of`](Self::origin_of) to also recover a column (on verbatim
     /// lines) and the [`Fidelity`] of the mapping.
     pub fn original_file_and_line(&self, key: usize) -> Option<SourceLine> {
-        let (file, source_line, _) = self.resolve(key);
-        Some(SourceLine::new(
-            self.file_name(file).map(str::to_owned),
-            source_line,
-        ))
+        Some(self.source_line(&self.resolve(key)))
     }
 
     /// Translate a 1-based (line, column) position in the preprocessed source
@@ -286,13 +337,14 @@ impl SourceMap {
     ///
     /// [`Span::col`]: crate::Span::col
     pub fn origin_at(&self, line: usize, col: usize) -> Origin<'_> {
-        let (file, source_line, fidelity) = self.resolve(line);
+        let segment = self.resolve(line);
 
         Origin {
-            file: self.file_name(file),
-            line: source_line,
-            col: matches!(fidelity, Fidelity::Verbatim).then_some(col),
-            fidelity,
+            file: self.file_name(segment.file),
+            line: segment.source_line,
+            col: matches!(segment.fidelity, Fidelity::Verbatim).then_some(col),
+            fidelity: segment.fidelity,
+            included: segment.included,
         }
     }
 
@@ -307,13 +359,11 @@ impl fmt::Debug for SourceMap {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.write_str("SourceMap(&")?;
         f.debug_list()
-            .entries(self.segments.iter().map(|s| {
-                (
-                    s.output_line,
-                    SourceLine::new(self.file_name(s.file).map(str::to_owned), s.source_line),
-                    s.fidelity,
-                )
-            }))
+            .entries(
+                self.segments
+                    .iter()
+                    .map(|s| (s.output_line, self.source_line(s), s.fidelity)),
+            )
             .finish()?;
         f.write_str(")")
     }
@@ -329,7 +379,14 @@ mod tests {
     };
 
     fn append(sm: &mut SourceMap, output_line: usize, file: Option<&str>, source_line: usize) {
-        sm.append(output_line, file, source_line, Fidelity::Verbatim);
+        // Only the root document can lack a name.
+        sm.append(
+            output_line,
+            file,
+            file.is_some(),
+            source_line,
+            Fidelity::Verbatim,
+        );
     }
 
     #[test]
@@ -366,24 +423,24 @@ mod tests {
 
         assert_eq!(
             sm.original_file_and_line(10),
-            Some(SourceLine::new(Some("foo.adoc".to_owned()), 1))
+            Some(SourceLine::new_included(Some("foo.adoc".to_owned()), 1))
         );
         assert_eq!(
             sm.original_file_and_line(19),
-            Some(SourceLine::new(Some("foo.adoc".to_owned()), 10))
+            Some(SourceLine::new_included(Some("foo.adoc".to_owned()), 10))
         );
 
         assert_eq!(
             sm.original_file_and_line(20),
-            Some(SourceLine::new(Some("bar.adoc".to_owned()), 18))
+            Some(SourceLine::new_included(Some("bar.adoc".to_owned()), 18))
         );
         assert_eq!(
             sm.original_file_and_line(21),
-            Some(SourceLine::new(Some("bar.adoc".to_owned()), 19))
+            Some(SourceLine::new_included(Some("bar.adoc".to_owned()), 19))
         );
         assert_eq!(
             sm.original_file_and_line(29),
-            Some(SourceLine::new(Some("bar.adoc".to_owned()), 27))
+            Some(SourceLine::new_included(Some("bar.adoc".to_owned()), 27))
         );
 
         assert_eq!(
@@ -409,21 +466,22 @@ mod tests {
 
         assert_eq!(
             sm.original_file_and_line(6),
-            Some(SourceLine::new(Some("foo.adoc".to_owned()), 11))
+            Some(SourceLine::new_included(Some("foo.adoc".to_owned()), 11))
         );
     }
 
     #[test]
     fn origin_at_reports_column_only_when_verbatim() {
         let mut sm = SourceMap::default();
-        sm.append(1, None, 1, Fidelity::Verbatim);
+        sm.append(1, None, false, 1, Fidelity::Verbatim);
         sm.append(
             2,
             Some("inc.adoc"),
+            true,
             4,
             Fidelity::Transformed(Transform::TabExpansion),
         );
-        sm.append(3, Some("inc.adoc"), 5, Fidelity::Verbatim);
+        sm.append(3, Some("inc.adoc"), true, 5, Fidelity::Verbatim);
 
         let verbatim = sm.origin_at(1, 7);
         assert_eq!(verbatim.file, None);
@@ -464,7 +522,7 @@ mod tests {
         append(&mut sm, 1, None, 1);
 
         // Equal `output_line` keeps the slice sorted, so it is permitted.
-        sm.append(1, None, 1, Fidelity::Verbatim);
+        sm.append(1, None, false, 1, Fidelity::Verbatim);
     }
 
     #[test]
@@ -474,7 +532,7 @@ mod tests {
 
         assert_eq!(
             format!("{sm:#?}"),
-            "SourceMap(&[\n    (\n        1,\n        SourceLine {\n            file: None,\n            line: 1,\n        },\n        Verbatim,\n    ),\n])"
+            "SourceMap(&[\n    (\n        1,\n        SourceLine {\n            file: None,\n            line: 1,\n            included: false,\n        },\n        Verbatim,\n    ),\n])"
         );
     }
 }
